@@ -1,0 +1,9 @@
+[package]
+name = "temper-v2"
+version = "0.1.0"
+description = "The build's check runner, and the only way main moves"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Everything compiles, with the locked dependency set.
+set -euo pipefail
+cargo build --workspace --all-targets --locked
