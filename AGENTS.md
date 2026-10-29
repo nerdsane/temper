@@ -1,11 +1,18 @@
 # Rules for agents building Temper v2
 
-Read this before you change anything. The design is in the private records repo:
-`~/dd/temper-v2-records/temper-v2-research/prep/SPEC.md` (what v2 promises) and `HARNESS.md` (how it is built).
+Read this before you change anything. What v2 promises is in SPEC.md, in the private records repo:
+`~/dd/temper-v2-records/temper-v2-research/prep/SPEC.md`.
 
 ## The rule
 
 Everything you build is checked against SPEC.md, the formal models and deterministic simulation (DST), and then used by QA agents as v2's users would use it. Unit tests count for nothing and do not land. No agent grades its own work: scenarios, code, the DST audit and QA come from different agents.
+
+## What you build from
+
+- Your unit's SPEC entries, SPEC section 0 ("How to read this") and your area's formal model under `models/<area>/` are the whole truth for your work. Read nothing else in the records repo: its other files keep options Sesh turned down and plans that later changed.
+- An entry's Why, Keeps and Avoids lines explain it and add nothing to it. Don't open anything they or its Sources line cite.
+- Section 0's authority order is for the lead, not for you.
+- If your entries, section 0 and the model seem to conflict, or an entry is unclear, stop: return `cannot_as_specified` and say what conflicts. Don't settle it yourself. The lead fixes SPEC or the model, with Sesh's approval.
 
 ## Red before green
 
