@@ -74,6 +74,8 @@ pub mod faults {
         FaultKind::ClockSkew,
     ];
     const SEEDS: u64 = 24;
+    /// A seed with few faults can be quiet at its end by chance, but not many of them.
+    const MOST_QUIET_AT_THE_END: u64 = 3;
 
     struct Load(Writes);
     impl Scenario for Load {
@@ -86,7 +88,7 @@ pub mod faults {
     pub fn verdict(seed: u64, plant: Option<Plant>) -> (String, Result<(), String>) {
         let mut landed = BTreeMap::<FaultKind, Landings>::new();
         let mut hashes = vec![];
-        let (mut killed_recovering, mut most_nodes) = (0, 0);
+        let (mut killed_recovering, mut most_nodes, mut quiet_at_the_end) = (0, 0, 0);
         for s in seed..seed.saturating_add(SEEDS) {
             let options = Options {
                 plant,
@@ -104,6 +106,7 @@ pub mod faults {
             }
             killed_recovering += sim.killed_in_own_recovery();
             most_nodes = most_nodes.max(sim.nodes_that_ran());
+            quiet_at_the_end += u64::from(sim.harm_in_last_quarter() == 0);
         }
         let count = |of: fn(&Landings) -> u64| {
             REQUIRED
@@ -121,6 +124,10 @@ pub mod faults {
             ))
         } else if killed_recovering == 0 {
             Err(format!("over {SEEDS} seeds no node died during its own recovery"))
+        } else if quiet_at_the_end > MOST_QUIET_AT_THE_END {
+            Err(format!(
+                "on {quiet_at_the_end} of {SEEDS} seeds no fault did harm in the last quarter of the run, so faults stop"
+            ))
         } else if most_nodes < 2 {
             Err("handlers ran on one node only".to_owned())
         } else {

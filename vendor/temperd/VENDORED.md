@@ -50,11 +50,10 @@ Each is one commit on this repo's history, small enough to offer back.
 | Vendored harness: what the routers say and what a node has committed can be read from outside | `crates/dst/src/lib.rs`: `record_outputs`, `take_outputs`, `committed_rows` | The trace hash and the invariant hook |
 | Vendored harness: the bucket's owner record can be read from outside | `crates/dst/src/lib.rs`: `owner_of` | Checks that compare a holder's epoch with the owner record |
 | Vendored simulated disk: a commit's writes can be counted, a disk can fill | `crates/simdisk`: `writes`, `take_ran_out`, `fill`, `take_refused`, lost syncs counted only with new bytes | A crash after its commit told from one inside it, and a full disk |
-| Vendored harness: what a fault did is recorded where it happened | `crates/dst`: `Harm`, `Landed`, `Cluster::landed`, `recovering`, `commit_crashes`, `largest_commit_writes`, `boots`, `wall_ms` | A fault that changed nothing leaves no record, whatever a step asked for |
+| Vendored harness: what a fault did is recorded where it happened | `crates/dst`: `Harm`, `Landed`, `Cluster::landed`, `recovering`, `commit_crashes`, `largest_commit_writes`, `boots` | A fault that changed nothing leaves no record, whatever a step asked for |
 | Vendored harness: a network split, a frame held back, and what each did | `crates/dst`: `Step::NetSplit`, `Step::NetHold`, `Net::is_split`, `Net::held_until` | A sustained split and a real delay, which single-link breaks and moving every clock are not |
 | Vendored harness: a clock can jump ahead, and take an actor from a live holder | `crates/dst`: `Step::ClockAhead` | A holder replaced while it is still serving |
 | Vendored harness: a node lost with its disk, a disk that fills, and what damage did | `crates/dst`: `Step::LoseNode`, `Step::DiskFull`, `committed_timers`, harm for a damaged upload and a disk error | The rest of the faults the standard names |
-| Vendored harness: a frame held back through a split counts as the split's harm | `crates/dst/src/messaging.rs` | A split shorter than keepalive left no record |
 | Vendored simulated disk: a byte can change where it lies | `crates/simdisk`: `corrupt`, `crates/dst`: `Step::CorruptDisk` | A disk that returns what no one wrote |
 
 `rustfmt.toml` here is empty and new, so this tree keeps its own format inside a repo that sets its own.

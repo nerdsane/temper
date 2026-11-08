@@ -665,6 +665,13 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         let records = self.cluster.landed.iter();
         records.filter(|record| record.harm == Harm::KilledRecovering).count()
     }
+    /// How much harm came in the last quarter of the run so far, which says that faults stayed on.
+    #[must_use]
+    pub fn harm_in_last_quarter(&self) -> usize {
+        let from = self.cluster.trace.len() * 3 / 4;
+        let records = self.cluster.landed.iter();
+        records.filter(|record| record.at_step >= from).count()
+    }
     /// For each crash that came inside a commit, the writes that landed before the one that failed.
     #[must_use]
     pub fn commit_crashes(&self) -> Vec<u64> {
