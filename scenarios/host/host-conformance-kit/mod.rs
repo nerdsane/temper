@@ -5,6 +5,8 @@ use crate::Entry;
 
 mod kit;
 mod kit_a_run_that_ran_nothing_fails;
+#[path = "../conformance/kit_actor.rs"]
+mod kit_actor;
 mod kit_all_or_nothing;
 mod kit_answered_writes_are_in_every_later_restore;
 mod kit_barrier_tells_adopted_or_cannot_reply;
@@ -16,6 +18,8 @@ mod kit_failed_timer_run_commits_nothing;
 mod kit_full_disk_refuses_writes_and_recovers;
 mod kit_handler_sees_its_holders_earlier_writes;
 mod kit_holder_replaced_while_unloaded_answers_nothing;
+#[path = "../conformance/kit_journals.rs"]
+mod kit_journals;
 mod kit_late_write_is_in_the_first_snapshot;
 mod kit_lease_state_and_revocation;
 mod kit_list_reads_one_page;
@@ -46,6 +50,7 @@ mod kit_timer_give_up_is_recorded;
 mod kit_timer_is_delivered_while_set;
 mod kit_timer_run_waits_behind_the_fence;
 mod kit_unload_or_pin;
+#[path = "../conformance/kit_timer_runs.rs"]
 mod timer_runs;
 
 pub const SCENARIOS: &[Entry] = &[

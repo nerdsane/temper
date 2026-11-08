@@ -1,4 +1,5 @@
-//! What the scenarios about a due timer's own run share: a machine whose timer does what a handler does.
+//! What the scenarios about a due timer's own run share: a machine whose timer does what a handler does. It
+//! sits with the host's other samples because only the sample folders hold a machine that is not the real one.
 use super::kit::KitActor;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
 
