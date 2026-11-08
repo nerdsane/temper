@@ -162,10 +162,11 @@ echo "trusted base: every part C-12 names has its reason in $base"
 # promises/held.txt holds the row until none is left.
 cat <<'NOT_YET'
 not yet: the step past its transition: what an expression means, and the rule checks in one_move
-not yet: the commit path: a move's follow-ons reach no commit record until S-COMMIT-01's unit stores them
+not yet: the commit path: what the step leaves on its way into a commit record
 not yet: that the checker's Rust applies exactly the rule table: apply.rs, arith.rs, schema.rs and table.rs
 not yet: that the explorer's Rust does the search Lean proves, and that its coverage claim is exactly true
 not yet: the translation from an app to its logic questions: no Rust builds them yet, and the Lean half is held by checks/49-lean-translation
+not yet: the worked rule from a solver's proofs to the rule holding, proofs/lean/link: its stored proofs are of the questions before the translation asked what stops a move, and cvc5's new ones use absorb, which no row of the checker's table has
 not yet: the skin's parser: its termination and depth bound, then its grammar
 not yet: the rest of the core crates: temper-ir's encoding and schema, temper-kernel, temper-quint
 NOT_YET
