@@ -1879,7 +1879,11 @@ impl<A: Actor> Cluster<A> {
                     self.coverage.insert("a file batched several commits");
                 }
             }
-            Notice::Bound { reply, txid, .. } => self.audit.bound(*reply, *txid)?,
+            Notice::Bound {
+                activation,
+                reply,
+                txid,
+            } => self.audit.bound(activation, *reply, *txid)?,
             Notice::Durable { activation, txid } => self.audit.durable(activation, *txid)?,
             Notice::FinalStored(activation) => self.audit.final_stored(activation)?,
             Notice::Failed { .. } => {}

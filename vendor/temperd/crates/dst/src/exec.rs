@@ -497,6 +497,8 @@ pub(super) struct Exec<A> {
     taken: BTreeMap<u64, String>,
     /// The setting each firing began with. Its handler may set the name again.
     firing_settings: BTreeMap<u64, (u64, u32)>,
+    /// The run that sent each message of an actor the audit cannot read, `None` being a timer's.
+    sent_by: BTreeMap<u64, Option<u64>>,
     /// Timer runs that found nothing due, whose commit changes nothing.
     nothing_due: BTreeSet<u64>,
     /// Library runs out, for what they did at their commit.
@@ -521,6 +523,7 @@ impl<A> Default for Exec<A> {
             retiring: BTreeMap::new(),
             taken: BTreeMap::new(),
             firing_settings: BTreeMap::new(),
+            sent_by: BTreeMap::new(),
             nothing_due: BTreeSet::new(),
             library: BTreeMap::new(),
             names: BTreeMap::new(),
@@ -1394,7 +1397,8 @@ impl<A: Actor> Cluster<A> {
                     {
                         self.coverage.insert("a fence failed a held reply");
                     }
-                    self.audit.outcome(message, &outcome)?;
+                    let process = h.node.process();
+                    self.audit.outcome(process, message, &outcome)?;
                 }
                 Output::Deliver { from, message } => {
                     let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
@@ -1535,6 +1539,11 @@ impl<A: Actor> Cluster<A> {
     }
     fn delivered(&mut self, node: u64, from: &str, message: Outgoing) -> Result<(), String> {
         self.coverage.insert("a send left with its change");
+        if self.audit.opaque {
+            let h = self.nodes.get(&node).ok_or("node not booted")?;
+            let (process, by) = (h.node.process(), h.exec.sent_by.get(&message.id).copied());
+            self.audit.delivered_opaque(process, from, message.id, by)?;
+        }
         self.audit.delivered(node, from, message.id)?;
         let routed = self
             .nodes
@@ -2151,6 +2160,9 @@ fn finish_handler<A: Actor>(
     let (result, sends) = match output {
         Ok(Ok((instance, mut ctx, reply))) => {
             let sends = ctx.take_sends();
+            for send in &sends {
+                exec.sent_by.insert(send.id, message);
+            }
             change = ctx.take_change();
             exec.parked.insert(work, (task.actor, instance));
             if let Some(message) = message.filter(|_| is_test_actor::<A>()) {
