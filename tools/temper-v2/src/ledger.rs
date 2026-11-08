@@ -287,6 +287,12 @@ pub fn check_cmd() -> Result<bool> {
             broken.push(format!("promises/must-have.txt: {id} is not a SPEC ID"));
         }
     }
+    for line in list_lines(&tree.read(&root, "promises/held.txt").unwrap_or_default()) {
+        let id = line.split_whitespace().next().unwrap_or_default();
+        if !known.contains(id) {
+            broken.push(format!("promises/held.txt: {id} is not a SPEC ID"));
+        }
+    }
 
     let decls = decls(&root, &tree);
     for decl in &decls {
@@ -629,6 +635,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
         return Ok(empty);
     };
     let must_have = list_lines(&tree.read(root, "promises/must-have.txt").unwrap_or_default());
+    let held = list_lines(&tree.read(root, "promises/held.txt").unwrap_or_default());
     let on_main = OnMain::load(root, state, main)?;
     let route_of = routes_in(root, &tree);
     let decls = decls(root, &tree);
@@ -654,7 +661,11 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
         let by_route = |c: &&Covering| c.route == route && c.counts;
         let caught =
             |p: &PlantState| p.verdict == "caught" && checks.iter().filter(by_route).any(|c| c.name == p.check);
-        let met = checks.iter().any(|c| by_route(&c)) && !plants.is_empty() && plants.iter().all(caught);
+        // A row held open stays unmet whatever its checks say: part of its route has not landed yet.
+        let is_held = held
+            .iter()
+            .any(|line| line.split_whitespace().next() == Some(id.as_str()));
+        let met = !is_held && checks.iter().any(|c| by_route(&c)) && !plants.is_empty() && plants.iter().all(caught);
         rows.push(Row {
             must_have: must_have.contains(&id),
             route,

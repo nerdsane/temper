@@ -57,6 +57,13 @@ lands only with --approved, carrying Sesh's words and where they were said.
 const PROTECTED: &[&str] = &[
     "checks/",
     "tools/",
+    "guard-canaries/",
+    // What the trace check judges, and what it is told, decide what a run may do: they judge as checks do.
+    "crates/temper-sim/src/protocol.rs",
+    "crates/temper-sim/src/protocol_log.rs",
+    "crates/temper-sim/src/recording.rs",
+    "crates/temper-scenarios/src/trace_check.rs",
+    "models/trace-tie/",
     "AGENTS.md",
     ".claude/",
     "promises/",
