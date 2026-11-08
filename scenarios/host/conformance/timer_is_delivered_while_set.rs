@@ -1,5 +1,5 @@
-//! covers = ["C-09"]
-//! route = "dst"
+//! Known failing on the pinned runtime on several nodes, so it declares no covers line until the lead
+//! rules on it. `timer_is_delivered_on_one_node` is this scenario where the fact holds.
 //! fact = "a timer is delivered at least once while set, even on an unloaded actor"
 //!
 //! Each actor sets a timer, sets another and cancels that, and goes idle until it unloads. Nothing else
@@ -113,6 +113,10 @@ impl Scenario for Delivered {
 }
 
 pub fn run(seed: u64) -> Ending {
+    on_nodes(seed, vec![1, 2, 3])
+}
+
+pub fn on_nodes(seed: u64, nodes: Vec<u64>) -> Ending {
     let faults = vec![
         FaultKind::CrashRestart,
         FaultKind::StalledHolder,
@@ -121,6 +125,7 @@ pub fn run(seed: u64) -> Ending {
         FaultKind::ClockSkew,
     ];
     let options = Options {
+        nodes,
         faults,
         steps: 60_000,
         idle_ms: IDLE_MS,

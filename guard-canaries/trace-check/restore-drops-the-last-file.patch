@@ -1,0 +1,17 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-LOAD
+why: A restore stops one file short of what the store holds.
+
+diff --git a/vendor/temperd/crates/storage/src/names.rs b/vendor/temperd/crates/storage/src/names.rs
+--- a/vendor/temperd/crates/storage/src/names.rs
++++ b/vendor/temperd/crates/storage/src/names.rs
+@@ -79,6 +79,9 @@ pub fn plan_restore(listed: &[Name]) -> Option<Plan> {
+         }
+         run.push(*file);
+     }
++    if run.len() > 1 {
++        run.pop();
++    }
+     let start = run.iter().rposition(|f| f.snapshot).unwrap_or(0);
+     Some(Plan {
+         epoch,

@@ -1,0 +1,20 @@
+check: every_fault_kind_fires
+why: A crash is no crash: nothing dies, as with faults returned as errors, and the run goes on as if one had happened.
+
+diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
+index 21e384c..283c1d0 100644
+--- a/crates/temper-sim/src/lib.rs
++++ b/crates/temper-sim/src/lib.rs
+@@ -1627,7 +1627,11 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+     /// The plant that returns a crash as an error: the machine is set up to meet one, and nothing dies.
+     fn crash_as_planted(&self, step: Step) -> Step {
+         let Some(Plant::CrashesReturnedAsErrors(return_an_error)) = self.options.plant else {
+-            return step;
++            return match step {
++                Step::Crash(n) if self.cluster.stopped(n) => step,
++                Step::Crash(_) | Step::CrashInWork(..) | Step::PowerLoss(..) => Step::Advance(0),
++                step => step,
++            };
+         };
+         match step {
+             Step::Crash(n) if self.cluster.stopped(n) => step,

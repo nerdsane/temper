@@ -1,0 +1,48 @@
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -395,9 +395,12 @@ fn illegal<T>(breaks: &'static str, why: String) -> Result<T, Illegal> {
+ }
+ 
+ /// The protocol's "when": a step whose guard is false is not one the protocol allows.
++fn switched_off(line: u32) -> bool {
++    std::env::var("TRACE_GUARD_OFF").is_ok_and(|off| off == line.to_string())
++}
+ macro_rules! when {
+     ($guard:expr, $breaks:literal, $($why:tt)+) => {
+-        if !($guard) {
++        if !($guard) && !switched_off(line!()) {
+             return illegal($breaks, format!($($why)+));
+         }
+     };
+@@ -405,9 +408,12 @@ macro_rules! when {
+ 
+ /// A guard whose failing leaves nothing to go on with.
+ macro_rules! refuse {
+-    ($breaks:literal, $($why:tt)+) => {
+-        return illegal($breaks, format!($($why)+))
+-    };
++    ($breaks:literal, $($why:tt)+) => {{
++        if switched_off(line!()) {
++            return Ok(());
++        }
++        return illegal($breaks, format!($($why)+));
++    }};
+ }
+ 
+ impl Protocol {
+diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
+--- a/crates/temper-sim/src/lib.rs
++++ b/crates/temper-sim/src/lib.rs
+@@ -955,7 +955,10 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+             .copied()
+             .filter(|n| cluster.booted(*n))
+             .collect();
+-        let steps = self.recording.steps_of(taken, before, said, nodes_up, cluster);
++        let mut steps = self.recording.steps_of(taken, before, said, nodes_up, cluster);
++        if let Ok(fact) = std::env::var("TRACE_FACT_OFF") {
++            steps.retain(|step| step.fact() != fact);
++        }
+         for step in &steps {
+             if self.options.keep_log {
+                 self.log.push(protocol_log::line_of(step));

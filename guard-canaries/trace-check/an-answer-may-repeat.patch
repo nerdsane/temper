@@ -1,0 +1,16 @@
+check: planted_step_fails_the_run
+must-say: an answer leaves twice: seed 0 went uncaught
+why: One passed outcome may answer any number of times.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -916,7 +916,7 @@ impl Protocol {
+                 "node {node} answered message {message}, and no check let it go"
+             );
+         };
+-        let (_, actor, _) = self.leaving.answers.remove(at);
++        let (_, actor, _) = self.leaving.answers[at].clone();
+         self.leaving.told.push((node, actor, says));
+         Ok(())
+     }

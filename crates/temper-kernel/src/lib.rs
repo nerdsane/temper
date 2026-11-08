@@ -11,6 +11,8 @@
 
 extern crate alloc;
 
+pub mod scope;
+
 use alloc::{string::String, vec::Vec};
 
 /// Why a machine or its transaction could not go on. The run's changes roll back.
@@ -29,8 +31,9 @@ pub trait Txn {
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError>;
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError>;
     fn delete(&mut self, key: &[u8]) -> Result<(), MachineError>;
-    /// Every row under a prefix, in key order.
-    fn list(&mut self, prefix: &[u8]) -> Result<Vec<Row>, MachineError>;
+    /// At most `most` rows under `prefix`, from `start` on, in key order, so a page costs what it
+    /// returns.
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError>;
     /// A message to another actor, leaving with this transaction's changes or not at all.
     fn send(&mut self, to: &str, id: u64, body: Vec<u8>);
     /// Run `name` at `deadline_ms`, replacing any timer of that name. A failed run may retry
@@ -51,6 +54,10 @@ pub struct DueTimer {
 
 /// Decide and fold for one actor.
 pub trait ActorMachine {
+    /// Runs before this holder serves anything, with what a restore gave it.
+    fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
+        Ok(())
+    }
     /// Run one request, and return the reply.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;
     /// Run one due timer.
