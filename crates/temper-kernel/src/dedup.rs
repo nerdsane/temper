@@ -23,9 +23,6 @@ use crate::log::{LOG_PREFIX, put_bytes, put_count, put_text, write_value};
 /// Every row of the dedup index starts with this: its rows are the log's, each holding its commit's entry.
 pub const DEDUP_PREFIX: &[u8] = LOG_PREFIX;
 
-/// What a follow-on's digest starts with. A kernel move's starts with its own form's kind, so the two never meet.
-const FOLLOW_ON_DIGEST: u8 = b'f';
-
 /// What a record settled, which an entry keeps so a holder whose view starts past the record can answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Settled {
@@ -119,7 +116,8 @@ pub(crate) fn fingerprint(action: &Name, params: &[u8], principal: &Principal) -
 /// The key of a commit's follow-on at this step: a fixed-size digest of the sending actor, the commit's own key
 /// and its position in that actor's log, and the step. A commit stores it, and nothing derives it again.
 pub fn follow_on_key(sender: &str, parent: &CommitKey, position: u64, step: u64) -> CommitKey {
-    let mut fed = alloc::vec![FOLLOW_ON_DIGEST];
+    // A kernel move's digest starts with its own form's kind, and this kind is not it, so the two never meet.
+    let mut fed = alloc::vec![b'f'];
     put_text(sender, &mut fed);
     parent.put(&mut fed);
     position.encode(&mut fed);
