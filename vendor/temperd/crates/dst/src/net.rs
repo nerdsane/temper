@@ -240,7 +240,8 @@ impl Net {
         c.stalled_until_ms = Some(until_ms);
         Ok(())
     }
-    pub(super) fn stall_ended(&self, link: Link, now_ms: u64) -> bool {
+    #[must_use]
+    pub fn stall_ended(&self, link: Link, now_ms: u64) -> bool {
         self.connections
             .get(&link)
             .and_then(|c| c.stalled_until_ms)

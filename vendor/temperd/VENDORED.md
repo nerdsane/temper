@@ -53,5 +53,6 @@ Each is one commit on this repo's history, small enough to offer back.
 | Vendored harness: an answer on its way says who gave it | `crates/dst/src/net.rs`: `WaitingAnswer::by` | A schedule holding a partition must know which answers would cross it |
 | Vendored harness: a node can be lost with its disk | `crates/dst/src/lib.rs`: `Step::LoseDisk` | The loss of a machine: the next boot of its number starts on a blank disk |
 | Vendored simulated disk: a disk can fill | `crates/simdisk`, `crates/dst`: `Step::FillDisk`, `take_disk_refusals` | A full disk, met where the real one is met: SQLite's writes get `SQLITE_FULL` and plain file writes get ENOSPC's text |
+| Vendored harness: when keepalive gave up can be read from outside | `crates/dst/src/net.rs`: `Net::stall_ended` | A schedule holding a partition must know when a sender may hear of a broken connection |
 
 `rustfmt.toml` here is empty and new, so this tree keeps its own format inside a repo that sets its own.
