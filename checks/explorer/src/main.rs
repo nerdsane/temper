@@ -44,9 +44,11 @@ fn main() -> ExitCode {
         ["proof-budget", solvers, scratch] => b04::run(solvers, scratch, &mut log),
         ["calibrate", solvers, scratch] => b04::calibrate(solvers, scratch),
         ["lean-agreement", _] => lean_agreement::run(&mut log),
-        _ => Err("usage: explorer-check <search|follow-ons|instructions|lean-agreement> <scratch> | \
+        _ => Err(
+            "usage: explorer-check <search|follow-ons|instructions|lean-agreement> <scratch> | \
              <proof-budget|calibrate> <solvers> <scratch>"
-            .to_string()),
+                .to_string(),
+        ),
     };
     match outcome {
         Err(why) => {

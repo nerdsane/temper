@@ -19,8 +19,8 @@ use temper_check::checker::{Trace, check_within};
 use temper_check::explorer::report::{BudgetKind, Ending};
 use temper_check::explorer::{Budget, explore_app};
 use temper_ir::limits::{
-    BYTES_PER_EXPLORED_STATE, CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE,
-    Bytes, CVC5_UNITS_PER_START, CVC5_UNITS_WHOLE_APP, Count, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP,
+    BYTES_PER_EXPLORED_STATE, Bytes, CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE,
+    CVC5_UNITS_PER_START, CVC5_UNITS_WHOLE_APP, Count, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP,
     Z3_UNITS_PER_RULE, Z3_UNITS_PER_START, Z3_UNITS_WHOLE_APP,
 };
 use temper_ir::verdict_record::THIS_RELEASE;
