@@ -48,6 +48,9 @@ struct Shm {
     regions: Vec<Box<[u8]>>,
     shared: [BTreeSet<u64>; SHM_SLOTS],
     exclusive: [Option<u64>; SHM_SLOTS],
+    /// The handles that have mapped this. Once none has, the next to map it starts afresh, as a real
+    /// VFS's dead man's switch makes it, and SQLite recovers from the log.
+    mappers: BTreeSet<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -68,6 +71,16 @@ struct State {
     lost_syncs: u64,
     /// The disk fails after this many more writes.
     writes_left: Option<u32>,
+    /// The disk has no room, so a write fails and leaves the file as it was.
+    full: bool,
+    /// Writes a full disk has refused.
+    refused_writes: u64,
+    /// Reads this disk has served.
+    reads: u64,
+    /// Reads fail part way through, having filled part of what they were asked for.
+    tearing_reads: bool,
+    /// Reads that have.
+    torn_reads: u64,
 }
 
 /// What a power loss left behind.
@@ -197,24 +210,64 @@ impl SimDisk {
     pub fn fail_after_writes(&self, writes: u32) {
         self.inner.lock().writes_left = Some(writes);
     }
+    /// From now on this disk has no room, or has room again. A full disk refuses each write and
+    /// keeps what it holds, as `ENOSPC` does.
+    pub fn set_full(&self, full: bool) {
+        self.inner.lock().full = full;
+    }
+    /// How many writes this disk has refused for lack of room.
+    #[must_use]
+    pub fn refused_writes(&self) -> u64 {
+        self.inner.lock().refused_writes
+    }
+    /// How many reads this disk has served.
+    #[must_use]
+    pub fn reads(&self) -> u64 {
+        self.inner.lock().reads
+    }
+    /// From now on a read fails part way through, or reads work again. What SQLite asked for comes
+    /// back as far as the first half and then `SQLITE_IOERR_READ`, as a read that hits a bad sector
+    /// does. A whole-file read comes back empty, since `fs::read` keeps nothing of a read that failed.
+    pub fn tear_reads(&self, on: bool) {
+        self.inner.lock().tearing_reads = on;
+    }
+    /// How many reads this disk has torn.
+    #[must_use]
+    pub fn torn_reads(&self) -> u64 {
+        self.inner.lock().torn_reads
+    }
     /// A file's current image. Empty if it does not exist.
     #[must_use]
     pub fn read(&self, path: &str) -> Vec<u8> {
-        self.inner
-            .lock()
+        let mut state = self.inner.lock();
+        state.reads += 1;
+        if state.tearing_reads && state.files.contains_key(path) {
+            state.torn_reads += 1;
+            return vec![];
+        }
+        state
             .files
             .get(path)
             .map_or_else(Vec::new, |f| f.current.clone())
     }
-    /// Replace a file, durably.
-    pub fn write(&self, path: &str, bytes: &[u8]) {
-        self.inner.lock().files.insert(
+    /// Replace a file, durably. Fails with nothing changed if the disk has no room.
+    ///
+    /// # Errors
+    /// The disk is full.
+    pub fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let mut state = self.inner.lock();
+        if state.full {
+            state.refused_writes += 1;
+            return Err("no space left on device".to_owned());
+        }
+        state.files.insert(
             path.to_owned(),
             File {
                 current: bytes.to_vec(),
                 synced: bytes.to_vec(),
             },
         );
+        Ok(())
     }
     /// Remove every file whose path starts with `prefix`.
     pub fn remove_all(&self, prefix: &str) {
@@ -425,6 +478,9 @@ unsafe extern "C" fn x_read(
     let out = unsafe { std::slice::from_raw_parts_mut(buf.cast::<u8>(), amount as usize) };
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
+            state.reads += 1;
+            let torn = state.tearing_reads;
+            state.torn_reads += u64::from(torn);
             let Some(file) = state.files.get(path) else {
                 return ffi::SQLITE_IOERR;
             };
@@ -434,7 +490,10 @@ unsafe extern "C" fn x_read(
                 out[..n].copy_from_slice(&file.current[offset..offset + n]);
             }
             out[n..].fill(0);
-            if n == out.len() {
+            if torn {
+                out[n / 2..].fill(0);
+                ffi::SQLITE_IOERR_READ
+            } else if n == out.len() {
                 ffi::SQLITE_OK
             } else {
                 ffi::SQLITE_IOERR_SHORT_READ
@@ -452,6 +511,10 @@ unsafe extern "C" fn x_write(
     let src = unsafe { std::slice::from_raw_parts(buf.cast::<u8>(), amount as usize) };
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
+            if state.full {
+                state.refused_writes += 1;
+                return ffi::SQLITE_FULL;
+            }
             if let Some(left) = state.writes_left {
                 if left == 0 {
                     fail_handles(state);
@@ -577,8 +640,9 @@ unsafe extern "C" fn x_shm_map(
     out: *mut *mut c_void,
 ) -> c_int {
     unsafe {
-        live(f, ffi::SQLITE_IOERR, |state, path, _| {
+        live(f, ffi::SQLITE_IOERR, |state, path, id| {
             let shm = state.shm.entry(path.to_owned()).or_default();
+            shm.mappers.insert(id);
             while extend != 0 && shm.regions.len() <= page as usize {
                 shm.regions
                     .push(vec![0_u8; size as usize].into_boxed_slice());
@@ -641,8 +705,12 @@ unsafe extern "C" fn x_shm_barrier(_f: *mut ffi::sqlite3_file) {}
 
 unsafe extern "C" fn x_shm_unmap(f: *mut ffi::sqlite3_file, delete: c_int) -> c_int {
     unsafe {
-        live(f, ffi::SQLITE_OK, |state, path, _| {
-            if delete != 0
+        live(f, ffi::SQLITE_OK, |state, path, id| {
+            let last = state.shm.get_mut(path).is_some_and(|shm| {
+                shm.mappers.remove(&id);
+                shm.mappers.is_empty()
+            });
+            if (delete != 0 || last)
                 && let Some(shm) = state.shm.remove(path)
             {
                 // Another handle on this file may still hold pointers into it.
