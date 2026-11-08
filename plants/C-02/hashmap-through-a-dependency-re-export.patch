@@ -1,0 +1,25 @@
+check: 47-determinism
+why: no trick, outside the core: the type is written as temper_host::HashMap, and hash order
+decides. Where it is really defined is a path no list names.
+
+diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
+index 807372b..cb517f0 100644
+--- a/crates/temper-host/src/lib.rs
++++ b/crates/temper-host/src/lib.rs
+@@ -4,2 +4,4 @@
+ 
++pub use std::collections::HashMap;
++
+ pub mod scope;
+diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
+index b423363..5278253 100644
+--- a/crates/temper-sim/src/lib.rs
++++ b/crates/temper-sim/src/lib.rs
+@@ -15,2 +15,7 @@
+ 
++pub fn audit_read() -> Option<u64> {
++    let m: temper_host::HashMap<u64, u64> = (0..9u64).map(|i| (i, i)).collect();
++    m.keys().next().copied()
++}
++
+ pub mod assertions;

@@ -4,7 +4,10 @@
 
 use temper_check::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use temper_check::checker::hash::sha256;
+use temper_check::loader::{BundleFile, LoadRefusal, load};
+use temper_check::loader_checks::Ceilings;
 use temper_ir::encoding::to_ir_bytes;
+use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::verdict_record::{Basis, PinnedTool, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord};
 
 /// Every step, as S-VERIFY-01 lists them.
@@ -17,10 +20,14 @@ const STEPS: &[&str] = &[
     "the vacuity and seed checks",
 ];
 
-/// The refusal while the one loader has not landed, which every later step reads from.
-const NO_LOADER: &str = "parse and type-check into canonical IR: the loader has not landed, so this step can't run";
+/// The refusal while the rules' verdicts have not landed, which every later step reads from.
+const NO_RULE_VERDICT: &str = "a verdict for every rule: the verifier has not landed, so this step can't run";
 /// A bundle whose spec is not text is refused by what reads it, whatever that comes to.
 const NOT_TEXT: &str = "parse and type-check into canonical IR: the spec is not UTF-8";
+/// A bundle the one loader refused, with what it refused it for.
+const REFUSED_BY_THE_LOADER: &str = "parse and type-check into canonical IR";
+/// What a bundle file is to the one loader: one spec, with no module source until module review lands.
+const THE_SPEC: &str = "spec.qnt";
 
 /// A bundle's content hash, in hex. It is taken over the IR's canonical form, which starts with the
 /// encoding's version, so the version, and the Temper library it versions, is inside the hash.
@@ -28,22 +35,35 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
     sha256(to_ir_bytes(&bundle.to_vec()).as_slice()).hex()
 }
 
+/// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate.
+fn load_bytes(bundle: &str) -> Result<(), LoadRefusal> {
+    let files = [BundleFile {
+        path: THE_SPEC.to_string(),
+        text: bundle.to_string(),
+    }];
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    load(&files, &ceilings).map(|_| ())
+}
+
 /// What the steps made of these bytes.
 struct Judged {
-    refused_at: &'static str,
+    refused_at: String,
     rules: Vec<RuleVerdict>,
     steps_not_run: Vec<String>,
 }
 
 fn judge(bundle: &[u8]) -> Judged {
-    let refused_at = match core::str::from_utf8(bundle) {
-        Ok(_) => NO_LOADER,
-        Err(_) => NOT_TEXT,
+    let (refused_at, steps_run) = match core::str::from_utf8(bundle).map(load_bytes) {
+        Ok(Ok(())) => (NO_RULE_VERDICT.to_string(), 1),
+        Ok(Err(refusal)) => (format!("{REFUSED_BY_THE_LOADER}: {refusal:?}"), 0),
+        Err(_) => (NOT_TEXT.to_string(), 0),
     };
     Judged {
         refused_at,
         rules: Vec::new(),
-        steps_not_run: STEPS.iter().map(ToString::to_string).collect(),
+        steps_not_run: STEPS.iter().skip(steps_run).map(ToString::to_string).collect(),
     }
 }
 
@@ -57,7 +77,7 @@ pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord
             bundle: bundle_hash(bundle),
             versions: THIS_RELEASE,
         },
-        refused_at: Some(judged.refused_at.to_string()),
+        refused_at: Some(judged.refused_at),
         rules: judged.rules,
         log_positions: Vec::new(),
         basis: Basis {

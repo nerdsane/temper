@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# A skin enters only through v2's own Rust parser and typechecker, and fails closed: each thing S-IR-02 refuses is
+# refused by the real skin for its reason at its line, a spec whose generated part was edited is refused, the
+# library's closed operators are what the skin lowers, and the pinned Quint runs as a cross-check: a file v2 takes
+# and Quint refuses, types differently or reads different state for, fails this. Every ill-typed file in the tree
+# is refused by both. The gate gives it the Quint files in this repo. Private apps stay off the gate's machines, so
+# the private corpus is held on the laptop, by `checks/49-quint-skin <corpus>`. A missing path or Quint fails this.
+# covers = ["S-IR-02"]
+# route = "structure"
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+quint_tool="$(command -v quint)" || { echo "no quint on PATH"; exit 2; }
+quint_package="$(dirname "$(readlink -f "$quint_tool")")/../.."
+case "$(node -p "require('$quint_package/package.json').version")" in
+    0.33.*) ;;
+    *) echo "Quint is not the pinned 0.33.x"; exit 2 ;;
+esac
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-quint -p temper-quint-parser -p temper-ir || exit 2
+rustc --edition 2024 -o "$built/compare" -L "dependency=$built/target/debug/deps" \
+    --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
+    --extern "temper_quint_parser=$built/target/debug/libtemper_quint_parser.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    checks/quint-skin/compare.rs || exit 2
+"$built/compare" "$PWD/checks/quint-skin" "$built" "$quint_package" "$PWD/checks/quint-skin/quint_types.js" "$@"
