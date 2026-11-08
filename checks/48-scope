@@ -24,8 +24,8 @@ exit 0
 //! run may hold what it likes:
 //! - A `static`, `thread_local!` included, holds plain constants, or a `ScopedMap` behind locks.
 //! - A shared holder (`Arc`, `Rc`, `Mutex`, `RwLock`, `OnceLock`, `LazyLock`, `Weak`, or a type of ours that
-//!   holds one) holds no map, set, cache, queue, channel end or list unless a `ScopedMap` keeps it, and that goes
-//!   through the kernel's own types, aliases and renames, through what a plain fn of theirs gives, and
+//!   holds one) holds no map, set, cache, queue, channel end or list unless a `ScopedMap` keeps it, and that
+//!   goes through the kernel's own types, aliases and renames, through what a plain fn of theirs gives, and
 //!   through one `let`. A slice and a `vec!` are lists too, and only bytes are exempt.
 //! - Nothing is leaked into a process-wide value.
 //!
@@ -1177,7 +1177,8 @@ fn handle_rules(source: &Source) -> Vec<String> {
     // A macro defined elsewhere, called here, could write a fn this check never reads.
     if tokens.iter().filter(|token| *token == "!").count() != named_in_list("!") {
         broken.push(format!(
-            "a `!` outside the listed fns: what writes a fn here must be plain code, in {KERNEL_FILE}"
+            "a `!` beyond those the listed fns hold: a macro defined elsewhere could write a fn here that this \
+             check never reads"
         ));
     }
 
@@ -1197,7 +1198,8 @@ fn handle_rules(source: &Source) -> Vec<String> {
             None => broken.push(format!(
                 "fn {} {} is not in KERNEL_FNS as written: `{}`. A new or changed fn here could re-point a handle, make \
                  one from a value, widen the door or write key text with no handle, so the list is closed, and \
-                 changing it needs the same words as loosening any check",
+                 changing it needs the same words as loosening any check. If a path has no running actor to mint \
+                 from, return blocked and say so",
                 function.name,
                 place(&function.header),
                 function.whole
