@@ -1,0 +1,8 @@
+# Read by `checks/43-one-way-out` alone, for every kernel crate: one that does not link the pinned runtime's
+# bucket client has nothing to find, and a re-export or a rename does not hide it from the compiler. The
+# boundary's own dial is found here too, which shows the rule resolves, and the script drops that one.
+disallowed-methods = [
+    { path = "temperd_s3::Bucket::execute", reason = "the bucket client is the pinned runtime's own; what the kernel keeps in a bucket goes through temper_egress::client", allow-invalid = true },
+    { path = "std::net::TcpStream::connect", reason = "only crates/temper-io/src/net.rs dials; a connection out goes through temper_egress::client" },
+    { path = "std::net::TcpStream::connect_timeout", reason = "only crates/temper-io/src/net.rs dials; a connection out goes through temper_egress::client" },
+]

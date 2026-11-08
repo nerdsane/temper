@@ -13,6 +13,12 @@
 //! - no kernel file but the boundary names a socket, and no kernel file but the boundary and the client
 //!   names a `net` path or the real network, the pinned runtime's `net` included, so nothing else can
 //!   open a connection, and no kernel file hands a connection to a program that opens one for it;
+//! - the way in is one file of the I/O crate, since the crate graph keeps `std::net` there and this entry
+//!   speaks only of connections out. It may say `std::net` and `TcpStream`, what a listener hands over,
+//!   and no other socket; a crate that serves calls it, and needs no `net` path to;
+//! - the real network does what it is asked: `open` hands on the protection it was given, the first thing
+//!   `open_socket` does is act on TLS, word for word, and its one dial comes after that. The simulator
+//!   swaps in its own network, so no scenario can ever see these lines;
 //! - the egress crate hands the boundary to no one, and hands the client on under no other path, so no
 //!   other crate can get the one from there and the rule for modules can follow the other;
 //! - the client has one parse, one connect check and one place that dials. A request needs a target,
@@ -27,23 +33,21 @@
 //! - no name or string in a kernel crate, its manifest included, says adapter or names a service, a
 //!   host or a URL with a host in it, since an endpoint comes from a bundle or from the operator.
 //!
-//! A name can't say which `execute` a call reaches, so two rules are the compiler's. Clippy resolves each
+//! A name can't say which `execute` a call reaches, so three rules are the compiler's. Clippy resolves each
 //! call, whatever it is imported as, under the settings in `checks/one-way-out/`: no kernel crate calls
-//! the runtime's bucket client, since the bytes it keeps in a bucket are door traffic, and the module
-//! host never calls the client. This reads the bucket client's source too, so a new way to call it can't
-//! go unnamed. A node's start must build a `Bucket`, and `Bucket::new` takes the SDK's own config, whose
+//! the runtime's bucket client, since the bytes it keeps in a bucket are door traffic; no kernel file but
+//! the boundary dials a `TcpStream`, however the way in hands that on, and finding the boundary's own dial
+//! shows the rule still resolves to something; and the module host never calls the client. This reads the
+//! bucket client's source too, so a new way to call it can't go unnamed. A node's start must build a `Bucket`, and `Bucket::new` takes the SDK's own config, whose
 //! name no kernel crate may say and whose crate no kernel crate may link, so no real start can do that
 //! yet: settling that is not this file's to do.
 //!
 //! What this can't see: a service missing from the list below, code for a service under a name that
 //! says nothing of it, and a URL built from pieces. The rules on the client hold its shape, word for
-//! word where it says so, and not its behaviour: a refusal still written but no longer reached, a parse
-//! that reads a host some other way, or a comparison that is wrong wait for a scenario of the door's,
-//! which needs a simulated network no scenario has yet. The rule on `net` paths is about going out and
-//! still refuses a listener, the way in. HTTPS is half this check's: `connect` asks for TLS on every
-//! `https` target, word for word, and the real network refusing that until it has TLS is the boundary's
-//! own code, which nothing here holds, since whoever builds TLS changes it. Rules about a crate not built
-//! yet start to bite when it joins the workspace.
+//! word where it says so, and not its behaviour: a refusal still written but no longer reached, as
+//! `check_address` returning early would be, or a parse that no longer calls `checked_host`, wait for a
+//! scenario of the door's, which needs a simulated network no scenario has yet. Rules about a crate not
+//! built yet start to bite when it joins the workspace.
 //!
 //! The script builds this file alone, as a program (see `reading.rs`).
 
@@ -68,6 +72,10 @@ const IO_ROOT: &str = "crates/temper-io/src/lib.rs";
 const CLIENT: &str = "crates/temper-egress/src/client.rs";
 /// The kernel's one opening onto the network.
 const BOUNDARY: &str = "crates/temper-io/src/net.rs";
+/// The one file that takes connections.
+const WAY_IN: &str = "crates/temper-io/src/listen.rs";
+/// What a listener hands over, the one socket the way in may name.
+const ACCEPTED: &str = "TcpStream";
 /// What opens a connection, whichever library it comes from.
 const SOCKETS: [&str; 9] = [
     "TcpSocket",
@@ -82,6 +90,17 @@ const SOCKETS: [&str; 9] = [
 ];
 /// What the boundary keeps to itself and the client: the real network.
 const REAL_NETWORK: &str = "OsNetwork";
+/// All the real network's `open` says: it hands on the protection it was given, so no `https` reaches the
+/// socket as something else.
+const REAL_OPEN: &str = "{ Box :: pin ( ready ( open_socket ( address , protection , within ) ) ) }";
+/// What `open_socket` does first. No scenario runs the real network, so these words are all that stand
+/// between `https` and the wire in clear. Whoever builds TLS replaces them with what the arm then does,
+/// in the same change, and the arm stays held.
+const TLS_ARM: &str = "if let Protection :: Tls { . . } = protection { return Err ( NetError :: NoTls ) ; }";
+/// The names a `TcpStream` dials by. The boundary says one of them, once, and in `open_socket`.
+const DIALS: [&str; 2] = ["connect", "connect_timeout"];
+/// How the compiler names those, which it refuses everywhere but the boundary.
+const DIAL_CALL: &str = "TcpStream::connect";
 /// What is the client under any path, which the module host may not name.
 const CLIENT_ITSELF: [&str; 2] = ["Client", "on_this_host"];
 /// What gives a guest the network, around the door, by the words the module host would say it in.
@@ -107,7 +126,7 @@ const BUCKET_CLIENT: &str = "vendor/temperd/crates/s3/src/lib.rs";
 /// below refuse. Another would be a way to call it that they don't name.
 const BUCKET_FUNCTIONS: [&str; 2] = ["new", "execute"];
 /// Clippy's settings for every kernel crate, and for the module host.
-const BUCKET_SETTINGS: &str = "checks/one-way-out/bucket";
+const KERNEL_SETTINGS: &str = "checks/one-way-out/kernel";
 const MODULE_SETTINGS: &str = "checks/one-way-out/modules";
 /// The one lint those settings turn on. It names a call as the compiler resolved it.
 const REFUSED_CALL: &str = "clippy::disallowed_methods";
@@ -146,6 +165,8 @@ const CONNECT_STEPS: [(&str, &str); 7] = [
 ];
 /// What `connect` binds once: a second would stand in for what the steps above hold.
 const CONNECT_BINDS_ONCE: [&str; 2] = ["addresses", "protection"];
+/// All `is_same_place` says, since either half alone would let another place pass for the one checked.
+const SAME_PLACE: &str = "{ one . ip ( ) . to_canonical ( ) = = other . ip ( ) . to_canonical ( ) & & one . port ( ) = = other . port ( ) }";
 /// What `check_address` tests, each by the words it says it in. A test gone is an address that passes,
 /// and one written without the first would let an IPv4 address through as IPv6. More may join them.
 const ADDRESS_TESTS: [&str; 8] = [
@@ -243,13 +264,13 @@ fn check() -> Result<Vec<String>> {
         let chosen = kernel.iter().filter(|member| wanted(member));
         chosen.map(|member| member.name.clone()).collect()
     };
-    let lints = [
-        (names_of(&|_| true), BUCKET_SETTINGS),
-        (names_of(&|member| member.name == MODULE_HOST), MODULE_SETTINGS),
+    let lints: [(Vec<String>, &str, fn(Vec<String>) -> Vec<String>); 2] = [
+        (names_of(&|_| true), KERNEL_SETTINGS, but_the_boundarys_dial),
+        (names_of(&|member| member.name == MODULE_HOST), MODULE_SETTINGS, |found| found),
     ];
-    for (crates, settings) in lints {
+    for (crates, settings, kept) in lints {
         match refused_calls(root, &crates, settings) {
-            Ok(found) => broken.extend(found),
+            Ok(found) => broken.extend(kept(found)),
             // What is already broken may be why it did not build, and that is what to say.
             Err(error) if broken.is_empty() => return Err(error),
             Err(_) => {}
@@ -400,21 +421,23 @@ fn no_client_below_the_door(graph: &Json, clients: &[String]) -> Vec<String> {
 fn no_way_to_a_socket(file: &str, tokens: &[String]) -> Vec<String> {
     let mut found = BTreeSet::new();
     if file != BOUNDARY {
-        for token in tokens.iter().filter(|token| SOCKETS.contains(&token.as_str())) {
+        let is_way_in = file == WAY_IN;
+        let sockets = tokens.iter().filter(|token| SOCKETS.contains(&token.as_str()));
+        for token in sockets.filter(|token| !is_way_in || *token != ACCEPTED) {
             found.insert(format!("{token} opens a connection; only {BOUNDARY} may"));
         }
         if file != CLIENT {
             if tokens.iter().any(|token| token == REAL_NETWORK) {
                 found.insert(format!("{REAL_NETWORK} is the real network; only {CLIENT} may use it"));
             }
-            found.extend(net_paths(tokens));
+            found.extend(net_paths(tokens, is_way_in));
         }
     }
     found.into_iter().collect()
 }
 
-/// Every `net` a path goes through, or a `use` brings in.
-fn net_paths(tokens: &[String]) -> Vec<String> {
+/// Every `net` a path goes through, or a `use` brings in. The way in may also say the standard library's.
+fn net_paths(tokens: &[String], is_way_in: bool) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let in_a_use = use_statements(tokens);
     let mut found = Vec::new();
@@ -433,14 +456,14 @@ fn net_paths(tokens: &[String]) -> Vec<String> {
         };
         // `core`'s `net` is only address types. The pinned runtime's is its transport, and what a node
         // needs to configure that, it has from the crate's root.
-        if root != "core" {
+        if root != "core" && !(is_way_in && root == "std") {
             let how = if root.is_empty() {
                 "a `use` of net".to_string()
             } else {
                 format!("the path {root}::net")
             };
             found.push(format!(
-                "{how} reaches the network; only {CLIENT} may, through {BOUNDARY}"
+                "{how} reaches the network; only {CLIENT} may, through {BOUNDARY}, and what takes a connection goes in {WAY_IN}"
             ));
         }
     }
@@ -718,6 +741,11 @@ fn the_client(root: &Path) -> Vec<String> {
             "{BOUNDARY} opens no socket, so what opens one is somewhere else"
         ));
     }
+    broken.extend(
+        the_real_network(&boundary)
+            .into_iter()
+            .map(|line| format!("{BOUNDARY}: {line}")),
+    );
     if !paths_under(&client, "temper_io")
         .iter()
         .any(|path| path.starts_with("net::"))
@@ -741,6 +769,42 @@ fn declares_module(tokens: &[String], name: &str) -> bool {
     tokens
         .windows(3)
         .any(|three| three[0] == "mod" && three[1] == name && three[2] == ";")
+}
+
+/// `connect` asks for TLS on every `https` target. This holds the other side of that: what it asked for
+/// reaches the socket, and the socket acts on it before it dials.
+fn the_real_network(tokens: &[String]) -> Vec<String> {
+    let mut broken = Vec::new();
+    let real = body_of(tokens, "for", REAL_NETWORK).unwrap_or_default();
+    match function(real, "open").as_slice() {
+        [(_, _, body)] if says(body, REAL_OPEN) => {}
+        _ => broken.push(format!(
+            "{REAL_NETWORK}'s open does not say `{REAL_OPEN}`, so https may not reach the socket as https"
+        )),
+    }
+    if tokens.iter().filter(|token| *token == "open_socket").count() != 2 {
+        broken.push("open_socket is reached from somewhere but open, which can tell it another protection".to_string());
+    }
+    let sockets = function(tokens, "open_socket");
+    let [(_, _, body)] = sockets.as_slice() else {
+        broken.push(format!("{} open_socket functions; the boundary has one", sockets.len()));
+        return broken;
+    };
+    // Past the opening brace.
+    let first = body.get(1..=TLS_ARM.split_whitespace().count()).unwrap_or_default();
+    if !says(first, TLS_ARM) {
+        broken.push(format!(
+            "open_socket does not start with `{TLS_ARM}`, so https can go out in clear"
+        ));
+    }
+    let dials = |tokens: &[String]| {
+        let named = tokens.iter().filter(|token| DIALS.contains(&token.as_str()));
+        named.count()
+    };
+    if dials(tokens) != 1 || dials(body) != 1 {
+        broken.push("the boundary dials from one place, in open_socket, after it acts on TLS".to_string());
+    }
+    broken
 }
 
 /// Each function of this name: where its `fn` is, its header up to its body, and its body.
@@ -792,6 +856,11 @@ fn holds(tokens: &[String], words: &str) -> bool {
         .any(|run| run.iter().zip(&words).all(|(token, word)| token == word))
 }
 
+/// Are these tokens these words, spaced apart, and nothing else?
+fn says(tokens: &[String], words: &str) -> bool {
+    tokens.iter().map(String::as_str).eq(words.split_whitespace())
+}
+
 /// Where the first call of `name` is in these tokens.
 fn first_call(tokens: &[String], name: &str) -> Option<usize> {
     tokens.windows(2).position(|two| two[0] == name && two[1] == "(")
@@ -837,8 +906,10 @@ fn one_door_in_the_client(tokens: &[String]) -> Vec<String> {
 
     let comparisons = function(tokens, "is_same_place");
     match comparisons.as_slice() {
-        [(_, _, body)] if holds(body, "= =") && holds(body, "ip") && holds(body, "port") => {}
-        [_] => broken.push("is_same_place compares no address and port, so it is no check".to_string()),
+        [(_, _, body)] if says(body, SAME_PLACE) => {}
+        [_] => broken.push(format!(
+            "is_same_place does not say `{SAME_PLACE}`, so another place can pass for the one checked"
+        )),
         _ => broken.push(format!(
             "{} is_same_place functions; the client has one",
             comparisons.len()
@@ -1053,7 +1124,7 @@ fn the_bucket_client(root: &Path) -> Vec<String> {
     let public = public_functions(&tokens);
     if !tokens.is_empty() && public != BUCKET_FUNCTIONS {
         broken.push(format!(
-            "{BUCKET_CLIENT} offers {public:?}; {BUCKET_SETTINGS} knows {BUCKET_FUNCTIONS:?}, and must refuse any new way to call it"
+            "{BUCKET_CLIENT} offers {public:?}; {KERNEL_SETTINGS} knows {BUCKET_FUNCTIONS:?}, and must refuse any new way to call it"
         ));
     }
     if body_of(&tokens, "struct", "Bucket").is_some_and(|body| body.iter().any(|token| token == "pub")) {
@@ -1062,6 +1133,19 @@ fn the_bucket_client(root: &Path) -> Vec<String> {
         ));
     }
     broken
+}
+
+/// What clippy refused in every kernel crate, but for the boundary's own dial, which `the_boundary` holds.
+/// That it found that one shows it read the rule, so a rule that resolves to nothing can't pass.
+fn but_the_boundarys_dial(found: Vec<String>) -> Vec<String> {
+    let is_the_dial = |line: &String| line.starts_with(BOUNDARY) && line.contains(DIAL_CALL);
+    let (own, mut others): (Vec<String>, Vec<String>) = found.into_iter().partition(is_the_dial);
+    if own.is_empty() {
+        others.push(format!(
+            "the compiler found no {DIAL_CALL} in {BOUNDARY}, so it would find none anywhere"
+        ));
+    }
+    others
 }
 
 /// Every call clippy refuses in these crates under these settings. The settings' paths are the only ones
