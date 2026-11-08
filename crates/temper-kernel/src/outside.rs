@@ -58,7 +58,7 @@ pub enum OutsideChange {
 fn fields_with_word(word: &str) -> Result<BTreeMap<Name, Value>, InputError> {
     Ok(BTreeMap::from([(
         Name::parse(CHANGE_FIELD)?,
-        Value::Text(String::from(word)),
+        Value::Text(word.into()),
     )]))
 }
 
@@ -84,7 +84,7 @@ impl OutsideChange {
         }
         Ok(WrittenRecord {
             record: Name::parse(OUTSIDE_CHANGE_RECORD)?,
-            id: OpaqueId::new(named),
+            id: OpaqueId::parse(&named)?,
             fields,
         })
     }
@@ -98,7 +98,8 @@ impl OutsideChange {
         let Some(Value::Text(word)) = field(CHANGE_FIELD)? else {
             return Err(misread);
         };
-        let named = written.id.as_str();
+        let named = written.id.to_string();
+        let named = named.as_str();
         let blob = || match field(BLOB_FIELD)? {
             Some(Value::Blob(blob)) if hex_of(&blob.hash) == named => Ok(blob.clone()),
             Some(_) | None => Err(misread),

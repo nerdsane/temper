@@ -826,13 +826,13 @@ fn written_records(moved: &Moved) -> Result<Vec<WrittenRecord>, MachineError> {
             return Err(MachineError(format!(
                 "a move wrote a {} and left none at {}",
                 record.as_str(),
-                id.as_str()
+                id
             )));
         };
         written.push(WrittenRecord {
             record: record.clone(),
             id: id.clone(),
-            fields: fields.clone(),
+            fields: fields.iter().map(|(name, value)| (name.clone(), value.clone())).collect(),
         });
     }
     Ok(written)
@@ -1035,7 +1035,7 @@ impl MoveMachine {
         let position = log.last_position();
         let reply = match (log.records.record(&request.record, &request.id), position) {
             (Some(fields), Some(position)) => ReadReply::Found {
-                fields: fields.clone(),
+                fields: fields.iter().map(|(name, value)| (name.clone(), value.clone())).collect(),
                 position,
             },
             _ => ReadReply::Absent { position },
@@ -1086,9 +1086,9 @@ impl MoveMachine {
         let stored = Stored::at(log.commit_time(txn.now()), log.next_due());
         let request = MoveRequest {
             action: Name::parse(KERNEL_COMMIT)?,
-            record: OpaqueId::new(String::new()),
+            record: OpaqueId::parse(PLATFORM)?,
             input: Vec::new(),
-            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+            principal: Principal::verified(CallerKind::Platform, OpaqueId::parse(PLATFORM)?, None),
             key: String::new(),
             trace_context: Vec::new(),
             platform_positions: Vec::new(),

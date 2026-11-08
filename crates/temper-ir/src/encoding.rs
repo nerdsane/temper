@@ -224,7 +224,7 @@ fn push_lowest_byte(value: u64, out: &mut Vec<u8>)
 }
 
 /// Appends a `u64`'s form.
-pub(crate) fn write_u64(value: u64, out: &mut Vec<u8>)
+pub fn write_u64(value: u64, out: &mut Vec<u8>)
 //@ ensures final(out)@ == old(out)@ + highest_first(value),
 {
     push_lowest_byte(value >> 56, out);
@@ -303,7 +303,7 @@ pub(crate) fn read_u64(input: &[u8], at: usize) -> Result<(u64, usize), InputErr
 }
 
 /// Appends some bytes' form.
-pub(crate) fn write_bytes(bytes: &[u8], out: &mut Vec<u8>)
+pub fn write_bytes(bytes: &[u8], out: &mut Vec<u8>)
 //@ ensures final(out)@ == old(out)@ + counted(bytes@),
 {
     write_count(bytes.len(), out);
