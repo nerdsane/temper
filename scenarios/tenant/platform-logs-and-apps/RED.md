@@ -21,3 +21,4 @@ Each waits on a machine that is not there, so no scenario here can run it. Whoev
 - The key table's objects: the store that holds them has no shell yet, so a key's destruction shows only as its `KeyDestroyed` in the commit, not as a key that no longer opens, and the 90 days stay out of reach.
 - An owner who is not the installer: current owners are grants in the control actor, which runs on no simulator yet, so these scenarios' owner is always the one who installed the app.
 - S-TENANT-09's default that a message a deleted app already sent still lands, and its outcome is dropped and counted: it needs messages between apps (S-WORK-06).
+- S-LOG-11's chaining: a commit row holds no chain yet (S-LOG-07), so no scenario here looks at one. These hold a platform log to the one commit schema, whole positions and fencing across a change of holder, and its chain goes unchecked until the commit row has one.
