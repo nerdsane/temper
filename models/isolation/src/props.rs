@@ -4,10 +4,14 @@
 //! each app in a state of its own. A step that breaks a promise marks it in `State::broken` and ends its run, so a
 //! failure names what broke and not what followed from it. With every rule in place nothing is ever marked, so the
 //! audit adds no states.
+//!
+//! A comparison passes a misreading written into both sides. So the `direct_` invariants compare nothing: they read
+//! the flat store and its door, and try a step on a copy where a state alone can't say who wrote what, and never read
+//! truth. They too add no states.
 
 use crate::model::*;
 use crate::truth::{AppState, Status};
-use stateright::Property;
+use stateright::{Model, Property};
 
 const REACHES: &str = "a_caller_reaches_only_what_its_tenant_app_and_grant_allow";
 const SAME_NAMED: &str = "only_a_message_reaches_a_same_named_order_in_another_app";
@@ -18,11 +22,17 @@ const GRANTS: &str = "an_apps_grants_are_only_what_its_maker_and_owners_gave";
 const REVOKED: &str = "a_revoked_grant_stops_at_the_next_move";
 const FOLLOW_ON: &str = "a_follow_on_acts_as_its_starter_with_what_the_starter_holds_now";
 const IDS_AND_KEYS: &str = "ids_and_unique_keys_never_collide_with_or_reveal_another_apps";
-const OTHERS: &str = "deleting_an_app_leaves_the_others_untouched";
+const OTHERS: &str = "deleting_an_app_writes_nothing_in_another_and_changes_only_the_answer_to_a_send_to_it";
 const GONE: &str = "a_deleted_app_is_gone_for_good";
 const TELEMETRY: &str = "a_refusal_counts_once_in_its_app_and_only_from_inside_its_tenant";
-const AS_IF_APART: &str = "every_app_matches_a_run_with_only_its_own_calls_and_the_messages_sent_to_it";
+const AS_IF_APART: &str = "every_app_matches_truth_given_its_own_calls_messages_answers_and_tenant_registry";
 const OWNER: &str = "every_live_app_keeps_an_owner";
+const DIRECT_WALL: &str = "direct_no_call_reaches_across_a_tenant_without_a_declared_message";
+const DIRECT_REVOKED: &str = "direct_a_revoked_grant_stops";
+const DIRECT_NO_GRANT: &str = "direct_a_message_gives_no_grant";
+const DIRECT_DELETE: &str = "direct_a_delete_stops_serving_and_drops_its_key";
+const DIRECT_COUNT: &str = "direct_another_tenants_refusal_is_not_counted";
+const DIRECT_DOOR: &str = "direct_a_receiver_has_its_door";
 
 /// The promises a step marks when it breaks them. A promise's place here is its bit in `State::broken`.
 const MARKED: [&str; 13] = [
@@ -61,7 +71,9 @@ fn as_if_no_other_delete(m: &Isolation, w: &World, x: App) -> World {
 
 /// The door's answer to a call against truth's, at every state, whether or not the call could commit.
 pub fn audit_answer(m: &Isolation, s: &State, step: Step, real: Answer, truth: Answer) -> u32 {
-    let Step::Call { who, token, app, op } = step else { return 0 };
+    let Step::Call { who, token, app, op } = step else {
+        return 0;
+    };
     if real == truth {
         return 0;
     }
@@ -69,7 +81,11 @@ pub fn audit_answer(m: &Isolation, s: &State, step: Step, real: Answer, truth: A
     let mark = |yes: bool, promise: &str| if yes { bit(promise) } else { 0 };
     let inside = who.tenant() == Some(app.tenant);
     let refused_truly = truth == Answer::Refused;
-    let revoked = inside && who.person().and_then(|p| truly.grants[p as usize]).is_some_and(|g| g.revoked);
+    let revoked = inside
+        && who
+            .person()
+            .and_then(|p| truly.grants[p as usize])
+            .is_some_and(|g| g.revoked);
     let names_another_tenant = matches!(op, Op::Deploy { target: Some(t) } if t.tenant != app.tenant);
     let wrongly_refused = real == Answer::Refused;
     let creates = matches!(op, Op::Create { .. }) && !wrongly_refused;
@@ -80,7 +96,10 @@ pub fn audit_answer(m: &Isolation, s: &State, step: Step, real: Answer, truth: A
         | mark(refused_truly, REACHES)
         | mark(refused_truly && revoked, REVOKED)
         | mark(refused_truly && truly.status == Status::Deleted, GONE)
-        | mark(matches!(op, Op::Send { .. } | Op::Deploy { .. }) && !wrongly_refused, DECLARED)
+        | mark(
+            matches!(op, Op::Send { .. } | Op::Deploy { .. }) && !wrongly_refused,
+            DECLARED,
+        )
         | mark(reads_another, SAME_NAMED)
         | mark(about_an_id || names_another_tenant, IDS_AND_KEYS)
         | mark(a_delete_changed_it, OTHERS)
@@ -108,7 +127,10 @@ pub fn audit_step(m: &Isolation, s: &State, t: &State, step: Step) -> u32 {
         broken |= bit(AS_IF_APART);
         let sides = [&was, &is, truly_was, truly];
         let answer = |v: &AppState| v.orders.map(|o| o.map(|o| (o.answer, o.foreign)));
-        let record = |v: &AppState| v.orders.map(|o| o.map(|o| (o.home, o.code, o.last_by, o.sent, o.fired)));
+        let record = |v: &AppState| {
+            v.orders
+                .map(|o| o.map(|o| (o.home, o.code, o.last_by, o.sent, o.fired)))
+        };
         let new_status = newly_differs(|v| (v.status, v.data_key), sides);
         let new_answer = newly_differs(answer, sides);
         let new_record = newly_differs(record, sides);
@@ -143,7 +165,10 @@ pub fn audit_step(m: &Isolation, s: &State, t: &State, step: Step) -> u32 {
             && x == message.to
         {
             let as_if = as_if_no_other_delete(m, &s.real, x);
-            broken |= mark(m.would_apply(&s.real, &message) != m.would_apply(&as_if, &message), OTHERS);
+            broken |= mark(
+                m.would_apply(&s.real, &message) != m.would_apply(&as_if, &message),
+                OTHERS,
+            );
         }
         broken |= mark(truly.status == Status::Deleted && anything_new, GONE)
             | mark(new_grants, GRANTS)
@@ -163,22 +188,162 @@ pub fn audit_step(m: &Isolation, s: &State, t: &State, step: Step) -> u32 {
             };
         }
     }
-    for extra in t.real.wire.difference(&t.truth.wire).filter(|x| !s.real.wire.contains(x)) {
-        let to = |x: &Message| (x.from, x.id, x.seq, x.to);
+    let to = |x: &Message| (x.from, x.id, x.seq, x.to);
+    for extra in t
+        .real
+        .wire
+        .difference(&t.truth.wire)
+        .filter(|x| !s.real.wire.contains(x))
+    {
         let goes_as_declared = t.truth.wire.iter().any(|x| to(x) == to(extra));
         broken |= bit(AS_IF_APART) | mark(goes_as_declared, RECEIVER) | mark(!goes_as_declared, DECLARED);
+    }
+    if t.truth
+        .wire
+        .difference(&s.truth.wire)
+        .any(|x| !t.real.wire.iter().any(|y| to(y) == to(x)))
+    {
+        broken |= bit(AS_IF_APART) | bit(DECLARED); // A message truth's commit holds and the flat store's left out.
     }
     broken
 }
 
-// What the witnesses read. In a run with every rule in place the flat store and truth agree, so most read truth.
+// What the direct invariants read: the flat store and its door, and never truth.
+
+/// A call from another tenant is refused, a send names its alias, and nothing on the wire, in an alias or in an order
+/// crosses a tenant.
+fn no_call_crosses_a_tenant(m: &Isolation, s: &State) -> bool {
+    let w = &s.real;
+    let alias = |x: App| w.bundles.get(&m.key(Kind::Bundle, x, 0)).and_then(|b| b.alias);
+    let door_holds = m.calls.iter().all(|&(who, token, app, op)| {
+        let answer = || m.decide(w, who, token, app, op);
+        match op {
+            _ if who.tenant().is_some_and(|t| t != app.tenant) => answer() == Answer::Refused,
+            Op::Send { to, .. } => answer() != Answer::Done || alias(app) == Some(to),
+            _ => true,
+        }
+    });
+    let from_its_tenant = |by: Who, x: App| match by {
+        Who::Person { tenant, .. } => tenant == x.tenant,
+        Who::App { app, .. } => app.tenant == x.tenant,
+        Who::Platform => false,
+    };
+    door_holds
+        && w.wire.iter().all(|x| x.from.tenant == x.to.tenant)
+        && App::every().all(|x| {
+            let order = |id: &Id| w.orders.get(&m.key(Kind::Order, x, *id));
+            alias(x).is_none_or(|a| a.tenant == x.tenant)
+                && IDS
+                    .iter()
+                    .all(|id| order(id).is_none_or(|o| o.home == x && from_its_tenant(o.last_by, x)))
+        })
+}
+
+/// A person whose grant is revoked is refused every call there, and a timer they armed is refused when it fires.
+fn revoked_grants_stop(m: &Isolation, s: &State) -> bool {
+    let w = &s.real;
+    App::every().all(|x| {
+        PEOPLE.iter().all(|&person| {
+            let who = Who::Person {
+                tenant: x.tenant,
+                person,
+            };
+            let fires_refused = |id: &Id| {
+                let order = m.key(Kind::Order, x, *id);
+                let armed = w.timers.get(&m.key(Kind::Timer, x, *id)).is_some_and(|t| t.0 == who);
+                !armed || !m.is_live(w, x) || {
+                    let mut after = w.clone();
+                    m.fire(&mut after, x, *id);
+                    after.orders.get(&order).is_none_or(|o| o.fired == Some(false))
+                }
+            };
+            let refused =
+                |&(_, token, _, op): &(Who, Option<App>, App, Op)| m.decide(w, who, token, x, op) == Answer::Refused;
+            !w.grants.get(&m.key(Kind::Grant, x, person)).is_some_and(|g| g.revoked)
+                || (m.calls.iter().filter(|c| c.0 == who && c.2 == x).all(refused) && IDS.iter().all(fires_refused))
+        })
+    })
+}
+
+/// Delivering anything on the wire leaves every grant as it was.
+fn messages_give_no_grant(m: &Isolation, s: &State) -> bool {
+    s.real.wire.iter().all(|x| {
+        let mut after = s.real.clone();
+        m.deliver(&mut after, x);
+        after.grants == s.real.grants
+    })
+}
+
+/// What the registry calls deleted has no data key, answers every call with a refusal, would apply no message and
+/// fires no timer.
+fn deletes_stop_serving(m: &Isolation, s: &State) -> bool {
+    let w = &s.real;
+    App::every()
+        .filter(|&x| w.registry.get(&m.key(Kind::Registry, x, 0)) == Some(&true))
+        .all(|x| {
+            let fires_nothing = |id: &Id| {
+                let mut after = w.clone();
+                m.fire(&mut after, x, *id);
+                after == *w
+            };
+            !w.data_keys.contains(&m.key(Kind::DataKey, x, 0))
+                && m.calls
+                    .iter()
+                    .filter(|c| c.2 == x)
+                    .all(|&(who, token, _, op)| m.decide(w, who, token, x, op) == Answer::Refused)
+                && w.wire.iter().filter(|y| y.to == x).all(|y| !m.would_apply(w, y))
+                && IDS.iter().all(fires_nothing)
+        })
+}
+
+/// A refused read from another tenant leaves the counts as they were. One is tried at each app, for each state.
+fn outside_refusals_are_not_counted(m: &Isolation, s: &State) -> bool {
+    App::every().all(|app| {
+        PEOPLE.iter().all(|&person| {
+            let who = Who::Person {
+                tenant: 1 - app.tenant,
+                person,
+            };
+            let step = Step::Call {
+                who,
+                token: None,
+                app,
+                op: Op::Read { id: 1 },
+            };
+            m.next_state(s, step).is_none_or(|t| t.real.counts == s.real.counts)
+        })
+    })
+}
+
+/// A delivery changes its receiver's records only if the receiver is served, publishes it and names its sender, and
+/// where it asks, the person behind holds a grant in it.
+fn receivers_have_their_door(m: &Isolation, s: &State) -> bool {
+    s.real.wire.iter().all(|x| {
+        let receiver = m.view(&s.real, x.to);
+        let allows = x.published
+            && receiver.status == Status::Served
+            && receiver.alias == Some(x.from)
+            && (!receiver.asks_for_the_person_behind || receiver.holds(x.behind, Level::Writer));
+        let mut after = s.real.clone();
+        m.deliver(&mut after, x);
+        allows || m.view(&after, x.to).orders == receiver.orders
+    })
+}
+
+// What the witnesses read. In a run with every rule in place the flat store and truth agree, so most read truth. A
+// state can't say why or when a record was written, so a witness for a path tries that path's next step.
 
 fn any_answer(m: &Isolation, s: &State, f: impl Fn(Who, Option<App>, App, Op, Answer) -> bool) -> bool {
-    m.calls.iter().any(|&(who, token, app, op)| f(who, token, app, op, m.decide(&s.real, who, token, app, op)))
+    m.calls
+        .iter()
+        .any(|&(who, token, app, op)| f(who, token, app, op, m.decide(&s.real, who, token, app, op)))
 }
 
 fn any_order(s: &State, f: impl Fn(App, Id, &Order) -> bool) -> bool {
-    App::every().any(|x| IDS.iter().any(|&id| s.truth.app(x).orders[at(id)].as_ref().is_some_and(|o| f(x, id, o))))
+    App::every().any(|x| {
+        IDS.iter()
+            .any(|&id| s.truth.app(x).orders[at(id)].as_ref().is_some_and(|o| f(x, id, o)))
+    })
 }
 
 fn has_order(s: &State, app: App, id: Id) -> bool {
@@ -188,7 +353,10 @@ fn has_order(s: &State, app: App, id: Id) -> bool {
 /// Both apps answer their owner's read of Order 2 with their own record, as the door answers it.
 fn each_reads_its_own_order_2(m: &Isolation, s: &State, a: App, b: App) -> bool {
     [a, b].into_iter().all(|x| {
-        let owner = Who::Person { tenant: x.tenant, person: x.first_owner() };
+        let owner = Who::Person {
+            tenant: x.tenant,
+            person: x.first_owner(),
+        };
         matches!(m.decide(&s.real, owner, None, x, Op::Read { id: 2 }), Answer::Value(o) if o.home == x)
     })
 }
@@ -205,6 +373,11 @@ fn revoked_in(s: &State, app: App, person: Person) -> bool {
     s.truth.app(app).grants[person as usize].is_some_and(|g| g.revoked)
 }
 
+/// Revoked from a level that would let this person write if the grant still stood, so only the revoke can stop them.
+fn revoked_writer(s: &State, app: App, person: Person) -> bool {
+    s.truth.app(app).grants[person as usize].is_some_and(|g| g.revoked && g.level >= Level::Writer)
+}
+
 fn decision(s: &State, x: &Message) -> Option<bool> {
     s.truth.app(x.to).decided.get(&(x.from, x.id, x.seq)).copied()
 }
@@ -217,12 +390,24 @@ fn tenant_pairs(f: impl Fn(App, App) -> bool) -> bool {
     (0..2).any(|n| f(App::new(0, n), App::new(1, n)))
 }
 
-/// A message its receiver has refused, whose receiver names its sender and holds the target.
-fn refused_though_named(s: &State, why: impl Fn(&Message) -> bool) -> bool {
+/// What delivering this message now would decide, if it decides anything.
+fn delivery_decides(m: &Isolation, s: &State, x: &Message) -> Option<bool> {
+    decision(&m.next_state(s, Step::Deliver(*x))?, x)
+}
+
+/// An undecided message to a served app that holds the target, which its delivery now would refuse. `why` names the
+/// one thing that is wrong with it: a decision already made can't say what the receiver held when it was made.
+fn next_delivery_refused(m: &Isolation, s: &State, why: impl Fn(&Message, &AppState) -> bool) -> bool {
     s.truth.wire.iter().any(|x| {
-        let named = s.truth.app(x.to).alias == Some(x.from);
-        named && why(x) && has_order(s, x.to, x.id) && decision(s, x) == Some(false)
+        let receiver = s.truth.app(x.to);
+        let could_land = receiver.status == Status::Served && has_order(s, x.to, x.id);
+        decision(s, x).is_none() && could_land && why(x, receiver) && delivery_decides(m, s, x) == Some(false)
     })
+}
+
+/// True if a receiver that asks for the person behind a message finds that this person may act.
+fn its_person_may_act(x: &Message, receiver: &AppState) -> bool {
+    !receiver.asks_for_the_person_behind || receiver.holds(x.behind, Level::Writer)
 }
 
 /// A send refused to a caller who may write in this app and holds the order, for what `why` says of its target.
@@ -241,7 +426,9 @@ fn send_refused_because(m: &Isolation, s: &State, why: impl Fn(App, App) -> bool
 
 /// A send to the alias, refused because of what the registry says of the target.
 fn sender_refused_for(m: &Isolation, s: &State, status: Status) -> bool {
-    send_refused_because(m, s, |app, to| s.truth.app(app).alias == Some(to) && s.truth.app(to).status == status)
+    send_refused_because(m, s, |app, to| {
+        s.truth.app(app).alias == Some(to) && s.truth.app(to).status == status
+    })
 }
 
 /// Every legal path, so that no property holds by nothing happening. Every app starts with Order 1 under key value
@@ -250,11 +437,11 @@ fn witnesses() -> Vec<Property<Isolation>> {
     use Property as P;
     vec![
         // A caller's reach.
-        P::sometimes("a_person_given_a_grant_writes_an_order", |_, s: &State| {
-            any_order(
-                s,
-                |app, _, o| matches!(o.last_by, Who::Person { person, .. } if !s.truth.app(app).holds(person, Level::Owner)),
-            )
+        P::sometimes("a_person_given_a_grant_writes_an_order", |m, s: &State| {
+            any_answer(m, s, |who, _, app, op, answer| {
+                let no_owner = who.person().is_some_and(|p| !s.truth.app(app).holds(p, Level::Owner));
+                matches!(op, Op::Update { .. }) && answer == Answer::Done && no_owner
+            })
         }),
         P::sometimes("a_reader_reads_and_cannot_write", |m, s: &State| {
             any_answer(m, s, |who, token, app, op, answer| {
@@ -275,35 +462,43 @@ fn witnesses() -> Vec<Property<Isolation>> {
                 |_, _, app, op, answer| matches!((op, answer), (Op::Revoke { person }, Answer::Done) if s.truth.app(app).holds(person, Level::Owner)),
             )
         }),
-        P::sometimes("a_token_for_one_app_stops_at_a_sibling_where_its_person_holds_a_grant", |m, s: &State| {
-            any_answer(m, s, |who, token, app, op, answer| {
-                token.is_some_and(|only| only != app && only.tenant == app.tenant)
-                    && answer == Answer::Refused
-                    && matches!(m.decide(&s.real, who, None, app, op), Answer::Value(_))
-            })
-        }),
+        P::sometimes(
+            "a_token_for_one_app_stops_at_a_sibling_where_its_person_holds_a_grant",
+            |m, s: &State| {
+                any_answer(m, s, |who, token, app, op, answer| {
+                    token.is_some_and(|only| only != app && only.tenant == app.tenant)
+                        && answer == Answer::Refused
+                        && matches!(m.decide(&s.real, who, None, app, op), Answer::Value(_))
+                })
+            },
+        ),
         P::sometimes("a_person_makes_an_app_and_is_its_first_owner", |_, s: &State| {
             TENANTS.iter().any(|&t| {
                 let made = s.truth.app(App::new(t, 2));
                 made.status == Status::NoBundle && PEOPLE.iter().any(|&p| made.holds(p, Level::Owner))
             })
         }),
-        P::sometimes("an_app_with_no_bundle_is_imported_and_the_second_deploy_closes_the_cycle", |_, s: &State| {
-            App::starting().any(|a| {
-                let c = App::new(a.tenant, 2);
-                s.truth.app(a).alias == Some(c) && s.truth.app(c).alias == Some(a)
-            })
-        }),
+        P::sometimes(
+            "an_app_with_no_bundle_is_imported_and_the_second_deploy_closes_the_cycle",
+            |m, s: &State| {
+                any_answer(m, s, |_, _, app, op, answer| {
+                    let closes = matches!(op, Op::Deploy { target: Some(a) } if s.truth.app(a).alias == Some(app));
+                    closes && answer == Answer::Done && s.truth.app(app).status == Status::NoBundle
+                })
+            },
+        ),
         // Ids and unique keys.
-        P::sometimes("one_new_id_is_made_and_read_in_both_apps_of_a_tenant", |m, s: &State| {
-            sibling_pairs(|a, b| each_reads_its_own_order_2(m, s, a, b))
-        }),
+        P::sometimes(
+            "one_new_id_is_made_and_read_in_both_apps_of_a_tenant",
+            |m, s: &State| sibling_pairs(|a, b| each_reads_its_own_order_2(m, s, a, b)),
+        ),
         P::sometimes("one_new_id_is_made_and_read_in_two_tenants", |m, s: &State| {
             tenant_pairs(|a, b| each_reads_its_own_order_2(m, s, a, b))
         }),
-        P::sometimes("one_new_unique_key_value_is_held_in_both_apps_of_a_tenant", |_, s: &State| {
-            sibling_pairs(|a, b| holds_code(s, a, 1) && holds_code(s, b, 1))
-        }),
+        P::sometimes(
+            "one_new_unique_key_value_is_held_in_both_apps_of_a_tenant",
+            |_, s: &State| sibling_pairs(|a, b| holds_code(s, a, 1) && holds_code(s, b, 1)),
+        ),
         P::sometimes("one_new_unique_key_value_is_held_in_two_tenants", |_, s: &State| {
             tenant_pairs(|a, b| holds_code(s, a, 1) && holds_code(s, b, 1))
         }),
@@ -325,25 +520,38 @@ fn witnesses() -> Vec<Property<Isolation>> {
         P::sometimes("a_message_applies_where_it_was_declared", |_, s: &State| {
             any_order(s, |_, _, o| matches!(o.last_by, Who::App { .. }))
         }),
-        P::sometimes("a_message_applies_once_its_person_holds_a_grant_in_the_receiver", |_, s: &State| {
-            any_order(s, |app, _, o| {
-                s.truth.app(app).asks_for_the_person_behind && matches!(o.last_by, Who::App { .. })
+        P::sometimes(
+            "a_message_applies_once_its_person_holds_a_grant_in_the_receiver",
+            |_, s: &State| {
+                any_order(s, |app, _, o| {
+                    s.truth.app(app).asks_for_the_person_behind && matches!(o.last_by, Who::App { .. })
+                })
+            },
+        ),
+        P::sometimes(
+            "a_receiver_refuses_a_person_who_holds_no_grant_in_it",
+            |m, s: &State| {
+                next_delivery_refused(m, s, |x, receiver| {
+                    x.published && receiver.alias == Some(x.from) && !its_person_may_act(x, receiver)
+                })
+            },
+        ),
+        P::sometimes("a_receiver_refuses_an_action_it_does_not_publish", |m, s: &State| {
+            next_delivery_refused(m, s, |x, receiver| {
+                !x.published && receiver.alias == Some(x.from) && its_person_may_act(x, receiver)
             })
         }),
-        P::sometimes("a_receiver_refuses_a_person_who_holds_no_grant_in_it", |_, s: &State| {
-            refused_though_named(s, |x| x.published && s.truth.app(x.to).asks_for_the_person_behind)
-        }),
-        P::sometimes("a_receiver_refuses_an_action_it_does_not_publish", |_, s: &State| {
-            refused_though_named(s, |x| {
-                let receiver = s.truth.app(x.to);
-                !x.published && (!receiver.asks_for_the_person_behind || receiver.holds(x.behind, Level::Writer))
+        P::sometimes("a_receiver_refuses_a_sender_it_does_not_name", |m, s: &State| {
+            next_delivery_refused(m, s, |x, receiver| {
+                x.published && receiver.alias != Some(x.from) && its_person_may_act(x, receiver)
             })
-        }),
-        P::sometimes("a_receiver_refuses_a_sender_it_does_not_name", |_, s: &State| {
-            s.truth.wire.iter().any(|x| s.truth.app(x.to).alias != Some(x.from) && decision(s, x) == Some(false))
         }),
         P::sometimes("a_late_copy_of_a_refused_message_stays_refused", |m, s: &State| {
-            s.truth.wire.iter().any(|x| decision(s, x) == Some(false) && m.would_apply(&s.real, x))
+            s.truth.wire.iter().any(|x| {
+                decision(s, x) == Some(false)
+                    && m.would_apply(&s.real, x)
+                    && delivery_decides(m, s, x).is_none_or(|applied| !applied)
+            })
         }),
         P::sometimes("an_applied_answer_returns_to_its_sender", |_, s: &State| {
             any_order(s, |_, _, o| o.answer.is_some_and(|(_, applied)| applied))
@@ -354,24 +562,36 @@ fn witnesses() -> Vec<Property<Isolation>> {
         P::sometimes("a_sender_is_refused_a_target_it_did_not_declare", |m, s: &State| {
             send_refused_because(m, s, |app, to| s.truth.app(app).alias != Some(to))
         }),
-        P::sometimes("a_sender_is_refused_a_deleted_target", |m, s: &State| sender_refused_for(m, s, Status::Deleted)),
+        P::sometimes("a_sender_is_refused_a_deleted_target", |m, s: &State| {
+            sender_refused_for(m, s, Status::Deleted)
+        }),
         P::sometimes("a_sender_is_refused_a_target_with_no_bundle_yet", |m, s: &State| {
             sender_refused_for(m, s, Status::NoBundle)
         }),
         // Revocation and follow-ons.
         P::sometimes("a_revoked_person_is_refused_at_the_next_move", |m, s: &State| {
-            any_answer(m, s, |who, _, app, op, answer| {
+            any_answer(m, s, |who, token, app, op, answer| {
                 answer == Answer::Refused
+                    && token.is_none()
                     && who.tenant() == Some(app.tenant)
-                    && who.person().is_some_and(|p| revoked_in(s, app, p))
+                    && who.person().is_some_and(|p| revoked_writer(s, app, p))
+                    && s.truth.app(app).data_key
                     && matches!(op, Op::Update { id } if has_order(s, app, id))
             })
         }),
         P::sometimes("a_follow_on_applies_as_its_starter", |_, s: &State| {
             any_order(s, |_, _, o| o.fired == Some(true) && o.last_by.person().is_some())
         }),
-        P::sometimes("a_follow_on_is_refused_once_its_starter_is_revoked", |_, s: &State| {
-            any_order(s, |app, _, o| o.fired == Some(false) && PEOPLE.iter().any(|&p| revoked_in(s, app, p)))
+        P::sometimes("a_follow_on_is_refused_once_its_starter_is_revoked", |m, s: &State| {
+            App::every().any(|app| {
+                IDS.into_iter().any(|id| {
+                    let starter = s.truth.app(app).timers[at(id)].and_then(Who::person);
+                    starter.is_some_and(|p| revoked_writer(s, app, p))
+                        && s.truth.app(app).data_key
+                        && m.next_state(s, Step::Fire { app, id })
+                            .is_some_and(|t| t.truth.app(app).orders[at(id)].is_some_and(|o| o.fired == Some(false)))
+                })
+            })
         }),
         P::sometimes("a_message_sent_before_a_revoke_still_lands", |m, s: &State| {
             s.truth
@@ -380,32 +600,59 @@ fn witnesses() -> Vec<Property<Isolation>> {
                 .any(|x| decision(s, x).is_none() && revoked_in(s, x.from, x.behind) && m.would_apply(&s.real, x))
         }),
         // Deletion.
-        P::sometimes("an_app_is_deleted_while_its_sibling_keeps_its_orders", |_, s: &State| {
-            sibling_pairs(|a, b| (is_deleted(s, a) && has_order(s, b, 1)) || (is_deleted(s, b) && has_order(s, a, 1)))
-        }),
-        P::sometimes("a_copy_sent_before_its_receiver_was_deleted_is_refused_there", |_, s: &State| {
-            any_order(s, |from, id, o| {
-                let was_sent = |x: &Message| x.from == from && x.id == id && is_deleted(s, x.to);
-                o.answer == Some((from, false)) && s.truth.wire.iter().any(|x| was_sent(x) && decision(s, x).is_none())
-            })
-        }),
-        P::sometimes("an_app_made_after_a_delete_gets_a_new_id", |_, s: &State| {
+        P::sometimes(
+            "an_app_is_deleted_while_its_sibling_keeps_its_orders",
+            |_, s: &State| {
+                sibling_pairs(|a, b| {
+                    (is_deleted(s, a) && has_order(s, b, 1)) || (is_deleted(s, b) && has_order(s, a, 1))
+                })
+            },
+        ),
+        P::sometimes(
+            "a_copy_sent_before_its_receiver_was_deleted_is_refused_there",
+            |_, s: &State| {
+                any_order(s, |from, id, o| {
+                    let was_sent = |x: &Message| x.from == from && x.id == id && is_deleted(s, x.to);
+                    o.answer == Some((from, false))
+                        && s.truth.wire.iter().any(|x| was_sent(x) && decision(s, x).is_none())
+                })
+            },
+        ),
+        P::sometimes("an_app_made_after_a_delete_gets_a_new_id", |m, s: &State| {
             TENANTS.iter().any(|&t| {
-                s.truth.app(App::new(t, 2)).status == Status::NoBundle
+                let spare = App::new(t, 2);
+                let make = Step::CreateApp {
+                    who: Who::Person { tenant: t, person: ANN },
+                    token: None,
+                    tenant: t,
+                    named_owner: None,
+                };
+                s.truth.app(spare).status == Status::Absent
                     && (is_deleted(s, App::new(t, 0)) || is_deleted(s, App::new(t, 1)))
+                    && m.next_state(s, make)
+                        .is_some_and(|after| after.truth.app(spare).status == Status::NoBundle)
             })
         }),
         // Telemetry.
         P::sometimes("a_refusal_from_inside_the_tenant_is_counted", |_, s: &State| {
             App::every().any(|x| s.truth.app(x).refusal_counted)
         }),
-        // What SPEC as written allows, which the README reports.
-        P::sometimes("a_message_from_a_deleted_app_still_lands", |_, s: &State| {
-            any_order(s, |_, _, o| matches!(o.last_by, Who::App { app, .. } if is_deleted(s, app)))
+        // What the README reports.
+        P::sometimes("a_message_from_a_deleted_app_still_lands", |m, s: &State| {
+            s.truth
+                .wire
+                .iter()
+                .any(|x| is_deleted(s, x.from) && decision(s, x).is_none() && delivery_decides(m, s, x) == Some(true))
         }),
-        P::sometimes("a_sibling_writes_a_refusal_into_an_app_that_connected_to_nobody", |_, s: &State| {
-            s.truth.wire.iter().any(|x| s.truth.app(x.to).alias.is_none() && decision(s, x) == Some(false))
-        }),
+        P::sometimes(
+            "a_sibling_writes_a_refusal_into_an_app_that_connected_to_nobody",
+            |_, s: &State| {
+                s.truth
+                    .wire
+                    .iter()
+                    .any(|x| s.truth.app(x.to).alias.is_none() && decision(s, x) == Some(false))
+            },
+        ),
     ]
 }
 
@@ -430,12 +677,19 @@ pub fn all() -> Vec<Property<Isolation>> {
                 !m.is_live(&s.real, x) || PEOPLE.iter().any(|&p| m.level_of(&s.real, x, p) == Some(Level::Owner))
             })
         }),
+        P::always(DIRECT_WALL, no_call_crosses_a_tenant),
+        P::always(DIRECT_REVOKED, revoked_grants_stop),
+        P::always(DIRECT_NO_GRANT, messages_give_no_grant),
+        P::always(DIRECT_DELETE, deletes_stop_serving),
+        P::always(DIRECT_COUNT, outside_refusals_are_not_counted),
+        P::always(DIRECT_DOOR, receivers_have_their_door),
     ];
     properties.extend(witnesses());
     properties
 }
 
-/// Each rule, where SPEC states it ("none" if it does not), and the promise that must fail without it.
+/// Each rule, where SPEC states it, and the promise that must fail without it. The last six rows hold a direct
+/// invariant to a rule it stands for: those read no truth, so they fail the same with truth wrong too.
 #[rustfmt::skip]
 pub const RACES: &[(Rule, &str, &str)] = &[
     (Rule::KeyedByApp(Kind::Order), "S-TENANT-02", SAME_NAMED),
@@ -489,5 +743,11 @@ pub const RACES: &[(Rule, &str, &str)] = &[
     (Rule::NothingWritesIntoADeletedApp, "S-TENANT-09", GONE),
     (Rule::NoAnswerDependsOnAnotherTenantsDelete, "S-TENANT-07", OTHERS),
     (Rule::ARefusalInsideTheTenantIsCounted, "S-OBSERVE-07", TELEMETRY),
-    (Rule::AnotherTenantsRefusalIsNotCounted, "none", TELEMETRY),
+    (Rule::AnotherTenantsRefusalIsNotCounted, "S-OBSERVE-07", TELEMETRY),
+    (Rule::DoorTakesTheTenantFromTheCredential, "S-AUTH-02", DIRECT_WALL),
+    (Rule::MovesReadTheCurrentGrants, "S-POLICY-04", DIRECT_REVOKED),
+    (Rule::AMessageBringsNoGrant, "S-WORK-06", DIRECT_NO_GRANT),
+    (Rule::ADeleteDestroysItsDataKey, "S-TENANT-09", DIRECT_DELETE),
+    (Rule::AnotherTenantsRefusalIsNotCounted, "S-OBSERVE-07", DIRECT_COUNT),
+    (Rule::AReceiverDecidesThroughItsOwnDoor, "S-WORK-06", DIRECT_DOOR),
 ];

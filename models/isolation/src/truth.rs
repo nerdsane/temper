@@ -1,10 +1,12 @@
-//! What SPEC says should be so, written apart from `model.rs` and sharing none of its door.
+//! What SPEC says should be so, written apart from `model.rs`. It shares none of its door, only the two small sorters
+//! of ops on `Op`, so a mistake in those is on both sides.
 //!
 //! Each app is one `AppState` and each tenant an array of them, so there is no key here to get wrong. The function
 //! that decides for an app takes that app's state and the statuses in its own tenant's registry, and nothing else,
 //! so by its type it can read no other app's records and no other tenant at all. Only a message and its answer
-//! write across two apps. So each app's state here depends only on its own calls, the messages sent to it and the
-//! answers to its own messages: that is the run S-TENANT-07 compares with, the others' calls left out.
+//! write across two apps. So each app's state here depends only on its own calls, the messages sent to it, the
+//! answers to its own messages and, for a send's or a deploy's answer, its tenant's registry. That stands in for the
+//! run S-TENANT-07 compares with, and nothing is run twice.
 
 use crate::model::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -97,14 +99,27 @@ pub struct Truth {
 impl Truth {
     /// T0's apps have imported each other, and T0.B asks for the person behind a message. T1's are unconnected.
     pub fn start() -> Truth {
-        let mut truth = Truth { tenants: Default::default(), wire: BTreeSet::new() };
+        let mut truth = Truth {
+            tenants: Default::default(),
+            wire: BTreeSet::new(),
+        };
         for x in App::starting() {
             let s = truth.app_mut(x);
             let owner = x.first_owner();
             s.status = Status::Served;
             s.data_key = true;
-            s.grants[owner as usize] = Some(Grant { level: Level::Owner, revoked: false });
-            s.orders[0] = Some(Order::new(x, 0, Who::Person { tenant: x.tenant, person: owner }));
+            s.grants[owner as usize] = Some(Grant {
+                level: Level::Owner,
+                revoked: false,
+            });
+            s.orders[0] = Some(Order::new(
+                x,
+                0,
+                Who::Person {
+                    tenant: x.tenant,
+                    person: owner,
+                },
+            ));
             s.holders[0] = Some(1);
             s.alias = (x.tenant == 0).then(|| App::new(0, 1 - x.n));
             s.asks_for_the_person_behind = x == App::new(0, 1);
@@ -150,7 +165,14 @@ impl Truth {
             Op::Send { id, published, to } => {
                 let order = s.orders[at(id)].as_mut().expect("the door found it");
                 let behind = who.person().expect("the door holds a person");
-                let message = Message { from: app, id, seq: order.sent, to, published, behind };
+                let message = Message {
+                    from: app,
+                    id,
+                    seq: order.sent,
+                    to,
+                    published,
+                    behind,
+                };
                 order.sent += 1;
                 self.wire.insert(message);
             }
@@ -169,15 +191,22 @@ impl Truth {
 
     /// A person makes an app with a fresh id, and is its first owner. An owner named in the input is refused.
     pub fn create_app(&mut self, who: Who, token: Option<App>, tenant: u8, named_owner: Option<Person>) {
-        let Who::Person { tenant: own, person } = who else { return };
+        let Who::Person { tenant: own, person } = who else {
+            return;
+        };
         if own != tenant || token.is_some() || named_owner.is_some() {
             return;
         }
         let apps = &mut self.tenants[tenant as usize];
-        let Some(s) = apps.iter_mut().find(|s| s.status == Status::Absent) else { return };
+        let Some(s) = apps.iter_mut().find(|s| s.status == Status::Absent) else {
+            return;
+        };
         s.status = Status::NoBundle;
         s.data_key = true;
-        s.grants[person as usize] = Some(Grant { level: Level::Owner, revoked: false });
+        s.grants[person as usize] = Some(Grant {
+            level: Level::Owner,
+            revoked: false,
+        });
     }
 
     /// A due follow-on acts as who armed it, with what that person holds now. A deleted app does nothing.
@@ -196,8 +225,8 @@ impl Truth {
     }
 
     /// The receiver decides once and keeps its decision, and a refusal writes only that. Then the answer returns to
-    /// the sender. A deleted sender has nowhere to journal it, and its message still lands: SPEC says nothing of either
-    /// (see the README).
+    /// the sender. A deleted sender's message still lands, and its answer has nowhere to be journaled, so it goes: the
+    /// default line on S-WORK-06, whose count this model leaves out.
     pub fn deliver(&mut self, m: &Message) {
         let key = (m.from, m.id, m.seq);
         if !self.wire.contains(m) || self.app(m.to).decided.contains_key(&key) {
@@ -209,8 +238,14 @@ impl Truth {
             receiver.decided.insert(key, applied);
         }
         if applied {
-            let by = Who::App { app: m.from, behind: m.behind };
-            receiver.orders[at(m.id)].as_mut().expect("it would not apply otherwise").last_by = by;
+            let by = Who::App {
+                app: m.from,
+                behind: m.behind,
+            };
+            receiver.orders[at(m.id)]
+                .as_mut()
+                .expect("it would not apply otherwise")
+                .last_by = by;
         }
         let sender = self.app_mut(m.from);
         if sender.data_key
