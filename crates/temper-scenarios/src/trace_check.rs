@@ -33,10 +33,13 @@ impl Scenario for MixedLoad {
     }
 }
 
-/// One seed of the mixed load under every fault. Actors go idle soon, so they unload.
+/// One seed of the mixed load under every fault. Runs are long and actors go idle soon, so that a few
+/// seeds reach every step: at 1,500 steps and 5 s idle, one window of 8 seeds in about 3,000 ran
+/// without an `Unload`.
 pub fn real_run(seed: u64, plant_illegal_steps: Option<PlantedSteps>) -> (Sim<Sample>, Option<Failure>) {
     let options = Options {
-        idle_ms: 5_000,
+        idle_ms: 1_000,
+        steps: 2_500,
         plant_illegal_steps,
         ..Options::default()
     };
