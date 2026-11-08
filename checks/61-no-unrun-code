@@ -90,7 +90,7 @@ for path in checks/*; do
     if [ ! -f "$path" ] || [ ! -x "$path" ] || [[ " ${run_no_kernel_code[*]} " == *" $script "* ]]; then
         continue
     fi
-    "$path" >/dev/null 2>&1 || did_not_pass+=("$script")
+    "$path" >"$work/said" 2>&1 || did_not_pass+=("checks/$script: $(tail -n 1 "$work/said")")
 done
 
 # Only now, so nothing above runs what only this build turns on. Its code is counted and never run.
@@ -168,7 +168,8 @@ if [ -n "$not_listed" ]; then
     echo "no-unrun-code: these functions ran in no check. Run each in one, or delete it:"
     sed 's/^/  /' <<<"$not_listed"
     if [ "${#did_not_pass[@]}" -gt 0 ]; then
-        cannot_tell "these checks did not pass here and may have run them: ${did_not_pass[*]}"
+        printf '  %s\n' "${did_not_pass[@]}" >&2
+        cannot_tell "those checks did not pass here, and may have run these"
     fi
     exit 1
 fi
