@@ -2,9 +2,11 @@
 // word for word as crates/temper-egress/src/client.rs says them, comments aside: the target module,
 // `connect`, `check_address` and `is_same_place`.
 //
-// No scenario runs these yet, so their words are what holds them. A guard that runs only sometimes, a refusal
-// that refuses less or a host that skips `checked_host` still builds and still reads like a check, so each is
-// held whole, and an operator's endpoint gets all of it, as an app's does (S-DOOR-01).
+// The door's scenarios run these for an app's destinations, and none runs them for an operator's endpoint, so
+// their words are what holds that. A guard that runs only sometimes, a refusal that refuses less or a host that
+// skips `checked_host` still builds and still reads like a check, so each is held whole, and an operator's
+// endpoint gets all of it, as an app's does (S-DOOR-01). `check_reach` is the one refusal an app's call gets on
+// top of those.
 //
 // A change to one changes this file in the same commit. Adding a refusal needs nothing more. Narrowing one, or
 // letting a caller skip one, loosens a check, which needs Sesh's words.
@@ -111,8 +113,9 @@ mod target {
             self.port
         }
 
-        /// What a request's first line says, which holds only what the parse let through.
-        pub(super) fn path_and_query(&self) -> &str {
+        /// What a request's first line says, which holds only what the parse let through. The door's policy
+        /// check reads the path here, so it checks what the connection sends.
+        pub fn path_and_query(&self) -> &str {
             &self.path_and_query
         }
 
@@ -198,6 +201,7 @@ async fn connect(&self, target: &Target, bounds: Bounds) -> Result<Box<dyn Strea
     }
     for address in &addresses {
         check_address(address.ip())?;
+        check_reach(address.ip(), bounds.addresses)?;
     }
     let protection = match target.scheme() {
         Scheme::Http => Protection::Plain,
