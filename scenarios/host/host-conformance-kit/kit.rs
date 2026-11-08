@@ -78,7 +78,6 @@ impl ActorMachine for KitActor {
             ["kept", id, to, me] => {
                 let id: u64 = number(id)?;
                 write_both(txn, id)?;
-                keep_message(txn, id, to, me)?;
                 txn.send(to, id, arrive(id, me));
                 self.0.handle(&self::request("read", id), txn)
             }
@@ -151,6 +150,7 @@ fn write_both(txn: &mut impl Txn, id: u64) -> Result<(), MachineError> {
     txn.put(&pair_key(id), b"1")
 }
 /// The message goes in the commit, so a holder that restores the commit can still send it.
+#[expect(dead_code, reason = "the sample machine with no record of its message in the commit")]
 fn keep_message(txn: &mut impl Txn, id: u64, to: &str, me: &str) -> Result<(), MachineError> {
     txn.put(format!("outbox/{id:016}").as_bytes(), format!("{to} {me}").as_bytes())?;
     txn.set_timer(OUTBOX_TIMER, txn.now(), &0_u64.to_be_bytes(), OUTBOX_RETRIES)
