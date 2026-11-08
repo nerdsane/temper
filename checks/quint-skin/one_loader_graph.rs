@@ -1,9 +1,8 @@
 //! `checks/49-one-loader`, first half (S-IR-01): who can reach a skin, from cargo's own graph.
 //!
-//! The loader runs only in admission and the gate, and in `temper-bundle`, the program an author runs on a bundle's
-//! files before proposing it. So among the kernel's crates the checking crate alone depends on the skin and the skin
-//! alone on its parser, those two programs alone depend on the checking crate, and no crate a node serves from links
-//! any of them. Inside the checking crate, one file names the skin.
+//! The loader runs only in admission and the gate. So among the kernel's crates the checking crate alone depends
+//! on the skin and the skin alone on its parser, admission alone depends on the checking crate, and no crate a
+//! node serves from links any of them. Inside the checking crate, one file names the skin.
 //!
 //! The script builds this file alone, as a program.
 
@@ -21,8 +20,6 @@ const SKIN: &str = "temper-quint";
 const PARSER: &str = "temper-quint-parser";
 const CHECKING: &str = "temper-check";
 const ADMISSION: &str = "temper-admission";
-/// What an author runs before proposing a bundle: a program, with no library for a serving crate to link.
-const AUTHORS_TOOL: &str = "temper-bundle";
 /// The one file of the checking crate that calls a skin.
 const THE_LOADER: &str = "crates/temper-check/src/loader.rs";
 
@@ -75,7 +72,7 @@ fn check() -> Result<Vec<String>> {
     };
     for member in ws.crates.iter().filter(|member| member.is_kernel()) {
         let name = member.name.as_str();
-        let may_reach = [SKIN, PARSER, CHECKING, ADMISSION, AUTHORS_TOOL].contains(&name);
+        let may_reach = [SKIN, PARSER, CHECKING, ADMISSION].contains(&name);
         if !may_reach && reaches(name, SKIN) {
             broken.push(format!("{name} links the skin, and a loader runs only in admission and the gate"));
         }
