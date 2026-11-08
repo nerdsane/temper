@@ -47,6 +47,10 @@ impl Crate {
         !matches!(self.class.as_deref(), Some("harness" | "tool"))
     }
 
+    pub fn is_core(&self) -> bool {
+        self.class.as_deref() == Some("core")
+    }
+
     pub fn is_tool(&self) -> bool {
         self.class.as_deref() == Some("tool")
     }

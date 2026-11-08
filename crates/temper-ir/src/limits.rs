@@ -124,6 +124,15 @@ pub const RECURSION: Limit<Levels> = Limit::new(
     Reason::Resource("a thread's default 2 MiB stack, at up to 16 KiB a level"),
 );
 
+/// How much work one move's step may do over values, counted in the things it touches. A small spec can
+/// ask for far more than its size: a fold that doubles a list or squares an integer takes a node's memory
+/// in a few dozen items.
+pub const MOVE_WORK: Limit<Count> = Limit::new(
+    "work of one move's step",
+    Count(1 << 24),
+    Reason::Attack("a spec whose fold doubles a value until the node runs out of memory"),
+);
+
 /// How many more levels a recursive function may go. Every recursive function in kernel code takes one
 /// and spends it, so that no input can take it past its limit (C-03). It can't be copied or kept after
 /// spending it, so the only levels a recursive call can go on with are those spending it gave.
