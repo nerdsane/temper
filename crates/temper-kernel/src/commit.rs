@@ -13,8 +13,8 @@
 //! row, so the seam's timer is never without its commit. Its intents and messages are only in the row, and
 //! whoever delivers them reads them there. A timer's fire is a move too: one row, under the identity and the
 //! key its arming stored, and that row says the arming is spent, so neither it nor any later row names that
-//! timer as next due. A machine is made with the app's transition table, so a host that makes machines by
-//! `Default` wraps this in a type that knows its table.
+//! timer as next due. A machine is made with the app's transition table, and a host makes one through
+//! [`MachineFrom`], which a [`MoveTable`] tells which table and bundle to serve.
 //!
 //! What other units build on this: a key dedups nothing yet (S-COMMIT-03), a commit holds no claim yet
 //! (S-COMMIT-04), nothing delivers a follow-on yet (S-WORK-05), of the follow-ons only a timer's fire reaches
@@ -25,6 +25,7 @@ use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::marker::PhantomData;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
@@ -39,7 +40,7 @@ use crate::log::{
     read_value, write_follow_on, write_optional, write_value,
 };
 use crate::outside::{Journaled, OutsideChange, journaled_in};
-use crate::{ActorMachine, DueTimer, MachineError, Txn};
+use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
 /// How far a decision read one platform log (S-LOG-11).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -818,6 +819,25 @@ pub struct MoveMachine {
 impl MoveMachine {
     pub const fn new(table: TransitionTable, serving: Serving) -> Self {
         Self { table, serving }
+    }
+}
+
+/// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
+/// supplies data and no behaviour, and [`MoveMachine`] decides everything.
+pub trait MoveTable: Send + 'static {
+    fn table() -> TransitionTable;
+    fn serving() -> Serving;
+}
+
+/// What a host makes the one real machine from, for the app `T` names. It is no machine itself: the machine it
+/// makes is a [`MoveMachine`], so there is no second implementation of [`ActorMachine`] to differ from it.
+#[derive(Debug)]
+pub struct MachineFrom<T>(PhantomData<T>);
+
+impl<T: MoveTable> MakesMachine for MachineFrom<T> {
+    type Machine = MoveMachine;
+    fn machine() -> MoveMachine {
+        MoveMachine::new(T::table(), T::serving())
     }
 }
 

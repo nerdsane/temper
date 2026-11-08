@@ -14,19 +14,19 @@
 //! S-WORK-03's to hold.
 use super::orders::{
     BUNDLE, CONTROL_POSITION, LogRule, LogView, PAST_ANY_LEASE_MS, STEPS_UNDER_FAULTS, Watching, Workload, app,
-    body_of, millis, move_of, request_of,
+    body_of, ended, millis, move_of, request_of,
 };
 use crate::Ending;
-use crate::workload::ending;
 use std::collections::{BTreeMap, BTreeSet};
 use temper_ir::kinds::App;
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::timer::TimerWhen;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving};
+use temper_kernel::commit::{
+    CommitCause, CommitKey, CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving,
+};
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
 use temper_sim::{Event, Failure, Options, Request, Schedule, Sim, Step};
 use temper_step::{Planned, TransitionTable};
 
@@ -51,29 +51,23 @@ fn app_due_soon() -> App {
     app
 }
 
-/// The real machine serving that app, as a host makes one.
+/// What these orders' actors serve: that app's table, under the orders' bundle and control position.
 #[derive(Debug)]
-struct FiringOrders(MoveMachine);
-impl Default for FiringOrders {
-    fn default() -> Self {
-        let serving = Serving {
+struct OrdersDueSoon;
+impl MoveTable for OrdersDueSoon {
+    fn table() -> TransitionTable {
+        TransitionTable::new(app_due_soon())
+    }
+    fn serving() -> Serving {
+        Serving {
             bundle: BUNDLE.to_owned(),
             control_position: CONTROL_POSITION,
-        };
-        Self(MoveMachine::new(TransitionTable::new(app_due_soon()), serving))
+        }
     }
 }
-impl ActorMachine for FiringOrders {
-    fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.0.start(txn)
-    }
-    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        self.0.handle(request, txn)
-    }
-    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.0.on_timer(timer, txn)
-    }
-}
+
+/// The real machine serving that app, as a host makes one.
+type FiringOrders = MachineFrom<OrdersDueSoon>;
 
 /// A timer as the log holds it armed.
 #[derive(Debug)]
@@ -398,5 +392,5 @@ pub fn run(seed: u64) -> Ending {
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };
     let went = script(&mut sim, &mut checks, seed).and_then(|()| sim.run(&mut checks));
-    ending(&sim, went.err(), Ok(()))
+    ended(&sim, went.err())
 }
