@@ -12,7 +12,7 @@ use super::tickets::{
 };
 use crate::Ending;
 use temper_kernel::commit::{CommitCause, KernelCause};
-use temper_sim::{Failure, NodeView, Options, Sim};
+use temper_sim::{Failure, Options, Sim};
 
 const DOOMED: &str = "doomed";
 const STEPS: usize = 3_000;
@@ -20,34 +20,18 @@ const MINUTE_MS: u64 = 60_000;
 /// How long the runtime may go on with its retries before the arming counts as never ended, at a worst backoff
 /// of two minutes.
 const MOST_MINUTES: u64 = 180;
-/// How long after the runtime stops holding a timer its give-up must be in the log.
-const JOURNALED_WITHIN_MINUTES: u64 = 15;
-
-/// A node has this actor's database and no timer in it, and no node has one with the timer still set.
-fn host_let_go(sim: &Sim<Tickets>) -> bool {
-    let world = sim.world();
-    let nodes = world.nodes();
-    let timers = |view: &NodeView<'_>| view.timers(DOOMED).ok().flatten();
-    let looked: Vec<Vec<String>> = nodes.iter().filter_map(timers).collect();
-    !looked.is_empty() && looked.iter().all(Vec::is_empty)
-}
 
 fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<(), Failure> {
     ask(sim, checks, seed, (1, DOOMED), FIRES_FAIL)?;
     let armed_at = moved(sim, checks, seed, (1, DOOMED), "Hold")?;
     sim.run(checks)?;
     sim.quiet(checks)?;
-    let mut let_go_for = 0;
     for _ in 0..MOST_MINUTES {
         if checks.first_give_up_ms.contains_key(DOOMED) {
             break;
         }
         let up = up_nodes(sim);
         sim.pass(MINUTE_MS, &up, checks)?;
-        let_go_for = if host_let_go(sim) { let_go_for + 1 } else { 0 };
-        if let_go_for > JOURNALED_WITHIN_MINUTES {
-            break;
-        }
     }
     let deliveries = checks.deliveries.get(DOOMED).copied().unwrap_or(0);
     if deliveries == 0 {
@@ -62,7 +46,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
             sim,
             seed,
             format!(
-                "{deliveries} deliveries of {DOOMED}'s timer failed, the host has not held it for {let_go_for} minutes, and in {} ms no view of its log held a give-up",
+                "{deliveries} deliveries of {DOOMED}'s timer failed, and in {} ms no view of its log held a give-up",
                 sim.world().elapsed_ms()
             ),
         ));

@@ -41,6 +41,8 @@ pub const PAST_ANY_LEASE_MS: u64 = 25_000;
 /// Long past any due time here, through many scans and their backoff, with nothing asking.
 pub const WATCHED_MS: u64 = 20 * 60_000;
 pub const NODES: [u64; 3] = [1, 2, 3];
+/// How many times a scenario asks to see a log, once the faults have ended.
+const LOOKS: usize = 5;
 
 /// A request that writes into the log a row no machine can read.
 pub const MAKE_UNREADABLE: &[u8] = b"unreadable row";
@@ -512,18 +514,36 @@ pub fn moved(
 }
 
 /// This ticket's log once it is asked: a request that writes nothing wakes it if it sleeps, and the reply says
-/// its holder serves it. A scenario asks only once it has looked at what happened with nothing asking.
+/// its holder serves it. A node in the middle of leaving may turn it away, so it asks again from another. A
+/// scenario asks only once it has looked at what happened with nothing asking.
 pub fn log_when_asked(
     sim: &mut Sim<Tickets>,
     checks: &mut Watching,
     seed: u64,
     ticket: &str,
 ) -> Result<Vec<CommitRecord>, Failure> {
-    let key = checks.next_key();
-    let Some(from) = up_nodes(sim).first().copied() else {
-        return Err(stopped(sim, seed, "no node is up".to_owned()));
-    };
-    ask(sim, checks, seed, (from, ticket), &move_of("Look", ticket, &key))?;
+    let mut said = String::new();
+    for _ in 0..LOOKS {
+        let key = checks.next_key();
+        let up = up_nodes(sim);
+        let Some(from) = up.first().copied() else {
+            return Err(stopped(sim, seed, "no node is up".to_owned()));
+        };
+        match ask(sim, checks, seed, (from, ticket), &move_of("Look", ticket, &key)) {
+            Ok(_) => return log_where_it_ran(sim, checks, seed, ticket),
+            Err(failure) => said = failure.message,
+        }
+        sim.pass(PAST_ANY_LEASE_MS, &up, checks)?;
+    }
+    Err(stopped(sim, seed, format!("after {LOOKS} tries: {said}")))
+}
+
+fn log_where_it_ran(
+    sim: &Sim<Tickets>,
+    checks: &Watching,
+    seed: u64,
+    ticket: &str,
+) -> Result<Vec<CommitRecord>, Failure> {
     let Some(node) = checks.ran_on.get(ticket).copied() else {
         return Err(stopped(sim, seed, format!("{ticket} answered and no handler ran it")));
     };
