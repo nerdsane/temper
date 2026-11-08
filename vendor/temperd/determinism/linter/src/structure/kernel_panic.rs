@@ -48,7 +48,8 @@ impl<'tcx> LateLintPass<'tcx> for KernelPanic {
         if let Some(definition) = resolved(cx, expr) {
             let real = real_path(cx, definition);
             if PANICS.iter().any(|path| within(&real, path)) {
-                let message = format!("reaches `{real}`, and a kernel crate returns an error instead");
+                let message =
+                    format!("reaches `{real}`, and a kernel crate returns an error instead");
                 report(cx, STRUCTURE_KERNEL_PANIC, expr.hir_id, expr.span, message);
             }
         }

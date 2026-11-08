@@ -33,7 +33,13 @@ use Rule::{ListedReach, NoPanic, NoSecondImplementation, NoSuppression, NoTests,
 
 /// A crate that decides, and ships in a node. A list here is what a dependency may be
 /// called for, so a helper crate can't carry the world or the harness in.
-const KERNEL: &[Rule] = &[NoTests, NoWorld(&[]), ListedReach(&[]), NoSuppression, NoPanic];
+const KERNEL: &[Rule] = &[
+    NoTests,
+    NoWorld(&[]),
+    ListedReach(&[]),
+    NoSuppression,
+    NoPanic,
+];
 /// A crate that decides, and alone touches the operating system or the network.
 const KERNEL_WITH_IO: &[Rule] = &[NoTests, ListedReach(&[]), NoSuppression, NoPanic];
 /// A crate that decides, and runs on the runtime's real seams.
@@ -195,13 +201,23 @@ impl SetUp for Config {
         if gate {
             let gate_owns = |name: &str| name.starts_with("structure") || name == "unexpected_cfgs";
             self.opts.lint_opts.retain(|(name, _)| !gate_owns(name));
-            self.opts.lint_opts.extend(lints().map(|lint| (lint.name_lower(), Level::Forbid)));
+            self.opts
+                .lint_opts
+                .extend(lints().map(|lint| (lint.name_lower(), Level::Forbid)));
             self.opts.lint_cap = None;
             // This gate is not the one that judges determinism, which holds in fewer crates.
-            self.opts.lint_opts.push((DETERMINISM.to_owned(), Level::Allow));
+            self.opts
+                .lint_opts
+                .push((DETERMINISM.to_owned(), Level::Allow));
         }
         let asked = |(name, set): &&(String, Level)| name == "structure" && *set != Level::Allow;
-        let given = self.opts.lint_opts.iter().rev().find(asked).map(|(_, set)| *set);
+        let given = self
+            .opts
+            .lint_opts
+            .iter()
+            .rev()
+            .find(asked)
+            .map(|(_, set)| *set);
         let level = if gate { Some(Level::Forbid) } else { given };
         if let (Some(on), Some(_)) = (level, *HERE) {
             self.opts.lint_opts.push(("unexpected_cfgs".to_owned(), on));
@@ -209,7 +225,9 @@ impl SetUp for Config {
             self.psess_created = Some(Box::new(|psess| {
                 let check = &mut psess.check_config;
                 check.exhaustive_names = true;
-                check.expecteds.retain(|name, _| LISTED_CFGS.contains(&name.as_str()));
+                check
+                    .expecteds
+                    .retain(|name, _| LISTED_CFGS.contains(&name.as_str()));
             }));
         }
     }
@@ -238,27 +256,46 @@ fn holds(rule: Rule) -> bool {
 
 /// Where the package being compiled may reach, if it is held to [`ListedReach`].
 fn may_reach() -> Option<&'static [&'static str]> {
-    HERE.unwrap_or_default().iter().find_map(|rule| if let ListedReach(may) = *rule { Some(may) } else { None })
+    HERE.unwrap_or_default().iter().find_map(|rule| {
+        if let ListedReach(may) = *rule {
+            Some(may)
+        } else {
+            None
+        }
+    })
 }
 
 /// What the package being compiled may reach of the world, if it is held to [`NoWorld`].
 fn may_reach_of_the_world() -> Option<&'static [&'static str]> {
-    HERE.unwrap_or_default().iter().find_map(|rule| if let NoWorld(may) = *rule { Some(may) } else { None })
+    HERE.unwrap_or_default().iter().find_map(|rule| {
+        if let NoWorld(may) = *rule {
+            Some(may)
+        } else {
+            None
+        }
+    })
 }
 
 /// Whether the code at `span` was written in a sample folder. Where the file really is,
 /// so neither `..` in a `#[path]` nor a symlink can place it there.
 fn in_a_sample_folder(cx: &LateContext<'_>, span: Span) -> bool {
-    let written_in = cx.sess().source_map().span_to_filename(span.source_callsite());
+    let written_in = cx
+        .sess()
+        .source_map()
+        .span_to_filename(span.source_callsite());
     let file = if let FileName::Real(real) = written_in {
-        real.local_path().and_then(|path| fs::canonicalize(path).ok())
+        real.local_path()
+            .and_then(|path| fs::canonicalize(path).ok())
     } else {
         None
     };
     let root = env::current_dir().and_then(fs::canonicalize).ok();
     file.zip(root).is_some_and(|(at, from)| {
-        at.strip_prefix(from)
-            .is_ok_and(|inside| SAMPLE_FOLDERS.iter().any(|folder| inside.starts_with(folder)))
+        at.strip_prefix(from).is_ok_and(|inside| {
+            SAMPLE_FOLDERS
+                .iter()
+                .any(|folder| inside.starts_with(folder))
+        })
     })
 }
 
@@ -270,9 +307,10 @@ fn real_path(cx: &LateContext<'_>, definition: DefId) -> String {
 
 /// Report at the code the user wrote, under the lint levels of `hir_id`.
 fn report(cx: &LateContext<'_>, lint: &'static Lint, hir_id: HirId, span: Span, message: String) {
-    cx.tcx.node_span_lint(lint, hir_id, span.source_callsite(), |diag| {
-        diag.primary_message(message);
-    });
+    cx.tcx
+        .node_span_lint(lint, hir_id, span.source_callsite(), |diag| {
+            diag.primary_message(message);
+        });
 }
 
 /// Every attribute of the crate, and the node it is on. rustc's lint pass hands over only
@@ -281,9 +319,14 @@ fn report(cx: &LateContext<'_>, lint: &'static Lint, hir_id: HirId, span: Span, 
 fn every_attribute<'tcx>(cx: &LateContext<'tcx>) -> impl Iterator<Item = (HirId, &'tcx Attribute)> {
     let tcx = cx.tcx;
     tcx.hir_crate_items(()).owners().flat_map(move |owner| {
-        tcx.hir_attr_map(owner).map.iter().flat_map(move |&(local_id, attributes)| {
-            attributes.iter().map(move |attribute| (HirId { owner, local_id }, attribute))
-        })
+        tcx.hir_attr_map(owner)
+            .map
+            .iter()
+            .flat_map(move |&(local_id, attributes)| {
+                attributes
+                    .iter()
+                    .map(move |attribute| (HirId { owner, local_id }, attribute))
+            })
     })
 }
 
@@ -306,7 +349,10 @@ fn held_in_body(cx: &LateContext<'_>) -> Vec<(DefId, HirId, Span)> {
     let results = cx.typeck_results();
     let mut held: Vec<(DefId, HirId, Span)> = Vec::new();
     for (local_id, value) in results.node_types().items_in_stable_order() {
-        let hir_id = HirId { owner: results.hir_owner, local_id };
+        let hir_id = HirId {
+            owner: results.hir_owner,
+            local_id,
+        };
         for definition in definitions_in(*value) {
             if !definition.is_local() && !held.iter().any(|(seen, ..)| *seen == definition) {
                 held.push((definition, hir_id, cx.tcx.hir_span(hir_id)));

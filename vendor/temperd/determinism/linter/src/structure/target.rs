@@ -32,7 +32,13 @@ impl<'tcx> LateLintPass<'tcx> for Target {
     fn check_crate(&mut self, cx: &LateContext<'tcx>) {
         let found = |message: &str| {
             let at_the_crate = cx.tcx.def_span(CRATE_DEF_ID);
-            report(cx, STRUCTURE_TARGET, CRATE_HIR_ID, at_the_crate, message.to_owned());
+            report(
+                cx,
+                STRUCTURE_TARGET,
+                CRATE_HIR_ID,
+                at_the_crate,
+                message.to_owned(),
+            );
         };
         // Cargo sets this only for a package with a build script, and a build script can
         // add to what the compile sees but not take this away.
@@ -47,9 +53,15 @@ impl<'tcx> LateLintPass<'tcx> for Target {
         ) else {
             return;
         };
-        let is_example = cx.sess().io.output_dir.as_ref().is_some_and(|out| out.ends_with("examples"));
+        let is_example = cx
+            .sess()
+            .io
+            .output_dir
+            .as_ref()
+            .is_some_and(|out| out.ends_with("examples"));
         let is_test_or_benchmark = env::var_os("CARGO_TARGET_TMPDIR").is_some();
-        let is_named_otherwise = cx.tcx.crate_name(LOCAL_CRATE).as_str() != package.replace('-', "_");
+        let is_named_otherwise =
+            cx.tcx.crate_name(LOCAL_CRATE).as_str() != package.replace('-', "_");
         if is_example || is_test_or_benchmark || is_named_otherwise {
             found("a package on the list builds its library and its binary, under its own name, and nothing else");
         }

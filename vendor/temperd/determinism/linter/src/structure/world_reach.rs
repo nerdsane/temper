@@ -6,7 +6,8 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_span::Span;
 
 use super::{
-    held_in_body, in_a_sample_folder, may_reach_of_the_world, named_by_path, real_path, report, resolved, within,
+    held_in_body, in_a_sample_folder, may_reach_of_the_world, named_by_path, real_path, report,
+    resolved, within,
 };
 
 /// What `std` itself defines and reaches nothing. The rest of it is the operating system
@@ -53,7 +54,8 @@ impl WorldReach {
         let reaches = within(&real, CORE_WORLD) || within(&real, "std") && !in_list(PURE_STD);
         let planted = in_list(HASH_ORDER) && in_a_sample_folder(cx, span);
         if reaches && !planted && !in_list(this_crate_may) {
-            let message = format!("reaches `{real}`, and only the seeded scheduler may reach the world");
+            let message =
+                format!("reaches `{real}`, and only the seeded scheduler may reach the world");
             report(cx, STRUCTURE_WORLD_REACH, hir_id, span, message);
         }
     }
@@ -89,7 +91,10 @@ impl<'tcx> LateLintPass<'tcx> for WorldReach {
     }
 
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
-        let outside = matches!(item.kind, ItemKind::ForeignMod { .. } | ItemKind::GlobalAsm { .. });
+        let outside = matches!(
+            item.kind,
+            ItemKind::ForeignMod { .. } | ItemKind::GlobalAsm { .. }
+        );
         if outside && may_reach_of_the_world().is_some() {
             Self::check_outside_the_language(cx, item.hir_id(), item.span);
         }

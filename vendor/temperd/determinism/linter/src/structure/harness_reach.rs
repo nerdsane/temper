@@ -9,7 +9,8 @@ use rustc_lint::{LateContext, LateLintPass, LintContext as _};
 use rustc_span::{FileName, RemapPathScopeComponents, Span};
 
 use super::{
-    held_in_body, may_reach, named_by_path, real_path, report, resolved, within, Rule, CRATES, RUNTIME,
+    held_in_body, may_reach, named_by_path, real_path, report, resolved, within, Rule, CRATES,
+    RUNTIME,
 };
 
 /// What any crate may call: the standard library, and what `--test` generates.
@@ -43,7 +44,9 @@ fn open_to_all(cx: &LateContext<'_>, krate: CrateNum) -> bool {
         rules.contains(&Rule::NoPanic) && rules.iter().any(|rule| matches!(rule, Rule::NoWorld(_)))
     };
     ANYONE.contains(&name.as_str())
-        || CRATES.iter().any(|(package, rules)| package.replace('-', "_") == name.as_str() && decides_and_stays_in(rules))
+        || CRATES.iter().any(|(package, rules)| {
+            package.replace('-', "_") == name.as_str() && decides_and_stays_in(rules)
+        })
 }
 
 /// Whether a crate named as the standard library, the runtime or a crate of the list
@@ -52,16 +55,23 @@ fn from_where_it_says(cx: &LateContext<'_>, krate: CrateNum) -> bool {
     let name = cx.tcx.crate_name(krate);
     if ANYONE.contains(&name.as_str()) {
         let paths = cx.tcx.crate_extern_paths(krate);
-        return paths.iter().all(|path| path.starts_with(env!("DETERMINISM_SYSROOT")));
+        return paths
+            .iter()
+            .all(|path| path.starts_with(env!("DETERMINISM_SYSROOT")));
     }
-    let root = cx.sess().source_map().span_to_filename(cx.tcx.def_span(krate.as_def_id()));
+    let root = cx
+        .sess()
+        .source_map()
+        .span_to_filename(cx.tcx.def_span(krate.as_def_id()));
     let FileName::Real(root) = root else {
         return false;
     };
     let (_, root) = root.embeddable_name(RemapPathScopeComponents::DIAGNOSTICS);
     let here = env::current_dir().unwrap_or_default();
     let root = root.strip_prefix(&here).unwrap_or(root);
-    let listed = CRATES.iter().find(|(package, _)| package.replace('-', "_") == name.as_str());
+    let listed = CRATES
+        .iter()
+        .find(|(package, _)| package.replace('-', "_") == name.as_str());
     if let Some((package, _)) = listed {
         return root == Path::new(&format!("crates/{package}/src/lib.rs"));
     }
@@ -79,7 +89,9 @@ impl HarnessReach {
         }
         let real = real_path(cx, definition);
         if !listed.iter().any(|path| within(&real, path)) {
-            let message = format!("reaches `{real}`: this crate calls only production crates and what the list names");
+            let message = format!(
+                "reaches `{real}`: this crate calls only production crates and what the list names"
+            );
             report(cx, STRUCTURE_HARNESS_REACH, hir_id, span, message);
         }
     }
@@ -105,13 +117,30 @@ impl<'tcx> LateLintPass<'tcx> for HarnessReach {
             let name = cx.tcx.crate_name(krate);
             if !from_where_it_says(cx, krate) {
                 let message = format!("links a crate named `{name}` that is not that crate");
-                report(cx, STRUCTURE_HARNESS_REACH, CRATE_HIR_ID, at_the_crate, message);
+                report(
+                    cx,
+                    STRUCTURE_HARNESS_REACH,
+                    CRATE_HIR_ID,
+                    at_the_crate,
+                    message,
+                );
             }
-            let direct = cx.tcx.extern_crate(krate).is_some_and(|linked| linked.is_direct());
-            let named = listed.iter().any(|path| path.split("::").next() == Some(name.as_str()));
+            let direct = cx
+                .tcx
+                .extern_crate(krate)
+                .is_some_and(|linked| linked.is_direct());
+            let named = listed
+                .iter()
+                .any(|path| path.split("::").next() == Some(name.as_str()));
             if direct && !named && !open_to_all(cx, krate) {
                 let message = format!("links `{name}`, and the list does not name that crate");
-                report(cx, STRUCTURE_HARNESS_REACH, CRATE_HIR_ID, at_the_crate, message);
+                report(
+                    cx,
+                    STRUCTURE_HARNESS_REACH,
+                    CRATE_HIR_ID,
+                    at_the_crate,
+                    message,
+                );
             }
         }
     }

@@ -31,22 +31,34 @@ impl<'tcx> LateLintPass<'tcx> for SecondImplementation {
         let ItemKind::Impl(implementation) = item.kind else {
             return;
         };
-        let implemented = implementation.of_trait.and_then(|header| header.trait_ref.trait_def_id());
+        let implemented = implementation
+            .of_trait
+            .and_then(|header| header.trait_ref.trait_def_id());
         let Some(of_trait) = implemented else {
             return;
         };
         let name = cx.tcx.item_name(of_trait);
-        if cx.tcx.crate_name(of_trait.krate).as_str() != SEAM.0 || !SEAM.1.contains(&name.as_str()) {
+        if cx.tcx.crate_name(of_trait.krate).as_str() != SEAM.0 || !SEAM.1.contains(&name.as_str())
+        {
             return;
         }
         // Another crate supplies the behaviour by way of a type parameter, with no `impl`
         // of its own to see, so production code can't take one either.
-        let takes_a_type = implementation.generics.params.iter().any(|parameter| {
-            !matches!(parameter.kind, GenericParamKind::Lifetime { .. })
-        });
+        let takes_a_type = implementation
+            .generics
+            .params
+            .iter()
+            .any(|parameter| !matches!(parameter.kind, GenericParamKind::Lifetime { .. }));
         if takes_a_type {
-            let message = format!("an implementation of `{name}` over a type another crate can supply");
-            report(cx, STRUCTURE_SECOND_IMPLEMENTATION, item.hir_id(), item.span, message);
+            let message =
+                format!("an implementation of `{name}` over a type another crate can supply");
+            report(
+                cx,
+                STRUCTURE_SECOND_IMPLEMENTATION,
+                item.hir_id(),
+                item.span,
+                message,
+            );
         }
         if !holds(Rule::NoSecondImplementation) {
             return;
@@ -55,7 +67,13 @@ impl<'tcx> LateLintPass<'tcx> for SecondImplementation {
             let message = format!(
                 "a second implementation of `{name}`: only production crates and the sample folders hold one"
             );
-            report(cx, STRUCTURE_SECOND_IMPLEMENTATION, item.hir_id(), item.span, message);
+            report(
+                cx,
+                STRUCTURE_SECOND_IMPLEMENTATION,
+                item.hir_id(),
+                item.span,
+                message,
+            );
         }
     }
 }

@@ -23,8 +23,15 @@ rustc_session::declare_lint_pass!(UnlistedCrate => [STRUCTURE_UNLISTED_CRATE]);
 impl<'tcx> LateLintPass<'tcx> for UnlistedCrate {
     fn check_crate(&mut self, cx: &LateContext<'tcx>) {
         if HERE.is_none() {
-            let message = "the list of crates has no row for this package, so no rule holds in it".to_owned();
-            report(cx, STRUCTURE_UNLISTED_CRATE, CRATE_HIR_ID, cx.tcx.def_span(CRATE_DEF_ID), message);
+            let message =
+                "the list of crates has no row for this package, so no rule holds in it".to_owned();
+            report(
+                cx,
+                STRUCTURE_UNLISTED_CRATE,
+                CRATE_HIR_ID,
+                cx.tcx.def_span(CRATE_DEF_ID),
+                message,
+            );
         }
     }
 }

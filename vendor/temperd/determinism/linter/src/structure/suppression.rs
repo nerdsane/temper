@@ -38,17 +38,24 @@ impl<'tcx> LateLintPass<'tcx> for Suppression {
             // the standard library, as `thread_local!` does, has that macro's outer span.
             let (span, named_at) = match attribute {
                 Attribute::Parsed(AttributeKind::AutomaticallyDerived(span)) => (*span, *span),
-                Attribute::Unparsed(item) if matches!(attribute.name(), Some(sym::allow | sym::expect | sym::warn)) => {
+                Attribute::Unparsed(item)
+                    if matches!(attribute.name(), Some(sym::allow | sym::expect | sym::warn)) =>
+                {
                     (item.span, item.path.span)
                 }
                 Attribute::Parsed(_) | Attribute::Unparsed(_) => continue,
             };
             // What a derive writes for itself does not count.
             let written_by = named_at.ctxt().outer_expn_data().macro_def_id;
-            let by_the_standard_library =
-                written_by.is_some_and(|by| matches!(cx.tcx.crate_name(by.krate).as_str(), "core" | "alloc" | "std"));
+            let by_the_standard_library = written_by.is_some_and(|by| {
+                matches!(
+                    cx.tcx.crate_name(by.krate).as_str(),
+                    "core" | "alloc" | "std"
+                )
+            });
             if !by_the_standard_library {
-                let message = "lowers a lint, in a crate that holds every rule without exception".to_owned();
+                let message =
+                    "lowers a lint, in a crate that holds every rule without exception".to_owned();
                 report(cx, STRUCTURE_SUPPRESSION, hir_id, span, message);
             }
         }
@@ -69,12 +76,27 @@ impl<'tcx> LateLintPass<'tcx> for Suppression {
         });
         let at_the_crate = cx.tcx.def_span(CRATE_DEF_ID);
         for (name, level) in lowered {
-            let message = format!("`{name}` is set to {} on the command line, or in a manifest", level.as_str());
-            report(cx, STRUCTURE_SUPPRESSION, CRATE_HIR_ID, at_the_crate, message);
+            let message = format!(
+                "`{name}` is set to {} on the command line, or in a manifest",
+                level.as_str()
+            );
+            report(
+                cx,
+                STRUCTURE_SUPPRESSION,
+                CRATE_HIR_ID,
+                at_the_crate,
+                message,
+            );
         }
         if options.lint_cap.is_some() {
             let message = "`--cap-lints` lowers every lint".to_owned();
-            report(cx, STRUCTURE_SUPPRESSION, CRATE_HIR_ID, at_the_crate, message);
+            report(
+                cx,
+                STRUCTURE_SUPPRESSION,
+                CRATE_HIR_ID,
+                at_the_crate,
+                message,
+            );
         }
     }
 }

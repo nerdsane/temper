@@ -40,8 +40,12 @@ impl<'tcx> LateLintPass<'tcx> for TestCode {
             return;
         }
         for (hir_id, attribute) in every_attribute(cx) {
-            if attribute.doc_str().is_some_and(|doc| holds_a_code_block(doc.as_str())) {
-                let message = "a code block in a doc comment, which `cargo test --doc` runs".to_owned();
+            if attribute
+                .doc_str()
+                .is_some_and(|doc| holds_a_code_block(doc.as_str()))
+            {
+                let message =
+                    "a code block in a doc comment, which `cargo test --doc` runs".to_owned();
                 report(cx, STRUCTURE_TEST_CODE, hir_id, attribute.span(), message);
             }
         }
@@ -51,8 +55,18 @@ impl<'tcx> LateLintPass<'tcx> for TestCode {
         // Every way of writing a test ends at the built-in `#[test]`, and in a
         // `--test` compile that leaves this marker on what it generates.
         let attrs = cx.tcx.hir_attrs(item.hir_id());
-        if holds(Rule::NoTests) && attrs.iter().any(|attr| attr.has_name(sym::rustc_test_marker)) {
-            report(cx, STRUCTURE_TEST_CODE, item.hir_id(), item.span, "a test function".to_owned());
+        if holds(Rule::NoTests)
+            && attrs
+                .iter()
+                .any(|attr| attr.has_name(sym::rustc_test_marker))
+        {
+            report(
+                cx,
+                STRUCTURE_TEST_CODE,
+                item.hir_id(),
+                item.span,
+                "a test function".to_owned(),
+            );
         }
     }
 }
