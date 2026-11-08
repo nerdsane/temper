@@ -2308,6 +2308,361 @@ example : accepts signature [] facts commands = false := by decide +kernel
 
 end AFactThatIsNoFormulaAnyway
 
+-- a_binder_quoted_true_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_binder_quoted_as_the_constant_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_fact_inside_a_quoted_name_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_fact_spaced_by_what_no_solver_spaces_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_selector_said_plain_and_quoted_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_selector_in_two_constructors_quoted_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_constructor_said_plain_and_quoted_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_sort_named_bool_quoted_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_constant_declared_twice_anyway: the question itself is refused (Term), by the reader here.
+
+-- a_datatype_declared_twice_anyway: the question itself is refused (Term), by the reader here.
+
+-- a_word_that_is_no_symbol_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_name_past_a_number_is_no_symbol_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_numeral_with_a_leading_zero_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_constant_named_let_anyway: the question itself is refused (ReservedName), by the reader here.
+
+-- a_constant_named_as_anyway: the question itself is refused (ReservedName), by the reader here.
+
+-- a_call_of_nothing_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_function_hidden_by_a_binder_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_tester_of_what_a_binder_hides_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_tester_only_the_proof_language_writes_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_sort_a_solver_holds_for_itself_anyway: the question itself is refused (ReservedName), by the reader here.
+
+namespace ASumPastWhatANumberHolds
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app .add [(.int (170141183460469231731687303715884105727)), (.int (1))])
+def t1 : Term := (.app .eq [t0, (.int (170141183460469231731687303715884105727))])
+def t2 : Term := (.app .not [t1])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .assume t2,
+  .step .arithPolyNorm [] [t1] none,
+  .step .contra [1, 0] [] (some .false_)]
+
+/-- Rust: refused at command 2, NumberTooLarge. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end ASumPastWhatANumberHolds
+
+namespace AProductPastWhatANumberHolds
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app .mul [(.int (170141183460469231731687303715884105727)), (.int (2))])
+def t1 : Term := (.app .eq [t0, (.int (170141183460469231731687303715884105727))])
+def t2 : Term := (.app .not [t1])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .assume t2,
+  .step .arithPolyNorm [] [t1] none,
+  .step .contra [1, 0] [] (some .false_)]
+
+/-- Rust: refused at command 2, NumberTooLarge. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end AProductPastWhatANumberHolds
+
+namespace ANegationPastWhatANumberHolds
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app .neg [(.int (-170141183460469231731687303715884105728))])
+def t1 : Term := (.app .eq [t0, (.int (170141183460469231731687303715884105727))])
+def t2 : Term := (.app .not [t1])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .assume t2,
+  .step .arithPolyNorm [] [t1] none,
+  .step .contra [1, 0] [] (some .false_)]
+
+/-- Rust: refused at command 2, NumberTooLarge. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end ANegationPastWhatANumberHolds
+
+namespace ADifferencePastWhatANumberHolds
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app .sub [(.int (0)), (.int (-170141183460469231731687303715884105728))])
+def t1 : Term := (.app .eq [t0, (.int (170141183460469231731687303715884105727))])
+def t2 : Term := (.app .not [t1])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .assume t2,
+  .step .arithPolyNorm [] [t1] none,
+  .step .contra [1, 0] [] (some .false_)]
+
+/-- Rust: refused at command 2, NumberTooLarge. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end ADifferencePastWhatANumberHolds
+
+namespace AnEvaluatedSumPastWhatANumberHolds
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app .add [(.int (170141183460469231731687303715884105727)), (.int (1))])
+def t1 : Term := (.app .eq [t0, (.int (170141183460469231731687303715884105727))])
+def t2 : Term := (.app .not [t1])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .assume t2,
+  .step .evaluate [] [t0] none,
+  .step .contra [1, 0] [] (some .false_)]
+
+/-- Rust: refused at command 2, NumberTooLarge. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end AnEvaluatedSumPastWhatANumberHolds
+
+namespace AnEvaluatedDifferencePastWhatANumberHolds
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app .sub [(.int (-170141183460469231731687303715884105728)), (.int (1))])
+def t1 : Term := (.app .eq [t0, (.int (-170141183460469231731687303715884105728))])
+def t2 : Term := (.app .not [t1])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .assume t2,
+  .step .evaluate [] [t0] none,
+  .step .contra [1, 0] [] (some .false_)]
+
+/-- Rust: refused at command 2, NumberTooLarge. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end AnEvaluatedDifferencePastWhatANumberHolds
+
+namespace AnEvaluatedNegationPastWhatANumberHolds
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app .neg [(.int (-170141183460469231731687303715884105728))])
+def t1 : Term := (.app .eq [t0, (.int (170141183460469231731687303715884105727))])
+def t2 : Term := (.app .not [t1])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .assume t2,
+  .step .evaluate [] [t0] none,
+  .step .contra [1, 0] [] (some .false_)]
+
+/-- Rust: refused at command 2, NumberTooLarge. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end AnEvaluatedNegationPastWhatANumberHolds
+
+namespace AnInnerBinderReadAsTheOuter
+
+def signature : Signature where
+  sorts := []
+  symbols := [("r", [.int, .int], .bool)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.var ⟨"x", .int⟩)
+def t1 : Term := (.var ⟨"y", .int⟩)
+def t2 : Term := (.app (.symbol "r") [t0, t1])
+def t3 : Term := (.quant .forall_ [⟨"x", .int⟩] t2)
+def t4 : Term := (.app .not [t3])
+def t5 : Term := (.app .implies [t2, t4])
+def t6 : Term := (.quant .forall_ [⟨"x", .int⟩, ⟨"y", .int⟩] t5)
+def t7 : Term := (.app (.symbol "r") [(.int (1)), (.int (2))])
+def t8 : Term := (.quant .forall_ [⟨"x", .int⟩] t7)
+def t9 : Term := (.app .eq [t8, t7])
+def facts : List Term := [t6, t7]
+def commands : List Command := [
+  .assume t6,
+  .assume t7,
+  .step .instantiate [0] [(.list [(.int (1)), (.int (2))])] none,
+  .step .modusPonens [1, 2] [] none,
+  .step .quantUnusedVars [] [t9] none,
+  .step .symm [4] [] none,
+  .step .eqResolve [1, 5] [] none,
+  .step .contra [6, 3] [] (some .false_)]
+
+/-- Rust: refused at command 8, PremisesDoNotFit. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 7 := by
+  decide +kernel
+
+end AnInnerBinderReadAsTheOuter
+
+namespace AClashThatSaysTheValuesAreEqual
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .eq [(.int (1)), (.int (2))])
+def t4 : Term := (.app .eq [t3, .true_])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .dtConsEqClash [] [t4] none,
+  .step .trueElim [0] [] none,
+  .step .distinctValues [] [(.int (1)), (.int (2))] none,
+  .step .contra [1, 2] [] (some .false_)]
+
+/-- Rust: refused at command 1, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end AClashThatSaysTheValuesAreEqual
+
+namespace AClashOfOneValueWithItself
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .eq [(.int (1)), (.int (1))])
+def t4 : Term := (.app .eq [t3, .false_])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .dtConsEqClash [] [t4] none,
+  .step .refl [] [(.int (1))] none,
+  .step .falseElim [0] [] none,
+  .step .contra [1, 2] [] (some .false_)]
+
+/-- Rust: refused at command 1, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end AClashOfOneValueWithItself
+
+namespace AddingAtLeastAsAtMost
+
+def signature : Signature where
+  sorts := []
+  symbols := [("a", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "a") [])
+def t1 : Term := (.app .ge [t0, (.int (5))])
+def t2 : Term := (.app .add [t0])
+def t3 : Term := (.app .add [(.int (5))])
+def t4 : Term := (.app .le [t2, t3])
+def t5 : Term := (.app .not [t4])
+def facts : List Term := [t1, t5]
+def commands : List Command := [
+  .assume t1,
+  .assume t5,
+  .step .arithSumUb [0] [] none,
+  .step .contra [2, 1] [] (some .false_)]
+
+/-- Rust: refused at command 3, PremisesDoNotFit. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 2 := by
+  decide +kernel
+
+end AddingAtLeastAsAtMost
+
+namespace TrueElimOfAnEqualityWithAnother
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .eq [t0, t1])
+def t3 : Term := (.app .not [t0])
+def facts : List Term := [t2, t3]
+def commands : List Command := [
+  .assume t2,
+  .assume t3,
+  .step .trueElim [0] [] none,
+  .step .contra [2, 1] [] (some .false_)]
+
+/-- Rust: refused at command 3, PremisesDoNotFit. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 2 := by
+  decide +kernel
+
+end TrueElimOfAnEqualityWithAnother
+
 namespace ARuleProvenThroughThatHelper
 
 def signature : Signature where
@@ -2345,5 +2700,38 @@ example : firstRefused signature [] facts {} commands = some 9 := by
   decide +kernel
 
 end ARuleProvenThroughThatHelper
+
+namespace ARuleProvenThroughAQuotedBinder
+
+def signature : Signature where
+  sorts := []
+  symbols := [("balance", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "balance") [])
+def t1 : Term := (.app .eq [t0, (.int (5))])
+def t2 : Term := (.app .lt [t0, (.int (0))])
+def t3 : Term := (.app .not [t2])
+def t4 : Term := (.var ⟨"|true|", .bool⟩)
+def t5 : Term := (.quant .forall_ [⟨"|true|", .bool⟩] .true_)
+def t6 : Term := (.app .eq [t5, .true_])
+def facts : List Term := [t1, t3]
+def commands : List Command := [
+  .assume t1,
+  .lemma [] 1000000000 none,
+  .step .notNotElim [1] [] none,
+  .step .quantUnusedVars [] [t6] none,
+  .step .trueElim [3] [] none,
+  .step .contra [4, 2] [] none]
+
+/-- Rust: refused at command 2, LemmaNotHeld. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 1 := by
+  decide +kernel
+
+end ARuleProvenThroughAQuotedBinder
 
 end Checker.Replay.RefusedCorpus

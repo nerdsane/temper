@@ -143,8 +143,10 @@ const REQUEST_FIELDS: [&str; 4] = ["method", "target", "headers", "body"];
 /// A word that says what the kernel has none of.
 const ADAPTERS: [&str; 2] = ["adapter", "adapters"];
 /// Services the kernel has no code for. Words differ and services are many, so this can only catch the
-/// ones it lists. A name in two words, such as `GitHub`, is read both ways.
-const SERVICES: [&str; 32] = [
+/// ones it lists. A name in two words, such as `GitHub`, is read both ways. `executor` alone says something
+/// else too, so here it stands only in two words that say the service: its plugin, client and API, and the
+/// apps, tools, workflows and connections it keeps, in the plural too since that is how its paths say them.
+const SERVICES: [&str; 43] = [
     "anthropic",
     "atlassian",
     "auth0",
@@ -155,7 +157,18 @@ const SERVICES: [&str; 32] = [
     "confluence",
     "datadog",
     "discord",
+    "executorapi",
+    "executorapp",
+    "executorapps",
+    "executorclient",
+    "executorconnection",
+    "executorconnections",
     "executorplugin",
+    "executorservice",
+    "executortool",
+    "executortools",
+    "executorworkflow",
+    "executorworkflows",
     "gcp",
     "github",
     "gitlab",
@@ -178,8 +191,8 @@ const SERVICES: [&str; 32] = [
     "twilio",
     "zendesk",
 ];
-/// Services whose name alone says something else too, as `executor` does of what runs code, so only a
-/// module of that name says the service.
+/// Services whose name alone says something else too, as `executor` does of what runs code, so of the name
+/// alone only a module says the service.
 const SERVICE_MODULES: [&str; 1] = ["executor"];
 /// How a host a string names ends.
 const TOP_LEVEL_DOMAINS: [&str; 9] = ["ai", "app", "cloud", "co", "com", "dev", "io", "net", "org"];
@@ -672,9 +685,11 @@ fn hosts_in(text: &str) -> Vec<String> {
 
 fn no_network_program(source: &str) -> Vec<String> {
     let literals = string_literals(source);
-    let named = literals
-        .iter()
-        .filter(|literal| NETWORK_PROGRAMS.contains(&literal.text.trim()));
+    // A path to a program names it too, as `/usr/bin/curl` does.
+    let named = literals.iter().filter(|literal| {
+        let program = literal.text.trim().rsplit('/').next().unwrap_or_default();
+        NETWORK_PROGRAMS.contains(&program)
+    });
     named
         .map(|literal| {
             format!(

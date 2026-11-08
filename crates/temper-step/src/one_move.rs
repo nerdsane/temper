@@ -18,6 +18,7 @@ use temper_ir::values::{Name, OpaqueId, Time, Value};
 use crate::interpret::{Decided, Planned, Refusal, Tables, transition};
 use crate::on_values::{MoveFacts, OnValues};
 use crate::rule_checks::{GeneratedCheck, generate_checks};
+use crate::value_side::StepError;
 
 /// One app's transition table with the rule checks generated from it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -181,6 +182,7 @@ pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOu
     let moved = match transition(&mut side, app, action, &before, &id) {
         Ok(Decided::Applied(moved)) => moved,
         Ok(Decided::Refused(refusal)) => return refused(refusal),
+        Err(StepError::EffectCannotApply { effect }) => return refused(Refusal::EffectCannotApply { effect }),
         Err(why) => return refused(Refusal::CouldNotRun(why)),
     };
     for check in table.checks() {

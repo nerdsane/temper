@@ -1,0 +1,5 @@
+(proves @this)
+(assume @same (= p q))
+(assume @not_p (not p))
+(step @p true_elim (@same) ())
+(step @done contra (@p @not_p) () false)

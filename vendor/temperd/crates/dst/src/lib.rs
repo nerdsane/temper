@@ -34,11 +34,12 @@ pub mod timers_scenarios;
 
 pub use audit::{Audit, Call, Ended};
 pub use bucket::{MemoryBucket, sha256_base64};
-pub use checks::{all_probes, messaging_probes, timer_probes};
+pub use checks::{ProbeBits, all_probes, messaging_probes, timer_probes};
 pub use disk::local_disk;
 pub use schedule::{Schedule, stream_seed};
 
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
@@ -223,6 +224,10 @@ pub enum Step {
     CorruptDisk(u64, u64),
     /// The last of these bytes changes where they first lie in each file of this node's disk, but its logs.
     CorruptDiskBytes(u64, Vec<u8>),
+    /// From now on reads of this node's disk fail, or they stop failing.
+    FailReads(u64, bool),
+    /// The next read of this node's disk is refused, or with `false` it no longer is.
+    RefuseNextRead(u64, bool),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -273,6 +278,8 @@ pub enum Harm {
     DiskFull,
     /// A byte of a node's disk changed where it lay.
     DiskCorrupted,
+    /// A read of a node's disk failed, or was refused.
+    ReadFailed,
 }
 
 /// One piece of harm, at which step of the run, on which node, and whether it hit that node during
@@ -466,6 +473,10 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     disks: BTreeMap<u64, SimDisk>,
     clocks: BTreeMap<u64, Arc<NodeClock>>,
     bucket: MemoryBucket,
+    /// Each actor's owner record, as it read when the bucket had seen this many changes.
+    owners_read: RefCell<BTreeMap<String, (u64, Option<Owner>)>>,
+    /// The probe bits `coverage` has the names of, for each node.
+    probes_noted: BTreeMap<u64, ProbeBits>,
     boots: BTreeMap<u64, u64>,
     io: BTreeMap<IoId, Flight>,
     wall: u64,
@@ -579,6 +590,8 @@ impl<A: Actor> Cluster<A> {
             disks: BTreeMap::new(),
             clocks: BTreeMap::new(),
             bucket: MemoryBucket::default(),
+            owners_read: RefCell::default(),
+            probes_noted: BTreeMap::new(),
             boots: BTreeMap::new(),
             io: BTreeMap::new(),
             wall: 0,
@@ -975,7 +988,17 @@ impl<A: Actor> Cluster<A> {
     /// Who the bucket's owner record names for this actor now.
     #[must_use]
     pub fn owner_of(&self, actor: &str) -> Option<Owner> {
-        self.bucket.peek(&temperd_ownership::owner_key(actor))
+        // Every check reads this on every step, and the bucket seldom changes between two.
+        let changes = self.bucket.changes();
+        let mut read = self.owners_read.borrow_mut();
+        if let Some((at, owner)) = read.get(actor)
+            && *at == changes
+        {
+            return owner.clone();
+        }
+        let owner: Option<Owner> = self.bucket.peek(&temperd_ownership::owner_key(actor));
+        read.insert(actor.to_owned(), (changes, owner.clone()));
+        owner
     }
     /// Capture model-level observations as this cluster executes. Begin on fresh state.
     pub fn record_observations(&mut self, actor: &str) -> Result<(), String> {
@@ -1402,12 +1425,31 @@ impl<A: Actor> Cluster<A> {
             Step::NetSplit(side) => self.net_split(side),
             Step::NetHold(frame, until_ms) => self.net.hold(frame, until_ms),
             Step::NetAnswer(stream) => self.net_answer(stream),
+            Step::FailReads(n, on) => {
+                let disk = self.disks.get(&n).ok_or("node never booted")?.clone();
+                disk.fail_reads(on);
+                self.note_reads_gone_wrong(n, &disk);
+                Ok(())
+            }
+            Step::RefuseNextRead(n, on) => {
+                let disk = self.disks.get(&n).ok_or("node never booted")?.clone();
+                disk.refuse_next_read(on);
+                self.note_reads_gone_wrong(n, &disk);
+                Ok(())
+            }
             Step::FillDisk(n, room) => {
                 self.coverage.insert("a disk filled or got its room back");
                 let room = room.map(|room| usize::try_from(room).unwrap_or(usize::MAX));
                 self.disks.get(&n).ok_or("node never booted")?.fill(room);
                 Ok(())
             }
+        }
+    }
+    /// What a read of this disk that went wrong did, since this last asked.
+    fn note_reads_gone_wrong(&mut self, node: u64, disk: &temperd_simdisk::SimDisk) {
+        if disk.take_failed_reads() > 0 {
+            self.coverage.insert("a read of a disk went wrong");
+            self.harmed(node, Harm::ReadFailed);
         }
     }
     /// How many writes this node's disk has refused for lack of room since the last time this asked.
@@ -1438,6 +1480,11 @@ impl<A: Actor> Cluster<A> {
     #[must_use]
     pub fn probes_of(&self, node: u64) -> Vec<&'static str> {
         self.nodes.get(&node).map_or_else(Vec::new, Host::probes)
+    }
+    /// The same probes as bits, which tell cheaply that a process has taken no new one.
+    #[must_use]
+    pub fn probe_bits_of(&self, node: u64) -> Option<ProbeBits> {
+        self.nodes.get(&node).map(Host::probe_bits)
     }
     fn take_wake(&mut self, actor: &str, entry: &str) -> Result<(), String> {
         let at = self
