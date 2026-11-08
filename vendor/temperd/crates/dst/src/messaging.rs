@@ -1,7 +1,7 @@
 //! What the simulator does for Messaging: the steps a schedule takes, and an audit of what each
 //! sender saw, which reads no state of the Messaging core.
 use super::exec::{self, Op};
-use super::{Cluster, Runner};
+use super::{Cluster, Harm, Runner};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_execution::RefuseReason;
@@ -554,7 +554,27 @@ impl<A: Actor> Cluster<A> {
 
     // ---- Network steps ----
 
+    pub(super) fn net_split(&mut self, side: Vec<u64>) -> Result<(), String> {
+        let waited = self
+            .net
+            .frames
+            .values()
+            .any(|f| self.net.is_split(f.from.node, f.to.node));
+        if waited {
+            self.harmed(Harm::SplitApart);
+        }
+        let nodes = &self.nodes;
+        self.net.set_split(side, |node| {
+            nodes
+                .get(&node)
+                .map_or(0, |h| h.now().mono_ms + KEEPALIVE_MS)
+        });
+        Ok(())
+    }
     pub(super) fn net_open(&mut self, from: u64, to: u64) -> Result<(), String> {
+        if self.net.is_split(from, to) {
+            return Err("a connection opened across a split".into());
+        }
         let peer = self
             .nodes
             .get(&to)
@@ -570,11 +590,22 @@ impl<A: Actor> Cluster<A> {
     pub(super) fn net_refuse_open(&mut self, from: u64, to: u64) -> Result<(), String> {
         let opener = self.net.open_failed((from, to))?;
         self.coverage.insert("a connection failed to open");
+        if self.net.is_split(from, to) {
+            self.harmed(Harm::SplitApart);
+        }
         self.tell(opener, Input::OpenFailed { peer: to })
     }
     pub(super) fn net_break(&mut self, from: u64, to: u64) -> Result<(), String> {
+        let split = self.net.is_split(from, to);
+        let stall_ended = self
+            .nodes
+            .get(&from)
+            .is_some_and(|h| self.net.stall_ended((from, to), h.now().mono_ms));
         let (opener, lost) = self.net.broke((from, to))?;
         self.coverage.insert("a connection broke");
+        if split && stall_ended {
+            self.harmed(Harm::SplitApart);
+        }
         if lost {
             self.coverage
                 .insert("an answer was lost with its connection");
@@ -599,6 +630,16 @@ impl<A: Actor> Cluster<A> {
         }
     }
     pub(super) fn net_carry(&mut self, frame: u64, may_pass: bool) -> Result<(), String> {
+        if self
+            .net
+            .frames
+            .get(&frame)
+            .is_some_and(|f| self.net.is_split(f.from.node, f.to.node))
+        {
+            return Err("a frame crossed a split".into());
+        }
+        let late = self.net.held_until(frame).is_some();
+        let passed = may_pass && self.net.frames_behind().any(|f| f == frame);
         let (f, stream) = self.net.take_frame(frame, may_pass)?;
         let node = f.to.node;
         self.sends.read_order.push((node, f.envelope.sequence));
@@ -621,6 +662,15 @@ impl<A: Actor> Cluster<A> {
                 if self.net.peer_of(f.link) != Some(f.to) {
                     self.coverage
                         .insert("a frame arrived after its connection broke");
+                }
+                for (happened, harm) in [
+                    (late, Harm::FrameLate),
+                    (passed, Harm::FramePassed),
+                    (f.copy, Harm::FrameTwice),
+                ] {
+                    if happened {
+                        self.harmed(harm);
+                    }
                 }
                 self.router_step(
                     node,
@@ -705,19 +755,32 @@ impl<A: Actor> Cluster<A> {
                 .get(&p.node)
                 .is_some_and(|h| h.node.process() == p)
         };
+        let waits = |id: u64| {
+            self.net
+                .held_until(id)
+                .is_some_and(|until| until > self.wall)
+        };
         let mut steps = vec![];
         steps.extend(
             self.net
                 .opening()
                 .filter(|(from, _)| up(*from))
-                .map(|(from, to)| Step::NetOpen(from, to)),
+                .map(|(from, to)| {
+                    if self.net.is_split(from, to) {
+                        Step::NetRefuseOpen(from, to)
+                    } else {
+                        Step::NetOpen(from, to)
+                    }
+                }),
         );
         steps.extend(
             self.net
                 .next_frames()
                 .filter(|id| {
                     let f = &self.net.frames[id];
-                    !current(f.to) || up(f.to.node)
+                    !self.net.is_split(f.from.node, f.to.node)
+                        && !waits(*id)
+                        && (!current(f.to) || up(f.to.node))
                 })
                 .map(Step::NetCarry),
         );
@@ -725,6 +788,7 @@ impl<A: Actor> Cluster<A> {
             self.net
                 .answers
                 .iter()
+                .filter(|(_, a)| !self.net.is_split(a.by, a.to.node))
                 .filter(|(_, a)| !current(a.to) || up(a.to.node))
                 .map(|(stream, _)| Step::NetAnswer(*stream)),
         );
@@ -777,10 +841,14 @@ impl<A: Actor> Cluster<A> {
         steps.extend(self.net.frames_behind().map(Step::NetPass));
         steps.retain(|step| match step {
             Step::NetPass(frame) => {
-                let to = self.net.frames[frame].to;
-                self.nodes
-                    .get(&to.node)
-                    .is_none_or(|h| h.node.process() != to || !h.paused)
+                let f = &self.net.frames[frame];
+                let to = f.to;
+                !self.net.is_split(f.from.node, to.node)
+                    && self.net.held_until(*frame).is_none()
+                    && self
+                        .nodes
+                        .get(&to.node)
+                        .is_none_or(|h| h.node.process() != to || !h.paused)
             }
             _ => true,
         });

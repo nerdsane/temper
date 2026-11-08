@@ -206,6 +206,10 @@ pub enum Step {
     NetCopy(u64),
     /// A frame reaches its node ahead of earlier ones on its connection.
     NetPass(u64),
+    /// These nodes reach no others, and the others reach none of them. No nodes ends the split.
+    NetSplit(Vec<u64>),
+    /// This frame, and those behind it on its connection, wait until this time on global time.
+    NetHold(u64, u64),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -231,6 +235,17 @@ pub enum Harm {
     SyncLost,
     /// A clock moved against the others.
     Skewed,
+    /// A network split refused a connection, broke one once its keepalive ran out, or held a frame
+    /// back for as long as it lasted.
+    SplitApart,
+    /// A frame on a broken connection never arrived.
+    FrameLost,
+    /// A frame arrived after waiting for its time.
+    FrameLate,
+    /// A second copy of a frame arrived.
+    FrameTwice,
+    /// A frame arrived ahead of an earlier one on its connection.
+    FramePassed,
 }
 
 /// One piece of harm, at which step of the run, and whether it came while the cluster was recovering:
@@ -1247,7 +1262,13 @@ impl<A: Actor> Cluster<A> {
                 }
                 self.die(n, None)
             }
-            Step::NetLose(frame) => self.net.lose(frame),
+            Step::NetLose(frame) => {
+                self.net.lose(frame)?;
+                self.harmed(Harm::FrameLost);
+                Ok(())
+            }
+            Step::NetSplit(side) => self.net_split(side),
+            Step::NetHold(frame, until_ms) => self.net.hold(frame, until_ms),
             Step::NetAnswer(stream) => self.net_answer(stream),
         }
     }
