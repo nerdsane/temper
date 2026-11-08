@@ -5,16 +5,19 @@
 //! every view of every log, on every node, through crashes inside a commit, torn writes and takeovers, a log
 //! that leaves an arming live has a timer set beside it, and each commit's next due time is what its log leaves
 //! live, a fire's commit included.
-use super::tickets::{IDLE_MS, Tickets, Watching, Work, scripted, stopped};
+use super::tickets::{IDLE_MS, Tickets, Watching, Work, moved, scripted, stopped};
 use crate::Ending;
 use temper_sim::{Failure, FaultKind, Options, Sim};
 
 const TICKETS: [&str; 3] = ["n1", "n2", "n3"];
-const ACTIONS: [&str; 7] = ["Hold", "Rehold", "Release", "Remind", "Remind", "Quiet", "Note"];
+const ACTIONS: [&str; 6] = ["Rehold", "Release", "Remind", "Remind", "Quiet", "Note"];
 const MOVES: u64 = 200;
 const STEPS: usize = 4_000;
 
 fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<(), Failure> {
+    for ticket in TICKETS {
+        moved(sim, checks, seed, (1, ticket), "Hold")?;
+    }
     sim.run(checks)?;
     if checks.timers_seen_beside_armings == 0 {
         return Err(stopped(

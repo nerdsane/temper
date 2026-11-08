@@ -12,7 +12,7 @@ use super::tickets::{
 };
 use crate::Ending;
 use temper_kernel::commit::{CommitCause, KernelCause};
-use temper_sim::{Failure, Options, Sim};
+use temper_sim::{Failure, NodeView, Options, Sim};
 
 const DOOMED: &str = "doomed";
 const STEPS: usize = 3_000;
@@ -23,15 +23,13 @@ const MOST_MINUTES: u64 = 180;
 /// How long after the runtime stops holding a timer its give-up must be in the log.
 const JOURNALED_WITHIN_MINUTES: u64 = 15;
 
-/// No node holds this timer any more.
+/// A node has this actor's database and no timer in it, and no node has one with the timer still set.
 fn host_let_go(sim: &Sim<Tickets>) -> bool {
     let world = sim.world();
     let nodes = world.nodes();
-    let held = |view: &temper_sim::NodeView<'_>| {
-        let timers = view.timers(DOOMED);
-        timers.is_ok_and(|timers| timers.is_some_and(|timers| !timers.is_empty()))
-    };
-    !nodes.iter().any(held)
+    let timers = |view: &NodeView<'_>| view.timers(DOOMED).ok().flatten();
+    let looked: Vec<Vec<String>> = nodes.iter().filter_map(timers).collect();
+    !looked.is_empty() && looked.iter().all(Vec::is_empty)
 }
 
 fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<(), Failure> {
@@ -46,9 +44,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
         }
         let up = up_nodes(sim);
         sim.pass(MINUTE_MS, &up, checks)?;
-        if host_let_go(sim) {
-            let_go_for += 1;
-        }
+        let_go_for = if host_let_go(sim) { let_go_for + 1 } else { 0 };
         if let_go_for > JOURNALED_WITHIN_MINUTES {
             break;
         }
@@ -66,7 +62,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
             sim,
             seed,
             format!(
-                "{deliveries} deliveries of {DOOMED}'s timer failed, the host holds it for {let_go_for} minutes no more, and in {} ms no view of its log held a give-up",
+                "{deliveries} deliveries of {DOOMED}'s timer failed, the host has not held it for {let_go_for} minutes, and in {} ms no view of its log held a give-up",
                 sim.world().elapsed_ms()
             ),
         ));

@@ -512,8 +512,7 @@ pub fn moved(
 }
 
 /// This ticket's log once it is asked: a request that writes nothing wakes it if it sleeps, and the reply says
-/// its holder serves it. This is the first request since the script armed it, so it asks only after every
-/// claim about what happened with nothing asking has been made.
+/// its holder serves it. A scenario asks only once it has looked at what happened with nothing asking.
 pub fn log_when_asked(
     sim: &mut Sim<Tickets>,
     checks: &mut Watching,
