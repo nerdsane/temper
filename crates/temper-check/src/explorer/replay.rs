@@ -4,7 +4,8 @@
 
 use alloc::vec::Vec;
 
-use temper_step::explore::{ExploreStep, Instance, RuleAt, Taken, offered_moves, offers};
+use temper_step::explore::{ExploreStep, Instance, RuleAt, Taken, offered_moves};
+/*@ use temper_step::explore::offers; @*/
 
 use super::report::Defect;
 

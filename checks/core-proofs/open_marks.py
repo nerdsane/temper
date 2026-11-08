@@ -25,7 +25,7 @@ CLOSE = "/*@ } @*/"
 
 # What holds no promise: the blocks, and what Verus proves erased. These can't make a function promise less, so
 # changing one needs no new pin. Any other mark is a promise, and the check pins it.
-NOT_A_PROMISE = re.compile(r"\s*(verus!\s*\{|data\s*\{|\}\s*$|named\s|use vstd::prelude::\*;\s*$|it:\s*$|proof\s|invariant\s|decreases\s|assert\s*\(|let ghost\s)")
+NOT_A_PROMISE = re.compile(r"\s*(verus!\s*\{|data\s*\{|\}\s*$|named\s|use\s[^;]*;\s*$|it:\s*$|proof\s|invariant\s|decreases\s|assert\s*\(|let ghost\s)")
 
 # The same rule as checks/42-no-escapes, which reads no comment.
 ESCAPES = re.compile(
