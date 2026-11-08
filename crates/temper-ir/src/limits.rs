@@ -395,3 +395,13 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
     Count(5),
     Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
 );
+
+/// How many times a timer's fire that could not run is tried again before the host gives up on it. With the host's
+/// backoff, 2 s doubling to 2 minutes, that is about six minutes of failing.
+pub const FIRE_RETRIES: Limit<Count> = Limit::new(
+    "retries of a timer's fire",
+    Count(8),
+    Reason::Spec(
+        "S-WORK-03: a passing fault ends in a later fire, and only an actor that truly can't run in a give-up",
+    ),
+);

@@ -41,6 +41,7 @@ use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::{App, Sentence};
+use temper_ir::limits::FIRE_RETRIES;
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
@@ -886,10 +887,10 @@ impl Stored {
     }
 }
 
-/// How many times a fire that could not run is tried again before the host gives up on it. With the host's
-/// backoff that is about six minutes of failing, so a fault somewhere ends in a later fire and only an actor
-/// that truly can't run ends in a give-up (S-WORK-03).
-const FIRE_RETRIES: u32 = 8;
+/// How many times the host tries a fire again before it gives up on it, as the seam counts them.
+fn fire_retries() -> u32 {
+    u32::try_from(FIRE_RETRIES.value().0).unwrap_or(u32::MAX)
+}
 
 /// The key of the fire of this timer armed at this position: one position of this log and one timer, so no two
 /// armings share it and no retry works it out again.
@@ -1046,7 +1047,7 @@ impl MoveMachine {
                             ..
                         } => {
                             let fires = self.fire_of(timer, input, (log.next_position, request))?.to_bytes()?;
-                            txn.set_timer(timer.as_str(), *deadline_ms, &fires, FIRE_RETRIES)?;
+                            txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
                         }
                         TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
                     }
@@ -1198,7 +1199,7 @@ impl ActorMachine for MoveMachine {
             if log.commit_time(txn.now()) < armed.due {
                 let deadline_ms = seam_ms(&armed.due)
                     .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
-                return txn.set_timer(&timer.name, deadline_ms, &timer.payload, FIRE_RETRIES);
+                return txn.set_timer(&timer.name, deadline_ms, &timer.payload, fire_retries());
             }
         }
         self.commit_move(log, &request, Cause::TimerFire, Some(&fired), txn)?;

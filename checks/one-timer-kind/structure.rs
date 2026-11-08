@@ -44,9 +44,9 @@ const HOST_FILE: &str = "crates/temper-host/src/lib.rs";
 /// The lines that may set or cancel a seam timer, wherever in that file they stand: the two that follow a commit's
 /// own `timer_changes`, and the one that puts a row back at the due time its log holds.
 const MACHINE_LINES: [&str; 3] = [
-    "txn.set_timer(timer.as_str(), *deadline_ms, &fires, FIRE_RETRIES)?;",
+    "txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;",
     "TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,",
-    "return txn.set_timer(&timer.name, deadline_ms, &timer.payload, FIRE_RETRIES);",
+    "return txn.set_timer(&timer.name, deadline_ms, &timer.payload, fire_retries());",
 ];
 const HOST_LINES: [&str; 2] = [
     ".set_timer(name, deadline_ms, payload, retries)",
