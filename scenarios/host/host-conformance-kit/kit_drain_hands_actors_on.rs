@@ -5,7 +5,10 @@
 //! A holder is drained, by the runtime's own planned handoff. It lets go of its actors and takes no new
 //! ones. Another node serves the actor it held, with everything that was answered there, and a new actor
 //! lands elsewhere.
-use super::kit::{Condition, KitActor, Stale, new_actor_holder_and_another, settle, soak, start, up_nodes, verdict};
+use super::kit::{
+    Condition, KitActor, Stale, new_actor_holder_and_another, settle, soak, start, up_nodes, verdict,
+    write_from_elsewhere,
+};
 use crate::Ending;
 use crate::sample::request;
 use temper_sim::{Failure, Sim, Step, World};
@@ -40,14 +43,11 @@ fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> 
     if holds(&sim.world(), holder, &actor) {
         return Ok(Err(format!("node {holder} was drained and still holds {actor}")));
     }
-    let after = checks.id();
-    sim.send(other, &actor, &request("add", after), checks)?;
-    settle(sim, &others, checks, |checks| checks.answered.contains(&after))?;
-    if !checks.answered.contains(&after) {
+    let Some(after) = write_from_elsewhere(sim, checks, &actor, holder)? else {
         return Ok(Err(format!(
             "{actor} was never served again after node {holder} drained"
         )));
-    }
+    };
     if checks.ended_on.get(&after) == Some(&holder) {
         return Ok(Err(format!("drained node {holder} ran a write of {actor}")));
     }

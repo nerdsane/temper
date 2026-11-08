@@ -6,7 +6,10 @@
 //! earlier epoch. A write's answer waits while its upload is held back, since a restore then would not
 //! hold it. At the end every node dies, and fresh holders must still hold them all. A reply whose write
 //! never landed fails here, whatever made it not land.
-use super::kit::{Condition, is_up, quiesce, run_through, run_until, settle, start, upload_from, verdict};
+use super::kit::{
+    ATTEMPTS, Condition, is_up, quiesce, run_through, run_until, settle, start, upload_from, verdict,
+    wait_between_tries,
+};
 use crate::Ending;
 use crate::sample::{Sample, ids, request, request_id};
 use crate::workload::Writes;
@@ -14,8 +17,9 @@ use std::collections::BTreeMap;
 use temper_sim::{Event, Failure, Request, Scenario, Schedule, Sim, Step, World};
 
 const HELD_BACK: &str = "held-back";
+/// A try's first write, and the one whose upload is held back.
 const FIRST: u64 = 1;
-const UPLOAD_HELD: u64 = 2;
+const UPLOAD_HELD: u64 = 1_000;
 
 #[derive(Default)]
 struct Survive {
@@ -100,16 +104,28 @@ impl Scenario for Survive {
 /// A quiet holder takes a write with what it uploads held back. Its answer must wait, since a restore now
 /// would not hold it, and must come once the upload goes.
 fn answer_waits_for_its_upload(sim: &mut Sim<Sample>, checks: &mut Survive) -> Result<Result<(), String>, Failure> {
-    let up = quiesce(sim, checks)?;
-    let Some(asker) = up.first().copied() else {
-        return Ok(Err("no node was up: nothing tested".to_owned()));
-    };
-    sim.send(asker, HELD_BACK, &request("add", FIRST), checks)?;
-    settle(sim, &up, checks, |checks| checks.was_answered(HELD_BACK, FIRST))?;
-    let holder = checks.holders.get(HELD_BACK).copied().filter(|node| up.contains(node));
-    let (true, Some(holder)) = (checks.was_answered(HELD_BACK, FIRST), holder) else {
-        return Ok(Err("a quiet holder never answered a write: nothing tested".to_owned()));
-    };
+    for attempt in 0..ATTEMPTS as u64 {
+        let up = quiesce(sim, checks)?;
+        let first = FIRST + attempt;
+        if let Some(asker) = up.first().copied() {
+            sim.send(asker, HELD_BACK, &request("add", first), checks)?;
+            settle(sim, &up, checks, |checks| checks.was_answered(HELD_BACK, first))?;
+        }
+        let holder = checks.holders.get(HELD_BACK).copied().filter(|node| up.contains(node));
+        if let (true, Some(holder)) = (checks.was_answered(HELD_BACK, first), holder) {
+            return answer_waits_on(sim, checks, &up, holder);
+        }
+        wait_between_tries(sim, checks)?;
+    }
+    Ok(Err("a quiet holder never answered a write: nothing tested".to_owned()))
+}
+
+fn answer_waits_on(
+    sim: &mut Sim<Sample>,
+    checks: &mut Survive,
+    up: &[u64],
+    holder: u64,
+) -> Result<Result<(), String>, Failure> {
     sim.send(holder, HELD_BACK, &request("add", UPLOAD_HELD), checks)?;
     sim.drive(checks, |step| !upload_from(holder, step), |_| false)?;
     if checks.was_answered(HELD_BACK, UPLOAD_HELD) {
@@ -118,7 +134,7 @@ fn answer_waits_for_its_upload(sim: &mut Sim<Sample>, checks: &mut Survive) -> R
         )));
     }
     sim.drive(checks, |_| true, |_| false)?;
-    settle(sim, &up, checks, |checks| checks.was_answered(HELD_BACK, UPLOAD_HELD))?;
+    settle(sim, up, checks, |checks| checks.was_answered(HELD_BACK, UPLOAD_HELD))?;
     if !checks.was_answered(HELD_BACK, UPLOAD_HELD) {
         return Ok(Err(format!(
             "with its upload let go, write {UPLOAD_HELD} was never answered"

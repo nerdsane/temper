@@ -887,6 +887,32 @@ where
     Ok(None)
 }
 
+/// Write to this actor from a node up other than this one, with the seed's schedule between tries, until
+/// a caller is answered. Returns the write.
+pub fn write_from_elsewhere<M>(
+    sim: &mut Sim<M>,
+    checks: &mut Stale,
+    actor: &str,
+    not_from: u64,
+) -> Result<Option<u64>, Failure>
+where
+    M: ActorMachine + Default + Send + 'static,
+{
+    for _ in 0..ATTEMPTS {
+        let up = up_nodes(&sim.world());
+        if let Some(from) = up.iter().copied().find(|node| *node != not_from) {
+            let id = checks.id();
+            sim.send(from, actor, &request("add", id), checks)?;
+            settle(sim, &up, checks, |checks| checks.ended.contains(&id))?;
+            if checks.answered.contains(&id) {
+                return Ok(Some(id));
+            }
+        }
+        wait_between_tries(sim, checks)?;
+    }
+    Ok(None)
+}
+
 /// One round, between stretches of the seed's schedule, which has its faults. The work under way ends,
 /// so the holder has no check in flight that would tell it what is coming. It takes a new actor and
 /// stalls, and with it held still another node takes the actor over and answers. It wakes and goes on

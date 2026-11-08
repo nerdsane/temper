@@ -17,7 +17,8 @@ const SET: &[u8] = b"timer t 1000 1 99";
 
 struct GiveUp {
     load: Load,
-    waiting: bool,
+    /// What this scenario asked and has not heard the end of. A fault can send it to another actor.
+    waiting: Option<Vec<u8>>,
     set: bool,
     /// The actor's timer was there, and then was not.
     timer_seen: bool,
@@ -29,7 +30,7 @@ struct GiveUp {
 }
 impl Scenario for GiveUp {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
-        if self.waiting {
+        if self.waiting.is_some() {
             return self.load.next(rng);
         }
         let body = if !self.set {
@@ -40,7 +41,7 @@ impl Scenario for GiveUp {
         } else {
             return self.load.next(rng);
         };
-        self.waiting = true;
+        self.waiting = Some(body.clone());
         Some(Request {
             actor: ACTOR.to_owned(),
             body,
@@ -48,11 +49,11 @@ impl Scenario for GiveUp {
     }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         match event {
-            Event::Answered { actor, body, .. } if actor == ACTOR => {
-                self.waiting = false;
-                self.set |= body == SET;
+            Event::Answered { actor, body, .. } if self.waiting.as_ref() == Some(body) => {
+                self.waiting = None;
+                self.set |= actor == ACTOR && body == SET;
             }
-            Event::NotAnswered { actor, .. } if actor == ACTOR => self.waiting = false,
+            Event::NotAnswered { body, .. } if self.waiting.as_ref() == Some(body) => self.waiting = None,
             Event::Restored { node, actor, epoch, .. } if actor == ACTOR => {
                 let Some((_, first)) = self.recorded.filter(|(_, first)| first < epoch) else {
                     return Ok(());
@@ -112,7 +113,7 @@ pub fn run(seed: u64) -> Ending {
     let condition = Condition::of_seed(seed);
     let mut checks = GiveUp {
         load: Load::new(condition),
-        waiting: false,
+        waiting: None,
         set: false,
         timer_seen: false,
         timer_gone: false,

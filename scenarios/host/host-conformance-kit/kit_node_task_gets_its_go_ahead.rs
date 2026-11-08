@@ -37,6 +37,10 @@ fn go_ahead_survives(sim: &mut Sim<KitActor>, checks: &mut Stale, from_holder: b
     sim.drive(checks, |step| !upload_from(holder, step), |_| false)?;
     if checks.answered.contains(&task) {
         checks.quiet = false;
+        // A fault can hand the actor on, and its next holder's uploads are not the ones held back.
+        if checks.ended_on.get(&task) != Some(&holder) {
+            return Ok(Ok(false));
+        }
         return Ok(Err(format!(
             "code on node {asker} got its go-ahead from node {holder} before what it journaled was in the bucket"
         )));

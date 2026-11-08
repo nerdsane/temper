@@ -85,7 +85,7 @@ impl Scenario for Delivered {
         Ok(())
     }
     fn done(&self, _: &World<'_>) -> bool {
-        self.actors.len() == ACTORS.len() && self.actors.values().all(|timer| timer.fired)
+        self.actors.len() == ACTORS.len() && self.actors.values().all(|timer| timer.set && timer.fired)
     }
 }
 

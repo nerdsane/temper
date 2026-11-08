@@ -15,7 +15,7 @@ pub fn arm(id: u64, due_ms: u64, failing: u32, to: &str) -> Vec<u8> {
     format!("arm {id} {due_ms} {failing} {to}").into_bytes()
 }
 /// Retries beyond the runs that fail on purpose, since a fault may spend some.
-const SPARE_RETRIES: u32 = 8;
+const SPARE_RETRIES: u32 = 32;
 /// What a run that went on to fail sends. It must never arrive.
 pub fn failed_run_target(to: &str) -> String {
     format!("{to}-from-a-failed-run")
