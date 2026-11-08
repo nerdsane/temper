@@ -1249,8 +1249,37 @@ const SHAPES: [(&str, bool); 34] = [
     ("match k { Kind::Record => 1, _ if d => 2, Kind::Action => 3 }", false),
 ];
 
-fn rule_reads_each_shape() -> Vec<String> {
+/// What the text-key rule must say of each map, tried on its own text: inside the IR, and past it.
+const MAP_SHAPES: [(&str, bool, bool); 11] = [
+    ("x: BTreeMap<String, Value>", true, true),
+    ("x: BTreeMap<alloc::string::String, Value>", true, true),
+    ("x: HashMap<std::string::String, Value>", true, true),
+    ("x: BTreeMap<&str, Value>", true, true),
+    ("x: BTreeMap<&'a str, Expr>", true, true),
+    ("x: BTreeMap<Box<str>, Value>", true, true),
+    ("x: BTreeMap<String, Vec<Value>>", true, true),
+    ("x: BTreeMap<String, Ty>", true, false),
+    ("x: BTreeMap<&'a str, Vec<String>>", true, false),
+    ("x: BTreeMap<Name, Value>", false, false),
+    ("x: BTreeMap<Value, String>", false, false),
+];
+
+fn rule_reads_each_map() -> Vec<String> {
     let mut broken = Vec::new();
+    for (shape, in_the_ir, past_it) in MAP_SHAPES {
+        let tokens = reading::scan(shape).tokens;
+        for (inside, caught) in [(true, in_the_ir), (false, past_it)] {
+            if text_keyed_maps(&tokens, inside).is_empty() == caught {
+                let says = if caught { "misses" } else { "wrongly refuses" };
+                broken.push(format!("the text-key rule {says} `{shape}`, in the IR: {inside}"));
+            }
+        }
+    }
+    broken
+}
+
+fn rule_reads_each_shape() -> Vec<String> {
+    let mut broken = rule_reads_each_map();
     for (shape, caught) in SHAPES {
         let tokens = reading::scan(shape).tokens;
         let missed = catch_alls(&tokens).is_empty() && else_catch_alls(&tokens).is_empty();

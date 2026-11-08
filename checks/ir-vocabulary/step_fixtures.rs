@@ -348,7 +348,6 @@ fn pair_app() -> App {
         vec![pair, part],
         vec![
             on_pair("SeedPart", Vec::new(), vec![spawning(PART, number(5))]),
-            { let mut a = on_pair("ProbeChildThere", Vec::new(), Vec::new()); a.guard = vec![temper_ir::kinds::action::Require { condition: binary(BinaryOp::Contains, Expr::Unary(UnaryOp::Keys, Box::new(Expr::Table(name("Part")))), id_of_child(PART)), sentence: temper_ir::kinds::Sentence("x".to_string()) }]; a },
             on_pair(
                 "SwapOneWay",
                 Vec::new(),
@@ -475,9 +474,6 @@ fn effects_read_the_records_before_the_move(broken: &mut Vec<String>) -> Result<
             ));
         }
     }
-    // PROBE
-    let probe = run_move(&table, &actor, "ProbeChildThere", "one", &[]);
-    println!("ir-vocabulary: PROBE a guard that the part is there: {}", match &probe { Ok(_) => "applied".to_string(), Err(why) => why.clone() });
     // A follow-on reads them too.
     let moved = run_move(&table, &actor, "SetThenFollow", "one", &[])?;
     match moved.follow_ons() {
