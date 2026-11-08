@@ -352,7 +352,7 @@ module order_record {
     | DoSettled(NoInput)
     | DoRemind(NoInput)
     | DoAdd_item(AddIn)
-    | DoChange_some_item(AddIn)
+    | DoChange_some_item(ChangeSomeIn)
   type View = {
     id: OrderId,
     self: Row,
@@ -458,7 +458,7 @@ module order_record {
       item_record::item_record_out' = [],
     }
   }
-  action do_change_some_item(id: OrderId, i: AddIn, c: Ctx): bool = {
+  action do_change_some_item(id: OrderId, i: ChangeSomeIn, c: Ctx): bool = {
     val v: View = {
       id: id,
       self: order_record_rows.get(id),
@@ -482,7 +482,7 @@ module order_record {
       { do_close(id, Nothing, c) },
       { do_settled(id, Nothing, c) },
       { do_remind(id, Nothing, c) },
-      { nondet k_part = oneOf(Set("a", "b")) nondet k_quantity = oneOf(Set(0, 1)) do_add_item(id, { part: k_part, quantity: k_quantity, }, c) },
+      { nondet k_part = oneOf(Set("a", "b")) nondet k_quantity = oneOf(Set(0, 1)) nondet k_file = oneOf(wrapper_blobs) do_add_item(id, { part: k_part, quantity: k_quantity, file: k_file, }, c) },
       { nondet k_part = oneOf(Set("a", "b")) nondet k_quantity = oneOf(Set(0, 1)) do_change_some_item(id, { part: k_part, quantity: k_quantity, }, c) },
     }
   }
