@@ -6,6 +6,7 @@
 //! list here that belongs to a project, read by package name so that every target
 //! of a package is held to it.
 
+pub mod second_implementation;
 pub mod test_code;
 
 use std::env;
@@ -17,18 +18,18 @@ use rustc_lint::{LateContext, LintId, LintStore};
 use rustc_session::lint::{Level, Lint};
 use rustc_span::{sym, Span};
 
-use Rule::NoTests;
+use Rule::{NoSecondImplementation, NoTests};
 
 /// A crate that decides, and ships in a node.
 const KERNEL: &[Rule] = &[NoTests];
 /// A crate that decides, and alone touches the operating system or the network.
 const KERNEL_WITH_IO: &[Rule] = &[NoTests];
 /// The simulator.
-const SIMULATOR: &[Rule] = &[NoTests];
+const SIMULATOR: &[Rule] = &[NoTests, NoSecondImplementation];
 /// The scenarios it runs.
-const SCENARIOS: &[Rule] = &[NoTests];
+const SCENARIOS: &[Rule] = &[NoTests, NoSecondImplementation];
 /// The build's own tool.
-const TOOL: &[Rule] = &[NoTests];
+const TOOL: &[Rule] = &[NoTests, NoSecondImplementation];
 
 /// Which crate each rule holds in, by package name.
 static CRATES: &[(&str, &[Rule])] = &[
@@ -50,6 +51,11 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-v2", TOOL),
 ];
 
+/// Where a crate outside production may still implement [`SEAM`], from the workspace root.
+const SAMPLE_FOLDERS: &[&str] = &["scenarios/sim/foundation", "scenarios/host/conformance"];
+/// The traits only production code implements, and the crate that defines them.
+const SEAM: (&str, &[&str]) = ("temper_kernel", &["ActorMachine", "Txn"]);
+
 /// The row of the package being compiled, which cargo names.
 static HERE: LazyLock<Option<&'static [Rule]>> = LazyLock::new(|| {
     let Ok(package) = env::var("CARGO_PKG_NAME") else {
@@ -62,6 +68,8 @@ static HERE: LazyLock<Option<&'static [Rule]>> = LazyLock::new(|| {
 /// One rule a crate can be held to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
+    /// [`second_implementation`].
+    NoSecondImplementation,
     /// [`test_code`].
     NoTests,
 }
@@ -99,10 +107,12 @@ impl SetUp for LintStore {
     fn set_up(&mut self) {
         let lints: &[&'static Lint] = &[
             test_code::STRUCTURE_TEST_CODE,
+            second_implementation::STRUCTURE_SECOND_IMPLEMENTATION,
         ];
         self.register_lints(lints);
         self.register_group(true, "structure", None, lints.iter().map(|lint| LintId::of(lint)).collect());
         self.register_late_pass(|_| Box::new(test_code::TestCode));
+        self.register_late_pass(|_| Box::new(second_implementation::SecondImplementation));
     }
 }
 

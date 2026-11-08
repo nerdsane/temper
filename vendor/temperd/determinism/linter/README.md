@@ -120,6 +120,7 @@ that belongs to a project.
 | Lint | Flags |
 | --- | --- |
 | `structure_test_code` | Test functions, however written, and the `test` and `doctest` cfgs |
+| `structure_second_implementation` | An `impl` of a production seam trait outside production crates and the named sample folders |
 
 Refused cfgs report as rustc's own `unexpected_cfgs`, at the group's level.
 
