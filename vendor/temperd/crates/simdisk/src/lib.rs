@@ -62,6 +62,21 @@ struct State {
     generation: u64,
     next_handle: u64,
     next_temp: u64,
+    /// Syncs say they worked and keep nothing.
+    lose_syncs: bool,
+    /// How many have, since the last power loss.
+    lost_syncs: u64,
+    /// The disk fails after this many more writes.
+    writes_left: Option<u32>,
+}
+
+/// What a power loss left behind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PowerLoss {
+    /// Files that kept part of what they had not synced.
+    pub torn_files: u64,
+    /// Syncs that said they worked and kept nothing.
+    pub lost_syncs: u64,
 }
 
 struct Inner {
@@ -154,14 +169,31 @@ impl SimDisk {
     }
     /// Power fails. Every open handle fails from now on. Each file keeps its synced
     /// image plus a choice, seeded by `seed`, of the sectors not yet synced.
-    pub fn power_loss(&self, seed: u64) {
+    pub fn power_loss(&self, seed: u64) -> PowerLoss {
         let chooser = scope(Config::seeded(seed), rng);
         let mut state = self.inner.lock();
         fail_handles(&mut state);
+        let mut loss = PowerLoss {
+            torn_files: 0,
+            lost_syncs: std::mem::take(&mut state.lost_syncs),
+        };
         for file in state.files.values_mut() {
-            file.current = surviving_image(file, &chooser);
+            let kept = surviving_image(file, &chooser);
+            if kept != file.synced && kept != file.current {
+                loss.torn_files += 1;
+            }
+            file.current = kept;
             file.synced = file.current.clone();
         }
+        loss
+    }
+    /// From now on syncs say they worked and keep nothing, until this is switched off.
+    pub fn lose_syncs(&self, on: bool) {
+        self.inner.lock().lose_syncs = on;
+    }
+    /// The disk fails after this many more writes, with every open handle, as at a crash.
+    pub fn fail_after_writes(&self, writes: u32) {
+        self.inner.lock().writes_left = Some(writes);
     }
     /// A file's current image. Empty if it does not exist.
     #[must_use]
@@ -214,6 +246,7 @@ impl SimDisk {
 }
 
 fn fail_handles(state: &mut State) {
+    state.writes_left = None;
     state.generation += 1;
     state.locks.clear();
     let shm = std::mem::take(&mut state.shm);
@@ -417,6 +450,13 @@ unsafe extern "C" fn x_write(
     let src = unsafe { std::slice::from_raw_parts(buf.cast::<u8>(), amount as usize) };
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
+            if let Some(left) = state.writes_left {
+                if left == 0 {
+                    fail_handles(state);
+                    return ffi::SQLITE_IOERR;
+                }
+                state.writes_left = Some(left - 1);
+            }
             let Some(file) = state.files.get_mut(path) else {
                 return ffi::SQLITE_IOERR;
             };
@@ -444,7 +484,9 @@ unsafe extern "C" fn x_truncate(f: *mut ffi::sqlite3_file, size: i64) -> c_int {
 unsafe extern "C" fn x_sync(f: *mut ffi::sqlite3_file, _flags: c_int) -> c_int {
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
-            if let Some(file) = state.files.get_mut(path) {
+            if state.lose_syncs {
+                state.lost_syncs += 1;
+            } else if let Some(file) = state.files.get_mut(path) {
                 file.synced.clone_from(&file.current);
             }
             ffi::SQLITE_OK

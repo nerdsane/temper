@@ -198,6 +198,10 @@ pub enum Step {
     NetLose(u64),
     /// An answer reaches the sender.
     NetAnswer(u64),
+    /// From now on this node's disk loses what it syncs, or stops losing it.
+    LoseSyncs(u64, bool),
+    /// This commit runs on a disk that fails after so many writes, and the node dies with it.
+    CrashInCommit(u64, u64, u32),
     /// A second copy of a frame is on its way.
     NetCopy(u64),
     /// A frame reaches its node ahead of earlier ones on its connection.
@@ -1078,6 +1082,25 @@ impl<A: Actor> Cluster<A> {
             Step::NetCarry(frame) => self.net_carry(frame, false),
             Step::NetPass(frame) => self.net_carry(frame, true),
             Step::NetCopy(frame) => self.net.duplicate(frame),
+            Step::LoseSyncs(n, on) => {
+                self.disks
+                    .get(&n)
+                    .ok_or("node never booted")?
+                    .lose_syncs(on);
+                Ok(())
+            }
+            Step::CrashInCommit(n, work, writes) => {
+                if self.job_kind(n, work) != Some(exec::JobKind::Commit) {
+                    return Err("no such commit".into());
+                }
+                self.disks
+                    .get(&n)
+                    .ok_or("node never booted")?
+                    .fail_after_writes(writes);
+                self.run_job(n, work)?;
+                self.coverage.insert("a crash came inside a commit");
+                self.die(n, None)
+            }
             Step::NetLose(frame) => self.net.lose(frame),
             Step::NetAnswer(stream) => self.net_answer(stream),
         }
@@ -1106,7 +1129,14 @@ impl<A: Actor> Cluster<A> {
         let disk = self.disks.get(&n).ok_or("node never booted")?;
         match power_loss {
             Some(seed) => {
-                disk.power_loss(seed);
+                let loss = disk.power_loss(seed);
+                if loss.torn_files > 0 {
+                    self.coverage.insert("a power loss tore a file");
+                }
+                if loss.lost_syncs > 0 {
+                    self.coverage
+                        .insert("a power loss took what a sync had promised");
+                }
                 self.lost_power.insert(n);
             }
             None => disk.crash(),
