@@ -19,6 +19,8 @@ const IDLE_MS: u64 = 5_000;
 
 #[derive(Default)]
 struct Timers {
+    /// A request is out, and this actor's next waits to hear how it ended.
+    waiting: bool,
     set: bool,
     other_set_at: Option<u64>,
     cancelled: bool,
@@ -42,6 +44,9 @@ impl Scenario for Delivered {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
         let actor = ACTORS[rng.choose(ACTORS.len())];
         let timers = self.of(actor);
+        if timers.waiting {
+            return None;
+        }
         let body = if !timers.set {
             format!("timer t {DUE_IN_MS} 8 0")
         } else if timers.other_set_at.is_none() {
@@ -51,6 +56,7 @@ impl Scenario for Delivered {
         } else {
             return None;
         };
+        timers.waiting = true;
         Some(Request {
             actor: actor.to_owned(),
             body: body.into_bytes(),
@@ -61,6 +67,7 @@ impl Scenario for Delivered {
             Event::Answered { actor, body, .. } => {
                 let now = world.elapsed_ms();
                 let timers = self.of(actor);
+                timers.waiting = false;
                 if body.starts_with(b"timer t") {
                     timers.set = true;
                 } else if body.starts_with(b"timer c") {
@@ -71,8 +78,10 @@ impl Scenario for Delivered {
                     timers.must_not_fire = soon && !timers.other_in_doubt;
                 }
             }
-            Event::NotAnswered { actor, body, .. } if body.starts_with(b"timer c") => {
-                self.of(actor).other_in_doubt = true;
+            Event::NotAnswered { actor, body, .. } => {
+                let timers = self.of(actor);
+                timers.waiting = false;
+                timers.other_in_doubt |= body.starts_with(b"timer c");
             }
             _ => {}
         }
