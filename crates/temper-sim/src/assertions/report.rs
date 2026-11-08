@@ -125,7 +125,7 @@ fn an_app_of_one_note() -> App {
             name: name("Note"),
             fields: vec![Field {
                 name: name("status"),
-                ty: Type::Sum(vec![(live.clone(), None)]),
+                ty: Type::Sum(BTreeMap::from([(live.clone(), None)])),
                 index: false,
                 server_derived: false,
                 personal_to: None,
@@ -643,47 +643,82 @@ fn breaks<M: ActorMachine + Default + Send + 'static>(
 /// sighting. A judge that only ever saw hand-written sightings says nothing of that route.
 fn every_property_breaks_on_a_real_run(report: &mut Report) {
     let new = GuestListening::new;
-    let with_moves = GuestListening::with_moves;
+    let moves = GuestListening::with_moves;
     let hearing = GuestListening::hearing;
     let plain = Options::default();
     let plant = Options {
         plant: Some(Plant::RunsTakenAsFailed),
         ..Options::default()
     };
-    let cases: [(&str, &str, bool); 12] = {
-        let p = "each_epoch_of_an_actor_has_one_holder";
-        let c0 = (p, "real holders with another node beside them", breaks::<WritesAndTimers>(p, &plain, || hearing(on_a_second_node)));
-        let p = "owner_epoch_never_goes_back";
-        let c1 = (p, "real owner records after one no run can reach", breaks::<WritesAndTimers>(p, &plain, GuestListening::told_of_the_records_ahead));
-        let p = "no_holder_runs_ahead_of_the_owner_record";
-        let c2 = (p, "real work under an epoch past the real record", breaks::<WritesAndTimers>(p, &plain, || hearing(under_the_next_epoch)));
-        let p = "a_reply_comes_only_from_a_current_holder";
-        let c3 = (p, "a reply to a run a real replaced holder finished", breaks::<WritesAndTimers>(p, &plain, || hearing(answered_though_replaced)));
-        let p = "a_commit_is_all_or_nothing";
-        let c4 = (p, "a machine that loses a pair", breaks::<Then<WritesAndTimers, LosesAPair>>(p, &plain, new));
-        let c5 = (p, "the kernel's machine with its commit row torn", breaks::<Then<KernelMoves, TearsItsCommit>>(p, &plain, with_moves));
-        let p = "a_restore_holds_every_answered_write";
-        let c6 = (p, "a machine that deletes answered writes", breaks::<Then<WritesAndTimers, ForgetsWrites>>(p, &plain, new));
-        let c7 = (p, "the kernel's machine deleting its answered commits", breaks::<Then<KernelMoves, ForgetsItsLog>>(p, &plain, with_moves));
-        let p = "a_restore_holds_only_what_a_commit_made";
-        let c8 = (p, "a real restore with its commits unheard", breaks::<WritesAndTimers>(p, &plain, || hearing(no_commit_heard)));
-        let p = "a_failed_run_leaves_nothing";
-        let c9 = (p, "every commit's rows read as a rollback left them", breaks::<WritesAndTimers>(p, &plant, new));
-        let p = "a_message_comes_only_from_a_current_holder";
-        let c10 = (p, "a real message with its sender's end unheard", breaks::<Relays>(p, &plain, || hearing(no_run_finished)));
-        let p = "a_timer_runs_only_if_a_commit_set_it";
-        let c11 = (p, "every commit's timers read as a rollback left them", breaks::<TimersOnly>(p, &plant, new));
-        [c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11]
-    };
     let mut broke = BTreeSet::new();
-    for (property, how, did) in cases {
-        if did {
+    let mut case = |property: &'static str, how: &str, real_run: &dyn Fn(&str) -> bool| {
+        if real_run(property) {
             broke.insert(property);
             report.lines.push(format!("broke {property} {how}"));
         } else {
             report.broken.push(format!("{property} never broke on a real run: {how}"));
         }
-    }
+    };
+    case(
+        "each_epoch_of_an_actor_has_one_holder",
+        "real holders with another node beside them",
+        &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(on_a_second_node)),
+    );
+    case(
+        "owner_epoch_never_goes_back",
+        "real owner records after one no run can reach",
+        &|p| breaks::<WritesAndTimers>(p, &plain, GuestListening::told_of_the_records_ahead),
+    );
+    case(
+        "no_holder_runs_ahead_of_the_owner_record",
+        "real work under an epoch past the real record",
+        &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(under_the_next_epoch)),
+    );
+    case(
+        "a_reply_comes_only_from_a_current_holder",
+        "a reply to a run a real replaced holder finished",
+        &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(answered_though_replaced)),
+    );
+    case(
+        "a_commit_is_all_or_nothing",
+        "a machine that loses a pair",
+        &|p| breaks::<Then<WritesAndTimers, LosesAPair>>(p, &plain, new),
+    );
+    case(
+        "a_commit_is_all_or_nothing",
+        "the kernel's machine with its commit row torn",
+        &|p| breaks::<Then<KernelMoves, TearsItsCommit>>(p, &plain, moves),
+    );
+    case(
+        "a_restore_holds_every_answered_write",
+        "a machine that deletes answered writes",
+        &|p| breaks::<Then<WritesAndTimers, ForgetsWrites>>(p, &plain, new),
+    );
+    case(
+        "a_restore_holds_every_answered_write",
+        "the kernel's machine deleting its answered commits",
+        &|p| breaks::<Then<KernelMoves, ForgetsItsLog>>(p, &plain, moves),
+    );
+    case(
+        "a_restore_holds_only_what_a_commit_made",
+        "a real restore with its commits unheard",
+        &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(no_commit_heard)),
+    );
+    case(
+        "a_failed_run_leaves_nothing",
+        "every commit's rows read as a rollback left them",
+        &|p| breaks::<WritesAndTimers>(p, &plant, new),
+    );
+    case(
+        "a_message_comes_only_from_a_current_holder",
+        "a real message with its sender's end unheard",
+        &|p| breaks::<Relays>(p, &plain, || hearing(no_run_finished)),
+    );
+    case(
+        "a_timer_runs_only_if_a_commit_set_it",
+        "every commit's timers read as a rollback left them",
+        &|p| breaks::<TimersOnly>(p, &plant, new),
+    );
     for property in registered().filter(|property| !broke.contains(property)) {
         report.broken.push(format!("{property} has no real run that breaks it"));
     }
