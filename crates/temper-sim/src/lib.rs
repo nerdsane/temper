@@ -56,9 +56,20 @@ pub enum FaultKind {
     TornWrite,
     LostFsync,
     ClockSkew,
+    /// Some nodes are cut off from each other or from the bucket, for longer than a lease.
+    Partition,
+    /// A disk has no room, through restarts, until the room comes back.
+    DiskFull,
+    /// An upload's bytes are damaged on the way, and its checksum is not.
+    CorruptedUpload,
+    /// A machine is gone, disk and all.
+    NodeLostWithDisk,
+    /// The cluster rolls: each node drains, exits and comes back, one at a time. It is no fault, but
+    /// it comes from the seed as they do, a run can leave it out, and a seed set must reach it.
+    RollingUpgrade,
 }
 impl FaultKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 17] = [
         Self::CrashRestart,
         Self::CrashInCommit,
         Self::StalledHolder,
@@ -71,6 +82,11 @@ impl FaultKind {
         Self::TornWrite,
         Self::LostFsync,
         Self::ClockSkew,
+        Self::Partition,
+        Self::DiskFull,
+        Self::CorruptedUpload,
+        Self::NodeLostWithDisk,
+        Self::RollingUpgrade,
     ];
     /// How likely this is against the scheduler's ordinary moves, which weigh 10,000.
     const fn weight(self) -> u32 {
@@ -81,7 +97,71 @@ impl FaultKind {
             Self::Takeover => 2,
             Self::MessageLost | Self::MessageDelayed | Self::StoreReplyLost => 30,
             Self::MessageDuplicated | Self::MessageReordered => 60,
+            Self::Partition | Self::DiskFull | Self::NodeLostWithDisk | Self::RollingUpgrade => 2,
+            Self::CorruptedUpload => 20,
         }
+    }
+}
+
+/// A stretch of a run that faults must stay on through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Window {
+    /// Some node has just restarted.
+    Recovery,
+    /// A scenario's install is going, from `Scenario::begin_install` until `Scenario::installing` ends.
+    Install,
+    /// The cluster is rolling.
+    RollingUpgrade,
+}
+
+/// What a run's sustained faults did, as the run found it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sustained {
+    /// Partitions that held for longer than a lease.
+    pub partitions_past_a_lease: u64,
+    /// Processes that booted on a node while a partition cut it off.
+    pub boots_inside_partition: u64,
+    /// Steps a partition held back from a process that booted inside it.
+    pub held_after_boot: u64,
+    pub partitions_healed: u64,
+    /// Callers answered after a partition healed.
+    pub answered_after_heal: u64,
+    /// Processes that booted on a disk that was still full.
+    pub boots_on_full_disk: u64,
+    /// Writes a full disk refused.
+    pub refused_writes: u64,
+    /// Writes a full disk refused to a process that booted on it.
+    pub refused_after_boot: u64,
+    pub disks_freed: u64,
+    /// Runs that ended on a disk after it got its room back.
+    pub finished_after_free: u64,
+    /// Damaged uploads that reached the bucket, which refused them.
+    pub damaged_refused: u64,
+    /// Nodes that booted on a blank disk after losing theirs.
+    pub blank_boots: u64,
+    /// Nodes lost with their disks that never came back.
+    pub gone_for_good: u64,
+    pub rolls_finished: u64,
+    pub installs_begun: u64,
+}
+impl Sustained {
+    /// Add another run's.
+    pub const fn absorb(&mut self, other: Self) {
+        self.partitions_past_a_lease += other.partitions_past_a_lease;
+        self.boots_inside_partition += other.boots_inside_partition;
+        self.held_after_boot += other.held_after_boot;
+        self.partitions_healed += other.partitions_healed;
+        self.answered_after_heal += other.answered_after_heal;
+        self.boots_on_full_disk += other.boots_on_full_disk;
+        self.refused_writes += other.refused_writes;
+        self.refused_after_boot += other.refused_after_boot;
+        self.disks_freed += other.disks_freed;
+        self.finished_after_free += other.finished_after_free;
+        self.damaged_refused += other.damaged_refused;
+        self.blank_boots += other.blank_boots;
+        self.gone_for_good += other.gone_for_good;
+        self.rolls_finished += other.rolls_finished;
+        self.installs_begun += other.installs_begun;
     }
 }
 
@@ -96,8 +176,13 @@ pub struct Options {
     pub stay_dead: Vec<u64>,
     /// How long an actor stays loaded with nothing to do.
     pub idle_ms: u64,
+    /// How likely these kinds are, against the scheduler's ordinary moves, which weigh 10,000, in place
+    /// of their usual weights and the seed's rate. For a scenario that looks hard at a few kinds.
+    pub rates: Vec<(FaultKind, u32)>,
     /// A planted defect: faults stop for good once a node has died, so none lands in its recovery.
     pub plant_faults_off_before_restart: bool,
+    /// A planted defect: while a node is down no partition or full disk is on, so none meets a restart.
+    pub plant_sustained_faults_off_while_a_node_is_down: bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -107,7 +192,9 @@ impl Default for Options {
             faults: FaultKind::ALL.to_vec(),
             stay_dead: vec![],
             idle_ms: 300_000,
+            rates: vec![],
             plant_faults_off_before_restart: false,
+            plant_sustained_faults_off_while_a_node_is_down: false,
         }
     }
 }
@@ -135,6 +222,8 @@ pub enum Event {
         actor: String,
         body: Vec<u8>,
         may_have_run: bool,
+        /// What the caller was told, in the words of whatever told it.
+        error: String,
     },
     /// A handler started on this holder.
     Started {
@@ -153,6 +242,10 @@ pub enum Event {
     },
     /// This holder's database is ready, with what a restore gave it.
     Restored { node: u64, actor: String, epoch: u64 },
+    /// This node's machine is gone, disk and all. If `returns`, a blank one takes its number.
+    NodeLost { node: u64, returns: bool },
+    /// In a roll, this node came back on this version. Today every version is the same program.
+    Upgraded { node: u64, version: u64 },
 }
 
 /// Committed rows under a prefix. `None` while a handler has the database open.
@@ -267,6 +360,15 @@ pub trait Scenario {
     }
     /// The run has what it came for.
     fn done(&self, _world: &World<'_>) -> bool {
+        false
+    }
+    /// The first request of an install the workload starts now, if it wants one. The seed says when
+    /// this is asked. This is the seam for the install unit: nothing here knows what an install is.
+    fn begin_install(&mut self, _rng: &mut Schedule) -> Option<Request> {
+        None
+    }
+    /// An install this scenario began has not ended, so faults landing now land during an install.
+    fn installing(&self, _world: &World<'_>) -> bool {
         false
     }
 }
@@ -531,6 +633,26 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     pub const fn fired_in_recovery(&self) -> u64 {
         self.fired_in_recovery
     }
+    /// How often each fault kind landed during this kind of window.
+    #[must_use]
+    pub fn fired_during(&self, _window: Window) -> BTreeMap<FaultKind, u64> {
+        BTreeMap::new()
+    }
+    /// What this run's sustained faults did.
+    #[must_use]
+    pub fn sustained(&self) -> Sustained {
+        Sustained::default()
+    }
+    /// How many steps this run took that fit.
+    #[must_use]
+    pub fn took(&self, fits: impl Fn(&Step) -> bool) -> usize {
+        self.cluster.trace.iter().filter(|step| fits(step)).count()
+    }
+    /// The real code reached this path, by the name the runtime's harness knows it by.
+    #[must_use]
+    pub fn reached(&self, path: &str) -> bool {
+        self.cluster.coverage.contains(path)
+    }
     /// The run tested what a run is for: real handlers, on several nodes up.
     pub fn self_check(&self) -> Result<(), String> {
         if self.handlers == 0 {
@@ -565,7 +687,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     fn fault_step(&mut self) -> Option<Step> {
         let mut at = u32::try_from(self.class.choose(FAULT_ODDS as usize)).unwrap_or(FAULT_ODDS);
         for kind in FaultKind::ALL {
-            let weight = kind.weight() * self.fault_rate;
+            let set = self.options.rates.iter().find(|(of, _)| *of == kind);
+            let weight = set.map_or(kind.weight() * self.fault_rate, |(_, rate)| *rate);
             if at < weight {
                 if !self.fault_on(kind) {
                     return None;
@@ -807,6 +930,11 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 let delta = self.fault.choose(span as usize) as i64 - WIDEST_SKEW_MS as i64;
                 up.into_iter().map(|n| Step::SkewWall(n, delta)).collect()
             }
+            FaultKind::Partition
+            | FaultKind::DiskFull
+            | FaultKind::CorruptedUpload
+            | FaultKind::NodeLostWithDisk
+            | FaultKind::RollingUpgrade => vec![],
         }
     }
 
@@ -923,6 +1051,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                     actor,
                     body,
                     may_have_run: true,
+                    error: "the caller's node died".to_owned(),
                 })
             })
             .collect()
@@ -945,6 +1074,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                             actor,
                             body,
                             may_have_run,
+                            error: format!("{error:?}"),
                         }
                     }
                 })
