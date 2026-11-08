@@ -143,6 +143,18 @@ impl Acceptance {
     pub fn token_for(self, obligation: Hash) -> Option<ProofAccepted> {
         (self.obligation == obligation && self.checker == this_checker()).then_some(self.token)
     }
+
+    /// This acceptance as another checker would hold it, for a gate to show it then counts for nothing:
+    /// no token and no lemma. It can only take an acceptance away, so it forges nothing.
+    pub fn as_another_checkers(self) -> Acceptance {
+        Acceptance {
+            checker: CheckerId {
+                version: "another checker",
+                ..self.checker
+            },
+            ..self
+        }
+    }
 }
 
 /// A lemma a proof may cite: a question, with what the checker said of a proof of it.

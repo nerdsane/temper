@@ -1,0 +1,13 @@
+; Cites the helper by the hash of its question, which is the only bad signature in reach.
+(proves @this)
+(assume @f (= balance 5))
+(assume @g (not (< balance 0)))
+(step @b evaluate () ((>= 5 0)))
+(step @sym symm (@f) () (= 5 balance))
+(step @c1 refl () (0))
+(step @c cong (@f @c1) ((>= balance 0)))
+(step @t true_elim (@b) ())
+(step @sy symm (@c) ())
+(step @have eq_resolve (@t @sy) ())
+(step @l lemma () ((hash f654b400d49ef1213b2d11f9678181a6c73086e30209198b38246e731e8c7af5)))
+(step @false contra (@have @l) ())

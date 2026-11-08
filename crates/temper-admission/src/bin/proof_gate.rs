@@ -117,6 +117,17 @@ struct NotHeldRow {
     question: String,
     lemma: String,
     read_from_its_own: bool,
+    /// The acceptance is held as another checker would hold it, read from its own question.
+    by_another_checker: bool,
+}
+
+/// A proof that cites a lemma over a signature the checker must refuse, and the question it tries to
+/// prove. The lemma's proof must be refused, and so must the proof citing it.
+struct RefusedLemmaRow {
+    proof: String,
+    question: String,
+    lemma_proof: String,
+    lemma_question: String,
 }
 
 /// What the manifest lists.
@@ -125,6 +136,7 @@ struct Manifest {
     agent_rows: Vec<Vec<String>>,
     refused_rows: Vec<RefusedRow>,
     not_held_rows: Vec<NotHeldRow>,
+    refused_lemma_rows: Vec<RefusedLemmaRow>,
     found_a_run_rows: Vec<FoundARunRow>,
 }
 
@@ -154,6 +166,7 @@ fn read_manifest(text: &str) -> Result<Manifest, CouldNotRun> {
     let mut agent_rows = Vec::new();
     let mut refused_rows = Vec::new();
     let mut not_held_rows = Vec::new();
+    let mut refused_lemma_rows = Vec::new();
     let mut found_a_run_rows = Vec::new();
     for line in text.lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -173,13 +186,22 @@ fn read_manifest(text: &str) -> Result<Manifest, CouldNotRun> {
                 proof,
                 question,
                 lemma,
-                reads @ ("its-own-question" | "this-question"),
+                reads @ ("its-own-question" | "this-question" | "another-checkers"),
             ] => {
                 not_held_rows.push(NotHeldRow {
                     proof: proof.to_string(),
                     question: question.to_string(),
                     lemma: lemma.to_string(),
-                    read_from_its_own: *reads == "its-own-question",
+                    read_from_its_own: *reads != "this-question",
+                    by_another_checker: *reads == "another-checkers",
+                });
+            }
+            ["lemma-refused", proof, question, lemma_proof, lemma_question] => {
+                refused_lemma_rows.push(RefusedLemmaRow {
+                    proof: proof.to_string(),
+                    question: question.to_string(),
+                    lemma_proof: lemma_proof.to_string(),
+                    lemma_question: lemma_question.to_string(),
                 });
             }
             ["found-a-run", kind, reach, assumes, verdict] => {
@@ -215,6 +237,7 @@ fn read_manifest(text: &str) -> Result<Manifest, CouldNotRun> {
         agent_rows,
         refused_rows,
         not_held_rows,
+        refused_lemma_rows,
         found_a_run_rows,
     })
 }
@@ -726,6 +749,7 @@ fn run_lemmas_not_held(
     report: &mut Report,
     settings: &Settings,
     directory: &str,
+    agent: &str,
     rows: &[NotHeldRow],
     held: &[(String, String, Acceptance)],
 ) -> Result<(), CouldNotRun> {
@@ -746,6 +770,18 @@ fn run_lemmas_not_held(
             report.fail(format!("{}: its question should have a model", row.proof));
         }
         let read_from = if row.read_from_its_own { own_question } else { &question };
+        let by_another;
+        let accepted = if row.by_another_checker {
+            let own_proof = read_text(&format!("{agent}/{}.proof", row.lemma))?;
+            let Ok(again) = check(own_question, &own_proof, &[]) else {
+                report.fail(format!("{}: {} is accepted only citing a lemma", row.proof, row.lemma));
+                continue;
+            };
+            by_another = again.as_another_checkers();
+            &by_another
+        } else {
+            accepted
+        };
         let cited = [Lemma {
             question: read_from,
             accepted,
@@ -757,6 +793,54 @@ fn run_lemmas_not_held(
         }
     }
     say(&format!("lemmas refused as not held: {}", rows.len()));
+    Ok(())
+}
+
+/// A lemma whose own question has a signature the checker must refuse. Agents can hand one in, and a false
+/// rule could be proven through it with no bad signature in the rule's own question. So the rule has a model
+/// here, the lemma's proof must be refused at its question, and the proof citing it then holds no lemma.
+fn run_refused_lemmas(
+    report: &mut Report,
+    settings: &Settings,
+    directory: &str,
+    rows: &[RefusedLemmaRow],
+) -> Result<(), CouldNotRun> {
+    for row in rows {
+        let question = read_text(&format!("{directory}/{}.smt2", row.question))?;
+        let proof = read_text(&format!("{directory}/{}.proof", row.proof))?;
+        let lemma_question = read_text(&format!("{directory}/{}.smt2", row.lemma_question))?;
+        let lemma_proof = read_text(&format!("{directory}/{}.proof", row.lemma_proof))?;
+        let hash = obligation_of(&question).unwrap_or_default();
+        let proof = proof.replacen("@this", &hash, 1);
+        let lemma_hash = obligation_of(&lemma_question).unwrap_or_default();
+        let lemma_proof = lemma_proof.replacen("@this", &lemma_hash, 1);
+        if second_opinion(&settings.tools, &question)? != SecondOpinion::Counterexample {
+            report.fail(format!("{}: its question should have a model", row.proof));
+        }
+        match check(&lemma_question, &lemma_proof, &[]) {
+            Ok(accepted) => {
+                report.fail(format!(
+                    "{}: the checker accepted it over a bad signature",
+                    row.lemma_proof
+                ));
+                let cited = [Lemma {
+                    question: &lemma_question,
+                    accepted: &accepted,
+                }];
+                if check(&question, &proof, &cited).is_ok() {
+                    report.fail(format!("{}: the checker accepted a false rule through it", row.proof));
+                }
+            }
+            Err(refusal) if refusal.command == 0 && reason_word(refusal.why) == "Term" => {}
+            Err(refusal) => report.fail(format!("{}: refused as {:?}, not Term", row.lemma_proof, refusal.why)),
+        }
+        match check(&question, &proof, &[]) {
+            Ok(_) => report.fail(format!("{}: the checker accepted a proof of a false claim", row.proof)),
+            Err(refusal) if refusal.why == Why::LemmaNotHeld => {}
+            Err(refusal) => report.fail(format!("{}: refused as {:?}, not LemmaNotHeld", row.proof, refusal.why)),
+        }
+    }
+    say(&format!("lemmas over a bad signature refused: {}", rows.len()));
     Ok(())
 }
 
@@ -1021,6 +1105,7 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
         agent_rows,
         refused_rows,
         not_held_rows,
+        refused_lemma_rows,
         found_a_run_rows,
     } = read_manifest(&manifest)?;
 
@@ -1044,6 +1129,12 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
             .iter()
             .map(|row| (&row.proof, &row.question))
             .chain(not_held_rows.iter().map(|row| (&row.proof, &row.question)))
+            .chain(refused_lemma_rows.iter().map(|row| (&row.proof, &row.question)))
+            .chain(
+                refused_lemma_rows
+                    .iter()
+                    .map(|row| (&row.lemma_proof, &row.lemma_question)),
+            )
             .flat_map(|(proof, question)| [format!("{refused}/{proof}.proof"), format!("{refused}/{question}.smt2")])
             .collect(),
     )?;
@@ -1063,7 +1154,8 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
     }
     let held = run_agent_proofs(&mut report, &settings, &agent, &agent_rows)?;
     run_refused_proofs(&mut report, &settings, &refused, &refused_rows)?;
-    run_lemmas_not_held(&mut report, &settings, &refused, &not_held_rows, &held)?;
+    run_lemmas_not_held(&mut report, &settings, &refused, &agent, &not_held_rows, &held)?;
+    run_refused_lemmas(&mut report, &settings, &refused, &refused_lemma_rows)?;
     run_found_a_run(&mut report, &settings, &found_a_run_rows);
     run_every_verdict_with_no_run(&mut report);
     run_refusal_evidence(&mut report, &settings);
@@ -1143,22 +1235,36 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
 /// Prints what the checker makes of one proof, the lemmas it cites given first as pairs of a question and
 /// its proof: `accepted`, or `refused <command> <why>`. Lean's checker reads the same text, so the same
 /// proof can go through both (C-12). `@this` stands for the question's hash, as a proof in `refused/` has it.
-fn judge(question: &str, proof: &str, lemmas: &[String]) -> Result<(), CouldNotRun> {
+/// A lemma refused is an answer too, `lemma-refused <command> <why>`. `by_another_checker` hands the lemmas in
+/// as another checker would hold them, so nothing can hold them.
+fn judge(question: &str, proof: &str, lemmas: &[String], by_another_checker: bool) -> Result<(), CouldNotRun> {
     let mut held: Vec<(String, Acceptance)> = Vec::new();
     let mut rest = lemmas;
     while let [lemma_question, lemma_proof, others @ ..] = rest {
         rest = others;
         let lemma_question = read_text(lemma_question)?;
         let lemma_proof = read_text(lemma_proof)?;
+        let lemma_proof = lemma_proof.replacen(
+            "@this",
+            obligation_of(&lemma_question).as_deref().unwrap_or_default(),
+            1,
+        );
         let cited: Vec<Lemma<'_>> = held
             .iter()
             .map(|(question, accepted)| Lemma { question, accepted })
             .collect();
-        let accepted = check(&lemma_question, &lemma_proof, &cited).map_err(|refusal| {
-            say(&format!("could not run: a lemma was refused: {refusal:?}"));
-            CouldNotRun
-        })?;
-        held.push((lemma_question, accepted));
+        match check(&lemma_question, &lemma_proof, &cited) {
+            Ok(accepted) if by_another_checker => held.push((lemma_question, accepted.as_another_checkers())),
+            Ok(accepted) => held.push((lemma_question, accepted)),
+            Err(refusal) => {
+                say(&format!(
+                    "lemma-refused {} {}",
+                    refusal.command,
+                    reason_word(refusal.why)
+                ));
+                return Ok(());
+            }
+        }
     }
     if !rest.is_empty() {
         say("could not run: a lemma's question with no proof");
@@ -1225,10 +1331,14 @@ fn main() -> ExitCode {
             say(&table_text());
             (true, "gate: pass")
         }
-        Some((command, [question, proof, lemmas @ ..])) if command == "judge" => match judge(question, proof, lemmas) {
-            Ok(()) => (true, "gate: pass"),
-            Err(CouldNotRun) => (false, "gate: could-not-run"),
-        },
+        Some((command, [question, proof, lemmas @ ..]))
+            if command == "judge" || command == "judge-as-another-checker" =>
+        {
+            match judge(question, proof, lemmas, command != "judge") {
+                Ok(()) => (true, "gate: pass"),
+                Err(CouldNotRun) => (false, "gate: could-not-run"),
+            }
+        }
         Some((command, [question, options @ ..])) if command == "translate" => {
             match translated_proof(question, options) {
                 Ok(()) => (true, "gate: pass"),
@@ -1238,6 +1348,7 @@ fn main() -> ExitCode {
         _ => {
             say("usage: proof-gate run --name value .. | hash <question> | rule-table \
                  | judge <question> <proof> [<lemma question> <lemma proof>].. \
+                 | judge-as-another-checker <question> <proof> [<lemma question> <lemma proof>].. \
                  | translate <question> --cvc5 <path>");
             (false, "gate: could-not-run")
         }
