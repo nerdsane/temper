@@ -1,5 +1,4 @@
-//! covers = ["C-09"]
-//! route = "dst"
+//! Known failing on the pinned runtime, so it declares no covers line until the lead rules on it.
 //! fact = "a timer's give-up is recorded"
 //!
 //! A timer fails every run until its retries run out. Once it has given up, a machine reading its own

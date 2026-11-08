@@ -2,41 +2,77 @@
 //! route = "dst"
 //! fact = "a timer is delivered at least once while set, even on an unloaded actor"
 //!
-//! Each actor sets a timer and goes idle until it unloads. Nothing else asks for it, and faults go on.
-//! Every timer whose setting was answered must run.
+//! Each actor sets a timer, sets another and cancels that, and goes idle until it unloads. Nothing else
+//! asks for it, and faults go on. Every timer still set must run, and the cancelled one must not.
 use crate::Ending;
 use crate::sample::Sample;
 use crate::workload::{ending, run_seed};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use temper_sim::{Event, FaultKind, NodeView, Options, Request, Scenario, Schedule, World};
 
 const ACTORS: [&str; 3] = ["t1", "t2", "t3"];
 const DUE_IN_MS: u64 = 90_000;
+const CANCELLED_DUE_IN_MS: u64 = 60_000;
+/// A cancel answered this soon after its setting landed before that timer was due, whatever the skew.
+const CANCEL_IN_TIME_MS: u64 = 20_000;
 const IDLE_MS: u64 = 5_000;
 
 #[derive(Default)]
+struct Timers {
+    set: bool,
+    other_set_at: Option<u64>,
+    cancelled: bool,
+    /// An attempt at the other timer ended with no answer, so it may still land after the cancel.
+    other_in_doubt: bool,
+    must_not_fire: bool,
+    unloaded: bool,
+    fired: bool,
+}
+
+#[derive(Default)]
 struct Delivered {
-    asked: usize,
-    set: BTreeSet<String>,
-    left_idle: BTreeSet<String>,
-    fired: BTreeSet<String>,
+    actors: BTreeMap<String, Timers>,
+}
+impl Delivered {
+    fn of(&mut self, actor: &str) -> &mut Timers {
+        self.actors.entry(actor.to_owned()).or_default()
+    }
 }
 impl Scenario for Delivered {
-    fn next_request(&mut self, _: &mut Schedule) -> Option<Request> {
-        let actor = ACTORS.get(self.asked)?;
-        self.asked += 1;
+    fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
+        let actor = ACTORS[rng.choose(ACTORS.len())];
+        let timers = self.of(actor);
+        let body = if !timers.set {
+            format!("timer t {DUE_IN_MS} 8 0")
+        } else if timers.other_set_at.is_none() {
+            format!("timer c {CANCELLED_DUE_IN_MS} 8 0")
+        } else if !timers.cancelled {
+            "cancel c".to_owned()
+        } else {
+            return None;
+        };
         Some(Request {
-            actor: (*actor).to_owned(),
-            body: format!("timer t {DUE_IN_MS} 8 0").into_bytes(),
+            actor: actor.to_owned(),
+            body: body.into_bytes(),
         })
     }
-    fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
+    fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         match event {
-            Event::Answered { actor, .. } => {
-                self.set.insert(actor.clone());
+            Event::Answered { actor, body, .. } => {
+                let now = world.elapsed_ms();
+                let timers = self.of(actor);
+                if body.starts_with(b"timer t") {
+                    timers.set = true;
+                } else if body.starts_with(b"timer c") {
+                    timers.other_set_at = Some(now);
+                } else if body.starts_with(b"cancel") {
+                    timers.cancelled = true;
+                    let soon = timers.other_set_at.is_some_and(|at| now - at < CANCEL_IN_TIME_MS);
+                    timers.must_not_fire = soon && !timers.other_in_doubt;
+                }
             }
-            Event::Left { actor, .. } => {
-                self.left_idle.insert(actor.clone());
+            Event::NotAnswered { actor, body, .. } if body.starts_with(b"timer c") => {
+                self.of(actor).other_in_doubt = true;
             }
             _ => {}
         }
@@ -44,14 +80,26 @@ impl Scenario for Delivered {
     }
     fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
         for actor in node.actors() {
-            if node.rows(&actor, b"fired/t")?.is_some_and(|rows| !rows.is_empty()) {
-                self.fired.insert(actor);
+            let fired_t = node.rows(&actor, b"fired/t")?.is_some_and(|rows| !rows.is_empty());
+            let fired_c = node.rows(&actor, b"fired/c")?.is_some_and(|rows| !rows.is_empty());
+            let timers = self.of(&actor);
+            timers.fired |= fired_t;
+            if fired_c && timers.must_not_fire {
+                return Err(format!("{actor} ran a timer it had cancelled, on node {}", node.id()));
+            }
+        }
+        Ok(())
+    }
+    fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
+        for (actor, timers) in &mut self.actors {
+            if timers.set && !timers.fired && world.nodes().iter().all(|n| !n.actors().contains(actor)) {
+                timers.unloaded = true;
             }
         }
         Ok(())
     }
     fn done(&self, _: &World<'_>) -> bool {
-        self.asked == ACTORS.len() && !self.set.is_empty() && self.set.is_subset(&self.fired)
+        self.actors.len() == ACTORS.len() && self.actors.values().all(|t| t.cancelled && t.fired)
     }
 }
 
@@ -71,15 +119,21 @@ pub fn run(seed: u64) -> Ending {
     };
     let mut checks = Delivered::default();
     let (sim, failure) = run_seed::<Sample>(seed, options, &mut checks);
-    let last = if checks.set.is_empty() {
-        Err("no timer's setting was answered: nothing tested".to_owned())
-    } else if !checks.set.is_subset(&checks.fired) {
-        let missing: Vec<_> = checks.set.difference(&checks.fired).collect();
+    let set: Vec<&String> = checks.actors.iter().filter(|(_, t)| t.set).map(|(a, _)| a).collect();
+    let never: Vec<&String> = checks
+        .actors
+        .iter()
+        .filter(|(_, t)| t.set && !t.fired)
+        .map(|(a, _)| a)
+        .collect();
+    let last = if set.len() < ACTORS.len() {
+        Err(format!("only {set:?} had a timer's setting answered: nothing tested"))
+    } else if !never.is_empty() {
         Err(format!(
-            "timers set and answered that never ran: {missing:?}, in {} ms",
+            "timers set and answered that never ran: {never:?}, in {} ms",
             sim.world().elapsed_ms()
         ))
-    } else if checks.left_idle.is_empty() {
+    } else if !checks.actors.values().any(|t| t.unloaded) {
         Err("no actor unloaded before its timer: nothing tested".to_owned())
     } else {
         Ok(())

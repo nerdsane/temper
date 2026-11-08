@@ -67,7 +67,11 @@ pub fn run(seed: u64) -> Ending {
         failures_heard: 0,
         answered: 0,
     };
-    let (sim, failure) = run_seed::<Sample>(seed, Options::default(), &mut checks);
+    let options = Options {
+        steps: 5_000,
+        ..Options::default()
+    };
+    let (sim, failure) = run_seed::<Sample>(seed, options, &mut checks);
     let last = if checks.failures_heard == 0 || checks.answered == 0 {
         Err(format!(
             "{} failures heard and {} writes answered: nothing tested",

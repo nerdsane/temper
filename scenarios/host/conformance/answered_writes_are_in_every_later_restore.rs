@@ -31,7 +31,7 @@ impl Scenario for Survive {
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         let state = &mut self.answered;
         match event {
-            Event::Committed {
+            Event::Finished {
                 actor,
                 epoch,
                 body: Some(body),
@@ -82,7 +82,11 @@ pub fn run(seed: u64) -> Ending {
         writes: Some(Writes::new()),
         answered: Answered::default(),
     };
-    let (mut sim, failure) = run_seed::<Sample>(seed, Options::default(), &mut checks);
+    let options = Options {
+        steps: 5_000,
+        ..Options::default()
+    };
+    let (mut sim, failure) = run_seed::<Sample>(seed, options, &mut checks);
     if failure.is_some() {
         return ending(&sim, failure, Ok(()));
     }

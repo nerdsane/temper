@@ -49,8 +49,8 @@ pub struct Options {
     /// Transitions before the run ends, if its scenario is not done sooner.
     pub steps: usize,
     pub faults: Vec<FaultKind>,
-    /// Dead nodes restart.
-    pub revive: bool,
+    /// These nodes never come back once they die.
+    pub stay_dead: Vec<u64>,
     /// How long an actor stays loaded with nothing to do.
     pub idle_ms: u64,
     /// A planted defect: faults stop for good once a node has died, so none lands in its recovery.
@@ -62,7 +62,7 @@ impl Default for Options {
             nodes: vec![1, 2, 3],
             steps: 1_500,
             faults: FaultKind::ALL.to_vec(),
-            revive: true,
+            stay_dead: vec![],
             idle_ms: 300_000,
             plant_faults_off_before_restart: false,
         }
@@ -100,8 +100,9 @@ pub enum Event {
         epoch: u64,
         body: Vec<u8>,
     },
-    /// A run committed on this holder. A message's run has its body.
-    Committed {
+    /// A run's transaction ended on this holder, and its outcome waits behind the ownership check.
+    /// A message's run has its body.
+    Finished {
         node: u64,
         actor: String,
         epoch: u64,
@@ -109,8 +110,6 @@ pub enum Event {
     },
     /// This holder's database is ready, with what a restore gave it.
     Restored { node: u64, actor: String, epoch: u64 },
-    /// The actor left this node with nothing lost, because it was idle or handed off.
-    Left { node: u64, actor: String },
 }
 
 /// One node, as checks inside it see it.
@@ -131,11 +130,6 @@ impl NodeView<'_> {
     #[must_use]
     pub fn actors(&self) -> Vec<String> {
         vec![]
-    }
-    /// The epoch this node holds the actor under.
-    #[must_use]
-    pub const fn epoch(&self, _actor: &str) -> Option<u64> {
-        None
     }
     /// Some run holds this actor's handler slot here.
     #[must_use]
@@ -209,18 +203,38 @@ pub struct Failure {
     pub trace: String,
 }
 
+/// The node a step happens on, if it happens on one.
+#[must_use]
+pub fn node_of(step: &Step) -> Option<u64> {
+    match step {
+        Step::Apply(id) | Step::Deliver(id) | Step::Lose(id) | Step::Drop(id) | Step::Timeout(id) => {
+            Some(id.process().node)
+        }
+        Step::Poll(n, _)
+        | Step::Wake(n, _)
+        | Step::Block(n, _)
+        | Step::Unblock(n, _)
+        | Step::Work(n, _)
+        | Step::Report(n, _)
+        | Step::FailDisk(n, _)
+        | Step::Timer(n)
+        | Step::NetOpen(n, _)
+        | Step::NetRefuseOpen(n, _)
+        | Step::NetBreak(n, _)
+        | Step::NetStall(n, _) => Some(*n),
+        Step::DeliverWake { node, .. } => Some(*node),
+        _ => None,
+    }
+}
+
 /// One run of one seed.
 #[derive(Debug)]
 pub struct Sim<M> {
-    seed: u64,
     machine: PhantomData<M>,
 }
 impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
-    pub fn start(seed: u64, _options: Options) -> Result<Self, Failure> {
-        Ok(Self {
-            seed,
-            machine: PhantomData,
-        })
+    pub fn start(_seed: u64, _options: Options) -> Result<Self, Failure> {
+        Ok(Self { machine: PhantomData })
     }
     /// Run the seed's schedule under this scenario.
     pub fn run(&mut self, _scenario: &mut impl Scenario) -> Result<(), Failure> {
@@ -247,19 +261,10 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     pub fn pass(&mut self, _ms: u64, _nodes: &[u64], _scenario: &mut impl Scenario) -> Result<(), Failure> {
         Ok(())
     }
-    #[must_use]
-    pub const fn seed(&self) -> u64 {
-        self.seed
-    }
     /// The hash of every step and everything every node said.
     #[must_use]
     pub fn trace_hash(&self) -> String {
         "0000000000000000".to_owned()
-    }
-    /// How many transitions ran.
-    #[must_use]
-    pub const fn transitions(&self) -> usize {
-        0
     }
     /// How often each fault kind fired.
     #[must_use]

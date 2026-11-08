@@ -11,31 +11,31 @@ mod seed_replays_to_an_identical_trace;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
-        name: "sim/foundation/seed_replays_to_an_identical_trace",
+        name: "seed_replays_to_an_identical_trace",
         run: seed_replays_to_an_identical_trace::run,
     },
     Entry {
-        name: "sim/foundation/sample_bug_is_caught_and_replays",
+        name: "sample_bug_is_caught_and_replays",
         run: sample_bug_is_caught_and_replays::run,
     },
     Entry {
-        name: "sim/foundation/every_fault_kind_fires",
+        name: "every_fault_kind_fires",
         run: every_fault_kind_fires::run,
     },
     Entry {
-        name: "sim/foundation/rule_broken_for_a_moment_is_caught",
+        name: "rule_broken_for_a_moment_is_caught",
         run: rule_broken_for_a_moment_is_caught::run,
     },
     Entry {
-        name: "sim/foundation/recovery_bug_is_found_while_faults_stay_on",
+        name: "recovery_bug_is_found_while_faults_stay_on",
         run: recovery_bug_is_found_while_faults_stay_on::run,
     },
     Entry {
-        name: "sim/foundation/plant_faults_off_before_restart_is_caught",
+        name: "plant_faults_off_before_restart_is_caught",
         run: plant_faults_off_before_restart_is_caught::run,
     },
     Entry {
-        name: "sim/foundation/plant_hashmap_decision_changes_the_trace",
+        name: "plant_hashmap_decision_changes_the_trace",
         run: plant_hashmap_decision_changes_the_trace::run,
     },
 ];
@@ -98,7 +98,7 @@ pub mod canary {
     /// Only process deaths, at a rate that lets actors load and run between them.
     pub fn options() -> Options {
         Options {
-            faults: vec![FaultKind::CrashRestart],
+            faults: vec![FaultKind::CrashRestart, FaultKind::CrashInCommit],
             steps: 2_500,
             ..Options::default()
         }

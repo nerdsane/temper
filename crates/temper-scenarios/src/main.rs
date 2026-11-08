@@ -5,10 +5,10 @@
 
 use std::process::ExitCode;
 
-#[path = "../host/conformance/mod.rs"]
+#[path = "../../../scenarios/host/conformance/mod.rs"]
 mod host_conformance;
 mod sample;
-#[path = "../sim/foundation/mod.rs"]
+#[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
 mod workload;
 
@@ -71,7 +71,10 @@ fn main() -> ExitCode {
         }
         ["--known-failing"] => {
             for known in host_conformance::KNOWN_FAILING {
-                println!("{}\t{}\t{}", known.scenario, known.fact, known.seed);
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    known.scenario, known.fact, known.seed, known.description
+                );
             }
             ExitCode::SUCCESS
         }
