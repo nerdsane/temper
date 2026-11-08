@@ -21,6 +21,24 @@ def Sound (rule : RuleFn) : Prop :=
     ∀ (m : Model sig) (env : Env m), env.Sorted →
       (∀ p ∈ premises, Holds m env p) → Holds m env c
 
+/-- A list as one conjunction: none is `true`, and one stands alone. -/
+def andOf : List Term → Term
+  | [] => .true_
+  | [e] => e
+  | es => .and es
+
+theorem holds_andOf {sig : Signature} {m : Model sig} {env : Env m} (es : List Term) :
+    Holds m env (andOf es) ↔ ∀ e ∈ es, Holds m env e := by
+  unfold andOf; split <;> simp
+
+theorem alwaysBool_andOf_of {es : List Term} (h : ∀ e ∈ es, alwaysBool e = true) :
+    alwaysBool (andOf es) = true := by
+  unfold andOf
+  split
+  · rfl
+  · exact h _ (by simp)
+  · rfl
+
 set_option hygiene false in
 /-- Opens a soundness proof: names everything, splits on the rule's cases and drops the ones
 where the rule gives `none`. In each case left the conclusion is in the goal if the rule gave

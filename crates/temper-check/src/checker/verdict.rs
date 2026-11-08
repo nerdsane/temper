@@ -160,7 +160,10 @@ pub fn verdict_of(facts: &Facts) -> Verdict /*@ named verdict @*/
         (RuleKind::Liveness, Reach::AcrossActorsUncovered) if !accepted => {
             Verdict::Rejected(RefusedAs::NeedsCoordination)
         }
-        _ => Verdict::Rejected(RefusedAs::NotYetProven),
+        (
+            RuleKind::Safety | RuleKind::Liveness,
+            Reach::OneActor | Reach::AcrossActorsUnderAClaim | Reach::AcrossActorsUncovered,
+        ) => Verdict::Rejected(RefusedAs::NotYetProven),
     }
 }
 

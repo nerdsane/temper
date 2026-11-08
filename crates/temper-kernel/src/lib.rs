@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+pub mod journal;
 pub mod scope;
 
 use alloc::{string::String, vec::Vec};
