@@ -1,0 +1,5 @@
+name = "translation"
+defaultTargets = ["Translation"]
+
+[[lean_lib]]
+name = "Translation"
