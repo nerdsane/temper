@@ -15,7 +15,8 @@ trap 'rm -rf "$built"' EXIT
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
 rustc --edition 2024 --cap-lints allow -o "$built/lint" checks/policy-typed/lint.rs || exit 2
 "$built/lint"
-cargo build -q --locked -p temper-check -p temper-policy || exit 2
+# Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
+cargo build -q --locked -p temper-ir -p temper-kernel -p temper-check -p temper-policy || exit 2
 target="${CARGO_TARGET_DIR:-target}/debug"
 rustc --edition 2024 -o "$built/fixtures" -L "dependency=$target/deps" \
     --extern "temper_ir=$target/libtemper_ir.rlib" \
