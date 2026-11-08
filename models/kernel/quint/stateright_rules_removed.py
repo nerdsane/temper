@@ -7,7 +7,7 @@ untouched, so each removal is an edit to a copy. Each run goes through a copy of
 search for the property named. That search is one breadth-first thread that stops at the first
 failure, as TLC's search stops at the first violation.
 
-    stateright_rules_removed.py log|timers [size]
+    stateright_rules_removed.py log|timers [--rule=NAME] [size]
 """
 import shutil
 import subprocess
@@ -18,12 +18,15 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 STATERIGHT = HERE.parent / "stateright"
 
-# rule: (properties to search for, in turn, until one fails; [(text in src/model.rs, its replacement), ...])
+# rule: (properties to search for, in turn, until one fails; [(text in src/model.rs, its replacement), ...]).
 LOG = {
     "G-BUMP": ("SC-1", [("        t.store.epoch += 1;\n", "")]),
     "G-RECHECK": ("SC-5r", [
         ("if !x.up || part.epoch != s.store.epoch || !s.store.holds(part) {\n            return None;\n        }\n        let mut t = s.clone();\n        let y = &mut t.nodes[n as usize];\n        y.next_spot += 1;",
          "if !x.up || !s.store.holds(part) {\n            return None;\n        }\n        let mut t = s.clone();\n        let y = &mut t.nodes[n as usize];\n        y.next_spot += 1;"),
+    ]),
+    "G-RECHECK-REPEAT": ("SC-5r", [
+        ("if x.epoch != s.store.epoch || s.receipts.contains(first) {", "if s.receipts.contains(first) {"),
     ]),
     "G-ACK": ("SC-5r", [
         ("if !x.up || part.epoch != s.store.epoch || !s.store.holds(part) {\n            return None;\n        }\n        let mut t = s.clone();\n        let y = &mut t.nodes[n as usize];\n        y.next_spot += 1;",
@@ -92,8 +95,12 @@ SIZES = {"log": "two-nodes", "timers": "default"}
 
 def main() -> int:
     model = sys.argv[1]
-    size = sys.argv[2] if len(sys.argv) > 2 else SIZES[model]
     rules = {"log": LOG, "timers": TIMERS}[model]
+    rest = sys.argv[2:]
+    if rest and rest[0].startswith("--rule="):
+        name = rest.pop(0).removeprefix("--rule=")
+        rules = {name: rules[name]}
+    size = rest[0] if rest else SIZES[model]
     scratch = Path(tempfile.mkdtemp(prefix="rules-removed-"))
     shutil.copy(STATERIGHT / "run.sh", scratch / "run.sh")
     # The folder's name is the build's name, so this copy never builds over the model's own.
@@ -119,7 +126,7 @@ def main() -> int:
                 )
                 first = next((line for line in run.stdout.splitlines() if line.startswith(stop)), None)
                 lines.append(first or f"{stop}: no line, exit {run.returncode}: {run.stderr[-300:]}")
-                if first and "FAILS" in first:
+                if " FAILS" in lines[-1]:
                     break
             results.append(f"{rule} | " + " ; ".join(lines))
         print(results[-1], flush=True)

@@ -3,9 +3,10 @@
 /// steps, the same state and the same fields, so that both checkers walk one state graph and
 /// must count the same states. timers.qnt is the model; it was written from the protocol alone.
 module timers_port {
-  /// Two nodes have clock offsets 1 and -1, three have 1, 0 and -1.
+  /// The first node's clock offset is 1, the last node's is -1 if it runs behind, any other's 0.
   const NODE_COUNT: int
-  /// Which client moves: "small" or "default", as the Stateright model's sizes name them.
+  const LAST_NODE_RUNS_BEHIND: bool
+  /// Which client moves, as the Stateright model's sizes list them.
   const WORKLOAD: str
   const MAX_CRASHES: int
   const MAX_STEALS: int
@@ -55,10 +56,13 @@ module timers_port {
   val now = state.now
 
   pure val REQUESTS: List[Move] =
-    if (WORKLOAD == "small") [Arm(1)] else [Arm(1), Replace({ arming: 0, due: 2 }), Cancel(1)]
+    if (WORKLOAD == "arm") [Arm(1)]
+    else if (WORKLOAD == "two_arms") [Arm(1), Arm(2)]
+    else if (WORKLOAD == "arm_replace_cancel") [Arm(1), Replace({ arming: 0, due: 2 }), Cancel(1)]
+    else [Arm(1), Arm(2), Replace({ arming: 0, due: 2 }), Cancel(1)]
   pure val NODES: Set[int] = 0.to(NODE_COUNT - 1)
   pure def offset_of(n: int): int =
-    if (n == 0) 1 else if (n == NODE_COUNT - 1) -1 else 0
+    if (n == 0) 1 else if (n == NODE_COUNT - 1 and LAST_NODE_RUNS_BEHIND) -1 else 0
 
   pure def blank_node(offset: int): NodeState = {
     up: true, role: Follower, epoch: 0, view: [], loaded: false, next_spot: 0, in_flight: Nothing,

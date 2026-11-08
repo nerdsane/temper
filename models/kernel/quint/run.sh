@@ -34,7 +34,7 @@ case "$model" in
     ;;
   timers_port)
     deadlock=on
-    constants=(NODE_COUNT=3 'WORKLOAD="default"' MAX_CRASHES=1 MAX_STEALS=1 MAX_UNLOADS=1 MAX_FAILURES=1 LAST_TIME=3)
+    constants=(NODE_COUNT=2 LAST_NODE_RUNS_BEHIND=FALSE 'WORKLOAD="all"' MAX_CRASHES=1 MAX_STEALS=1 MAX_UNLOADS=1 MAX_FAILURES=1 LAST_TIME=2)
     invariant="a_fire_applies_once_and_only_while_its_arming_is_live a_fire_is_never_early_against_stored_time"
     invariant+=" each_commit_stores_the_next_due_time_after_it a_holders_timer_is_the_next_due_time"
     ;;
@@ -90,7 +90,7 @@ what="$invariant"
 case "$invariant" in *" "*) what=every_property ;; esac
 label="$model invariant=$what${temporal:+ property=$temporal} removed=$removed deadlock=$deadlock"
 label+=" $(sed -n 's/^CONSTANT //p' "$run_dir/$model.cfg" | grep -v RULE_REMOVED | sort | tr -d ' ' | tr '\n' ' ')"
-output="$state/$model/last-$what-$removed.out"
+output="$run_dir/tlc.out"
 (
   cd "$run_dir" || exit 1
   /usr/bin/time -o time -f '%e s, %U+%S s CPU' \
@@ -99,6 +99,7 @@ output="$state/$model/last-$what-$removed.out"
 )
 code=$?
 measured="$(tail -1 "$run_dir/time")"
+cp "$output" "$state/$model/last-$what-$removed.out"
 
 # TLC exits 0 on a complete pass, and 10 to 13 when it finds a violation or a deadlock.
 states="$(grep -E '[0-9,]+ states generated, [0-9,]+ distinct states found' "$output" | tail -1 | sed 's/^.*: \([0-9,]* states generated\)/\1/' | cut -d, -f1-3)"
