@@ -26,6 +26,7 @@ use temper_check::checker::verdict::{
 };
 use temper_check::checker::{Acceptance, Lemma, Trace, Why, check, check_traced};
 use temper_io::{ExitCode, arguments, files_in, read_text, say};
+use temper_ir::limits::{CVC5_WORK, RUN_OUT_WORK};
 use temper_step::terms::Terms;
 
 /// What stops a run from being a result at all, which is no pass and no failure.
@@ -181,10 +182,6 @@ struct Settings {
     tools: Tools,
     /// The version of the solver that writes the proofs, which every verdict's basis names.
     solver_version: String,
-    /// cvc5's budget, and the far smaller one a question asks for to show what running out does.
-    work: String,
-    small_work: String,
-    z3_work: String,
     /// How many mutants to step past each one tried. A full run takes every one.
     every: usize,
     /// Whether Ethos also judges each mutant, which only a run that studies the corpus wants.
@@ -294,13 +291,7 @@ fn judge_steps(
         });
     }
     let declarations: Vec<&str> = question.lines().filter(|line| line.starts_with("(declare")).collect();
-    match judge_claims(
-        &settings.tools,
-        &declarations.join("\n"),
-        &trace.terms,
-        &claims,
-        &settings.z3_work,
-    )? {
+    match judge_claims(&settings.tools, &declarations.join("\n"), &trace.terms, &claims)? {
         Ok(judged) => {
             report.steps.follows = report.steps.follows.saturating_add(judged.follows);
             report.steps.no_answer = report.steps.no_answer.saturating_add(judged.no_answer);
@@ -342,7 +333,7 @@ fn judge_schema_rows(report: &mut Report, settings: &Settings) -> Result<(), Cou
             Err(why) => report.fail(format!("the table's row {} can't be used: {why:?}", row.name)),
         }
     }
-    match judge_claims(&settings.tools, "", &terms, &claims, &settings.z3_work)? {
+    match judge_claims(&settings.tools, "", &terms, &claims)? {
         Ok(judged) => say(&format!(
             "schema rows, on fresh variables: Z3 finds {} of {} instances follow and could not say of {}",
             judged.follows,
@@ -421,9 +412,9 @@ fn run_question(
     let name = row.name.as_str();
     let tools = &settings.tools;
     let budget = if row.solver == "budget" {
-        &settings.small_work
+        RUN_OUT_WORK
     } else {
-        &settings.work
+        CVC5_WORK
     };
     let answer = ask_cvc5(tools, question, budget)?;
     let answer_word = match &answer {
@@ -443,7 +434,7 @@ fn run_question(
     let mut ethos_word = "-";
     let mut logos_word = "-";
     let mut z3_word = "-";
-    let mutants_before = report.mutants.values().sum::<usize>();
+    let mutants_before = mutants_tried(report);
     let proof = match (&answer, &obligation) {
         (Answer::Unsat { proof }, Some(hash)) => {
             let translated = translate(proof, hash);
@@ -463,7 +454,7 @@ fn run_question(
                     if !ethos || !logos {
                         report.fail(format!("{name}: the checker accepted what Ethos or Logos refused"));
                     }
-                    let opinion = second_opinion(tools, question, &settings.z3_work)?;
+                    let opinion = second_opinion(tools, question)?;
                     z3_word = match opinion {
                         SecondOpinion::Agrees => "agrees",
                         SecondOpinion::NoAnswer => "no-answer",
@@ -566,12 +557,17 @@ fn run_question(
     if matches!(issued.verdict, Verdict::Rejected(_)) && issued.suggested_fix.is_none() {
         report.fail(format!("{name}: its refusal suggests no fix"));
     }
-    let new_mutants = report.mutants.values().sum::<usize>().saturating_sub(mutants_before);
+    let new_mutants = mutants_tried(report).saturating_sub(mutants_before);
     say(&format!(
         "{name}: cvc5={answer_word} checker={checker_word} ethos={ethos_word} logos={logos_word} z3={z3_word} \
          mutants={new_mutants} verdict-once-explored={verdict}"
     ));
     Ok(())
+}
+
+/// How many mutants the run has tried so far.
+fn mutants_tried(report: &Report) -> usize {
+    report.mutants.values().fold(0, |sum, count| sum.saturating_add(*count))
 }
 
 fn accepted_token(acceptance: Acceptance, hash: &str) -> ProofOutcome {
@@ -616,7 +612,7 @@ fn run_agent_proofs(
         match outcome {
             Ok(acceptance) => {
                 judge_steps(report, settings, name, &question, &trace)?;
-                let opinion = second_opinion(&settings.tools, &question, &settings.z3_work)?;
+                let opinion = second_opinion(&settings.tools, &question)?;
                 if opinion == SecondOpinion::Counterexample {
                     report.fail(format!(
                         "{name}: Z3 found a counterexample to what the checker accepted"
@@ -644,9 +640,7 @@ fn run_refused_proofs(
         let proof = read_text(&format!("{directory}/{}.proof", row.proof))?;
         let hash = obligation_of(&question);
         let proof = proof.replacen("@this", hash.as_deref().unwrap_or_default(), 1);
-        if hash.is_some()
-            && second_opinion(&settings.tools, &question, &settings.z3_work)? != SecondOpinion::Counterexample
-        {
+        if hash.is_some() && second_opinion(&settings.tools, &question)? != SecondOpinion::Counterexample {
             report.fail(format!(
                 "{}: its question {} should have a model",
                 row.proof, row.question
@@ -693,9 +687,6 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
     let settings = Settings {
         tools,
         solver_version,
-        work: options.get("work")?,
-        small_work: options.get("small-work")?,
-        z3_work: options.get("z3-work")?,
         every: options.get("every")?.parse().map_err(|_| {
             say("could not run: --every is no number");
             CouldNotRun

@@ -1,5 +1,5 @@
-# Read by `checks/43-one-way-out` alone, for every kernel crate that may link the pinned runtime. A node
-# has to build a `Bucket` to start the runtime, so the crate's name can't be refused. Calling it can.
+# Read by `checks/43-one-way-out` alone, for every kernel crate: one that does not link the pinned runtime's
+# bucket client has nothing to find, and a re-export or a rename does not hide it from the compiler.
 disallowed-methods = [
     { path = "temperd_s3::Bucket::execute", reason = "the bucket client is the pinned runtime's own; what the kernel keeps in a bucket goes through temper_egress::client", allow-invalid = true },
 ]

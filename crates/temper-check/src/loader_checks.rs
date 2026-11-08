@@ -1325,37 +1325,40 @@ fn check_destination(destination: &Destination, ceilings: &Ceilings) -> Result<(
         name,
         Problem::DeadlineOverCeiling,
     )?;
+    refuse_if(
+        destination.keeps_keys_for.is_some() && !destination.honours_keys,
+        kind,
+        name,
+        Problem::KeepsKeysItDoesNotHonour,
+    )?;
+    let query_is_plain = destination
+        .status_query
+        .as_ref()
+        .is_none_or(|query| is_plain_path(&query.path));
+    refuse_if(!query_is_plain, kind, name, Problem::PathPrefixNotFixed)?;
     match &destination.reach {
         Reach::ConnectionService { .. } => Ok(()),
         Reach::Endpoint(endpoint) => check_endpoint(name, endpoint),
     }
 }
 
+/// A path that starts at the root and says nothing but a path.
+fn is_plain_path(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.contains(['?', '#', '\\'])
+        && !path.split('/').any(|segment| segment == "." || segment == "..")
+}
+
 fn check_endpoint(name: &Name, endpoint: &Endpoint) -> Result<(), LoaderRefusal> {
     let kind = Kind::Door;
-    refuse_if(
-        endpoint.keeps_keys_for.is_some() && !endpoint.honours_keys,
-        kind,
-        name,
-        Problem::KeepsKeysItDoesNotHonour,
-    )?;
     let host_is_fixed = !endpoint.host.is_empty()
         && endpoint
             .host
             .chars()
             .all(|part| part.is_ascii_alphanumeric() || part == '.' || part == '-');
     refuse_if(!host_is_fixed, kind, name, Problem::HostNotFixed)?;
-    let is_plain_path = |path: &str| {
-        path.starts_with('/')
-            && !path.contains(['?', '#', '\\'])
-            && !path.split('/').any(|segment| segment == "." || segment == "..")
-    };
-    let query_is_plain = endpoint
-        .status_query
-        .as_ref()
-        .is_none_or(|query| is_plain_path(&query.path));
     refuse_if(
-        !is_plain_path(&endpoint.path_prefix) || !query_is_plain,
+        !is_plain_path(&endpoint.path_prefix),
         kind,
         name,
         Problem::PathPrefixNotFixed,

@@ -41,9 +41,8 @@ impl ActionName {
     //@ pub closed spec fn view(&self) -> Seq<u8> { self.text@ }
 
     /// The one way in. Nothing is folded or trimmed, so what is refused here stays refused.
-    #[rustfmt::skip] // rustfmt would drop the comment that names the result.
-    pub fn parse(text: &[u8]) -> /*@ (result: @*/ Result<Self, InputError> /*@ ) @*/
-    //@ ensures
+    pub fn parse(text: &[u8]) -> Result<Self, InputError>
+//@ ensures
     //@     result matches Ok(name) ==> name@ == text@,
     //@     result is Ok <==> is_action_name(text@),
     {
@@ -60,13 +59,19 @@ impl ActionName {
             match text.get(done) {
                 Some(byte @ (b'a'..=b'z' | b'A'..=b'Z' | b'_')) => copy.push(*byte),
                 Some(byte @ b'0'..=b'9') if done > 0 => copy.push(*byte),
-                _ => return Err(InputError::Malformed { reading: "an action name" }),
+                _ => {
+                    return Err(InputError::Malformed {
+                        reading: "an action name",
+                    });
+                }
             }
             //@ assert(copy@ =~= text@.take(done + 1));
             done = done.saturating_add(1);
         }
         if done == 0 {
-            return Err(InputError::Malformed { reading: "an action name" });
+            return Err(InputError::Malformed {
+                reading: "an action name",
+            });
         }
         //@ assert(copy@ =~= text@);
         Ok(Self { text: copy })
