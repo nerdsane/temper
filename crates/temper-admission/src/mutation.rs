@@ -89,12 +89,12 @@ fn after_keyword(items: &[Sexp<'_>], keyword: &str) -> Option<usize> {
     items
         .iter()
         .position(|item| item.word() == Some(keyword))
-        .map(|at| at + 1)
+        .map(|at| at.saturating_add(1))
 }
 
 /// Whether any later command's premises name this.
 fn used_later(commands: &[Sexp<'_>], from: usize, name: &str) -> bool {
-    commands.iter().skip(from + 1).any(|command| {
+    commands.iter().skip(from.saturating_add(1)).any(|command| {
         let Some(items) = command.list() else {
             return false;
         };
@@ -255,7 +255,7 @@ fn wrong_rule_name(commands: &[Sexp<'_>], at: usize, mutants: &mut Vec<Mutant>) 
     let next = RULES
         .iter()
         .position(|row| row.name == rule)
-        .and_then(|own| RULES.get(own + 1).or(RULES.first()));
+        .and_then(|own| RULES.get(own.saturating_add(1)).or(RULES.first()));
     let mut wrong_names = vec!["no_such_rule"];
     wrong_names.extend(next.map(|row| row.name));
     for wrong in wrong_names {

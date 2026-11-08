@@ -205,7 +205,7 @@ pub fn check_traced(
     }
     for (index, command) in rest.iter().enumerate() {
         run.command(command).map_err(|why| Refusal {
-            command: index + 1,
+            command: index.saturating_add(1),
             why,
         })?;
     }

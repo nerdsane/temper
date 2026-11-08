@@ -374,7 +374,9 @@ fn cong(terms: &mut Terms, premises: &[TermId], args: &[Arg], context: &Context<
             };
             terms.quantified(quantifier, vars, *body)?
         }
-        _ => return Err(Why::ArgumentsDoNotFit),
+        Node::Bool(_) | Node::Int(_) | Node::Var { .. } | Node::Purified { .. } | Node::Witness { .. } => {
+            return Err(Why::ArgumentsDoNotFit);
+        }
     };
     Ok(terms.equals(*term, replaced)?)
 }
@@ -443,7 +445,7 @@ fn distinct_elim(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> {
         .to_vec();
     let mut pairs = Vec::new();
     for (index, item) in items.iter().enumerate() {
-        for other in items.iter().skip(index + 1) {
+        for other in items.iter().skip(index.saturating_add(1)) {
             let equal = terms.equals(*item, *other)?;
             pairs.push(terms.not(equal)?);
         }
@@ -504,14 +506,15 @@ fn aci_norm(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> {
 
 /// `forall`'s variables and body, if `term` is one.
 fn forall_parts(terms: &Terms, term: TermId) -> Result<Option<(Vec<TermId>, TermId)>, Why> {
-    Ok(match terms.node(term)? {
-        Node::Quantified {
-            quantifier: Quantifier::Forall,
-            vars,
-            body,
-        } => Some((vars.clone(), *body)),
-        _ => None,
-    })
+    if let Node::Quantified {
+        quantifier: Quantifier::Forall,
+        vars,
+        body,
+    } = terms.node(term)?
+    {
+        return Ok(Some((vars.clone(), *body)));
+    }
+    Ok(None)
 }
 
 fn instantiate(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result<TermId, Why> {

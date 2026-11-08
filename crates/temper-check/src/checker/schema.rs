@@ -4,7 +4,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use temper_ir::limits::{Below, DepthLeft, RECURSION};
+use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_step::terms::{BOOL, FALSE, INT, Node, Op, SortNode, TRUE, TermId, Terms};
 
 use super::text::{Sexp, read_sexps};
@@ -69,9 +69,12 @@ pub fn apply_schema(
         return Err(Why::PremisesDoNotFit);
     }
     for (shape, premise) in premise_shapes.iter().zip(given_premises) {
-        match_shape(terms, shape, *premise, &mut read, DepthLeft::of(RECURSION)).map_err(|why| match why {
-            Why::DoesNotMatch => Why::PremisesDoNotFit,
-            other => other,
+        match_shape(terms, shape, *premise, &mut read, DepthLeft::of(RECURSION)).map_err(|why| {
+            if why == Why::DoesNotMatch {
+                Why::PremisesDoNotFit
+            } else {
+                why
+            }
         })?;
     }
     let arg_shapes = read_sexps(args)?;
@@ -82,9 +85,12 @@ pub fn apply_schema(
         let Arg::Term(arg) = arg else {
             return Err(Why::ArgumentsDoNotFit);
         };
-        match_shape(terms, shape, *arg, &mut read, DepthLeft::of(RECURSION)).map_err(|why| match why {
-            Why::DoesNotMatch => Why::ArgumentsDoNotFit,
-            other => other,
+        match_shape(terms, shape, *arg, &mut read, DepthLeft::of(RECURSION)).map_err(|why| {
+            if why == Why::DoesNotMatch {
+                Why::ArgumentsDoNotFit
+            } else {
+                why
+            }
         })?;
     }
     let conclusions = read_sexps(conclusion)?;
@@ -165,11 +171,7 @@ fn list_of_size(terms: &mut Terms, name: &str, shapes: &[Sexp<'_>], size: usize)
         items.push(terms.var(&alloc::format!("{name}_{index}"), BOOL));
     }
     if items.is_empty() {
-        return match op {
-            Op::And => Ok(TRUE),
-            Op::Or => Ok(FALSE),
-            _ => Err(Why::Malformed),
-        };
+        return identity_of(op).ok_or(Why::Malformed);
     }
     Ok(terms.op(op, items)?)
 }
@@ -240,11 +242,10 @@ fn match_shape<'r>(
                 return Err(Why::Malformed);
             };
             let op = Op::named(head).ok_or(Why::Malformed)?;
-            let args = match terms.node(term)? {
-                Node::Op { op: found, args } if *found == op => args,
-                _ => return Err(Why::DoesNotMatch),
+            let Node::Op { op: found, args } = terms.node(term)? else {
+                return Err(Why::DoesNotMatch);
             };
-            if args.len() != shapes.len() {
+            if *found != op || args.len() != shapes.len() {
                 return Err(Why::DoesNotMatch);
             }
             let args = args.clone();
@@ -276,58 +277,57 @@ fn build(terms: &mut Terms, shape: &Sexp<'_>, vars: &Vars<'_>, depth: DepthLeft)
         }
         Sexp::List(items) => {
             let below = depth.deeper()?;
-            build_application(terms, items, vars, below)
+            let [Sexp::Word(head), shapes @ ..] = items.as_slice() else {
+                return Err(Why::Malformed);
+            };
+            if *head == "singleton_elim" {
+                let [inner] = shapes else {
+                    return Err(Why::Malformed);
+                };
+                let built = build(terms, inner, vars, below.child())?;
+                for op in [Op::And, Op::Or] {
+                    if let Some([only]) = terms.op_args(built, op)? {
+                        return Ok(*only);
+                    }
+                }
+                return Ok(built);
+            }
+            let op = Op::named(head).ok_or(Why::Malformed)?;
+            let mut args = Vec::new();
+            for shape in shapes {
+                if let Sexp::Word(word) = shape
+                    && vars.kinds.get(word) == Some(&Kind::List)
+                {
+                    let list = *vars.bound.get(word).ok_or(Why::ArgumentsDoNotFit)?;
+                    spread(terms, op, list, &mut args)?;
+                } else {
+                    args.push(build(terms, shape, vars, below.child())?);
+                }
+            }
+            if args.is_empty() {
+                return identity_of(op).ok_or(Why::Malformed);
+            }
+            Ok(terms.op(op, args)?)
         }
         Sexp::Quoted(_) => Err(Why::Malformed),
     }
 }
 
-fn build_application(terms: &mut Terms, items: &[Sexp<'_>], vars: &Vars<'_>, below: Below) -> Result<TermId, Why> {
-    let [Sexp::Word(head), shapes @ ..] = items else {
-        return Err(Why::Malformed);
-    };
-    if *head == "singleton_elim" {
-        let [inner] = shapes else {
-            return Err(Why::Malformed);
-        };
-        let built = build(terms, inner, vars, below.child())?;
-        for op in [Op::And, Op::Or] {
-            if let Some([only]) = terms.op_args(built, op)? {
-                return Ok(*only);
-            }
-        }
-        return Ok(built);
+/// What a list of no items of this operator is: `and`'s and `or`'s identity, and no other has one.
+fn identity_of(op: Op) -> Option<TermId> {
+    if op == Op::And {
+        Some(TRUE)
+    } else if op == Op::Or {
+        Some(FALSE)
+    } else {
+        None
     }
-    let op = Op::named(head).ok_or(Why::Malformed)?;
-    let mut args = Vec::new();
-    for shape in shapes {
-        if let Sexp::Word(word) = shape
-            && vars.kinds.get(word) == Some(&Kind::List)
-        {
-            let list = *vars.bound.get(word).ok_or(Why::ArgumentsDoNotFit)?;
-            spread(terms, op, list, &mut args)?;
-        } else {
-            args.push(build(terms, shape, vars, below.child())?);
-        }
-    }
-    if args.is_empty() {
-        return match op {
-            Op::And => Ok(TRUE),
-            Op::Or => Ok(FALSE),
-            _ => Err(Why::Malformed),
-        };
-    }
-    Ok(terms.op(op, args)?)
 }
 
 /// A list variable's items: the operator's identity holds none, its own list holds its items, and
 /// anything else is no list of this operator.
 fn spread(terms: &Terms, op: Op, list: TermId, args: &mut Vec<TermId>) -> Result<(), Why> {
-    let identity = match op {
-        Op::And => TRUE,
-        Op::Or => FALSE,
-        _ => return Err(Why::Malformed),
-    };
+    let identity = identity_of(op).ok_or(Why::Malformed)?;
     if list == identity {
         return Ok(());
     }

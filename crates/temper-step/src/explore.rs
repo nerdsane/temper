@@ -197,9 +197,12 @@ pub struct Taken {
 impl Taken {
     /// None taken yet, out of this many branches.
     pub fn none_of(branches: usize) -> Self {
-        Self {
-            marks: alloc::vec![false; branches],
+        // With no memory for its marks, every branch reads as never taken, which errs the safe way.
+        let mut marks = Vec::new();
+        if marks.try_reserve_exact(branches).is_ok() {
+            marks.resize(branches, false);
         }
+        Self { marks }
     }
 
     /// Notes that a move went down this branch.
