@@ -6,11 +6,14 @@
 //! and `fixtures.rs` the real journal and load decision.
 //!
 //! What this can't see: a method call, which the dump does not resolve, on a value a function it may name
-//! returned; another path handed to the read in the two functions that may read a file; and a flag whose
-//! name is not one literal. And today admission refuses every bundle at its first step, since the loader has
-//! not landed, so its runs here compare refusals. Records of rule verdicts are `fixtures.rs`'s until it lands.
-//! And the serving binary has no crate yet, so what binds it here binds the crates it will be built from, and
-//! binds it the moment it joins the workspace.
+//! returned; another path handed to the one read each of two functions may make, or that read run twice
+//! through a loop or a local alias, since a call site is one mention; a flag or solver option whose name is
+//! not one literal or one piece of a format string; and a literal in a crate admission links, past its own.
+//! And today admission refuses every bundle at its first step, since the loader has not landed, so its runs
+//! here compare refusals. Records of rule verdicts are `fixtures.rs`'s until it lands. And the serving binary
+//! has no crate yet, so what binds it here binds the crates it will be built from, and binds it the moment it
+//! joins the workspace; then its code must name the load decision, though this can't see what it does with
+//! the answer.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check
 //! could not run, as in `reading.rs`.
@@ -46,15 +49,21 @@ const ADMISSION_MAY_NAME: [&str; 10] = [
     "Finished",
     "IoFailure",
 ];
-/// How admission reads a whole file, and what alone may call it: the program's `run`, for the bundle it was
-/// told of, and the library's `tool_lock::compare`, for a tool the lock pins. A read anywhere else is a
-/// settings file, whatever path it was handed, and a setting is what admission must not have.
+/// How admission reads a whole file, and what alone may call it, once each: the program's `run`, for the
+/// bundle it was told of, and the library's `tool_lock::compare`, for a tool the lock pins. Any other read is
+/// a settings file, whatever path it was handed, and a setting is what admission must not have.
 const READS_A_FILE: &str = "temper_io::read_bytes";
 const PROGRAM_READS_IN: &str = "run";
 const LIBRARY_READS_IN: &str = "tool_lock::compare";
+/// How a solver is told to stop by the clock, in lower case: cvc5's `--tlimit` and `--tlimit-per`, as flags or
+/// options; z3's `-T:`, `-t:`, `timeout=` and `(set-option :timeout`; and its `try-for` tactic. A verdict
+/// that rests on one of these depends on the machine's speed and load.
+const WALL_CLOCK_OPTIONS: [&str; 4] = ["tlimit", "timeout", "try-for", "-t:"];
 /// What the serving crate may name of it, once it exists. It can read the store. It can't write it, or run a
 /// program.
 const SERVE_MAY_NAME: [&str; 5] = ["arguments", "files_in", "read_text", "say", "IoFailure"];
+/// What the serving crate must name, once it exists: the one rule for what a serving node loads.
+const DECIDE_LOAD: &str = "temper_kernel::admitted::decide_load";
 /// The parts of `std` that read the machine. The admission crate names none of them itself.
 const MACHINE: [&str; 6] = ["std::env", "std::fs", "std::net", "std::os", "std::thread", "std::time"];
 /// What the I/O functions admission reaches may name of those parts. Anything else there is a clock, a
@@ -115,8 +124,10 @@ fn main() -> ExitCode {
 struct Dump {
     /// Each thing named, as `std::env::var`.
     names: BTreeMap<String, BTreeSet<String>>,
-    /// Each string literal, as the dump prints it.
+    /// Each string literal and each text piece of a format string, as the dump prints a string.
     literals: BTreeMap<String, BTreeSet<String>>,
+    /// How many paths in code name each thing. An import is none.
+    mentions: BTreeMap<String, BTreeMap<String, usize>>,
 }
 
 impl Dump {
@@ -126,6 +137,43 @@ impl Dump {
 
     fn all_literals(&self) -> impl Iterator<Item = &String> {
         self.literals.values().flatten()
+    }
+
+    fn mentions_of(&self, owner: &str, name: &str) -> usize {
+        self.mentions.get(owner).and_then(|names| names.get(name)).copied().unwrap_or(0)
+    }
+
+    fn mentions_anywhere(&self, name: &str) -> bool {
+        self.mentions.values().any(|names| names.contains_key(name))
+    }
+}
+
+/// The text pieces of a format string, which this toolchain lowers to a byte template: 0 ends it, 1 to 127 is
+/// a piece that long, 128 a piece whose length is the next two bytes, low first, and 192 up an argument, whose
+/// low four bits say what follows it: 4 bytes, then 2, 2 and 2. `None` when these bytes are no such template.
+fn format_pieces(bytes: &[u8]) -> Option<Vec<String>> {
+    let mut pieces = Vec::new();
+    let mut at = 0;
+    loop {
+        let byte = *bytes.get(at)?;
+        at += 1;
+        let length = match byte {
+            0 => return (at == bytes.len()).then_some(pieces),
+            1..=127 => usize::from(byte),
+            128 => {
+                let length = u16::from_le_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]);
+                at += 2;
+                usize::from(length)
+            }
+            192.. => {
+                let extras = [4, 2, 2, 2].iter().enumerate().filter(|(bit, _)| byte >> bit & 1 == 1);
+                at += extras.map(|(_, size)| size).sum::<usize>();
+                continue;
+            }
+            _ => return None,
+        };
+        pieces.push(String::from_utf8_lossy(bytes.get(at..at + length)?).into_owned());
+        at += length;
     }
 }
 
@@ -166,6 +214,8 @@ fn dump(root: &Path, built: &Path, package: &str, target: &[&str]) -> Result<Dum
     let mut owner = String::new();
     let mut functions = 0;
     let mut literal_next = false;
+    let mut bytes: Option<Vec<u8>> = None;
+    let mut recent = ["", "", ""];
     for line in text.lines() {
         if line.starts_with("DefId(") && line.ends_with("=> OwnerNodes {") {
             let path = path_of(line).unwrap_or_default();
@@ -181,14 +231,33 @@ fn dump(root: &Path, built: &Path, package: &str, target: &[&str]) -> Result<Dum
         if trimmed == "node: Str(" {
             literal_next = true;
         }
+        if trimmed == "node: ByteStr(" {
+            bytes = Some(Vec::new());
+        } else if let Some(held) = &mut bytes {
+            if let Ok(byte) = trimmed.trim_end_matches(',').parse() {
+                held.push(byte);
+            } else if trimmed.starts_with(']') {
+                let pieces = format_pieces(held).unwrap_or_else(|| vec![String::from_utf8_lossy(held).into_owned()]);
+                let printed = pieces.iter().map(|piece| format!("{piece:?}"));
+                found.literals.entry(owner.clone()).or_default().extend(printed);
+                bytes = None;
+            }
+        }
         if trimmed.starts_with("kind: Fn") {
             functions += 1;
         }
         if trimmed.starts_with("DefId(") {
             if let Some(path) = path_of(trimmed) {
+                // A path's own `res` comes straight after its span. A segment's comes after its `hir_id`, and
+                // an import's under `value_ns`, so this counts each path in code once.
+                if recent[0].starts_with("span:") && recent[1] == "res: Def(" {
+                    let names = found.mentions.entry(owner.clone()).or_default();
+                    *names.entry(path.clone()).or_default() += 1;
+                }
                 found.names.entry(owner.clone()).or_default().insert(path);
             }
         }
+        recent = [recent[1], recent[2], trimmed];
     }
     if functions == 0 {
         return Err(format!("the dump of {package} holds no function, so this read nothing"));
@@ -210,15 +279,31 @@ fn beyond(who: &str, dump: &Dump, allowed: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// What in this code reads a file, past the one function that may. An import reads nothing.
+/// What in this code reads a file, past the one read in the one function that may. An import reads nothing.
 fn reads_elsewhere(who: &str, dump: &Dump, only_in: &str) -> Vec<String> {
     let reading = dump.names.iter().filter(|(_, names)| names.contains(READS_A_FILE));
     let elsewhere = reading.map(|(owner, _)| owner).filter(|owner| {
         let last = owner.rsplit("::").next().unwrap_or(owner);
         owner.as_str() != only_in && !last.starts_with("{use#")
     });
-    elsewhere
+    let mut broken: Vec<String> = elsewhere
         .map(|owner| format!("{who} reads a file in {owner}, and only {only_in} may, for what it was told of"))
+        .collect();
+    let reads = dump.mentions_of(only_in, READS_A_FILE);
+    if reads != 1 {
+        broken.push(format!("{who} names the file read {reads} times in {only_in}, which may read one thing"));
+    }
+    broken
+}
+
+/// What in this code would put a solver under the clock.
+fn wall_clocks(who: &str, dump: &Dump) -> Vec<String> {
+    let found = dump.all_literals().filter(|literal| {
+        let lower = literal.to_lowercase();
+        WALL_CLOCK_OPTIONS.iter().any(|option| lower.contains(option))
+    });
+    found
+        .map(|literal| format!("{who} holds {literal}, a wall clock on a solver, and a verdict must not depend on one"))
         .collect()
 }
 
@@ -281,6 +366,11 @@ impl Graph {
 
     fn name_of(&self, id: &str) -> &str {
         self.packages.get(id).map_or("", |(name, _)| name)
+    }
+
+    fn has_library(&self, name: &str) -> bool {
+        let targets = self.id_of(name).and_then(|id| self.packages.get(id));
+        targets.is_some_and(|(_, targets)| targets.iter().any(|(kind, _)| kind == "lib" || kind == "rlib"))
     }
 
     fn has_program(&self, name: &str) -> bool {
@@ -353,6 +443,7 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
     for (who, code, reads_in) in targets {
         broken.extend(beyond(who, code, &ADMISSION_MAY_NAME));
         broken.extend(reads_elsewhere(who, code, reads_in));
+        broken.extend(wall_clocks(who, code));
         for name in code.all_names().filter(|name| is_machine(name)) {
             broken.push(format!("{who} names {name}, which reads the machine outside the I/O crate"));
         }
@@ -360,10 +451,15 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
     if io_names(&library).contains("arguments") {
         broken.push("admission's library reads the arguments, so a run could be told more than its program says".to_string());
     }
+    // A solver's work limit is a piece of a format string, so finding none means this read no such pieces.
+    if !library.all_literals().any(|literal| literal.contains("rlimit")) {
+        let why = "admission's library holds no solver work limit, so this read the wrong thing".to_string();
+        return could_not_finish("admission-no-modes", broken, why);
+    }
     let flags: BTreeSet<&str> = program
         .all_literals()
         .filter_map(|literal| literal.strip_prefix('"')?.strip_suffix('"'))
-        .filter(|literal| literal.starts_with("--"))
+        .filter(|literal| literal.starts_with('-'))
         .collect();
     for flag in FLAGS {
         if !flags.contains(flag) {
@@ -655,13 +751,16 @@ fn runs(debug: &Path, built: &Path) -> Result<Vec<String>> {
     let told_right = ["--bundle", bundle.as_str(), "--store", store.as_str()];
 
     // Nothing else can be told to it, whatever tools it has.
-    let told_more: [&[&str]; 6] = [
+    let told_more: [&[&str]; 9] = [
         &[],
         &["--bundle", bundle.as_str()],
         &["--bundle", bundle.as_str(), "--store", store.as_str(), "--liveness", "warn"],
         &["--no-enforce", "--bundle", bundle.as_str(), "--store", store.as_str()],
         &["--store", store.as_str(), "--bundle", bundle.as_str(), "--mode"],
         &["--bundle", bundle.as_str(), "--store", store.as_str(), "--workers=1"],
+        &["--bundle", bundle.as_str(), "--store", store.as_str(), "-l"],
+        &["-l", "--bundle", bundle.as_str(), "--store", store.as_str()],
+        &["--bundle", bundle.as_str(), "--store", store.as_str(), "warn"],
     ];
     for args in told_more {
         let run = admission(&program, args, &empty, &[], &work)?;
@@ -905,15 +1004,9 @@ fn out_of_serve(built: &Path) -> Result<Vec<String>> {
     }
 
     if serve_exists {
-        if !graph.has_program(SERVE) {
-            broken.push(format!("{SERVE} is no program of its own"));
-        }
-        let library = dump(&root, built, SERVE, &["--lib"]);
-        let program = dump(&root, built, SERVE, &["--bin", SERVE]);
-        for (who, code) in [("serve's library", library), ("serve's program", program)] {
-            if let Ok(code) = code {
-                broken.extend(beyond(who, &code, &SERVE_MAY_NAME));
-            }
+        match serve_code(&root, built, &graph) {
+            Ok(found) => broken.extend(found),
+            Err(why) => return could_not_finish("admission-out-of-serve", broken, why),
         }
     } else {
         println!("admission-out-of-serve: not yet: the serving binary has no crate, so its own links and code wait");
@@ -927,4 +1020,29 @@ fn out_of_serve(built: &Path) -> Result<Vec<String>> {
         }
         Err(why) => could_not_finish("admission-out-of-serve", broken, why),
     }
+}
+
+/// What serve's own code breaks: it is a program, it names of the I/O crate only what reads the store, and
+/// it names the load decision, or nothing holds what it loads to a verdict.
+fn serve_code(root: &Path, built: &Path, graph: &Graph) -> Result<Vec<String>> {
+    let mut broken = Vec::new();
+    let mut targets: Vec<(&str, &[&str])> = Vec::new();
+    if graph.has_library(SERVE) {
+        targets.push(("serve's library", &["--lib"]));
+    }
+    if graph.has_program(SERVE) {
+        targets.push(("serve's program", &["--bin", SERVE]));
+    } else {
+        broken.push(format!("{SERVE} is no program of its own"));
+    }
+    let mut decides = false;
+    for (who, target) in targets {
+        let code = dump(root, built, SERVE, target)?;
+        broken.extend(beyond(who, &code, &SERVE_MAY_NAME));
+        decides |= code.mentions_anywhere(DECIDE_LOAD);
+    }
+    if !decides {
+        broken.push(format!("{SERVE}'s code never names {DECIDE_LOAD}, so no verdict decides what it loads"));
+    }
+    Ok(broken)
 }
