@@ -1500,6 +1500,13 @@ impl Execution {
                         seq: t.seq,
                     });
                 }
+                // A caller that has the reply can rely on the sends having left.
+                for message in t.sends {
+                    out.push(Effect::Deliver {
+                        from: a.actor.clone(),
+                        message,
+                    });
+                }
                 if let Some(message) = t.message {
                     out.push(Effect::Reply {
                         message,
@@ -1553,7 +1560,7 @@ impl Execution {
             if let Some(message) = t.message {
                 self.out.push(Effect::Reply {
                     message,
-                    outcome: Outcome::HandlerError("this node lost the actor".into()),
+                    outcome: Outcome::Unknown("this node lost the actor".into()),
                 });
             }
         }
@@ -1561,7 +1568,7 @@ impl Execution {
             if let Some(message) = run.message {
                 self.out.push(Effect::Reply {
                     message,
-                    outcome: Outcome::HandlerError("this node lost the actor".into()),
+                    outcome: Outcome::Unknown("this node lost the actor".into()),
                 });
             }
             if run.returned.is_none() && run.failed.is_none() {
@@ -1656,6 +1663,7 @@ impl Execution {
     }
     /// Whatever this actor's state now calls for: a close, a load, or removal.
     fn settle(&mut self, now_ms: u64, actor: &str) {
+        let shutting_down = self.shutting_down;
         let Some(s) = self.actors.get_mut(actor) else {
             return;
         };
@@ -1665,6 +1673,10 @@ impl Execution {
             && s.close_retry_at_ms.is_none()
             && s.tickets.is_empty()
         {
+            self.send_close(actor);
+            return;
+        }
+        if shutting_down && s.idle() && s.close_retry_at_ms.is_none() {
             self.send_close(actor);
             return;
         }
