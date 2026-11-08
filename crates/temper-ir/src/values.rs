@@ -218,6 +218,26 @@ impl Type {
         matches!(self, Type::Sum(variants) if !variants.is_empty() && variants.values().all(Option::is_none))
     }
 
+    /// What an input key of this type holds when it is left out: `None`, if this is the library's
+    /// optional type, exactly a payload-free `None` and a `Some` with a payload (S-IR-06). Any other
+    /// key has to be given.
+    pub fn left_out_value(&self) -> Option<Value> {
+        let Type::Sum(variants) = self else {
+            return None;
+        };
+        let mut in_order = variants.iter();
+        let (none, some) = (in_order.next()?, in_order.next()?);
+        let is_optional = in_order.next().is_none()
+            && none.0.as_str() == "None"
+            && none.1.is_none()
+            && some.0.as_str() == "Some"
+            && some.1.is_some();
+        is_optional.then(|| Value::Sum {
+            variant: none.0.clone(),
+            payload: None,
+        })
+    }
+
     /// Does a value of this type hold what no caller may give: stored bytes' hash and size, or a
     /// principal (S-IR-06)?
     pub fn holds_server_only_value(&self) -> bool {
