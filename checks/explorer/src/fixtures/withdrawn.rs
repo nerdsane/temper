@@ -31,13 +31,11 @@ pub enum Move {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Withdrawn;
 
-fn queued_row(slot: usize, position: u64, delivers: Move) -> PendingRow<Move> {
+/// Each kind of row goes to an actor of its own, so no row waits behind another.
+fn queued_row(slot: usize, to: u64, delivers: Move) -> PendingRow<Move> {
     PendingRow {
-        follow_on: FollowOn::Queued {
-            from: slot as u64,
-            to: slot as u64,
-        },
-        position,
+        follow_on: FollowOn::Queued { from: slot as u64, to },
+        position: 0,
         held: false,
         journal_only: None,
         delivers,
