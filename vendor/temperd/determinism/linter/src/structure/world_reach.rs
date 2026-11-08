@@ -62,7 +62,8 @@ rustc_session::declare_lint! {
     /// A lint reads the crate it compiles. What a dependency does inside a function
     /// it hands out shows only if that dependency is linted too, or if the result's
     /// type gives it away. So the rule holds in every crate of the project that a
-    /// simulation links, and ends at the runtime under the scheduler.
+    /// simulation links, and `structure_harness_reach` lists what it may call beyond
+    /// them, since the runtime under the scheduler holds real clocks and files too.
     pub STRUCTURE_WORLD_REACH,
     Allow,
     "code under a seeded scheduler reaches the world directly"

@@ -6,6 +6,7 @@
 //! list here that belongs to a project, read by package name so that every target
 //! of a package is held to it.
 
+pub mod harness_reach;
 pub mod second_implementation;
 pub mod test_code;
 pub mod world_reach;
@@ -22,18 +23,47 @@ use rustc_session::lint::{Level, Lint};
 use rustc_span::{sym, Span};
 
 use crate::path::DefinitionPath as _;
-use Rule::{NoSecondImplementation, NoTests, NoWorld};
+use Rule::{ListedReach, NoHarness, NoSecondImplementation, NoTests, NoWorld};
 
 /// A crate that decides, and ships in a node.
-const KERNEL: &[Rule] = &[NoTests, NoWorld];
+const KERNEL: &[Rule] = &[NoTests, NoWorld, NoHarness];
 /// A crate that decides, and alone touches the operating system or the network.
-const KERNEL_WITH_IO: &[Rule] = &[NoTests];
-/// The simulator.
-const SIMULATOR: &[Rule] = &[NoTests, NoSecondImplementation, NoWorld];
-/// The scenarios it runs.
-const SCENARIOS: &[Rule] = &[NoTests, NoSecondImplementation, NoWorld];
+const KERNEL_WITH_IO: &[Rule] = &[NoTests, NoHarness];
+/// The simulator, and what it may call of the runtime. The runtime holds real clocks
+/// and files as well as the seams of its simulation, and only a list tells them apart.
+const SIMULATOR: &[Rule] = &[
+    NoTests,
+    NoSecondImplementation,
+    NoWorld,
+    ListedReach(&[
+        HARNESS,
+        "temperd_execution::actor::Actor",
+        "temperd_execution::core::Execution",
+        "temperd_execution::engine",
+        "temperd_messaging::router::Output",
+        "temperd_messaging::SendError",
+        "temperd_ownership::Effect",
+        "temperd_ownership::Process",
+        "temperd_ownership::Timing",
+        "temperd_storage::node::IoId",
+        "temperd_storage::node::Notice",
+        "temperd_timers::core::Timers",
+    ]),
+];
+/// The scenarios, and what the simulator hands on to them.
+const SCENARIOS: &[Rule] = &[
+    NoTests,
+    NoSecondImplementation,
+    NoWorld,
+    ListedReach(&[
+        "temper_sim",
+        "temperd_dst::Step",
+        "temperd_dst::schedule::Schedule",
+        "temperd_storage::node::IoId",
+    ]),
+];
 /// The build's own tool.
-const TOOL: &[Rule] = &[NoTests, NoSecondImplementation];
+const TOOL: &[Rule] = &[NoTests, NoSecondImplementation, NoHarness];
 
 /// Which crate each rule holds in, by package name.
 static CRATES: &[(&str, &[Rule])] = &[
@@ -55,6 +85,8 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-v2", TOOL),
 ];
 
+/// The runtime's harness: only the simulator calls it.
+const HARNESS: &str = "temperd_dst";
 /// Where a crate outside production may still implement [`SEAM`], from the workspace root.
 const SAMPLE_FOLDERS: &[&str] = &["scenarios/sim/foundation", "scenarios/host/conformance"];
 /// The traits only production code implements, and the crate that defines them.
@@ -72,6 +104,11 @@ static HERE: LazyLock<Option<&'static [Rule]>> = LazyLock::new(|| {
 /// One rule a crate can be held to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
+    /// [`harness_reach`], for a crate that runs a simulation: only these, beyond
+    /// itself, the standard library, and the production crates that touch no I/O.
+    ListedReach(&'static [&'static str]),
+    /// [`harness_reach`], for a crate that does not.
+    NoHarness,
     /// [`second_implementation`].
     NoSecondImplementation,
     /// [`test_code`].
@@ -115,12 +152,14 @@ impl SetUp for LintStore {
             test_code::STRUCTURE_TEST_CODE,
             second_implementation::STRUCTURE_SECOND_IMPLEMENTATION,
             world_reach::STRUCTURE_WORLD_REACH,
+            harness_reach::STRUCTURE_HARNESS_REACH,
         ];
         self.register_lints(lints);
         self.register_group(true, "structure", None, lints.iter().map(|lint| LintId::of(lint)).collect());
         self.register_late_pass(|_| Box::new(test_code::TestCode));
         self.register_late_pass(|_| Box::new(second_implementation::SecondImplementation));
         self.register_late_pass(|_| Box::new(world_reach::WorldReach));
+        self.register_late_pass(|_| Box::new(harness_reach::HarnessReach));
     }
 }
 

@@ -122,6 +122,7 @@ that belongs to a project.
 | `structure_test_code` | Test functions, however written, and the `test` and `doctest` cfgs |
 | `structure_second_implementation` | An `impl` of a production seam trait outside production crates and the named sample folders |
 | `structure_world_reach` | A path, call or value that lands on a thread, task, clock, socket, file, process or source of randomness, and `extern` or `asm!` |
+| `structure_harness_reach` | A path or call that lands on the runtime's harness outside the simulator, or anywhere unlisted from the simulator and the scenarios |
 
 Refused cfgs report as rustc's own `unexpected_cfgs`, at the group's level.
 
