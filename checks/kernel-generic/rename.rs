@@ -700,6 +700,7 @@ fn show_refusal(reason: &RefusedFor, turn: &dyn Fn(&str) -> String) -> String {
         RefusedFor::ChildExists { record } => format!("child exists {}", turn(record.as_str())),
         RefusedFor::RuleBroken { rule, sentence } => format!("rule {} broken: {:?}", turn(rule.as_str()), sentence.0),
         RefusedFor::RuleUnreadable { rule, why } => format!("rule {} unreadable: {}", turn(rule.as_str()), quoted_words(why, turn)),
+        RefusedFor::EffectCannotApply { effect } => format!("effect {} cannot apply", turn(effect.as_str())),
         RefusedFor::CouldNotRun { why } => format!("could not run: {}", quoted_words(why, turn)),
     }
 }
@@ -733,6 +734,7 @@ fn show_commit(commit: &CommitRecord, turn: &dyn Fn(&str) -> String) -> String {
 fn show_reply(reply: &MoveReply, turn: &dyn Fn(&str) -> String) -> String {
     match reply {
         MoveReply::Applied { position } => format!("applied at {position}"),
+        MoveReply::Replayed { position } => format!("replayed {position}"),
         MoveReply::Refused { reason } => format!("refused {}", show_refusal(reason, turn)),
     }
 }
