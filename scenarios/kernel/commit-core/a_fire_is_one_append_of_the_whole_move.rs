@@ -161,7 +161,7 @@ impl LogRule for FireInItsCommit {
         let mut live: BTreeMap<Name, Armed> = BTreeMap::new();
         let mut keys = BTreeSet::new();
         let mut fires: BTreeMap<Name, u64> = BTreeMap::new();
-        let mut last_time = None;
+        let mut last_time: Option<&Time> = None;
         for commit in &view.commits {
             let here = || {
                 format!(
