@@ -154,7 +154,9 @@ const SCENARIOS: &[Rule] = &[
         "std::io::stdio::_print",
     ]),
     ListedReach(&[
-        "temper_egress::client",
+        "temper_egress::client::Client::over",
+        "temper_egress::client::ConnectRefused",
+        "temper_egress::client::Method",
         "temper_egress::door",
         "temper_io::net::Network",
         "temper_sim",
