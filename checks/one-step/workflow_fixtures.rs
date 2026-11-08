@@ -58,6 +58,10 @@ fn plain_field(field: &str, ty: Type, initial: Option<Value>) -> Field {
         server_derived: false,
         personal_to: None,
         initial,
+        elements_owned_by: None,
+        third_party: None,
+        short_lived: None,
+        sentence: None,
     }
 }
 
@@ -72,6 +76,7 @@ fn record(record: &str, parent: Option<&str>, statuses: &[&str], fields: Vec<Fie
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: parent.map(name),
+        status_sentences: BTreeMap::new(),
     }
 }
 
@@ -93,6 +98,7 @@ fn move_of(action: &str, record: &str, from: &[&str], effects: Vec<Effect>, foll
         effects,
         follow_ons,
         published: false,
+        sentence: None,
     }
 }
 
@@ -254,16 +260,16 @@ fn app_of(actions: Vec<Action>) -> App {
         doors: vec![Door::Destination(Destination {
             name: name("payments"),
             deadline: Milliseconds(1),
+            honours_keys: true,
+            may_carry_personal_data: false,
+            keeps_keys_for: None,
+            status_query: None,
+            at_most_once: false,
             reach: Reach::Endpoint(Endpoint {
                 scheme: Scheme::Https,
                 host: "payments.example".to_string(),
                 port: 443,
                 path_prefix: "/".to_string(),
-                honours_keys: true,
-                may_carry_personal_data: false,
-                keeps_keys_for: None,
-                status_query: None,
-                at_most_once: false,
                 streamed: None,
             }),
         })],

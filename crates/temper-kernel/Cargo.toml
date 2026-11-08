@@ -11,3 +11,4 @@ workspace = true
 
 [dependencies]
 temper-ir = { path = "../temper-ir" }
+temper-step = { path = "../temper-step" }

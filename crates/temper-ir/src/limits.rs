@@ -233,3 +233,24 @@ pub const TERM_NODES: Limit<Count> = Limit::new(
     Count(1_048_576),
     Reason::Attack("a proof that shares a term with itself until walking it would never end"),
 );
+
+/// How much work cvc5 may spend on one question, in its own deterministic resource count and never a clock.
+pub const CVC5_WORK: Limit<Count> = Limit::new(
+    "cvc5 resource units per question",
+    Count(2_000_000),
+    Reason::Attack("a question built to keep a solver working forever, which would hold the install gate"),
+);
+
+/// How much work Z3 may spend on a second opinion, in its own deterministic resource count.
+pub const Z3_WORK: Limit<Count> = Limit::new(
+    "z3 resource units per question",
+    Count(5_000_000),
+    Reason::Attack("a question built to keep a solver working forever, which would hold the install gate"),
+);
+
+/// What a question gets that asks to see what running out does, so that it does.
+pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
+    "resource units of a question that asks to run out",
+    Count(5),
+    Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
+);

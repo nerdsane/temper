@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -142,7 +142,7 @@
+ def putRow (records : String → Nat → Option Row) (recordType : String) (id : Nat) (row : Row) :
+     String → Nat → Option Row :=
+   fun otherType otherId =>
+-    if otherType = recordType ∧ otherId = id then some row else records otherType otherId
++    if otherId = id then some row else records otherType otherId
+ 
+ /-- Decide a move and commit it. A refused move leaves the world as it was (S-COMMIT-02). -/
+ def tryMove (world : World) (move : Attempt) : World :=

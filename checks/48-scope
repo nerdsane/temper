@@ -40,7 +40,8 @@ exit 0
 //! called only with the runtime's name for the running actor, a `ScopedMap` has only the methods listed
 //! here and nothing else reads its entries, key text keeps its one form, and only the host's two bucket
 //! prefixes hand the runtime's path builders a name, each from a handle. In a crate that holds the runtime,
-//! no literal spells a path.
+//! no literal spells a path. Outside the kernel's scope file, no literal in a kernel crate writes an id as a
+//! key does, with `:032x}`: the door would mint whatever scope that text named.
 //!
 //! By compiling against the real crate: a value can't become a handle, a handle reaches no sibling or
 //! narrower scope, and a `ScopedMap` can't be walked or reached with anything but its scope's handle.
@@ -58,7 +59,17 @@ exit 0
 //! - A bare name given to `Txn::send`.
 //! - Key text written from a bare name with no path in a literal, or in a crate that hands it to the host:
 //!   `format!("apps/{app_name}/blobs/{blob}")` in the host is seen, and the same `format!` in another crate,
-//!   with its result passed down, is not.
+//!   with its result passed down, is not. Nor is an id written at key width some other way, as `:0>32x}`.
+//! - A one-slot cache behind a holder: `Arc<Mutex<Option<(String, Vec<u8>)>>>`, or `Arc<Mutex<Option<Bundle>>>`
+//!   where `Bundle` holds only `Vec<u8>`. A slot is no named collection and `Vec<u8>` is exempt, so one value
+//!   every tenant resolves passes, and flagging every lock would be too broad.
+//!
+//! What this doesn't hold yet, so `promises/held.txt` keeps the row from counting: that the door is on a real
+//! path. `running_scope` has no caller, `Hosted` and `HandlerTxn` reach all state through `ctx` and never mint
+//! a handle, an actor named outside the minted form is served, and a machine built on `Txn` never needs a
+//! handle. This check requires only that the door's call exists. SPEC and the model's `mint_scope_handle` have
+//! the host mint one for each move, with every read and write through it, and the simulator's scenarios run
+//! `Hosted` on bare names, so this waits for the machine, and then this check must require that call.
 
 #[allow(dead_code)]
 #[path = "ROOT/tools/temper-v2/src/structure/reading.rs"]
@@ -205,6 +216,8 @@ const HOST_PREFIXES: [(&str, &str); 2] = [
     ("tenant_bucket_prefix", "actor_prefix ( & tenant . tenant_key_prefix ( ) )"),
     ("app_bucket_prefix", "actor_prefix ( & app . app_key_prefix ( ) )"),
 ];
+/// How a key writes an id, in any literal that writes one: `{:032x}`, `{tenant:032x}`.
+const KEY_ID: &str = ":032x}";
 
 fn main() -> ExitCode {
     let built = std::env::args().nth(1).unwrap_or_default();
@@ -349,10 +362,24 @@ fn closer(tokens: &[String], open: usize) -> Option<usize> {
     None
 }
 
-/// What closes the `<` at `open`. The `>` of `->` closes nothing.
+/// Where the item at `at` ends: its first `;` that is not the one inside a `[T; N]`.
+fn item_end(tokens: &[String], at: usize) -> usize {
+    let mut in_brackets = 0_usize;
+    for (at, token) in tokens.iter().enumerate().skip(at) {
+        match token.as_str() {
+            "[" => in_brackets += 1,
+            "]" => in_brackets = in_brackets.saturating_sub(1),
+            ";" if in_brackets == 0 => return at,
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+/// What closes the `<` at `open`, within its item. The `>` of `->` closes nothing.
 fn angle_closer(tokens: &[String], open: usize) -> Option<usize> {
     let mut depth = 0_usize;
-    for (at, token) in tokens.iter().enumerate().skip(open) {
+    for (at, token) in tokens.iter().enumerate().take(item_end(tokens, open)).skip(open) {
         match token.as_str() {
             "<" => depth += 1,
             ">" if word(tokens, at.wrapping_sub(1)) != "-" => {
@@ -361,7 +388,6 @@ fn angle_closer(tokens: &[String], open: usize) -> Option<usize> {
                     return Some(at);
                 }
             }
-            ";" => return None,
             _ => {}
         }
     }
@@ -415,7 +441,7 @@ fn aliases(tokens: &[String]) -> Vec<(String, Vec<String>)> {
     let mut found = Vec::new();
     for (at, token) in tokens.iter().enumerate() {
         if token == "type" && is_name(word(tokens, at + 1)) {
-            let end = (at..tokens.len()).find(|&i| tokens[i] == ";").unwrap_or(tokens.len());
+            let end = item_end(tokens, at);
             found.push((tokens[at + 1].clone(), tokens[at + 2..end].to_vec()));
         }
         if token == "use" {
@@ -709,10 +735,19 @@ fn leaks(source: &Source) -> Vec<String> {
         .collect()
 }
 
-/// Key text comes from a handle, so a crate that holds the runtime spells no path, and only the host's
-/// scope file calls the runtime's path builders.
+/// Key text comes from a handle, so a crate that holds the runtime spells no path, only the host's scope
+/// file calls the runtime's path builders, and only the kernel's scope file writes an id as a key does.
 fn hand_written_paths(source: &Source) -> Vec<String> {
     let mut found = Vec::new();
+    if source.file != KERNEL_FILE {
+        for literal in string_literals(&source.text).iter().filter(|literal| literal.text.contains(KEY_ID)) {
+            found.push(format!(
+                "{:?} writes an id as a key does: key text comes only from a handle, in {KERNEL_FILE}, and the \
+                 door would mint whatever scope this text named",
+                literal.text
+            ));
+        }
+    }
     if source.file != HOST_FILE {
         for name in source.tokens.iter().filter(|token| RUNTIME_PATHS.contains(&token.as_str())) {
             found.push(format!(
@@ -1425,16 +1460,20 @@ fn rustc(root: &Path, args: &[&str]) -> Result<std::process::Output> {
 fn against_the_real_crate(root: &Path, built: &Path) -> Result<Vec<String>> {
     let dependency = format!("dependency={}", built.display());
     let ir = built.join("libtemper_ir.rlib").display().to_string();
+    let step = built.join("libtemper_step.rlib").display().to_string();
     let kernel = built.join("libtemper_kernel.rlib").display().to_string();
     let extern_ir = format!("temper_ir={ir}");
+    let extern_step = format!("temper_step={step}");
     let extern_kernel = format!("temper_kernel={kernel}");
+    let kernel_links = [extern_ir.as_str(), extern_step.as_str()];
     for (name, output, source, with) in [
-        ("temper_ir", &ir, "crates/temper-ir/src/lib.rs", None),
-        ("temper_kernel", &kernel, "crates/temper-kernel/src/lib.rs", Some(&extern_ir)),
+        ("temper_ir", &ir, "crates/temper-ir/src/lib.rs", &kernel_links[..0]),
+        ("temper_step", &step, "crates/temper-step/src/lib.rs", &kernel_links[..1]),
+        ("temper_kernel", &kernel, "crates/temper-kernel/src/lib.rs", &kernel_links[..]),
     ] {
         let mut args = vec!["--crate-type", "rlib", "--crate-name", name, "-o", output, source];
-        if let Some(with) = with {
-            args.extend(["--extern", with]);
+        for with in with {
+            args.extend(["--extern", *with]);
         }
         let compiled = rustc(root, &args)?;
         if !compiled.status.success() {

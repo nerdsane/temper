@@ -1,0 +1,8 @@
+; `exists-elim`: the right side must be the negated forall.
+(proves @this)
+(step @e exists-elim () ((= (exists ((x Int)) true) false)))
+(step @u quant-unused-vars () ((= (exists ((x Int)) true) true)))
+(step @s symm (@u) ())
+(step @c trans (@s @e) ())
+(step @n distinct_values () (true false))
+(step @done contra (@c @n) () false)

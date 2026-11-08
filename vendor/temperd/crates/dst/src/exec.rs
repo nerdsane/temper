@@ -499,8 +499,9 @@ pub(super) struct Exec<A> {
     taken: BTreeMap<u64, String>,
     /// The setting each firing began with. Its handler may set the name again.
     firing_settings: BTreeMap<u64, (u64, u32)>,
-    /// The run that sent each message of an actor the audit cannot read, `None` being a timer's.
-    sent_by: BTreeMap<u64, Option<u64>>,
+    /// The runs that sent each message of an actor the audit cannot read, `None` being a timer's. A
+    /// message can run twice, when its frame arrives twice, and then each run sends its own copy.
+    sent_by: BTreeMap<u64, Vec<Option<u64>>>,
     /// Timer runs that found nothing due, whose commit changes nothing.
     nothing_due: BTreeSet<u64>,
     /// Library runs out, for what they did at their commit.
@@ -1542,9 +1543,10 @@ impl<A: Actor> Cluster<A> {
     fn delivered(&mut self, node: u64, from: &str, message: Outgoing) -> Result<(), String> {
         self.coverage.insert("a send left with its change");
         if self.audit.opaque {
-            let h = self.nodes.get(&node).ok_or("node not booted")?;
-            let (process, by) = (h.node.process(), h.exec.sent_by.get(&message.id).copied());
-            self.audit.delivered_opaque(process, from, message.id, by)?;
+            let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
+            let (process, runs) = (h.node.process(), h.exec.sent_by.get_mut(&message.id));
+            self.audit
+                .delivered_opaque(process, from, message.id, runs)?;
         }
         self.audit.delivered(node, from, message.id)?;
         let routed = self
@@ -2163,7 +2165,7 @@ fn finish_handler<A: Actor>(
         Ok(Ok((instance, mut ctx, reply))) => {
             let sends = ctx.take_sends();
             for send in &sends {
-                exec.sent_by.insert(send.id, message);
+                exec.sent_by.entry(send.id).or_default().push(message);
             }
             change = ctx.take_change();
             exec.parked.insert(work, (task.actor, instance));
