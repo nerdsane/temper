@@ -18,7 +18,7 @@ use cedar_policy_core::extensions::Extensions;
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause};
-use temper_ir::limits::{Below, Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_VALUES, POLICY_WORK};
+use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_VALUES, POLICY_WORK};
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::commit::{MoveMachine, Serving};
 use temper_kernel::policy::{

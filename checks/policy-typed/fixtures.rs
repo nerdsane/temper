@@ -556,7 +556,13 @@ fn parts_decide(broken: &mut Vec<String>) {
         }
     }
     let mut erring = app();
-    erring.policy.statements.push(part(Decision::Forbid, Who::Owners, "grants", Some(equal(Expr::This, Expr::This))));
+    let reads_a_record = Expr::Field {
+        of: Box::new(Expr::This),
+        record: name(NOTE),
+        field: name(TITLE),
+    };
+    let about_a_record = Some(equal(reads_a_record, literal(text("ok"))));
+    erring.policy.statements.push(part(Decision::Forbid, Who::Owners, "grants", about_a_record));
     let door = CedarDoor::new(&erring, POLICY_WORK.value());
     if !matches!(door.part_readable(&asked("dave", "grants")), PolicyAnswer::EngineError { .. }) {
         let answered = door.part_readable(&asked("dave", "grants"));

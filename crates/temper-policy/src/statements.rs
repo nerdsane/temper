@@ -297,7 +297,11 @@ fn condition(types: &Types, expr: &Expr, depth: DepthLeft) -> cedar::Expr {
             cedar::Expr::is_entity_type(variable(cedar::Var::Principal), types.of_kind(*kind).clone())
         }
         Expr::Field { of, field, .. } => {
-            let holder = if matches!(**of, Expr::This) { in_context(RESOURCE) } else { say(of) };
+            let holder = if matches!(**of, Expr::This) {
+                in_context(RESOURCE)
+            } else {
+                say(of)
+            };
             cedar::Expr::get_attr(holder, field.as_str().into())
         }
         Expr::Stamp { of, which } => {
@@ -306,7 +310,11 @@ fn condition(types: &Types, expr: &Expr, depth: DepthLeft) -> cedar::Expr {
                 Stamp::Created => created,
                 Stamp::Updated => updated,
             };
-            let holder = if matches!(**of, Expr::This) { in_context(RESOURCE) } else { say(of) };
+            let holder = if matches!(**of, Expr::This) {
+                in_context(RESOURCE)
+            } else {
+                say(of)
+            };
             cedar::Expr::get_attr(holder, name.into())
         }
         // Only the request's own principal has a person a request holds.

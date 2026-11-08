@@ -331,7 +331,7 @@ impl RefusedFor {
             Self::EffectCannotApply { effect } => (b'E', Some(effect), None),
             Self::CouldNotRun { why } => (b'f', None, Some(why)),
             Self::PolicyRefused => (b'p', None, None),
-            Self::EngineError { why } => (b'E', None, Some(why)),
+            Self::EngineError { why } => (b'P', None, Some(why)),
         };
         out.push(tag);
         if let Some(name) = name {
@@ -365,7 +365,7 @@ impl RefusedFor {
             b'E' => Self::EffectCannotApply { effect: reader.name()? },
             b'f' => Self::CouldNotRun { why: reader.text()? },
             b'p' => Self::PolicyRefused,
-            b'E' => Self::EngineError { why: reader.text()? },
+            b'P' => Self::EngineError { why: reader.text()? },
             _ => {
                 return Err(InputError::Malformed {
                     reading: "why a move was refused",
