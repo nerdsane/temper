@@ -520,6 +520,8 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     pub coverage: BTreeSet<&'static str>,
     /// What faults did, in order.
     pub landed: Vec<Landed>,
+    /// Every row each holder held when its database was ready, while outputs are being recorded.
+    pub restored_rows: Vec<(Activation, Vec<Row>)>,
     /// Each crash that came inside a piece of work, in order.
     pub work_crashes: Vec<WorkCrash>,
     /// The most writes any commit took.
@@ -608,6 +610,7 @@ impl<A: Actor> Cluster<A> {
             stored: vec![],
             coverage: BTreeSet::new(),
             landed: vec![],
+            restored_rows: vec![],
             work_crashes: vec![],
             largest_commit_writes: 0,
             _run: begin_run(0).expect("one simulator run at a time"),
@@ -950,6 +953,15 @@ impl<A: Actor> Cluster<A> {
         }
         let rows = h.local.slot(actor)?.call(true, |txn| txn.timers())?;
         Ok(Some(rows.into_iter().map(|row| row.name).collect()))
+    }
+    /// Every object the bucket holds for this actor.
+    #[must_use]
+    pub fn stored_keys(&self, actor: &str) -> Vec<String> {
+        let prefix = actor_prefix(actor);
+        self.bucket
+            .under(&prefix)
+            .map(|(key, _)| key.to_owned())
+            .collect()
     }
     /// Who the bucket's owner record names for this actor now.
     #[must_use]
@@ -1902,6 +1914,10 @@ impl<A: Actor> Cluster<A> {
         let actor = &activation.actor;
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         let local = h.local.inspect(actor, replay::read_state)?;
+        if self.router_log.is_some() {
+            let rows = h.local.slot(actor)?.call(true, |txn| txn.list(b""))?;
+            self.restored_rows.push((activation.clone(), rows));
+        }
         let seq = h.node.status(actor).committed_seq;
         h.log_generation.remove(actor);
         if !local.log.is_empty() {
