@@ -4,15 +4,16 @@
 //! caller hands it back to the one app whose input it read. These hold no text from that input, so
 //! showing one can't be read as code. `checks/45-app-input` refuses what would panic instead.
 
-use crate::limits::Unit;
+use crate::limits::{Reason, Unit};
 
-/// An amount past its limit (C-04).
+/// An amount past its limit, with the reason written for that limit (C-04).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LimitReached {
     pub resource: &'static str,
     pub unit: Unit,
     pub limit: u64,
     pub amount: u64,
+    pub reason: Reason,
 }
 
 /// Why one app's bundle, record or request can't go on.

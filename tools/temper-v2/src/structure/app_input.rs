@@ -4,13 +4,17 @@
 //!
 //! Which function calls which is the compiler's to say: a method's name alone can't tell `self.0.len()`
 //! from a call to the method it sits in. So indexing and recursion are read from the MIR the compiler
-//! emits for each kernel crate, in a build directory of its own, since `RUSTFLAGS` would rebuild the
-//! others. The pinned toolchain fixes that text's form, and a run that finds no function is an error.
+//! emits for each kernel crate. `rustc-with-mir` asks for it for workspace crates alone, which keeps
+//! their dependencies those of the normal build and their own output apart from it, so this builds no
+//! second copy of the pinned runtime and a later `cargo build` has nothing to do again. The pinned
+//! toolchain fixes that text's form, and a run that finds no function is an error.
 //!
 //! What this can't see: a call through a function pointer kept in data, recursion through another
-//! crate, recursion in code the compiler writes, such as `drop` and derived traits, and a panic inside
-//! a call to `std` that has no checked form. C-03's simulator run with bad bundles, corrupt rows and
-//! deep inputs is what catches those, and that run needs a kernel that reads them, which comes later.
+//! crate, recursion in code the compiler writes, such as `drop` and derived traits, a panic inside a
+//! call to `std` that has no checked form, and arithmetic that overflows, which panics under the
+//! overflow checks the simulator's build keeps on. C-03's simulator run with bad bundles, corrupt rows
+//! and deep inputs is what catches those, and that run needs a kernel that reads them, which comes
+//! later.
 //!
 //! The script builds this file alone, as a program (see `reading.rs`).
 
@@ -26,7 +30,8 @@ mod reading;
 use reading::json::Json;
 use reading::source::{Scan, std_uses};
 use reading::{
-    Crate, Result, build_time_checks, constant_items, finish, number, real_path, scans, string_literals, workspace,
+    Crate, Result, build_time_checks, closer, constant_items, finish, number, real_path, scans, string_literals,
+    workspace,
 };
 
 /// Names that panic or take the program down when an input reaches them. Comments and strings don't
@@ -57,15 +62,29 @@ const PANICS: [&str; 20] = [
 const ENDS_THE_PROCESS: [&str; 2] = ["process::exit", "process::abort"];
 /// What the compiler calls for a panic, whatever macro or name in the source asked for it.
 const PANIC_CALLS: [&str; 3] = ["panicking", "begin_panic", "panic_fmt"];
-/// Calls into `std` that panic when they miss and have a form that doesn't: the type or module, the
-/// call and that form.
-const CHECKED_FORMS: [(&str, &str, &str); 6] = [
+/// Calls into `std` that panic or abort on a miss, a zero or a size an app claims, and have a form that
+/// doesn't: the type or module, the call and that form.
+const CHECKED_FORMS: [(&str, &str, &str); 20] = [
     ("slice", "split_at", "split_at_checked"),
     ("slice", "split_at_mut", "split_at_mut_checked"),
     ("str", "split_at", "split_at_checked"),
     ("str", "split_at_mut", "split_at_mut_checked"),
     ("RefCell", "borrow", "try_borrow"),
     ("RefCell", "borrow_mut", "try_borrow_mut"),
+    ("Vec", "with_capacity", "try_reserve"),
+    ("Vec", "reserve", "try_reserve"),
+    ("Vec", "reserve_exact", "try_reserve_exact"),
+    ("String", "with_capacity", "try_reserve"),
+    ("String", "reserve", "try_reserve"),
+    ("vec", "from_elem", "try_reserve and resize"),
+    ("num", "div_euclid", "checked_div_euclid"),
+    ("num", "rem_euclid", "checked_rem_euclid"),
+    ("num", "div_ceil", "checked_div"),
+    ("num", "next_multiple_of", "checked_next_multiple_of"),
+    ("num", "ilog", "checked_ilog"),
+    ("num", "ilog2", "checked_ilog2"),
+    ("num", "ilog10", "checked_ilog10"),
+    ("num", "isqrt", "checked_isqrt"),
 ];
 /// Calls that read their first argument as a query. Only a literal or a named constant may go there,
 /// with the data beside it as bound values. A typed kernel function picks another name.
@@ -101,6 +120,10 @@ const SQL_CLAUSES: [&str; 4] = [" FROM ", " WHERE ", " VALUES", " SET "];
 const POLICY_AND_ODATA_TEXT: [&str; 4] = ["principal ==", "resource ==", "action ==", "$filter"];
 /// What the type that limits recursion is called (`crates/temper-ir/src/limits.rs`).
 const DEPTH: &str = "DepthLeft";
+/// What builds a workspace crate with its MIR.
+const WITH_MIR: &str = "tools/temper-v2/src/structure/rustc-with-mir";
+/// How the names of the pinned runtime's crates start.
+const RUNTIME_CRATES: &str = "temperd";
 
 fn main() -> ExitCode {
     finish("app-input", check())
@@ -121,17 +144,23 @@ fn check() -> Result<Vec<String>> {
     let mut broken = Vec::new();
     for (member, file, scanned, source) in &sources {
         let mut found = crashes(scanned);
-        // A crate on the pinned runtime answers its traits, which say `Result<_, String>`.
-        if !member.may("runtime") {
-            found.extend(untyped_errors(&scanned.tokens));
-        }
+        // A crate on the pinned runtime answers its traits, which say `Result<_, String>`, and nothing
+        // else in it may.
+        let answers_the_runtime = runtime_trait_impls(&scanned.tokens);
+        let untyped = untyped_errors(&scanned.tokens);
+        found.extend(
+            untyped
+                .into_iter()
+                .filter(|(at, _)| !(member.may("runtime") && answers_the_runtime[*at]))
+                .map(|(_, line)| line),
+        );
         found.extend(text_doors(&scanned.tokens));
         found.extend(query_text(source, &scanned.tokens));
         found.extend(query_constants_used(source, &scanned.tokens, &query_constants));
         broken.extend(found.into_iter().map(|line| format!("{file}: {line}")));
     }
     let mut functions_read = 0;
-    for (name, mir) in compile_to_mir(root, &kernel, &workspace.target)? {
+    for (name, mir) in compile_to_mir(root, &kernel)? {
         let text = fs::read_to_string(&mir).map_err(|e| format!("{}: {e}", mir.display()))?;
         let functions = read_functions(root, &text)?;
         functions_read += functions.len();
@@ -198,29 +227,105 @@ fn crashes(scanned: &Scan) -> Vec<String> {
     found
 }
 
-/// `Result<_, String>`, `Result<_, &str>` and `Box<dyn Error>`: an error with no type.
-fn untyped_errors(tokens: &[String]) -> Vec<String> {
+/// `Result<_, String>`, `Result<_, &str>`, `Result<_, ()>`, the same as a trait's `Err` or `Error` type,
+/// and `Box<dyn Error>`: an error with no type. Each comes with where it stands, and a `Box` stands
+/// nowhere a trait of the runtime could ask for it.
+fn untyped_errors(tokens: &[String]) -> Vec<(usize, String)> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let says_nothing = |error: &[&str]| -> Option<String> {
+        let plain = error.rsplit(|t| *t == "::").next().unwrap_or_default();
+        matches!(plain, ["String"] | ["&", "str"] | ["&", "static", "str"] | ["(", ")"]).then(|| plain.join(" "))
+    };
     let mut found = Vec::new();
     for i in 0..tokens.len() {
-        if tokens[i] == "Result" && word(i + 1) == "<" {
-            let error = error_type(tokens, i + 1);
-            let plain = error.rsplit(|t| *t == "::").next().unwrap_or_default();
-            if matches!(plain, ["String"] | ["&", "str"] | ["&", "static", "str"]) {
-                found.push(format!(
-                    "Result<_, {}> is an error with no type: return one (temper_ir::errors)",
-                    plain.join(" ")
+        if tokens[i] == "Result"
+            && word(i + 1) == "<"
+            && let Some(error) = says_nothing(&error_type(tokens, i + 1))
+        {
+            found.push((
+                i,
+                format!("Result<_, {error}> is an error with no type: return one (temper_ir::errors)"),
+            ));
+        }
+        if tokens[i] == "type" && matches!(word(i + 1), "Err" | "Error") && word(i + 2) == "=" {
+            let error: Vec<&str> = tokens[i + 3..]
+                .iter()
+                .map(String::as_str)
+                .take_while(|t| *t != ";")
+                .collect();
+            if let Some(error) = says_nothing(&error) {
+                found.push((
+                    i,
+                    format!(
+                        "type {} = {error} is an error with no type: return one (temper_ir::errors)",
+                        word(i + 1)
+                    ),
                 ));
             }
         }
         if tokens[i] == "Box" && word(i + 1) == "<" && word(i + 2) == "dyn" {
             let close = (i + 3..tokens.len()).find(|&j| matches!(word(j), ">" | "+"));
             if close.is_some_and(|close| word(close - 1) == "Error") {
-                found.push("Box<dyn Error> is an error with no type: return one (temper_ir::errors)".to_string());
+                found.push((
+                    tokens.len(),
+                    "Box<dyn Error> is an error with no type: return one (temper_ir::errors)".to_string(),
+                ));
             }
         }
     }
     found
+}
+
+/// Which tokens sit in the body of an `impl` of a trait the pinned runtime declares, named by its path
+/// or by a `use` of it. One place past the end says no, for what `untyped_errors` says stands nowhere.
+fn runtime_trait_impls(tokens: &[String]) -> Vec<bool> {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut imported = BTreeSet::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if token == "use" && word(i + 1).starts_with(RUNTIME_CRATES) {
+            let statement = tokens[i + 1..].iter().take_while(|t| *t != ";");
+            imported.extend(
+                statement
+                    .map(String::as_str)
+                    .filter(|t| t.starts_with(char::is_alphabetic)),
+            );
+        }
+    }
+    let mut marked = vec![false; tokens.len() + 1];
+    for (i, token) in tokens.iter().enumerate() {
+        if token != "impl" {
+            continue;
+        }
+        // The header, outside its generics: the trait's path, up to a `for` that is no `for<'a>` bound.
+        // With no such `for`, this is no trait's impl, or `-> impl Trait` in a signature.
+        let mut generics = 0;
+        let mut past_the_trait = false;
+        let mut from_the_runtime = false;
+        let mut at = i + 1;
+        while at < tokens.len() && (generics != 0 || !matches!(word(at), "{" | ";")) {
+            match word(at) {
+                "<" => generics += 1,
+                ">" if word(at - 1) != "-" => generics -= 1,
+                "for" if generics == 0 && word(at + 1) != "<" => past_the_trait = true,
+                name if generics == 0
+                    && !past_the_trait
+                    && (name.starts_with(RUNTIME_CRATES) || imported.contains(name)) =>
+                {
+                    from_the_runtime = true;
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+        if past_the_trait
+            && from_the_runtime
+            && word(at) == "{"
+            && let Some(close) = closer(tokens, at)
+        {
+            marked[at..=close].fill(true);
+        }
+    }
+    marked
 }
 
 /// The last argument of the generics opening at `open`.
@@ -387,18 +492,16 @@ fn reads_as_query(text: &str) -> bool {
 
 // ---- from the compiler ----
 
-/// Builds the kernel crates, each with its MIR, in a build directory of their own. The artifact lines
-/// say which file is this tree's, since a build directory can be shared. Returns crate and MIR file.
-fn compile_to_mir(root: &Path, kernel: &[&Crate], target: &Path) -> Result<Vec<(String, PathBuf)>> {
+/// Builds the kernel crates, each with its MIR. The artifact lines say which file is this tree's, since
+/// a build directory can be shared. Returns crate and MIR file.
+fn compile_to_mir(root: &Path, kernel: &[&Crate]) -> Result<Vec<(String, PathBuf)>> {
     let mut build = Command::new("cargo");
     build.args(["build", "--locked", "--message-format=json"]);
     for member in kernel {
         build.args(["-p", &member.name]);
     }
     let out = build
-        .env("CARGO_TARGET_DIR", target.join("mir"))
-        .env("CARGO_PROFILE_DEV_OPT_LEVEL", "0")
-        .env("RUSTFLAGS", "--emit=mir")
+        .env("RUSTC_WORKSPACE_WRAPPER", root.join(WITH_MIR))
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
@@ -413,6 +516,11 @@ fn compile_to_mir(root: &Path, kernel: &[&Crate], target: &Path) -> Result<Vec<(
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let Ok(message) = Json::parse(line) else { continue };
         if message.get("reason").str() != Some("compiler-artifact") {
+            continue;
+        }
+        // A build script runs at build time, on what the tree holds and no app's input.
+        let kinds = message.get("target").get("kind");
+        if kinds.arr().iter().any(|kind| kind.str() == Some("custom-build")) {
             continue;
         }
         let manifest = PathBuf::from(message.get("manifest_path").str().unwrap_or_default());
@@ -454,7 +562,10 @@ fn mir_of_artifact(message: &Json) -> Result<PathBuf> {
 
 fn with_mir_extension(file: &Path) -> PathBuf {
     let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-    let is_library = matches!(file.extension().and_then(|e| e.to_str()), Some("rlib" | "rmeta"));
+    let is_library = matches!(
+        file.extension().and_then(|e| e.to_str()),
+        Some("rlib" | "rmeta" | "so" | "dylib")
+    );
     let stem = if is_library {
         stem.strip_prefix("lib").unwrap_or(&stem)
     } else {
@@ -807,19 +918,15 @@ fn judge_functions(functions: &[Function]) -> Vec<String> {
                 found.extend(crash_in_a_call(path, functions).map(|what| format!("{}: {what}", function.name)));
             }
         }
-        if !reaches_itself(&edges, index) {
+        let reached = reached_from(&edges, index);
+        if !reached[index] {
             continue;
         }
         let takes_depth = function
             .parameters
             .split(|c: char| !c.is_alphanumeric())
             .any(|word| word == DEPTH);
-        let calls_depth = |method: &str| {
-            function.calls.iter().any(|call| {
-                matches!(call, Callee::Path(path) if path.len() >= 2 && path[path.len() - 2] == DEPTH && path[path.len() - 1] == method)
-            })
-        };
-        let spends_depth = calls_depth("deeper");
+        let spends_depth = calls_depth(function, "deeper");
         if !takes_depth {
             found.push(format!(
                 "{} is recursive and takes no {DEPTH}: give it the typed depth limit",
@@ -831,14 +938,26 @@ fn judge_functions(functions: &[Function]) -> Vec<String> {
                 function.name
             ));
         }
-        if calls_depth("of") {
+        // Whatever a recursive function reaches can hand it new levels, so nothing it reaches may make them.
+        let starts_again = functions
+            .iter()
+            .zip(&reached)
+            .find(|(other, seen)| **seen && calls_depth(other, "of"));
+        if let Some((other, _)) = starts_again {
             found.push(format!(
-                "{} is recursive and calls {DEPTH}::of, which starts its limit again",
-                function.name
+                "{} is recursive and reaches {DEPTH}::of through {}, which starts its limit again",
+                function.name, other.name
             ));
         }
     }
     found
+}
+
+/// Does this function call this method of the type that limits recursion?
+fn calls_depth(function: &Function, method: &str) -> bool {
+    function.calls.iter().any(|call| {
+        matches!(call, Callee::Path(path) if path.len() >= 2 && path[path.len() - 2] == DEPTH && path[path.len() - 1] == method)
+    })
 }
 
 /// What a call ends in, if it can only crash. The compiler prints a path as short as it can tell apart
@@ -856,24 +975,22 @@ fn crash_in_a_call(path: &[String], functions: &[Function]) -> Option<String> {
     }
     let checked = CHECKED_FORMS.iter().find(|form| form.0 == owner && form.1 == last)?;
     Some(format!(
-        "{owner}::{last} panics when it misses: use {}, and return a typed error",
+        "{owner}::{last} can panic or abort on what an app gave it: use {}, and return a typed error",
         checked.2
     ))
 }
 
-fn reaches_itself(edges: &[Vec<usize>], start: usize) -> bool {
+/// Which functions a call from this one can end up in, itself only if it is recursive.
+fn reached_from(edges: &[Vec<usize>], start: usize) -> Vec<bool> {
     let mut seen = vec![false; edges.len()];
     let mut pending: Vec<usize> = edges[start].clone();
     while let Some(next) = pending.pop() {
-        if next == start {
-            return true;
-        }
         if !seen[next] {
             seen[next] = true;
             pending.extend(&edges[next]);
         }
     }
-    false
+    seen
 }
 
 /// The functions of this crate a call can reach. A call through a trait on a type no impl here names,
