@@ -2,16 +2,8 @@
 //!
 //! A question states facts, and a proof shows they can't all hold, so whatever was negated into them is
 //! proved. A solver's proof, translated by untrusted code, and an agent's proof are the same thing here:
-//! text in the one proof language, worth nothing until `check` accepts it.
-//!
-//! ```text
-//! (proves <the question's hash>)
-//! (let @t1 <term>)                     ; a name for a term, for this proof
-//! (assume @p1 <term>)                  ; must be one of the question's facts, as it stands
-//! (suppose @p2 <term>)                 ; opens a scope: the term holds until it closes
-//! (step @p3 <rule> (<premises>) (<arguments>) [<conclusion>])
-//! (discharge @p4 @p3)                  ; closes the scope: (=> supposed concluded)
-//! ```
+//! text in the one proof language, worth nothing until `check` accepts it. A proof's lines are in the
+//! comment under this one.
 //!
 //! A step's rule is a row of `table.rs`, or the step is refused. Its conclusion is what the rule computes,
 //! and if the step states one too they must be the same term. A scope's steps can't be named after it
@@ -22,6 +14,15 @@
 //! An argument is a term, a `(list ...)` of terms, or `(hash <hex>)` naming a lemma: a question a proof
 //! of which this checker has accepted in this run. A stored proof goes through `check` again when it is
 //! loaded, and so becomes one of these.
+
+// A proof's lines:
+//
+// (proves <the question's hash>)
+// (let @t1 <term>)                     ; a name for a term, for this proof
+// (assume @p1 <term>)                  ; must be one of the question's facts, as it stands
+// (suppose @p2 <term>)                 ; opens a scope: the term holds until it closes
+// (step @p3 <rule> (<premises>) (<arguments>) [<conclusion>])
+// (discharge @p4 @p3)                  ; closes the scope: (=> supposed concluded)
 
 mod apply;
 mod arith;
