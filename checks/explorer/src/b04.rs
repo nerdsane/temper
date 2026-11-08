@@ -348,7 +348,10 @@ fn a_change_reproves_only_what_it_changed(tools: &Tools, log: &mut Log) -> Resul
     };
     // A run that goes to a solver here finds none, which is this promise broken and no failure to run.
     let Ok(again) = prove(&no_solvers, rules, &calibrated, &mut reloaded) else {
-        log.check(false, "the same app again asks no solver, with no solver there: it asked one");
+        log.check(
+            false,
+            "the same app again asks no solver, with no solver there: it asked one",
+        );
         return Ok(());
     };
     log.check(
