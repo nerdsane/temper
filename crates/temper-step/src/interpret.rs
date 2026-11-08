@@ -482,9 +482,13 @@ fn stop_short<T>(refusal: Refusal) -> Step<Decided<T>> {
 }
 
 /// What stops the step when a declared effect can't go on: over values [`one_move`](crate::one_move) refuses
-/// the move by this name, and over solver terms it stays what stopped the formula.
-fn cannot_apply(effect: &Name) -> StepError {
-    StepError::EffectCannotApply { effect: effect.clone() }
+/// the move by this name, and over solver terms it stays what stopped the formula. A time the calendar can't
+/// say is the move's and no effect's, so it stays as it is.
+fn cannot_apply(effect: &Name, why: StepError) -> StepError {
+    match why {
+        StepError::TimeOffTheCalendar => why,
+        _ => StepError::EffectCannotApply { effect: effect.clone() },
+    }
 }
 
 /// A first record of a type: its declared initial values and the commit's time as both stamps. Effects
@@ -627,24 +631,23 @@ pub fn transition<S: ValueSide>(
             Effect::Spawn { record, .. } => record,
         };
         let applied = apply_effect(side, app, action, effect, &id, &frame, &mut writes);
-        if let Some(refusal) = applied.map_err(|_| cannot_apply(written))? {
+        if let Some(refusal) = applied.map_err(|why| cannot_apply(written, why))? {
             return stop_short(refusal);
         }
     }
     let mut follow_ons = Vec::new();
     for follow_on in &action.follow_ons {
         let planned = plan(side, app, action, follow_on, &id, &frame, &writes.next);
-        follow_ons.push(planned.map_err(|_| {
-            cannot_apply(match follow_on {
-                FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => action,
-                FollowOn::ToOtherApp(message) => &message.action,
-                FollowOn::ArmTimer { timer, .. } | FollowOn::CancelTimer { timer } => timer,
-                FollowOn::OutsideCall { destination, .. } => destination,
-                FollowOn::ModuleCall { module, .. } => module,
-                // A change of a grant goes nowhere of its own, so the action that declares it says which.
-                FollowOn::Grant(_) => &action.name,
-            })
-        })?);
+        let named = match follow_on {
+            FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => action,
+            FollowOn::ToOtherApp(message) => &message.action,
+            FollowOn::ArmTimer { timer, .. } | FollowOn::CancelTimer { timer } => timer,
+            FollowOn::OutsideCall { destination, .. } => destination,
+            FollowOn::ModuleCall { module, .. } => module,
+            // A change of a grant goes nowhere of its own, so the action that declares it says which.
+            FollowOn::Grant(_) => &action.name,
+        };
+        follow_ons.push(planned.map_err(|why| cannot_apply(named, why))?);
     }
     Ok(Decided::Applied(Transition {
         next: writes.next,
