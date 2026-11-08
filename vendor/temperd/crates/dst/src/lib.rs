@@ -775,6 +775,34 @@ impl<A: Actor> Cluster<A> {
         }
         Ok(())
     }
+    /// Keep everything each router says from now on, for whoever checks a run from outside.
+    pub fn record_outputs(&mut self) {
+        self.router_log = Some(vec![]);
+    }
+    /// What the routers have said since the last time this was asked.
+    pub fn take_outputs(&mut self) -> Vec<(u64, temperd_messaging::router::Output)> {
+        self.router_log
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+    /// The rows this node's database holds under a prefix, as committed. `None` while a handler
+    /// has it open or the database is not here.
+    pub fn committed_rows(
+        &self,
+        node: u64,
+        actor: &str,
+        prefix: &[u8],
+    ) -> Result<Option<Vec<(Vec<u8>, Vec<u8>)>>, String> {
+        let Some(h) = self.nodes.get(&node) else {
+            return Ok(None);
+        };
+        if !h.local.has(actor) || h.local.in_handler(actor) {
+            return Ok(None);
+        }
+        let slot = h.local.slot(actor)?;
+        slot.call(true, |txn| txn.list(prefix)).map(Some)
+    }
     /// Capture model-level observations as this cluster executes. Begin on fresh state.
     pub fn record_observations(&mut self, actor: &str) -> Result<(), String> {
         if !self.trace.is_empty() || actor.is_empty() || self.journal.is_some() {
