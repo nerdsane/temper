@@ -5,8 +5,13 @@
 //! has to say, so a kit scenario reaches its own assertion and says what is missing. Whatever the pinned
 //! runtime already does, a scenario drives directly and does not go through here. The behaviour goes
 //! behind these signatures in `temper_host::node`, in this folder and in `vendor/temperd`.
-use crate::{Failure, FaultKind, NodeView, Scenario, Sim, World};
+//!
+//! What a scenario needs to hold one request of a node back while the rest go on, and to read which files
+//! the bucket holds, is the simulator's own, on what the pinned runtime and its bucket already do.
+use crate::{DRIVE_STEPS, Failure, FaultKind, IoId, NodeView, Scenario, Sim, Step, World};
 use temper_kernel::{ActorMachine, Row};
+use temperd_ownership::store::Operation;
+use temperd_storage::names::{list_prefix, parse_key};
 
 /// Conditions the kit asks for that the simulator cannot make yet. None of them ever fires.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -84,11 +89,105 @@ pub struct Page {
     pub rows_read: u64,
 }
 
+/// What a step takes to the bucket, of what a node keeps there for its actors' files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileTrip {
+    Upload,
+    Listing,
+    Fetch,
+    Delete,
+}
+
+/// A file of an actor's history in the bucket, by the name a restore reads it under.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredFile {
+    pub key: String,
+    pub epoch: u64,
+    pub txid: u64,
+    pub snapshot: bool,
+}
+
 /// A database as it stood, ready to start another actor from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseImage(pub Vec<u8>);
 
 impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+    /// What this step takes to the bucket's files, if it does.
+    fn file_trip(&self, step: &Step) -> Option<FileTrip> {
+        let Step::Apply(wanted @ IoId::Storage(_)) = step else {
+            return None;
+        };
+        let (_, operation, _) = self.cluster.operations().find(|(id, _, _)| id == wanted)?;
+        Some(match operation {
+            Operation::Put { .. } => FileTrip::Upload,
+            Operation::List { .. } => FileTrip::Listing,
+            Operation::Get { .. } => FileTrip::Fetch,
+            Operation::Delete { .. } => FileTrip::Delete,
+        })
+    }
+    /// Take seeded steps that move work along, with no faults and no time passing, as far as they go
+    /// with what `hold` picks left where it is.
+    pub fn drive_holding(
+        &mut self,
+        scenario: &mut impl Scenario,
+        hold: impl Fn(&Step, Option<FileTrip>) -> bool,
+    ) -> Result<(), Failure> {
+        for _ in 0..DRIVE_STEPS {
+            let mut steps = self.work_steps();
+            steps.retain(|step| !hold(step, self.file_trip(step)));
+            if steps.is_empty() {
+                return Ok(());
+            }
+            let step = steps[self.pick.choose(steps.len())].clone();
+            self.take(step, scenario)?;
+        }
+        Err(self.failure(format!("a drive was still going after {DRIVE_STEPS} steps")))
+    }
+    /// The files of this actor the bucket holds now, in key order.
+    #[must_use]
+    pub fn stored_files(&self, actor: &str) -> Vec<StoredFile> {
+        let prefix = list_prefix(actor);
+        self.cluster
+            .stored_objects(&prefix)
+            .filter_map(|(key, _)| {
+                let name = parse_key(actor, key)?;
+                Some(StoredFile {
+                    key: key.to_owned(),
+                    epoch: name.epoch,
+                    txid: name.txid,
+                    snapshot: name.snapshot,
+                })
+            })
+            .collect()
+    }
+    /// This node's uploads of files that have not reached the bucket.
+    #[must_use]
+    pub fn uploads_on_their_way(&self, node: u64) -> Vec<IoId> {
+        self.cluster
+            .operations()
+            .filter(|(id, operation, applied)| {
+                matches!(id, IoId::Storage(_))
+                    && id.process().node == node
+                    && matches!(operation, Operation::Put { .. })
+                    && !*applied
+            })
+            .map(|(id, _, _)| id)
+            .collect()
+    }
+    /// A page of this node's listing that has not reached the bucket, and the objects that landed since
+    /// the listing began, which it may or may not show, as a listing does.
+    #[must_use]
+    pub fn listing_on_its_way(&self, node: u64) -> Option<(IoId, Vec<String>)> {
+        self.cluster
+            .operations()
+            .find(|(id, operation, applied)| {
+                matches!(id, IoId::Storage(_))
+                    && id.process().node == node
+                    && matches!(operation, Operation::List { .. })
+                    && !*applied
+            })
+            .map(|(id, _, _)| (id, self.cluster.hideable(id)))
+    }
     /// This run goes on under this condition from now on, from the seed.
     pub const fn turn_on(&mut self, _fault: KitFault) {}
     /// From now on what this node writes to its disk fails as a full disk does.

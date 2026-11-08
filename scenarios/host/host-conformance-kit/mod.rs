@@ -9,8 +9,13 @@ mod kit_all_or_nothing;
 mod kit_answered_writes_are_in_every_later_restore;
 mod kit_barrier_tells_adopted_or_cannot_reply;
 mod kit_blocked_reply_is_a_typed_unknown;
+mod kit_cached_snapshot_stays_in_its_epoch;
 mod kit_drain_hands_actors_on;
+mod kit_earlier_epochs_outlast_the_next_first_snapshot;
 mod kit_full_disk_refuses_writes_and_recovers;
+mod kit_handler_sees_its_holders_earlier_writes;
+mod kit_holder_replaced_while_unloaded_answers_nothing;
+mod kit_late_write_is_in_the_first_snapshot;
 mod kit_lease_state_and_revocation;
 mod kit_list_reads_one_page;
 mod kit_lost_node_actors_are_taken_over;
@@ -20,11 +25,16 @@ mod kit_no_restore_holds_replaced_writes_after_first_snapshot;
 mod kit_node_task_gets_its_go_ahead;
 mod kit_one_handler_at_a_time;
 mod kit_point_in_time_read_and_actor_from_image;
+mod kit_read_only_reply_over_a_lost_write;
 mod kit_read_only_reply_waits;
 mod kit_reads_keep_their_page_cache;
 mod kit_replaced_holder_keeps_no_reply_or_send;
+mod kit_restore_is_a_whole_prefix;
+mod kit_restore_starts_from_a_first_snapshot;
+mod kit_restored_write_still_sends_its_message;
 mod kit_same_answers_under_every_condition;
 mod kit_send_to_another_apps_actor;
+mod kit_send_waits_for_its_commit;
 mod kit_start_hook_runs_before_an_actor_serves;
 mod kit_task_hears_each_confirmed_commit;
 mod kit_timer_give_up_is_recorded;
@@ -32,6 +42,46 @@ mod kit_timer_is_delivered_while_set;
 mod kit_unload_or_pin;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "kit_handler_sees_its_holders_earlier_writes",
+        run: kit_handler_sees_its_holders_earlier_writes::run,
+    },
+    Entry {
+        name: "kit_read_only_reply_over_a_lost_write",
+        run: kit_read_only_reply_over_a_lost_write::run,
+    },
+    Entry {
+        name: "kit_holder_replaced_while_unloaded_answers_nothing",
+        run: kit_holder_replaced_while_unloaded_answers_nothing::run,
+    },
+    Entry {
+        name: "kit_send_waits_for_its_commit",
+        run: kit_send_waits_for_its_commit::run,
+    },
+    Entry {
+        name: "kit_restored_write_still_sends_its_message",
+        run: kit_restored_write_still_sends_its_message::run,
+    },
+    Entry {
+        name: "kit_restore_is_a_whole_prefix",
+        run: kit_restore_is_a_whole_prefix::run,
+    },
+    Entry {
+        name: "kit_restore_starts_from_a_first_snapshot",
+        run: kit_restore_starts_from_a_first_snapshot::run,
+    },
+    Entry {
+        name: "kit_late_write_is_in_the_first_snapshot",
+        run: kit_late_write_is_in_the_first_snapshot::run,
+    },
+    Entry {
+        name: "kit_cached_snapshot_stays_in_its_epoch",
+        run: kit_cached_snapshot_stays_in_its_epoch::run,
+    },
+    Entry {
+        name: "kit_earlier_epochs_outlast_the_next_first_snapshot",
+        run: kit_earlier_epochs_outlast_the_next_first_snapshot::run,
+    },
     Entry {
         name: "kit_one_handler_at_a_time",
         run: kit_one_handler_at_a_time::run,

@@ -5,12 +5,14 @@
 //! every scenario over a few seeds. A run that never met its condition, or never ran a handler, has
 //! tested nothing and fails, so no scenario here can pass without running.
 use crate::Ending;
-use crate::sample::{Sample, ids, request, request_id, row_key};
+use crate::sample::{Sample, ids, pair_key, request, request_id, row_key};
 use crate::workload::{Writes, ending};
 use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
-use temper_sim::conformance::{KitFault, NodeEvent};
-use temper_sim::{Event, Failure, FaultKind, IoId, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
+use temper_sim::conformance::{FileTrip, KitFault, NodeEvent};
+use temper_sim::{
+    Event, Failure, FaultKind, IoId, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World, node_of,
+};
 
 /// The least a commit's trip to the store costs under `Condition::SlowStore`.
 const SLOW_STORE_LEAST_MS: u64 = 170;
@@ -21,22 +23,83 @@ const QUIESCE_TICKS: usize = 4;
 const SOAK_MS: u64 = 2_000;
 /// How often a scenario tries again what a fault may have got in the way of.
 pub const ATTEMPTS: usize = 8;
+/// How many rounds a scenario tries, with the seed's schedule between them.
+const ROUNDS: usize = 8;
+/// More pages than a listing here has.
+const LISTING_PAGES: usize = 64;
 
-/// The kit's actor: what the simulator's sample does, and `pointer 7`, which sets the row the start hook
-/// reads of the app's pointer, and `fill 0 5000`, which writes that many rows in one transaction.
+/// The timer that sends what a commit kept to send, until its receiver says it has it.
+const OUTBOX_TIMER: &str = "outbox";
+const OUTBOX_PREFIX: &[u8] = b"outbox/";
+const OUTBOX_RESEND_MS: u64 = 2_000;
+/// Enough that no scenario here sees a kept message's timer give up.
+const OUTBOX_RETRIES: u32 = 8;
+/// A receiver's word that it has a message is a message, and needs a number of its own.
+const ACK_OF: u64 = 1 << 60;
+
+/// The kit's actor: what the simulator's sample does, and:
+/// - `pointer 7`, which sets the row the start hook reads of the app's pointer;
+/// - `fill 0 5000`, which writes that many rows in one transaction;
+/// - `spread 7 3000`, which writes that many empty spots, and `mark 7 10`, which fills one. A spot keeps its
+///   size, so a mark changes only its own page and a file of one mark does not carry another along;
+/// - `numbered 7 x`, which sends `x` a message naming the position this commit fills and the write;
+/// - `kept 7 x me`, which sends `x` the message `arrive 7 me` the way the seam asks: the message is also
+///   a row of the commit, and a timer in the commit keeps sending it from there, on whichever holder has
+///   that row, until `x` answers with `ack for 7`.
 #[derive(Debug, Default)]
 pub struct KitActor(Sample);
 impl ActorMachine for KitActor {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let text = String::from_utf8_lossy(request);
         let words: Vec<&str> = text.split_ascii_whitespace().collect();
+        let number = |word: &str| word.parse().map_err(|_| MachineError(format!("bad request: {text}")));
         match words[..] {
+            ["spread", _, spots] => {
+                for spot in 0..number(spots)? {
+                    txn.put(&spot_key(spot), &spot_value(EMPTY_SPOT))?;
+                }
+                Ok(b"spread".to_vec())
+            }
+            ["mark", id, spot] => {
+                txn.put(&spot_key(number(spot)?), &spot_value(number(id)?))?;
+                Ok(b"marked".to_vec())
+            }
+            ["numbered", id, to] => {
+                let id: u64 = number(id)?;
+                let position = txn.list(b"row/")?.len();
+                write_both(txn, id)?;
+                txn.send(to, id, format!("position {id} {position}").into_bytes());
+                self.0.handle(&self::request("read", id), txn)
+            }
+            ["position", id, position] => {
+                txn.put(format!("named/{position}").as_bytes(), id.as_bytes())?;
+                Ok(b"named".to_vec())
+            }
+            ["kept", id, to, me] => {
+                let id: u64 = number(id)?;
+                write_both(txn, id)?;
+                keep_message(txn, id, to, me)?;
+                txn.send(to, id, arrive(id, me));
+                self.0.handle(&self::request("read", id), txn)
+            }
+            ["arrive", id, from] => {
+                let id: u64 = number(id)?;
+                write_both(txn, id)?;
+                txn.send(from, ACK_OF + id, format!("ack for {id}").into_bytes());
+                Ok(b"arrived".to_vec())
+            }
+            ["ack", "for", id] => {
+                txn.delete(format!("outbox/{:016}", number(id)?).as_bytes())?;
+                if txn.list(OUTBOX_PREFIX)?.is_empty() {
+                    txn.cancel_timer(OUTBOX_TIMER)?;
+                }
+                Ok(b"acked".to_vec())
+            }
             ["pointer", value] => {
                 txn.put(b"pointer", value.as_bytes())?;
                 Ok(b"set".to_vec())
             }
             ["fill", from, to] => {
-                let number = |word: &str| word.parse().map_err(|_| MachineError(format!("bad request: {text}")));
                 for id in number(from)?..number(to)? {
                     txn.put(&row_key(id), b"1")?;
                 }
@@ -46,8 +109,55 @@ impl ActorMachine for KitActor {
         }
     }
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        if timer.name == OUTBOX_TIMER {
+            for (key, kept) in txn.list(OUTBOX_PREFIX)? {
+                let id = ids(&[(key.clone(), vec![])]).first().copied();
+                let kept = String::from_utf8_lossy(&kept).into_owned();
+                let (Some(id), Some((to, me))) = (id, kept.split_once(' ')) else {
+                    return Err(MachineError(format!("a message kept under {key:?} as {kept:?}")));
+                };
+                txn.send(to, id, arrive(id, me));
+            }
+            txn.set_timer(
+                OUTBOX_TIMER,
+                txn.now() + OUTBOX_RESEND_MS,
+                &0_u64.to_be_bytes(),
+                OUTBOX_RETRIES,
+            )?;
+        }
         self.0.on_timer(timer, txn)
     }
+}
+const EMPTY_SPOT: u64 = 0;
+pub const SPOTS_PREFIX: &[u8] = b"spot/";
+fn spot_key(spot: u64) -> Vec<u8> {
+    format!("spot/{spot:08}").into_bytes()
+}
+fn spot_value(id: u64) -> Vec<u8> {
+    format!("{id:016}").into_bytes()
+}
+/// The writes these rows of spots hold, by spot.
+pub fn marks(rows: &[(Vec<u8>, Vec<u8>)]) -> BTreeMap<u64, u64> {
+    let number = |bytes: &[u8]| String::from_utf8_lossy(bytes).parse::<u64>().ok();
+    rows.iter()
+        .filter_map(|(key, value)| {
+            let spot = number(key.strip_prefix(SPOTS_PREFIX)?)?;
+            Some((spot, number(value).filter(|id| *id != EMPTY_SPOT)?))
+        })
+        .collect()
+}
+fn write_both(txn: &mut impl Txn, id: u64) -> Result<(), MachineError> {
+    txn.put(&row_key(id), b"1")?;
+    txn.put(&pair_key(id), b"1")
+}
+/// The message goes in the commit, so a holder that restores the commit can still send it.
+fn keep_message(txn: &mut impl Txn, id: u64, to: &str, me: &str) -> Result<(), MachineError> {
+    txn.put(format!("outbox/{id:016}").as_bytes(), format!("{to} {me}").as_bytes())?;
+    txn.set_timer(OUTBOX_TIMER, txn.now(), &0_u64.to_be_bytes(), OUTBOX_RETRIES)
+}
+/// The message a kept write sends.
+pub fn arrive(id: u64, from: &str) -> Vec<u8> {
+    format!("arrive {id} {from}").into_bytes()
 }
 
 /// Conditions the seam must hold under, as S-LOG-06 names them.
@@ -382,6 +492,26 @@ where
 pub fn upload_from(node: u64, step: &Step) -> bool {
     matches!(step, Step::Apply(IoId::Storage(request)) if request.process.node == node)
 }
+/// What this node asks the bucket about who owns what, its ownership check among them.
+pub fn check_from(node: u64, step: &Step) -> bool {
+    matches!(step, Step::Apply(IoId::Core(request)) if request.process.node == node)
+}
+/// A step on some other node.
+fn elsewhere(node: u64, step: &Step) -> bool {
+    node_of(step).is_some_and(|on| on != node)
+}
+/// For `Sim::drive_holding`: only this node's work goes on.
+pub const fn only(node: u64) -> impl Fn(&Step, Option<FileTrip>) -> bool {
+    move |step, _| elsewhere(node, step)
+}
+/// For `Sim::drive_holding`: only this node's work goes on, with nothing it wants of its files.
+pub const fn only_short_of_its_files(node: u64) -> impl Fn(&Step, Option<FileTrip>) -> bool {
+    move |step, trip| elsewhere(node, step) || trip.is_some()
+}
+/// For `Sim::drive_holding`: only this node's work goes on, with nothing it uploads.
+pub const fn only_short_of_its_uploads(node: u64) -> impl Fn(&Step, Option<FileTrip>) -> bool {
+    move |step, trip| elsewhere(node, step) || trip == Some(FileTrip::Upload)
+}
 
 pub fn is_up(world: &World<'_>, node: u64) -> bool {
     world.nodes().iter().any(|n| n.id() == node)
@@ -392,6 +522,14 @@ pub fn up_nodes(world: &World<'_>) -> Vec<u64> {
 /// A node with a run open on this actor.
 pub fn run_open_on(world: &World<'_>, actor: &str) -> Option<u64> {
     world.nodes().iter().find(|n| n.run_open(actor)).map(NodeView::id)
+}
+
+/// The numbers a read or a write answered with: what its handler saw.
+pub fn shown(reply: &[u8]) -> Vec<u64> {
+    String::from_utf8_lossy(reply)
+        .split_ascii_whitespace()
+        .filter_map(|word| word.parse().ok())
+        .collect()
 }
 
 /// What a scenario made of a run: what failed in it, else what it still has to assert, else whether
@@ -488,6 +626,10 @@ pub struct Stale {
     pub listening_as: Option<u64>,
     /// What each task has heard: each commit's sequence, by task.
     pub commits_heard: BTreeMap<u64, Vec<u64>>,
+    /// What each answered write or read of a round's actor said.
+    pub replies: BTreeMap<u64, Vec<u8>>,
+    /// What reached the actors named `target-...`, whichever holder sent it.
+    pub arrived: BTreeMap<String, BTreeSet<Vec<u8>>>,
 }
 impl Default for Stale {
     fn default() -> Self {
@@ -511,6 +653,8 @@ impl Default for Stale {
             restored_rows: BTreeMap::new(),
             listening_as: None,
             commits_heard: BTreeMap::new(),
+            replies: BTreeMap::new(),
+            arrived: BTreeMap::new(),
         }
     }
 }
@@ -539,6 +683,10 @@ impl Stale {
     /// Write to this actor too, from now on, or stop.
     pub fn ask(&mut self, actor: Option<String>) {
         self.asking = actor;
+    }
+    /// What this write or read's handler saw, if it reached its caller.
+    pub fn shown_to_caller(&self, id: u64) -> Option<Vec<u64>> {
+        self.replies.get(&id).map(|reply| shown(reply))
     }
 }
 impl Scenario for Stale {
@@ -590,12 +738,16 @@ impl Scenario for Stale {
                     ));
                 }
             }
-            Event::Answered { actor, body, .. } if is_round_actor(actor) => {
+            Event::Started { actor, body, .. } if actor.starts_with("target-") => {
+                self.arrived.entry(actor.clone()).or_default().insert(body.clone());
+            }
+            Event::Answered { actor, body, reply, .. } if is_round_actor(actor) => {
                 let Some(id) = request_id(body) else {
                     return Ok(());
                 };
                 self.ended.insert(id);
                 self.answered.insert(id);
+                self.replies.insert(id, reply.clone());
                 if self.stale.contains(&id) {
                     return Err(format!("a replaced holder's reply to {id} reached its caller"));
                 }
@@ -783,4 +935,261 @@ where
     checks.quiet = quiet;
     settled?;
     Ok(checks.answered.contains(&task))
+}
+
+/// A new actor with a write answered, and the nodes that could take it from its holder.
+#[derive(Clone, Debug)]
+pub struct Held {
+    pub actor: String,
+    pub node: u64,
+    pub epoch: u64,
+    pub others: Vec<u64>,
+}
+
+/// A new actor for a round to work on, if this many other nodes are up to take it from its holder.
+pub fn a_held_actor<M>(sim: &mut Sim<M>, checks: &mut Stale, others_wanted: usize) -> Result<Option<Held>, Failure>
+where
+    M: ActorMachine + Default + Send + 'static,
+{
+    let Some((actor, node, up)) = take_a_new_actor(sim, checks)? else {
+        return Ok(None);
+    };
+    let others: Vec<u64> = up.into_iter().filter(|other| *other != node).collect();
+    let epoch = sim.world().owner_epoch(&actor);
+    Ok(epoch.filter(|_| others.len() >= others_wanted).map(|epoch| Held {
+        actor,
+        node,
+        epoch,
+        others,
+    }))
+}
+
+/// The holder stalls, and the others' clocks go past its lease. Its work stays where it stands, so what
+/// it has on its way to the bucket stays on its way.
+pub fn stall<M>(sim: &mut Sim<M>, checks: &mut Stale, held: &Held) -> Result<(), Failure>
+where
+    M: ActorMachine + Default + Send + 'static,
+{
+    sim.apply(Step::Pause(held.node), checks)?;
+    sim.pass(LEASE_PASSED_MS, &held.others, checks)
+}
+
+/// This node is asked for the actor and claims it, and goes no further: what it would ask of the actor's
+/// files stays with it. Says whether the claim landed, so that the node's listing is still to come.
+pub fn claim_short_of_the_listing<M>(
+    sim: &mut Sim<M>,
+    checks: &mut Stale,
+    claimant: u64,
+    held: &Held,
+    body: &[u8],
+) -> Result<bool, Failure>
+where
+    M: ActorMachine + Default + Send + 'static,
+{
+    sim.send(claimant, &held.actor, body, checks)?;
+    sim.drive_holding(checks, only_short_of_its_files(claimant))?;
+    let epoch = sim.world().owner_epoch(&held.actor);
+    Ok(epoch.is_some_and(|epoch| epoch > held.epoch) && sim.listing_on_its_way(claimant).is_some())
+}
+
+/// What the next holder does about the files a replaced holder is still storing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// With no failure at all, it lists them once it has claimed, and serves.
+    Serves,
+    /// It claims and dies before it lists anything, and the node after it lists them and serves.
+    FailsFirst,
+}
+
+/// A replaced holder's write that lands after the next holder's claim and before its listing.
+#[derive(Clone, Debug)]
+pub struct LateWrite {
+    pub actor: String,
+    pub late: u64,
+    /// The node now serving, and a write it answered.
+    pub serving: u64,
+    pub answered: u64,
+}
+
+/// The holder stalls past its lease and the next node claims the actor. The holder wakes, takes one more
+/// write, stores it, and is fenced. Then the next holder, or the one after it, lists what is there and
+/// serves. Returns that write, if it came to all of that.
+pub fn a_late_write<M>(
+    sim: &mut Sim<M>,
+    checks: &mut Stale,
+    next: Next,
+    body: impl FnOnce(u64, &str) -> Vec<u8>,
+) -> Result<Option<LateWrite>, Failure>
+where
+    M: ActorMachine + Default + Send + 'static,
+{
+    let others_wanted = if next == Next::Serves { 1 } else { 2 };
+    let Some(held) = a_held_actor(sim, checks, others_wanted)? else {
+        return Ok(None);
+    };
+    stall(sim, checks, &held)?;
+    let claimant = held.others[0];
+    let claiming = checks.id();
+    if !claim_short_of_the_listing(sim, checks, claimant, &held, &request("add", claiming))? {
+        return Ok(None);
+    }
+    sim.apply(Step::Resume(held.node), checks)?;
+    let late = checks.id();
+    sim.send(held.node, &held.actor, &body(late, &held.actor), checks)?;
+    sim.drive_holding(checks, only(held.node))?;
+    // Its caller hears only after the ownership check, and that begins only once the file is stored.
+    if !checks.told_unknown.contains(&late) {
+        return Ok(None);
+    }
+    let (serving, answered) = match next {
+        Next::Serves => (claimant, claiming),
+        Next::FailsFirst => {
+            let after = held.others[1];
+            sim.apply(Step::Crash(claimant), checks)?;
+            sim.pass(LEASE_PASSED_MS, &[after], checks)?;
+            let answered = checks.id();
+            sim.send(after, &held.actor, &request("add", answered), checks)?;
+            (after, answered)
+        }
+    };
+    settle(sim, &[serving], checks, |checks| checks.answered.contains(&answered))?;
+    Ok(checks.answered.contains(&answered).then(|| LateWrite {
+        actor: held.actor,
+        late,
+        serving,
+        answered,
+    }))
+}
+
+/// A case for each way a late write can come back, with the seed's schedule between tries, which brings
+/// back what a case left down. Says whether both got as far as testing what they came for.
+pub fn in_both_cases<M>(
+    sim: &mut Sim<M>,
+    checks: &mut Stale,
+    mut case: impl FnMut(&mut Sim<M>, &mut Stale, Next) -> RoundResult,
+) -> RoundResult
+where
+    M: ActorMachine + Default + Send + 'static,
+{
+    for next in [Next::Serves, Next::FailsFirst] {
+        let mut tested = false;
+        for _ in 0..ATTEMPTS {
+            let ended = case(sim, checks, next)?;
+            wait_between_tries(sim, checks)?;
+            match ended {
+                Ok(true) => {
+                    tested = true;
+                    break;
+                }
+                Ok(false) => {}
+                found @ Err(_) => return Ok(found),
+            }
+        }
+        if !tested {
+            return Ok(Ok(false));
+        }
+    }
+    Ok(Ok(true))
+}
+
+/// This node's listing reaches the bucket, a page at a time, leaving out what `leave_out` picks of what
+/// landed since it began, as a listing that passed its place first would. Says whether it left any out.
+pub fn list_leaving_out<M>(
+    sim: &mut Sim<M>,
+    checks: &mut Stale,
+    node: u64,
+    leave_out: impl Fn(&[String]) -> Vec<String>,
+) -> Result<bool, Failure>
+where
+    M: ActorMachine + Default + Send + 'static,
+{
+    let mut left_out = false;
+    for _ in 0..LISTING_PAGES {
+        sim.drive_holding(checks, only_short_of_its_files(node))?;
+        let Some((listing, landed_since)) = sim.listing_on_its_way(node) else {
+            return Ok(left_out);
+        };
+        let hidden = leave_out(&landed_since);
+        left_out |= !hidden.is_empty();
+        sim.apply(Step::ApplyHiding(listing, hidden), checks)?;
+    }
+    Ok(left_out)
+}
+
+/// The holder dies, and the seed's schedule brings the actor back somewhere. Returns what that restore
+/// holds, if one came.
+pub fn restore_again<M>(
+    sim: &mut Sim<M>,
+    checks: &mut Stale,
+    actor: &str,
+    holder: u64,
+) -> Result<Option<Vec<u64>>, Failure>
+where
+    M: ActorMachine + Default + Send + 'static,
+{
+    if is_up(&sim.world(), holder) {
+        sim.apply(Step::Crash(holder), checks)?;
+    }
+    checks.restored_rows.remove(actor);
+    let quiet = std::mem::replace(&mut checks.quiet, false);
+    checks.ask(Some(actor.to_owned()));
+    let restored = run_until(sim, checks, |checks, _| checks.restored_rows.contains_key(actor));
+    checks.ask(None);
+    checks.quiet = quiet;
+    restored?;
+    Ok(checks.restored_rows.get(actor).cloned())
+}
+
+/// What a round made of itself: whether it got as far as testing what it came for, or what it found.
+pub type RoundResult = Result<Result<bool, String>, Failure>;
+
+/// A run of rounds with the seed's schedule between them, faults and all, each round with a new actor and
+/// nothing else asked of the cluster, until one has tested what it came for and the run has been through
+/// the seed's condition.
+pub fn in_rounds<M>(
+    seed: u64,
+    steps: usize,
+    nothing_tested: &str,
+    mut round: impl FnMut(&mut Sim<M>, &mut Stale) -> RoundResult,
+) -> Ending
+where
+    M: ActorMachine + Default + Send + 'static,
+{
+    let condition = Condition::of_seed(seed);
+    let mut checks = Stale::default();
+    let mut sim = start::<M>(seed, condition, condition.options(steps));
+    let mut tested = false;
+    let mut found = Ok(());
+    let mut failure = None;
+    for _ in 0..ROUNDS {
+        if let Err(stopped) = soak(&mut sim, condition, &mut checks) {
+            failure = Some(stopped);
+            break;
+        }
+        checks.quiet = true;
+        let ended = round(&mut sim, &mut checks);
+        checks.quiet = false;
+        match ended {
+            Ok(Ok(got_there)) => tested |= got_there,
+            Ok(Err(why)) => {
+                found = Err(why);
+                break;
+            }
+            Err(stopped) => {
+                failure = Some(stopped);
+                break;
+            }
+        }
+        if tested && condition.met(&sim.world()).is_ok() {
+            break;
+        }
+    }
+    let fact = found.and_then(|()| {
+        if tested {
+            Ok(())
+        } else {
+            Err(format!("{nothing_tested}: nothing tested"))
+        }
+    });
+    verdict(&sim, condition, failure, fact)
 }
