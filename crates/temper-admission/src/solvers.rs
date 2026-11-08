@@ -85,16 +85,40 @@ pub fn ask_cvc5_counted(tools: &Tools, question: &str, most: Count) -> Result<(A
     ];
     let input = solver_input(question, "(get-info :all-statistics)\n(get-info :reason-unknown)\n");
     let finished = run_with_input(&tools.cvc5, &args, &input)?;
-    let used = number_after(&finished.output, "\"resource::resourceUnitsUsed\" ").ok_or(SolverFailure::NoAnswer)?;
+    let used = cvc5_units_used(&finished.output).ok_or(SolverFailure::NoAnswer)?;
     Ok((read_cvc5_answer(&finished)?, used))
 }
 
-/// The number written right after the last place this text says `before`. A solver reports what it spent
-/// this way, and a question can't print: its names are not in what is read here.
-fn number_after(text: &str, before: &str) -> Option<Count> {
-    let (_, rest) = text.rsplit_once(before)?;
-    let digits = rest.split(|letter: char| !letter.is_ascii_digit()).next()?;
-    digits.parse().ok().map(Count)
+/// What cvc5 says it spent: one count among the statistics it prints on a line of their own. A question can't
+/// print after them, and a proof's lines come before them, so the last such line is the solver's.
+fn cvc5_units_used(output: &str) -> Option<Count> {
+    let statistics = output
+        .lines()
+        .rev()
+        .find(|line| line.starts_with("(:all-statistics "))?;
+    let read = read_sexps(statistics).ok()?;
+    let [Sexp::List(report)] = read.as_slice() else {
+        return None;
+    };
+    let [Sexp::Word(":all-statistics"), Sexp::List(statistics)] = report.as_slice() else {
+        return None;
+    };
+    statistics.iter().find_map(|statistic| match statistic.list()? {
+        [Sexp::Quoted("resource::resourceUnitsUsed"), Sexp::Word(units)] => units.parse().ok().map(Count),
+        _ => None,
+    })
+}
+
+/// What Z3 says it spent: the whole of the line it prints for `(get-info :rlimit)`.
+fn z3_units_used(line: &str) -> Option<Count> {
+    let read = read_sexps(line).ok()?;
+    let [Sexp::List(report)] = read.as_slice() else {
+        return None;
+    };
+    let [Sexp::Word(":rlimit"), Sexp::Word(units)] = report.as_slice() else {
+        return None;
+    };
+    units.parse().ok().map(Count)
 }
 
 fn read_cvc5_answer(finished: &Finished) -> Result<Answer, SolverFailure> {
@@ -156,11 +180,11 @@ pub fn second_opinion_counted(
     let limit = format!("(set-option :rlimit {})\n", most.0);
     let input = limit + &solver_input(question, "(get-info :rlimit)\n");
     let finished = run_with_input(&tools.z3, &args, &input)?;
-    let used = number_after(&finished.output, "(:rlimit ").ok_or(SolverFailure::NoAnswer)?;
     let mut lines = finished.output.trim().lines();
-    let (Some(answer), Some(_), None) = (lines.next(), lines.next(), lines.next()) else {
+    let (Some(answer), Some(report), None) = (lines.next(), lines.next(), lines.next()) else {
         return Err(SolverFailure::NoAnswer);
     };
+    let used = z3_units_used(report).ok_or(SolverFailure::NoAnswer)?;
     let opinion = match answer.trim() {
         "unsat" => SecondOpinion::Agrees,
         "sat" => SecondOpinion::Counterexample,
