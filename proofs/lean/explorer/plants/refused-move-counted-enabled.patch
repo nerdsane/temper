@@ -1,0 +1,11 @@
+wrong: the "never enabled" line counts a listed move the step refuses as enabled
+must-break: never_enabled_is_exact
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -128,5 +128,5 @@
+   candidates.filter fun move =>
+     report.visitedStates.all fun state =>
+-      !(decide (move ∈ sys.moves state) && (sys.step state move).isSome)
++      !(decide (move ∈ sys.moves state))
+ 
+ end Explorer
