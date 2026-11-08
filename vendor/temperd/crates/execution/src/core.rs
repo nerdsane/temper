@@ -480,13 +480,13 @@ impl Execution {
     /// sender has to hear it from whoever hands the wake over, because a wake's load answers nobody.
     #[must_use]
     pub fn refusal(&self) -> Option<RefuseReason> {
-        (!self.admitting).then(|| {
-            if self.shutting_down {
-                RefuseReason::ShuttingDown
-            } else {
-                RefuseReason::Fenced
-            }
-        })
+        if self.admitting {
+            None
+        } else if self.shutting_down {
+            Some(RefuseReason::ShuttingDown)
+        } else {
+            Some(RefuseReason::Fenced)
+        }
     }
     /// A message for one more actor would load with no wait for room, at the cost of unloading an
     /// idle actor if it has to. A node that admits nothing says so too, because `receive` refuses

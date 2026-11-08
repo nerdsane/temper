@@ -467,8 +467,8 @@ pub fn storm_over_messaging(c: &mut Cluster, seed: u64, steps: usize) -> Result<
     }
     // One storm in four leaves a node that stopped up for good, so that a wake's route can reach it.
     // Half of those start with one, and nothing here may end it or its connections before recovery.
-    let leave_stopped = seed % 4 == 0;
-    if seed % 8 == 0 {
+    let leave_stopped = seed.is_multiple_of(4);
+    if seed.is_multiple_of(8) {
         swarm.pauses = false;
         swarm.crashes = false;
         swarm.power_loss = false;
@@ -636,7 +636,7 @@ fn storm_part(
             // Nothing may end a stopped node's connections, fail its lookups or stop every other node
             // and so force a restart, before recovery.
             TimerKind::Loss | TimerKind::LeaseJump | TimerKind::Shutdown | TimerKind::Skew
-                if messaging.is_some() && seed % 8 == 0 =>
+                if messaging.is_some() && seed.is_multiple_of(8) =>
             {
                 vec![]
             }
