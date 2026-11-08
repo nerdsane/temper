@@ -911,7 +911,10 @@ fn choose_restore(keys: &[FileKey]) -> Option<Choice> {
             .or_default()
             .insert(key.txid, key.snapshot);
     }
-    let (&epoch, files) = epochs.iter().rev().find(|(_, f)| f.contains_key(&1))?;
+    let (&epoch, files) = epochs.iter().next_back()?;
+    if !files.contains_key(&1) {
+        return None;
+    }
     let run: Vec<(u64, bool)> = (1..)
         .map_while(|txid| files.get(&txid).map(|s| (txid, *s)))
         .collect();
