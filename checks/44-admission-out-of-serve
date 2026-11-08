@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Admission stays out of serve. From the crate graph: the serving binary and admission's are real and
+# built from one IR crate, serve links no solver, verifier, Verus, module compiler or admission, and
+# nothing else links admission. From the compiler: serve's code can read the store and can't write it or
+# run a program. Through the real journal and the real load decision on fixture verdicts: each record keeps
+# its whole key and its basis, the pinned solver set included; a verdict under an earlier reviewer still
+# counts; and serve loads only a bundle with an admitting verdict for its own version or, while
+# re-admission runs or once it rejects a rule, the previous verdict with those rules named. A verdict that
+# names only the bundle's hash, or names a version serve is not, loads nothing.
+# covers = ["C-15"]
+# route = "structure"
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -o "$built/structure" checks/admission-binary/structure.rs || exit 2
+"$built/structure" out-of-serve "$built"

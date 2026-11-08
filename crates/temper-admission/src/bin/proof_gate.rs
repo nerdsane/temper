@@ -16,6 +16,7 @@ use temper_admission::solvers::{
     Answer, Judged, SecondOpinion, SolverFailure, StepClaim, Tools, ask_cvc5, cvc5_version, ethos_accepts,
     judge_claims, logos_accepts, second_opinion, translate,
 };
+use temper_admission::tool_lock::{ToolRefusal, compare_at};
 use temper_check::checker::basis::{Basis, Bound, KernelFact, issue};
 use temper_check::checker::schema::instances_of_row;
 use temper_check::checker::table::{Form, RULES, table_text, this_checker};
@@ -33,6 +34,13 @@ struct CouldNotRun;
 impl From<temper_io::IoFailure> for CouldNotRun {
     fn from(failure: temper_io::IoFailure) -> Self {
         say(&format!("could not run: {} ({})", failure.doing, failure.kind));
+        CouldNotRun
+    }
+}
+
+impl From<ToolRefusal> for CouldNotRun {
+    fn from(refusal: ToolRefusal) -> Self {
+        say(&format!("could not run: {refusal}"));
         CouldNotRun
     }
 }
@@ -671,6 +679,16 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
         calculus: options.get("calculus")?,
         scratch: options.get("scratch")?,
     };
+    // What the gate was told to run is what the lock pins (S-VERIFY-07).
+    let named = [
+        ("cvc5", &tools.cvc5),
+        ("z3", &tools.z3),
+        ("ethos", &tools.ethos),
+        ("logos", &tools.logos),
+    ];
+    for (tool, path) in named {
+        compare_at(tool, path)?;
+    }
     let solver_version = cvc5_version(&tools)?;
     let settings = Settings {
         tools,
