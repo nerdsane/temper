@@ -83,6 +83,12 @@ def assumingBefore (action : Action) (heldBefore : Question) : Question :=
   | .firstMove => .const true
   | .fromStatuses _ => heldBefore
 
+/-- Does the action start from a record that already exists? -/
+def Action.startsOnExisting (action : Action) : Bool :=
+  match action.start with
+  | .firstMove => false
+  | .fromStatuses _ => true
+
 /-- The actions that write records of this type. -/
 def actionsOn (app : App) (recordType : String) : List Action :=
   app.actions.filter (·.recordType == recordType)
@@ -137,12 +143,6 @@ def crossRecordQuestions (app : App) (leftType rightType : String)
   singleRecordQuestions app rightType rightHelper nothingMore ++
   (actionsOn app leftType).map (keepsPairOnLeft holds rightHelper) ++
   (actionsOn app rightType).map (keepsPairOnRight holds leftHelper)
-
-/-- Does the action start from a record that already exists? -/
-def Action.startsOnExisting (action : Action) : Bool :=
-  match action.start with
-  | .firstMove => false
-  | .fromStatuses _ => true
 
 /-- What a step rule reads, as terms. -/
 def beforeAndAfterReads (before after : RowTerms) : BeforeAndAfter → RowTerms

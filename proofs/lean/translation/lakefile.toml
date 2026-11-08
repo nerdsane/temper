@@ -3,3 +3,8 @@ defaultTargets = ["Translation"]
 
 [[lean_lib]]
 name = "Translation"
+
+# Each planted bug's witness builds only under that bug's patch. The default build skips them.
+[[lean_lib]]
+name = "Witness"
+srcDir = "plants"

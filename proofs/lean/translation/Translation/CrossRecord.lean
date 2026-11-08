@@ -152,4 +152,41 @@ theorem cross_record_rule_holds {app : App} {leftType rightType : String}
         · rw [writing_a_row_leaves_the_others _ _ _ _ _ _ onRight] at storedRight
           exact ih leftId rightId left right storedLeft storedRight different
 
+/-- A finding, not part of the main theorem: since no actor reads another, the questions for one
+side are already enough, given the other side's helper fact. The moved record's first move must
+suit every other record that meets the helper, whichever comes first. So a translation that asked
+only about the left side would still be sound. `crossRecordQuestions` asks both, as "every move
+kind preserves the rule" says, and because entity groups will need both. -/
+theorem left_side_questions_are_enough {app : App} {leftType : String}
+    {holds : Expr TwoRecords .bool} {rightHelper : Expr OneRecord .bool}
+    (leftValid : ∀ action ∈ actionsOn app leftType,
+      (keepsPairOnLeft holds rightHelper action).Valid)
+    (right : Row) (helperHolds : rightHelper.eval (oneRecordView right) = true)
+    (run : Nat → Step) (n leftId : Nat) (left : Row)
+    (stored : (worldAt app run n).records leftType leftId = some left) :
+    holds.eval (twoRecordsView left right) = true := by
+  induction n generalizing leftId left with
+  | zero => simp [worldAt, World.empty] at stored
+  | succ n ih =>
+    simp only [worldAt] at stored
+    rcases step_writes_at_most_one_row app (worldAt app run n) (run n) with
+      same | ⟨move, view, attempted, allowed, written⟩
+    · rw [same] at stored
+      exact ih leftId left stored
+    · rw [written] at stored
+      by_cases here : leftType = move.action.recordType ∧ leftId = move.target
+      · obtain ⟨sameType, sameId⟩ := here
+        subst sameId
+        rw [sameType, writing_a_row_reads_back] at stored
+        obtain ⟨before, starts, isView, guardPasses⟩ := allowed_view_is_the_moves_view allowed
+        subst isView
+        simp only [Option.some.injEq] at stored
+        subst stored
+        exact move_on_the_left_keeps_the_rule
+          (leftValid _ (attempted_action_is_asked_about attempted sameType))
+          move.input move.context starts guardPasses helperHolds
+          fun storedIsBefore => ih move.target before (by rw [sameType]; exact storedIsBefore)
+      · rw [writing_a_row_leaves_the_others _ _ _ _ _ _ here] at stored
+        exact ih leftId left stored
+
 end Translation
