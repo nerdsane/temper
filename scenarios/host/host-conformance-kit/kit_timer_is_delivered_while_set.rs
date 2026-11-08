@@ -11,7 +11,13 @@ use std::collections::BTreeMap;
 use temper_sim::{Event, NodeView, Options, Request, Scenario, Schedule, World};
 
 const ACTORS: [&str; 3] = ["t1", "t2", "t3"];
-const SET: &[u8] = b"timer t 90000 8 0";
+/// A fault can send a request to an actor it is restoring, so the request says which it was for.
+fn set(actor: &str) -> Vec<u8> {
+    format!("timer {actor} 90000 8 0").into_bytes()
+}
+fn set_for(body: &[u8]) -> Option<&'static str> {
+    ACTORS.into_iter().find(|actor| set(actor) == body)
+}
 const IDLE_MS: u64 = 5_000;
 
 #[derive(Default)]
@@ -41,17 +47,23 @@ impl Scenario for Delivered {
         timer.waiting = true;
         Some(Request {
             actor: actor.to_owned(),
-            body: SET.to_vec(),
+            body: set(actor),
         })
     }
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         match event {
-            Event::Answered { actor, body, .. } if body == SET => {
-                let timer = self.of(actor);
-                timer.waiting = false;
-                timer.set = true;
+            Event::Answered { actor, body, .. } => {
+                if let Some(asked) = set_for(body) {
+                    let timer = self.of(asked);
+                    timer.waiting = false;
+                    timer.set |= actor == asked;
+                }
             }
-            Event::NotAnswered { actor, body, .. } if body == SET => self.of(actor).waiting = false,
+            Event::NotAnswered { body, .. } => {
+                if let Some(asked) = set_for(body) {
+                    self.of(asked).waiting = false;
+                }
+            }
             _ => {}
         }
         Ok(())

@@ -39,11 +39,12 @@ impl Scenario for Watch {
             Event::Started { actor, .. } if *actor == failed_run_target(TARGET) => {
                 return Err("a message sent by a timer's failed run reached its actor".to_owned());
             }
-            Event::Answered { actor, body, .. } if actor == ACTOR && request_id(body) == Some(ARM_ID) => {
+            // A fault can send a request to an actor it is restoring, so the answer says which heard it.
+            Event::Answered { actor, body, .. } if request_id(body) == Some(ARM_ID) => {
                 self.waiting = false;
-                self.armed = true;
+                self.armed |= actor == ACTOR;
             }
-            Event::NotAnswered { actor, body, .. } if actor == ACTOR && request_id(body) == Some(ARM_ID) => {
+            Event::NotAnswered { body, .. } if request_id(body) == Some(ARM_ID) => {
                 self.waiting = false;
             }
             _ => {}
@@ -77,7 +78,7 @@ pub fn run(seed: u64) -> Ending {
         armed: false,
         ran: false,
     };
-    let mut sim = start::<TimerRuns>(seed, condition, condition.options(40_000));
+    let mut sim = start::<TimerRuns>(seed, condition, condition.options(120_000));
     let failure = run_through(&mut sim, condition, &mut checks).err();
     let fact = if !checks.armed {
         Err("the timer's setting was never answered: nothing tested".to_owned())

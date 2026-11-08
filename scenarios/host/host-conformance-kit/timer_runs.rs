@@ -14,6 +14,8 @@ pub const FAILED_RUN_TIMER_ROWS: &[u8] = b"fired/set-by-a-failed-run";
 pub fn arm(id: u64, due_ms: u64, failing: u32, to: &str) -> Vec<u8> {
     format!("arm {id} {due_ms} {failing} {to}").into_bytes()
 }
+/// Retries beyond the runs that fail on purpose, since a fault may spend some.
+const SPARE_RETRIES: u32 = 8;
 /// What a run that went on to fail sends. It must never arrive.
 pub fn failed_run_target(to: &str) -> String {
     format!("{to}-from-a-failed-run")
@@ -36,9 +38,9 @@ impl ActorMachine for TimerRuns {
             return self.0.handle(request, txn);
         };
         let bad = |_| MachineError(format!("bad request: {text}"));
-        let (due_ms, retries): (u64, u32) = (due_ms.parse().map_err(bad)?, failing.parse().map_err(bad)?);
+        let (due_ms, fail): (u64, u32) = (due_ms.parse().map_err(bad)?, failing.parse().map_err(bad)?);
         let payload = format!("{id} {failing} {to}");
-        txn.set_timer(RUN_TIMER, txn.now() + due_ms, payload.as_bytes(), retries)?;
+        txn.set_timer(RUN_TIMER, txn.now() + due_ms, payload.as_bytes(), fail + SPARE_RETRIES)?;
         Ok(b"armed".to_vec())
     }
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {

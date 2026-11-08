@@ -8,8 +8,8 @@
 //! it comes, and the next holder must show it. A replaced holder's task gets no go-ahead from its own
 //! stale run, which the shared checks fail on the transition it does.
 use super::kit::{
-    Condition, KitActor, Stale, StallAt, ask_from_a_node, is_up, new_actor_and_holder, run_until, settle, soak,
-    stall_a_holder, start, up_nodes, upload_from, verdict,
+    ATTEMPTS, Condition, KitActor, RoundResult, Stale, StallAt, ask_from_a_node, is_up, new_actor_and_holder,
+    run_until, settle, soak, stall_a_holder, start, up_nodes, upload_from, verdict, wait_between_tries,
 };
 use crate::Ending;
 use crate::sample::request;
@@ -17,25 +17,21 @@ use temper_sim::{Failure, Sim, Step};
 
 /// Far above any write of a run's, so that a task's row is its own.
 const FROM_THE_HOLDER: u64 = 1 << 50;
-const FROM_ANOTHER_NODE: u64 = FROM_THE_HOLDER + 1;
-const FROM_A_REPLACED_HOLDER: u64 = FROM_THE_HOLDER + 2;
+const FROM_ANOTHER_NODE: u64 = FROM_THE_HOLDER + ATTEMPTS as u64;
+const FROM_A_REPLACED_HOLDER: u64 = FROM_ANOTHER_NODE + ATTEMPTS as u64;
 
-/// A task asks, from this node or the holder, and the holder dies the moment it hears.
-fn go_ahead_survives(
-    sim: &mut Sim<KitActor>,
-    checks: &mut Stale,
-    from_holder: bool,
-    task: u64,
-) -> Result<Result<(), String>, Failure> {
+/// A task asks, from this node or the holder, and the holder dies the moment it hears. Says whether it
+/// came to that: a fault may have the task told its ask went nowhere, and it asks again.
+fn go_ahead_survives(sim: &mut Sim<KitActor>, checks: &mut Stale, from_holder: bool, task: u64) -> RoundResult {
     let Some((actor, holder)) = new_actor_and_holder(sim, checks)? else {
         checks.quiet = false;
-        return Ok(Err("no node took a new actor: nothing tested".to_owned()));
+        return Ok(Ok(false));
     };
     let other = up_nodes(&sim.world()).into_iter().find(|node| *node != holder);
     let asker = if from_holder { Some(holder) } else { other };
     let Some(asker) = asker else {
         checks.quiet = false;
-        return Ok(Err("no other node was up: nothing tested".to_owned()));
+        return Ok(Ok(false));
     };
     sim.send(asker, &actor, &request("add", task), checks)?;
     sim.drive(checks, |step| !upload_from(holder, step), |_| false)?;
@@ -49,9 +45,7 @@ fn go_ahead_survives(
     settle(sim, &up, checks, |checks| checks.ended.contains(&task))?;
     checks.quiet = false;
     if !checks.answered.contains(&task) {
-        return Ok(Err(format!(
-            "code on node {asker} asked the actor node {holder} holds and was never answered"
-        )));
+        return Ok(Ok(false));
     }
     if is_up(&sim.world(), holder) {
         sim.apply(Step::Crash(holder), checks)?;
@@ -62,20 +56,32 @@ fn go_ahead_survives(
     checks.ask(None);
     restored?;
     Ok(match checks.restored_rows.get(&actor) {
-        None => Err("no restore came after the go-ahead: nothing tested".to_owned()),
+        None => Ok(false),
         Some(held) if !held.contains(&task) => Err(format!(
             "a task got its go-ahead, and the restore after holds only {held:?}"
         )),
-        Some(_) => Ok(()),
+        Some(_) => Ok(true),
     })
 }
 
 fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> Result<Result<(), String>, Failure> {
     soak(sim, condition, checks)?;
-    for (from_holder, task) in [(true, FROM_THE_HOLDER), (false, FROM_ANOTHER_NODE)] {
-        let survived = go_ahead_survives(sim, checks, from_holder, task)?;
-        if survived.is_err() {
-            return Ok(survived);
+    for (from_holder, first_task) in [(true, FROM_THE_HOLDER), (false, FROM_ANOTHER_NODE)] {
+        let mut tested = false;
+        for task in first_task..first_task + ATTEMPTS as u64 {
+            match go_ahead_survives(sim, checks, from_holder, task)? {
+                Ok(got_there) => tested = got_there,
+                Err(found) => return Ok(Err(found)),
+            }
+            if tested {
+                break;
+            }
+            wait_between_tries(sim, checks)?;
+        }
+        if !tested {
+            return Ok(Err(format!(
+                "no task got a go-ahead with its holder dying after, from_holder {from_holder}: nothing tested"
+            )));
         }
     }
     if let Some(replaced) = stall_a_holder(sim, checks, StallAt::NothingOpen)?
