@@ -1,1 +1,1 @@
-import Checker.Proof
+import Checker.Witnesses

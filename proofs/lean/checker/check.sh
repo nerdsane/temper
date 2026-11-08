@@ -1,7 +1,8 @@
 #!/bin/bash
-# Builds every proof and keeps what the theorems rest on in axioms.out. Fails on a sorry, an extra
-# axiom or a stale generated file. It finds Lean by LEAN_BIN, or on PATH, and runs in a memory-limited
-# scope as the gate's checks do, because the gate has no command for it yet.
+# Builds every proof, keeps what the theorems rest on in axioms.out, and runs every stored proof through
+# both checkers. Fails on a sorry, an extra axiom, a stale generated file, or a disagreement between the
+# checkers. It finds Lean by LEAN_BIN, or on PATH, and runs in a memory-limited scope as the gate's checks
+# do, because the gate has no command for it yet.
 set -euo pipefail
 cd "$(dirname "$0")"
 if [ -n "${LEAN_BIN:-}" ]; then export PATH="$LEAN_BIN:$PATH"; fi
@@ -21,15 +22,20 @@ fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-translate/regenerate.sh "$tmp/generated"
-for f in "$tmp"/generated/*; do
-  cmp -s "$f" "Replay/$(basename "$f")" || { echo "Replay/$(basename "$f") is stale" >&2; exit 1; }
-done
 
 python3 -I translate/rows_from_table.py ../../../crates/temper-check/src/checker/table.rs "$tmp/rows" > /dev/null
 for f in Checker/Rules/Rows.lean Checker/RuleTable.lean Axioms.lean; do
   cmp -s "$tmp/rows/$f" "$f" || { echo "$f is stale against the Rust table" >&2; exit 1; }
 done
+
+# Every stored proof through both: what the Rust checker says now is written into Lean's, and Lean's build
+# must agree. If the Rust verdict on any proof or case has moved, what this writes differs.
+"${box[@]}" cargo build -q --locked -p temper-admission --bin proof-gate
+python3 -I translate/both.py "${CARGO_TARGET_DIR:-../../../target}/debug/proof-gate" "$tmp/both" > /dev/null
+for f in "$tmp"/both/Replay/*; do
+  cmp -s "$f" "Replay/$(basename "$f")" || { echo "Replay/$(basename "$f") is stale: a checker's verdict moved" >&2; exit 1; }
+done
+cmp -s "$tmp/both/both.out" both.out || { echo "both.out is stale" >&2; exit 1; }
 
 "${box[@]}" lake build Checker Replay
 "${box[@]}" lake env lean Axioms.lean > axioms.out
@@ -44,3 +50,4 @@ wanted=$(grep -c '^#print axioms' Axioms.lean)
 got=$(grep -oE "(depends on axioms|does not depend on any axioms)" <<< "$flat" | wc -l)
 [ "$wanted" = "$got" ] || { echo "$wanted theorems asked about, $got answers" >&2; exit 1; }
 echo "$got theorems, each resting on no more than propext, Classical.choice and Quot.sound"
+echo "$(grep -c '^accepted' both.out) proofs accepted by both checkers, $(grep -c '^refused' both.out) refused by both, $(grep -cE '^(ok|no|rust-only) ' both.out) step cases"

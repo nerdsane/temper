@@ -3,12 +3,14 @@
 //!
 //! The program taken on purpose through what a load reaches too rarely to count on: a node that closes
 //! an actor and reopens its own copy, a planned handoff, a node that finds it has lost an actor, a late
-//! file from a replaced holder, and one actor's check beside a sibling far ahead of it at one epoch.
+//! file from a replaced holder, one actor's check beside a sibling far ahead of it at one epoch, and a
+//! caller on another node whose frame arrives twice.
 //! The trace check must find nothing illegal, and must have heard each of them. So a real bug on one of
 //! these paths reaches a rule, on every seed, and a recording that stops hearing one fails here.
 use crate::Ending;
 use crate::sample::{Sample, request};
 use crate::trace_check::{every_kind_heard, not_on, passed_a_lease, upload_from};
+use std::cell::Cell;
 use temper_sim::protocol::FACTS_OF_THE_SCRIPT;
 use temper_sim::{Failure, Options, Scenario, Sim, Step, World};
 
@@ -48,6 +50,24 @@ fn beside_a_sibling_far_ahead(sim: &mut Sim<Sample>) -> Result<(), Failure> {
         add(sim, 1, SIBLING, id)?;
     }
     add(sim, 1, ACTOR, 1)
+}
+/// A caller on node 2 sends node 1's actor a relay, and its frame arrives twice, so the relay runs twice
+/// and each run sends its own copy. The caller hears over the network, and each copy leaves with a
+/// passed check of its own run.
+fn a_frame_arrives_twice(sim: &mut Sim<Sample>) -> Result<(), Failure> {
+    sim.send(2, SIBLING, format!("relay 21 {TARGET}").as_bytes(), &mut Nothing)?;
+    let frame = Cell::new(None);
+    let not_yet_carried = |step: &Step| {
+        if let Step::NetCarry(on_its_way) = step {
+            frame.set(Some(*on_its_way));
+        }
+        !matches!(step, Step::NetCarry(_))
+    };
+    sim.drive(&mut Nothing, not_yet_carried, |_| frame.get().is_some())?;
+    if let Some(frame) = frame.get() {
+        sim.apply(Step::NetCopy(frame), &mut Nothing)?;
+    }
+    settled(sim)
 }
 /// Node 1 closes the actor and reopens its own copy, under the next epoch.
 fn closes_and_reopens(sim: &mut Sim<Sample>) -> Result<(), Failure> {
@@ -89,6 +109,7 @@ fn replaced_with_work_out(sim: &mut Sim<Sample>) -> Result<(), Failure> {
 
 fn script(sim: &mut Sim<Sample>) -> Result<(), Failure> {
     beside_a_sibling_far_ahead(sim)?;
+    a_frame_arrives_twice(sim)?;
     closes_and_reopens(sim)?;
     reopens_past_another_claim(sim)?;
     replaced_with_work_out(sim)

@@ -33,3 +33,8 @@ scenario=a_log_replays_as_the_run_did seed=194 commit=12a1b097f8c509e480e82b73b7
 The first gate on main also failed this seed, in the scenario's earlier form. The run passed no check at all, and the test named the file it took out by a check that passed. Kept so that it is tried on every run of many seeds.
 
 scenario=a_log_replays_as_the_run_did seed=199 commit=801f91579c4a3b51aa0e866c71516d4992bb8fb5 assertion=a file the store never took: the run had no such line
+
+The script, with a caller on another node whose frame arrives twice, ran at the commit below, which still had the audit that kept only the last run to send each message. It is the same defect as seeds 187, 192 and 194 above, and here it shows on about three seeds in four.
+
+scenario=rare_steps_are_judged seed=1 commit=0abba452a3c02e0bede71869a461deebba28dbfa assertion=transition 404: message 21 left before its run's reply was released
+scenario=rare_steps_are_judged seed=2 commit=0abba452a3c02e0bede71869a461deebba28dbfa assertion=transition 410: message 21 left before its run's reply was released
