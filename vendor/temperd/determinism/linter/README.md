@@ -129,6 +129,7 @@ that belongs to a project.
 | `structure_suppression` | `#[allow]`, `#[expect]`, `#[warn]` and a hand-written `#[automatically_derived]`, however produced, and a lint lowered on the command line |
 | `structure_kernel_panic` | `unwrap`, `expect` and panicking macros, `assert!` among them, inside a macro or not |
 | `structure_unlisted_crate` | A package the list has no row for |
+| `structure_target` | A build script, a target other than the package's own library and binary, and a package not named after its directory |
 
 A crate on the list may ask after no `cfg` but `LISTED_CFGS`, whatever a build script
 or the command line declares. Those report as rustc's own `unexpected_cfgs`, at the

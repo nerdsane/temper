@@ -10,6 +10,7 @@ pub mod harness_reach;
 pub mod kernel_panic;
 pub mod second_implementation;
 pub mod suppression;
+pub mod target;
 pub mod test_code;
 pub mod unlisted_crate;
 pub mod world_reach;
@@ -113,7 +114,7 @@ static HERE: LazyLock<Option<&'static [Rule]>> = LazyLock::new(|| {
 
 /// Every lint of the group. A function, because rustc tells lints apart by address, and
 /// a list built at compile time may hold copies of them.
-fn lints() -> [&'static Lint; 7] {
+fn lints() -> [&'static Lint; 8] {
     [
         test_code::STRUCTURE_TEST_CODE,
         second_implementation::STRUCTURE_SECOND_IMPLEMENTATION,
@@ -122,6 +123,7 @@ fn lints() -> [&'static Lint; 7] {
         suppression::STRUCTURE_SUPPRESSION,
         kernel_panic::STRUCTURE_KERNEL_PANIC,
         unlisted_crate::STRUCTURE_UNLISTED_CRATE,
+        target::STRUCTURE_TARGET,
     ]
 }
 
@@ -200,6 +202,7 @@ impl SetUp for LintStore {
         self.register_late_pass(|_| Box::new(suppression::Suppression));
         self.register_late_pass(|_| Box::new(kernel_panic::KernelPanic));
         self.register_late_pass(|_| Box::new(unlisted_crate::UnlistedCrate));
+        self.register_late_pass(|_| Box::new(target::Target));
     }
 }
 

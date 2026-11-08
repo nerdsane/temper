@@ -59,6 +59,7 @@ Each is one commit on this repo's history, small enough to offer back.
 | Determinism linter: a crate the list does not name is a finding | `determinism/linter`: `structure_unlisted_crate` | A new crate would otherwise be held to no rule, and nobody would know |
 | Determinism linter: a gate turned on by the environment, where a finding fails the build | `determinism/linter`: `DETERMINISM_STRUCTURE` | A target's `rustflags` replace `build.rustflags` and drop the group without a word, and a forced warning exits 0 |
 | Determinism linter: no cfg in any row, whatever is declared | `determinism/linter`: `LISTED_CFGS`, `exhaustive_names` | `cfg(any())` from a build script or a manifest turned rustc's check off, and a false `cfg` hid anything from the lints in the rows the rule left out |
+| Determinism linter: a package builds its library and binary, with no build script | `determinism/linter`: `structure_target` | A build script can rename the row a crate is held to, and a plain `main` under `tests/` or `benches/` is a test no other lint can recognize |
 
 `CRATES` and the lists beside it in `determinism/linter/src/structure.rs` name this project's crates, and the fixtures in `tests/ui/structure` use the same names. The rest of the structure lints is generic, so offering them back means replacing those lists.
 
