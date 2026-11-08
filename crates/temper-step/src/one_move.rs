@@ -11,6 +11,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
+use temper_ir::kinds::action::Action;
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::schema::CheckedInput;
@@ -20,7 +21,7 @@ use crate::calendar::part_of;
 use crate::interpret::{Decided, Planned, Refusal, Tables, transition};
 use crate::on_values::{MoveFacts, OnValues};
 use crate::rule_checks::{GeneratedCheck, generate_checks};
-use crate::value_side::StepError;
+use crate::value_side::{Step, StepError, ValueSide};
 
 /// One app's transition table with the rule checks generated from it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,7 +87,7 @@ impl ActorRecords {
     }
 
     /// These tables with an empty one for each type of this entity group that has no record yet.
-    fn tables_for_group(&self, app: &App, record: &Name) -> Tables<Value> {
+    pub fn tables_for_group(&self, app: &App, record: &Name) -> Tables<Value> {
         let mut tables = self.tables.clone();
         for declared in app
             .records
@@ -159,6 +160,28 @@ pub enum StepOutcome {
     Refused(RefusedMove),
 }
 
+/// The one step of one action, then every generated rule check on the records it computed, over whatever the
+/// step runs over: [`step`] passes values, and the obligation builder solver terms (S-VERIFY-05).
+pub fn transition_under_rules<S: ValueSide>(
+    side: &mut S,
+    table: &TransitionTable,
+    action: &Action,
+    before: &Tables<S::Term>,
+    id: &S::Term,
+) -> Step<Decided<S::Term>> {
+    let app = table.app();
+    let moved = match transition(side, app, action, before, id)? {
+        Decided::Applied(moved) => moved,
+        Decided::Refused(refusal) => return Ok(Decided::Refused(refusal)),
+    };
+    for check in table.checks() {
+        if let Some(refusal) = check.run(side, app, action, before, &moved) {
+            return Ok(Decided::Refused(refusal));
+        }
+    }
+    Ok(Decided::Applied(moved))
+}
+
 /// One move: the one step, then every generated rule check on the records it computed. A refused move
 /// changes nothing, and what could not be read refuses too, so this has no error to return.
 pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOutcome {
@@ -181,7 +204,7 @@ pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOu
         cause: one.cause,
     });
     let id = id_value(&action.record, &one.record);
-    let moved = match transition(&mut side, app, action, &before, &id) {
+    let moved = match transition_under_rules(&mut side, table, action, &before, &id) {
         Ok(Decided::Applied(moved)) => moved,
         Ok(Decided::Refused(refusal)) => return refused(refusal),
         // A time the calendar can't say is the move's and no effect's.
@@ -191,11 +214,6 @@ pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOu
         Err(StepError::EffectCannotApply { effect }) => return refused(Refusal::EffectCannotApply { effect }),
         Err(why) => return refused(Refusal::CouldNotRun(why)),
     };
-    for check in table.checks() {
-        if let Some(refusal) = check.run(&mut side, app, action, &before, &moved) {
-            return refused(refusal);
-        }
-    }
     StepOutcome::Applied(Moved {
         next: ActorRecords { tables: moved.next },
         written: moved.written,

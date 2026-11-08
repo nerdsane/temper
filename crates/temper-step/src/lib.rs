@@ -14,7 +14,7 @@
 extern crate alloc;
 /*@ use vstd::prelude::*; @*/
 
-mod calendar;
+pub mod calendar;
 pub mod explore;
 pub mod integers;
 pub mod interpret;
@@ -25,5 +25,7 @@ pub mod terms;
 pub mod value_side;
 
 pub use interpret::{Decided, Planned, Refusal, Transition};
-pub use one_move::{ActorRecords, Move, Moved, RefusedMove, StepOutcome, TransitionTable, step};
+pub use one_move::{
+    ActorRecords, Move, Moved, RefusedMove, StepOutcome, TransitionTable, step, transition_under_rules,
+};
 pub use value_side::{StepError, ValueSide};

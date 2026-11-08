@@ -881,11 +881,16 @@ pub trait MoveWatch: core::fmt::Debug + Send {
 pub struct MoveMachine {
     table: TransitionTable,
     serving: Serving,
+    watch: Option<Box<dyn MoveWatch>>,
 }
 
 impl MoveMachine {
     pub const fn new(table: TransitionTable, serving: Serving) -> Self {
-        Self { table, serving }
+        Self {
+            table,
+            serving,
+            watch: None,
+        }
     }
 }
 
@@ -894,7 +899,7 @@ impl MoveMachine {
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
-    /// What hears this machine's moves. Not built yet: [`MachineFrom`] tells it nothing.
+    /// What hears this machine's moves.
     fn watch() -> Option<Box<dyn MoveWatch>> {
         None
     }
@@ -908,14 +913,16 @@ pub struct MachineFrom<T>(PhantomData<T>);
 impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     type Machine = MoveMachine;
     fn machine() -> MoveMachine {
-        MoveMachine::new(T::table(), T::serving())
+        let mut machine = MoveMachine::new(T::table(), T::serving());
+        machine.watch = T::watch();
+        machine
     }
 }
 
 impl MoveMachine {
     /// What the one step makes of this request on these records.
     fn decide(
-        &self,
+        &mut self,
         request: &MoveRequest,
         cause: Cause,
         now: &Time,
@@ -943,7 +950,11 @@ impl MoveMachine {
             principal: request.principal.clone(),
             cause,
         };
-        match step(&self.table, records, &one) {
+        let outcome = step(&self.table, records, &one);
+        if let Some(watch) = &mut self.watch {
+            watch.decided(records, &one, &outcome);
+        }
+        match outcome {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
                 Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
