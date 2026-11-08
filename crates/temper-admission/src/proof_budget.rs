@@ -10,7 +10,9 @@
 //!
 //! A proof is stored by its obligation's hash under the checker that accepted it, so a change re-proves
 //! only the obligations it changed: the rest ask no solver. A stored proof is worth nothing until the
-//! small checker accepts it again, which it does here, in this process.
+//! small checker accepts it again, which it does here, in this process. It is stored with what the solvers
+//! spent on it, and that is charged again, so what fits is the app's own and not its history's: no app gets
+//! in by trying again, or by growing a rule at a time.
 
 use core::fmt;
 
@@ -76,7 +78,7 @@ impl fmt::Display for ProofBudgetKind {
     }
 }
 
-/// What was spent, each start of a solver charged at its start charge.
+/// What was spent, each start of a solver charged at its start charge, and a stored proof at what it cost.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Spent {
     pub cvc5: u64,
@@ -139,17 +141,40 @@ impl ProofStore {
         format!("{}/{obligation}.proof", self.directory)
     }
 
-    fn read(&self, obligation: &str) -> Result<Option<String>, IoFailure> {
-        match read_text(&self.path(obligation)) {
-            Ok(proof) => Ok(Some(proof)),
-            Err(failure) if failure.is_not_found() => Ok(None),
-            Err(failure) => Err(failure),
-        }
+    /// What is stored for this obligation. A file that does not read as one is none.
+    fn read(&self, obligation: &str) -> Result<Option<Stored>, IoFailure> {
+        let text = match read_text(&self.path(obligation)) {
+            Ok(text) => text,
+            Err(failure) if failure.is_not_found() => return Ok(None),
+            Err(failure) => return Err(failure),
+        };
+        let Some((costs, proof)) = text.split_once('\n') else {
+            return Ok(None);
+        };
+        let Some((cvc5, z3)) = costs.split_once(' ') else {
+            return Ok(None);
+        };
+        let (Ok(cvc5), Ok(z3)) = (cvc5.parse(), z3.parse()) else {
+            return Ok(None);
+        };
+        Ok(Some(Stored {
+            cvc5,
+            z3,
+            proof: proof.to_string(),
+        }))
     }
 
-    fn write(&self, obligation: &str, proof: &str) -> Result<(), IoFailure> {
-        write_durably(&self.path(obligation), proof)
+    fn write(&self, obligation: &str, stored: &Stored) -> Result<(), IoFailure> {
+        let text = format!("{} {}\n{}", stored.cvc5, stored.z3, stored.proof);
+        write_durably(&self.path(obligation), &text)
     }
+}
+
+/// A proof, and what the solvers spent on it, their starts included.
+struct Stored {
+    cvc5: u64,
+    z3: u64,
+    proof: String,
 }
 
 /// How one question ended.
@@ -202,6 +227,26 @@ impl Prover<'_> {
         }
     }
 
+    fn cvc5_left(&self) -> (u64, ProofBudgetKind) {
+        left_of(
+            self.budget.cvc5_per_rule,
+            self.rule.cvc5,
+            self.budget.cvc5_per_app,
+            self.app.cvc5,
+            (ProofBudgetKind::Cvc5UnitsPerRule, ProofBudgetKind::Cvc5UnitsPerApp),
+        )
+    }
+
+    fn z3_left(&self) -> (u64, ProofBudgetKind) {
+        left_of(
+            self.budget.z3_per_rule,
+            self.rule.z3,
+            self.budget.z3_per_app,
+            self.app.z3,
+            (ProofBudgetKind::Z3UnitsPerRule, ProofBudgetKind::Z3UnitsPerApp),
+        )
+    }
+
     fn run_checker(&mut self, question: &str, proof: &str) -> CheckerEnd {
         let (left, kind) = left_of(
             self.budget.steps_per_rule,
@@ -232,13 +277,7 @@ impl Prover<'_> {
     /// Asks Z3 about what the checker accepted. Its counterexample means no proof counts, and its having no
     /// answer is no objection, unless what stopped it was the budget.
     fn second_opinion(&mut self, question: &str) -> Result<Option<QuestionEnd>, SolverFailure> {
-        let (left, kind) = left_of(
-            self.budget.z3_per_rule,
-            self.rule.z3,
-            self.budget.z3_per_app,
-            self.app.z3,
-            (ProofBudgetKind::Z3UnitsPerRule, ProofBudgetKind::Z3UnitsPerApp),
-        );
+        let (left, kind) = self.z3_left();
         let start = Z3_UNITS_PER_START.value().0;
         if left <= start {
             return Ok(Some(QuestionEnd::RanOut(kind)));
@@ -273,22 +312,29 @@ impl Prover<'_> {
         };
         // A stored proof the checker no longer accepts is as good as none.
         if let Some(stored) = self.store.read(&hash)? {
-            match self.run_checker(question, &stored) {
+            let (cvc5_left, cvc5_kind) = self.cvc5_left();
+            if stored.cvc5 > cvc5_left {
+                return Ok(QuestionEnd::RanOut(cvc5_kind));
+            }
+            let (z3_left, z3_kind) = self.z3_left();
+            if stored.z3 > z3_left {
+                return Ok(QuestionEnd::RanOut(z3_kind));
+            }
+            match self.run_checker(question, &stored.proof) {
                 CheckerEnd::Accepted(acceptance) => {
                     self.reused = self.reused.saturating_add(1);
+                    self.spend(Spent {
+                        cvc5: stored.cvc5,
+                        z3: stored.z3,
+                        steps: 0,
+                    });
                     return Ok(accepted(acceptance));
                 }
                 CheckerEnd::RanOut(kind) => return Ok(QuestionEnd::RanOut(kind)),
                 CheckerEnd::Refused => {}
             }
         }
-        let (left, kind) = left_of(
-            self.budget.cvc5_per_rule,
-            self.rule.cvc5,
-            self.budget.cvc5_per_app,
-            self.app.cvc5,
-            (ProofBudgetKind::Cvc5UnitsPerRule, ProofBudgetKind::Cvc5UnitsPerApp),
-        );
+        let (left, kind) = self.cvc5_left();
         let start = CVC5_UNITS_PER_START.value().0;
         if left <= start {
             return Ok(QuestionEnd::RanOut(kind));
@@ -296,8 +342,9 @@ impl Prover<'_> {
         let most = left.saturating_sub(start);
         self.asked = self.asked.saturating_add(1);
         let (answer, used) = ask_cvc5_counted(self.tools, question, Count(most))?;
+        let cvc5 = start.saturating_add(used.0);
         self.spend(Spent {
-            cvc5: start.saturating_add(used.0),
+            cvc5,
             ..Spent::default()
         });
         if used.0 > most {
@@ -316,10 +363,16 @@ impl Prover<'_> {
             CheckerEnd::RanOut(kind) => Ok(QuestionEnd::RanOut(kind)),
             CheckerEnd::Refused => Ok(QuestionEnd::Outcome(ProofOutcome::CheckerRefused)),
             CheckerEnd::Accepted(acceptance) => {
+                let z3_before = self.app.z3;
                 if let Some(end) = self.second_opinion(question)? {
                     return Ok(end);
                 }
-                self.store.write(&hash, &translated)?;
+                let stored = Stored {
+                    cvc5,
+                    z3: self.app.z3.saturating_sub(z3_before),
+                    proof: translated,
+                };
+                self.store.write(&hash, &stored)?;
                 Ok(accepted(acceptance))
             }
         }

@@ -357,20 +357,26 @@ fn a_change_reproves_only_what_it_changed(tools: &Tools, stores: &mut Stores, lo
     };
     let again = prove(&no_solvers, rules, &calibrated, &store)?;
     log.check(
-        again.asked == 0 && again.reused == questions && again.spent.cvc5 == 0 && again.spent.z3 == 0,
+        again.asked == 0 && again.reused == questions,
         format!(
-            "the same app again spends nothing on a solver, with no solver there: {:?}",
+            "the same app again asks no solver, with no solver there: {} reused",
+            again.reused
+        ),
+    );
+    log.check(
+        again.spent == first.spent,
+        format!(
+            "and it costs the budget the same, so what fits is the app's own: {:?}",
             again.spent
         ),
     );
     log.check(
-        again.spent.steps == first.spent.steps
-            && again
-                .rules
-                .iter()
-                .all(|rule| matches!(rule.outcome, ProofOutcome::Accepted(_))),
+        again
+            .rules
+            .iter()
+            .all(|rule| matches!(rule.outcome, ProofOutcome::Accepted(_))),
         format!(
-            "the small checker, in this process, judged each stored proof again: {} steps, as before",
+            "the small checker, in this process, judged each stored proof again: {} steps",
             again.spent.steps
         ),
     );
@@ -471,6 +477,17 @@ fn an_app_needing_twice_is_refused(tools: &Tools, stores: &mut Stores, log: &mut
     stopped_at(refused.spent.z3, calibrated.z3_per_app, "that app's z3 units", log);
     let again = prove(tools, &rules, &calibrated, &stores.fresh()?)?;
     log.check(again == refused, "that refusal is the same every time, to the unit");
+    let store = stores.fresh()?;
+    prove(tools, &rules, &calibrated, &store)?;
+    let retried = prove(tools, &rules, &calibrated, &store)?;
+    log.check(
+        retried.out_of_budget() == refused.out_of_budget() && retried.spent == refused.spent && retried.reused > 0,
+        format!(
+            "trying again, with the {} proofs it left behind, buys it nothing: {:?}",
+            retried.reused,
+            retried.out_of_budget()
+        ),
+    );
     Ok(())
 }
 
@@ -810,14 +827,15 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     a_state_costs_what_b04_allows(Seats, log);
     a_state_costs_what_b04_allows(Registry, log);
     a_state_costs_what_b04_allows(Wide, log);
-    compare_instructions(log)?;
+    let counted = compare_instructions(log);
     println!(
         "not yet, so B-04 is not met in full: real corpus apps, since no rule's questions come from an app until the \
          translation lands and no app reaches the explorer until the skin does, so what is here stands in for them; \
          the explorer's step and a rule's questions being one app's, and admission's own run of these budgets, which \
          waits on the loader"
     );
-    Ok(())
+    // A promise already broken says more than a counter this machine does not have.
+    if log.failures.is_empty() { counted } else { Ok(()) }
 }
 
 /// What the numbers in `proofs/budget/calibration.txt` were worked out from: run once, on the reference
