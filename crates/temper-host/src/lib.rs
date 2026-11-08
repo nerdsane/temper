@@ -63,6 +63,7 @@ impl Txn for HandlerTxn<'_> {
 impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     async fn activate(ctx: &mut Ctx) -> Result<Self, String> {
         let mut machine = M::machine();
+        machine.runs_in(scope::running_scope(ctx));
         machine.start(&mut HandlerTxn::new(ctx)).map_err(|e| e.0)?;
         Ok(Self(machine))
     }

@@ -8,7 +8,11 @@ then differs or stops. The first 102 are the independent check's of these proofs
 that wrote the fixes, so those want another reader, as AGENTS.md asks. The gate's own plant for S-VERIFY-03
 is under `plants/`.
 
-usage: plants/rust.py [--workers n] [plant name ...]      (writes plants_rust.out when run on all of them)
+With `--gate` a plant is held to the gate instead: what `checks/43-small-checker` runs must see it, with no Lean
+and no `check.sh`, which no gate check runs. It takes TEMPER_V2_SOLVERS as that check does.
+
+usage: plants/rust.py [--gate] [--workers n] [plant name ...]
+(writes plants_rust.out, or plants_gate.out with --gate, when run on all of them)
 Run it on committed work: it builds a copy of HEAD, one for each worker, and never the checkout.
 """
 import concurrent.futures
@@ -28,6 +32,7 @@ M = "crates/temper-check/src/checker/mod.rs"
 T = "crates/temper-step/src/terms.rs"
 X = "crates/temper-check/src/checker/text.rs"
 S = "crates/temper-check/src/checker/schema.rs"
+ST = "crates/temper-check/src/checker/steps.rs"
 TB = "crates/temper-check/src/checker/table.rs"
 GENERATED_ROWS = ("Checker/Rules/Rows.lean", "Checker/RuleTable.lean", "Axioms.lean")
 
@@ -78,10 +83,10 @@ PLANTS = [
     ("sum-always-strict",AR,"let relation = if strict { Op::Lt } else { Op::Le };","let relation = if strict || true { Op::Lt } else { Op::Le };"),
     ("distinct-any-call",AR,"            if !is_constructor(*left_symbol) || !is_constructor(*right_symbol) {\n                return Ok(false);\n            }\n",""),
     ("assume-any",M,"                if !self.facts.contains(&fact) {\n                    return Err(Why::AssumptionNotInQuestion);\n                }\n",""),
-    ("scope-names-stay",M,"        for gone in &scope.names {\n            self.visible.remove(gone);\n        }\n","        let _ = &scope.names;\n"),
-    ("discharge-no-implication",M,"        let implication = self.terms.op(\n            temper_step::terms::Op::Implies,\n            alloc::vec![scope.assumption, concluded],\n        )?;\n        self.conclude(name, implication)","        let _ = scope.assumption;\n        self.conclude(name, concluded)"),
-    ("no-end-check",M,"ends_on_false: run.last_at_top == Some(FALSE),","ends_on_false: true,"),
-    ("no-scope-check",M,"no_scope_open: run.scopes.is_empty(),","no_scope_open: true,"),
+    ("scope-names-stay",ST,"            self.visible.remove(gone);\n","            let _ = gone;\n"),
+    ("discharge-no-implication",M,"        let implication = self\n            .terms\n            .op(temper_step::terms::Op::Implies, alloc::vec![assumption, concluded])?;\n        self.conclude(name, implication)","        let _ = assumption;\n        self.conclude(name, concluded)"),
+    ("no-end-check",ST,"            ends_on_false,\n","            ends_on_false: { let _ = ends_on_false; true },\n"),
+    ("no-scope-check",ST,"no_scope_open: self.scopes.is_empty(),","no_scope_open: true,"),
     ("no-hash-check",M,"Some([Sexp::Word(\"proves\"), Sexp::Word(hash)]) => *hash == read.obligation.hex(),","Some([Sexp::Word(\"proves\"), Sexp::Word(_)]) => true,"),
     ("stated-ignored",M,"                if self.term(stated)? != concluded {\n                    return Err(Why::ConclusionDiffers);\n                }\n","                let _ = self.term(stated)?;\n"),
     ("subst-may-capture",T,"                                return Err(TermError::WouldCapture);","                                let _ = TermError::WouldCapture;"),
@@ -202,6 +207,37 @@ PLANTS = [
      '[Sexp::Word("is"), Sexp::Word(constructor), of] => {'),
 ]
 
+GATE = "crates/temper-admission/src/bin/proof_gate.rs"
+SOLVERS = "crates/temper-admission/src/solvers.rs"
+BASIS = "crates/temper-check/src/checker/basis.rs"
+# What only the gate holds, each from an audit of it: `check.sh` has no reason to see these.
+GATE_PLANTS = [
+    ("ethos-is-handed-no-proof", SOLVERS,
+     'let text = format!("(include \\"{}\\")\\n{solver_proof}\\n", tools.calculus);',
+     'let _ = solver_proof;\n    let text = format!("(include \\"{}\\")\\n", tools.calculus);'),
+    ("logos-always-says-yes", SOLVERS,
+     'let finished = run_with_input(&tools.logos, &[path], "")?;\n    Ok(first_word(&finished.output) == "correct" && finished.code == Some(0))',
+     'let _ = run_with_input(&tools.logos, &[path], "")?;\n    Ok(true)'),
+    ("basis-drops-the-bounds", BASIS, "            bounds,\n        }\n    }\n}\n\n/// A verdict as admission",
+     "            bounds: {\n                let _ = bounds;\n                Vec::new()\n            },\n        }\n    }\n}\n\n/// A verdict as admission"),
+    ("basis-names-a-fixed-solver", BASIS, "        Basis {\n            solver,\n",
+     '        let _ = solver;\n        Basis {\n            solver: String::from("cvc5"),\n'),
+    ("basis-keeps-one-kernel-fact", BASIS, "kernel_facts: kernel_facts.into_iter().map(",
+     "kernel_facts: kernel_facts.into_iter().take(1).map("),
+    ("coordination-suggests-helper-facts", BASIS,
+     '"the rule reads across actors with nothing covering it: put the records in one entity group, or, for \\\n             a unique key or a grant budget, use a claim",',
+     '"add helper facts or proof steps in the proof language; the checker checks everything",'),
+    ("a-lemmas-facts-are-the-questions", M, "        self.lemma_facts.insert(hash.to_string(), read.facts);",
+     "        self.facts.extend(read.facts.iter().copied());\n        self.lemma_facts.insert(hash.to_string(), read.facts);"),
+    ("the-translate-command-prints-no-proof", GATE, "say(translated.trim_end());",
+     'let _ = translated;\n    say("");'),
+    ("the-judge-command-accepts-whatever-it-reads", GATE,
+     'Err(refusal) => say(&format!("refused {} {}", refusal.command, reason_word(refusal.why))),',
+     'Err(_) => say("accepted"),'),
+    ("token-for-any-checker", M, "(self.obligation == obligation && self.checker == this_checker()).then_some(self.token)",
+     "(self.obligation == obligation).then_some(self.token)"),
+]
+
 
 def run_plant(worker_root, target, name, file, old, new):
     """What the plant comes to, in a copy of the tree no other plant is using."""
@@ -216,9 +252,39 @@ def run_plant(worker_root, target, name, file, old, new):
                                cwd=worker_root, env=env, capture_output=True, text=True)
         if build.returncode != 0:
             return name, "NO-BUILD", build.stderr[-300:].replace("\n", " ")
-        return (name, *what_check_sh_sees(worker_root, target))
+        return (name, *SEES(worker_root, target))
     finally:
         path.write_text(text)
+
+
+def what_the_gate_sees(worker_root, target):
+    """The gate's program as `checks/43-small-checker` runs it, stopped at the first thing it says is wrong, and
+    then that whole check, for what only the script reads: its floors and its own commands."""
+    tools = os.environ["TEMPER_V2_SOLVERS"]
+    with tempfile.TemporaryDirectory() as tmp:
+        gate = subprocess.Popen(
+            [f"{target}/debug/proof-gate", "run",
+             "--questions", "proofs/checker/questions", "--agent", "proofs/checker/agent",
+             "--refused", "proofs/checker/refused", "--manifest", "proofs/checker/manifest.txt",
+             "--cases", "proofs/lean/checker", "--cvc5", f"{tools}/cvc5", "--z3", f"{tools}/z3",
+             "--ethos", f"{tools}/ethos", "--logos", f"{tools}/logos", "--calculus", f"{tools}/cpc/Cpc.eo",
+             "--scratch", tmp, "--every", "1", "--audit", "no"],
+            cwd=worker_root, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        try:
+            for line in gate.stdout:
+                if line.startswith("FAIL "):
+                    return "caught", "the gate: " + line.strip()[:200]
+        finally:
+            gate.kill()
+            gate.wait()
+    env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+    check = subprocess.run(["checks/43-small-checker"], cwd=worker_root, env=env, capture_output=True, text=True)
+    last = (check.stderr or check.stdout).strip().splitlines()[-1:] or [""]
+    if check.returncode == 0:
+        return "UNSEEN", ""
+    if check.returncode == 1:
+        return "caught", "the check: " + last[0][:200]
+    return "NO-RESULT", f"the check exits {check.returncode}: {last[0][:200]}"
 
 
 def what_check_sh_sees(worker_root, target):
@@ -242,14 +308,24 @@ def what_check_sh_sees(worker_root, target):
     return ("caught", "stale: " + ", ".join(stale)) if stale else ("UNSEEN", "")
 
 
+SEES = what_check_sh_sees
+
+
 def main():
+    global SEES
     args = sys.argv[1:]
+    out = "plants_rust.out"
+    if args[:1] == ["--gate"]:
+        SEES = what_the_gate_sees
+        out = "plants_gate.out"
+        args = args[1:]
     workers = 1
     if args[:1] == ["--workers"]:
         workers = int(args[1])
         args = args[2:]
-    chosen = [p for p in PLANTS if not args or p[0] in args]
-    if len({p[0] for p in PLANTS}) != len(PLANTS):
+    plants = PLANTS + GATE_PLANTS if SEES is what_the_gate_sees else PLANTS
+    chosen = [p for p in plants if not args or p[0] in args]
+    if len({p[0] for p in plants}) != len(plants):
         raise SystemExit("two plants of one name")
     with tempfile.TemporaryDirectory() as scratch:
         scratch = Path(scratch)
@@ -273,7 +349,7 @@ def main():
         env = dict(os.environ, CARGO_TARGET_DIR=str(target))
         subprocess.run(["cargo", "build", "-q", "--locked", "-p", "temper-admission", "--bin", "proof-gate"],
                        cwd=tree, env=env, check=True)
-        clean = what_check_sh_sees(tree, target)
+        clean = SEES(tree, target)
         trees.put((tree, target))
         if clean[0] != "UNSEEN":
             raise SystemExit(f"on the clean tree: {clean}")
@@ -287,7 +363,7 @@ def main():
     summary = f"{len(chosen) - missed} of {len(chosen)} Rust plants caught"
     print(summary)
     if not args:
-        (HERE / "plants_rust.out").write_text("\n".join(lines) + f"\n{summary}\n")
+        (HERE / out).write_text("\n".join(lines) + f"\n{summary}\n")
     sys.exit(1 if missed else 0)
 
 

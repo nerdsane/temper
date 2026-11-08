@@ -548,6 +548,13 @@ def t530 : Term := (.app .purify [t102])
 def t531 : Term := (.app .add [t102, t530])
 def t532 : Term := (.app .add [(.int (1))])
 def t533 : Term := (.app .mul [(.int (2))])
+def t534 : Term := (.var ⟨"d", (.data "Status")⟩)
+def t535 : Term := (.app (.isCtor "Status" "waiting") [t534])
+def t536 : Term := (.quant .forall_ [⟨"d", (.data "Status")⟩] t535)
+def t537 : Term := (.app .purify [t5])
+def t538 : Term := (.app .gt [t537, (.int (0))])
+def t539 : Term := (.quant .forall_ [⟨"v", .int⟩] t538)
+def t540 : Term := (.app .gt [t101, (.int (0))])
 def facts : List Term := [t2, t4, t10]
 
 theorem isQuestion_steps : isQuestion signature facts = true := by decide +kernel
@@ -2398,6 +2405,26 @@ example : firstRefused signature [] facts {} [
   .read t58,
   .read t532,
   .read t533] = none := by
+  decide +kernel
+
+/-- no: (suppose @about (> (var u Int) 5)) (suppose @other p) (step @e refl () ((> (var u Int) 0))) (step @s cong (@e) ((forall ((u Int)) (> u 0)))) -/
+example : firstRefused signature [] facts {} [
+  .suppose t45,
+  .suppose t0,
+  .step .refl [] [t46] none,
+  .step .cong [2] [t47] none] = some 3 := by
+  decide +kernel
+
+/-- ok: (suppose @f (forall ((d Status)) (is waiting d))) (step @s instantiate (@f) ((list s)) (is waiting s)) -/
+example : firstRefused signature [] facts {} [
+  .suppose t536,
+  .step .instantiate [0] [(.list [t82])] (some t401)] = none := by
+  decide +kernel
+
+/-- ok: (suppose @f (forall ((v Int)) (> (purify v) 0))) (step @s instantiate (@f) ((list x)) (> (purify x) 0)) -/
+example : firstRefused signature [] facts {} [
+  .suppose t539,
+  .step .instantiate [0] [(.list [t3])] (some t540)] = none := by
   decide +kernel
 
 end Checker.Replay.Steps

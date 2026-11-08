@@ -7,7 +7,7 @@ namespace Translation.Witness.LivenessReadsEveryRecordAsOne
 def isFinished : Expr OneRecord .bool := .equal (.read .record statusField) (.literal "Finished")
 
 def bank : FollowOn :=
-  ⟨"bank", .call ⟨some "finish", some "finish", some "finish", some "finish"⟩, []⟩
+  ⟨"bank", .call noRequest ⟨some "finish", some "finish", some "finish", some "finish"⟩, []⟩
 def requestWithCall : Action := firstMoveOn "T" "request" [setStatus "Waiting"] [bank]
 def finish : Action := laterMove "finish" ["Waiting"] [setStatus "Finished"]
 def other : Action := firstMoveOn "T" "other" [setStatus "Other"]
@@ -35,7 +35,7 @@ theorem the_records_stay_after_the_first (m : Nat) (atLeast : 1 ≤ m) :
 
 def queuedCall : Queued :=
   let view := moveView blankRow blankRow blankRow
-  arm view (applyEffects requestWithCall.effects view blankRow) 0 bank
+  arm view (applyEffects requestWithCall.effects view blankRow) "T" 0 bank
 
 theorem the_call_ends : EverythingQueuedEnds app theRun := by
   intro n queued isQueued
@@ -50,7 +50,7 @@ theorem the_call_ends : EverythingQueuedEnds app theRun := by
     rw [sameRow] at isQueued
     have isTheOne : queued = queuedCall := by simpa using isQueued
     subst isTheOne
-    exact ⟨2, Nat.le_refl 2, rfl, rfl⟩
+    exact ⟨2, Nat.le_refl 2, .inl ⟨rfl, rfl⟩⟩
   | n + 3, isQueued =>
     rw [idling_changes_nothing nothing_happens_at_the_end (n + 3) (by omega)] at isQueued
     have empty : (worldAt app theRun 3).pending = [] := rfl
