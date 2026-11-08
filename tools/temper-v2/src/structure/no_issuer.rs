@@ -10,18 +10,24 @@
 //!   type is named as what issues them, and a string that reads as one name counts as that name;
 //! - no function hands back a credential unless its name or the type says it read one, and none that
 //!   says it mints hands back only text or bytes, as a credential is, unless it is a link value;
-//! - no function whose name says a credential hands back owned text or bytes, whatever its verb, unless
-//!   its name says it reads: `subject_of_jwt` and `principal_from_credential` say what they read it for;
+//! - no function whose name says a credential or a token hands back owned text or bytes, whatever its
+//!   verb, unless its name says it reads: `subject_of_jwt` and `principal_from_credential` say what they
+//!   read it for; none hands back or makes a bare `Token`, outside a lexer or a parser;
+//! - no function signs with an HMAC, outside the door, unless its name says it reads: checking a webhook
+//!   needs one, and making a value with a secret the kernel holds is issuing with no signing library;
 //! - no function that runs at boot, or that one of those calls by name in any file of the kernel's
-//!   crates, directly or through a path, names a credential or makes a new key, since a start never
-//!   mints either (S-CLUSTER-02);
+//!   crates, however many calls away, directly or through a path, names a credential or makes a new key,
+//!   since a start never mints either (S-CLUSTER-02). Boot is the runtime's `activate`, the seam's
+//!   `start` and what is named for it, and not `main`, which reaches what serves requests. A new key is
+//!   also a name for a key or secret, bound or passed by `&mut`, in a statement that names randomness;
 //! - no file in a kernel crate holds a private key, no constant named for a key or a credential holds
-//!   the bytes of one, however its name says they are written out, and no constant whose name can only
-//!   mean a credential holds any literal at all;
+//!   the bytes of one, however its name says they are written out, and no constant, binding or function
+//!   whose name can only mean a credential holds any literal at all;
 //! - a kernel crate builds nothing from outside its directory, which this check would not read.
 //!
 //! Three things the kernel does are not issuing, so they pass. Minting a link value with its grant
-//! (S-POLICY-11): a name that says `link` is about one, unless it also says credential or whose.
+//! (S-POLICY-11): a name that says `link` is about one, unless it also says credential, whose, or
+//! something else a caller could present (a token, a pass, a session or claims).
 //! Recording the platform issuer at a cluster's first start (S-CLUSTER-02): `issuer` alone only names
 //! what the kernel verifies against. Signing what the one door out sends, for another service to check:
 //! in the crate `checks/crates.txt` lets link an HTTP client, a word for signing counts only beside a
@@ -129,9 +135,9 @@ const LOOSELY_MAKING: [&str; 9] = [
 const AT_START: [&str; 5] = ["boot", "bootstrap", "init", "start", "startup"];
 /// A function runs at boot if its name or where it is defined has one of these, if its name is one of
 /// `BOOT_BY_ITSELF`, or if it has one of `AT_BOOT_PAIRS` in order. `start_timer` and `start_attempt` are
-/// no boot, and neither is `init_timer`.
+/// no boot, and neither is `init_timer`. `activate` is the runtime's start hook.
 const AT_BOOT: [&str; 5] = ["boot", "bootstrap", "reboot", "restart", "startup"];
-const BOOT_BY_ITSELF: [&str; 5] = ["init", "initialize", "main", "setup", "start"];
+const BOOT_BY_ITSELF: [&str; 6] = ["activate", "init", "initialize", "main", "setup", "start"];
 const AT_BOOT_PAIRS: [(&str, &str); 36] = [
     ("bring", "up"),
     ("set", "up"),
@@ -249,6 +255,28 @@ const HELD_KEY_WORDS: [&str; 8] = ["key", "keys", "pass", "secret", "secrets", "
 /// How a constant's name can say its value is written out, past what it holds: `PLATFORM_KEY_HEX`. All
 /// but `bytes` can only be a value's: `GRANT_KEY_BYTES` can be a store's key.
 const ENCODINGS: [&str; 6] = ["b64", "base64", "bytes", "der", "hex", "pem"];
+/// What a literal is wrapped in to make text or bytes of it, which leaves it the literal it was.
+const LITERAL_WRAPPING: [&str; 19] = [
+    "as_bytes",
+    "as_ref",
+    "as_str",
+    "b",
+    "Box",
+    "br",
+    "c",
+    "Cow",
+    "cr",
+    "from",
+    "into",
+    "Ok",
+    "r",
+    "return",
+    "Some",
+    "String",
+    "to_owned",
+    "to_string",
+    "to_vec",
+];
 /// The fewest bytes that count as a key, and more than any one word of a store's key has.
 const FEWEST_KEY_BYTES: usize = 16;
 /// Words for what a holder can be given in place of a token.
@@ -417,12 +445,11 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
         return Err("found no file of any kernel crate to read".to_string());
     }
     // Boot and what it calls need not share a file, or a crate.
-    let boot_calls: Vec<Call> = code_files
+    let all_functions: Vec<Function> = code_files
         .iter()
         .flat_map(|(_, place, _, tokens)| functions(tokens, place))
-        .filter(Function::is_named_for_boot)
-        .flat_map(|function| function.calls)
         .collect();
+    let boot_calls = calls_at_boot(&all_functions);
     for (shown, place, in_door, tokens) in &code_files {
         for (name, why) in names_that_issue(tokens, place, *in_door, &boot_calls) {
             broken.push(format!("{shown}: {name} {why}"));
@@ -754,9 +781,14 @@ fn breaks(words: &[String]) -> Option<&'static str> {
 }
 
 /// A link value is a bearer reference to a grant and no credential (S-POLICY-11), so a name that says
-/// link is about one, unless it says it is a credential or names who v1 made them for.
+/// link is about one, unless it says it is a credential, names who v1 made them for, or says it is
+/// something else a caller could present: UniKon's 60-second pass is what a link value replaces.
 fn is_about_a_link_value(words: &[String]) -> bool {
-    any_of(words, &["link", "links"]) && !any_of(words, &CREDENTIALS) && !any_of(words, &HOLDERS)
+    any_of(words, &["link", "links"])
+        && !any_of(words, &CREDENTIALS)
+        && !any_of(words, &HOLDERS)
+        && !any_of(words, &TOKENS)
+        && !any_of(words, &["claims", "pass", "passes", "session", "sessions"])
 }
 
 /// Is one of these a word for issuing? An issuer's mark that it signs people in (S-AUTH-02) is not: it
@@ -766,7 +798,17 @@ fn says_issuing(words: &[String]) -> bool {
         let next = words.get(i + 1).map(String::as_str);
         words[i] == "signs" && matches!(next, Some("in" | "people"))
     };
-    (0..words.len()).any(|i| ISSUING.contains(&words[i].as_str()) && !is_the_mark(i))
+    (0..words.len()).any(|i| ISSUING.contains(&words[i].as_str()) && !is_the_mark(i)) || signs_with_hmac(words)
+}
+
+/// Do these words name an HMAC? A secret the kernel holds issues with no signing library, as a key does.
+fn says_hmac(words: &[String]) -> bool {
+    words.iter().any(|word| word.starts_with("hmac"))
+}
+
+/// Do they name one, and not say they read? Checking a webhook's signature makes an HMAC too.
+fn signs_with_hmac(words: &[String]) -> bool {
+    says_hmac(words) && !words.iter().any(|word| reads(word))
 }
 
 /// Do these words, in the one door out, say only that it signs what it sends? That uses a key from the
@@ -777,7 +819,7 @@ fn signs_a_call(words: &[String]) -> bool {
         || any_of(words, &ISSUER_WORDS)
         || any_of(words, &HOLDERS)
         || any_of(words, &AT_START);
-    any_of(words, &DOOR_SIGNING) && !names_what_is_issued
+    (any_of(words, &DOOR_SIGNING) || says_hmac(words)) && !names_what_is_issued
 }
 
 /// Does this word say a name only reads what it is given?
@@ -832,6 +874,111 @@ fn can_only_be_a_credential(said: &[String]) -> bool {
         || matches!(last, "bearer" | "secret" | "secrets")
         || (TOKENS.contains(&last) && !any_of(said, &OTHER_TOKENS))
         || said.ends_with(&["api".to_string(), "key".to_string()])
+        || said.ends_with(&["secret".to_string(), "key".to_string()])
+}
+
+/// A name with how it says its value is written out left off: `platform_key_hex` holds a `platform_key`.
+fn held_and_written_as(said: &[String]) -> (&[String], &[String]) {
+    let held = said.iter().rposition(|word| !ENCODINGS.contains(&word.as_str()));
+    said.split_at(held.map_or(0, |last| last + 1))
+}
+
+fn is_literal(token: &str) -> bool {
+    token.starts_with(STRING_NAME) || token.starts_with(STRING_BYTES)
+}
+
+/// Is this value a string, however it is turned into text or bytes, with no call that looks one up?
+/// `vault.get("platform")` takes a literal and holds none.
+fn is_only_a_literal(value: &[String]) -> bool {
+    let names = || value.iter().filter(|token| is_name(token));
+    names().any(|name| is_literal(name))
+        && names().all(|name| is_literal(name) || LITERAL_WRAPPING.contains(&name.as_str()))
+}
+
+/// Do these words say a word for a key or a secret, with nothing to say it was only read?
+fn names_a_key_or_secret(said: &[String]) -> bool {
+    (any_of(said, &KEY_WORDS) || any_of(said, &["secret", "secrets"])) && !said.iter().any(|word| reads(word))
+}
+
+/// Does this name say a random value, past what a literal says?
+fn says_randomness(name: &str) -> bool {
+    let said = words(name);
+    let is_random = |word: &String| {
+        word.starts_with("rand")
+            || word.ends_with("rng")
+            || matches!(word.as_str(), "entropy" | "generate" | "getrandom" | "uuid")
+    };
+    // `gen_bytes` makes one, and `next_gen` counts.
+    !is_literal(name) && (said.first().is_some_and(|first| first == "gen") || said.iter().any(is_random))
+}
+
+/// What a body binds a value to: `let key = ..`, `let key: [u8; 32] = ..`, `key = ..` or a field's
+/// `key: ..`, as the name's words and the tokens of its value.
+fn bindings(body: &[String]) -> Vec<(Vec<String>, &[String])> {
+    let mut found = Vec::new();
+    for (i, name) in body.iter().enumerate().filter(|(_, token)| is_name(token)) {
+        let at = |j: usize| body.get(j).map_or("", String::as_str);
+        let is_assigned = at(i + 1) == "=" && !matches!(at(i + 2), "=" | ">");
+        if !is_assigned && at(i + 1) != ":" {
+            continue;
+        }
+        let is_let = i.checked_sub(1).is_some_and(|before| {
+            at(before) == "let" || (at(before) == "mut" && before.checked_sub(1).is_some_and(|b| at(b) == "let"))
+        });
+        // A `let`'s type can hold what would end a field: `HashMap<K, V>`. Past `=`, `=` is a comparison.
+        let is_typed = at(i + 1) == ":";
+        let rest = &body[i + 2..];
+        let mut depth = 0;
+        let mut end = rest.len();
+        let mut assigned_at = None;
+        for (j, token) in rest.iter().enumerate() {
+            match token.as_str() {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" if depth == 0 => {
+                    end = j;
+                    break;
+                }
+                ")" | "]" | "}" => depth -= 1,
+                ";" if depth == 0 => {
+                    end = j;
+                    break;
+                }
+                "," if depth == 0 && !is_let => {
+                    end = j;
+                    break;
+                }
+                "=" if depth == 0 && is_let && is_typed && assigned_at.is_none() => assigned_at = Some(j + 1),
+                _ => {}
+            }
+        }
+        found.push((words(name), &rest[assigned_at.unwrap_or(0).min(end)..end]));
+    }
+    found
+}
+
+/// Does this body make a new key: a binding named for a key or secret whose value names randomness, or
+/// such a name passed by `&mut` in a statement that does? `let key = ctx.random_bytes(32)` and
+/// `rng.fill(&mut key)`, where `let key = b"root"` and `txn.get(&mut key)` read a store.
+fn makes_a_key(body: &[String]) -> bool {
+    let bound = bindings(body)
+        .into_iter()
+        .any(|(said, value)| names_a_key_or_secret(&said) && value.iter().any(|token| says_randomness(token)));
+    bound
+        || (0..body.len().saturating_sub(2)).any(|i| {
+            let is_filled = body[i] == "&" && body[i + 1] == "mut" && is_name(&body[i + 2]);
+            let mut place = body[i + 2..].iter().take_while(|token| is_name(token) || *token == ".");
+            is_filled
+                && place.any(|name| names_a_key_or_secret(&words(name)))
+                && statement_around(body, i).iter().any(|token| says_randomness(token))
+        })
+}
+
+/// The tokens of the statement around this one, whatever opens or closes a block.
+fn statement_around(body: &[String], at: usize) -> &[String] {
+    let ends = |token: &String| matches!(token.as_str(), ";" | "{" | "}");
+    let start = body[..at].iter().rposition(ends).map_or(0, |before| before + 1);
+    let end = body[at..].iter().position(ends).map_or(body.len(), |after| at + after);
+    &body[start..end]
 }
 
 /// Does this `const` or `static`, at this token, hold a key's bytes under a name that says it is one?
@@ -849,8 +996,7 @@ fn holds_key_bytes(tokens: &[String], at: usize) -> bool {
         return false;
     };
     let said = words(name);
-    let held = said.iter().rposition(|word| !ENCODINGS.contains(&word.as_str()));
-    let (held, written_as) = said.split_at(held.map_or(0, |last| last + 1));
+    let (held, written_as) = held_and_written_as(&said);
     let Some(last) = held.last().map(String::as_str) else {
         return false;
     };
@@ -890,12 +1036,35 @@ fn holds_key_bytes(tokens: &[String], at: usize) -> bool {
     numbers >= FEWEST_KEY_BYTES || (any_literal && numbers_listed)
 }
 
+/// Every call made on the way from what starts at boot, however many calls away.
+fn calls_at_boot(functions: &[Function]) -> Vec<&Call> {
+    let mut reached: Vec<bool> = functions.iter().map(Function::starts_at_boot).collect();
+    loop {
+        let calls: Vec<&Call> = functions
+            .iter()
+            .zip(&reached)
+            .filter(|(_, reached)| **reached)
+            .flat_map(|(function, _)| &function.calls)
+            .collect();
+        let mut more = false;
+        for (function, reached) in functions.iter().zip(&mut reached) {
+            if !*reached && calls.iter().any(|call| function.is_called_by(call)) {
+                *reached = true;
+                more = true;
+            }
+        }
+        if !more {
+            return calls;
+        }
+    }
+}
+
 /// Every name in these tokens that says it issues, with what it breaks.
 fn names_that_issue(
     tokens: &[String],
     place: &str,
     in_door: bool,
-    boot_calls: &[Call],
+    boot_calls: &[&Call],
 ) -> BTreeMap<String, &'static str> {
     let may_sign = |said: &[String]| in_door && signs_a_call(said);
     let mut found = BTreeMap::new();
@@ -932,7 +1101,7 @@ fn names_that_issue(
             continue;
         }
         let called_at_boot = boot_calls.iter().any(|call| function.is_called_by(call));
-        if let Some(why) = function.breaks(called_at_boot) {
+        if let Some(why) = function.breaks(called_at_boot, in_door) {
             found.entry(function.name).or_insert(why);
         }
     }
@@ -956,19 +1125,31 @@ struct Function {
     within: Vec<String>,
     /// The names in its body.
     body: Vec<String>,
+    /// Its body's tokens, which a declaration does not have.
+    tokens: Vec<String>,
     /// What it calls on nothing, on itself or through a path.
     calls: Vec<Call>,
 }
 
 impl Function {
-    /// Does its name or where it is defined say it runs at boot? What one of these calls, in any file of
-    /// the kernel's crates, runs at boot too. `main` and `start` also reach what serves requests, so what
-    /// they call does not count by that, and neither does what a helper calls in turn.
+    /// Does its name or where it is defined say it runs at boot?
     fn is_named_for_boot(&self) -> bool {
         let name = words(&self.name);
         any_of(&name, &AT_BOOT)
             || any_of(&self.within, &AT_BOOT)
             || AT_BOOT_PAIRS.iter().any(|(first, then)| follows(&name, first, then))
+    }
+
+    /// Does what this calls, in any file of the kernel's crates and however many calls away, run at boot?
+    /// `main` also reaches what serves requests, and a `start` off the seam can be any type's, so what
+    /// they call does not count by that. The seam's `start` runs before its holder serves anything.
+    fn starts_at_boot(&self) -> bool {
+        let by_itself = match self.name.as_str() {
+            "main" => false,
+            "start" => follows(&self.within, "actor", "machine"),
+            name => BOOT_BY_ITSELF.contains(&name),
+        };
+        by_itself || self.is_named_for_boot()
     }
 
     fn is_called_by(&self, call: &Call) -> bool {
@@ -983,7 +1164,7 @@ impl Function {
         name_and_returned.chain(self.within.iter().cloned()).collect()
     }
 
-    fn breaks(&self, called_at_boot: bool) -> Option<&'static str> {
+    fn breaks(&self, called_at_boot: bool, in_door: bool) -> Option<&'static str> {
         let name = words(&self.name);
         let kinds: Vec<String> = self
             .returns
@@ -994,6 +1175,10 @@ impl Function {
             return Some(why);
         }
         let only_reads = name.iter().any(|word| reads(word)) || CONVERSIONS.contains(&self.name.as_str());
+        // Inside a lexer or a parser a bare token is what it reads: `impl Lexer { fn start() }`.
+        let among_other_tokens = any_of(&self.within, &OTHER_TOKENS);
+        let says_a_token =
+            |said: &[String]| any_of(said, &TOKENS) && !any_of(said, &OTHER_TOKENS) && !among_other_tokens;
         // `fn bring_up() -> Credential`: a kernel that only verifies gets one by reading what it is given,
         // and a function that does so says so, as does the type of what it read: `VerifiedCredential`.
         if self.returns.iter().any(|returned| is_a_made_credential(returned)) && !only_reads {
@@ -1009,12 +1194,49 @@ impl Function {
             .returns
             .iter()
             .any(|returned| OWNED_TEXT.contains(&returned.as_str()));
-        if says_a_credential(said_of_what_is_back)
+        if (says_a_credential(said_of_what_is_back) || says_a_token(said_of_what_is_back))
             && !is_about_a_link_value(said_of_what_is_back)
             && hands_back_text
             && !only_reads
         {
             return Some("hands back a credential as text or bytes, and its name does not say it reads one");
+        }
+        // `fn login() -> Result<Token, String>` and `Token::new(sub)`: what a type is, is its last word, so
+        // `TokenKind` is none, and only a type's name opens a body's name with a capital.
+        let is_a_token =
+            |said: &[String]| said.last().is_some_and(|last| TOKENS.contains(&last.as_str())) && says_a_token(said);
+        let returns_a_token = |type_name: &String| is_a_token(&words(type_name));
+        let makes_a_token = |body_name: &String| {
+            let said = words(body_name);
+            let Some((made, type_name)) = said.split_last() else {
+                return false;
+            };
+            let is_made = LOOSELY_MAKING.contains(&made.as_str()) || made == "from";
+            body_name.starts_with(char::is_uppercase) && is_made && is_a_token(type_name)
+        };
+        let is_named_as_other = any_of(&name, &OTHER_TOKENS);
+        if !only_reads
+            && !is_named_as_other
+            && (self.returns.iter().any(returns_a_token) || self.body.iter().any(makes_a_token))
+        {
+            return Some("makes a credential");
+        }
+        // `fn session_value(..) { Hmac::new_from_slice(secret) }`: only a name that reads may make one.
+        let names_hmac = |body_name: &String| !is_literal(body_name) && says_hmac(&words(body_name));
+        if !in_door && !only_reads && (says_hmac(&name) || self.body.iter().any(names_hmac)) {
+            return Some("signs with an HMAC, and the kernel can only verify");
+        }
+        // `fn default_secret() -> &'static str { "changeme" }` and `let secret = "changeme"`.
+        let can_only_hold_one = |said: &[String]| {
+            let (held, _) = held_and_written_as(said);
+            let is_of_a_lexer = any_of(said, &TOKENS) && !says_a_token(said);
+            can_only_be_a_credential(held) && !is_of_a_lexer && !said.iter().any(|word| reads(word))
+        };
+        let binds_a_literal = bindings(&self.tokens)
+            .into_iter()
+            .any(|(said, value)| can_only_hold_one(&said) && is_only_a_literal(value));
+        if binds_a_literal || (can_only_hold_one(&name) && is_only_a_literal(&self.tokens)) {
+            return Some("holds the bytes of a key or a credential");
         }
         // `impl Issuer { fn token_for() -> String }`, where `audience_of_token` reads one.
         let leads_with_one = name.first().is_some_and(|first| {
@@ -1034,18 +1256,26 @@ impl Function {
         // `fn on_boot() { let credential = .. }` and `fn generate_key_at_boot()`: nothing at boot has a
         // reason to name one, or a new key.
         let at_boot = called_at_boot || self.is_named_for_boot() || BOOT_BY_ITSELF.contains(&self.name.as_str());
-        // Inside a lexer or a parser a bare token is what it reads: `impl Lexer { fn start() }`.
-        let among_other_tokens = any_of(&self.within, &OTHER_TOKENS);
         let names_one = |body_name: &String| {
             let body_name = words(body_name);
-            let is_a_token = any_of(&body_name, &TOKENS) && !any_of(&body_name, &OTHER_TOKENS) && !among_other_tokens;
+            let is_a_token = says_a_token(&body_name);
             let holds_a_secret = any_of(&body_name, &KEY_WORDS) || any_of(&body_name, &["secret", "secrets"]);
-            let is_a_new_key =
-                any_of(&body_name, &["keygen"]) || (holds_a_secret && any_of(&body_name, &NEW_KEY_WORDS));
+            // `new_key` says it is new, where `StoreKey::new` is a store's.
+            let says_new_first = body_name
+                .iter()
+                .position(|word| word == "new")
+                .is_some_and(|new| names_a_key_or_secret(&body_name[new..]));
+            let is_a_new_key = any_of(&body_name, &["keygen"])
+                || (holds_a_secret && any_of(&body_name, &NEW_KEY_WORDS))
+                || says_new_first;
             let is_one = says_a_credential(&body_name) || is_a_token || is_a_new_key;
             is_one && !body_name.iter().any(|word| reads(word))
         };
-        if at_boot && !only_reads && (names_one(&self.name) || self.body.iter().any(names_one)) {
+        // A name can say it only reads, and what it binds to randomness says otherwise.
+        if at_boot
+            && (makes_a_key(&self.tokens)
+                || (!only_reads && (names_one(&self.name) || self.body.iter().any(names_one))))
+        {
             return Some("makes a credential or key at boot");
         }
         if !any_of(&name, &ISSUING) {
@@ -1094,12 +1324,14 @@ fn functions(tokens: &[String], place: &str) -> Vec<Function> {
                 if let Some(name) = tokens.get(i + 1).filter(|name| is_name(name)) {
                     let within = around.iter().flat_map(|(_, words)| words).cloned();
                     let this_type = around.last().and_then(|(_, words)| words.last());
-                    let (body, calls) = body_names(tokens, i + 2);
+                    let body_tokens = body_of(tokens, i + 2);
+                    let (body, calls) = body_names(body_tokens);
                     found.push(Function {
                         name: name.clone(),
                         returns: returned_names(tokens, i + 2, this_type),
                         within: words(place).into_iter().chain(within).collect(),
                         body,
+                        tokens: body_tokens.to_vec(),
                         calls,
                     });
                 }
@@ -1140,50 +1372,62 @@ fn is_borrowed(tokens: &[String], at: usize) -> bool {
     is_ref(1) || is_ref(2) || (tokens[at - 1] == "mut" && is_ref(3))
 }
 
-/// Each name in a function's body, which a declaration does not have, and each it calls on nothing, on
-/// itself or through a path: `prepare()`, `self.prepare()` and `crate::access::prepare()`, where
-/// `id.process()` may be any type's and `Vec::<u8>::new()` is on what a `<` opened.
-fn body_names(tokens: &[String], start: usize) -> (Vec<String>, Vec<Call>) {
-    let mut found = Vec::new();
-    let mut calls = Vec::new();
+/// A function's body, inside its braces, from its parameters on. A declaration has none.
+fn body_of(tokens: &[String], start: usize) -> &[String] {
     let mut brackets = 0;
     let mut depth = 0;
+    let mut opened = start;
     for (i, token) in tokens.iter().enumerate().skip(start) {
         match token.as_str() {
             "(" | "[" => brackets += 1,
             ")" | "]" => brackets -= 1,
-            ";" if brackets == 0 && depth == 0 => break,
-            "{" => depth += 1,
+            ";" if brackets == 0 && depth == 0 => return &[],
+            "{" => {
+                if depth == 0 {
+                    opened = i + 1;
+                }
+                depth += 1;
+            }
             "}" => {
                 depth -= 1;
                 if depth == 0 {
-                    break;
-                }
-            }
-            name if depth > 0 && is_name(name) => {
-                found.push(name.to_string());
-                // `PlatformKey::generate` and `key = random_bytes(32)` say it across two names.
-                let then = tokens.get(i + 2).filter(|then| is_name(then));
-                if let (Some("::" | "." | "="), Some(then)) = (tokens.get(i + 1).map(String::as_str), then) {
-                    found.push(format!("{name}_{then}"));
-                }
-                if tokens.get(i + 1).is_some_and(|next| next == "(") {
-                    let on = tokens[i.saturating_sub(2)].as_str();
-                    let call = |on_type| Call {
-                        name: name.to_string(),
-                        on_type,
-                    };
-                    match tokens[i - 1].as_str() {
-                        "." if on != "self" => {}
-                        "::" if on == ">" => {}
-                        "::" if on.starts_with(char::is_uppercase) && on != "Self" => {
-                            calls.push(call(Some(on.to_string())));
-                        }
-                        _ => calls.push(call(None)),
-                    }
+                    return &tokens[opened..i];
                 }
             }
             _ => {}
+        }
+    }
+    &[]
+}
+
+/// Each name in a function's body, and each it calls on nothing, on itself or through a path:
+/// `prepare()`, `self.prepare()` and `crate::access::prepare()`, where `id.process()` may be any type's
+/// and `Vec::<u8>::new()` is on what a `<` opened.
+fn body_names(body: &[String]) -> (Vec<String>, Vec<Call>) {
+    let mut found = Vec::new();
+    let mut calls = Vec::new();
+    let before = |i: usize, back: usize| i.checked_sub(back).map_or("", |at| body[at].as_str());
+    for (i, name) in body.iter().enumerate().filter(|(_, token)| is_name(token)) {
+        found.push(name.to_string());
+        // `PlatformKey::generate` and `key = random_bytes(32)` say it across two names.
+        let then = body.get(i + 2).filter(|then| is_name(then));
+        if let (Some("::" | "." | "="), Some(then)) = (body.get(i + 1).map(String::as_str), then) {
+            found.push(format!("{name}_{then}"));
+        }
+        if body.get(i + 1).is_some_and(|next| next == "(") {
+            let on = before(i, 2);
+            let call = |on_type| Call {
+                name: name.to_string(),
+                on_type,
+            };
+            match before(i, 1) {
+                "." if on != "self" => {}
+                "::" if on == ">" => {}
+                "::" if on.starts_with(char::is_uppercase) && on != "Self" => {
+                    calls.push(call(Some(on.to_string())));
+                }
+                _ => calls.push(call(None)),
+            }
         }
     }
     (found, calls)
