@@ -11,6 +11,3 @@ temper-ir = { path = "../temper-ir" }
 
 [lints]
 workspace = true
-
-[dependencies]
-temper-ir = { path = "../temper-ir" }
