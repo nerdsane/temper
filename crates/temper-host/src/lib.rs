@@ -39,8 +39,8 @@ impl Txn for HandlerTxn<'_> {
     fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
         self.ctx.delete(key).map_err(MachineError)
     }
-    fn list(&mut self, prefix: &[u8]) -> Result<Vec<Row>, MachineError> {
-        self.ctx.list(prefix).map_err(MachineError)
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        self.ctx.list_page(prefix, start, most).map_err(MachineError)
     }
     fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
         self.ctx.send(to, id, body);

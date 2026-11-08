@@ -1,9 +1,11 @@
 //! covers = ["C-09"]
 //! route = "dst"
 //!
-//! Three plants. Faults stop once a node has died. Faults are off while anything is recovering. A crash
-//! is only an error handed to the machine, and nothing dies. The checks that pass without a plant must
-//! fail with each, and the recovery bug must go unfound where no node dies in a recovery.
+//! Four plants. Faults stop once a node has died. Faults are off while anything is recovering. A node in
+//! its own recovery is spared, with faults going on elsewhere. A crash is only an error handed to the
+//! machine, and nothing dies. The checks that pass without a plant must fail with each, and with each the
+//! recovery bug must go unfound, since it shows only if a node dies during its own restore. Each seed
+//! takes the plant its number names, so any four seeds in a row take them all.
 use super::canary::{Canary, Looking, SEEDS, options};
 use super::faults::verdict;
 use crate::Ending;
@@ -54,7 +56,15 @@ fn canary_found(seed: u64, plant: Plant) -> (Vec<String>, Result<bool, String>) 
     (hashes, Ok(false))
 }
 
+const PLANTS: [Plant; 4] = [
+    Plant::FaultsOffOnceANodeDied,
+    Plant::FaultsOffThroughRecovery,
+    Plant::OwnRecoverySpared,
+    Plant::CrashesReturnedAsErrors(fail_next_run),
+];
+
 pub fn run(seed: u64) -> Ending {
+    let plant = PLANTS[usize::try_from(seed % 4).unwrap_or(0)];
     let mut hashes = vec![];
     let (trace, unplanted) = verdict(seed, None);
     hashes.push(trace);
@@ -64,33 +74,19 @@ pub fn run(seed: u64) -> Ending {
             format!("the check fails with no plant, so it says nothing: {message}"),
         );
     }
-    for plant in [
-        Plant::FaultsOffOnceANodeDied,
-        Plant::FaultsOffThroughRecovery,
-        Plant::CrashesReturnedAsErrors(fail_next_run),
-    ] {
-        let (trace, planted) = verdict(seed, Some(plant));
-        hashes.push(trace);
-        if planted.is_ok() {
-            return Ending::failed(
-                folded(&hashes),
-                format!("{plant:?} went unnoticed by the faults' check"),
-            );
-        }
+    let (trace, planted) = verdict(seed, Some(plant));
+    hashes.push(trace);
+    if planted.is_ok() {
+        return Ending::failed(
+            folded(&hashes),
+            format!("{plant:?} went unnoticed by the faults' check"),
+        );
     }
-    for plant in [
-        Plant::FaultsOffOnceANodeDied,
-        Plant::CrashesReturnedAsErrors(fail_next_run),
-    ] {
-        let (traces, found) = canary_found(seed, plant);
-        hashes.extend(traces);
-        match found {
-            Ok(false) => {}
-            Ok(true) => {
-                return Ending::failed(folded(&hashes), format!("{plant:?}: the recovery bug showed anyway"));
-            }
-            Err(message) => return Ending::failed(folded(&hashes), message),
-        }
+    let (traces, found) = canary_found(seed, plant);
+    hashes.extend(traces);
+    match found {
+        Ok(false) => Ending::passed(folded(&hashes)),
+        Ok(true) => Ending::failed(folded(&hashes), format!("{plant:?}: the recovery bug showed anyway")),
+        Err(message) => Ending::failed(folded(&hashes), message),
     }
-    Ending::passed(folded(&hashes))
 }
