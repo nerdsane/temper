@@ -63,12 +63,12 @@ impl Callbacks for DeterminismCallbacks {
             // Target-specific Cargo rustflags can override build.rustflags,
             // including the frontend's mode cfg. Track the mode as well so
             // those configurations cannot reuse diagnostics of the other mode.
-            sess.psess.env_depinfo.lock().insert((
-                Symbol::intern("DETERMINISM_FIX"),
-                env::var("DETERMINISM_FIX")
-                    .ok()
-                    .map(|value| Symbol::intern(&value)),
-            ));
+            for mode in ["DETERMINISM_FIX", structure::GATE] {
+                sess.psess.env_depinfo.lock().insert((
+                    Symbol::intern(mode),
+                    env::var(mode).ok().map(|value| Symbol::intern(&value)),
+                ));
+            }
             let all = &*lints::ALL_LINTS;
             store.register_lints(all);
 

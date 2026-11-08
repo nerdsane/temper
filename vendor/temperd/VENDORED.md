@@ -57,6 +57,7 @@ Each is one commit on this repo's history, small enough to offer back.
 | Determinism linter: no lint lowered and no unlisted cfg in a kernel crate | `determinism/linter`: `structure_suppression`, `LISTED_CFGS` | An `allow` or a `cfg` a text scan can't see, built from a macro's input or under `cfg_attr`, and what a `cfg` that evaluates false leaves no trace of |
 | Determinism linter: no panic in a kernel crate, after expansion | `determinism/linter`: `structure_kernel_panic` | A panic inside a macro, where clippy's lints go by the macro the user wrote and miss it |
 | Determinism linter: a crate the list does not name is a finding | `determinism/linter`: `structure_unlisted_crate` | A new crate would otherwise be held to no rule, and nobody would know |
+| Determinism linter: a gate turned on by the environment, where a finding fails the build | `determinism/linter`: `DETERMINISM_STRUCTURE` | A target's `rustflags` replace `build.rustflags` and drop the group without a word, and a forced warning exits 0 |
 
 `CRATES` and the lists beside it in `determinism/linter/src/structure.rs` name this project's crates, and the fixtures in `tests/ui/structure` use the same names. The rest of the structure lints is generic, so offering them back means replacing those lists.
 

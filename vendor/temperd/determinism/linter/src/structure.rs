@@ -1,10 +1,10 @@
 //! The `structure` lints: what a project's crates may hold and reach, after expansion.
 //!
 //! Each rule is a lint of its own and off by default, so nothing changes for a
-//! project that does not ask. `--force-warn=structure` turns them all on where no
-//! attribute can lower them. Which crate each rule holds in is [`CRATES`], the one
-//! list here that belongs to a project, read by package name so that every target
-//! of a package is held to it.
+//! project that does not ask. [`GATE`] in the environment turns them all on and makes
+//! a finding fail the build; `--force-warn=structure` only reports them. Which crate
+//! each rule holds in is [`CRATES`], the one list here that belongs to a project, read
+//! by package name so that every target of a package is held to it.
 
 pub mod harness_reach;
 pub mod kernel_panic;
@@ -90,6 +90,10 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-v2", TOOL),
 ];
 
+/// In the environment of a run, this makes it a gate. Flags can be replaced or lost, as
+/// a target's `rustflags` replace `build.rustflags`, and a build script or a `[env]` table
+/// can add to the environment but not take away from it.
+pub const GATE: &str = "DETERMINISM_STRUCTURE";
 /// The runtime's harness: only the simulator calls it.
 const HARNESS: &str = "temperd_dst";
 /// The only `cfg` names a crate held to [`ListedCfgs`] may ask after. A switch on what
@@ -108,6 +112,20 @@ static HERE: LazyLock<Option<&'static [Rule]>> = LazyLock::new(|| {
     let row = CRATES.iter().find(|(name, _)| *name == package);
     row.map(|(_, rules)| *rules)
 });
+
+/// Every lint of the group. A function, because rustc tells lints apart by address, and
+/// a list built at compile time may hold copies of them.
+fn lints() -> [&'static Lint; 7] {
+    [
+        test_code::STRUCTURE_TEST_CODE,
+        second_implementation::STRUCTURE_SECOND_IMPLEMENTATION,
+        world_reach::STRUCTURE_WORLD_REACH,
+        harness_reach::STRUCTURE_HARNESS_REACH,
+        suppression::STRUCTURE_SUPPRESSION,
+        kernel_panic::STRUCTURE_KERNEL_PANIC,
+        unlisted_crate::STRUCTURE_UNLISTED_CRATE,
+    ]
+}
 
 /// One rule a crate can be held to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,8 +166,20 @@ impl SetUp for Config {
     /// on nothing, and the nightly `version` and `target` forms, which a stable build
     /// refuses.
     fn set_up(&mut self) {
-        let given = self.opts.lint_opts.iter().rev().find(|(name, _)| name == "structure");
-        let level = given.map(|(_, set)| *set).filter(|set| *set != Level::Allow);
+        // Under a gate no flag has a say. `--cap-lints` is the one thing that beats a
+        // forbid, and what a forbid can't beat is a force-warn that got there first. It
+        // is forbidden lint by lint, because rustc lets an attribute lower a forbidden
+        // group, with a warning.
+        let gate = env::var_os(GATE).is_some();
+        if gate {
+            let gate_owns = |name: &str| name.starts_with("structure") || name == "unexpected_cfgs";
+            self.opts.lint_opts.retain(|(name, _)| !gate_owns(name));
+            self.opts.lint_opts.extend(lints().map(|lint| (lint.name_lower(), Level::Forbid)));
+            self.opts.lint_cap = None;
+        }
+        let asked = |(name, set): &&(String, Level)| name == "structure" && *set != Level::Allow;
+        let given = self.opts.lint_opts.iter().rev().find(asked).map(|(_, set)| *set);
+        let level = if gate { Some(Level::Forbid) } else { given };
         if let (Some(on), true) = (level, holds(NoTests)) {
             self.opts.lint_opts.push(("unexpected_cfgs".to_owned(), on));
             self.crate_check_cfg.push("cfg()".to_owned());
@@ -168,17 +198,8 @@ impl SetUp for Config {
 impl SetUp for LintStore {
     /// Register every structure lint, its pass, and the group.
     fn set_up(&mut self) {
-        let lints: &[&'static Lint] = &[
-            test_code::STRUCTURE_TEST_CODE,
-            second_implementation::STRUCTURE_SECOND_IMPLEMENTATION,
-            world_reach::STRUCTURE_WORLD_REACH,
-            harness_reach::STRUCTURE_HARNESS_REACH,
-            suppression::STRUCTURE_SUPPRESSION,
-            kernel_panic::STRUCTURE_KERNEL_PANIC,
-            unlisted_crate::STRUCTURE_UNLISTED_CRATE,
-        ];
-        self.register_lints(lints);
-        self.register_group(true, "structure", None, lints.iter().map(|lint| LintId::of(lint)).collect());
+        self.register_lints(&lints());
+        self.register_group(true, "structure", None, lints().map(LintId::of).to_vec());
         self.register_late_pass(|_| Box::new(test_code::TestCode));
         self.register_late_pass(|_| Box::new(second_implementation::SecondImplementation));
         self.register_late_pass(|_| Box::new(world_reach::WorldReach));

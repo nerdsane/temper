@@ -102,16 +102,19 @@ A second group, `structure`, holds a project to what its own crates may contain
 and reach. Rules see the code after macro expansion, with resolved paths, so a
 macro, a string or a re-export hides nothing from them.
 
-The group is off by default. A gate runs the driver as `RUSTC_WORKSPACE_WRAPPER` and
-turns the group on where no attribute can lower it:
+The group is off by default. A gate runs the driver as `RUSTC_WORKSPACE_WRAPPER`
+with `DETERMINISM_STRUCTURE` in its environment, in a clean target directory:
 
 ```sh
-cargo check --all-targets --config 'build.rustflags=["--force-warn=structure"]'
+DETERMINISM_STRUCTURE=1 CARGO_INCREMENTAL=0 \
+  cargo check --workspace --all-targets --all-features --keep-going
 ```
 
-`--all-targets` is what makes the `--test` compile that shows test functions. The
-driver is not part of cargo's fingerprint, so give a run a clean target directory,
-with `CARGO_INCREMENTAL=0`, when the driver has changed.
+Any finding then fails the build, and no flag, attribute, `--cap-lints` or `.cargo`
+config lowers it or drops it. Each of the three selections matters: `--workspace`
+past `default-members`, `--all-targets` for the `--test` compile that shows test
+functions, and `--all-features` for a target with `required-features`. To read the
+findings without failing, pass `--force-warn=structure` instead of the variable.
 
 Which crate each rule holds in is `CRATES` in `src/structure.rs`, read by package
 name, so every target of a package is held to its row. That list is the one part
