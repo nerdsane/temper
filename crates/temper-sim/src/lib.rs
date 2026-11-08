@@ -23,6 +23,8 @@ use temperd_messaging::router::Output;
 use temperd_ownership::{Effect, Process, Timing};
 use temperd_storage::node::Notice;
 
+pub mod assertions;
+
 /// How many transitions after a restart count as that node's recovery. Long enough for a claim, a
 /// restore and a few handlers at the scheduler's rates.
 const RECOVERY_TRANSITIONS: usize = 400;
