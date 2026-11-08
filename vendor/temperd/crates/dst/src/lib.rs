@@ -41,7 +41,7 @@ pub use schedule::{Schedule, stream_seed};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use temper_sdk::determinism::{Clock, Config, scope};
 use temperd_execution::actor::Actor;
@@ -356,6 +356,10 @@ pub enum Fault {
 struct NodeClock {
     wall_ms: AtomicU64,
     mono_ms: AtomicU64,
+    /// How far skew has put this machine's wall clock from the others', which a restart keeps.
+    skew_ms: AtomicI64,
+    /// How far ahead its wall clock has jumped for now.
+    ahead_ms: AtomicU64,
 }
 impl Clock for NodeClock {
     fn monotonic(&self) -> Duration {
@@ -418,8 +422,6 @@ struct Host<A> {
     running: BTreeMap<String, u64>,
     /// Global time when this node was last paused.
     paused_at_ms: u64,
-    /// How far ahead `Step::ClockAhead` has put this node's wall clock.
-    ahead_ms: u64,
     /// The log's generation at the capturer's last look, read from its file header.
     log_generation: BTreeMap<String, Vec<u8>>,
 }
@@ -1082,6 +1084,10 @@ impl<A: Actor> Cluster<A> {
                 disk.remove_all("");
                 disk.lose_syncs(false);
                 disk.fill(false);
+                // A new machine comes up in its place, with a clock of its own.
+                let clock = self.clocks.get(&n).ok_or("node never booted")?;
+                clock.skew_ms.store(0, Ordering::Relaxed);
+                clock.ahead_ms.store(0, Ordering::Relaxed);
                 Ok(())
             }
             Step::DiskFull(n, on) => {
@@ -1127,6 +1133,7 @@ impl<A: Actor> Cluster<A> {
                 h.clock
                     .wall_ms
                     .store(wall.saturating_add_signed(delta), Ordering::Relaxed);
+                h.clock.skew_ms.fetch_add(delta, Ordering::Relaxed);
                 if delta != 0 {
                     self.harmed(n, Harm::Skewed);
                 }
@@ -1134,10 +1141,13 @@ impl<A: Actor> Cluster<A> {
             }
             Step::ClockAhead(n, ms) => {
                 self.audit.timers.skewed = true;
-                let h = self.nodes.get_mut(&n).ok_or("node not booted")?;
-                let wall = h.clock.wall_ms.load(Ordering::Relaxed) - h.ahead_ms + ms;
-                h.clock.wall_ms.store(wall, Ordering::Relaxed);
-                h.ahead_ms = ms;
+                let clock = self.clocks.get(&n).ok_or("node never booted")?;
+                let before = clock.ahead_ms.swap(ms, Ordering::Relaxed);
+                let wall = clock.wall_ms.load(Ordering::Relaxed);
+                clock.wall_ms.store(
+                    wall.saturating_sub(before).saturating_add(ms),
+                    Ordering::Relaxed,
+                );
                 Ok(())
             }
             Step::Timer(n) => {
@@ -1465,10 +1475,15 @@ impl<A: Actor> Cluster<A> {
             Arc::new(NodeClock {
                 wall_ms: AtomicU64::new(wall),
                 mono_ms: AtomicU64::new(0),
+                skew_ms: AtomicI64::new(0),
+                ahead_ms: AtomicU64::new(0),
             })
         });
-        // A new process's monotonic clock starts over.
-        clock.wall_ms.store(wall, Ordering::Relaxed);
+        // A new process's monotonic clock starts over. The wall clock is the machine's, skew and all.
+        let skew = clock.skew_ms.load(Ordering::Relaxed);
+        let ahead = clock.ahead_ms.load(Ordering::Relaxed);
+        let reads = wall.saturating_add_signed(skew).saturating_add(ahead);
+        clock.wall_ms.store(reads, Ordering::Relaxed);
         clock.mono_ms.store(0, Ordering::Relaxed);
         let clock = clock.clone();
         let disk = self.disks.entry(node).or_insert_with(|| {
@@ -1507,7 +1522,6 @@ impl<A: Actor> Cluster<A> {
                 views: BTreeMap::new(),
                 running: BTreeMap::new(),
                 paused_at_ms: 0,
-                ahead_ms: 0,
                 log_generation: BTreeMap::new(),
             },
         );
@@ -1765,7 +1779,10 @@ impl<A: Actor> Cluster<A> {
     fn owner_effect(&mut self, node: u64, effect: Effect) -> Result<(), String> {
         let effect = self.inject_release_fault(effect);
         if let Effect::Restore(a) = &effect {
-            let ahead = self.nodes.get(&node).is_some_and(|h| h.ahead_ms > 0);
+            let ahead = self
+                .nodes
+                .get(&node)
+                .is_some_and(|h| h.clock.ahead_ms.load(Ordering::Relaxed) > 0);
             let replaced: Vec<u64> = self
                 .nodes
                 .iter()
