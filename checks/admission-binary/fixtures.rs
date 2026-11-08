@@ -1,8 +1,8 @@
 //! The real journal and the real load decision on fixture verdicts (C-15), and what a tool run for admission
-//! is given (S-VERIFY-07). Today's admission reads a bundle through the one loader and refuses it at the next
-//! step at the latest, since the verifier has not landed, so these records are made here, and then go through
-//! the only code that writes one and the only code that decides on one. The serving binary has no crate yet, so
-//! this reads the store as it will, through the I/O crate.
+//! is given (S-VERIFY-07). Today's admission refuses a bundle the loader takes at the next step, since the
+//! verifier has not landed, so these records are made here, and then go through the only code that writes one
+//! and the only code that decides on one. The serving binary has no crate yet, so this reads the store as it
+//! will, through the I/O crate.
 //! Prints each finding on a line and exits 1 if there is one.
 
 use std::env;
