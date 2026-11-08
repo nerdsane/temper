@@ -112,7 +112,8 @@ pub enum Scheme {
     Https,
 }
 
-/// The path, under the destination's prefix, that the kernel calls with the effect's key.
+/// The path the kernel calls with the effect's key (S-DOOR-12). At an endpoint it sits under the path
+/// prefix. A connection service has no prefix, so there the path stands alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusQuery {
     pub path: String,

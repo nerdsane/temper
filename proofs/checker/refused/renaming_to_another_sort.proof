@@ -1,0 +1,7 @@
+(proves @this)
+(assume @all (forall ((x S) (y S)) (= x y)))
+(step @same alpha_equiv () ((forall ((x S) (y S)) (= x y)) (list (var x S) (var y S)) (list (var a Int) (var b Int))))
+(step @ints eq_resolve (@all @same) ())
+(step @one instantiate (@ints) ((list 0 1)))
+(step @two distinct_values () (0 1))
+(step @done contra (@one @two) () false)

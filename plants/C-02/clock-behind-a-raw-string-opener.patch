@@ -3,13 +3,12 @@ why: a lifetime named r, then a string, in a macro call: the token scan reads a 
 its place among the quotes and takes the clock read for a string. rustc reads the code.
 
 diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
-index c561827..3f36069 100644
+index 807372b..ddd40a8 100644
 --- a/crates/temper-host/src/lib.rs
 +++ b/crates/temper-host/src/lib.rs
-@@ -2,6 +2,14 @@
- //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
+@@ -3,2 +3,10 @@
  #![forbid(unsafe_code)]
- 
++
 +/// Gives back the item between its two strings.
 +macro_rules! between {
 +    ($name:lifetime $open:literal $item:item $close:literal) => {
@@ -17,7 +16,4 @@ index c561827..3f36069 100644
 +    };
 +}
 +between!('r"\"" pub fn real_clock() -> std::time::Instant { std::time::Instant::now() } "\"");
-+
- use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
- use temperd_execution::actor::{Actor, Ctx, Timer};
- use temperd_ownership::Now;
+ 

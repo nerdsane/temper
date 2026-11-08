@@ -190,7 +190,7 @@ impl FaultKind {
 }
 
 /// A defect planted in the simulator, which its own checks must notice.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub enum Plant {
     /// Faults stop for good once a node has died, so none lands in its recovery.
     FaultsOffOnceANodeDied,
@@ -202,6 +202,18 @@ pub enum Plant {
     CrashesReturnedAsErrors(fn()),
     /// While a node is down no partition or full disk is on, so none meets a restart.
     LastingFaultsOffWhileANodeIsDown,
+}
+impl Debug for Plant {
+    /// By name. A derive would print the function's address, which differs on every run.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::FaultsOffOnceANodeDied => "FaultsOffOnceANodeDied",
+            Self::FaultsOffThroughRecovery => "FaultsOffThroughRecovery",
+            Self::OwnRecoverySpared => "OwnRecoverySpared",
+            Self::CrashesReturnedAsErrors(_) => "CrashesReturnedAsErrors",
+            Self::LastingFaultsOffWhileANodeIsDown => "LastingFaultsOffWhileANodeIsDown",
+        })
+    }
 }
 
 /// How often a kind of fault did harm, and how often that hit a node during its own recovery.
@@ -275,7 +287,7 @@ impl Sustained {
 }
 
 /// How one run goes.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Options {
     pub nodes: Vec<u64>,
     /// Transitions before the run ends, if its scenario is not done sooner.
@@ -327,6 +339,27 @@ impl Default for Options {
             keep_log: false,
             seam: false,
         }
+    }
+}
+
+impl Debug for Options {
+    /// Whether a plant's steps are set, and not what they are. A derive would print the function's
+    /// address, which differs on every run.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Options")
+            .field("nodes", &self.nodes)
+            .field("steps", &self.steps)
+            .field("faults", &self.faults)
+            .field("stay_dead", &self.stay_dead)
+            .field("idle_ms", &self.idle_ms)
+            .field("log_limit_frames", &self.log_limit_frames)
+            .field("plant", &self.plant)
+            .field("rates", &self.rates)
+            .field("cut_shapes", &self.cut_shapes)
+            .field("scan_every", &self.scan_every)
+            .field("plant_illegal_steps", &self.plant_illegal_steps.is_some())
+            .field("keep_log", &self.keep_log)
+            .finish()
     }
 }
 

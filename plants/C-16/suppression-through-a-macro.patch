@@ -2,11 +2,10 @@ check: 42-no-escapes
 why: an expect attribute only a macro writes.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
-index 23374ed..aa15193 100644
+index 7f3bb74..a6f8258 100644
 --- a/crates/temper-step/src/lib.rs
 +++ b/crates/temper-step/src/lib.rs
-@@ -1,2 +1,9 @@
- //! The one interpreter of the transition table, written once over a value trait.
+@@ -12,2 +12,9 @@
  #![no_std]
 +macro_rules! with {
 +    ($attribute:meta, $item:item) => {
@@ -15,3 +14,4 @@ index 23374ed..aa15193 100644
 +    };
 +}
 +with!(expect(dead_code), fn nobody_calls_this() {});
+ 

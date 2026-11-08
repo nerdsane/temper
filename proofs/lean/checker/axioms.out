@@ -195,6 +195,8 @@
 'Checker.Replay.AgentNoNumberIsBoth.accepted' depends on axioms: [propext, Quot.sound]
 'Checker.Replay.AgentCitesALemma.accepted' depends on axioms: [propext, Quot.sound]
 'Checker.Replay.AgentEveryRowNoSolverReaches.accepted' depends on axioms: [propext, Quot.sound]
+'Checker.Replay.AgentEachOperatorEvaluated.accepted' depends on axioms: [propext, Quot.sound]
+'Checker.Replay.AgentThreeTruthsCannotDiffer.accepted' depends on axioms: [propext, Quot.sound]
 'Checker.Replay.CounterStaysInBound.counter_stays_in_bound' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Checker.Replay.UniqueOwnerAnyNumberOfRecords.unique_owner_for_any_number_of_records' depends on axioms: [propext,
  Classical.choice,

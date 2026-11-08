@@ -1,0 +1,12 @@
+check: 45-app-input
+why: C-03: put_text writes a row's text with no count, so two values can read as one, and the name put_text earns it no pass.
+
+diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs
+index 2f0398b..b67d157 100644
+--- a/crates/temper-kernel/src/log.rs
++++ b/crates/temper-kernel/src/log.rs
+@@ -42,3 +42,3 @@ fn put_bytes(bytes: &[u8], out: &mut Vec<u8>) {
+ pub(crate) fn put_text(text: &str, out: &mut Vec<u8>) {
+-    put_bytes(text.as_bytes(), out);
++    out.extend_from_slice(text.as_bytes());
+ }

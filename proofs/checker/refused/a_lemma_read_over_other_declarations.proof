@@ -1,0 +1,4 @@
+(proves @this)
+(assume @all_differ (distinct a b c))
+(step @no lemma () ((hash a30be8ac000a702592705325c84a0ceb804e7d8d7cdbc4600581d008c94f7e97)))
+(step @done contra (@all_differ @no) () false)

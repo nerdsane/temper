@@ -2,16 +2,15 @@ check: 40-core-build
 why: a core crate depends on a crate elsewhere that only shares a core crate's name.
 
 diff --git a/crates/temper-step/Cargo.toml b/crates/temper-step/Cargo.toml
-index 501d8af..5bdbe5e 100644
+index d7bddfb..12fd209 100644
 --- a/crates/temper-step/Cargo.toml
 +++ b/crates/temper-step/Cargo.toml
-@@ -8,3 +8,6 @@ publish.workspace = true
- 
- [lints]
- workspace = true
+@@ -12,1 +12,5 @@
++[dependencies.shadow]
++package = "temper-ir"
++path = "../../models/shadow"
 +
-+[dependencies]
-+temper-ir = { path = "../../models/shadow" }
+ [lints]
 diff --git a/models/shadow/Cargo.toml b/models/shadow/Cargo.toml
 new file mode 100644
 index 0000000..fb4da58

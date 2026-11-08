@@ -2,14 +2,14 @@ check: 42-no-escapes
 why: code in a file with a prose name, which only the compiler says is code.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
-index 23374ed..651550d 100644
+index 7f3bb74..ee0cdfd 100644
 --- a/crates/temper-step/src/lib.rs
 +++ b/crates/temper-step/src/lib.rs
-@@ -1,2 +1,4 @@
- //! The one interpreter of the transition table, written once over a value trait.
+@@ -12,2 +12,4 @@
  #![no_std]
 +#[path = "notes.md"]
 +mod notes;
+ 
 diff --git a/crates/temper-step/src/notes.md b/crates/temper-step/src/notes.md
 new file mode 100644
 index 0000000..3eefa0e
