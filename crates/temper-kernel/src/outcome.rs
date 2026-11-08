@@ -5,19 +5,23 @@
 //! it, and [`write_outcome`] and [`read_outcome`] are the one reading of those. A failure's answer holds its
 //! [`FailureCode`] and that code's fixed sentence, so no call site can leak a backend's words.
 //!
-//! Not built yet: both functions answer every call as failed, and the machine reads no [`ReadRequest`].
+//! A reply reaches [`CallEnded::Replied`] only past the runtime's gate, so everything its handler read and
+//! wrote is on the bucket and the holder still owned the actor after that (S-LOG-02). What the runtime blocks
+//! reaches here as [`CallEnded::MayHaveRun`], and a write told that hears unknown, never failed, since a later
+//! restore may still hold it.
 
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::MachineError;
-use crate::commit::RefusedFor;
-use crate::log::{Reader, put_text, read_value, write_value};
+use crate::commit::{MoveReply, RefusedFor};
+use crate::log::{Reader, put_position, put_text, read_position, read_value, write_value};
 
 /// What failed, and all an answer says of it. What else is known of it goes only to telemetry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,25 +101,114 @@ pub enum CallEnded<'a> {
     MayHaveRun,
 }
 
-/// What the caller of a write to this actor hears. Not built yet: every call reads as failed.
-pub fn write_outcome(actor: &str, _ended: CallEnded<'_>) -> WriteOutcome {
-    WriteOutcome::Failed {
-        code: FailureCode::Runtime,
-        reflects: Reflects {
-            actor: actor.to_string(),
-            position: None,
+/// What the caller of a write to this actor hears. Committed comes only from a reply that says so, refused and
+/// failed only when nothing of the move committed, and whatever else a handler may have done is unknown.
+pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
+    let reflects = |position| Reflects {
+        actor: actor.to_string(),
+        position,
+    };
+    match ended {
+        CallEnded::Replied(reply) => match MoveReply::reflecting(reply) {
+            Ok((MoveReply::Applied { position }, _)) => WriteOutcome::Committed {
+                receipt: Receipt {
+                    actor: actor.to_string(),
+                    position,
+                },
+            },
+            Ok((MoveReply::Refused { reason }, position)) => WriteOutcome::Refused {
+                reason,
+                reflects: reflects(position),
+            },
+            // A handler ran, and what it did can't be read from this.
+            Err(_) => WriteOutcome::Unknown { reflects: reflects(None) },
         },
+        CallEnded::HandlerFailed => WriteOutcome::Failed {
+            code: FailureCode::Store,
+            reflects: reflects(None),
+        },
+        CallEnded::NeverRan => WriteOutcome::Failed {
+            code: FailureCode::Runtime,
+            reflects: reflects(None),
+        },
+        CallEnded::MayHaveRun => WriteOutcome::Unknown { reflects: reflects(None) },
     }
 }
 
-/// What the caller of a read of this actor hears. Not built yet: every call reads as failed.
-pub fn read_outcome(actor: &str, _ended: CallEnded<'_>) -> ReadOutcome {
-    ReadOutcome::Failed {
-        code: FailureCode::Runtime,
-        reflects: Reflects {
-            actor: actor.to_string(),
-            position: None,
+/// What the caller of a read of this actor hears. A read changes nothing, so anything but a reply that says
+/// found or absent is failed, and absent is never said for any of those.
+pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
+    let reflects = |position| Reflects {
+        actor: actor.to_string(),
+        position,
+    };
+    let failed = |code| ReadOutcome::Failed {
+        code,
+        reflects: reflects(None),
+    };
+    match ended {
+        CallEnded::Replied(reply) => match ReadReply::from_bytes(reply) {
+            Ok(ReadReply::Found { fields, position }) => ReadOutcome::Found {
+                fields,
+                reflects: reflects(Some(position)),
+            },
+            Ok(ReadReply::Absent { position }) => ReadOutcome::Absent {
+                reflects: reflects(position),
+            },
+            Err(_) => failed(FailureCode::Runtime),
         },
+        CallEnded::HandlerFailed => failed(FailureCode::Store),
+        CallEnded::NeverRan | CallEnded::MayHaveRun => failed(FailureCode::Runtime),
+    }
+}
+
+/// What a machine replies to a read, on the log as it stood in that handler.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ReadReply {
+    Found {
+        fields: BTreeMap<Name, Value>,
+        /// The last position of the log.
+        position: u64,
+    },
+    /// The log holds no such record, and this is its last position, if it holds any.
+    Absent { position: Option<u64> },
+}
+
+impl ReadReply {
+    pub(crate) fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+        let mut out = Vec::new();
+        match self {
+            Self::Found { fields, position } => {
+                out.push(b'f');
+                position.encode(&mut out);
+                write_value(&Value::Record(fields.clone()), &mut out)?;
+            }
+            Self::Absent { position } => {
+                out.push(b'n');
+                put_position(*position, &mut out);
+            }
+        }
+        Ok(out)
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let malformed = |reading| MachineError::from(InputError::Malformed { reading });
+        let mut reader = Reader::over(bytes);
+        let reply = match reader.byte()? {
+            b'f' => {
+                let position = reader.number()?;
+                let Value::Record(fields) = read_value(&mut reader)? else {
+                    return Err(malformed("a found record's fields"));
+                };
+                Self::Found { fields, position }
+            }
+            b'n' => Self::Absent {
+                position: read_position(&mut reader)?,
+            },
+            _ => return Err(malformed("a read's reply")),
+        };
+        reader.finished()?;
+        Ok(reply)
     }
 }
 
