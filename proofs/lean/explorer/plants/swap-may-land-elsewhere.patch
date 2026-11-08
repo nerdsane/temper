@@ -1,0 +1,11 @@
+wrong: two orders of a pair may end in different states
+must-break: bring_to_front
+--- a/Explorer/OneOrder.lean
++++ b/Explorer/OneOrder.lean
+@@ -47,5 +47,5 @@
+   /-- If `deferred` then `tried` runs, `tried` then `deferred` runs and ends in the same state. -/
+   swap : ∀ {start middle last}, Step sys start deferred middle → Step sys middle tried last →
+-    ∃ other, Step sys start tried other ∧ Step sys other deferred last
++    ∃ other final, Step sys start tried other ∧ Step sys other deferred final
+   /-- If both can run, neither stops the other, and both orders end in the same state. -/
+   diamond : ∀ {start afterDeferred afterTried}, Step sys start deferred afterDeferred →

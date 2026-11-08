@@ -13,11 +13,13 @@
 
 extern crate alloc;
 
+pub mod explore;
 pub mod integers;
 pub mod interpret;
 pub mod on_values;
 pub mod one_move;
 pub mod rule_checks;
+pub mod terms;
 pub mod value_side;
 
 pub use interpret::{Decided, Planned, Refusal, Transition};

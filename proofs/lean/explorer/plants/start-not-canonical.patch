@@ -1,0 +1,11 @@
+wrong: the initial states are stored without being put in canonical form
+must-break: canonical_form_is_reached canonical_state_is_real
+--- a/Explorer/Symmetry.lean
++++ b/Explorer/Symmetry.lean
+@@ -32,5 +32,5 @@
+ /-- The same moves, with each state stored in canonical form. -/
+ def System.canonically (sys : System State Move) (canon : State → State) : System State Move where
+-  initial := sys.initial.map canon
++  initial := sys.initial
+   moves := sys.moves
+   step state move := (sys.step state move).map canon

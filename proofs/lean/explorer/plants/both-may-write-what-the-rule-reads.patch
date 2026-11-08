@@ -1,0 +1,11 @@
+wrong: a dropped clause: "nor both write records that one rule reads"
+must-break: one_order_keeps_a_violation_counting
+--- a/Explorer/OneOrder.lean
++++ b/Explorer/OneOrder.lean
+@@ -53,5 +53,5 @@
+     ∃ last, Step sys afterDeferred tried last ∧ Step sys afterTried deferred last
+   /-- The two don't both write what the rule reads. -/
+-  oneUnseen : Unseen sys bad deferred ∨ Unseen sys bad tried
++  oneUnseen : Unseen sys bad deferred ∨ Unseen sys bad tried ∨ True
+ 
+ /-- What `tried` must do for no violation to be lost. These are assumptions. -/

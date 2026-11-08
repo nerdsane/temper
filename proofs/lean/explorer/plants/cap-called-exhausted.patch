@@ -1,0 +1,11 @@
+wrong: running out of budget is reported as having seen everything
+must-break: searchLevels_is_true
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -162,5 +162,5 @@
+       | levelsLeft + 1 =>
+         match budgetRunOut store bounds visited.length (nextLevel sys store seen frontier) with
+-        | some kind => ⟨.ranOutOfBudget kind, depth, visited⟩
++        | some kind => ⟨.exhausted, depth, visited⟩
+         | none =>
+           searchLevels sys store bad bounds levelsLeft (depth + 1)

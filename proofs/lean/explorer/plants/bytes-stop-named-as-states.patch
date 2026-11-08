@@ -1,0 +1,11 @@
+wrong: a stop for bytes per state is reported as the states budget
+must-break: Level.budget_is_over
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -144,5 +144,5 @@
+     some (.states bounds.statesBudget)
+   else if (storedSoFar + next.2.length) * bounds.bytesPerState ≤ store.bytes next.1 then
+-    some .bytesPerState
++    some (.states bounds.statesBudget)
+   else
+     none

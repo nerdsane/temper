@@ -1,0 +1,11 @@
+wrong: a new state is remembered but never explored
+must-break: new_is_kept first_level keepNew_holds
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -67,5 +67,5 @@
+     else
+       let kept := keepNew store (store.insert trail.last seen) rest
+-      (kept.1, trail :: kept.2)
++      (kept.1, kept.2)
+ 
+ /-- Which of a rule's and an app's state budgets `Bounds.maxStates` stands for. -/

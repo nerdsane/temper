@@ -26,9 +26,7 @@ use std::process::ExitCode;
 mod reading;
 
 use reading::source::source_files;
-use reading::{Item, Result, constant_items, finish, number, scan, scans, string_literals, workspace};
-use reading::source::{scan, source_files};
-use reading::{Item, Result, closer, constant_items, finish, number, scans, string_literals, workspace};
+use reading::{Item, Result, closer, constant_items, finish, number, scan, scans, string_literals, workspace};
 
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The types of a value that is only a number.
