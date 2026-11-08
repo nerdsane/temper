@@ -40,6 +40,23 @@ const KERNEL: &[Rule] = &[
     NoSuppression,
     NoPanic,
 ];
+/// The same, for the crate that seals, and what RustCrypto's AEAD names in the types it hands back.
+const KERNEL_THAT_SEALS: &[Rule] = &[
+    NoTests,
+    NoWorld(&[]),
+    ListedReach(&[
+        "aead",
+        "chacha20",
+        "chacha20poly1305",
+        "cipher",
+        "crypto_common",
+        "hybrid_array",
+        "inout",
+        "typenum",
+    ]),
+    NoSuppression,
+    NoPanic,
+];
 /// The crate that decides, and alone touches the operating system or the network.
 const KERNEL_WITH_IO: &[Rule] = &[NoTests, ListedReach(&[]), NoSuppression, NoPanic];
 /// A crate that decides, and goes out only through that crate, whose failures say which
@@ -157,7 +174,7 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-ir", KERNEL),
     ("temper-step", KERNEL),
     ("temper-check", KERNEL),
-    ("temper-kernel", KERNEL),
+    ("temper-kernel", KERNEL_THAT_SEALS),
     ("temper-quint", KERNEL),
     ("temper-quint-parser", KERNEL),
     ("temper-host", HOST),

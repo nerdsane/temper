@@ -130,6 +130,18 @@ pub struct LogPosition {
     pub position: u64,
 }
 
+impl LogPosition {
+    /// A log position from a record's `<actor> <position>`. An actor's name is one word, and a record holds no
+    /// other, so anything else here is no position.
+    fn read(value: &str) -> Option<LogPosition> {
+        let (actor, position) = value.split_once(' ')?;
+        Some(LogPosition {
+            actor: actor.to_string(),
+            position: position.parse().ok()?,
+        })
+    }
+}
+
 /// What a verdict rests on (S-VERIFY-03, S-VERIFY-01).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Basis {
@@ -216,13 +228,7 @@ impl VerdictRecord {
                         outcome: RuleOutcome::from_word(outcome)?,
                     });
                 }
-                "log-position" => {
-                    let (actor, position) = value.rsplit_once(' ')?;
-                    record.log_positions.push(LogPosition {
-                        actor: actor.to_string(),
-                        position: position.parse().ok()?,
-                    });
-                }
+                "log-position" => record.log_positions.push(LogPosition::read(value)?),
                 "tool" => {
                     let mut parts = value.split(' ');
                     basis.pinned_tools.push(PinnedTool {
