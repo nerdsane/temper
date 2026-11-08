@@ -1879,10 +1879,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             .filter(|n| cluster.booted(*n))
             .collect();
         let steps = self.recording.steps_of(taken, before, said, nodes_up, cluster);
-        eprintln!("T{} {:?}", self.transitions, taken);
-        for (n, o) in said { eprintln!("   said {n}: {}", format!("{o:?}").chars().take(200).collect::<String>()); }
         for step in &steps {
-            eprintln!("   P {}", protocol_log::line_of(step));
             if self.options.keep_log {
                 self.log.push(protocol_log::line_of(step));
             }
