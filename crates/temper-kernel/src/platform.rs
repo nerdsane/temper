@@ -30,8 +30,8 @@ use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 pub use temper_ir::kinds::principal::{CallerKind, Principal};
-pub use temper_ir::scope::{AppId, TenantId};
 use temper_ir::scope::TenantScope;
+pub use temper_ir::scope::{AppId, TenantId};
 use temper_ir::values::Time;
 pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
@@ -449,7 +449,9 @@ fn written(kind: &str, id: OpaqueId, fields: Fields) -> Result<WrittenRecord, Pl
 
 /// One change to a store outside every actor as a commit writes it (S-LOG-04).
 fn journaled(change: &OutsideChange) -> Result<WrittenRecord, PlatformRefusal> {
-    change.to_written().map_err(|_| bad_input("a change that names no store"))
+    change
+        .to_written()
+        .map_err(|_| bad_input("a change that names no store"))
 }
 
 /// An issuer and audience pair as one opaque id: never text a caller framed, so no two pairs share one.
@@ -677,7 +679,10 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
 
 /// The values of exactly these inputs, and nothing but these, since no move takes what it does not name
 /// (S-IR-06): no caller names an id or an owner this way.
-fn taken<'a, const N: usize>(request: &'a PlatformRequest, words: [&str; N]) -> Result<[&'a Value; N], PlatformRefusal> {
+fn taken<'a, const N: usize>(
+    request: &'a PlatformRequest,
+    words: [&str; N],
+) -> Result<[&'a Value; N], PlatformRefusal> {
     let holds_nothing_else = request.input.len() == N;
     let values: Option<Vec<&Value>> = words
         .iter()
@@ -1169,9 +1174,9 @@ fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
     };
     let mut made = Fields::new();
     if let Some(first) = commit.written.first() {
-        for (name, value) in &first.fields {
-            if wanted.contains(&name.as_str()) {
-                made.insert(name.clone(), value.clone());
+        for word in wanted {
+            if let (Ok(name), Some(value)) = (word_name(word), field_in(&first.fields, word)) {
+                made.insert(name, value.clone());
             }
         }
     }
