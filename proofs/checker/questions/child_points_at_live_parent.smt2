@@ -1,0 +1,10 @@
+; A reference across two record types. Move: delete a parent only if no live child names it.
+(declare-sort Parent 0)
+(declare-sort Child 0)
+(declare-fun live (Parent) Bool)
+(declare-fun alive (Child) Bool)
+(declare-fun parent (Child) Parent)
+(declare-const gone Parent)
+(assert (forall ((c Child)) (=> (alive c) (live (parent c)))))
+(assert (forall ((c Child)) (=> (alive c) (not (= (parent c) gone)))))
+(assert (not (forall ((c Child)) (=> (alive c) (ite (= (parent c) gone) false (live (parent c)))))))

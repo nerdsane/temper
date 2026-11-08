@@ -1,0 +1,11 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -225,7 +225,7 @@
+     some (crossRecordQuestions app leftType rightType holds leftHelper rightHelper)
+   | .stepRule recordType holds ofNewRecord =>
+     some (stepRuleQuestions app recordType holds ofNewRecord)
+-  | .liveness _ _ _ none => none
++  | .liveness _ _ _ none => some []
+   | .liveness recordType whenever eventually (some outline) =>
+     livenessQuestions app recordType whenever eventually outline
+ 

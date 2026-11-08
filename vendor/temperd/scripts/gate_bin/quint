@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Sends `quint verify` to the compile server scripts/check_fast.py started on TLC_TEST_PORT.
+self_dir=$(cd "$(dirname "$0")" && pwd)
+PATH=$(printf '%s' "$PATH" | sed "s#$self_dir:##")
+if [ "${1:-}" = verify ]; then
+  shift
+  exec quint verify "--server-endpoint=localhost:${TLC_TEST_PORT:-18830}" "$@"
+fi
+exec quint "$@"

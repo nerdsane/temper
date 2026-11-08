@@ -1,0 +1,17 @@
+; `quant-var-elim-eq`: the value must not hold the variable. No number is one more than itself, so this
+; forall is true, and the rule without that condition says it is false.
+(proves @this)
+(let @all (forall ((x Int)) (not (= x (+ x 1)))))
+(let @w (witness @all 0))
+(step @e quant-var-elim-eq () ((= @all false)))
+(step @n false_elim (@e) ())
+(step @s skolemize (@n) ())
+(step @same not_not_elim (@s) ())
+(step @r refl () ((+ @w 1)))
+(step @c cong (@same @r) ((- @w (+ @w 1))))
+(step @l arith_poly_norm () ((= (- @w (+ @w 1)) (- 1))))
+(step @o arith_poly_norm () ((= (- (+ @w 1) (+ @w 1)) 0)))
+(step @ls symm (@l) ())
+(step @t trans (@ls @c @o) ())
+(step @d distinct_values () ((- 1) 0))
+(step @done contra (@t @d) () false)

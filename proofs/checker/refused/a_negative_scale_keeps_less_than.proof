@@ -1,0 +1,6 @@
+; `arith_mult_neg`: a negative scale turns less-than around.
+(proves @this)
+(step @x arith_mult_neg () ((- 1) (< 0 1)) (=> (and (< (- 1) 0) (< 0 1)) (< (* (- 1) 0) (* (- 1) 1))))
+(step @v evaluate () ((=> (and (< (- 1) 0) (< 0 1)) (< (* (- 1) 0) (* (- 1) 1)))))
+(step @n false_elim (@v) ())
+(step @done contra (@x @n) () false)

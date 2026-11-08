@@ -1,0 +1,16 @@
+check: planted_step_fails_the_run
+must-say: a request runs before the actor is loaded: seed 0 went uncaught
+why: `Serving` asks only that the node has claimed the actor.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -631,7 +631,7 @@ impl Protocol {
+     /// (S-COMMIT-01).
+     fn start_run(&mut self, hold: &Hold, rows: Option<u64>) -> Result<(), Illegal> {
+         let role = self.roles.get(&(hold.holder.node, hold.actor.clone()));
+-        let serving = role.is_some_and(|(held, role)| held == hold && *role == Role::Holder);
++        let serving = role.is_some_and(|(held, _)| held == hold);
+         when!(
+             serving,
+             "Serving",

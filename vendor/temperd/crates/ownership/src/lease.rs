@@ -1,0 +1,221 @@
+//! The startup probe and the node lease.
+use super::*;
+use crate::probe::Probe as P;
+use store::Condition;
+
+#[derive(Debug)]
+pub(super) enum Probe {
+    Create,
+    Duplicate(String),
+    Replace(String),
+    Stale(String),
+}
+#[derive(Debug)]
+pub(super) struct Proposal {
+    record: Lease,
+    expires_mono: u64,
+    renew_at: u64,
+}
+
+impl Ownership {
+    pub(super) fn start(&mut self, now: Now) {
+        self.mode = Mode::Starting;
+        self.probe(now, Probe::Create);
+    }
+    fn probe(&mut self, now: Now, p: Probe) {
+        let key = format!("probes/{}/{}", self.process.node, self.process.boot);
+        let (condition, content) = match &p {
+            Probe::Create => (Condition::Absent, 1),
+            Probe::Duplicate(_) => (Condition::Absent, 2),
+            Probe::Replace(tag) => (Condition::Matches(tag.clone()), 3),
+            Probe::Stale(first) => (Condition::Matches(first.clone()), 4),
+        };
+        self.send(
+            now,
+            Operation::put(key, condition, vec![content]),
+            Pending::Probe(p),
+        );
+    }
+    pub(super) fn probe_result(&mut self, now: Now, p: Probe, r: Response) {
+        match (p, r) {
+            (Probe::Create, Response::Stored { etag }) => self.probe(now, Probe::Duplicate(etag)),
+            (Probe::Duplicate(first), Response::Conflict) => self.probe(now, Probe::Replace(first)),
+            (Probe::Replace(first), Response::Stored { etag }) if etag != first => {
+                self.probe(now, Probe::Stale(first));
+            }
+            (Probe::Stale(_), Response::Conflict) => {
+                self.send(
+                    now,
+                    Operation::get(lease_key(self.process.node)),
+                    Pending::LeaseRead,
+                );
+            }
+            _ => {
+                self.hit(P::StartupProbeFailed);
+                self.stop("S3 startup conditional-write probe failed");
+            }
+        }
+    }
+    pub(super) fn lease_read(&mut self, now: Now, r: Response) {
+        match r.object::<Lease>() {
+            Ok(None) => self.propose_lease(now, Condition::Absent, 1),
+            // A restart takes over its own node's lease with no wait. If the
+            // previous process still runs, its next renewal is rejected and it stops.
+            Ok(Some((old, tag))) if old.holder.node == self.process.node => {
+                self.propose_lease(now, Condition::Matches(tag), 1);
+            }
+            Ok(Some(_)) => {
+                self.hit(P::LeaseNamesAnotherNode);
+                self.stop("the lease record names another node");
+            }
+            Err(e) => {
+                self.hit(P::LeaseReadFailed);
+                self.stop(e);
+            }
+        }
+    }
+    fn propose_lease(&mut self, now: Now, condition: Condition, revision: u64) {
+        let p = Proposal {
+            record: Lease {
+                address: self.address.clone(),
+                loaded_actors: self
+                    .actors
+                    .values()
+                    .filter(|s| matches!(s, Slot::Held(a) if a.restored))
+                    .count(),
+                holder: self.process,
+                revision,
+                expires_ms: now.wall_ms.saturating_add(self.timing.lease_ms),
+            },
+            expires_mono: now.mono_ms.saturating_add(self.timing.lease_ms),
+            renew_at: now.mono_ms.saturating_add(self.timing.renew_ms),
+        };
+        self.lease_busy = true;
+        self.send(
+            now,
+            Operation::json(lease_key(self.process.node), condition, &p.record),
+            Pending::LeaseWrite(p),
+        );
+    }
+    pub(super) fn lease_expired(&self, now: Now) -> bool {
+        self.lease
+            .as_ref()
+            .is_some_and(|l| now.wall_ms >= l.record.expires_ms || now.mono_ms >= l.expires_mono)
+    }
+    fn accept_lease(&mut self, now: Now, p: Proposal, etag: String) {
+        if self.lease_expired(now)
+            || now.wall_ms >= p.record.expires_ms
+            || now.mono_ms >= p.expires_mono
+        {
+            self.hit(P::LeaseAnswerTooLate);
+            self.stop("lease response arrived after expiry");
+            return;
+        }
+        self.lease = Some(LiveLease {
+            record: p.record,
+            etag,
+            expires_mono: p.expires_mono,
+            renew_at: p.renew_at,
+        });
+        self.lease_busy = false;
+        if self.mode == Mode::Starting {
+            self.mode = Mode::Live;
+            self.out.push(Effect::LeaseReady);
+        }
+    }
+    pub(super) fn lease_write(&mut self, now: Now, p: Proposal, r: Response) {
+        if let Response::Stored { etag } = r {
+            self.accept_lease(now, p, etag);
+        } else {
+            self.hit(P::LeaseWriteUnknown);
+            self.send(
+                now,
+                Operation::get(lease_key(self.process.node)),
+                Pending::LeaseResolve(p, 3),
+            );
+        }
+    }
+    pub(super) fn lease_resolve(&mut self, now: Now, p: Proposal, tries: u8, r: Response) {
+        let held = self.lease.is_some() && !self.lease_expired(now);
+        match r.object::<Lease>() {
+            Ok(Some((record, tag))) if record == p.record => {
+                self.hit(P::LeaseWriteLandedUnseen);
+                self.accept_lease(now, p, tag);
+            }
+            // The record holds this process's own write: the last confirmed one,
+            // or an abandoned proposal that landed late. Keep the confirmed
+            // deadlines, which can only be earlier, and renew against its tag.
+            Ok(Some((record, tag))) if held && record.holder == self.process => {
+                self.hit(P::LeaseResolvedToOwnWrite);
+                if let Some(l) = &mut self.lease {
+                    l.etag = tag;
+                    l.record.revision = l.record.revision.max(record.revision);
+                }
+                self.renew_soon(now);
+            }
+            Err(_) if tries > 1 => {
+                self.hit(P::LeaseResolveRetried);
+                self.send(
+                    now,
+                    Operation::get(lease_key(self.process.node)),
+                    Pending::LeaseResolve(p, tries - 1),
+                );
+            }
+            // The store is unreachable. The lease timer bounds how long this can last.
+            Err(_) if held => {
+                self.hit(P::LeaseStoreUnreachable);
+                self.renew_soon(now);
+            }
+            _ => {
+                self.hit(P::LeaseNotEstablished);
+                self.stop("could not establish the node lease");
+            }
+        }
+    }
+    fn renew_soon(&mut self, now: Now) {
+        self.lease_busy = false;
+        if let Some(l) = &mut self.lease {
+            l.renew_at = now.mono_ms.saturating_add(self.timing.retry_ms);
+        }
+    }
+    pub(super) fn timer(&mut self, now: Now) {
+        if self.lease_expired(now) {
+            self.hit(P::LeaseExpiredOnTimer);
+            self.stop("lease expired");
+            return;
+        }
+        let due: Vec<_> = self
+            .pending
+            .iter()
+            .filter(|(_, (t, _))| *t <= now.mono_ms)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in due {
+            self.complete(now, id, Response::Failed("deadline elapsed".into()));
+        }
+        let retries: Vec<_> = self
+            .actors
+            .values()
+            .filter_map(|slot| match slot {
+                Slot::Held(a) if a.retry_at.is_some_and(|t| t <= now.mono_ms) => {
+                    Some(a.activation.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        for activation in retries {
+            self.hit(P::CheckRetried);
+            self.progress(now, &activation);
+        }
+        if let Some(l) = &self.lease
+            && !self.lease_busy
+            && l.renew_at <= now.mono_ms
+        {
+            let Some(revision) = l.record.revision.checked_add(1) else {
+                self.stop("lease revision exhausted");
+                return;
+            };
+            self.propose_lease(now, Condition::Matches(l.etag.clone()), revision);
+        }
+    }
+}

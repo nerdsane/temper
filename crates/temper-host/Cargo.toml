@@ -1,0 +1,15 @@
+[package]
+name = "temper-host"
+version = "0.1.0"
+description = "Runs the actor machine on the pinned runtime"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+temper-kernel = { path = "../temper-kernel" }
+temperd-execution = { path = "../../vendor/temperd/crates/execution" }
+temperd-ownership = { path = "../../vendor/temperd/crates/ownership" }

@@ -1,0 +1,18 @@
+check: planted_step_fails_the_run
+must-say: an answer leaves from a dead node: seed 0 went uncaught
+why: A node that died keeps what passed its check, and may still answer.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -483,9 +483,7 @@ impl Protocol {
+     fn crash(&mut self, node: u64) {
+         self.roles.retain(|(on, _), _| *on != node);
+         let leaving = &mut self.leaving;
+-        leaving.answers.retain(|(on, _, _)| *on != node);
+-        leaving.sends.retain(|(on, _, _)| *on != node);
+-        leaving.told.retain(|(on, _, _)| *on != node);
++        let _ = leaving;
+     }
+ 
+     /// `Unload(n, a)`, or a node finding it has lost the actor: nothing of the actor is on its way

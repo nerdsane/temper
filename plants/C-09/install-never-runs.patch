@@ -1,0 +1,16 @@
+check: faults_stay_on_through_an_install_and_a_roll
+why: An install is asked for and its request is never sent.
+
+diff --git a/crates/temper-sim/src/roll.rs b/crates/temper-sim/src/roll.rs
+index b9803c0..9f99a4f 100644
+--- a/crates/temper-sim/src/roll.rs
++++ b/crates/temper-sim/src/roll.rs
+@@ -173,6 +173,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+         let request = scenario.begin_install(&mut self.work)?;
+         let node = from[self.work.choose(from.len())];
+         self.pending_install = Some((self.next_call + 1, request.body.clone()));
+-        Some(self.send_step(node, self.next_call + 1, request))
++        let _ = (node, request);
++        None
+     }
+ }

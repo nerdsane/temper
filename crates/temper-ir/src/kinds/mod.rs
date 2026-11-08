@@ -1,0 +1,209 @@
+//! The IR's closed set of kinds, each with its stated proof method (S-IR-04).
+//!
+//! The kinds are closed after the corpus pass, so a new kind is a SPEC change, and
+//! `checks/49-ir-vocabulary` holds this file to SPEC's list. A skin brings no kind of its own. A
+//! statechart's nested states, regions, history and entry or exit behaviour are the Temper library's
+//! shorthand, flattened by its written rules before they reach this: a superstate is a named set of
+//! statuses, a region is a second payload-free field, history is an explicit field, entry or exit
+//! behaviour is a helper the apply definitions call, and a delayed transition is the one timer kind.
+//! Authors define and people see statecharts, and every tool verifies the flat machine here.
+//!
+//! Only `temper-step` and the obligation builder interpret these, computing a next record or an
+//! obligation. Every other reader only reads the typed lists on `App`.
+
+pub mod action;
+pub mod converter;
+pub mod door;
+pub mod expr;
+pub mod message;
+pub mod module;
+pub mod policy;
+pub mod principal;
+pub mod record;
+pub mod rule;
+pub mod timer;
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::limits::{Bytes, Count};
+use crate::values::Name;
+use action::{Action, Sources};
+use converter::Converter;
+use door::Door;
+use message::Import;
+use module::ModuleContract;
+use policy::Policy;
+use record::Record;
+use rule::Rule;
+use timer::Timer;
+
+/// The closed set of kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Record,
+    Action,
+    Rule,
+    Timer,
+    Message,
+    Door,
+    ModuleContract,
+    Converter,
+    Policy,
+    PrincipalAndCause,
+}
+
+/// Every kind, in the order the loader reads them: what an action names, a record's check has settled.
+pub const KINDS: [Kind; 10] = [
+    Kind::Record,
+    Kind::Action,
+    Kind::Rule,
+    Kind::Timer,
+    Kind::Message,
+    Kind::Door,
+    Kind::ModuleContract,
+    Kind::Converter,
+    Kind::Policy,
+    Kind::PrincipalAndCause,
+];
+
+/// How a kind is proved, and what is checked of it at proof time. There is no method that passes a
+/// kind unchecked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProofMethod {
+    /// The loader's kind and mark checks.
+    LoaderKindAndMarkChecks,
+    /// The obligation builder runs the one step over solver terms for every rule, a vacuity witness is
+    /// replayed through the step, and the action matches its template.
+    StepObligationsVacuityWitnessAndTemplate,
+    /// Exploring first and then a proof the small checker accepts (S-VERIFY-03). A rule whose reads stay
+    /// inside one actor is also checked on every move (S-VERIFY-06), and a liveness rule goes by a
+    /// leads-to outline over the one fairness predicate.
+    ExploreThenCheckedProof,
+    /// A separate later move of the obligations (S-WORK-12), a cron's next time being a pure function.
+    SeparateLaterMove,
+    /// A separate later move treated as a Door: applied, refused and unknown are inputs of the
+    /// obligations, with a stand-in for seeds, and an inbound message is any caller of kind app that
+    /// policy permits.
+    SeparateLaterMoveAsDoor,
+    /// The loader's mark checks, with every outcome (answered, failed, unknown, refused) an input of
+    /// the obligations.
+    LoaderMarkChecksWithOutcomesAsInputs,
+    /// Verus against its generated specification (S-MODULE-08), its answer being any value the contract
+    /// allows.
+    VerusAgainstGeneratedSpecification,
+    /// The obligation over the old and new IR, plus a run through the step on the touched records
+    /// (S-EVOLVE-02).
+    ObligationOverOldAndNewIrAndStepRun,
+    /// The differential between the prover's encoding and Cedar (S-VERIFY-05) and the raising proof
+    /// (S-POLICY-03).
+    CedarDifferentialAndRaisingProof,
+    /// The step's types, which only the kernel builds.
+    StepTypesOnlyTheKernelBuilds,
+}
+
+impl Kind {
+    pub const fn proof_method(self) -> ProofMethod {
+        match self {
+            Kind::Record => ProofMethod::LoaderKindAndMarkChecks,
+            Kind::Action => ProofMethod::StepObligationsVacuityWitnessAndTemplate,
+            Kind::Rule => ProofMethod::ExploreThenCheckedProof,
+            Kind::Timer => ProofMethod::SeparateLaterMove,
+            Kind::Message => ProofMethod::SeparateLaterMoveAsDoor,
+            Kind::Door => ProofMethod::LoaderMarkChecksWithOutcomesAsInputs,
+            Kind::ModuleContract => ProofMethod::VerusAgainstGeneratedSpecification,
+            Kind::Converter => ProofMethod::ObligationOverOldAndNewIrAndStepRun,
+            Kind::Policy => ProofMethod::CedarDifferentialAndRaisingProof,
+            Kind::PrincipalAndCause => ProofMethod::StepTypesOnlyTheKernelBuilds,
+        }
+    }
+}
+
+/// The sentence a guard or a rule is written with, which the policy sheet shows (S-POLICY-08).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sentence(pub String);
+
+impl Sentence {
+    pub fn is_blank(&self) -> bool {
+        self.0.trim().is_empty()
+    }
+}
+
+/// One app's IR: a typed list per kind that has declarations, plus its own limits, which add no kind.
+/// Principal and cause have no list, since no app declares one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct App {
+    pub records: Vec<Record>,
+    pub actions: Vec<Action>,
+    pub rules: Vec<Rule>,
+    pub timers: Vec<Timer>,
+    /// Message to another app: the imports. Each send is a follow-on of its action.
+    pub imports: Vec<Import>,
+    pub doors: Vec<Door>,
+    pub module_contracts: Vec<ModuleContract>,
+    pub converters: Vec<Converter>,
+    pub policy: Policy,
+    pub limits: Vec<BundleLimit>,
+}
+
+/// The limits a bundle may declare, each under an operator ceiling (S-TENANT-03).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BundleLimit {
+    ModuleFuel { module: Name, fuel: Count },
+    ModuleMemory { module: Name, memory: Bytes },
+    ModuleCalls { module: Name, calls: Count },
+    ChainBound { follow_ons: Count },
+    BlobSize { record: Name, field: Name, size: Bytes },
+}
+
+impl App {
+    pub fn record(&self, name: &Name) -> Option<&Record> {
+        self.records.iter().find(|record| record.name == *name)
+    }
+
+    pub fn action(&self, name: &Name) -> Option<&Action> {
+        self.actions.iter().find(|action| action.name == *name)
+    }
+
+    pub fn timer(&self, name: &Name) -> Option<&Timer> {
+        self.timers.iter().find(|timer| timer.name == *name)
+    }
+
+    pub fn import(&self, alias: &Name) -> Option<&Import> {
+        self.imports.iter().find(|import| import.alias == *alias)
+    }
+
+    pub fn door(&self, name: &Name) -> Option<&Door> {
+        self.doors.iter().find(|door| door.name() == name)
+    }
+
+    /// The type at the top of a record type's entity group: its furthest owner, or itself. A list that
+    /// names a cycle ends after one walk through every type, and the loader refuses it.
+    pub fn group_root<'a>(&'a self, record: &'a Name) -> &'a Name {
+        let mut current = record;
+        for _ in &self.records {
+            match self.record(current).and_then(|found| found.parent.as_ref()) {
+                Some(parent) => current = parent,
+                None => break,
+            }
+        }
+        current
+    }
+
+    /// Do records of these two types live in one entity group, and so one actor?
+    pub fn same_group(&self, one: &Name, other: &Name) -> bool {
+        self.group_root(one) == self.group_root(other)
+    }
+
+    /// A record type's final statuses: those no action leaves (S-IR-04).
+    pub fn final_statuses<'a>(&'a self, record: &'a Record) -> Vec<&'a Name> {
+        let is_left = |status: &Name| {
+            self.actions.iter().any(|action| {
+                action.record == record.name
+                    && matches!(&action.sources, Sources::Statuses(from) if from.contains(status))
+            })
+        };
+        let statuses = record.statuses().into_iter().flat_map(|statuses| statuses.keys());
+        statuses.filter(|status| !is_left(status)).collect()
+    }
+}

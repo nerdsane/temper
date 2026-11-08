@@ -1,0 +1,13 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -155,7 +155,9 @@
+ 
+ /-- Is a follow-on due, by the context's time? -/
+ def isDue (queued : Queued) (context : Row) : Bool :=
+-  decide (queued.dueAt ≤ context nowField)
++  let _ := queued
++  let _ := context
++  true
+ 
+ /-- The world with a step's follow-on taken off the queue. A delivered follow-on and a given-up
+ follow-on are both over, whether or not the move they lead to is refused. -/

@@ -1,0 +1,16 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-RECHECK
+why: Every read of an epoch record is recorded as finding its reader, whatever the store holds.
+
+diff --git a/crates/temper-sim/src/recording.rs b/crates/temper-sim/src/recording.rs
+--- a/crates/temper-sim/src/recording.rs
++++ b/crates/temper-sim/src/recording.rs
+@@ -271,7 +271,7 @@ impl Recording {
+     fn store_did<A: Actor>(store: AtTheStore, cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
+         match store {
+             AtTheStore::ReadsEpochRecord { request, actor } => {
+-                let found = cluster.owner_of(&actor).as_ref().map(found_of);
++                let found = Some(EpochRecord { owner: Some(holder(request.process)), epoch: cluster.owner_of(&actor).map_or(0, |owner| owner.epoch) });
+                 steps.push(ProtocolStep::ReadEpochRecord {
+                     read: read_id(request),
+                     actor,

@@ -1,0 +1,16 @@
+check: 72-trace-check-against-the-model
+must-say: and the copy refuses
+why: The copy of the protocol drifts from the log model: it refuses a check of one outcome, which the model's Recheck allows.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -876,7 +876,7 @@ impl Protocol {
+             "G-RECHECK",
+             "{hold:?} let outcomes go, and the node no longer holds the actor under it"
+         );
+-        when!(!tickets.is_empty(), "G-RECHECK", "{hold:?} let nothing go");
++        when!(tickets.len() > 1, "G-RECHECK", "{hold:?} let nothing go");
+         let area = self.area.get(&(hold.actor.clone(), hold.epoch));
+         let log = self.holds.entry(hold.clone()).or_default();
+         for ticket in tickets {

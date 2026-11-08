@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The translation from an app to its logic questions is proved in Lean: valid questions mean the rule holds
+# on every run, for any number of records. This runs that proof's own check: the proof builds, it rests on
+# nothing but Lean's three standard axioms, Lean's kernel replays it, and every planted bug under
+# proofs/lean/translation/plants breaks what it must. It reads no Rust, so it says nothing yet of whether the
+# step means what the proof's model means, and C-12 has no plant here, so its row stays not met.
+# Exit 1 means the proof or a planted bug failed, and exit 2 means this could not run.
+# covers = ["C-12"]
+# route = "proven"
+set -uo pipefail
+
+lean="$HOME/dd/temper-v2-records/work/scratch/checker-design/proof-approach-1107/tools/lean/lean-4.34.0-linux/bin"
+if [ ! -x "$lean/lean" ]; then
+    echo "lean-translation: no Lean at $lean" >&2
+    exit 2
+fi
+# The gate has already put this check in a memory-limited box.
+TRANSLATION_CHECK_BOXED=1 LEAN_BIN="$lean" exec proofs/lean/translation/check.sh

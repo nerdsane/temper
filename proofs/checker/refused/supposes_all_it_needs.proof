@@ -1,0 +1,4 @@
+(proves @this)
+(suppose @not_p (not p))
+(suppose @p p)
+(step @done contra (@p @not_p) () false)

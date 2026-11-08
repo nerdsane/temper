@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -194,7 +194,7 @@
+       match queued.giveUpAction with
+       | some name =>
+         match app.actionNamed name with
+-        | some action => some ⟨action, queued.target, answer, context⟩
++        | some action => some ⟨action, 0, answer, context⟩
+         | none => none
+       | none => none
+     | none => none

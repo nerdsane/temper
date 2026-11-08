@@ -1,0 +1,518 @@
+//! What the program did, in the protocol's words: each thing the store did, the executor reported and
+//! the production nodes said on a step of the run becomes the protocol step it is. This is the only
+//! place that reads the runtime for the trace check (C-11). It reads, and it changes nothing.
+//!
+//! What the store did is read from the store, not from what any node says of it: a landed write is an
+//! object in the bucket that was not there before. What a caller hears is read from the router, which
+//! is where it hears it: `Output::Respond` and `Output::Finish`, not only Execution's `Reply`.
+use crate::protocol::{Down, EpochRecord, Heard, Hold, Holder, LetGo, Load, ProtocolStep, ReadId, Says, Sent};
+use std::collections::{BTreeMap, BTreeSet};
+use temperd_dst::replay::{parse_file_key, rebuild_commit};
+use temperd_dst::{Cluster, IoId, Notice, Step};
+use temperd_execution::actor::Actor;
+use temperd_execution::engine::{Done, Output as EngineOutput, Work};
+use temperd_execution::{Outcome, Outgoing};
+use temperd_messaging::SendError;
+use temperd_messaging::router::Output;
+use temperd_messaging::wire::answer::Kind;
+use temperd_ownership::store::Operation;
+use temperd_ownership::{Activation, Effect, Owner, Process, RequestId};
+
+/// What it takes to name a step across the run: the nodes that were up, and what each run has said.
+#[derive(Debug, Default)]
+pub struct Recording {
+    nodes_up: BTreeSet<u64>,
+    /// The hold each run belongs to, by node and work.
+    runs: BTreeMap<(u64, u64), Hold>,
+    /// What each run returned to send, by node and work, until it commits.
+    returned: BTreeMap<(u64, u64), Vec<Sent>>,
+    /// Nodes whose disk has changed where it lay. A fault did that, and no commit, so what such a
+    /// database shows says nothing about S-COMMIT-01.
+    damaged: BTreeSet<u64>,
+}
+
+/// What shows only before a step runs: what is on its way, and the store as it stood.
+#[derive(Debug, Default)]
+pub struct Before {
+    store: Option<AtTheStore>,
+    report: Option<Report>,
+    /// A commit about to run: its hold, and what the database shows with the run still open.
+    commit: Option<(Hold, u64)>,
+}
+
+/// A bucket request this step applies.
+#[derive(Debug)]
+enum AtTheStore {
+    ReadsEpochRecord {
+        request: RequestId,
+        actor: String,
+    },
+    WritesEpochRecord {
+        actor: String,
+        was: Option<Owner>,
+    },
+    PutsFile {
+        request: RequestId,
+        key: String,
+        there: bool,
+    },
+}
+
+/// What a work reports in this step.
+#[derive(Debug)]
+enum Report {
+    Returned(Vec<Sent>),
+    /// Its transaction ended, at this commit.
+    Ended(u64),
+}
+
+const fn holder(process: Process) -> Holder {
+    Holder {
+        node: process.node,
+        boot: process.boot,
+    }
+}
+fn hold(activation: &Activation) -> Hold {
+    Hold {
+        holder: holder(activation.holder),
+        actor: activation.actor.clone(),
+        epoch: activation.epoch,
+    }
+}
+const fn read_id(request: RequestId) -> ReadId {
+    ReadId {
+        reader: holder(request.process),
+        sequence: request.sequence,
+    }
+}
+/// The actor a key's `actors/<segment>` names, undoing `actor_segment`.
+fn actor_named(prefix: &str) -> Option<String> {
+    let segment = prefix.strip_prefix("actors/")?;
+    let mut bytes = vec![];
+    let mut rest = segment.bytes();
+    while let Some(byte) = rest.next() {
+        if byte == b'%' {
+            let (high, low) = (char::from(rest.next()?), char::from(rest.next()?));
+            bytes.push(u8::try_from(high.to_digit(16)? * 16 + low.to_digit(16)?).ok()?);
+        } else {
+            bytes.push(byte);
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+fn sent(message: &Outgoing) -> Sent {
+    Sent {
+        to: message.to.clone(),
+        id: message.id,
+    }
+}
+fn digest(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+fn says_reply(reply: &[u8]) -> Says {
+    Says {
+        error: false,
+        digest: digest(reply),
+    }
+}
+fn says_error(error: &str) -> Says {
+    Says {
+        error: true,
+        digest: digest(error.as_bytes()),
+    }
+}
+fn says_outcome(outcome: &Outcome) -> Option<Says> {
+    match outcome {
+        Outcome::Ok(reply) => Some(says_reply(reply)),
+        Outcome::HandlerError(error) => Some(says_error(error)),
+        // A typed unknown says nothing took effect for certain, so it needs no check to leave.
+        Outcome::Unknown(_) => None,
+    }
+}
+fn says_result(result: &Result<Vec<u8>, SendError>) -> Option<Says> {
+    match result {
+        Ok(reply) => Some(says_reply(reply)),
+        Err(SendError::Handler(error)) => Some(says_error(error)),
+        // These say it never ran, or that nobody knows.
+        Err(SendError::NeverRan(_) | SendError::Unknown(_)) => None,
+    }
+}
+
+/// What this step is about to do, read before it runs.
+pub fn before_step<A: Actor>(step: &Step, cluster: &Cluster<A>) -> Before {
+    let mut before = Before::default();
+    match step {
+        Step::Apply(id) => {
+            let op = cluster.operations().find_map(|(on, op, _)| (on == *id).then_some(op));
+            before.store = op.and_then(|op| at_the_store(*id, op, cluster));
+        }
+        Step::Report(node, work) => {
+            before.report = cluster.report_on_its_way(*node, *work).and_then(|done| match done {
+                Done::Returned { sends, .. } => Some(Report::Returned(sends.iter().map(sent).collect())),
+                Done::Committed { seq, .. } | Done::RolledBack { seq, .. } => Some(Report::Ended(*seq)),
+                _ => None,
+            });
+        }
+        Step::Work(node, work) => {
+            before.commit = cluster.commit_on_its_way(*node, *work).and_then(|activation| {
+                let rows = cluster.rows_digest(*node, &activation.actor)?;
+                Some((hold(activation), rows))
+            });
+        }
+        _ => {}
+    }
+    before
+}
+
+fn at_the_store<A: Actor>(id: IoId, op: &Operation, cluster: &Cluster<A>) -> Option<AtTheStore> {
+    match (id, op) {
+        (IoId::Core(request), Operation::Get { key }) => {
+            let actor = actor_named(key.strip_suffix("/owner.json")?)?;
+            Some(AtTheStore::ReadsEpochRecord { request, actor })
+        }
+        (IoId::Core(_), Operation::Put { key, .. }) => {
+            let actor = actor_named(key.strip_suffix("/owner.json")?)?;
+            let was = cluster.owner_of(&actor);
+            Some(AtTheStore::WritesEpochRecord { actor, was })
+        }
+        (IoId::Storage(request), Operation::Put { key, .. }) => Some(AtTheStore::PutsFile {
+            request,
+            key: key.clone(),
+            there: cluster.stored_objects(key).next().is_some(),
+        }),
+        _ => None,
+    }
+}
+
+/// What one area's files in the bucket add up to: the commit their own pages say they hold.
+fn commit_in_the_store<A: Actor>(cluster: &Cluster<A>, actor_prefix: &str, epoch: u64) -> Option<u64> {
+    let prefix = format!("{actor_prefix}/e{epoch}/");
+    let files: BTreeMap<u64, Vec<u8>> = cluster
+        .stored_objects(&prefix)
+        .filter_map(|(key, bytes)| Some((parse_file_key(key)?.txid, bytes.to_vec())))
+        .collect();
+    rebuild_commit(&files).ok()?.map(|(_, commit)| commit)
+}
+
+const fn found_of(owner: &Owner) -> EpochRecord {
+    EpochRecord {
+        owner: match owner.holder {
+            Some(process) => Some(holder(process)),
+            None => None,
+        },
+        epoch: owner.epoch,
+    }
+}
+
+impl Recording {
+    fn rows_of<A: Actor>(&self, node: u64, actor: &str, cluster: &Cluster<A>) -> Option<u64> {
+        if self.damaged.contains(&node) {
+            None
+        } else {
+            cluster.rows_digest(node, actor)
+        }
+    }
+    /// The protocol steps of one step of the run: what the store did, then what the executor's report
+    /// ended, then what the nodes said, in order. A node that dies does so after whatever it said on
+    /// the way. A node that is no longer up has died, by whichever step took it.
+    pub fn steps_of<A: Actor>(
+        &mut self,
+        taken: &Step,
+        before: Before,
+        said: &[(u64, Output)],
+        nodes_up: BTreeSet<u64>,
+        cluster: &Cluster<A>,
+    ) -> Vec<ProtocolStep> {
+        let mut steps = vec![ProtocolStep::Transition];
+        if let Some(store) = before.store {
+            Self::store_did(store, cluster, &mut steps);
+        }
+        match taken {
+            Step::CorruptDisk(node, _) | Step::CorruptDiskBytes(node, _) => {
+                self.damaged.insert(*node);
+            }
+            Step::LoseNode(node) => {
+                self.damaged.remove(node);
+            }
+            _ => {}
+        }
+        let ended = self.report(taken, before.report, said, &mut steps);
+        if let (Some((hold, in_run)), Step::Work(node, work)) = (before.commit, taken)
+            && cluster.commit_went_through(*node, *work)
+            && let Some(after) = cluster.rows_digest(*node, &hold.actor)
+        {
+            steps.push(ProtocolStep::Commit { hold, in_run, after });
+        }
+        for (node, output) in said {
+            match output {
+                Output::Engine(output) => self.note(*node, output, ended.as_ref(), cluster, &mut steps),
+                Output::Respond { stream, answer } => {
+                    let says = match &answer.kind {
+                        Some(Kind::Ok(reply)) => Some(says_reply(reply)),
+                        Some(Kind::HandlerError(error)) => Some(says_error(error)),
+                        _ => None,
+                    };
+                    steps.extend(says.map(|says| ProtocolStep::WireAnswer {
+                        node: *node,
+                        stream: *stream,
+                        says,
+                    }));
+                }
+                Output::Finish { result, .. } | Output::DeliveryEnded { result, .. } => {
+                    let from = match taken {
+                        Step::NetAnswer(stream) => Heard::Wire(*stream),
+                        _ => Heard::Here,
+                    };
+                    steps.extend(says_result(result).map(|says| ProtocolStep::CallerHears {
+                        node: *node,
+                        says,
+                        from,
+                    }));
+                }
+                _ => {}
+            }
+        }
+        let gone: Vec<u64> = self.nodes_up.difference(&nodes_up).copied().collect();
+        for node in gone {
+            self.forget(node);
+            steps.push(ProtocolStep::Crash { node, how: Down::Died });
+        }
+        self.nodes_up = nodes_up;
+        steps
+    }
+
+    fn forget(&mut self, node: u64) {
+        self.runs.retain(|(on, _), _| *on != node);
+        self.returned.retain(|(on, _), _| *on != node);
+    }
+
+    fn store_did<A: Actor>(store: AtTheStore, cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
+        match store {
+            AtTheStore::ReadsEpochRecord { request, actor } => {
+                let found = cluster.owner_of(&actor).as_ref().map(found_of);
+                steps.push(ProtocolStep::ReadEpochRecord {
+                    read: read_id(request),
+                    actor,
+                    found,
+                });
+            }
+            AtTheStore::WritesEpochRecord { actor, was } => {
+                let now = cluster.owner_of(&actor);
+                if let (true, Some(record)) = (now != was, now.as_ref().map(found_of)) {
+                    steps.push(ProtocolStep::EpochWritten { actor, record });
+                }
+            }
+            AtTheStore::PutsFile { request, key, there } => {
+                let landed = !there && cluster.stored_objects(&key).next().is_some();
+                let file = parse_file_key(&key);
+                let actor = file.as_ref().and_then(|file| actor_named(&file.actor_prefix));
+                if let (true, Some(file), Some(actor)) = (landed, file, actor) {
+                    steps.push(ProtocolStep::StoreReceive {
+                        hold: Hold {
+                            holder: holder(request.process),
+                            actor,
+                            epoch: file.epoch,
+                        },
+                        file: file.txid,
+                        snapshot: file.snapshot,
+                        commit: commit_in_the_store(cluster, &file.actor_prefix, file.epoch),
+                    });
+                }
+            }
+        }
+    }
+
+    /// What the executor reported in this step. A run's transaction that ended with nothing left
+    /// waiting ended the run. Returns the commit it ended at, and what it sends, for its `Held`.
+    fn report(
+        &mut self,
+        taken: &Step,
+        report: Option<Report>,
+        said: &[(u64, Output)],
+        steps: &mut Vec<ProtocolStep>,
+    ) -> Option<(u64, Vec<Sent>)> {
+        let Step::Report(node, work) = taken else {
+            return None;
+        };
+        let key = (*node, *work);
+        match report? {
+            Report::Returned(sends) => {
+                self.returned.insert(key, sends);
+                None
+            }
+            Report::Ended(commit) => {
+                let sends = self.returned.remove(&key).unwrap_or_default();
+                let run = self.runs.remove(&key)?;
+                let held = said
+                    .iter()
+                    .any(|(_, output)| matches!(output, Output::Engine(EngineOutput::Held { .. })));
+                if !held {
+                    steps.push(ProtocolStep::RunEnds { hold: run });
+                }
+                Some((commit, sends))
+            }
+        }
+    }
+
+    fn note<A: Actor>(
+        &mut self,
+        node: u64,
+        output: &EngineOutput,
+        ended: Option<&(u64, Vec<Sent>)>,
+        cluster: &Cluster<A>,
+        steps: &mut Vec<ProtocolStep>,
+    ) {
+        let step = match output {
+            EngineOutput::Owner(Effect::Restore(activation)) => ProtocolStep::Acquire { hold: hold(activation) },
+            EngineOutput::Notice(Notice::Installed {
+                activation,
+                reused,
+                plan,
+            }) => {
+                let load = match (reused, plan) {
+                    (true, _) => Load::Reused,
+                    (false, None) => Load::New,
+                    (false, Some(plan)) => Load::Restored {
+                        from: plan.epoch,
+                        through: plan.objects.last().map_or(0, |name| name.txid),
+                    },
+                };
+                ProtocolStep::Recover {
+                    hold: hold(activation),
+                    load,
+                }
+            }
+            EngineOutput::Notice(Notice::Built { activation, name, seq }) => ProtocolStep::StageFile {
+                hold: hold(activation),
+                file: name.txid,
+                snapshot: name.snapshot,
+                commit: *seq,
+            },
+            EngineOutput::Work(Work::Start {
+                work,
+                activation,
+                message,
+            }) => {
+                self.runs.insert((node, *work), hold(activation));
+                ProtocolStep::Request {
+                    hold: hold(activation),
+                    message: message.id,
+                    rows: self.rows_of(node, &activation.actor, cluster),
+                }
+            }
+            EngineOutput::Work(Work::StartTimer {
+                work,
+                activation,
+                now_ms,
+            }) => {
+                self.runs.insert((node, *work), hold(activation));
+                steps.push(ProtocolStep::StartFire {
+                    hold: hold(activation),
+                    rows: self.rows_of(node, &activation.actor, cluster),
+                });
+                // Which timer it is shows in its own transaction, which has just begun.
+                let Some(firing) = cluster.firing_of(node, *work) else {
+                    return;
+                };
+                let rows = cluster.timers_now(node, &activation.actor).unwrap_or_default();
+                let row = rows
+                    .iter()
+                    .find(|row| row.name == firing.name && row.generation == firing.generation);
+                ProtocolStep::Fires {
+                    hold: hold(activation),
+                    timer: firing.name.clone(),
+                    deadline: row.map(|row| row.deadline_ms),
+                    now: *now_ms,
+                }
+            }
+            // A library run has no author code: it spends a timer's retry or tidies a timer's entry.
+            EngineOutput::Work(Work::StartLibrary { work, activation, .. }) => {
+                self.runs.insert((node, *work), hold(activation));
+                ProtocolStep::StartFire {
+                    hold: hold(activation),
+                    rows: self.rows_of(node, &activation.actor, cluster),
+                }
+            }
+            EngineOutput::Held {
+                activation,
+                ticket,
+                message,
+                ..
+            } => {
+                let (commit, sends) = ended.cloned().unwrap_or_default();
+                ProtocolStep::Stage {
+                    hold: hold(activation),
+                    ticket: *ticket,
+                    message: *message,
+                    commit,
+                    database: cluster.commit_now(node, &activation.actor),
+                    sends,
+                }
+            }
+            EngineOutput::Notice(Notice::Bound {
+                activation,
+                reply,
+                txid,
+            }) => ProtocolStep::Bind {
+                hold: hold(activation),
+                ticket: *reply,
+                file: *txid,
+            },
+            EngineOutput::Notice(Notice::Durable { activation, txid }) => ProtocolStep::Durable {
+                hold: hold(activation),
+                file: *txid,
+            },
+            EngineOutput::Owner(Effect::Release {
+                check,
+                activation,
+                replies,
+            }) => ProtocolStep::Recheck {
+                hold: hold(activation),
+                read: read_id(*check),
+                tickets: replies.clone(),
+            },
+            EngineOutput::Reply { message, outcome } => {
+                let Some(says) = says_outcome(outcome) else {
+                    return;
+                };
+                ProtocolStep::Answer {
+                    node,
+                    message: *message,
+                    says,
+                }
+            }
+            EngineOutput::Deliver { from, message } => ProtocolStep::SendLeaves {
+                node,
+                actor: from.clone(),
+                sent: sent(message),
+            },
+            EngineOutput::Owner(Effect::Unload { actor, .. }) => ProtocolStep::Unload {
+                node,
+                actor: actor.clone(),
+                how: LetGo::Lost,
+            },
+            EngineOutput::Owner(Effect::Evicted(activation)) => ProtocolStep::Unload {
+                node,
+                actor: activation.actor.clone(),
+                how: LetGo::Evicted,
+            },
+            EngineOutput::Owner(Effect::HandedOff(activation)) => ProtocolStep::Unload {
+                node,
+                actor: activation.actor.clone(),
+                how: LetGo::HandedOff,
+            },
+            // A process that stopped holds nothing and answers nothing, as after a crash.
+            EngineOutput::Owner(Effect::Stopped(_)) => {
+                self.forget(node);
+                ProtocolStep::Crash {
+                    node,
+                    how: Down::Stopped,
+                }
+            }
+            _ => return,
+        };
+        steps.push(step);
+    }
+}

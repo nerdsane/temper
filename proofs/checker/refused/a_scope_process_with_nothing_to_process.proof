@@ -1,0 +1,3 @@
+(proves @this)
+(assume @either (or p q))
+(step @nothing process_scope (@either) ((or p q)))

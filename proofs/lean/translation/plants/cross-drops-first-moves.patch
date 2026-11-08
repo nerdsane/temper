@@ -1,0 +1,13 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -141,8 +141,8 @@
+     List Question :=
+   singleRecordQuestions app leftType leftHelper nothingMore ++
+   singleRecordQuestions app rightType rightHelper nothingMore ++
+-  (actionsOn app leftType).map (keepsPairOnLeft holds rightHelper) ++
+-  (actionsOn app rightType).map (keepsPairOnRight holds leftHelper)
++  ((actionsOn app leftType).filter (·.startsOnExisting)).map (keepsPairOnLeft holds rightHelper) ++
++  ((actionsOn app rightType).filter (·.startsOnExisting)).map (keepsPairOnRight holds leftHelper)
+ 
+ /-- What a step rule reads, as terms. -/
+ def beforeAndAfterReads (before after : RowTerms) : BeforeAndAfter → RowTerms

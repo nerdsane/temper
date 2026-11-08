@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -151,7 +151,7 @@
+   | some view =>
+     { records := putRow world.records move.action.recordType move.target
+         (applyEffects move.action.effects view (view .record))
+-      pending := world.pending ++ move.action.followOns.map (arm view move.target) }
++      pending := move.action.followOns.map (arm view move.target) }
+ 
+ /-- Is a follow-on due, by the context's time? -/
+ def isDue (queued : Queued) (context : Row) : Bool :=

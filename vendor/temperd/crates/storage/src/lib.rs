@@ -1,0 +1,51 @@
+//! Actor storage: one SQLite file per actor on the owner's disk, streamed to the
+//! bucket as an ordered history that any node can rebuild the database from.
+//!
+//! - [`core::Storage`] decides what happens next. It does no I/O and reads no clock.
+//! - [`db::ActorDb`] is the real SQLite database and the capturer that copies
+//!   commits out of its write-ahead log.
+//! - [`local::LocalActors`] holds the databases on one node, and does the file work
+//!   [`node::Node`] asks for.
+//! - [`ltx`] is the change file format, which is LTX, and `wal` reads SQLite's log.
+//! - [`node::Node`] joins this crate's core to the ownership core, for one process.
+pub mod core;
+pub mod db;
+pub mod local;
+pub mod ltx;
+mod lz4_block;
+pub mod names;
+pub mod node;
+mod wal;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Config {
+    /// Upload a fresh snapshot after this many change files.
+    pub snapshot_files: u64,
+    /// Or after this many bytes of change files.
+    pub snapshot_bytes: u64,
+    /// The capturer checkpoints when the log reaches this many pages.
+    pub checkpoint_pages: usize,
+    /// Or when this long has passed since its last checkpoint.
+    pub checkpoint_ms: u64,
+    /// A transaction that would grow the database past this fails.
+    pub max_db_bytes: u64,
+    pub retry_base_ms: u64,
+    pub retry_max_ms: u64,
+    /// The ownership core's timeouts. A storage request's limit starts from its request time.
+    pub timing: temperd_ownership::Timing,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            snapshot_files: 256,
+            snapshot_bytes: 32 << 20,
+            checkpoint_pages: 1000,
+            checkpoint_ms: 60_000,
+            max_db_bytes: 256 << 20,
+            retry_base_ms: 100,
+            retry_max_ms: 5_000,
+            timing: temperd_ownership::Timing::default(),
+        }
+    }
+}

@@ -1,0 +1,159 @@
+//! Object names in the bucket, and the restore's choice among them.
+//!
+//! `actors/account-42/e7/13` is a change file. `actors/account-42/e7/13.snapshot`
+//! is a snapshot. Both forms share one TXID sequence, so a listing alone tells a
+//! restore which object to start from without downloading anything.
+use temperd_ownership::actor_prefix;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Name {
+    pub epoch: u64,
+    pub txid: u64,
+    pub snapshot: bool,
+}
+
+/// What every epoch folder of this actor starts with. The owner record is not under it.
+#[must_use]
+pub fn list_prefix(actor: &str) -> String {
+    format!("{}/e", actor_prefix(actor))
+}
+#[must_use]
+pub fn object_key(actor: &str, n: Name) -> String {
+    let suffix = if n.snapshot { ".snapshot" } else { "" };
+    format!("{}{}/{}{suffix}", list_prefix(actor), n.epoch, n.txid)
+}
+#[must_use]
+pub fn parse_key(actor: &str, key: &str) -> Option<Name> {
+    let (epoch, file) = key.strip_prefix(&list_prefix(actor))?.split_once('/')?;
+    let (txid, snapshot) = match file.strip_suffix(".snapshot") {
+        Some(t) => (t, true),
+        None => (file, false),
+    };
+    Some(Name {
+        epoch: number(epoch)?,
+        txid: number(txid)?,
+        snapshot,
+    })
+}
+fn number(s: &str) -> Option<u64> {
+    // Exactly the form object_key writes, so one object has one name.
+    (!s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| s.parse().ok())
+        .flatten()
+}
+
+/// Which objects a restore downloads, in the order it applies them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub epoch: u64,
+    pub objects: Vec<Name>,
+}
+
+/// Newest epoch with a TXID 1. Within it, the unbroken run from TXID 1. Within that,
+/// the newest snapshot and the files after it.
+///
+/// Nothing after a gap is applied: a listing is not a point-in-time view, so it can
+/// show TXID 3 without TXID 2. A TXID present under both key forms cannot happen under
+/// the protocol. If it does, the run stops before it. Returns `None` when no epoch has
+/// a TXID 1, which means the actor is new.
+#[must_use]
+pub fn plan_restore(listed: &[Name]) -> Option<Plan> {
+    let epoch = listed
+        .iter()
+        .filter(|n| n.txid == 1)
+        .map(|n| n.epoch)
+        .max()?;
+    let mut files: Vec<Name> = listed
+        .iter()
+        .filter(|n| n.epoch == epoch)
+        .copied()
+        .collect();
+    files.sort_unstable();
+    let mut run = vec![];
+    for (index, (want, file)) in (1_u64..).zip(&files).enumerate() {
+        let doubled = files
+            .get(index + 1)
+            .is_some_and(|next| next.txid == file.txid);
+        if file.txid != want || doubled {
+            break;
+        }
+        run.push(*file);
+    }
+    let start = run.iter().rposition(|f| f.snapshot).unwrap_or(0);
+    Some(Plan {
+        epoch,
+        objects: run.get(start..).unwrap_or(&[]).to_vec(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn f(epoch: u64, txid: u64) -> Name {
+        Name {
+            epoch,
+            txid,
+            snapshot: false,
+        }
+    }
+    fn s(epoch: u64, txid: u64) -> Name {
+        Name {
+            epoch,
+            txid,
+            snapshot: true,
+        }
+    }
+
+    #[test]
+    fn keys_round_trip_and_reject_other_forms() {
+        for n in [f(7, 13), s(7, 13), s(1, 1)] {
+            assert_eq!(parse_key("a/b", &object_key("a/b", n)), Some(n));
+        }
+        assert_eq!(
+            object_key("account-42", f(7, 13)),
+            "actors/account-42/e7/13"
+        );
+        assert_eq!(
+            object_key("account-42", s(7, 13)),
+            "actors/account-42/e7/13.snapshot"
+        );
+        for key in [
+            "actors/a/owner.json",
+            "actors/a/e7/013",
+            "actors/a/e07/13",
+            "actors/a/e7/",
+            "actors/a/e7/13.snap",
+            "actors/ab/e7/13",
+        ] {
+            assert_eq!(parse_key("a", key), None, "{key}");
+        }
+    }
+    #[test]
+    fn newest_epoch_with_a_first_file_even_when_an_older_one_is_longer() {
+        let listed = [s(6, 1), f(6, 2), f(6, 3), f(7, 2), s(5, 1), s(7, 1)];
+        assert_eq!(plan_restore(&listed).unwrap().epoch, 7);
+        // Epoch 8's owner died before its snapshot was stored.
+        let listed = [s(7, 1), f(7, 2), f(8, 2)];
+        assert_eq!(plan_restore(&listed).unwrap().epoch, 7);
+    }
+    #[test]
+    fn stops_at_the_first_gap_and_starts_from_the_newest_snapshot() {
+        let listed = [s(7, 1), f(7, 2), f(7, 4), f(7, 5)];
+        assert_eq!(plan_restore(&listed).unwrap().objects, [s(7, 1), f(7, 2)]);
+        let listed = [s(7, 1), f(7, 2), s(7, 3), f(7, 4)];
+        assert_eq!(plan_restore(&listed).unwrap().objects, [s(7, 3), f(7, 4)]);
+        // A snapshot after a gap is not usable either.
+        let listed = [s(7, 1), f(7, 2), s(7, 4)];
+        assert_eq!(plan_restore(&listed).unwrap().objects, [s(7, 1), f(7, 2)]);
+    }
+    #[test]
+    fn a_txid_under_both_key_forms_stops_the_run_before_it() {
+        let listed = [s(7, 1), f(7, 2), s(7, 2), f(7, 3)];
+        assert_eq!(plan_restore(&listed).unwrap().objects, [s(7, 1)]);
+    }
+    #[test]
+    fn no_first_file_anywhere_means_a_new_actor() {
+        assert_eq!(plan_restore(&[]), None);
+        assert_eq!(plan_restore(&[f(3, 2)]), None);
+    }
+}

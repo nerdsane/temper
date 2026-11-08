@@ -1,0 +1,22 @@
+[package]
+name = "temperd-messaging"
+description = "Carries a message to the node that owns its actor, and says whether it may have run. Sans-I/O."
+version.workspace = true
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "deny"
+
+[dependencies]
+prost = "0.14"
+temperd-execution = { path = "../execution" }
+temperd-ownership = { path = "../ownership" }
+temperd-probe = { path = "../probe" }
+temperd-storage = { path = "../storage" }
+
+[dev-dependencies]
+serde_json = "1"

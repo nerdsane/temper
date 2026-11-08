@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Core crates are no_std on every target, declare no features, depend only on each other, name no
+# std, and build for a target with no operating system.
+# covers = ["C-02"]
+# route = "structure"
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- core-build

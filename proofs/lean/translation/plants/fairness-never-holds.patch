@@ -1,0 +1,14 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -227,9 +227,8 @@
+ row behind a held one, since a release is a person's move. No row is ever held here, and this asks
+ every row to end. A run the explorer calls fair because a row waits for a release is outside this
+ predicate, so a liveness proof here says nothing about it. `Translation.lean` says what that leaves. -/
+-def EverythingQueuedEnds (app : App) (run : Nat → Step) : Prop :=
+-  ∀ n queued, queued ∈ (worldAt app run n).pending →
+-    ∃ m, n ≤ m ∧ Ends (worldAt app run m) (run m) queued
++def EverythingQueuedEnds (_app : App) (_run : Nat → Step) : Prop :=
++  False
+ 
+ /-- What a step rule says of one committed move: `stored` is what the move's record held before it,
+ and `after` what the move leaves. -/

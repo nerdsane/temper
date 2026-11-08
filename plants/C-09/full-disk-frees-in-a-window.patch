@@ -1,0 +1,17 @@
+check: faults_stay_on_through_an_install_and_a_roll
+why: A full disk gets its room back after one refusal inside an install or a roll.
+
+diff --git a/crates/temper-sim/src/sustained.rs b/crates/temper-sim/src/sustained.rs
+index d8e4d6f..dcab446 100644
+--- a/crates/temper-sim/src/sustained.rs
++++ b/crates/temper-sim/src/sustained.rs
+@@ -272,6 +272,9 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+                 if self.booted_full.contains(&node) {
+                     self.sustained.refused_after_boot += refused;
+                 }
++                if self.installing || self.roll.is_some() {
++                    self.full.insert(node, 0);
++                }
+             }
+         }
+     }

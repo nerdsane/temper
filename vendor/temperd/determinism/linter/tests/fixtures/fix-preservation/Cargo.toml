@@ -1,0 +1,40 @@
+# Fixture asserting that `fix` touches machine-applicable sites and nothing else. The
+# expected output is committed beside the source, so an accidental widening of
+# what gets auto-applied fails CI.
+[package]
+name = "determinism-linter-fix-preservation"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+temper-sdk = { path = "TEMPER_SDK_PATH" }
+# Present so the fixture can exercise the randomness rules.
+rand = "0.9"
+
+[lints]
+workspace = true
+
+[workspace.lints.clippy]
+# Enable every active Clippy group, including all opt-in checks.
+# Lower priority lets individual lint settings override these groups.
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+restriction = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+
+# Resolve opposing conventions while retaining all other group checks.
+blanket_clippy_restriction_lints = "allow"
+implicit_return = "allow"
+missing_trait_methods = "allow"
+pattern_type_mismatch = "allow"
+pub_with_shorthand = "allow"
+self_named_module_files = "allow"
+semicolon_outside_block = "allow"
+separated_literal_suffix = "allow"
+
+[workspace.lints.rust]
+unknown_lints = "allow"

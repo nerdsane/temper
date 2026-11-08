@@ -1,0 +1,3 @@
+(proves @this)
+(assume @nothing false)
+(step @done eq_resolve (@nothing @nothing) ())

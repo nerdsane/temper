@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -135,7 +135,7 @@
+     | .ownRecord => ownId
+     | .recordAt id => id.eval view
+   dueAt := followOn.dueAt.eval view
+-  input := applyEffects followOn.input view blankRow
++  input := blankRow
+   answeredOutside := followOn.answeredOutside
+ 
+ /-- One table with one row replaced. -/

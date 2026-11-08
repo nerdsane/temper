@@ -1,0 +1,15 @@
+; A payload-free sum as a status field. Rule: done implies finished >= created.
+; Move: guard status = running, next status = done, next finished = now, now >= created.
+(declare-datatype Status ((open) (running) (done)))
+(declare-const status Status)
+(declare-const next_status Status)
+(declare-const created Int)
+(declare-const finished Int)
+(declare-const next_finished Int)
+(declare-const now Int)
+(assert (=> (= status done) (>= finished created)))
+(assert (= status running))
+(assert (>= now created))
+(assert (= next_status done))
+(assert (= next_finished now))
+(assert (not (=> (= next_status done) (>= next_finished created))))

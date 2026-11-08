@@ -1,0 +1,23 @@
+[package]
+name = "temperd-storage"
+description = "Actor storage: SQLite on the owner's disk, streamed to an object store."
+version.workspace = true
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "deny"
+
+[dependencies]
+base64 = "0.22"
+crc = "3"
+lz4_flex = { version = "0.14", default-features = false, features = ["safe-decode"] }
+rusqlite = { version = "0.37", features = ["bundled", "hooks", "serialize"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+temper-sdk = { path = "../../sdk" }
+temperd-ownership = { path = "../ownership" }
+temperd-probe = { path = "../probe" }

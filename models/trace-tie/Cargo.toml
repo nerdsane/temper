@@ -1,0 +1,13 @@
+[package]
+name = "trace-tie"
+version = "0.1.0"
+edition = "2024"
+description = "Walks the log model and holds the trace check's copy of the protocol to it, both ways"
+
+[dependencies]
+stateright = "0.31.0"
+
+[workspace]
+
+[profile.dev]
+opt-level = 1

@@ -1,0 +1,659 @@
+//! The harness's own reading of the bucket: object keys, change files, and what a run
+//! of files rebuilds to. It shares no code with `temperd-storage`, including its LZ4 and
+//! CRC-64 libraries, so a bug in how storage names, writes or chooses files cannot hide
+//! itself from the audit. It reads LTX from the format's specification, and it is
+//! stricter than a general reader, because it knows exactly what temperd may write.
+//!
+//! The test actor also lives here, because the audit has to read what it wrote.
+use rusqlite::{Connection, MAIN_DB, OptionalExtension};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use temperd_storage::db::Txn;
+
+type Result<T> = std::result::Result<T, String>;
+
+const PAGE: usize = 4096;
+const MAGIC: &[u8] = b"LTX1";
+/// Set in every checksum LTX stores.
+const FLAG: u64 = 1 << 63;
+/// The page holding SQLite's lock bytes at 1 GiB, which LTX leaves out.
+const LOCK_PAGE: usize = (1 << 30) / PAGE + 1;
+/// A write's second row, large enough that its transaction spans several pages.
+const BLOB_BYTES: usize = 5_000;
+/// A row larger than the page cache, so that SQLite writes pages to the log before commit.
+const SPILL_BYTES: usize = 512 << 10;
+
+fn log_key(position: usize) -> Vec<u8> {
+    format!("log/{position:016}").into_bytes()
+}
+/// A firing of this setting got as far as doing its work.
+#[must_use]
+pub fn fired_key(setting: u64) -> Vec<u8> {
+    format!("timer/fired/{setting:016}").into_bytes()
+}
+/// A failing firing of this setting wrote this, and its rollback must undo it.
+#[must_use]
+pub fn undone_key(setting: u64) -> Vec<u8> {
+    format!("timer/undone/{setting:016}").into_bytes()
+}
+/// This setting was cancelled or replaced.
+#[must_use]
+pub fn ended_key(setting: u64) -> Vec<u8> {
+    format!("timer/ended/{setting:016}").into_bytes()
+}
+fn blob_key(id: u64) -> Vec<u8> {
+    format!("blob/{id:016}").into_bytes()
+}
+fn id_of(value: &[u8]) -> Result<u64> {
+    Ok(u64::from_be_bytes(
+        value.try_into().map_err(|_| "a log row is not an ID")?,
+    ))
+}
+
+/// One call on the test actor. A write adds its ID to the log and a large row beside
+/// it, in one transaction. Both kinds return the log as they saw it.
+pub fn run_call(txn: &mut Txn<'_>, id: u64, write: bool) -> Result<Vec<u64>> {
+    let mut log = read_log(txn)?;
+    if write {
+        txn.put(&blob_key(id), &vec![id.to_le_bytes()[0]; BLOB_BYTES])?;
+        txn.put(&log_key(log.len()), &id.to_be_bytes())?;
+        log.push(id);
+    }
+    Ok(log)
+}
+/// A write's large row alone.
+pub fn write_blob(txn: &mut Txn<'_>, id: u64, bytes: usize) -> Result<()> {
+    txn.put(&blob_key(id), &vec![id.to_le_bytes()[0]; bytes])
+}
+/// A write's log row alone. Returns the log as it now stands.
+pub fn write_log(txn: &mut Txn<'_>, id: u64) -> Result<Vec<u64>> {
+    let mut log = read_log(txn)?;
+    txn.put(&log_key(log.len()), &id.to_be_bytes())?;
+    log.push(id);
+    Ok(log)
+}
+/// The test actor's log, as a handler sees it.
+pub fn read_log(txn: &mut Txn<'_>) -> Result<Vec<u64>> {
+    txn.list(b"log/")?
+        .iter()
+        .map(|(_, value)| id_of(value))
+        .collect()
+}
+
+/// The write's second row, early and far larger than the page cache. SQLite spills
+/// uncommitted pages into the log, where the capturer must not copy them.
+pub fn spill(txn: &mut Txn<'_>, id: u64) -> Result<()> {
+    txn.put(&blob_key(id), &vec![id.to_le_bytes()[0]; SPILL_BYTES])
+}
+/// Both of the test actor's tables, as a handler sees them.
+pub fn read_state(txn: &mut Txn<'_>) -> Result<ActorState> {
+    let blobs = txn.list(b"blob/")?;
+    let ids = blobs.iter().map(|(key, _)| {
+        let id = key
+            .strip_prefix(b"blob/")
+            .and_then(|id| std::str::from_utf8(id).ok());
+        id.and_then(digits)
+            .ok_or_else(|| "a blob row has a bad key".to_owned())
+    });
+    Ok(ActorState {
+        log: read_log(txn)?,
+        blobs: ids.collect::<Result<_>>()?,
+        rows: hash_rows(txn.list(b"")?.iter()),
+    })
+}
+
+/// An object's key, read without any help from `temperd-storage`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileKey {
+    /// The key's text before its epoch folder.
+    pub actor_prefix: String,
+    pub epoch: u64,
+    pub txid: u64,
+    pub snapshot: bool,
+}
+fn digits(text: &str) -> Option<u64> {
+    (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| text.parse().ok())
+        .flatten()
+}
+#[must_use]
+pub fn parse_file_key(key: &str) -> Option<FileKey> {
+    let (folder, file) = key.rsplit_once('/')?;
+    let (actor_prefix, epoch) = folder.rsplit_once("/e")?;
+    let (txid, snapshot) = match file.strip_suffix(".snapshot") {
+        Some(txid) => (txid, true),
+        None => (file, false),
+    };
+    Some(FileKey {
+        actor_prefix: actor_prefix.to_owned(),
+        epoch: digits(epoch)?,
+        txid: digits(txid)?,
+        snapshot,
+    })
+}
+
+/// A change file's fields, read by this file's own parser.
+#[derive(Debug)]
+struct File {
+    snapshot: bool,
+    db_pages: usize,
+    pre_apply: u64,
+    post_apply: u64,
+    /// Page number, page, and the page's checksum.
+    pages: Vec<(usize, Vec<u8>, u64)>,
+}
+fn be_u32(bytes: &[u8], at: usize) -> Result<usize> {
+    let raw: [u8; 4] = bytes
+        .get(at..at + 4)
+        .and_then(|b| b.try_into().ok())
+        .ok_or("a change file ended early")?;
+    Ok(u32::from_be_bytes(raw) as usize)
+}
+fn be_u64(bytes: &[u8], at: usize) -> Result<u64> {
+    let raw: [u8; 8] = bytes
+        .get(at..at + 8)
+        .and_then(|b| b.try_into().ok())
+        .ok_or("a change file ended early")?;
+    Ok(u64::from_be_bytes(raw))
+}
+/// What a change file says about itself. LTX has no room for an epoch or a commit
+/// number. The key gives the epoch, and the commit number is in the pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub txid: u64,
+    pub snapshot: bool,
+}
+pub fn read_header(bytes: &[u8]) -> Result<Header> {
+    if bytes.get(..4) != Some(MAGIC) {
+        return Err("not an LTX file".into());
+    }
+    Ok(Header {
+        txid: be_u64(bytes, 24)?,
+        snapshot: be_u64(bytes, 16)? == 1,
+    })
+}
+
+const POLYNOMIAL: u64 = 0xD800_0000_0000_0000;
+/// Tables for taking 8 bytes at a time, because the audit reads every file many times.
+const TABLES: [[u64; 256]; 8] = {
+    let mut tables = [[0; 256]; 8];
+    let mut byte = 0;
+    while byte < 256 {
+        let mut crc = byte as u64;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ POLYNOMIAL
+            } else {
+                crc >> 1
+            };
+            bit += 1;
+        }
+        tables[0][byte] = crc;
+        byte += 1;
+    }
+    let mut byte = 0;
+    while byte < 256 {
+        let mut table = 1;
+        while table < 8 {
+            let previous = tables[table - 1][byte];
+            tables[table][byte] = (previous >> 8) ^ tables[0][(previous & 0xff) as usize];
+            table += 1;
+        }
+        byte += 1;
+    }
+    tables
+};
+/// The CRC-64 of Go's `crc64.ISO`, one running value at a time.
+fn crc(mut state: u64, bytes: &[u8]) -> u64 {
+    state = !state;
+    let (words, rest) = bytes.as_chunks::<8>();
+    for word in words {
+        let x = state ^ u64::from_le_bytes(*word);
+        state = TABLES[7][(x & 0xff) as usize]
+            ^ TABLES[6][((x >> 8) & 0xff) as usize]
+            ^ TABLES[5][((x >> 16) & 0xff) as usize]
+            ^ TABLES[4][((x >> 24) & 0xff) as usize]
+            ^ TABLES[3][((x >> 32) & 0xff) as usize]
+            ^ TABLES[2][((x >> 40) & 0xff) as usize]
+            ^ TABLES[1][((x >> 48) & 0xff) as usize]
+            ^ TABLES[0][(x >> 56) as usize];
+    }
+    for byte in rest {
+        state = TABLES[0][((state ^ u64::from(*byte)) & 0xff) as usize] ^ (state >> 8);
+    }
+    !state
+}
+fn page_checksum(number: usize, page: &[u8]) -> u64 {
+    let state = crc(0, &(number as u32).to_be_bytes());
+    FLAG | crc(state, page)
+}
+
+/// One LZ4 block, which must expand to exactly one page.
+fn expand(block: &[u8]) -> Result<Vec<u8>> {
+    let bad = "a page is not a valid LZ4 block";
+    let length = |at: &mut usize, mut total: usize| -> Result<usize> {
+        if total == 15 {
+            loop {
+                let more = *block.get(*at).ok_or(bad)?;
+                *at += 1;
+                total += usize::from(more);
+                if more != 255 {
+                    break;
+                }
+            }
+        }
+        Ok(total)
+    };
+    let mut page = Vec::with_capacity(PAGE);
+    let mut at = 0;
+    loop {
+        let token = *block.get(at).ok_or(bad)?;
+        at += 1;
+        let literals = length(&mut at, usize::from(token >> 4))?;
+        page.extend_from_slice(block.get(at..at + literals).ok_or(bad)?);
+        at += literals;
+        if at == block.len() {
+            break;
+        }
+        let distance = block.get(at..at + 2).ok_or(bad)?;
+        let distance = usize::from(u16::from_le_bytes([distance[0], distance[1]]));
+        at += 2;
+        let copies = length(&mut at, usize::from(token & 15))? + 4;
+        let from = page.len().checked_sub(distance).filter(|_| distance > 0);
+        let from = from.ok_or(bad)?;
+        if page.len() + copies > PAGE {
+            return Err(bad.into());
+        }
+        // A match may overlap what it is writing, so this goes a byte at a time.
+        for i in from..from + copies {
+            page.push(page[i]);
+        }
+    }
+    if page.len() != PAGE {
+        return Err(bad.into());
+    }
+    Ok(page)
+}
+fn read_varint(bytes: &[u8], at: &mut usize) -> Result<u64> {
+    let mut value = 0_u64;
+    let mut shift = 0;
+    loop {
+        let byte = *bytes.get(*at).ok_or("a change file ended early")?;
+        *at += 1;
+        value |= u64::from(byte & 0x7f).checked_shl(shift).unwrap_or(0);
+        if byte < 0x80 {
+            return Ok(value);
+        }
+        shift += 7;
+        if shift > 63 {
+            return Err("a page index number is too long".into());
+        }
+    }
+}
+thread_local! {
+    /// The audit rebuilds an epoch every time a file lands or a reply is released, and
+    /// decompressing and checking each file every time took several times as long as
+    /// the rest of a storm. Parsing is a pure function of the bytes, so this only ever
+    /// repeats an answer. A failure is not kept. The size limit keeps long soaks small.
+    static PARSED: RefCell<BTreeMap<Vec<u8>, Rc<File>>> = const { RefCell::new(BTreeMap::new()) };
+}
+const PARSED_FILES: usize = 512;
+
+fn parse_file(bytes: &[u8]) -> Result<Rc<File>> {
+    if let Some(file) = PARSED.with_borrow(|parsed| parsed.get(bytes).cloned()) {
+        return Ok(file);
+    }
+    let file = Rc::new(parse_new_file(bytes)?);
+    PARSED.with_borrow_mut(|parsed| {
+        if parsed.len() >= PARSED_FILES {
+            parsed.clear();
+        }
+        parsed.insert(bytes.to_vec(), file.clone());
+    });
+    Ok(file)
+}
+/// How many pages one file holds.
+pub fn page_count(bytes: &[u8]) -> Result<usize> {
+    Ok(parse_file(bytes)?.pages.len())
+}
+/// Everything the format promises about one file, on its own.
+fn parse_new_file(bytes: &[u8]) -> Result<File> {
+    if bytes.get(..4) != Some(MAGIC) {
+        return Err("not an LTX file".into());
+    }
+    if be_u32(bytes, 4)? != 0 || be_u32(bytes, 8)? != PAGE {
+        return Err("an LTX file with flags, or with another page size".into());
+    }
+    let db_pages = be_u32(bytes, 12)?;
+    let (min, max) = (be_u64(bytes, 16)?, be_u64(bytes, 24)?);
+    let snapshot = min == 1;
+    let pre_apply = be_u64(bytes, 40)?;
+    if min == 0 || max < min || !(snapshot || min == max) {
+        return Err(format!("a change file with TXIDs {min} to {max}"));
+    }
+    if (snapshot && pre_apply != 0) || (!snapshot && pre_apply & FLAG == 0) {
+        return Err("a change file with a bad pre-apply checksum".into());
+    }
+    if bytes.get(48..100) != Some(&[0; 52]) {
+        return Err("a change file with WAL fields, a node ID or reserved bytes".into());
+    }
+
+    let mut file_crc = crc(0, &bytes[..100]);
+    let mut pages = vec![];
+    let mut index = vec![];
+    let mut at = 100;
+    loop {
+        let head = bytes.get(at..at + 6).ok_or("a change file ended early")?;
+        file_crc = crc(file_crc, head);
+        if head == [0; 6] {
+            at += 6;
+            break;
+        }
+        let number = be_u32(bytes, at)?;
+        let beyond = number == 0 || number > db_pages || number == LOCK_PAGE;
+        if beyond || pages.last().is_some_and(|(last, _, _)| number <= *last) {
+            return Err(format!("page {number} is out of place"));
+        }
+        if head[4..] != [0, 1] {
+            return Err(format!("page {number} is not a sized block"));
+        }
+        let size = be_u32(bytes, at + 6)?;
+        file_crc = crc(file_crc, &bytes[at + 6..at + 10]);
+        let page = expand(
+            bytes
+                .get(at + 10..at + 10 + size)
+                .ok_or("a page ended early")?,
+        )?;
+        file_crc = crc(file_crc, &page);
+        index.extend_from_slice(&[number as u64, at as u64, 10 + size as u64]);
+        let checksum = page_checksum(number, &page);
+        pages.push((number, page, checksum));
+        at += 10 + size;
+    }
+    let index_at = at;
+    for want in index {
+        if read_varint(bytes, &mut at)? != want {
+            return Err("the page index does not match the pages".into());
+        }
+    }
+    if read_varint(bytes, &mut at)? != 0 {
+        return Err("the page index goes on after its last page".into());
+    }
+    if be_u64(bytes, at)? != (at - index_at) as u64 {
+        return Err("the page index has the wrong size".into());
+    }
+    if bytes.len() != at + 8 + 16 {
+        return Err("a change file has the wrong length".into());
+    }
+    file_crc = crc(file_crc, &bytes[index_at..at + 8 + 8]);
+    let post_apply = be_u64(bytes, at + 8)?;
+    if be_u64(bytes, at + 16)? != FLAG | file_crc {
+        return Err("a change file fails its file checksum".into());
+    }
+    if post_apply & FLAG == 0 {
+        return Err("a change file with a bad post-apply checksum".into());
+    }
+    if snapshot {
+        let want = (1..=db_pages).filter(|n| *n != LOCK_PAGE);
+        if !want.eq(pages.iter().map(|(number, _, _)| *number)) {
+            return Err("a snapshot does not hold every page".into());
+        }
+    }
+    Ok(File {
+        snapshot,
+        db_pages,
+        pre_apply,
+        post_apply,
+        pages,
+    })
+}
+
+/// The database image these files rebuild to: the unbroken run from TXID 1, from its
+/// newest snapshot on. `None` when there is no TXID 1.
+pub fn rebuild_image(files: &BTreeMap<u64, Vec<u8>>) -> Result<Option<Vec<u8>>> {
+    let run: Vec<&Vec<u8>> = (1..).map_while(|txid| files.get(&txid)).collect();
+    if run.is_empty() {
+        return Ok(None);
+    }
+    // Everything before the newest snapshot gets overwritten.
+    let newest = run
+        .iter()
+        .rposition(|bytes| read_header(bytes).is_ok_and(|h| h.snapshot))
+        .unwrap_or(0);
+    Ok(Some(apply(run[newest..].iter().map(|b| b.as_slice()))?))
+}
+/// Apply files in order. A snapshot starts over. Each file's checksums must agree with
+/// the database as it stands here, whatever storage thought it was.
+pub fn apply<'a>(files: impl Iterator<Item = &'a [u8]>) -> Result<Vec<u8>> {
+    let zeros = [0; PAGE];
+    let mut image = vec![];
+    let mut checksums = BTreeMap::new();
+    let mut rolling = None;
+    for bytes in files {
+        let file = parse_file(bytes)?;
+        if file.snapshot {
+            image.clear();
+            checksums.clear();
+        } else if rolling != Some(file.pre_apply) {
+            return Err(format!(
+                "a file starts from checksum {:016x}, and the database has {rolling:016x?}",
+                file.pre_apply
+            ));
+        }
+        let old = image.len() / PAGE;
+        image.resize(file.db_pages * PAGE, 0);
+        checksums.split_off(&(file.db_pages + 1));
+        let mut held = file.pages.iter().map(|(number, _, _)| *number).peekable();
+        for number in old + 1..=file.db_pages {
+            while held.next_if(|h| *h < number).is_some() {}
+            if number != LOCK_PAGE && held.peek() != Some(&number) {
+                checksums.insert(number, page_checksum(number, &zeros));
+            }
+        }
+        for (number, page, checksum) in &file.pages {
+            let at = (number - 1) * PAGE;
+            image[at..at + PAGE].copy_from_slice(page);
+            checksums.insert(*number, *checksum);
+        }
+        let now = checksums.values().fold(FLAG, |all, sum| FLAG | (all ^ sum));
+        if now != file.post_apply {
+            return Err(format!(
+                "a file says it leaves checksum {:016x}, and the database has {now:016x}",
+                file.post_apply
+            ));
+        }
+        rolling = Some(now);
+    }
+    Ok(image)
+}
+
+/// What the reserved timer tables and the test actor's timer rows hold in an image.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TimerImage {
+    pub rows: Vec<temperd_storage::db::TimerRow>,
+    pub current: Option<String>,
+    /// Settings whose firing is saved.
+    pub fired: BTreeSet<u64>,
+    /// Settings cancelled or replaced.
+    pub ended: BTreeSet<u64>,
+    /// Settings with a write from a failed firing, which no saved state may hold.
+    pub undone: BTreeSet<u64>,
+}
+
+/// Read the timer tables through plain SQL, sharing nothing with the production reader.
+pub fn read_timers(mut image: Vec<u8>) -> Result<TimerImage> {
+    let text = |e: rusqlite::Error| e.to_string();
+    if image.len() < 100 {
+        return Err("a database image is too short".into());
+    }
+    image[18] = 1;
+    image[19] = 1;
+    let mut c = Connection::open_in_memory().map_err(text)?;
+    let size = image.len();
+    c.deserialize_read_exact(MAIN_DB, image.as_slice(), size, true)
+        .map_err(text)?;
+    let mut out = TimerImage {
+        current: c
+            .query_row("SELECT current FROM _temperd_wake", [], |r| r.get(0))
+            .map_err(text)?,
+        ..TimerImage::default()
+    };
+    let mut rows = c
+        .prepare(
+            "SELECT name, deadline_ms, payload, retries_left, attempt, generation
+             FROM _temperd_timers ORDER BY deadline_ms, name",
+        )
+        .map_err(text)?;
+    let read = rows
+        .query_map([], |r| {
+            Ok(temperd_storage::db::TimerRow {
+                name: r.get(0)?,
+                deadline_ms: r.get::<_, i64>(1)? as u64,
+                payload: r.get(2)?,
+                retries_left: r.get::<_, i64>(3)? as u32,
+                attempt: r.get::<_, i64>(4)? as u32,
+                generation: r.get::<_, i64>(5)? as u64,
+            })
+        })
+        .map_err(text)?;
+    for row in read {
+        out.rows.push(row.map_err(text)?);
+    }
+    drop(rows);
+    let mut kv = c
+        .prepare("SELECT key FROM _temperd_kv WHERE key >= CAST('timer/' AS BLOB) ORDER BY key")
+        .map_err(text)?;
+    let keys = kv.query_map([], |r| r.get::<_, Vec<u8>>(0)).map_err(text)?;
+    for key in keys {
+        let key = key.map_err(text)?;
+        let Ok(key) = std::str::from_utf8(&key) else {
+            continue;
+        };
+        let Some(rest) = key.strip_prefix("timer/") else {
+            break;
+        };
+        let Some((kind, setting)) = rest.split_once('/') else {
+            continue;
+        };
+        let setting = digits(setting).ok_or("a timer row has a bad key")?;
+        match kind {
+            "fired" => out.fired.insert(setting),
+            "ended" => out.ended.insert(setting),
+            "undone" => out.undone.insert(setting),
+            _ => false,
+        };
+    }
+    drop(kv);
+    Ok(out)
+}
+
+/// What the test actor's tables hold in a database image.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActorState {
+    pub log: Vec<u64>,
+    pub blobs: BTreeSet<u64>,
+    /// Every row, whichever actor wrote it, as [`hash_rows`] makes it.
+    pub rows: u64,
+}
+
+/// A hash of these rows, in any order, which no rows make zero.
+pub fn hash_rows<'a>(rows: impl Iterator<Item = &'a (Vec<u8>, Vec<u8>)>) -> u64 {
+    let hash = |(key, value): &(Vec<u8>, Vec<u8>)| {
+        let lengths = [key.len(), value.len()].map(|length| length as u64);
+        let bytes = lengths.iter().flat_map(|length| length.to_le_bytes());
+        bytes
+            .chain(key.iter().copied())
+            .chain(value.iter().copied())
+            .fold(0xcbf2_9ce4_8422_2325_u64, |h, byte| {
+                (h ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            })
+    };
+    rows.map(hash).fold(0, u64::wrapping_add)
+}
+/// Read an image through SQLite, on no disk at all.
+pub fn read_image(image: Vec<u8>) -> Result<ActorState> {
+    Ok(read_image_at(image)?.0)
+}
+/// The image's state, and the commit number stored with it in `_temperd_meta`.
+fn read_image_at(mut image: Vec<u8>) -> Result<(ActorState, u64)> {
+    let text = |e: rusqlite::Error| e.to_string();
+    if image.len() < 100 {
+        return Err("a database image is too short".into());
+    }
+    // The header marks the image as WAL mode. An in-memory database has no log.
+    image[18] = 1;
+    image[19] = 1;
+    let mut c = Connection::open_in_memory().map_err(text)?;
+    let size = image.len();
+    c.deserialize_read_exact(MAIN_DB, image.as_slice(), size, true)
+        .map_err(text)?;
+    let table: Option<String> = c
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE name = '_temperd_kv'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(text)?;
+    let mut state = ActorState::default();
+    if table.is_none() {
+        return Ok((state, 0));
+    }
+    let mut query = c
+        .prepare("SELECT key, value FROM _temperd_kv ORDER BY key")
+        .map_err(text)?;
+    let rows = query
+        .query_map([], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })
+        .map_err(text)?;
+    for row in rows {
+        let (key, value) = row.map_err(text)?;
+        if key.starts_with(b"log/") {
+            state.log.push(id_of(&value)?);
+        } else if let Some(id) = key.strip_prefix(b"blob/") {
+            let id = std::str::from_utf8(id).ok().and_then(digits);
+            state.blobs.insert(id.ok_or("a blob row has a bad key")?);
+        }
+        state.rows = state
+            .rows
+            .wrapping_add(hash_rows(std::iter::once(&(key, value))));
+    }
+    drop(query);
+    let seq: i64 = c
+        .query_row("SELECT seq FROM _temperd_meta", [], |r| r.get(0))
+        .map_err(text)?;
+    Ok((state, seq as u64))
+}
+/// What these files of one epoch rebuild to. `None` when there is no TXID 1.
+pub fn rebuild_state(files: &BTreeMap<u64, Vec<u8>>) -> Result<Option<ActorState>> {
+    rebuild_image(files)?.map(read_image).transpose()
+}
+/// As [`rebuild_state`], with the commit number the rebuilt pages hold.
+pub fn rebuild_commit(files: &BTreeMap<u64, Vec<u8>>) -> Result<Option<(ActorState, u64)>> {
+    rebuild_image(files)?.map(read_image_at).transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_both_key_forms_and_refuses_other_objects() {
+        assert_eq!(
+            parse_file_key("actors/a/b/e7/13"),
+            Some(FileKey {
+                actor_prefix: "actors/a/b".into(),
+                epoch: 7,
+                txid: 13,
+                snapshot: false,
+            })
+        );
+        assert!(parse_file_key("actors/a/e7/1.snapshot").unwrap().snapshot);
+        assert_eq!(parse_file_key("actors/a/owner.json"), None);
+        assert_eq!(parse_file_key("leases/1.json"), None);
+        assert_eq!(parse_file_key("actors/a/e7/x"), None);
+    }
+}

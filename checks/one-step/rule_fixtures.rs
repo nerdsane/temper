@@ -1,0 +1,1148 @@
+//! `checks/49-rules-on-every-move` (S-VERIFY-06): the real generator and the real step on fixture apps
+//! that the real loader admits, with no mock.
+//!
+//! Every safety rule whose reads stay in one actor has one check, whose reads and whose expression are the
+//! rule's own in the IR, as this program reads them for itself. For each such rule a move that breaks it
+//! is refused under every cause, a kernel move's refusal keeping its cause and its typed reason for the
+//! journal, and the same move short of breaking it is applied. So a generator or a step that reads another
+//! field, reads the request, or reads the records before the move, fails here. The apps stand in for the
+//! corpus until the skin and the corpus land.
+//!
+//! Each of those moves also goes through the real actor machine, over rows behind its transaction, the one
+//! thing this program stands in for. A request is answered with the rule's name and writes nothing, and a
+//! kernel move commits a row holding its cause and its typed outcome and changes no record.
+//!
+//! The script builds this file against the real crates and runs it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::process::ExitCode;
+
+use temper_check::loader_checks::{Ceilings, check_app};
+use temper_ir::kinds::action::{Action, Effect, Require, Sources, Target};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr};
+use temper_ir::kinds::policy::Policy;
+use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::kinds::record::{Field, Record};
+use temper_ir::kinds::rule::{Rule, RuleForm};
+use temper_ir::kinds::{App, Sentence};
+use temper_ir::limits::Milliseconds;
+use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerValues};
+use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
+use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, WrittenRecord};
+use temper_kernel::log::log_key;
+use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
+use temper_step::interpret::Refusal;
+use temper_step::rule_checks::Reads;
+use temper_step::value_side::StepError;
+use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
+
+const EVERY_CAUSE: [Cause; 6] = [
+    Cause::Request,
+    Cause::TimerFire,
+    Cause::IntentDelivery,
+    Cause::Message,
+    Cause::ModuleAnswer,
+    Cause::EffectAnswer,
+];
+const NOW: i128 = 5_000;
+const EARLIER: i128 = 1_000;
+/// The action named on the commit row that holds a fixture's records.
+const SEEDED_BY: &str = "SeedRecords";
+
+// ---- writing an app ----
+
+fn name(text: &str) -> Name {
+    Name::parse(text).expect("a fixture's name is a name")
+}
+
+fn int(value: i128) -> Value {
+    Value::Int(Int::from_i128(value))
+}
+
+fn number(value: i128) -> Expr {
+    Expr::Literal(int(value))
+}
+
+fn binary(op: BinaryOp, one: Expr, two: Expr) -> Expr {
+    Expr::Binary(op, Box::new(one), Box::new(two))
+}
+
+fn field_of(of: Expr, record: &str, field: &str) -> Expr {
+    Expr::Field {
+        of: Box::new(of),
+        record: name(record),
+        field: name(field),
+    }
+}
+
+fn this(record: &str, field: &str) -> Expr {
+    field_of(Expr::This, record, field)
+}
+
+fn input(key: &str) -> Expr {
+    Expr::Input(name(key))
+}
+
+fn plain_field(field: &str, ty: Type, initial: Option<Value>) -> Field {
+    Field {
+        name: name(field),
+        ty,
+        index: false,
+        server_derived: false,
+        personal_to: None,
+        initial,
+        elements_owned_by: None,
+        third_party: None,
+        short_lived: None,
+        sentence: None,
+    }
+}
+
+fn status_type(statuses: &[&str]) -> Type {
+    Type::Sum(statuses.iter().map(|status| (name(status), None)).collect())
+}
+
+fn status_value(status: &str) -> Value {
+    Value::Sum {
+        variant: name(status),
+        payload: None,
+    }
+}
+
+fn record(record: &str, parent: Option<&str>, statuses: &[&str], fields: Vec<Field>) -> Record {
+    let [first, ..] = statuses else {
+        panic!("a fixture's record has a status");
+    };
+    let mut all = vec![plain_field("status", status_type(statuses), Some(status_value(first)))];
+    all.extend(fields);
+    Record {
+        name: name(record),
+        fields: all,
+        status: name("status"),
+        superstates: Vec::new(),
+        alternate_ids: Vec::new(),
+        parent: parent.map(name),
+        status_sentences: BTreeMap::new(),
+    }
+}
+
+fn action(
+    action: &str,
+    record: &str,
+    sources: Sources,
+    keys: &[(&str, Type)],
+    guard: Vec<Require>,
+    effects: Vec<Effect>,
+) -> Action {
+    Action {
+        name: name(action),
+        record: name(record),
+        sources,
+        input: InputSchema {
+            keys: keys
+                .iter()
+                .map(|(key, ty)| InputKey {
+                    name: name(key),
+                    ty: ty.clone(),
+                    source: InputSource::Caller,
+                })
+                .collect(),
+        },
+        guard,
+        effects,
+        follow_ons: Vec::new(),
+        published: false,
+        sentence: None,
+    }
+}
+
+fn from(status: &str) -> Sources {
+    Sources::Statuses(vec![name(status)])
+}
+
+fn set(field: &str, value: Expr) -> Effect {
+    Effect::Set {
+        on: Target::This,
+        field: name(field),
+        value,
+    }
+}
+
+fn spawn_entry(part: &str, amount: &str) -> Effect {
+    Effect::Spawn {
+        record: name("Entry"),
+        id: binary(BinaryOp::ChildId, Expr::This, input(part)),
+        fields: [(name("amount"), input(amount))].into(),
+    }
+}
+
+fn rule(rule: &str, form: RuleForm) -> Rule {
+    Rule {
+        name: name(rule),
+        sentence: Sentence(format!("the sentence of {rule}")),
+        form,
+        helper_facts: Vec::new(),
+        proof_steps: Vec::new(),
+        leads_to_outline: Vec::new(),
+    }
+}
+
+fn app(records: Vec<Record>, actions: Vec<Action>, rules: Vec<Rule>) -> App {
+    App {
+        records,
+        actions,
+        rules,
+        timers: Vec::new(),
+        imports: Vec::new(),
+        doors: Vec::new(),
+        module_contracts: Vec::new(),
+        converters: Vec::new(),
+        policy: Policy::default(),
+        limits: Vec::new(),
+    }
+}
+
+/// What every id of a table, bound as `id`, holds of this expression.
+fn for_each_id(table: Expr, bound: &str, body: Expr) -> Expr {
+    Expr::Bind {
+        op: BindOp::ForAll,
+        over: Box::new(Expr::Unary(temper_ir::kinds::expr::UnaryOp::Keys, Box::new(table))),
+        bound: name(bound),
+        body: Box::new(body),
+    }
+}
+
+fn get(table: Expr, id: &str) -> Expr {
+    binary(BinaryOp::Get, table, Expr::Bound(name(id)))
+}
+
+/// An account and the entries it owns are one actor, a ledger another. Each rule has a field of its own,
+/// beside a field that would pass, so that reading the wrong one shows.
+fn accounts() -> App {
+    let ledger_cover = for_each_id(
+        Expr::Table(name("Account")),
+        "a",
+        for_each_id(
+            Expr::Table(name("Ledger")),
+            "l",
+            binary(
+                BinaryOp::LessOrEqual,
+                field_of(get(Expr::Table(name("Account")), "a"), "Account", "balance"),
+                field_of(get(Expr::Table(name("Ledger")), "l"), "Ledger", "total"),
+            ),
+        ),
+    );
+    let entries_total = Expr::Fold {
+        over: Box::new(Expr::Unary(
+            temper_ir::kinds::expr::UnaryOp::Keys,
+            Box::new(Expr::Table(name("Entry"))),
+        )),
+        start: Box::new(number(0)),
+        total: name("so_far"),
+        bound: name("e"),
+        body: Box::new(binary(
+            BinaryOp::Add,
+            Expr::Bound(name("so_far")),
+            field_of(get(Expr::Table(name("Entry")), "e"), "Entry", "amount"),
+        )),
+    };
+    app(
+        vec![
+            record(
+                "Account",
+                None,
+                &["Open", "Closed"],
+                vec![
+                    plain_field("balance", Type::Int, Some(int(0))),
+                    plain_field("limit", Type::Int, Some(int(100))),
+                    plain_field("held", Type::Int, Some(int(0))),
+                ],
+            ),
+            record(
+                "Entry",
+                Some("Account"),
+                &["Held"],
+                vec![plain_field("amount", Type::Int, None)],
+            ),
+            record(
+                "Ledger",
+                None,
+                &["Live"],
+                vec![plain_field("total", Type::Int, Some(int(0)))],
+            ),
+        ],
+        vec![
+            action(
+                "Open",
+                "Account",
+                Sources::Absent,
+                &[("limit", Type::Int)],
+                Vec::new(),
+                vec![set("limit", input("limit"))],
+            ),
+            action(
+                "Deposit",
+                "Account",
+                from("Open"),
+                &[("amount", Type::Int)],
+                Vec::new(),
+                vec![set(
+                    "balance",
+                    binary(BinaryOp::Add, this("Account", "balance"), input("amount")),
+                )],
+            ),
+            action(
+                "CappedDeposit",
+                "Account",
+                from("Open"),
+                &[("amount", Type::Int)],
+                Vec::new(),
+                vec![set(
+                    "balance",
+                    binary(
+                        BinaryOp::Add,
+                        this("Account", "balance"),
+                        Expr::If {
+                            condition: Box::new(binary(BinaryOp::Greater, input("amount"), number(10))),
+                            then: Box::new(number(10)),
+                            otherwise: Box::new(input("amount")),
+                        },
+                    ),
+                )],
+            ),
+            action(
+                "SetLimit",
+                "Account",
+                from("Open"),
+                &[("limit", Type::Int)],
+                Vec::new(),
+                vec![set("limit", input("limit"))],
+            ),
+            action(
+                "Hold",
+                "Account",
+                from("Open"),
+                &[("held", Type::Int)],
+                vec![Require {
+                    condition: binary(BinaryOp::NotEqual, input("held"), number(77)),
+                    sentence: Sentence("never hold 77".to_string()),
+                }],
+                vec![set("held", input("held"))],
+            ),
+            action(
+                "AddEntry",
+                "Account",
+                from("Open"),
+                &[("part", Type::Text), ("amount", Type::Int)],
+                Vec::new(),
+                vec![spawn_entry("part", "amount")],
+            ),
+            action(
+                "AddTwoEntries",
+                "Account",
+                from("Open"),
+                &[
+                    ("part", Type::Text),
+                    ("amount", Type::Int),
+                    ("other_part", Type::Text),
+                    ("other_amount", Type::Int),
+                ],
+                Vec::new(),
+                vec![spawn_entry("part", "amount"), spawn_entry("other_part", "other_amount")],
+            ),
+            action(
+                "ChangeEntry",
+                "Account",
+                from("Open"),
+                &[("part", Type::Text), ("amount", Type::Int)],
+                Vec::new(),
+                vec![Effect::Set {
+                    on: Target::Child {
+                        record: name("Entry"),
+                        id: binary(BinaryOp::ChildId, Expr::This, input("part")),
+                    },
+                    field: name("amount"),
+                    value: input("amount"),
+                }],
+            ),
+        ],
+        vec![
+            rule(
+                "balance_within_limit",
+                RuleForm::SingleRecord {
+                    record: name("Account"),
+                    holds: binary(
+                        BinaryOp::LessOrEqual,
+                        this("Account", "balance"),
+                        this("Account", "limit"),
+                    ),
+                },
+            ),
+            rule(
+                "held_not_negative",
+                RuleForm::SingleRecord {
+                    record: name("Account"),
+                    holds: binary(BinaryOp::GreaterOrEqual, this("Account", "held"), number(0)),
+                },
+            ),
+            rule(
+                "entry_amount_positive",
+                RuleForm::SingleRecord {
+                    record: name("Entry"),
+                    holds: binary(BinaryOp::Greater, this("Entry", "amount"), number(0)),
+                },
+            ),
+            rule(
+                "entries_within_limit",
+                RuleForm::CrossRecord {
+                    holds: for_each_id(
+                        Expr::Table(name("Account")),
+                        "a",
+                        binary(
+                            BinaryOp::LessOrEqual,
+                            entries_total,
+                            field_of(get(Expr::Table(name("Account")), "a"), "Account", "limit"),
+                        ),
+                    ),
+                },
+            ),
+            rule(
+                "balance_grows_by_at_most_fifty",
+                RuleForm::Step {
+                    record: name("Account"),
+                    holds: for_each_id(
+                        Expr::Table(name("Account")),
+                        "a",
+                        binary(
+                            BinaryOp::LessOrEqual,
+                            field_of(get(Expr::NextTable(name("Account")), "a"), "Account", "balance"),
+                            binary(
+                                BinaryOp::Add,
+                                field_of(get(Expr::Table(name("Account")), "a"), "Account", "balance"),
+                                number(50),
+                            ),
+                        ),
+                    ),
+                },
+            ),
+            rule("ledger_covers_accounts", RuleForm::CrossRecord { holds: ledger_cover }),
+            rule(
+                "balance_is_eventually_zero",
+                RuleForm::Liveness {
+                    when: binary(BinaryOp::Equal, number(1), number(1)),
+                    leads_to: binary(BinaryOp::Equal, number(1), number(1)),
+                },
+            ),
+        ],
+    )
+}
+
+/// A rule false only far past what admission's search reaches, and over a square, which no linear
+/// reasoning proves. So it would be admitted as runtime-enforced, and the check is all that holds it.
+fn far_past_the_bounds() -> App {
+    app(
+        vec![record(
+            "Far",
+            None,
+            &["Live"],
+            vec![plain_field("value", Type::Int, Some(int(0)))],
+        )],
+        vec![action(
+            "SetValue",
+            "Far",
+            from("Live"),
+            &[("value", Type::Int)],
+            Vec::new(),
+            vec![set("value", input("value"))],
+        )],
+        vec![rule(
+            "square_is_not_the_bad_one",
+            RuleForm::SingleRecord {
+                record: name("Far"),
+                holds: binary(
+                    BinaryOp::NotEqual,
+                    binary(BinaryOp::Multiply, this("Far", "value"), this("Far", "value")),
+                    number(FAR_VALUE * FAR_VALUE),
+                ),
+            },
+        )],
+    )
+}
+
+const FAR_VALUE: i128 = 3_000_000_019;
+
+/// A rule on fields of its own names, and one that can't be read on some records.
+fn another_shape() -> App {
+    app(
+        vec![record(
+            "Thing",
+            None,
+            &["Here"],
+            vec![
+                plain_field("size", Type::Int, Some(int(1))),
+                plain_field("per", Type::Int, Some(int(1))),
+            ],
+        )],
+        vec![action(
+            "Resize",
+            "Thing",
+            from("Here"),
+            &[("size", Type::Int), ("per", Type::Int)],
+            Vec::new(),
+            vec![set("size", input("size")), set("per", input("per"))],
+        )],
+        vec![
+            rule(
+                "size_is_small",
+                RuleForm::SingleRecord {
+                    record: name("Thing"),
+                    holds: binary(BinaryOp::Less, this("Thing", "size"), number(10)),
+                },
+            ),
+            rule(
+                "share_is_whole",
+                RuleForm::SingleRecord {
+                    record: name("Thing"),
+                    holds: binary(
+                        BinaryOp::Equal,
+                        binary(BinaryOp::Remainder, this("Thing", "size"), this("Thing", "per")),
+                        number(0),
+                    ),
+                },
+            ),
+        ],
+    )
+}
+
+// ---- running a move ----
+
+fn someone() -> Principal {
+    Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None)
+}
+
+fn the_move(table: &TransitionTable, action: &str, record: &str, keys: &[(&str, Value)], cause: Cause) -> Move {
+    let principal = someone();
+    let action = table.app().action(&name(action)).expect("a fixture's action is declared");
+    let request: Vec<(String, Value)> = keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect();
+    let server = ServerValues {
+        principal: principal.clone(),
+        commit_time: Time(Int::from_i128(NOW)),
+        stored_bytes: None,
+    };
+    Move {
+        action: action.name.clone(),
+        record: OpaqueId::new(record.to_string()),
+        input: action.input.check_request(&request, &server).expect("a fixture's request fits"),
+        now: Time(Int::from_i128(NOW)),
+        principal,
+        cause,
+    }
+}
+
+fn stored(status: &str, fields: &[(&str, i128)]) -> BTreeMap<Name, Value> {
+    let mut made: BTreeMap<Name, Value> = fields.iter().map(|(field, value)| (name(field), int(*value))).collect();
+    made.insert(name("status"), status_value(status));
+    made.insert(name("created"), Value::Time(Time(Int::from_i128(EARLIER))));
+    made.insert(name("updated"), Value::Time(Time(Int::from_i128(EARLIER))));
+    made
+}
+
+fn account_id() -> OpaqueId {
+    OpaqueId::new("acct".to_string())
+}
+
+/// What an actor holds, by type and id, a later record over an earlier one of the same id.
+type Held = Vec<(Name, OpaqueId, BTreeMap<Name, Value>)>;
+
+fn records_of(held: &Held) -> ActorRecords {
+    held.iter().fold(ActorRecords::new(), |records, (record, id, fields)| {
+        records.with_stored(record, id, fields.clone())
+    })
+}
+
+/// An open account with room to move, as the store would give it.
+fn an_account() -> Held {
+    vec![(
+        name("Account"),
+        account_id(),
+        stored("Open", &[("balance", 10), ("limit", 100), ("held", 0)]),
+    )]
+}
+
+/// What the actor holds after a move that must be applied.
+fn applied(table: &TransitionTable, actor: &ActorRecords, one: &Move, broken: &mut Vec<String>) -> ActorRecords {
+    match step(table, actor, one) {
+        StepOutcome::Applied(moved) => moved.next_records().clone(),
+        StepOutcome::Refused(refused) => {
+            broken.push(format!("{} was refused and is no breach: {:?}", one.action.as_str(), refused.refusal));
+            actor.clone()
+        }
+    }
+}
+
+/// One move that must break one rule, under every cause, and the same with a value short of it.
+struct Breach {
+    rule: &'static str,
+    actor: fn() -> Held,
+    action: &'static str,
+    record: &'static str,
+    breaks: Vec<(&'static str, Value)>,
+    keeps: Vec<(&'static str, Value)>,
+}
+
+fn run_breach(table: &TransitionTable, breach: &Breach, broken: &mut Vec<String>) {
+    let actor = records_of(&(breach.actor)());
+    if let Err(why) = breach_on_the_machine(table, breach, broken) {
+        broken.push(format!("{} on the machine could not run: {why:?}", breach.action));
+    }
+    for cause in EVERY_CAUSE {
+        let one = the_move(table, breach.action, breach.record, &breach.breaks, cause);
+        match step(table, &actor, &one) {
+            StepOutcome::Refused(refused) => {
+                let wanted = Refusal::RuleBroken {
+                    rule: name(breach.rule),
+                    sentence: Sentence(format!("the sentence of {}", breach.rule)),
+                };
+                if refused.refusal != wanted {
+                    broken.push(format!(
+                        "{} under {cause:?} must break {}, and was refused for {:?}",
+                        breach.action, breach.rule, refused.refusal
+                    ));
+                }
+                if refused.cause != cause || refused.is_kernel_move() != (cause != Cause::Request) {
+                    broken.push(format!(
+                        "{}'s refusal under {cause:?} lost what the journal needs: its cause",
+                        breach.action
+                    ));
+                }
+            }
+            StepOutcome::Applied(_) => broken.push(format!(
+                "{} under {cause:?} breaks {} and was applied",
+                breach.action, breach.rule
+            )),
+        }
+        let one = the_move(table, breach.action, breach.record, &breach.keeps, cause);
+        if let StepOutcome::Refused(refused) = step(table, &actor, &one) {
+            broken.push(format!(
+                "{} under {cause:?} keeps {} and was refused: {:?}",
+                breach.action, breach.rule, refused.refusal
+            ));
+        }
+    }
+}
+
+// ---- the same moves on the machine ----
+
+/// One actor's rows, and what left with them, behind the transaction: all a machine sees of the world.
+#[derive(Clone, Default, PartialEq)]
+struct Rows {
+    rows: BTreeMap<Vec<u8>, Vec<u8>>,
+    left: usize,
+}
+
+impl Txn for Rows {
+    fn now(&self) -> u64 {
+        u64::try_from(NOW).unwrap_or_default()
+    }
+
+    fn epoch(&self) -> u64 {
+        1
+    }
+
+    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        Ok(self.rows.get(key).cloned())
+    }
+
+    fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
+        self.rows.insert(key.to_vec(), value.to_vec());
+        Ok(())
+    }
+
+    fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
+        self.rows.remove(key);
+        Ok(())
+    }
+
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        let under = self.rows.iter().filter(|(key, _)| key.starts_with(prefix) && key.as_slice() >= start);
+        Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
+    }
+
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {
+        self.left += 1;
+    }
+
+    fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
+        self.left += 1;
+        Ok(())
+    }
+
+    fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
+        self.left += 1;
+        Ok(())
+    }
+}
+
+/// An actor's rows holding these records, one commit at the log's first position, which the machine folds
+/// for itself. An actor that holds nothing has no row.
+fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
+    let mut rows = Rows::default();
+    if held.is_empty() {
+        return Ok(rows);
+    }
+    let written = held.iter().map(|(record, id, fields)| WrittenRecord {
+        record: record.clone(),
+        id: id.clone(),
+        fields: fields.clone(),
+    });
+    let seed = CommitRecord {
+        position: 0,
+        action: name(SEEDED_BY),
+        cause: Cause::Request,
+        principal: someone(),
+        commit_time: Time(Int::from_i128(EARLIER)),
+        written: written.collect(),
+        refused: None,
+    };
+    rows.put(&log_key(0), &seed.to_row()?)?;
+    Ok(rows)
+}
+
+fn request_of(breach: &Breach, keys: &[(&str, Value)]) -> MoveRequest {
+    MoveRequest {
+        action: name(breach.action),
+        record: OpaqueId::new(breach.record.to_string()),
+        input: keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect(),
+        principal: someone(),
+    }
+}
+
+/// One move as its cause reaches the machine: a request and a timer's fire through the seam, and any other
+/// cause through what its delivery will call.
+fn deliver(
+    machine: &mut MoveMachine,
+    request: &MoveRequest,
+    cause: Cause,
+    rows: &mut Rows,
+) -> Result<MoveReply, MachineError> {
+    match cause {
+        Cause::Request => MoveReply::from_bytes(&machine.handle(&request.to_bytes()?, rows)?),
+        Cause::TimerFire => {
+            let timer = DueTimer {
+                name: "fire".to_string(),
+                deadline_ms: 0,
+                attempt: 0,
+                payload: request.to_bytes()?,
+            };
+            machine.on_timer(&timer, rows)?;
+            // A timer has nobody to answer, so what became of it is in its row.
+            let position = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX).saturating_sub(1);
+            let commit = commit_at(rows, position)?;
+            Ok(commit.refused.map_or(MoveReply::Applied { position }, |reason| MoveReply::Refused { reason }))
+        }
+        Cause::IntentDelivery | Cause::Message | Cause::ModuleAnswer | Cause::EffectAnswer => {
+            machine.run_move(request, cause, rows)
+        }
+    }
+}
+
+fn commit_at(rows: &Rows, position: u64) -> Result<CommitRecord, MachineError> {
+    let row = rows.rows.get(&log_key(position));
+    CommitRecord::from_row(row.ok_or_else(|| MachineError(format!("no commit at {position}")))?)
+}
+
+/// The breach through the real machine: a request hears the rule's name and writes nothing, a kernel move
+/// under every cause journals its cause and its typed outcome and changes no record, and the move short of
+/// breaking it commits, after such a refusal too.
+fn breach_on_the_machine(table: &TransitionTable, breach: &Breach, broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let before = rows_holding(&(breach.actor)())?;
+    let next = u64::try_from(before.rows.len()).unwrap_or(u64::MAX);
+    let wanted = RefusedFor::RuleBroken {
+        rule: name(breach.rule),
+        sentence: Sentence(format!("the sentence of {}", breach.rule)),
+    };
+    let breaking = request_of(breach, &breach.breaks);
+    let keeping = request_of(breach, &breach.keeps);
+    let mut machine = MoveMachine::new(table.clone());
+    let refused = MoveReply::Refused { reason: wanted.clone() };
+    let action = breach.action;
+    let rule = breach.rule;
+    for cause in EVERY_CAUSE {
+        let mut rows = before.clone();
+        let reply = deliver(&mut machine, &breaking, cause, &mut rows)?;
+        if reply != refused {
+            broken.push(format!("{action} under {cause:?} must break {rule} on the machine, and answered {reply:?}"));
+        }
+        if cause == Cause::Request {
+            if rows != before {
+                broken.push(format!("{action}'s refused request wrote something"));
+            }
+        } else {
+            let journaled = commit_at(&rows, next)?;
+            let wanted_row = CommitRecord {
+                position: next,
+                action: breaking.action.clone(),
+                cause,
+                principal: someone(),
+                commit_time: Time(Int::from_i128(NOW)),
+                written: Vec::new(),
+                refused: Some(wanted.clone()),
+            };
+            if journaled != wanted_row {
+                broken.push(format!("{action}'s refused move under {cause:?} journaled {journaled:?}"));
+            }
+            if rows.rows.len() != before.rows.len() + 1 || rows.left != before.left {
+                broken.push(format!("{action}'s refused move under {cause:?} did more than journal its outcome"));
+            }
+        }
+        // What it keeps commits, at the log's next position after what it journaled, on the same records.
+        let after = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX);
+        let reply = deliver(&mut machine, &keeping, cause, &mut rows)?;
+        if reply != (MoveReply::Applied { position: after }) {
+            broken.push(format!("{action} under {cause:?} keeps {rule} on the machine, and answered {reply:?}"));
+        }
+        let committed = commit_at(&rows, after)?;
+        if committed.cause != cause || committed.refused.is_some() || committed.written.is_empty() {
+            broken.push(format!("{action} under {cause:?} committed {committed:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn with_an_entry() -> Held {
+    let table = TransitionTable::new(accounts());
+    let added = the_move(
+        &table,
+        "AddEntry",
+        "acct",
+        &[("part", Value::Text("first".to_string())), ("amount", int(5))],
+        Cause::Request,
+    );
+    let mut held = an_account();
+    // Refused, the moves that need this entry then fail for themselves, and say so.
+    if let StepOutcome::Applied(moved) = step(&table, &records_of(&held), &added) {
+        for (record, written) in moved.written() {
+            if let Value::Id { id, .. } = written
+                && let Some(fields) = moved.next_records().record(record, id)
+            {
+                held.push((record.clone(), id.clone(), fields.clone()));
+            }
+        }
+    }
+    held
+}
+
+fn nothing_yet() -> Held {
+    Vec::new()
+}
+
+fn a_far_one() -> Held {
+    vec![(name("Far"), OpaqueId::new("far".to_string()), stored("Live", &[("value", 0)]))]
+}
+
+fn a_thing() -> Held {
+    vec![(name("Thing"), OpaqueId::new("thing".to_string()), stored("Here", &[("size", 1), ("per", 1)]))]
+}
+
+fn each_rule_breach(broken: &mut Vec<String>) {
+    let table = TransitionTable::new(accounts());
+    let text = |part: &str| Value::Text(part.to_string());
+    let breaches = [
+        Breach {
+            rule: "balance_within_limit",
+            actor: an_account,
+            action: "SetLimit",
+            record: "acct",
+            breaks: vec![("limit", int(9))],
+            keeps: vec![("limit", int(10))],
+        },
+        Breach {
+            rule: "balance_within_limit",
+            actor: nothing_yet,
+            action: "Open",
+            record: "acct",
+            breaks: vec![("limit", int(-1))],
+            keeps: vec![("limit", int(0))],
+        },
+        Breach {
+            rule: "held_not_negative",
+            actor: an_account,
+            action: "Hold",
+            record: "acct",
+            breaks: vec![("held", int(-1))],
+            keeps: vec![("held", int(0))],
+        },
+        Breach {
+            rule: "entry_amount_positive",
+            actor: an_account,
+            action: "AddEntry",
+            record: "acct",
+            breaks: vec![("part", text("new")), ("amount", int(0))],
+            keeps: vec![("part", text("new")), ("amount", int(1))],
+        },
+        Breach {
+            rule: "entry_amount_positive",
+            actor: with_an_entry,
+            action: "ChangeEntry",
+            record: "acct",
+            breaks: vec![("part", text("first")), ("amount", int(0))],
+            keeps: vec![("part", text("first")), ("amount", int(1))],
+        },
+        // Both entries of one move are read, whichever of them breaks the rule.
+        Breach {
+            rule: "entry_amount_positive",
+            actor: an_account,
+            action: "AddTwoEntries",
+            record: "acct",
+            breaks: vec![
+                ("part", text("new")),
+                ("amount", int(1)),
+                ("other_part", text("other")),
+                ("other_amount", int(0)),
+            ],
+            keeps: vec![
+                ("part", text("new")),
+                ("amount", int(1)),
+                ("other_part", text("other")),
+                ("other_amount", int(1)),
+            ],
+        },
+        Breach {
+            rule: "entry_amount_positive",
+            actor: an_account,
+            action: "AddTwoEntries",
+            record: "acct",
+            breaks: vec![
+                ("part", text("new")),
+                ("amount", int(0)),
+                ("other_part", text("other")),
+                ("other_amount", int(1)),
+            ],
+            keeps: vec![
+                ("part", text("new")),
+                ("amount", int(1)),
+                ("other_part", text("other")),
+                ("other_amount", int(1)),
+            ],
+        },
+        Breach {
+            rule: "entries_within_limit",
+            actor: with_an_entry,
+            action: "AddEntry",
+            record: "acct",
+            breaks: vec![("part", text("second")), ("amount", int(96))],
+            keeps: vec![("part", text("second")), ("amount", int(95))],
+        },
+        Breach {
+            rule: "balance_grows_by_at_most_fifty",
+            actor: an_account,
+            action: "Deposit",
+            record: "acct",
+            breaks: vec![("amount", int(51))],
+            keeps: vec![("amount", int(50))],
+        },
+    ];
+    for breach in &breaches {
+        run_breach(&table, breach, broken);
+    }
+    let every_rule_breached: BTreeSet<&str> = breaches.iter().map(|breach| breach.rule).collect();
+    for check in table.checks() {
+        if !every_rule_breached.contains(check.rule().as_str()) {
+            broken.push(format!("no move here breaks {}", check.rule().as_str()));
+        }
+    }
+
+    let far = TransitionTable::new(far_past_the_bounds());
+    run_breach(
+        &far,
+        &Breach {
+            rule: "square_is_not_the_bad_one",
+            actor: a_far_one,
+            action: "SetValue",
+            record: "far",
+            breaks: vec![("value", int(FAR_VALUE))],
+            keeps: vec![("value", int(FAR_VALUE + 1))],
+        },
+        broken,
+    );
+}
+
+/// A check reads the next record, never the request (L2-154): a request far past the limit whose effect
+/// caps it is applied, and what it leaves is the exact next record.
+fn checks_read_the_next_record(broken: &mut Vec<String>) {
+    let table = TransitionTable::new(accounts());
+    let one = the_move(&table, "CappedDeposit", "acct", &[("amount", int(1_000_000))], Cause::Request);
+    let next = applied(&table, &records_of(&an_account()), &one, broken);
+    let fields = next.record(&name("Account"), &account_id());
+    let balance = fields.and_then(|fields| fields.get(&name("balance")));
+    if balance != Some(&int(20)) {
+        broken.push(format!("a capped deposit left the balance at {balance:?}, and 20 is what it computes"));
+    }
+    let updated = fields.and_then(|fields| fields.get(&name("updated")));
+    if updated != Some(&Value::Time(Time(Int::from_i128(NOW)))) {
+        broken.push(format!("a move left its record's updated time at {updated:?}"));
+    }
+}
+
+/// What is not a one-actor safety rule is not checked on a move, and a guard's refusal is a guard's.
+fn what_is_not_a_check(broken: &mut Vec<String>) {
+    let table = TransitionTable::new(accounts());
+    let breaks_the_ledger = the_move(&table, "Deposit", "acct", &[("amount", int(5))], Cause::Request);
+    let actor = records_of(&an_account()).with_stored(
+        &name("Ledger"),
+        &OpaqueId::new("book".to_string()),
+        stored("Live", &[("total", 0)]),
+    );
+    if let StepOutcome::Refused(refused) = step(&table, &actor, &breaks_the_ledger) {
+        broken.push(format!("a rule over two actors was checked on one's move: {:?}", refused.refusal));
+    }
+    let hold = the_move(&table, "Hold", "acct", &[("held", int(77))], Cause::TimerFire);
+    let wanted = Refusal::Guard {
+        sentence: Sentence("never hold 77".to_string()),
+    };
+    match step(&table, &records_of(&an_account()), &hold) {
+        StepOutcome::Refused(refused) if refused.refusal == wanted => {}
+        other => broken.push(format!("a false guard gave {other:?}")),
+    }
+}
+
+/// The generator copies what the IR says, so another app's rules are what its moves meet, and a rule that
+/// can't be read on a record refuses the move and never passes it.
+fn from_the_ir_and_failing_closed(broken: &mut Vec<String>) {
+    let table = TransitionTable::new(another_shape());
+    let actor = records_of(&a_thing());
+    run_breach(
+        &table,
+        &Breach {
+            rule: "size_is_small",
+            actor: a_thing,
+            action: "Resize",
+            record: "thing",
+            breaks: vec![("size", int(10)), ("per", int(1))],
+            keeps: vec![("size", int(9)), ("per", int(1))],
+        },
+        broken,
+    );
+    for cause in EVERY_CAUSE {
+        let one = the_move(&table, "Resize", "thing", &[("size", int(4)), ("per", int(0))], cause);
+        let wanted = Refusal::RuleUnreadable {
+            rule: name("share_is_whole"),
+            why: StepError::DivideByZero,
+        };
+        match step(&table, &actor, &one) {
+            StepOutcome::Refused(refused) if refused.refusal == wanted => {}
+            other => broken.push(format!("a rule that can't be read under {cause:?} gave {other:?}")),
+        }
+    }
+    // And the machine says which rule it could not read.
+    let mut rows = match rows_holding(&a_thing()) {
+        Ok(rows) => rows,
+        Err(why) => return broken.push(format!("rows for a Thing: {why:?}")),
+    };
+    let unreadable = MoveRequest {
+        action: name("Resize"),
+        record: OpaqueId::new("thing".to_string()),
+        input: vec![("size".to_string(), int(4)), ("per".to_string(), int(0))],
+        principal: someone(),
+    };
+    let wanted = RefusedFor::RuleUnreadable {
+        rule: name("share_is_whole"),
+        why: format!("{:?}", StepError::DivideByZero),
+    };
+    match MoveMachine::new(table.clone()).run_move(&unreadable, Cause::Request, &mut rows) {
+        Ok(MoveReply::Refused { reason }) if reason == wanted => {}
+        other => broken.push(format!("a rule that can't be read on the machine gave {other:?}")),
+    }
+}
+
+// ---- what a check reads against what its rule reads ----
+
+/// What the rule reads, walked here over the IR, apart from the generator.
+fn reads_in_the_ir(holds: &Expr) -> Reads {
+    let mut reads = Reads::default();
+    let mut pending = vec![holds];
+    while let Some(current) = pending.pop() {
+        if let Expr::Field { record, field, .. } = current {
+            reads.fields.insert((record.clone(), field.clone()));
+        }
+        if let Expr::Table(record) = current {
+            reads.tables.insert(record.clone());
+        }
+        if let Expr::NextTable(record) = current {
+            reads.next_tables.insert(record.clone());
+        }
+        pending.extend(current.parts());
+    }
+    reads
+}
+
+/// Does this rule get a check? A safety rule whose reads stay in one entity group does.
+fn is_checked_on_moves<'a>(app: &App, rule: &'a Rule) -> Option<&'a Expr> {
+    match &rule.form {
+        RuleForm::SingleRecord { holds, .. } | RuleForm::Step { holds, .. } => Some(holds),
+        RuleForm::CrossRecord { holds } => {
+            let reads = reads_in_the_ir(holds);
+            let mut roots = reads.tables.iter().map(|table| app.group_root(table));
+            let first = roots.next();
+            roots.all(|root| Some(root) == first).then_some(holds)
+        }
+        RuleForm::Liveness { .. } => None,
+    }
+}
+
+fn reads_compared(app: App, broken: &mut Vec<String>) {
+    let table = TransitionTable::new(app);
+    let app = table.app();
+    let mut expected = 0;
+    for rule in &app.rules {
+        let mine: Vec<_> = table.checks().iter().filter(|check| check.rule() == &rule.name).collect();
+        match (is_checked_on_moves(app, rule), mine.as_slice()) {
+            (None, []) => {}
+            (Some(holds), [check]) => {
+                expected += 1;
+                if check.holds() != holds {
+                    broken.push(format!("{}'s check holds another expression than its rule", rule.name.as_str()));
+                }
+                if *check.reads() != reads_in_the_ir(holds) {
+                    broken.push(format!(
+                        "{}'s check reads {:?}, and the rule reads {:?} in the IR",
+                        rule.name.as_str(),
+                        check.reads(),
+                        reads_in_the_ir(holds)
+                    ));
+                }
+            }
+            (Some(_), _) => broken.push(format!("{} has {} checks, and must have one", rule.name.as_str(), mine.len())),
+            (None, _) => broken.push(format!("{} must have no check on a move", rule.name.as_str())),
+        }
+    }
+    if expected == 0 || table.checks().len() != expected {
+        broken.push(format!("{} checks where {expected} rules have one", table.checks().len()));
+    }
+}
+
+fn main() -> ExitCode {
+    let mut broken = Vec::new();
+    let ceilings = Ceilings {
+        destination_deadline: Milliseconds(1),
+    };
+    for app in [accounts(), far_past_the_bounds(), another_shape()] {
+        if let Err(refusal) = check_app(&app, &ceilings) {
+            println!("rules-on-every-move: the loader refuses a fixture: {refusal:?}");
+            return ExitCode::from(2);
+        }
+        reads_compared(app, &mut broken);
+    }
+    each_rule_breach(&mut broken);
+    checks_read_the_next_record(&mut broken);
+    what_is_not_a_check(&mut broken);
+    from_the_ir_and_failing_closed(&mut broken);
+    if broken.is_empty() {
+        println!("rules-on-every-move: ok");
+        return ExitCode::SUCCESS;
+    }
+    for line in &broken {
+        println!("rules-on-every-move: {line}");
+    }
+    ExitCode::FAILURE
+}

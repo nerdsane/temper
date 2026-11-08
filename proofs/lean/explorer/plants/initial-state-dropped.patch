@@ -1,0 +1,11 @@
+wrong: a dropped case: the last initial state is never searched
+must-break: first_level
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -127,5 +127,5 @@
+ def firstLevel (sys : System State Move) (store : Store State Seen) :
+     Seen × List (Trail State Move) :=
+-  keepNew store store.empty (sys.initial.map Trail.atStart)
++  keepNew store store.empty (sys.initial.dropLast.map Trail.atStart)
+ 
+ /-- The new states one move past this level, and the store with them added. -/

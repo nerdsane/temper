@@ -1,0 +1,10 @@
+[package]
+name = "spawn-forms"
+version = "0.0.0"
+edition = "2024"
+
+# Not part of the repository's workspace: this crate exists to fail the linter.
+[workspace]
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread"] }

@@ -1,0 +1,16 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-ACK
+why: A reply is tied to the file before the one holding its commit, so it goes once that earlier file is stored.
+
+diff --git a/vendor/temperd/crates/storage/src/core.rs b/vendor/temperd/crates/storage/src/core.rs
+--- a/vendor/temperd/crates/storage/src/core.rs
++++ b/vendor/temperd/crates/storage/src/core.rs
+@@ -677,7 +677,7 @@ impl Storage {
+             };
+             s.unbound.pop_front();
+             to_stored |= txid <= s.durable_txid;
+-            bound.push((reply, txid));
++            bound.push((reply, txid.saturating_sub(1)));
+         }
+         if to_stored {
+             self.hit(Probe::BoundToStoredFile);

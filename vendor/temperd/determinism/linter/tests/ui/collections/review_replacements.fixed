@@ -1,0 +1,20 @@
+//@ compile-flags: --crate-type=lib
+//@ review-fix
+
+pub fn set() -> ::temper_sdk::determinism::collections::HashSet<u8> {
+    //~^ ERROR: use of nondeterministic `std::collections::HashSet`
+    ::temper_sdk::determinism::collections::HashSet::new()
+    //~^ ERROR: use of nondeterministic `std::collections::HashSet`
+}
+
+pub fn capacity() -> ::temper_sdk::determinism::collections::HashSet<u8> {
+    //~^ ERROR: use of nondeterministic `std::collections::HashSet`
+    ::temper_sdk::determinism::collections::HashSet::with_capacity(4)
+    //~^ ERROR: use of nondeterministic `std::collections::HashSet`
+}
+
+pub fn hasher() -> ::temper_sdk::determinism::collections::FixedHasher {
+    //~^ ERROR: use of nondeterministic `std::hash::DefaultHasher`
+    ::temper_sdk::determinism::collections::FixedHasher::new()
+    //~^ ERROR: use of nondeterministic `std::hash::DefaultHasher`
+}

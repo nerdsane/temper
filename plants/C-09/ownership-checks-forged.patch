@@ -1,0 +1,16 @@
+check: fence_holds_under_the_fault_list
+why: Every ownership check reads as passing, so a replaced holder's reply leaves.
+
+diff --git a/vendor/temperd/crates/dst/src/lib.rs b/vendor/temperd/crates/dst/src/lib.rs
+index a85fb74..3e1fc97 100644
+--- a/vendor/temperd/crates/dst/src/lib.rs
++++ b/vendor/temperd/crates/dst/src/lib.rs
+@@ -490,7 +490,7 @@ impl<A: Actor> Cluster<A> {
+             boots: BTreeMap::new(),
+             io: BTreeMap::new(),
+             wall: 0,
+-            fault: None,
++            fault: Some(Fault::ForgePassingChecks),
+             config: temperd_storage::Config::default(),
+             landed_at: BTreeMap::new(),
+             failed_puts: BTreeSet::new(),

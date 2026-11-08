@@ -1,0 +1,1185 @@
+//! The production executor for `temperd-execution`.
+//!
+//! The engine decides and this carries it out with real threads, real files and a real
+//! bucket client. Each group of threads isolates one kind of failure:
+//!
+//! | Group | Runs | Failure it isolates |
+//! | --- | --- | --- |
+//! | Core thread | `Engine::step`, one call at a time | Nothing here blocks, so renewals and checks leave on time |
+//! | Control runtime | Lease, owner record and check requests | Neither a handler holding a thread nor a large file can delay a renewal |
+//! | File runtime | Uploads, downloads and listings of actors' files | A slow transfer holds a thread of this pool, and a retry may run beside the attempt it gave up on |
+//! | Handler pool | Handler and activation futures | A blocked handler holds one thread of this pool |
+//! | Commit lane | Commit and rollback | Commits keep moving during a burst of restores |
+//! | Restore lane | Install, capture, checkpoint, compaction | A long restore holds one thread here |
+//! | Net runtime | gRPC calls to and from other nodes, on a node with Messaging | A peer that has stopped reading holds a call here, and nothing else |
+//!
+//! Results come back on one channel to the core thread, so the engine sees them one at a
+//! time, as it does in the simulator. A cancel aborts the task, which drops the future at
+//! its next await.
+//!
+//! See `docs/execution.md`, and `docs/messaging.md` for the transport.
+pub mod net;
+pub mod spawn;
+
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+use temperd_execution::actor::{Actor, Ctx};
+use temperd_execution::engine::{Done, Engine, Input, Output, Work};
+use temperd_execution::run::{self, Panicked};
+use temperd_execution::{
+    Config, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult, TimerReport,
+};
+use temperd_messaging::core::Counts;
+use temperd_messaging::router::{Input as Routed, Output as RouterOutput, Router};
+use temperd_messaging::{NeverRan, SendError};
+use temperd_ownership::{Activation, Now, Process};
+use temperd_s3::Bucket;
+use temperd_storage::db::LocalDisk;
+use temperd_storage::local::{LocalActors, Slot};
+use temperd_storage::node::IoId;
+use tokio::runtime::{Builder, Handle, Runtime as Tokio};
+use tokio::task::AbortHandle;
+
+pub use net::{MessagingOptions, TLS_NAME, Tls};
+
+/// The core thread keeps the time of its longest step here.
+pub type LongestStep = Arc<AtomicU64>;
+
+/// How long the core thread waits when no timer is due.
+const IDLE_WAKEUP_MS: u64 = 1_000;
+/// How often the core thread looks for a due timer while results keep coming.
+const BUSY_TIMER_LOOK_MS: u64 = 50;
+/// How many messages may wait for the core thread. Every result queues behind them, including
+/// the lease's, so a flood past this fails at once and the lease stays on time.
+const QUEUED_MESSAGE_LIMIT: u64 = 10_000;
+
+/// How many threads each group has.
+#[derive(Clone, Copy, Debug)]
+pub struct Threads {
+    pub control: usize,
+    pub files: usize,
+    pub handlers: usize,
+    pub commit: usize,
+    pub restore: usize,
+}
+impl Default for Threads {
+    fn default() -> Self {
+        Self {
+            control: 2,
+            files: 4,
+            handlers: 16,
+            commit: 4,
+            restore: 4,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub process: Process,
+    pub address: String,
+    /// The directory that holds each actor's files.
+    pub root: String,
+    pub execution: Config,
+    pub storage: temperd_storage::Config,
+    pub threads: Threads,
+    /// Keep every input and output of the engine.
+    pub record: bool,
+}
+
+/// What the node tells whoever runs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Reply {
+        message: MessageId,
+        outcome: Outcome,
+    },
+    Refuse {
+        message: MessageId,
+        reason: RefuseReason,
+    },
+    Deliver {
+        from: String,
+        message: Outgoing,
+    },
+    /// This node stopped, and holds nothing now.
+    Stopped(String),
+    /// A planned handoff of this actor finished.
+    HandedOff(String),
+    /// A call this node's code made through Messaging has ended.
+    Finished {
+        call: u64,
+        result: Result<Vec<u8>, SendError>,
+    },
+    /// A handler's message has ended. Nobody waits for it, so an error here is the only trace it
+    /// leaves besides the core's count, and whoever runs the node logs it.
+    DeliveryEnded {
+        from: String,
+        message: MessageId,
+        result: Result<Vec<u8>, SendError>,
+    },
+}
+
+/// One call of `Engine::step`, for a replay.
+#[derive(Clone, Debug)]
+pub struct Recorded {
+    pub now: Now,
+    pub input: Input,
+    pub outputs: Vec<Output>,
+}
+
+enum Msg<A> {
+    Input(Input),
+    /// A call through Messaging.
+    Call(Routed),
+    Net(net::Report),
+    Done {
+        done: Done,
+        /// The instance that goes with this result, if the engine still wants it.
+        instance: Option<(String, A)>,
+    },
+    Stop,
+}
+impl<A> std::fmt::Debug for Msg<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Input(input) => write!(f, "Input({input:?})"),
+            Self::Call(input) => write!(f, "Call({input:?})"),
+            Self::Net(report) => write!(f, "Net({report:?})"),
+            Self::Done { done, .. } => write!(f, "Done({done:?})"),
+            Self::Stop => write!(f, "Stop"),
+        }
+    }
+}
+
+/// A fixed set of threads that take blocking work in the order it comes.
+#[derive(Debug)]
+struct Lane {
+    work: Sender<Job>,
+}
+type Job = Box<dyn FnOnce() + Send>;
+impl Lane {
+    fn new(name: &str, threads: usize) -> io::Result<Self> {
+        let (work, jobs) = mpsc::channel::<Job>();
+        let jobs = Arc::new(Mutex::new(jobs));
+        for i in 0..threads.max(1) {
+            let jobs = jobs.clone();
+            spawn::thread(format!("{name}-{i}"), move || {
+                loop {
+                    let job = match jobs.lock() {
+                        Ok(jobs) => jobs.recv(),
+                        Err(_) => return,
+                    };
+                    match job {
+                        Ok(job) => job(),
+                        Err(_) => return,
+                    }
+                }
+            })?;
+        }
+        Ok(Self { work })
+    }
+    fn run(&self, job: impl FnOnce() + Send + 'static) {
+        // Every worker has stopped only when the node is going away.
+        let _ = self.work.send(Box::new(job));
+    }
+}
+
+/// A running node. Dropping it stops the threads.
+#[derive(Debug)]
+pub struct Runtime<A: Actor> {
+    to_core: Sender<Msg<A>>,
+    to_owner: Sender<Event>,
+    queued: Arc<AtomicU64>,
+    events: Option<Receiver<Event>>,
+    core: Option<JoinHandle<()>>,
+    recording: Arc<Mutex<Vec<Recorded>>>,
+    longest_step: LongestStep,
+    counts: Arc<Mutex<Option<Counts>>>,
+}
+
+/// What the core thread runs: the engine alone, or the engine under Messaging.
+enum Brain {
+    Engine(Box<Engine>),
+    Router(Box<Router>),
+}
+impl Brain {
+    fn engine(&self) -> &Engine {
+        match self {
+            Self::Engine(engine) => engine,
+            Self::Router(router) => router.engine(),
+        }
+    }
+    fn next_wakeup_ms(&self, now: Now) -> Option<u64> {
+        match self {
+            Self::Engine(engine) => engine.next_wakeup_ms(now),
+            Self::Router(router) => router.next_wakeup_ms(now),
+        }
+    }
+}
+
+impl<A: Actor> Runtime<A> {
+    pub fn start(options: Options, bucket: Bucket) -> io::Result<Self> {
+        let engine = Engine::new(
+            options.process,
+            options.address.clone(),
+            options.execution,
+            options.storage,
+        );
+        Self::run(&options, bucket, Brain::Engine(Box::new(engine)), None)
+    }
+    /// A node that takes part in Messaging. Its code sends with `call`, wherever the actor is. It
+    /// records nothing, because `Recorded` is a run of the engine alone.
+    pub fn start_with_messaging(
+        options: Options,
+        bucket: Bucket,
+        messaging: MessagingOptions,
+    ) -> io::Result<Self> {
+        let router = Router::new(
+            options.process,
+            options.address.clone(),
+            messaging.config,
+            options.execution,
+            options.storage,
+        );
+        Self::run(
+            &options,
+            bucket,
+            Brain::Router(Box::new(router)),
+            Some(messaging),
+        )
+    }
+    fn run(
+        options: &Options,
+        bucket: Bucket,
+        brain: Brain,
+        messaging: Option<MessagingOptions>,
+    ) -> io::Result<Self> {
+        let (to_core, from_all) = mpsc::channel();
+        let (to_owner, events) = mpsc::channel();
+        let recording = Arc::new(Mutex::new(vec![]));
+        let queued = Arc::new(AtomicU64::new(0));
+        let transport = match messaging {
+            Some(messaging) => {
+                let to_core = to_core.clone();
+                let report: net::Reporter = Arc::new(move |report| {
+                    let _ = to_core.send(Msg::<A>::Net(report));
+                });
+                Some(net::Transport::start(
+                    options.process.node,
+                    messaging,
+                    report,
+                    queued.clone(),
+                    QUEUED_MESSAGE_LIMIT,
+                )?)
+            }
+            None => None,
+        };
+        let executor = Executor::<A>::new(
+            options,
+            bucket,
+            to_core.clone(),
+            to_owner.clone(),
+            transport,
+        )?;
+        let taken = queued.clone();
+        let record = options.record.then(|| recording.clone());
+        let longest_step = LongestStep::default();
+        let longest = longest_step.clone();
+        let counts = Arc::new(Mutex::new(None));
+        let published = counts.clone();
+        let core = spawn::thread(
+            format!("temperd-core-{}", options.process.node),
+            move || {
+                core_thread(
+                    brain,
+                    executor,
+                    &from_all,
+                    record.as_ref(),
+                    &longest,
+                    &taken,
+                    &published,
+                );
+            },
+        )?;
+        Ok(Self {
+            to_core,
+            to_owner,
+            queued,
+            events: Some(events),
+            core: Some(core),
+            recording,
+            longest_step,
+            counts,
+        })
+    }
+    /// A message that goes straight to Execution on this node. On a node with Messaging, its code
+    /// uses `call`, which can reach any node and hears how the message ended.
+    pub fn send(&self, message: Message) {
+        if self.queued.fetch_add(1, Ordering::Relaxed) >= QUEUED_MESSAGE_LIMIT {
+            self.queued.fetch_sub(1, Ordering::Relaxed);
+            let _ = self.to_owner.send(Event::Refuse {
+                message: message.id,
+                reason: RefuseReason::Overloaded,
+            });
+            return;
+        }
+        let _ = self.to_core.send(Msg::Input(Input::Receive(message)));
+    }
+    /// A call through Messaging: `Input::Send`, or what `retry::send_with_budget` makes. It ends with
+    /// `Event::Finished`, under the same limit on the queue as `send`.
+    pub fn call(&self, input: Routed) {
+        if self.queued.fetch_add(1, Ordering::Relaxed) >= QUEUED_MESSAGE_LIMIT {
+            self.queued.fetch_sub(1, Ordering::Relaxed);
+            if let Routed::Send { call, .. } = input {
+                let _ = self.to_owner.send(Event::Finished {
+                    call,
+                    result: Err(SendError::NeverRan(NeverRan::Refused(
+                        RefuseReason::Overloaded,
+                    ))),
+                });
+            }
+            return;
+        }
+        let _ = self.to_core.send(Msg::Call(input));
+    }
+    /// What Messaging has counted on this node, as of its last step.
+    #[must_use]
+    pub fn messaging_counts(&self) -> Option<Counts> {
+        *self.counts.lock().ok()?
+    }
+    /// Start a planned handoff of every actor.
+    pub fn shutdown(&self) {
+        let _ = self.to_core.send(Msg::Input(Input::Shutdown));
+    }
+    /// What the node has told its owner. There is one such channel.
+    pub fn take_events(&mut self) -> Option<Receiver<Event>> {
+        self.events.take()
+    }
+    /// Every call of the engine so far, if this node records them.
+    #[must_use]
+    pub fn recording(&self) -> Vec<Recorded> {
+        self.recording.lock().map_or_else(|_| vec![], |r| r.clone())
+    }
+    /// The longest the core thread has spent on one input, in milliseconds. Nothing there
+    /// may block, so a large number here means something does.
+    #[must_use]
+    pub fn longest_step_ms(&self) -> u64 {
+        self.longest_step.load(Ordering::Relaxed)
+    }
+    /// Stop the core thread. Whatever is running is abandoned.
+    pub fn stop(mut self) {
+        self.halt();
+    }
+    fn halt(&mut self) {
+        let _ = self.to_core.send(Msg::Stop);
+        if let Some(core) = self.core.take() {
+            let _ = core.join();
+        }
+    }
+}
+impl<A: Actor> Drop for Runtime<A> {
+    fn drop(&mut self) {
+        self.halt();
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn core_thread<A: Actor>(
+    mut brain: Brain,
+    mut executor: Executor<A>,
+    from_all: &Receiver<Msg<A>>,
+    record: Option<&Arc<Mutex<Vec<Recorded>>>>,
+    longest: &LongestStep,
+    queued: &AtomicU64,
+    counts: &Mutex<Option<Counts>>,
+) {
+    let step = |brain: &mut Brain, executor: &mut Executor<A>, input: Routed| {
+        let now = Now::sample();
+        match brain {
+            Brain::Engine(engine) => {
+                // Only a node with a router has anything but the engine's own inputs.
+                let Routed::Engine(input) = input else {
+                    return;
+                };
+                let saved = record.map(|_| input.clone());
+                let outputs = engine.step(now, input);
+                if let (Some(log), Some(input)) = (record, saved)
+                    && let Ok(mut log) = log.lock()
+                {
+                    log.push(Recorded {
+                        now,
+                        input,
+                        outputs: outputs.clone(),
+                    });
+                }
+                for output in outputs {
+                    executor.carry_out(output);
+                }
+            }
+            Brain::Router(router) => {
+                for output in router.step(now, input) {
+                    executor.carry_out_routed(output);
+                }
+                if let Ok(mut counts) = counts.lock() {
+                    *counts = Some(router.messaging().counts());
+                }
+            }
+        }
+        let took = Now::sample().mono_ms.saturating_sub(now.mono_ms);
+        longest.fetch_max(took, Ordering::Relaxed);
+    };
+    step(&mut brain, &mut executor, Routed::Engine(Input::Boot));
+    // Finding the next timer looks at every actor, so it cannot happen after every message. A
+    // steady stream of results must not starve the timers either, so while one lasts the timers
+    // get a look at a fixed rate.
+    let mut looked_at_timers_ms = Now::sample().mono_ms;
+    loop {
+        let now = Now::sample();
+        if now.mono_ms.saturating_sub(looked_at_timers_ms) >= BUSY_TIMER_LOOK_MS {
+            looked_at_timers_ms = now.mono_ms;
+            if brain.next_wakeup_ms(now) == Some(0) {
+                step(&mut brain, &mut executor, Routed::Engine(Input::Timer));
+            }
+        }
+        let message = match from_all.try_recv() {
+            Ok(message) => message,
+            Err(TryRecvError::Disconnected) => break,
+            Err(TryRecvError::Empty) => {
+                let now = Now::sample();
+                let wait = brain.next_wakeup_ms(now).unwrap_or(IDLE_WAKEUP_MS);
+                looked_at_timers_ms = now.mono_ms;
+                match from_all.recv_timeout(Duration::from_millis(wait.max(1))) {
+                    Ok(message) => message,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    Err(RecvTimeoutError::Timeout) => {
+                        step(&mut brain, &mut executor, Routed::Engine(Input::Timer));
+                        continue;
+                    }
+                }
+            }
+        };
+        match message {
+            Msg::Input(input) => {
+                if matches!(input, Input::Receive(_)) {
+                    queued.fetch_sub(1, Ordering::Relaxed);
+                }
+                step(&mut brain, &mut executor, Routed::Engine(input));
+            }
+            Msg::Call(input) => {
+                queued.fetch_sub(1, Ordering::Relaxed);
+                step(&mut brain, &mut executor, input);
+            }
+            Msg::Net(report) => {
+                if matches!(report, net::Report::Arrived { .. }) {
+                    queued.fetch_sub(1, Ordering::Relaxed);
+                }
+                if let Some(input) = executor.transport_report(report) {
+                    step(&mut brain, &mut executor, input);
+                }
+            }
+            Msg::Done { done, instance } => {
+                executor.about_to_report(brain.engine(), &done, instance);
+                step(&mut brain, &mut executor, Routed::Engine(Input::Done(done)));
+            }
+            Msg::Stop => break,
+        }
+    }
+    executor.stop();
+}
+
+struct Executor<A: Actor> {
+    local: Arc<LocalActors>,
+    bucket: Arc<Bucket>,
+    control: Option<Tokio>,
+    files: Option<Tokio>,
+    handlers: Option<Tokio>,
+    commit: Lane,
+    restore: Lane,
+    to_core: Sender<Msg<A>>,
+    to_owner: Sender<Event>,
+    instances: BTreeMap<String, A>,
+    parked: BTreeMap<u64, (String, A)>,
+    /// The database of each handler that has yet to commit or roll back.
+    finishing: BTreeMap<u64, Arc<Slot>>,
+    tasks: BTreeMap<u64, AbortHandle>,
+    transport: Option<net::Transport>,
+}
+
+fn pool(name: &str, threads: usize) -> io::Result<Tokio> {
+    Builder::new_multi_thread()
+        .worker_threads(threads.max(1))
+        .thread_name(name)
+        .enable_all()
+        .build()
+}
+
+impl<A: Actor> Executor<A> {
+    fn new(
+        options: &Options,
+        bucket: Bucket,
+        to_core: Sender<Msg<A>>,
+        to_owner: Sender<Event>,
+        transport: Option<net::Transport>,
+    ) -> io::Result<Self> {
+        let node = options.process.node;
+        Ok(Self {
+            local: Arc::new(LocalActors::new(
+                LocalDisk::real(),
+                options.root.clone(),
+                options.storage,
+            )),
+            bucket: Arc::new(bucket),
+            control: Some(pool(
+                &format!("temperd-control-{node}"),
+                options.threads.control,
+            )?),
+            files: Some(pool(
+                &format!("temperd-files-{node}"),
+                options.threads.files,
+            )?),
+            handlers: Some(pool(
+                &format!("temperd-handler-{node}"),
+                options.threads.handlers,
+            )?),
+            commit: Lane::new(&format!("temperd-commit-{node}"), options.threads.commit)?,
+            restore: Lane::new(&format!("temperd-restore-{node}"), options.threads.restore)?,
+            to_core,
+            to_owner,
+            instances: BTreeMap::new(),
+            parked: BTreeMap::new(),
+            finishing: BTreeMap::new(),
+            tasks: BTreeMap::new(),
+            transport,
+        })
+    }
+    fn control(&self) -> Handle {
+        self.control
+            .as_ref()
+            .expect("the node is running")
+            .handle()
+            .clone()
+    }
+    fn files(&self) -> Handle {
+        self.files
+            .as_ref()
+            .expect("the node is running")
+            .handle()
+            .clone()
+    }
+    fn handlers(&self) -> Handle {
+        self.handlers
+            .as_ref()
+            .expect("the node is running")
+            .handle()
+            .clone()
+    }
+    /// A handler held by its thread may never return, so its pool is left behind.
+    fn stop(&mut self) {
+        if let Some(transport) = &mut self.transport {
+            transport.stop();
+        }
+        if let Some(control) = self.control.take() {
+            control.shutdown_background();
+        }
+        if let Some(files) = self.files.take() {
+            files.shutdown_background();
+        }
+        if let Some(handlers) = self.handlers.take() {
+            handlers.shutdown_background();
+        }
+    }
+
+    fn report(to_core: &Sender<Msg<A>>, done: Done) {
+        let _ = to_core.send(Msg::Done {
+            done,
+            instance: None,
+        });
+    }
+
+    /// Put things where the next step finds them: it may start the next handler at once.
+    fn about_to_report(&mut self, engine: &Engine, done: &Done, instance: Option<(String, A)>) {
+        match done {
+            Done::Returned { work, .. } => {
+                self.tasks.remove(work);
+                // After a fence the engine has no use for it.
+                if let Some((actor, instance)) = instance
+                    && engine.execution().work_owner(*work) == Some(actor.as_str())
+                {
+                    self.parked.insert(*work, (actor, instance));
+                }
+            }
+            Done::Built { work, .. } => {
+                self.tasks.remove(work);
+                if let Some((actor, instance)) = instance
+                    && engine.execution().work_owner(*work) == Some(actor.as_str())
+                {
+                    self.instances.insert(actor, instance);
+                }
+            }
+            Done::BuildFailed { work, .. } => {
+                self.tasks.remove(work);
+            }
+            Done::Committed { work, .. } => {
+                if let Some((actor, instance)) = self.parked.remove(work) {
+                    self.instances.insert(actor, instance);
+                }
+                self.finishing.remove(work);
+            }
+            Done::CommitFailed { work, .. } => {
+                self.parked.remove(work);
+            }
+            Done::RolledBack { work, .. } | Done::RollbackFailed { work, .. } => {
+                self.parked.remove(work);
+                self.finishing.remove(work);
+            }
+            _ => {}
+        }
+    }
+
+    fn transport_report(&mut self, report: net::Report) -> Option<Routed> {
+        self.transport.as_mut()?.take(report)
+    }
+    /// The router has already taken what Execution says of a message, so its owner hears how the
+    /// send ended and not each step of it.
+    fn carry_out_routed(&mut self, output: RouterOutput) {
+        match output {
+            RouterOutput::Engine(
+                Output::Reply { .. } | Output::Refuse { .. } | Output::Deliver { .. },
+            )
+            | RouterOutput::Received(_) => {}
+            RouterOutput::Engine(output) => self.carry_out(output),
+            RouterOutput::Open { peer, address } => {
+                if let Some(transport) = &mut self.transport {
+                    transport.open(peer, &address);
+                }
+            }
+            RouterOutput::Transmit { peer, envelope } => {
+                if let Some(transport) = &self.transport {
+                    transport.transmit(peer, envelope);
+                }
+            }
+            RouterOutput::Respond { stream, answer } => {
+                if let Some(transport) = &mut self.transport {
+                    transport.respond(stream, answer);
+                }
+            }
+            RouterOutput::Finish { call, result } => {
+                let _ = self.to_owner.send(Event::Finished { call, result });
+            }
+            RouterOutput::DeliveryEnded {
+                from,
+                message,
+                result,
+            } => {
+                let _ = self.to_owner.send(Event::DeliveryEnded {
+                    from,
+                    message,
+                    result,
+                });
+            }
+        }
+    }
+
+    fn carry_out(&mut self, output: Output) {
+        match output {
+            Output::Send(id, operation) => {
+                let bucket = self.bucket.clone();
+                let to_core = self.to_core.clone();
+                let on = match id {
+                    IoId::Core(_) | IoId::Timers(_) | IoId::Messaging(_) => self.control(),
+                    IoId::Storage(_) => self.files(),
+                };
+                spawn::task(&on, async move {
+                    let response = bucket.execute(&operation).await;
+                    let _ = to_core.send(Msg::Input(Input::Completed(id, response)));
+                });
+            }
+            Output::Work(work) => self.work(work),
+            Output::Reply { message, outcome } => {
+                let _ = self.to_owner.send(Event::Reply { message, outcome });
+            }
+            Output::Refuse { message, reason } => {
+                let _ = self.to_owner.send(Event::Refuse { message, reason });
+            }
+            Output::Deliver { from, message } => {
+                let _ = self.to_owner.send(Event::Deliver { from, message });
+            }
+            Output::Owner(temperd_ownership::Effect::Stopped(reason)) => {
+                let _ = self.to_owner.send(Event::Stopped(reason));
+            }
+            Output::Owner(temperd_ownership::Effect::HandedOff(activation)) => {
+                let _ = self.to_owner.send(Event::HandedOff(activation.actor));
+            }
+            // A wake loops back: this node loads the actor itself, and a route from a refused load
+            // reaches nobody yet. The entry stays, so a later scan sends the wake again.
+            Output::Wake { actor, entry } => {
+                let _ = self.to_core.send(Msg::Input(Input::Wake { actor, entry }));
+            }
+            Output::Owner(_)
+            | Output::Notice(_)
+            | Output::Held { .. }
+            | Output::GaveUp { .. }
+            | Output::WakeRefused { .. }
+            | Output::WakeMoved { .. }
+            | Output::EntryTaken { .. } => {}
+        }
+    }
+
+    fn work(&mut self, work: Work) {
+        match work {
+            Work::Install {
+                work,
+                activation,
+                plan,
+                objects,
+            } => {
+                let local = self.local.clone();
+                let to_core = self.to_core.clone();
+                self.restore.run(move || {
+                    let stamp = Now::sample().wall_ms;
+                    let done = match local.install(&activation, plan.as_ref(), &objects, stamp) {
+                        Ok(file) => Done::Installed {
+                            work,
+                            activation,
+                            reused: false,
+                            plan,
+                            file,
+                        },
+                        Err(reason) => Done::InstallFailed {
+                            work,
+                            activation,
+                            reason,
+                        },
+                    };
+                    Self::report(&to_core, done);
+                });
+            }
+            Work::Reuse { work, activation } => {
+                let local = self.local.clone();
+                let to_core = self.to_core.clone();
+                self.restore.run(move || {
+                    let done = match local.reuse(&activation, Now::sample().wall_ms) {
+                        Ok(file) => Done::Installed {
+                            work,
+                            activation,
+                            reused: true,
+                            plan: None,
+                            file,
+                        },
+                        Err(reason) => Done::InstallFailed {
+                            work,
+                            activation,
+                            reason,
+                        },
+                    };
+                    Self::report(&to_core, done);
+                });
+            }
+            Work::Build { work, activation } => self.build(work, activation),
+            Work::Start {
+                work,
+                activation,
+                message,
+            } => self.start(work, activation.epoch, message),
+            Work::StartTimer {
+                work,
+                activation,
+                now_ms,
+            } => self.start_timer(work, &activation.actor, activation.epoch, now_ms),
+            Work::StartLibrary {
+                work,
+                activation,
+                run,
+                ..
+            } => {
+                let slot = match self.local.slot(&activation.actor) {
+                    Ok(slot) => slot,
+                    Err(error) => {
+                        Self::report(
+                            &self.to_core,
+                            Done::Returned {
+                                work,
+                                result: RunResult::Err(error),
+                                sends: vec![],
+                                timers: TimerReport::default(),
+                            },
+                        );
+                        Self::report(&self.to_core, Done::Ended { work });
+                        return;
+                    }
+                };
+                self.finishing.insert(work, slot.clone());
+                let to_core = self.to_core.clone();
+                self.commit.run(move || {
+                    let (result, change) = match run::library(&slot, &run, Now::sample()) {
+                        Ok((result, change)) => (result, Some(change)),
+                        Err(error) => (RunResult::Err(error), None),
+                    };
+                    Self::report(
+                        &to_core,
+                        Done::Returned {
+                            work,
+                            result,
+                            sends: vec![],
+                            timers: TimerReport {
+                                change,
+                                firing: None,
+                            },
+                        },
+                    );
+                    Self::report(&to_core, Done::Ended { work });
+                });
+            }
+            Work::Cancel { work } => {
+                if let Some(task) = self.tasks.get(&work) {
+                    task.abort();
+                }
+            }
+            Work::Commit { work, current, .. } => {
+                let Some(slot) = self.finishing.get(&work).cloned() else {
+                    return;
+                };
+                let to_core = self.to_core.clone();
+                self.commit.run(move || {
+                    let done = match run::save(&slot, current.as_ref()) {
+                        Ok(saved) => Done::Committed {
+                            work,
+                            seq: saved.seq,
+                            log_frames: saved.log_frames,
+                        },
+                        Err(error) => Done::CommitFailed { work, error },
+                    };
+                    Self::report(&to_core, done);
+                });
+            }
+            Work::Rollback { work, .. } => {
+                let Some(slot) = self.finishing.get(&work).cloned() else {
+                    return;
+                };
+                let to_core = self.to_core.clone();
+                self.commit.run(move || {
+                    let done = match slot.rollback() {
+                        Ok(seq) => Done::RolledBack { work, seq },
+                        Err(error) => Done::RollbackFailed { work, error },
+                    };
+                    Self::report(&to_core, done);
+                });
+            }
+            Work::Capture {
+                work,
+                activation,
+                txid,
+                snapshot,
+            } => {
+                let slot = self.local.slot(&activation.actor);
+                let to_core = self.to_core.clone();
+                self.restore.run(move || {
+                    let done = capture(work, activation, txid, snapshot, slot);
+                    Self::report(&to_core, done);
+                });
+            }
+            Work::Checkpoint { work, activation } => {
+                let local = self.local.clone();
+                let to_core = self.to_core.clone();
+                self.restore.run(move || {
+                    let done = match local.checkpoint(Now::sample(), &activation.actor) {
+                        Ok(ran) => Done::Checkpointed {
+                            work,
+                            activation,
+                            ran,
+                        },
+                        Err(reason) => Done::CheckpointFailed {
+                            work,
+                            activation,
+                            reason,
+                        },
+                    };
+                    Self::report(&to_core, done);
+                });
+            }
+            Work::Compact { work, activation } => {
+                let slot = self.local.slot(&activation.actor);
+                let to_core = self.to_core.clone();
+                self.restore.run(move || {
+                    let done = match slot.and_then(|s| s.compact()) {
+                        Ok(ok) => Done::Compacted {
+                            work,
+                            activation,
+                            ok,
+                        },
+                        Err(reason) => Done::CompactFailed {
+                            work,
+                            activation,
+                            reason,
+                        },
+                    };
+                    Self::report(&to_core, done);
+                });
+            }
+            Work::DropInstance(actor) => {
+                self.instances.remove(&actor);
+                self.parked.retain(|_, (a, _)| *a != actor);
+            }
+            // The last handle may close a database, which is disk work.
+            Work::CloseDb(actor) => {
+                let held = self.local.slot(&actor).ok();
+                self.local.close(&actor);
+                self.restore.run(move || drop(held));
+            }
+            Work::CloseAll => {
+                let local = self.local.clone();
+                self.restore.run(move || local.close_all());
+            }
+        }
+    }
+
+    fn build(&mut self, work: u64, activation: Activation) {
+        let actor = activation.actor.clone();
+        let hook_actor = actor.clone();
+        let epoch = activation.epoch;
+        let slot = match self.local.slot(&actor) {
+            Ok(slot) => slot,
+            Err(error) => {
+                Self::report(
+                    &self.to_core,
+                    Done::BuildFailed {
+                        work,
+                        activation,
+                        error,
+                    },
+                );
+                return;
+            }
+        };
+        let hook_slot = slot.clone();
+        let hook = spawn::task(&self.handlers(), async move {
+            let built = run::activate::<A>(Ctx::hook(hook_actor, epoch, slot)).await;
+            (built, run::read_change(&hook_slot))
+        });
+        self.tasks.insert(work, hook.abort_handle());
+        let to_core = self.to_core.clone();
+        spawn::task(&self.control(), async move {
+            let (result, instance) = match hook.await {
+                Ok((Ok(Ok(instance)), Ok(change))) => (Ok(change), Some((actor, instance))),
+                Ok((_, Err(error)) | (Ok(Err(error)), _)) => (Err(error), None),
+                Ok((Err(Panicked(error)), _)) => (Err(error), None),
+                Err(_) => (Err("the activation hook was cancelled".to_owned()), None),
+            };
+            let done = match result {
+                Ok(change) => Done::Built {
+                    work,
+                    activation,
+                    change,
+                },
+                Err(error) => Done::BuildFailed {
+                    work,
+                    activation,
+                    error,
+                },
+            };
+            let _ = to_core.send(Msg::Done { done, instance });
+        });
+    }
+
+    fn start(&mut self, work: u64, epoch: u64, message: Message) {
+        let actor = message.actor.clone();
+        let failed = |error: String, to_core: &Sender<Msg<A>>| {
+            Self::report(
+                to_core,
+                Done::Returned {
+                    work,
+                    result: RunResult::Err(error),
+                    sends: vec![],
+                    timers: TimerReport::default(),
+                },
+            );
+            Self::report(to_core, Done::Ended { work });
+        };
+        let slot = match self.local.slot(&actor) {
+            Ok(slot) => slot,
+            Err(error) => {
+                failed(error, &self.to_core);
+                return;
+            }
+        };
+        self.finishing.insert(work, slot.clone());
+        let Some(instance) = self.instances.remove(&actor) else {
+            failed(format!("no instance for {actor}"), &self.to_core);
+            return;
+        };
+        let body = message.body;
+        let name = actor.clone();
+        // Taking the lock for `begin` may wait, so this happens on the handler's own thread.
+        let handler = spawn::task(&self.handlers(), async move {
+            slot.begin().map_err(Stopped::CouldNotBegin)?;
+            run::start(instance, body, Ctx::handler(name, epoch, slot))
+                .await
+                .map_err(Stopped::Panicked)
+        });
+        self.tasks.insert(work, handler.abort_handle());
+        let to_core = self.to_core.clone();
+        spawn::task(&self.control(), async move {
+            let (result, sends, change, instance) = match handler.await {
+                Ok(Ok(Ok((instance, mut ctx, reply)))) => {
+                    let sends = ctx.take_sends();
+                    let change = ctx.take_change();
+                    (RunResult::Ok(reply), sends, change, Some((actor, instance)))
+                }
+                Ok(Ok(Err((_, error)))) | Ok(Err(Stopped::CouldNotBegin(error))) => {
+                    (RunResult::Err(error), vec![], None, None)
+                }
+                Ok(Err(Stopped::Panicked(Panicked(text)))) => {
+                    (RunResult::Panicked(text), vec![], None, None)
+                }
+                Err(_) => (RunResult::Cancelled, vec![], None, None),
+            };
+            let _ = to_core.send(Msg::Done {
+                done: Done::Returned {
+                    work,
+                    result,
+                    sends,
+                    timers: TimerReport {
+                        change,
+                        firing: None,
+                    },
+                },
+                instance,
+            });
+            let _ = to_core.send(Msg::Done {
+                done: Done::Ended { work },
+                instance: None,
+            });
+        });
+    }
+
+    /// A timer run. Its row is chosen inside its transaction on the handler's own thread.
+    fn start_timer(&mut self, work: u64, actor: &str, epoch: u64, now_ms: u64) {
+        let failed = |error: String, to_core: &Sender<Msg<A>>| {
+            Self::report(
+                to_core,
+                Done::Returned {
+                    work,
+                    result: RunResult::Err(error),
+                    sends: vec![],
+                    timers: TimerReport::default(),
+                },
+            );
+            Self::report(to_core, Done::Ended { work });
+        };
+        let slot = match self.local.slot(actor) {
+            Ok(slot) => slot,
+            Err(error) => {
+                failed(error, &self.to_core);
+                return;
+            }
+        };
+        self.finishing.insert(work, slot.clone());
+        let Some(instance) = self.instances.remove(actor) else {
+            failed(format!("no instance for {actor}"), &self.to_core);
+            return;
+        };
+        let name = actor.to_owned();
+        let owner = actor.to_owned();
+        // Kept here so that a panic or a cancel does not lose which timer this run fired.
+        let chosen: Arc<Mutex<Option<temperd_execution::Firing>>> = Arc::default();
+        let choosing = chosen.clone();
+        let handler = spawn::task(&self.handlers(), async move {
+            let row = run::begin_firing(&slot, now_ms).map_err(Stopped::CouldNotBegin)?;
+            let Some(row) = row else {
+                let change = run::summary(&slot).map_err(Stopped::CouldNotBegin)?;
+                return Ok(Firing::Nothing(instance, change));
+            };
+            if let Ok(mut held) = choosing.lock() {
+                *held = Some(temperd_execution::Firing {
+                    name: row.name.clone(),
+                    generation: row.generation,
+                });
+            }
+            run::fire(instance, row, Ctx::handler(name, epoch, slot))
+                .await
+                .map(Firing::Ran)
+                .map_err(Stopped::Panicked)
+        });
+        self.tasks.insert(work, handler.abort_handle());
+        let to_core = self.to_core.clone();
+        spawn::task(&self.control(), async move {
+            let mut report = TimerReport::default();
+            let (result, sends, instance) = match handler.await {
+                Ok(Ok(Firing::Nothing(instance, change))) => {
+                    report.change = Some(change);
+                    (RunResult::NothingDue, vec![], Some((owner, instance)))
+                }
+                Ok(Ok(Firing::Ran(Ok((instance, mut ctx, reply))))) => {
+                    report.change = ctx.take_change();
+                    let sends = ctx.take_sends();
+                    (RunResult::Ok(reply), sends, Some((owner, instance)))
+                }
+                Ok(Ok(Firing::Ran(Err((_, error))))) => (RunResult::Err(error), vec![], None),
+                Ok(Err(Stopped::CouldNotBegin(error))) => (RunResult::Err(error), vec![], None),
+                Ok(Err(Stopped::Panicked(Panicked(text)))) => {
+                    (RunResult::Panicked(text), vec![], None)
+                }
+                Err(_) => (RunResult::Cancelled, vec![], None),
+            };
+            report.firing = chosen.lock().ok().and_then(|mut held| held.take());
+            let _ = to_core.send(Msg::Done {
+                done: Done::Returned {
+                    work,
+                    result,
+                    sends,
+                    timers: report,
+                },
+                instance,
+            });
+            let _ = to_core.send(Msg::Done {
+                done: Done::Ended { work },
+                instance: None,
+            });
+        });
+    }
+}
+
+/// How a timer run went on its thread.
+enum Firing<A> {
+    Nothing(A, temperd_execution::TimerChange),
+    Ran(run::Finished<A>),
+}
+
+/// Why a handler has no result of its own.
+enum Stopped {
+    CouldNotBegin(String),
+    Panicked(Panicked),
+}
+
+fn capture(
+    work: u64,
+    activation: Activation,
+    txid: u64,
+    snapshot: bool,
+    slot: Result<Arc<Slot>, String>,
+) -> Done {
+    let result = slot.and_then(|held| {
+        held.release()?;
+        held.acquire()?;
+        held.pass(txid, snapshot, Now::sample().wall_ms)
+    });
+    match result {
+        Ok(Some(file)) => Done::CaptureBuilt {
+            work,
+            activation,
+            file,
+        },
+        Ok(None) => Done::NoFile { work, activation },
+        Err(reason) => Done::CaptureFailed {
+            work,
+            activation,
+            reason,
+        },
+    }
+}

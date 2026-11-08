@@ -1,0 +1,18 @@
+[package]
+name = "temperd-timers"
+description = "Durable timers: wake entries, the scan and the scanner election. Sans-I/O."
+version.workspace = true
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "deny"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+temperd-ownership = { path = "../ownership" }
+temperd-probe = { path = "../probe" }

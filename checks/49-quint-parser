@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Our own Quint parser reads what the pinned Quint's parser reads: the same accept or refuse and the
+# same tree on every Quint file it is given, on hand-written cases and on mutants of both, and no input
+# panics it or runs it out of a 2 MiB stack. A missing corpus or Quint fails this.
+# The gate gives it the Quint files in this repo: the kernel's models, the pinned runtime's, and
+# checks/quint-parser/samples. Private apps stay off the gate's machines, so the private corpus is held on
+# the laptop, by an hourly `checks/49-quint-parser <corpus>` that writes its result to run/corpus-latest.
+# covers = ["S-IR-01"]
+# route = "structure"
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+corpus="${1:-}"
+if [ -z "$corpus" ]; then
+    corpus="$built/corpus"
+    mkdir -p "$corpus/ports"
+    ln -s "$PWD/checks/quint-parser/samples" "$PWD/models/kernel/quint" "$PWD/vendor/temperd/models" "$corpus/ports"
+    # A corpus that shrank would be a promise kept by testing less of it.
+    files="$(find -L "$corpus" -name '*.qnt' | wc -l)"
+    if [ "$files" -lt 50 ]; then
+        echo "only $files Quint files, and this repo holds 50"
+        exit 1
+    fi
+fi
+quint_tool="$(command -v quint)" || { echo "no quint on PATH"; exit 1; }
+quint_package="$(dirname "$(readlink -f "$quint_tool")")/../.."
+case "$(node -p "require('$quint_package/package.json').version")" in
+    0.33.*) ;;
+    *) echo "Quint is not the pinned 0.33.x"; exit 1 ;;
+esac
+# Exit 1 means the parsers disagree, so a build that fails has to say something else.
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-quint-parser || exit 2
+rustc --edition 2024 -o "$built/compare" -L "dependency=$built/target/debug/deps" \
+    --extern "temper_quint_parser=$built/target/debug/libtemper_quint_parser.rlib" \
+    checks/quint-parser/compare.rs || exit 2
+"$built/compare" "$corpus" "$quint_package" checks/quint-parser/quint_tree.js checks/quint-parser/cases.txt \
+    "$built" 1 5000 0 100000

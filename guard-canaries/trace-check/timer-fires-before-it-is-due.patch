@@ -1,0 +1,16 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-DUE
+why: A timer's run takes a row a minute before it is due.
+
+diff --git a/vendor/temperd/crates/storage/src/db.rs b/vendor/temperd/crates/storage/src/db.rs
+--- a/vendor/temperd/crates/storage/src/db.rs
++++ b/vendor/temperd/crates/storage/src/db.rs
+@@ -902,7 +902,7 @@ impl Txn<'_> {
+                     "SELECT {TIMER_COLUMNS} FROM _temperd_timers WHERE deadline_ms <= ?1
+                      ORDER BY deadline_ms, name LIMIT 1"
+                 ),
+-                [now_ms as i64],
++                [now_ms as i64 + 60_000],
+                 timer_row,
+             )
+             .optional()

@@ -1,0 +1,12 @@
+; `arith_poly_norm_rel`: the left of the relation must be the difference the premise scaled.
+(proves @this)
+(step @e arith_poly_norm () ((= (* 1 (- 0 1)) (* 1 (- 0 1)))))
+(step @r arith_poly_norm_rel (@e) ((= (< 1 0) (< 0 1))))
+(step @f evaluate () ((< 1 0)))
+(step @t evaluate () ((< 0 1)))
+(step @s symm (@r) ())
+(step @c trans (@s @f) ())
+(step @st symm (@t) ())
+(step @tf trans (@st @c) ())
+(step @n distinct_values () (true false))
+(step @done contra (@tf @n) () false)

@@ -1,0 +1,157 @@
+//! Execution runs the actors a node owns. It loads an actor when a message needs it,
+//! runs one handler at a time, holds each reply until a crash can no longer undo what it
+//! shows, and unloads the actor when it goes idle.
+//!
+//! - [`core::Execution`] decides. It does no I/O and reads no clock.
+//! - [`engine::Engine`] joins it to `temperd_storage::node::Node`. Both the simulator
+//!   and production call only this.
+//! - [`actor`] is what an actor's author writes against, and [`run`] is the handler
+//!   future and its panic boundary.
+//!
+//! See `docs/execution.md`.
+pub mod actor;
+pub mod core;
+pub mod engine;
+pub mod run;
+
+/// The caller's name for a message. Execution reports each message's outcome under it.
+pub type MessageId = u64;
+
+pub use temperd_timers::TimerChange;
+
+/// One setting of one timer, which a failed firing's retry run has to find again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Firing {
+    pub name: String,
+    pub generation: u64,
+}
+
+/// A run on the handler slot with no author code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LibraryRun {
+    /// Spend a retry and move the deadline, or delete the row and give up.
+    Retry(Firing),
+    /// The current entry woke the actor early, so store a new one and make it current.
+    Reconcile,
+    /// A wake came from an entry that may no longer be current. Retire it after a check.
+    Cleanup { entry: String },
+}
+
+/// What a finished run says about the actor's timers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TimerReport {
+    /// What the open transaction holds. A run with none does not touch entries.
+    pub change: Option<TimerChange>,
+    /// The timer this run fired, for a failure's retry run.
+    pub firing: Option<Firing>,
+}
+
+/// A message for an actor on this node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub id: MessageId,
+    pub actor: String,
+    pub body: Vec<u8>,
+    /// How long its handler may run. Handlers have no limit by default.
+    pub limit_ms: Option<u64>,
+    /// A full node may hold this message for the wait for room. Messaging clears this until no
+    /// node shows room. Anything else that reaches Execution sets it and keeps the wait.
+    pub may_wait_for_room: bool,
+}
+
+/// A message a handler sent, which leaves with the changes that produced it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outgoing {
+    pub to: String,
+    pub id: MessageId,
+    pub body: Vec<u8>,
+}
+
+/// How a message that reached a handler ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Ok(Vec<u8>),
+    /// The handler failed and left the actor as it was.
+    HandlerError(String),
+    /// The node lost the actor. The handler may have run and its changes may survive.
+    Unknown(String),
+}
+
+/// Why a message never reached a handler. The sender may send it again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefuseReason {
+    /// Another node owns the actor.
+    Moved {
+        node: u64,
+        address: String,
+    },
+    /// This node lost the actor, or cannot serve yet.
+    Fenced,
+    MailboxFull,
+    /// No room for another actor on this node.
+    AtCapacity,
+    ShuttingDown,
+    /// The activation hook failed.
+    LoadFailed,
+    /// This node's queue of messages waiting for a lookup is full.
+    Overloaded,
+    /// This node has no file descriptors left. Nothing produces this yet. See `docs/messaging.md`.
+    OutOfFiles,
+}
+
+/// How a handler's future ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunResult {
+    Ok(Vec<u8>),
+    Err(String),
+    Panicked(String),
+    /// Cancelled at an await.
+    Cancelled,
+    /// A timer or library run found nothing to do. Nobody waits on it, so it leaves no ticket.
+    NothingDue,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Config {
+    /// Messages waiting for one actor.
+    pub mailbox_limit: usize,
+    /// Actors loaded on this node.
+    pub loaded_limit: usize,
+    /// Actors loading at once on this node.
+    pub loading_limit: usize,
+    /// How long a message waits for room on a full node.
+    pub room_wait_ms: u64,
+    /// How many actors may wait for room at once.
+    pub room_waiters: usize,
+    /// An actor unloads after this long with nothing to do.
+    pub idle_ms: u64,
+    /// How soon a refused close is tried again.
+    pub close_retry_ms: u64,
+    /// How long an activation hook may run.
+    pub hook_limit_ms: u64,
+    /// Log frames at which handlers on that actor stop starting, until the log can reset.
+    pub log_limit_frames: u64,
+    /// How soon a compaction that could not finish is tried again.
+    pub compact_retry_ms: u64,
+    pub timers: temperd_timers::Config,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            mailbox_limit: 1_000,
+            loaded_limit: 10_000,
+            loading_limit: 64,
+            room_wait_ms: 5_000,
+            room_waiters: 1_024,
+            idle_ms: 300_000,
+            close_retry_ms: 1_000,
+            hook_limit_ms: 30_000,
+            // Just above storage's 1,000 pages for a checkpoint. See docs/execution.md for the
+            // measurement behind it.
+            log_limit_frames: 1_024,
+            compact_retry_ms: 1_000,
+            timers: temperd_timers::Config::default(),
+        }
+    }
+}

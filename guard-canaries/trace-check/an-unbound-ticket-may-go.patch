@@ -1,0 +1,16 @@
+check: planted_step_fails_the_run
+must-say: an outcome is let go with no file named: seed 0 went uncaught
+why: An outcome tied to no file passes the check.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -887,7 +887,7 @@ impl Protocol {
+                 .file
+                 .and_then(|file| area?.get(usize::try_from(file).ok()?.checked_sub(1)?));
+             when!(
+-                put.is_some_and(|put| *put < landed.at),
++                waiting.file.is_none() || put.is_some_and(|put| *put < landed.at),
+                 "G-RECHECK",
+                 "{hold:?} let ticket {ticket} go, in file {:?}, on a read that reached the store before it",
+                 waiting.file

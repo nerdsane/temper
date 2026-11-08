@@ -1,0 +1,16 @@
+check: 72-trace-check-against-the-model
+must-say: and the copy allows
+why: The copy of the protocol drifts from the log model: its store takes a file past a hole, which the model's StoreReceive refuses.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -795,7 +795,7 @@ impl Protocol {
+         let seq = self.seq;
+         let area = self.area.entry((hold.actor.clone(), hold.epoch)).or_default();
+         when!(
+-            file == area.len() as u64 + 1,
++            file > area.len() as u64,
+             "G-POS",
+             "the store took file {file} of {hold:?}, with {} there",
+             area.len()

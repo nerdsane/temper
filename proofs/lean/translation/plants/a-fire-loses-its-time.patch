@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -184,7 +184,7 @@
+         match app.actionNamed queued.action with
+         | some action =>
+           some ⟨action, queued.target, if queued.answeredOutside then answer else queued.input,
+-            context⟩
++            blankRow⟩
+         | none => none
+       else none
+     | none => none
