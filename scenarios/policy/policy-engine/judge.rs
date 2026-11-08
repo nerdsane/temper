@@ -48,9 +48,9 @@ impl Ends {
     fn holds_for_refusal(self, reason: &RefusedFor) -> bool {
         match self {
             Self::Applied => false,
-            Self::PolicyRefused => matches!(reason, RefusedFor::PolicyRefused { .. }),
+            Self::PolicyRefused => matches!(reason, RefusedFor::PolicyRefused),
             Self::EngineError => matches!(reason, RefusedFor::EngineError { .. }),
-            Self::Undeclared => matches!(reason, RefusedFor::UndeclaredAction { .. }),
+            Self::Undeclared => matches!(reason, RefusedFor::UndeclaredAction),
             Self::BadInput => matches!(reason, RefusedFor::BadInput { .. }),
         }
     }
