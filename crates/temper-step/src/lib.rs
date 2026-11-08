@@ -16,6 +16,7 @@ extern crate alloc;
 
 mod calendar;
 pub mod explore;
+pub mod explore_app;
 pub mod integers;
 pub mod interpret;
 mod on_values;

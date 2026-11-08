@@ -1,6 +1,7 @@
-//! S-WORK-12, as far as it can go before an app runs through the real step: every follow-on is a separate
-//! later move that any other allowed move may precede, no step runs a chain, and which one may go next
-//! is the one pure function, compared here exhaustively and against TLC's reading of the same apps.
+//! S-WORK-12: every follow-on is a separate later move that any other allowed move may precede, no step runs
+//! a chain, and which one may go next is the one pure function, compared here exhaustively and against TLC's
+//! reading of the same apps, on small step functions of its own and, through `on_the_step`, on small apps
+//! through the real step.
 
 use temper_check::explorer::bounds::instance_for;
 use temper_check::explorer::report::{BudgetKind, Ending};
@@ -17,6 +18,7 @@ use crate::fixtures::orders::{Move as OrderMove, Order, Orders, PAID};
 use crate::fixtures::pairs::{Move as PairMove, Pairs};
 use crate::fixtures::registry::Registry;
 use crate::fixtures::rounds::Rounds;
+use crate::on_the_step::follow_ons_on_the_step;
 use crate::tlc::Tlc;
 
 pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
@@ -26,6 +28,7 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(Registry, tlc, log)?;
     compare(Calls { journal_only: true }, tlc, log)?;
     compare(Rounds, tlc, log)?;
+    follow_ons_on_the_step(tlc, log)?;
     a_state_in_between_is_seen(log);
     another_move_lands_first(log);
     a_send_its_receiver_refuses(log);
@@ -34,10 +37,11 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     a_send_only_a_liveness_rule_reaches(log);
     a_false_send_under_a_limit(log);
     println!(
-        "not yet, so S-WORK-12 is not met in full: apps through the one step and the proofs over solver terms wait on \
-         one-step and quint-skin; the control app's stale-Bring spec and a v1 drop_ok porting to journal-only wait with \
-         them, the actor machine calling may_go_next waits on the kernel, and the policy sheet showing a journal-only \
-         refusal waits on the sheet"
+        "not yet, so S-WORK-12 is not met in full: small apps go through the one step here, and the corpus's do not \
+         yet; the proofs over solver terms wait on the obligation builder; the control app's stale-Bring spec and a v1 \
+         drop_ok porting to journal-only wait on the corpus and on the IR's mark for it; the actor machine calling \
+         may_go_next waits on the kernel's delivery of intents and messages; and the policy sheet showing a \
+         journal-only refusal waits on the sheet"
     );
     Ok(())
 }

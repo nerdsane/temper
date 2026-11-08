@@ -1,7 +1,7 @@
 //! What the explorer asks of a step function, and the two delivery rules it shares with the kernel.
 //!
 //! `ExploreStep` is all the search in `temper-check` knows about an app. The one step over values
-//! implements it, and until that lands any small step function can, so the search and its renaming
+//! implements it (`explore_app`), and so can any small step function, so the search and its renaming
 //! shortcut are written and checked for every step function at once (S-VERIFY-04, C-12).
 //!
 //! Two functions here are promises in their own right, defined once for everything that reads them:
@@ -221,11 +221,13 @@ impl Renaming {
 /*@ data { @*/
 
 /// What a move did besides giving a next state: the branches of the step it went down, by index into
-/// `AppFacts::branches`, and whether a send's receiver refused it.
+/// `AppFacts::branches`, whether a send's receiver refused it, and whether its next state only journals
+/// that its action was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Taken {
     marks: Vec<bool>,
     refused_send: bool,
+    refused_action: bool,
 }
 
 /*@ } @*/
@@ -241,6 +243,7 @@ impl Taken {
         Self {
             marks,
             refused_send: false,
+            refused_action: false,
         }
     }
 
@@ -263,6 +266,17 @@ impl Taken {
     /// Whether a send was refused since this was last asked.
     pub fn take_refused_send(&mut self) -> bool {
         core::mem::take(&mut self.refused_send)
+    }
+
+    /// Notes that this move's action was refused, though its row goes and the next state is a state: a
+    /// follow-on that commits its refusal. So this move does not show its action enabled (S-VERIFY-04).
+    pub fn refuse_action(&mut self) {
+        self.refused_action = true;
+    }
+
+    /// Whether an action was refused since this was last asked.
+    pub fn take_refused_action(&mut self) -> bool {
+        core::mem::take(&mut self.refused_action)
     }
 }
 

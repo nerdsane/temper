@@ -1,5 +1,6 @@
 //! S-VERIFY-04, as far as it goes before admission exists: the search, its renaming shortcut, its bounds,
-//! its report, its replay, its fairness and its budgets, on small step functions of its own.
+//! its report, its replay, its fairness and its budgets, on small step functions of its own and, through
+//! `on_the_step`, on small apps through the real step.
 
 use temper_check::explorer::bounds::{input_candidates, instance_for, renamings};
 use temper_check::explorer::liveness::search_liveness;
@@ -30,6 +31,7 @@ use crate::fixtures::seats::Seats;
 use crate::fixtures::wide::Wide;
 use crate::fixtures::withdrawn::Withdrawn;
 use crate::follow_ons::two_sets_of_senders;
+use crate::on_the_step::search_on_the_step;
 use crate::lean_agreement;
 use crate::tlc::Tlc;
 
@@ -42,6 +44,7 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(Quarantine, tlc, log)?;
     compare(Withdrawn, tlc, log)?;
     compare(Rounds, tlc, log)?;
+    search_on_the_step(tlc, log)?;
     full_states_are_what_is_stored(log);
     lean_agreement::run(log)?;
     the_bounds_come_from_the_rule(log);
@@ -76,11 +79,12 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
         );
     }
     println!(
-        "not yet, so S-VERIFY-04 is not met in full: admission and its proof engine, the proof cache by obligation \
-         hash, real apps through the one step, the corpus budgets calibrated on the reference machine, the known \
-         answers of the language trial, of v1's two checkers and of id inputs, written in Quint, the Verus and Lean proofs of the search (C-12), and \
-         the shell that runs many searches. The one-order shortcut waits on corpus measurements, as S-VERIFY-04 says, \
-         so it is not built"
+        "not yet, so S-VERIFY-04 is not met in full: admission running this search and its proof engine, the proof \
+         cache by obligation hash, the corpus's apps through the one step, the corpus budgets calibrated on the \
+         reference machine, the known answers of the language trial, of v1's two checkers and of id inputs, written \
+         in Quint, the Verus and Lean proofs of the search (C-12), and the shell that runs many searches. Apps through \
+         the one step run one commit time and one principal, with no kernel-run actor, policy, Quarantine or move on \
+         pending work. The one-order shortcut waits on corpus measurements, as S-VERIFY-04 says, so it is not built"
     );
     Ok(())
 }
