@@ -803,6 +803,11 @@ impl<A: Actor> Cluster<A> {
         let slot = h.local.slot(actor)?;
         slot.call(true, |txn| txn.list(prefix)).map(Some)
     }
+    /// Who the bucket's owner record names for this actor now.
+    #[must_use]
+    pub fn owner_of(&self, actor: &str) -> Option<Owner> {
+        self.bucket.peek(&temperd_ownership::owner_key(actor))
+    }
     /// Capture model-level observations as this cluster executes. Begin on fresh state.
     pub fn record_observations(&mut self, actor: &str) -> Result<(), String> {
         if !self.trace.is_empty() || actor.is_empty() || self.journal.is_some() {
