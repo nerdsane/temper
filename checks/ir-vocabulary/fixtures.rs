@@ -3285,8 +3285,8 @@ fn requests(broken: &mut Vec<String>) {
         Type::Sum(
             [
                 (name("None"), None),
-                (name("Other"), None),
                 (name("Some"), Some(Type::Int)),
+                (name("Zed"), None),
             ]
             .into(),
         ),
