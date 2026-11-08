@@ -13,6 +13,21 @@ scenario=only_a_person_makes_an_app seed=1 commit=8d28e7f048155999451ee73907585f
 scenario=readable_names_are_per_owner seed=1 commit=8d28e7f048155999451ee73907585fe97143aa99 assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
 scenario=caller_text_moves_no_key seed=1 commit=8d28e7f048155999451ee73907585fe97143aa99 assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
 
+## Red again, once the scenarios were corrected
+
+The machine's first run showed six defects in these scenarios, so `script.rs`, `load.rs` and each scenario's steps changed, and the lines above no longer count. The lines below are from the corrected scenarios, on a tree with no machine: the commit they name branches from dba21c12, the last commit before it, so `PlatformMachine` still refuses every request. Each scenario ended on its own assertion that a move the platform may make should have committed.
+
+scenario=a_rotated_key_stays_rotated seed=1 commit=53158ebfdc442d0982f7672beb53340a9443ec6e assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=platform_facts_live_in_their_logs seed=1 commit=53158ebfdc442d0982f7672beb53340a9443ec6e assertion=record_platform_issuer by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=a_decision_names_the_positions_it_read seed=1 commit=53158ebfdc442d0982f7672beb53340a9443ec6e assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=who_may_do_what_is_one_closed_table seed=1 commit=53158ebfdc442d0982f7672beb53340a9443ec6e assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=ids_are_the_kernels_and_never_come_back seed=1 commit=53158ebfdc442d0982f7672beb53340a9443ec6e assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=a_deleted_tenant_is_gone_for_good seed=1 commit=53158ebfdc442d0982f7672beb53340a9443ec6e assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=a_deleted_app_is_gone_for_good seed=1 commit=53158ebfdc442d0982f7672beb53340a9443ec6e assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=only_a_person_makes_an_app seed=1 commit=53158ebfdc442d0982f7672beb53340a9443ec6e assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=readable_names_are_per_owner seed=1 commit=53158ebfdc442d0982f7672beb53340a9443ec6e assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=caller_text_moves_no_key seed=1 commit=53158ebfdc442d0982f7672beb53340a9443ec6e assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+
 ## What these do not reach yet
 
 Each waits on a machine that is not there, so no scenario here can run it. Whoever counts these rows should know they rest on it.
