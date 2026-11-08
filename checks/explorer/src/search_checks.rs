@@ -22,6 +22,7 @@ use crate::fixtures::orders::Orders;
 use crate::fixtures::registry::Registry;
 use crate::fixtures::seats::Seats;
 use crate::fixtures::wide::Wide;
+use crate::lean_agreement;
 use crate::tlc::Tlc;
 
 pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
@@ -31,6 +32,8 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(Approvals, tlc, log)?;
     compare(Calls { journal_only: true }, tlc, log)?;
     full_states_are_what_is_stored(log);
+    a_state_already_stored_spends_nothing(log);
+    lean_agreement::run(log)?;
     the_bounds_come_from_the_rule(log);
     the_report_prints_every_bound(log);
     a_run_that_does_not_replay_is_a_checker_defect(log);
@@ -90,6 +93,25 @@ fn full_states_are_what_is_stored(log: &mut Log) {
             "what the budget counts, {} bytes, holds all their bytes",
             store.stored_bytes()
         ),
+    );
+}
+
+/// What the bytes budget reads depends on what is stored, and nothing else, so seeing a state again spends
+/// nothing, at any size of the table. That includes 1 and 2, where the table is full when it is looked in.
+fn a_state_already_stored_spends_nothing(log: &mut Log) {
+    let mut store = StateStore::default();
+    let mut spent = 0_u64;
+    for n in 0..1_000_u64 {
+        let bytes = n.to_le_bytes();
+        store.insert(&bytes, None, 0);
+        let before = store.stored_bytes();
+        if store.insert(&bytes, None, 0) != Inserted::Seen(n as u32) || store.stored_bytes() != before {
+            spent += 1;
+        }
+    }
+    log.check(
+        spent == 0,
+        format!("seeing a state again spends nothing, as the table grows through 1,000 states: {spent} did"),
     );
 }
 
