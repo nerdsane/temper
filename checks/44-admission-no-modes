@@ -5,11 +5,11 @@
 # clock, no variable but the search path and no machine state, its literals and format strings hold no wall
 # clock for a solver, and its program holds two flags, long or short. From the real program: anything else
 # on its command line is refused, a search path with a tool missing or another build of a pinned tool stops
-# it, naming the tool, and with the pinned tools it writes the same bytes for the same bundle bytes at any
-# path, under any environment, directory, load or number of processors, under this release's key, its basis
-# naming the tools' hashes. A tool run for it sees no environment, the hash holds the IR version, and this
-# holds each version of the budget and the proof checker with its hash, so a new hash under an old version
-# fails. Exit 1 means a promise is broken and exit 2 means this could not run, as it can't where the pinned
+# it, naming the tool, and with the pinned tools, on an app the loader takes, it gets past its first step and
+# writes the same bytes for the same bundle bytes at any path, under any environment, directory, load or number
+# of processors, under this release's key, its basis naming the tools' hashes. A tool run for it sees no
+# environment, the hash holds the IR version, and this holds each version of the budget, the proof checker and
+# the Temper library with its hash, so a new hash under an old version fails. Exit 1 means a promise is broken and exit 2 means this could not run, as it can't where the pinned
 # tools are not, unless it already found one broken.
 # covers = ["S-VERIFY-07"]
 # route = "structure"

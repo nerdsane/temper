@@ -1,7 +1,8 @@
 //! The real journal and the real load decision on fixture verdicts (C-15), and what a tool run for admission
-//! is given (S-VERIFY-07). Today's admission refuses every bundle at its first step, so these records are
-//! made here, and then go through the only code that writes one and the only code that decides on one. The
-//! serving binary has no crate yet, so this reads the store as it will, through the I/O crate.
+//! is given (S-VERIFY-07). Today's admission reads a bundle through the one loader and refuses it at the next
+//! step at the latest, since the verifier has not landed, so these records are made here, and then go through
+//! the only code that writes one and the only code that decides on one. The serving binary has no crate yet, so
+//! this reads the store as it will, through the I/O crate.
 //! Prints each finding on a line and exits 1 if there is one.
 
 use std::env;
@@ -9,13 +10,14 @@ use std::fs;
 use std::path::Path;
 use std::process::exit;
 
-use temper_admission::gate::{bundle_hash, verdict_on};
+use temper_admission::gate::{STEPS, bundle_hash, verdict_on};
 use temper_admission::store::{journal, record_text};
 use temper_admission::tool_lock::{LOCK, UsedBy, compare_at};
 use temper_check::checker::hash::sha256;
 use temper_check::checker::table::this_checker;
+use temper_check::loader::generate_marked_part;
 use temper_io::{files_in, read_text, run_with_input};
-use temper_ir::encoding::to_ir_bytes;
+use temper_ir::encoding::{IR_VERSION, to_ir_bytes};
 use temper_ir::limits::{
     BYTES_PER_EXPLORED_STATE, CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START,
     CVC5_UNITS_WHOLE_APP, CVC5_WORK, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP, POLYNOMIAL_TERMS,
@@ -26,15 +28,22 @@ use temper_ir::verdict_record::{
     VerdictRecord, Versions,
 };
 use temper_kernel::admitted::{Load, Standing, decide_load, verdicts_among};
+use temper_quint::library::TEXT as LIBRARY;
 
 /// Every version of the proof checker a release has named, with its rule table's hash, oldest first, and the
-/// same for B-04's budget. A row never changes: new values take a new version in `THIS_RELEASE`, which
-/// re-admits every app (S-EVOLVE-12), and a new row here, so a new hash under an old version fails.
-const CHECKER_RELEASES: [(u64, &str); 1] = [(1, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674")];
+/// same for B-04's budget and for the Temper library, whose version is the IR encoding's. A row never changes:
+/// new values take a new version, in `THIS_RELEASE` or `IR_VERSION`, and a new row here, so a new hash under an
+/// old version fails. A checker whose code moved with its table unchanged takes a new version too, under the
+/// same hash.
+const CHECKER_RELEASES: [(u64, &str); 2] = [
+    (1, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
+    (2, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
+];
 const BUDGET_RELEASES: [(u64, &str); 2] = [
     (1, "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5"),
     (2, "17d5953eb6b1052a90899d1752cc8a29db31300a7399fa1eccdc5579204c46b1"),
 ];
+const LIBRARY_RELEASES: [(u64, &str); 1] = [(1, "348ffe7917708aef8232bca2f45c7cdf87d71738c945b33f88cb23d8d0848dda")];
 
 const BUNDLE: &str = "ab01";
 const OTHER: &str = "cd02";
@@ -57,8 +66,15 @@ fn main() {
             let read = read_store(store, bundle).unwrap_or_default();
             exit(i32::from(decide_load(bundle, &THIS_RELEASE, &read) == Load::Refused));
         }
+        [_, mode, store, bundle] if mode == "past-first-step" => {
+            let read = read_store(store, bundle).unwrap_or_default();
+            exit(i32::from(!matches!(read.as_slice(), [record] if is_past_the_first_step(record))));
+        }
+        [_, mode, app, bundle] if mode == "write-app" => write_app(app, bundle),
         _ => {
-            eprintln!("usage: fixtures no-modes <built> | out-of-serve <built> | key-of <bundle> | would-load <store> <bundle>");
+            eprintln!(
+                "usage: fixtures no-modes <built> | out-of-serve <built> | key-of <bundle> | would-load <store> <bundle> | past-first-step <store> <bundle> | write-app <app> <bundle>"
+            );
             exit(2);
         }
     }
@@ -75,6 +91,30 @@ fn this_releases_key(bundle: &[u8]) -> String {
         versions: THIS_RELEASE,
     };
     format!("{}/{}", key.bundle, key.file_name())
+}
+
+/// Whether the gate's first step ran and took this bundle: a record refused there, or that says the step did
+/// not run, holds nothing of what comes after it.
+fn is_past_the_first_step(record: &VerdictRecord) -> bool {
+    let Some(first) = STEPS.first() else {
+        return false;
+    };
+    let refused_there = record.refused_at.as_deref().is_some_and(|step| step.starts_with(first));
+    let not_run = record.basis.steps_not_run.iter().any(|step| step == first);
+    !refused_there && !not_run
+}
+
+/// Writes an app's marked part with the real generator, as its author would before proposing it.
+fn write_app(app: &str, bundle: &str) -> ! {
+    let written = fs::read_to_string(app).map_err(|e| format!("{e:?}")).and_then(|text| {
+        let written = generate_marked_part(&text).map_err(|refusal| format!("{refusal:?}"))?;
+        fs::write(bundle, written).map_err(|e| format!("{e:?}"))
+    });
+    if let Err(why) = written {
+        eprintln!("could not write {app} to {bundle}: {why}");
+        exit(2);
+    }
+    exit(0);
 }
 
 /// What a serving node reads of the store for one bundle. A store with nothing for it holds none.
@@ -123,6 +163,7 @@ fn no_modes(built: &Path, findings: &mut Vec<String>) {
     }
 
     hash_holds_the_ir_version(findings);
+    library_is_the_ir_versions(findings);
     checker_is_the_releases(findings);
     budget_is_the_releases(findings);
 }
@@ -139,6 +180,18 @@ fn hash_holds_the_ir_version(findings: &mut Vec<String>) {
     }
 }
 
+/// The IR version also versions the Temper library, which sits outside a bundle's bytes. So what a spec
+/// imports changes only under a new version, which is a new hash for every bundle.
+fn library_is_the_ir_versions(findings: &mut Vec<String>) {
+    pair_is_held(
+        "the Temper library",
+        &LIBRARY_RELEASES,
+        IR_VERSION.0,
+        &sha256(LIBRARY.as_bytes()).hex(),
+        findings,
+    );
+}
+
 /// This release's version and hash are the newest pair this check holds, and the versions only rise.
 fn pair_is_held(what: &str, held: &[(u64, &str)], version: u64, hash: &str, findings: &mut Vec<String>) {
     if !held.windows(2).all(|rows| rows[0].0 < rows[1].0) {
@@ -146,7 +199,7 @@ fn pair_is_held(what: &str, held: &[(u64, &str)], version: u64, hash: &str, find
     }
     if held.last() != Some(&(version, hash)) {
         findings.push(format!(
-            "this release's key names {what} version {version} with hash {hash}, and the newest pair this check holds is {:?}: a new hash needs a new version, which re-admits every app, and a new row in checks/admission-binary/fixtures.rs",
+            "this release names {what} version {version} with hash {hash}, and the newest pair this check holds is {:?}: a new hash needs a new version, which re-admits every app, and a new row in checks/admission-binary/fixtures.rs",
             held.last()
         ));
     }
@@ -279,7 +332,7 @@ enum Expect {
 fn cases() -> Vec<Case> {
     use Expect::{Refused, Under};
     use RuleOutcome::{Proven, RejectedFalse, RejectedNotYetProven, RuntimeEnforced};
-    use Standing::{OwnVersion, PreviousWhileReadmitting};
+    use Standing::{OwnVersion, PreviousAfterRejection, PreviousWhileReadmitting};
     let own = versions(3, 3, 3, 3, 3);
     let good: &[(&str, RuleOutcome)] = &[("balance_stays_positive", Proven), ("one_owner", RuntimeEnforced)];
     let rejects: &[(&str, RuleOutcome)] = &[("balance_stays_positive", RejectedNotYetProven), ("one_owner", Proven)];
@@ -295,6 +348,9 @@ fn cases() -> Vec<Case> {
     let refused_at_review = |versions| VerdictRecord {
         refused_at: Some("module review".to_string()),
         ..at(versions)
+    };
+    let naming = |rules: &[&str]| PreviousAfterRejection {
+        rejected_rules: rules.iter().map(ToString::to_string).collect(),
     };
     vec![
         case("no verdict at all", vec![], Refused),
@@ -324,12 +380,7 @@ fn cases() -> Vec<Case> {
         case(
             "the new verifier rejected a rule, and the previous verdict stands with that rule named",
             vec![at(earlier), record(BUNDLE, own, rejects)],
-            Under(
-                earlier,
-                Standing::PreviousAfterRejection {
-                    rejected_rules: vec!["balance_stays_positive".to_string()],
-                },
-            ),
+            Under(earlier, naming(&["balance_stays_positive"])),
         ),
         case(
             "the latest of two previous verdicts",
@@ -337,9 +388,66 @@ fn cases() -> Vec<Case> {
             Under(earlier, PreviousWhileReadmitting),
         ),
         case(
-            "the previous verdict that admitted, past a later one that did not",
+            "the previous verdict that admitted, past a later one that did not, with its rule still named",
             vec![at(earlier_still), record(BUNDLE, earlier, rejects)],
-            Under(earlier_still, PreviousWhileReadmitting),
+            Under(earlier_still, naming(&["balance_stays_positive"])),
+        ),
+        case(
+            "a rule a release before this one rejected stays named beside the rule this one rejected",
+            vec![
+                at(earlier_still),
+                record(BUNDLE, earlier, rejects),
+                record(BUNDLE, own, &[("one_owner", RejectedFalse)]),
+            ],
+            Under(earlier_still, naming(&["balance_stays_positive", "one_owner"])),
+        ),
+        case(
+            "a step that stopped before the rule gives it no admitting verdict",
+            vec![
+                at(earlier_still),
+                record(BUNDLE, earlier, rejects),
+                VerdictRecord {
+                    refused_at: Some("parse and type-check into canonical IR".to_string()),
+                    ..record(BUNDLE, own, &[])
+                },
+            ],
+            Under(earlier_still, naming(&["balance_stays_positive"])),
+        ),
+        case(
+            "a later verdict that admits a rule takes it off the list, and one it rejected goes on",
+            vec![
+                at(earlier_still),
+                record(BUNDLE, earlier, rejects),
+                record(
+                    BUNDLE,
+                    own,
+                    &[("balance_stays_positive", Proven), ("one_owner", RejectedFalse)],
+                ),
+            ],
+            Under(earlier_still, naming(&["one_owner"])),
+        ),
+        case(
+            "a rejection before the verdict served is over",
+            vec![record(BUNDLE, earlier_still, rejects), at(earlier)],
+            Under(earlier, PreviousWhileReadmitting),
+        ),
+        case(
+            "a rejection under a later version than this serve's says nothing to it",
+            vec![at(earlier), record(BUNDLE, versions(4, 3, 3, 3, 3), rejects)],
+            Under(earlier, PreviousWhileReadmitting),
+        ),
+        case(
+            "a stored review stands in an earlier release too: a refusal under a later reviewer is no later release",
+            vec![at(versions(2, 3, 3, 2, 3)), refused_at_review(versions(2, 3, 3, 3, 3))],
+            Under(versions(2, 3, 3, 2, 3), PreviousWhileReadmitting),
+        ),
+        case(
+            "a later budget's rejection under an earlier reviewer is still later",
+            vec![
+                at(versions(2, 3, 3, 3, 2)),
+                record(BUNDLE, versions(2, 3, 3, 2, 3), rejects),
+            ],
+            Under(versions(2, 3, 3, 3, 2), naming(&["balance_stays_positive"])),
         ),
         case(
             "only a rejecting verdict from before this release",
@@ -375,22 +483,12 @@ fn cases() -> Vec<Case> {
                     ..record(BUNDLE, own, rejects)
                 },
             ],
-            Under(
-                earlier,
-                Standing::PreviousAfterRejection {
-                    rejected_rules: vec!["balance_stays_positive".to_string()],
-                },
-            ),
+            Under(earlier, naming(&["balance_stays_positive"])),
         ),
         case(
             "a step refused it under its own version with no rule to name, and the previous verdict stands",
             vec![at(earlier), refused_at_review(own)],
-            Under(
-                earlier,
-                Standing::PreviousAfterRejection {
-                    rejected_rules: Vec::new(),
-                },
-            ),
+            Under(earlier, naming(&[])),
         ),
         case(
             "a verdict under a later reviewer than this serve's",
