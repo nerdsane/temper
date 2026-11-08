@@ -1464,7 +1464,7 @@ impl Execution {
             if let Some(message) = t.message {
                 self.out.push(Effect::Reply {
                     message,
-                    outcome: Outcome::HandlerError("this node lost the actor".into()),
+                    outcome: Outcome::Unknown("this node lost the actor".into()),
                 });
             }
         }
@@ -1472,7 +1472,7 @@ impl Execution {
             if let Some(message) = run.message {
                 self.out.push(Effect::Reply {
                     message,
-                    outcome: Outcome::HandlerError("this node lost the actor".into()),
+                    outcome: Outcome::Unknown("this node lost the actor".into()),
                 });
             }
             if run.returned.is_none() && run.failed.is_none() {
