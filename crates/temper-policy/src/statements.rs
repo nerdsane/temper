@@ -482,9 +482,7 @@ pub fn policy_of(
         Who::Role(role) => cedar::PrincipalConstraint::is_in(types.role(&role.0).into()),
         Who::Owners => cedar::PrincipalConstraint::is_in(types.owners().into()),
         Who::ImportedApp(alias) => match app.import(alias) {
-            Some(import) => {
-                cedar::PrincipalConstraint::is_eq(types.principal(CallerKind::App, &import.app_id).into())
-            }
+            Some(import) => cedar::PrincipalConstraint::is_eq(types.principal(CallerKind::App, &import.app_id).into()),
             // The loader refuses this, and a statement that can't say who it means is never skipped.
             None => {
                 says = Some(no_form_in_cedar());

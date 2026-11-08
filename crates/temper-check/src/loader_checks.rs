@@ -1517,7 +1517,12 @@ fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal
         }
         What::ReadsOfApp(part) => {
             part_named = part.name();
-            refuse_if(statement.condition.is_some(), kind, &part_named, Problem::ConditionOnAppPart)?;
+            refuse_if(
+                statement.condition.is_some(),
+                kind,
+                &part_named,
+                Problem::ConditionOnAppPart,
+            )?;
             &part_named
         }
     };

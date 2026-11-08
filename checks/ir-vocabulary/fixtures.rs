@@ -22,7 +22,7 @@ use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, Many
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
-    ActionRef, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+    ActionRef, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
 };
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Stamp, Superstate, ThirdParty};
@@ -2335,6 +2335,12 @@ fn other_kind_breaks() -> Vec<Break> {
             change: |app| app.policy.statements[0].condition = Some(this_field("Order", "ghost")),
             kind: Kind::Policy,
             problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "a condition on a statement about a part of the app",
+            change: |app| app.policy.statements[0].what = What::ReadsOfApp(AppPart::Grants),
+            kind: Kind::Policy,
+            problem: Problem::ConditionOnAppPart,
         },
         // Principal and cause
         Break {
