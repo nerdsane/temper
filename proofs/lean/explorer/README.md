@@ -146,29 +146,60 @@ So that these aren't vacuous, `Examples.lean` meets them on a small system: the 
 
 ## How it lines up with the Rust
 
-This is from reading `crates/temper-check/src/explorer/` at commit 38a0f77. It's what Verus has to prove, and nothing here checks it.
+This is from reading `crates/temper-check/src/explorer/` at the commit that last changed this file. It's what Verus has to prove. Nothing here proves it, and the comparison below only tries it.
 
 | Lean | Rust |
 |---|---|
 | `search`, `searchLevels` | `Walk::run_levels` |
 | `keepNew`, `nextLevel` | `Walk::next_level`, `StateStore::insert` |
-| `budgetRunOut` | The check on `Inserted::New` in `next_level`, then the bytes check in `run_levels` |
+| `budgetRunOut` | The check on `Inserted::New` in `next_level`, then the bytes check in `run_levels`. Not the check on moves tried, or the bytes read at a kept refused send: see below. |
 | `Bounds` | `SearchLimits` |
-| `Ending`, `BudgetKind`, `Defect` | `Ending`, `BudgetKind`, `Defect` |
-| `Store.bytes` | `Walk::stored_bytes` |
+| `Ending`, `BudgetKind`, `Defect` | `Ending`, `BudgetKind`, `Defect`. Lean has fewer of each: see below. |
+| `Store.bytes` | `Walk::stored_bytes`, which with no graph and no refused send kept is `StateStore::stored_bytes` |
 | `System.canonically` | `Walk::canonicalize` |
 | `undoRenamings`, `brokenRun` | `Walk::real_run`, `Walk::broken_run` |
 | `explore` | `search` with `Shortcut::Renaming`, and with `noRenaming` for `Shortcut::None` |
 | `replay` | `replay` |
 | `Report.neverEnabled` | `never_enabled`, from `enabled` and `note_coverage` |
 
-Three places differ on purpose. The Rust stops at the first new state over `maxStates`, and Lean counts the whole level, which `budgetRunOut`'s comment says gives the same ending. The Rust's counts saturate at `u64`, and Lean's don't. The Rust names some defects Lean's store can't have: see below.
+### On random systems
+
+`agreement/` has 18,000 random systems, written by `gen.py` with seed 7, and keeps what `explore` says of each: how it ended, the depth, the states, the actions never enabled and a violation's real run. `check.sh` holds Lean to those files. `checks/48-explorer-search` holds the real explorer to them, so the gate needs no Lean.
+
+| Set | What it stresses | End the same | Cut short by moves tried |
+|---|---|---|---|
+| `bytes` | Tight bytes budgets, 18 to 70 a state, with room for every move | 6,000 | 0 |
+| `plain` | Small state budgets and depths | 4,644 | 1,356 |
+| `sym` | Renaming on three records | 3,217 | 2,783 |
+
+Anything else that differs fails that check, and so does a change in those counts. A search cut short must claim no more than Lean's. With moves tried counted and an action past its budget refused, in a throwaway copy of `search` with no proofs, all 18,000 end the same. So on these systems that is the only difference.
+
+This is a comparison on small systems and proves nothing about the Rust. No set has a bytes budget in play with renaming on. States here are all one length, and no system has inputs, follow-ons or refused sends.
+
+The bytes budget used to differ. `StateStore::insert` grew the table before it looked a state up, so seeing a state again could spend bytes, and 532 of the `bytes` set stopped where Lean's search didn't. S-VERIFY-04 and B-04 budget what is stored, so Lean was right and the Rust changed: it looks first.
+
+### Where they differ
+
+The first two are places where the Rust keeps to SPEC and Lean is behind it.
+
+| The Rust | Lean | What it means |
+|---|---|---|
+| **Counts each move tried** against `max_states`, as S-VERIFY-04 counts each assignment of an action's inputs as an explored state. | Counts only new states. | The Rust can run out sooner, naming the same budget, so it refuses and never reports a false clean. But `search_finds_a_violation_within_its_bounds`, `search_visits_every_state_within_its_bounds`, `search_decides_a_finite_system` and what rests on them don't carry over as stated: room for the states isn't room for the moves. Nor does `BudgetKind.IsOver` for `maxStates`: the Rust can run out with nothing new in the next level. What a report claims it stored should carry over, and `search_keeps_to_budget`, since the Rust stops no later. |
+| **Refuses an action past its budget** before anything runs, as `AssignmentsPastBudget`. | Has no such ending. | The same way round: the Rust refuses where Lean would run. |
+| **Refused sends.** `SendRefused` takes the place of an ending that found nothing, and a refused run that doesn't replay makes any ending a checker defect. `refused_sends` lists the runs, and `search_sends` searches the whole state set for sends no rule's search reached. | Its step refuses a move or doesn't. It has no send, and only a violation's run is replayed. | Not modelled. |
+| **A kept refused send spends bytes**, though it is a state seen again: the list's entry and the run the report will hold count from when it is kept, and the budget is read there too, in the middle of a level. | A state seen again spends nothing, and `Store.bytes` reads only the store. | The Rust can run out sooner, naming the same budget, so it refuses and never reports a false clean. A level with nothing new can stop it. `Store.RoomForBytes`, and the theorems resting on it, don't carry over to a search that keeps refused sends. |
+| **Stops at the first** new state over `max_states`. | Counts the whole level. | The same ending, depth and states, as `budgetRunOut`'s comment says and the comparison shows. The report's `generated`, `tried` and `stored_bytes`, and the store past what it claims, include the level it left unfinished, and none of them is modelled. |
+| **Saturates** its counts at `u64`, and at `u32` for a state's index and a move's ordinal. | Doesn't. | Past those it's `StoreFull` or a defect at replay. Not modelled. |
+| **Stores can fail**, and states can fail to decode. | Its store can't. | See "Stores that fail" below. |
+| **Liveness searches** also store a graph, and its edges count as stored bytes, so seeing a state again there does spend an edge's bytes. | Not modelled. | The edge is stored, so the count is right. See "Liveness" below. |
+
+`Report::bytes_per_state` also divides all stored bytes, the unfinished level's too, by the states of the finished levels. So after a bytes stop the figure it prints overstates. It's no coverage claim, and it isn't modelled: see "What it prints" below.
 
 ## What's not done
 
 - **The Rust.** Nothing connects this model to the Rust explorer. Verus proving that the Rust does this search (C-12) is a separate piece of work, and until then this says nothing about the code that runs. That includes `real_run`: `undoRenamings` is a model of it, and a bug in the Rust's own would still turn a real violation into a defect.
 - **The assumptions, on the real step.** Nothing here shows that v2's real step, rules or `tried` meet them. `SafeToDefer`, `RenamingsAreHarmless` and `KeepsToFootprint` also speak of every value of `State`, unreachable ones included. They can be met, but a real step could fail one on a state no run reaches, even where the search is fine. Until they're shown, decision 50's rule stands: the shortcuts count only once proven, and the gate cross-checks them.
-- **The gate.** `checks/` doesn't run `check.sh` yet, so nothing runs these proofs on main. C-12's ledger row stays not met (decision 52).
+- **The gate.** `checks/` doesn't run `check.sh` yet, so nothing runs these proofs on main, or holds Lean to `agreement/*.endings`. `checks/48-explorer-search` holds only the Rust to them. C-12's ledger row stays not met (decision 52).
 - **Liveness.** Counterexamples to liveness rules and the one fairness predicate aren't modelled.
 - **Branches never taken.** The step is opaque here, so there's nothing to say about branches.
 - **A whole app.** This is one search for one rule. Sharing an app's state budget between its rules, and the app's own "never enabled" line, which lists what every rule's search lists, aren't modelled.
@@ -176,7 +207,7 @@ Three places differ on purpose. The Rust stops at the first new state over `maxS
 - **Many workers.** Only the sequential search is modelled, as S-VERIFY-04's core is. The shell that merges many searches isn't.
 - **A search that chooses as it goes.** `tried` is a fixed function of the state, so a search deciding what to defer from what it has already seen isn't directly covered.
 - **What it prints.** The report's text, the bounds it lists and its counts, `generated`, `stored_bytes` and the bytes per state it works out, aren't modelled. `Report.IsTrue` takes the bounds from outside the report.
-- **Cost.** There's no claim about speed or memory. Since `Store.bytes` can be any function, the bytes budget is proven to stop the search when that count says so, and nothing is said about what a real store costs.
+- **Cost.** There's no claim about speed or memory. Since `Store.bytes` can be any function, the bytes budget is proven to stop the search when that count says so, and nothing is said about what a real store costs. `checks/48-explorer-search` holds the count to what the report's refused sends hold, and on two fixtures of its own the heap to under twice the budget. The count leaves out what a list reserved past its length, a move's own heap (`size_of` sees only the move itself, and no fixture's move has any), and the one run an ending holds. The states and the graph are read only at the end of a level, as Lean's search reads them, so one wide level can go past the budget before it stops.
 - **The other references.** Decision 53's comparisons with Stateright and TLC, and decision 54's use of Lean as a reference, aren't here.
 
 ## Planted bugs
@@ -195,6 +226,6 @@ A broken build shows a proof depends on what the plant changed. It doesn't by it
 ./check.sh
 ```
 
-It builds from nothing with warnings as errors, looks for anything in the source that could hide a claim from the kernel, compares `#print axioms` with `AXIOMS.txt`, and runs every plant. It takes under a minute. `./check.sh --update` rewrites the kept outputs.
+It builds from nothing with warnings as errors, looks for anything in the source that could hide a claim from the kernel, compares `#print axioms` with `AXIOMS.txt`, runs every plant, and compares what the search says of the random systems with `agreement/*.endings`. `./check.sh --update` rewrites the kept outputs.
 
 Build output goes to the repository's `target/lean-explorer`, which git already ignores.

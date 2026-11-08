@@ -39,6 +39,28 @@ theorem idling_changes_nothing {app : App} {run : Nat → Step} {start : Nat}
     simp only [worldAt, idles n atLeast, step, takeFollowOn, attemptOf]
     exact ih
 
+/-- A call moves at most the record it names. -/
+theorem a_call_leaves_other_records {app : App} {world : World} {name : String}
+    {target id : Nat} {input context : Row} (recordType : String) (different : id ≠ target) :
+    (step app world (.call name target input context)).records recordType id =
+      world.records recordType id := by
+  cases named : app.actionNamed name with
+  | none => simp only [step, takeFollowOn, attemptOf, named]
+  | some action =>
+    simp only [step, takeFollowOn, attemptOf, named, tryMove]
+    split
+    · rfl
+    · simp [putRow, different]
+
+/-- After a first step that calls an action, the only record that can exist is the one it named. -/
+theorem one_call_makes_one_record {app : App} {run : Nat → Step} {name : String}
+    {target id : Nat} {input context : Row} (recordType : String)
+    (first : run 0 = .call name target input context) (different : id ≠ target) :
+    (worldAt app run 1).records recordType id = none := by
+  simp only [worldAt, first]
+  rw [a_call_leaves_other_records recordType different]
+  rfl
+
 /-- A run that never queues anything has nothing left to end. -/
 theorem everything_ends_if_nothing_is_ever_queued {app : App} {run : Nat → Step}
     (nothing : ∀ n, (worldAt app run n).pending = []) : EverythingQueuedEnds app run := by

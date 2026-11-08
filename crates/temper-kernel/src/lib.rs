@@ -14,8 +14,12 @@ extern crate alloc;
 pub mod admitted;
 pub mod commit;
 pub mod journal;
+pub mod keys;
 pub mod log;
+pub mod outside;
+pub mod read_models;
 pub mod scope;
+pub mod seal;
 
 use alloc::{string::String, vec::Vec};
 
@@ -54,6 +58,20 @@ pub struct DueTimer {
     /// How many runs of this setting have failed so far.
     pub attempt: u32,
     pub payload: Vec<u8>,
+}
+
+/// How a host gets the machine of an actor it starts, with nothing to go on, since it may drop an instance and
+/// build another at any time. A machine that needs nothing makes itself by `Default`.
+pub trait MakesMachine: Send + 'static {
+    type Machine: ActorMachine + Send + 'static;
+    fn machine() -> Self::Machine;
+}
+
+impl<M: ActorMachine + Default + Send + 'static> MakesMachine for M {
+    type Machine = M;
+    fn machine() -> M {
+        M::default()
+    }
 }
 
 /// Decide and fold for one actor.
