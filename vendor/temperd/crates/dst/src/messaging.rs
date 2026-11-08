@@ -1,11 +1,11 @@
 //! What the simulator does for Messaging: the steps a schedule takes, and an audit of what each
 //! sender saw, which reads no state of the Messaging core.
 use super::exec::{self, Op};
-use temperd_execution::actor::Actor;
 use super::{Cluster, Runner};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_execution::RefuseReason;
+use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Input as EngineInput, Output as EngineOutput, Work};
 use temperd_messaging::router::{Input, Output};
 use temperd_messaging::wire::answer;
@@ -598,8 +598,8 @@ impl<A: Actor> Cluster<A> {
             Ok(())
         }
     }
-    pub(super) fn net_carry(&mut self, frame: u64) -> Result<(), String> {
-        let (f, stream) = self.net.take_frame(frame)?;
+    pub(super) fn net_carry(&mut self, frame: u64, may_pass: bool) -> Result<(), String> {
+        let (f, stream) = self.net.take_frame(frame, may_pass)?;
         let node = f.to.node;
         self.sends.read_order.push((node, f.envelope.sequence));
         if let Some(sent) = self
@@ -765,6 +765,25 @@ impl<A: Actor> Cluster<A> {
                 .map(|((from, to), _)| Step::NetStall(from, to)),
         );
         steps.extend(self.net.frames_on_broken().map(Step::NetLose));
+        steps
+    }
+    /// What the transport promises never to do: a frame arrives twice, or passes another on its
+    /// connection. Only a cluster of an actor that has to cope anyway takes these, since the test
+    /// actor's audit holds Messaging to that promise.
+    #[must_use]
+    pub fn net_disorder_steps(&self) -> Vec<super::Step> {
+        use super::Step;
+        let mut steps: Vec<Step> = self.net.frames.keys().copied().map(Step::NetCopy).collect();
+        steps.extend(self.net.frames_behind().map(Step::NetPass));
+        steps.retain(|step| match step {
+            Step::NetPass(frame) => {
+                let to = self.net.frames[frame].to;
+                self.nodes
+                    .get(&to.node)
+                    .is_none_or(|h| h.node.process() != to || !h.paused)
+            }
+            _ => true,
+        });
         steps
     }
     /// The counts a storm reads, for every node booted now.

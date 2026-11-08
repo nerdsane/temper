@@ -144,13 +144,34 @@ impl Net {
     pub(super) const fn next_stream_id(&self) -> u64 {
         self.next_stream + 1
     }
-    /// A receiving node read this frame, so it gets a stream for its answer.
-    pub(super) fn take_frame(&mut self, frame: u64) -> Result<(Frame, u64), String> {
+    /// Frames with an earlier one ahead of them on their connection.
+    pub(super) fn frames_behind(&self) -> impl Iterator<Item = u64> + '_ {
+        let next: BTreeSet<u64> = self.next_frames().collect();
+        self.frames
+            .keys()
+            .copied()
+            .filter(move |id| !next.contains(id))
+    }
+    /// A second copy of this frame is on its way, as behind a proxy that retries.
+    pub(super) fn duplicate(&mut self, frame: u64) -> Result<(), String> {
+        let copy = self.frames.get(&frame).ok_or("no such frame")?.clone();
+        self.next_frame += 1;
+        self.frames.insert(self.next_frame, copy);
+        Ok(())
+    }
+    /// A receiving node read this frame, so it gets a stream for its answer. It comes in the
+    /// connection's order unless it may pass the frames ahead of it.
+    pub(super) fn take_frame(
+        &mut self,
+        frame: u64,
+        may_pass: bool,
+    ) -> Result<(Frame, u64), String> {
         let generation = self.frames.get(&frame).ok_or("no such frame")?.generation;
-        if self
-            .frames
-            .iter()
-            .any(|(id, f)| f.generation == generation && *id < frame)
+        if !may_pass
+            && self
+                .frames
+                .iter()
+                .any(|(id, f)| f.generation == generation && *id < frame)
         {
             return Err("a frame passed an earlier one on its connection".into());
         }

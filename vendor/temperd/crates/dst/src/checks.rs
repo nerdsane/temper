@@ -1,7 +1,7 @@
 //! What the harness checks on every node after every step: each core's own rules, and
 //! the code probes each core has taken.
-use temperd_execution::actor::Actor;
 use super::{Cluster, Host};
+use temperd_execution::actor::Actor;
 use temperd_execution::core::Probe as ExecutionProbe;
 use temperd_messaging::core::Probe as MessagingProbe;
 use temperd_ownership::probe::Probe as OwnershipProbe;

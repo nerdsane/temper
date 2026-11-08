@@ -1553,10 +1553,8 @@ impl<A: Actor> Cluster<A> {
                 let actor = activation.actor.clone();
                 match h.local.slot(&actor) {
                     Ok(slot) => {
-                        let future = Box::pin(run::activate::<A>(Ctx::hook(
-                            actor.clone(),
-                            slot.clone(),
-                        )));
+                        let future =
+                            Box::pin(run::activate::<A>(Ctx::hook(actor.clone(), slot.clone())));
                         h.exec.tasks.insert(
                             work,
                             Task {
@@ -1736,9 +1734,9 @@ impl<A: Actor> Cluster<A> {
             .tasks
             .values()
             .any(|t| t.actor == actor && matches!(t.body, TaskBody::Handler { .. }));
-        let memory = instance.as_ref().map(|i| {
-            test_actor(i).map_or_else(|| saved.clone(), |test| test.log.clone())
-        });
+        let memory = instance
+            .as_ref()
+            .map(|i| test_actor(i).map_or_else(|| saved.clone(), |test| test.log.clone()));
         self.audit
             .handler_started(id, live, memory.as_deref(), &saved)?;
         self.coverage.insert("a handler started");

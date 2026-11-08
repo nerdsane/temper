@@ -5,9 +5,9 @@
 //!
 //! The tours at the bottom only choose what happens next. They read nothing of the models.
 use super::exec::{ExecTuning, Op};
-use temperd_execution::actor::Actor;
 use super::{BTreeMap, BTreeSet, Cluster, IoId, Operation, Response, Schedule, Step, Tuning, owns};
 use serde::Serialize;
+use temperd_execution::actor::Actor;
 use temperd_ownership::{Owner, OwnerLookup, owner_key};
 use temperd_storage::db::TimerRow;
 

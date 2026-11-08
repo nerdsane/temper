@@ -7,10 +7,10 @@
 //! model's message has its own ID, `message * 100 + attempt`, and every log entry a run
 //! reads back names the message that wrote it.
 use super::exec::Op;
-use temperd_execution::actor::Actor;
 use super::{Cluster, IoId, Operation, Response, Step, Tuning, owns};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use temperd_execution::actor::Actor;
 use temperd_execution::core::Stage;
 use temperd_execution::engine::{Done, Output, Work};
 use temperd_execution::{Outcome, RefuseReason, RunResult};
@@ -582,7 +582,13 @@ impl ExecutionJournal {
 
     // ---- What the engine put out ----
 
-    fn output<A: Actor>(&mut self, c: &Cluster<A>, n: u64, output: &Output, answering_check: bool) -> Result {
+    fn output<A: Actor>(
+        &mut self,
+        c: &Cluster<A>,
+        n: u64,
+        output: &Output,
+        answering_check: bool,
+    ) -> Result {
         match output {
             // Messaging's journal holds these. The lower models have no such step to compare.
             Output::GaveUp { .. } => {}

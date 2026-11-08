@@ -9,12 +9,12 @@
 //! `models/messaging_observations.qnt` lists what else a journal cannot express.
 use super::exec::{self, ExecTuning, JobKind, Op};
 use super::messaging::MessagingTuning;
-use temperd_execution::actor::Actor;
 use super::{Cluster, Schedule, Step, Tuning};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_execution::Outcome;
 use temperd_execution::RefuseReason;
+use temperd_execution::actor::Actor;
 use temperd_execution::core::Stage as ExecStage;
 use temperd_execution::engine::{Done, Output as EngineOutput, Work};
 use temperd_messaging::core::{SendView, Stage, Target};
@@ -639,7 +639,13 @@ impl MessagingJournal {
         );
     }
     /// A node decided this message never runs here.
-    fn refused<A: Actor>(&mut self, c: &Cluster<A>, m: u64, a: u64, reason: &RefuseReason) -> Result {
+    fn refused<A: Actor>(
+        &mut self,
+        c: &Cluster<A>,
+        m: u64,
+        a: u64,
+        reason: &RefuseReason,
+    ) -> Result {
         let fate = self.arrivals.get(&(m, a)).map(|x| x.fate);
         if let Some(x) = self.arrivals.get_mut(&(m, a)) {
             x.fate = Fate::Told;

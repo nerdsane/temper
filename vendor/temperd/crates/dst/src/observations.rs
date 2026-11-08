@@ -1,10 +1,10 @@
 //! Record facts from a fresh execution of a scheduler trace. Model expectations
 //! never enter this path. One actor and two nodes are in scope.
 use super::replay::{apply, parse_file_key, read_image, rebuild_state};
-use temperd_execution::actor::Actor;
 use super::{Call, Cluster, Effect, IoId, Operation, Response, Step, owns};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use temperd_execution::actor::Actor;
 use temperd_ownership::{LEASE_MS, Owner, OwnerLookup, actor_prefix, owner_key};
 use temperd_storage::names::{Name, parse_key, plan_restore};
 
@@ -383,7 +383,13 @@ impl Journal {
         Ok(())
     }
     /// The model's upload names the whole history, so a fact gives what the file makes it.
-    fn file_sent<A: Actor>(&mut self, c: &Cluster<A>, n: u64, key: &str, bytes: &[u8]) -> Result<()> {
+    fn file_sent<A: Actor>(
+        &mut self,
+        c: &Cluster<A>,
+        n: u64,
+        key: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
         let file = self.my_file(key)?;
         let files = self.sent.entry(file.epoch).or_default();
         files.insert(file.txid, bytes.to_vec());

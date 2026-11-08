@@ -5,10 +5,10 @@
 //! Each journal covers one actor. No clock moves in these runs, since the models have
 //! neither leases nor request deadlines.
 use super::replay::rebuild_state;
-use temperd_execution::actor::Actor;
 use super::{Call, Cluster, Effect, IoId, Notice, Operation, Response, Step, owns};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use temperd_execution::actor::Actor;
 use temperd_ownership::{Owner, OwnerLookup, owner_key};
 use temperd_storage::names::parse_key;
 
@@ -397,7 +397,13 @@ impl StorageJournal {
         }
         Ok(())
     }
-    fn sent_request<A: Actor>(&mut self, c: &Cluster<A>, id: IoId, f: &super::Flight, closing: bool) -> Result {
+    fn sent_request<A: Actor>(
+        &mut self,
+        c: &Cluster<A>,
+        id: IoId,
+        f: &super::Flight,
+        closing: bool,
+    ) -> Result {
         let n = id.process().node;
         match (id, &f.op) {
             (IoId::Core(req), _) => {

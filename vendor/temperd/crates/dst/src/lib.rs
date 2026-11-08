@@ -198,6 +198,10 @@ pub enum Step {
     NetLose(u64),
     /// An answer reaches the sender.
     NetAnswer(u64),
+    /// A second copy of a frame is on its way.
+    NetCopy(u64),
+    /// A frame reaches its node ahead of earlier ones on its connection.
+    NetPass(u64),
 }
 
 /// The size of the change files in a bucket.
@@ -1071,7 +1075,9 @@ impl<A: Actor> Cluster<A> {
             Step::NetRefuseOpen(from, to) => self.net_refuse_open(from, to),
             Step::NetBreak(from, to) => self.net_break(from, to),
             Step::NetStall(from, to) => self.net_stall(from, to),
-            Step::NetCarry(frame) => self.net_carry(frame),
+            Step::NetCarry(frame) => self.net_carry(frame, false),
+            Step::NetPass(frame) => self.net_carry(frame, true),
+            Step::NetCopy(frame) => self.net.duplicate(frame),
             Step::NetLose(frame) => self.net.lose(frame),
             Step::NetAnswer(stream) => self.net_answer(stream),
         }
