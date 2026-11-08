@@ -28,7 +28,7 @@ def CleanWithin (sys : System State Move) (bad : State → Bool) (depth : Nat) :
 
 The coverage claim is exact: what it stored is everything within `depthReached` moves and nothing
 else. An ending can't overstate how far the search got: only `hitDepthBound` claims the bound, and
-`ranOutOfBudget` must both admit it stopped short and be right that the budget was too small. -/
+`ranOutOfBudget` must both say it stopped short and be right that the budget was too small. -/
 def Report.IsTrue (report : Report State Move) (sys : System State Move) (bad : State → Bool)
     (bounds : Bounds) : Prop :=
   (∀ state, state ∈ report.visitedStates ↔ WithinMoves sys report.depthReached state) ∧

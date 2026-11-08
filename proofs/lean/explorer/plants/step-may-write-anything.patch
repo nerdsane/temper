@@ -1,0 +1,11 @@
+wrong: a step may change records it does not declare
+must-break: unseen_of_writes_elsewhere both_orders_agree
+--- a/Explorer/Footprints.lean
++++ b/Explorer/Footprints.lean
+@@ -29,5 +29,5 @@
+   /-- A move changes only the records it writes. -/
+   writes_only : ∀ {before move after}, Step sys before move after →
+-    ∀ record, ¬ footprint.writes move record → after record = before record
++    ∀ record, ¬ footprint.writes move record → after record = after record
+   /-- Whether a move can run, and what it writes, depends only on the records it reads. -/
+   reads_only : ∀ {before move after other}, Step sys before move after →

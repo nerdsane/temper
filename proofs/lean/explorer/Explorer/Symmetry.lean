@@ -12,7 +12,11 @@ reaches, in `count` moves, exactly the canonical forms of what the real system r
 moves. So no violation is lost, none is made up, and the depth printed is the real depth.
 
 The Lean here takes `rename` as given. Whether an app's real step and rule do ignore renaming is what
-`RenamingsAreHarmless` assumes, and `Explorer/Examples.lean` shows a violation lost when one doesn't.
+`RenamingsAreHarmless` assumes, and `Explorer/Examples.lean` shows what goes wrong when one doesn't.
+
+A run the canonical search stores replays through `sys.canonically canon`, not through `sys`: each of
+its steps may rename the records. `canonical_state_is_real` says a real run of the same length exists.
+Finding it means undoing the renamings, which isn't modelled here.
 -/
 
 namespace Explorer
@@ -39,8 +43,7 @@ structure RenamingsAreHarmless (sys : System State Move) (bad : State → Bool) 
   rule_ignores_renaming : ∀ names state, bad (rename names state) = bad state
   /-- The canonical form is a renaming of the state itself. -/
   canon_is_a_renaming : ∀ state, ∃ names, canon state = rename names state
-  /-- Renamed states have one canonical form. This is the half that makes the shortcut save states:
-  no theorem below uses it for more than that. -/
+  /-- Renamed states have one canonical form. This is what makes the shortcut save states. -/
   canon_ignores_renaming : ∀ names state, canon (rename names state) = canon state
 
 variable {sys : System State Move} {bad : State → Bool} {canon : State → State}

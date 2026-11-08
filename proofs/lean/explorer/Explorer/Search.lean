@@ -3,8 +3,9 @@ import Explorer.System
 /-!
 # The search
 
-A breadth-first search, one level at a time. It is written to be read and proved, not to be fast:
-`Verus` proves that the Rust explorer does this search (SPEC C-12), and no Lean code runs at install.
+A breadth-first search, one level at a time. It is written to be read and proved, not to be fast. It
+is a model: no Lean code runs at install, and SPEC C-12 has Verus prove that the Rust explorer does this
+search. That proof isn't here.
 -/
 
 namespace Explorer

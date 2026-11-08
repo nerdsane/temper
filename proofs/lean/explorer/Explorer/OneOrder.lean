@@ -61,9 +61,9 @@ structure SafeToDefer (sys : System State Move) (bad : State → Bool) (tried : 
   /-- If anything can run, something tried can run. -/
   triesSomething : ∀ state move after, Step sys state move after →
     ∃ other next, tried state other = true ∧ Step sys state other next
-  /-- A deferred move can't be put off forever. Each step taken while a move that could run is
-  deferred brings `rank` down, so no cycle consists only of such steps. In a finite system this
-  says the same as "every cycle of the reduced search has a state that tries everything". -/
+  /-- A deferred move can't be put off for ever. Each step taken while a move that could run is
+  deferred brings `rank` down, so no cycle consists only of such steps. In a finite system this says
+  the same as "every cycle of the reduced search has a state that defers nothing that could run". -/
   deferringEnds : ∀ state other next move after, tried state other = true →
     Step sys state other next → tried state move = false → Step sys state move after →
     rank next < rank state
