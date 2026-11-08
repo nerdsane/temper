@@ -17,6 +17,14 @@ pub mod run;
 /// The caller's name for a message. Execution reports each message's outcome under it.
 pub type MessageId = u64;
 
+/// What a start hook sends an app's control actor to read the app's pointer. It runs through the
+/// transaction like any message, and its reply passes the ownership check, but it reaches no actor's
+/// own code: it answers with the row [`POINTER_KEY`] holds, or with nothing.
+pub const READ_POINTER: &[u8] = b"temperd:read-pointer";
+/// The row of an app's control actor that holds the app's pointer.
+pub const POINTER_KEY: &[u8] = b"pointer";
+
+pub use temperd_storage::db::{GIVE_UP_PREFIX, GiveUp as GiveUpRecord};
 pub use temperd_timers::TimerChange;
 
 /// One setting of one timer, which a failed firing's retry run has to find again.
@@ -134,6 +142,9 @@ pub struct Config {
     /// How soon a compaction that could not finish is tried again.
     pub compact_retry_ms: u64,
     pub timers: temperd_timers::Config,
+    /// What the actor machine's seam asks of a node: a start hook, a lease that can be taken away,
+    /// the barrier's records and each confirmed commit told as it happens.
+    pub seam: bool,
 }
 
 impl Default for Config {
@@ -152,6 +163,7 @@ impl Default for Config {
             log_limit_frames: 1_024,
             compact_retry_ms: 1_000,
             timers: temperd_timers::Config::default(),
+            seam: false,
         }
     }
 }

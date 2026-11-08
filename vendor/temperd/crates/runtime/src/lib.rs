@@ -727,7 +727,10 @@ impl<A: Actor> Executor<A> {
             | Output::GaveUp { .. }
             | Output::WakeRefused { .. }
             | Output::WakeMoved { .. }
-            | Output::EntryTaken { .. } => {}
+            | Output::EntryTaken { .. }
+            | Output::PointerWanted { .. }
+            | Output::StartHook { .. }
+            | Output::Confirmed { .. } => {}
         }
     }
 

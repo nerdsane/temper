@@ -42,6 +42,14 @@ pub enum Event {
     FinalStored(Activation),
     /// Evicted or handed off.
     Gone(Activation),
+    /// The start hook is done, and this activation may build and serve.
+    HookDone(Activation),
+    /// The start hook could not do what it had to, so this activation does not serve.
+    HookFailed(Activation),
+    /// Keep this actor loaded, however long it is idle, until it is let go.
+    Pin(String),
+    /// Let this actor go as soon as it has nothing to do, whatever its idle time.
+    LetGo(String),
     // From the executor. Each names its work.
     Built {
         work: u64,
@@ -123,6 +131,13 @@ pub enum Effect {
         seq: u64,
         /// Entries to delete once this ticket passes its check.
         retire: Vec<String>,
+    },
+    /// Run the start hook, before this activation builds.
+    StartHook(Activation),
+    /// A ticket standing on this commit passed its ownership check.
+    Confirmed {
+        activation: Activation,
+        seq: u64,
     },
     // To the executor.
     Build {
@@ -231,6 +246,8 @@ pub enum Stage {
     Waiting,
     Claiming,
     Restoring,
+    /// The start hook runs, with the database ready and the instance not built.
+    Starting,
     Building,
     Ready,
     Rebuilding,
@@ -279,6 +296,8 @@ struct Ticket {
     outcome: Outcome,
     sends: Vec<Outgoing>,
     retire: Vec<String>,
+    /// The commit this ticket stands on.
+    seq: u64,
 }
 
 #[derive(Debug)]
@@ -314,6 +333,10 @@ struct Slot {
     reconcile: bool,
     cleanups: VecDeque<String>,
     last_turn: Turn,
+    /// It stays loaded, however long it is idle.
+    pinned: bool,
+    /// It goes as soon as it is idle, however long that has been.
+    let_go: bool,
 }
 
 impl Slot {
@@ -341,6 +364,8 @@ impl Slot {
             reconcile: false,
             cleanups: VecDeque::new(),
             last_turn: Turn::None,
+            pinned: false,
+            let_go: false,
         }
     }
     /// Nothing about timers carries over to another activation.
@@ -374,7 +399,7 @@ impl Slot {
     const fn loading(&self) -> bool {
         matches!(
             self.stage,
-            Stage::Claiming | Stage::Restoring | Stage::Building
+            Stage::Claiming | Stage::Restoring | Stage::Starting | Stage::Building
         )
     }
     const fn log_full(&self, config: &Config) -> bool {
@@ -418,6 +443,8 @@ pub struct View {
 pub struct Execution {
     config: Config,
     admitting: bool,
+    /// With the seam on, a node that has not had its lease yet holds what comes in until it has.
+    booting: bool,
     shutting_down: bool,
     actors: BTreeMap<String, Slot>,
     /// Actors waiting to load, oldest first.
@@ -440,6 +467,7 @@ impl Execution {
         Self {
             config,
             admitting: false,
+            booting: config.seam,
             shutting_down: false,
             actors: BTreeMap::new(),
             queue: VecDeque::new(),
@@ -486,7 +514,7 @@ impl Execution {
             || self
                 .actors
                 .values()
-                .any(|s| s.idle() && s.close_retry_at_ms.is_none())
+                .any(|s| s.idle() && !s.pinned && s.close_retry_at_ms.is_none())
     }
     /// Every actor with a slot here.
     pub fn actors(&self) -> impl Iterator<Item = &str> {
@@ -560,7 +588,11 @@ impl Execution {
                 due(at);
             }
             if s.idle() && s.close_retry_at_ms.is_none() {
-                due(s.idle_since_ms + self.config.idle_ms);
+                if s.let_go {
+                    due(now.mono_ms);
+                } else if !s.pinned {
+                    due(s.idle_since_ms + self.config.idle_ms);
+                }
             }
         }
         soonest.map(|at| at.saturating_sub(now.mono_ms))
@@ -583,7 +615,10 @@ impl Execution {
             Event::Receive(m) => self.receive(now_ms, m),
             Event::Timer => self.timer(now_ms),
             Event::Shutdown => self.shutdown(now_ms),
-            Event::LeaseReady => self.admitting = !self.shutting_down,
+            Event::LeaseReady => {
+                self.booting = false;
+                self.admitting = !self.shutting_down;
+            }
             Event::Route {
                 actor,
                 node,
@@ -603,8 +638,43 @@ impl Execution {
                     && s.stage == Stage::Restoring
                     && s.holds(&a)
                 {
+                    if self.config.seam {
+                        s.stage = Stage::Starting;
+                        self.out.push(Effect::StartHook(a));
+                    } else {
+                        s.stage = Stage::Building;
+                        self.build(now_ms, &a);
+                    }
+                }
+            }
+            Event::HookDone(a) => {
+                if let Some(s) = self.actors.get_mut(&a.actor)
+                    && s.stage == Stage::Starting
+                    && s.holds(&a)
+                {
                     s.stage = Stage::Building;
                     self.build(now_ms, &a);
+                }
+            }
+            Event::HookFailed(a) => {
+                if self
+                    .actors
+                    .get(&a.actor)
+                    .is_some_and(|s| s.stage == Stage::Starting && s.holds(&a))
+                {
+                    self.hook_failed(now_ms, &a.actor);
+                }
+            }
+            Event::Pin(actor) => {
+                if let Some(s) = self.actors.get_mut(&actor) {
+                    s.pinned = true;
+                }
+            }
+            Event::LetGo(actor) => {
+                if let Some(s) = self.actors.get_mut(&actor) {
+                    s.pinned = false;
+                    s.let_go = true;
+                    self.timer_for(now_ms, &actor);
                 }
             }
             Event::Release {
@@ -616,6 +686,7 @@ impl Execution {
                 self.settle(now_ms, &actor);
             }
             Event::Stopped(_) => {
+                self.booting = false;
                 self.admitting = false;
                 let all: Vec<String> = self.actors.keys().cloned().collect();
                 for actor in all {
@@ -719,7 +790,7 @@ impl Execution {
     // ---- Receiving ----
 
     fn receive(&mut self, now_ms: u64, m: Message) {
-        if !self.admitting {
+        if !self.admitting && !self.booting {
             self.reached.hit(Probe::RefusedNotAdmitting);
             let reason = if self.shutting_down {
                 RefuseReason::ShuttingDown
@@ -808,6 +879,18 @@ impl Execution {
         }
     }
 
+    fn answer_mailbox_unknown(&mut self, actor: &str) {
+        let Some(s) = self.actors.get_mut(actor) else {
+            return;
+        };
+        for message in s.mailbox.drain(..) {
+            self.out.push(Effect::Reply {
+                message: message.id,
+                outcome: Outcome::Unknown("this node lost the actor before it served".into()),
+            });
+        }
+    }
+
     // ---- Loading ----
 
     fn enqueue(&mut self, now_ms: u64, actor: &str) {
@@ -828,7 +911,7 @@ impl Execution {
     }
     /// Start each load that can start now, oldest first.
     fn pump_loads(&mut self, now_ms: u64) {
-        if self.queue.is_empty() {
+        if self.queue.is_empty() || self.booting {
             return;
         }
         let mut i = 0;
@@ -908,7 +991,7 @@ impl Execution {
         let oldest = self
             .actors
             .iter()
-            .filter(|(_, s)| s.idle() && s.close_retry_at_ms.is_none())
+            .filter(|(_, s)| s.idle() && !s.pinned && s.close_retry_at_ms.is_none())
             .min_by_key(|(name, s)| (s.last_started_ms, name.as_str()))
             .map(|(name, _)| name.clone());
         if let Some(actor) = oldest {
@@ -1252,6 +1335,7 @@ impl Execution {
                 outcome: Outcome::Ok(reply),
                 sends,
                 retire: retire.clone(),
+                seq,
             },
         );
         self.out.push(Effect::Hold {
@@ -1372,6 +1456,7 @@ impl Execution {
                         outcome: Outcome::HandlerError(run.failed.unwrap_or_default()),
                         sends: vec![],
                         retire: vec![],
+                        seq,
                     },
                 );
                 self.out.push(Effect::Hold {
@@ -1409,6 +1494,12 @@ impl Execution {
         let mut retire = vec![];
         for id in tickets {
             if let Some(t) = s.tickets.remove(&id) {
+                if self.config.seam {
+                    out.push(Effect::Confirmed {
+                        activation: a.clone(),
+                        seq: t.seq,
+                    });
+                }
                 // A caller that has the reply can rely on the sends having left.
                 for message in t.sends {
                     out.push(Effect::Deliver {
@@ -1440,6 +1531,9 @@ impl Execution {
             return;
         };
         let was_loaded = s.loaded();
+        // A holder found replaced before it served. Nothing ran here, and whoever waits for it hears
+        // at once that the actor is in another's hands: the kind of answer a stale holder gives.
+        let before_serving = s.stage == Stage::Starting;
         let tickets = std::mem::take(&mut s.tickets);
         let run = s.run.take();
         let building = s.building.take();
@@ -1451,6 +1545,8 @@ impl Execution {
         s.close_retry_at_ms = None;
         s.log_frames = 0;
         s.log_resettable = false;
+        s.pinned = false;
+        s.let_go = false;
         if !tickets.is_empty() {
             self.reached.hit(Probe::FenceDroppedTickets);
         }
@@ -1500,6 +1596,9 @@ impl Execution {
         if let Some((work, _)) = building {
             self.out.push(Effect::Cancel { work });
         }
+        if before_serving {
+            self.answer_mailbox_unknown(actor);
+        }
         self.refuse_mailbox(actor, reason);
         if was_loaded {
             self.out.push(Effect::DropInstance(actor.to_owned()));
@@ -1534,6 +1633,8 @@ impl Execution {
         s.close_retry_at_ms = None;
         s.log_frames = 0;
         s.log_resettable = false;
+        s.pinned = false;
+        s.let_go = false;
         self.out.push(Effect::DropInstance(a.actor.clone()));
         self.settle(now_ms, &a.actor);
     }
@@ -1550,6 +1651,7 @@ impl Execution {
         self.out.push(Effect::Close(activation));
     }
     fn shutdown(&mut self, now_ms: u64) {
+        self.booting = false;
         self.admitting = false;
         self.shutting_down = true;
         let all: Vec<String> = self.actors.keys().cloned().collect();
@@ -1692,7 +1794,8 @@ impl Execution {
                 return;
             }
         }
-        if s.idle() && s.close_retry_at_ms.is_none() && now_ms >= s.idle_since_ms + config.idle_ms {
+        let idle_long_enough = !s.pinned && now_ms >= s.idle_since_ms + config.idle_ms;
+        if s.idle() && s.close_retry_at_ms.is_none() && (s.let_go || idle_long_enough) {
             self.reached.hit(Probe::IdleClose);
             self.send_close(actor);
         }

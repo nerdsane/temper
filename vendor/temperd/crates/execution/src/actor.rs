@@ -3,7 +3,10 @@
 //! Bytes go in and bytes come out. The typed `Handler<M>` API goes on top of this later.
 use crate::{Firing, MessageId, Outgoing, TimerChange};
 use std::{future::Future, sync::Arc};
-use temperd_storage::{db::Txn, local::Slot};
+use temperd_storage::{
+    db::{Page, Txn},
+    local::Slot,
+};
 
 type Result<T = ()> = std::result::Result<T, String>;
 
@@ -113,6 +116,10 @@ impl Ctx {
     }
     pub fn list(&mut self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.with(|txn| txn.list(prefix))
+    }
+    /// At most `limit` rows under a prefix, from `start` on, at the cost of those rows alone.
+    pub fn list_page(&mut self, prefix: &[u8], start: &[u8], limit: usize) -> Result<Page> {
+        self.with(|txn| txn.list_page(prefix, start, limit))
     }
     /// Run `name` at `deadline_ms` on the wall clock, replacing any timer of that name. It
     /// takes effect only if this handler's other changes do. A failure may retry `retries` times.

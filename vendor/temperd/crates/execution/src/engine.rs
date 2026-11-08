@@ -52,6 +52,22 @@ pub enum Input {
     },
     /// Run one scan now, regardless of time. Model-based tests place a scan with this.
     Scan,
+    /// Tell ownership something the seam's node part decided: a change adopted, a lease taken away.
+    Owner(OwnerEvent),
+    /// Keep this actor loaded, however long it is idle, until it is let go.
+    Pin {
+        actor: String,
+    },
+    /// Let this actor go as soon as it has nothing to do, whatever its idle time.
+    LetGo {
+        actor: String,
+    },
+    /// What a start hook read of the app's pointer from its control actor's holder. An error means
+    /// it could not tell, so the activation does not serve.
+    PointerRead {
+        activation: Activation,
+        pointer: Result<Option<Vec<u8>>, String>,
+    },
 }
 
 /// Something the executor does and reports back with a [`Done`], in any order it likes.
@@ -274,6 +290,26 @@ pub enum Output {
         work: u64,
         key: String,
     },
+    /// A start hook wants the app's pointer from its control actor's holder. Messaging asks, and
+    /// [`Input::PointerRead`] brings the answer.
+    PointerWanted {
+        activation: Activation,
+        control: String,
+    },
+    /// The start hook ran for this holder. It stored the first snapshot, in that the first file of
+    /// the epoch is first in line for the bucket and no reply can leave before it lands, or did not.
+    /// It found this holder still the owner, or did not. `pointer` is what it read of the app's pointer.
+    StartHook {
+        activation: Activation,
+        snapshot_stored: bool,
+        still_owner: bool,
+        pointer: Option<Vec<u8>>,
+    },
+    /// A commit of this activation passed its ownership check, with its files in the bucket.
+    Confirmed {
+        activation: Activation,
+        seq: u64,
+    },
 }
 
 #[derive(Debug)]
@@ -311,6 +347,8 @@ pub struct Engine {
     full: BTreeSet<String>,
     /// When a compaction that could not finish may be tried again.
     compact_retry_at: BTreeMap<String, u64>,
+    /// The newest commit told as confirmed, or the one each actor was restored at.
+    confirmed: BTreeMap<String, u64>,
     todo: VecDeque<Todo>,
     out: Vec<Output>,
 }
@@ -322,9 +360,10 @@ impl Engine {
         config: Config,
         storage: temperd_storage::Config,
     ) -> Self {
+        let node = Node::new(process, address, storage);
         Self {
             core: Execution::new(config),
-            node: Node::new(process, address, storage),
+            node: if config.seam { node.with_seam() } else { node },
             timers: Timers::new(config.timers, process),
             checkpoint_pages: storage.checkpoint_pages as u64,
             checkpoint_ms: storage.checkpoint_ms,
@@ -335,6 +374,7 @@ impl Engine {
             logs: BTreeMap::new(),
             full: BTreeSet::new(),
             compact_retry_at: BTreeMap::new(),
+            confirmed: BTreeMap::new(),
             todo: VecDeque::new(),
             out: vec![],
         }
@@ -419,6 +459,18 @@ impl Engine {
             }
             Input::Load { actor } => self.tell_core(Event::WakeLoad(actor)),
             Input::Scan => self.tell_timers(TimerEvent::ScanNow),
+            Input::Owner(event) => self.tell_node(NodeInput::Owner(event)),
+            Input::Pin { actor } => self.tell_core(Event::Pin(actor)),
+            Input::LetGo { actor } => self.tell_core(Event::LetGo(actor)),
+            Input::PointerRead {
+                activation,
+                pointer,
+            } => {
+                if self.current(&activation) {
+                    let could_tell = pointer.is_ok();
+                    self.hook_ran(activation, true, pointer.unwrap_or(None), could_tell);
+                }
+            }
         }
         loop {
             self.run(now);
@@ -510,6 +562,16 @@ impl Engine {
                     reply: ticket,
                     seq,
                 });
+            }
+            Effect::StartHook(activation) => {
+                self.tell_node(NodeInput::Owner(OwnerEvent::Recheck(activation)));
+            }
+            Effect::Confirmed { activation, seq } => {
+                let last = self.confirmed.entry(activation.actor.clone()).or_default();
+                if seq > *last {
+                    *last = seq;
+                    self.out.push(Output::Confirmed { activation, seq });
+                }
             }
             Effect::Build { work, activation } => self.work(Work::Build { work, activation }),
             Effect::Start {
@@ -677,6 +739,8 @@ impl Engine {
             NodeOutput::Storage(notice) => {
                 match &notice {
                     Notice::Installed { activation, .. } => {
+                        let restored_at = self.node.status(&activation.actor).committed_seq;
+                        self.confirmed.insert(activation.actor.clone(), restored_at);
                         self.tell_core(Event::Installed(activation.clone()));
                     }
                     Notice::FinalStored(activation) => {
@@ -718,6 +782,7 @@ impl Engine {
                 self.full.clear();
                 self.compact_retry_at.clear();
                 self.closes.clear();
+                self.confirmed.clear();
                 self.work(Work::CloseAll);
             }
         }
@@ -728,6 +793,7 @@ impl Engine {
         self.full.remove(actor);
         self.compact_retry_at.remove(actor);
         self.closes.remove(actor);
+        self.confirmed.remove(actor);
     }
     fn owner_effect(&mut self, effect: OwnerEffect) {
         let event = match &effect {
@@ -756,7 +822,10 @@ impl Engine {
             }),
             OwnerEffect::Stopped(reason) => Some(Event::Stopped(reason.clone())),
             OwnerEffect::Evicted(a) | OwnerEffect::HandedOff(a) => Some(Event::Gone(a.clone())),
-            OwnerEffect::Send(_) | OwnerEffect::GaveUp { .. } => None,
+            OwnerEffect::Send(_)
+            | OwnerEffect::GaveUp { .. }
+            | OwnerEffect::Rechecked { .. }
+            | OwnerEffect::Lost(_) => None,
         };
         match &effect {
             OwnerEffect::LeaseReady => self.tell_timers(TimerEvent::LeaseReady),
@@ -771,10 +840,53 @@ impl Engine {
             }),
             _ => None,
         };
+        let rechecked = match &effect {
+            OwnerEffect::Rechecked {
+                activation,
+                still_owner,
+                control,
+            } => Some((activation.clone(), *still_owner, control.clone())),
+            _ => None,
+        };
         self.out.push(Output::Owner(effect));
         self.out.extend(gave_up);
         if let Some(event) = event {
             self.tell_core(event);
+        }
+        match rechecked {
+            Some((activation, true, Some(control))) => {
+                self.out.push(Output::PointerWanted {
+                    activation,
+                    control,
+                });
+            }
+            Some((activation, still_owner, _)) => {
+                self.hook_ran(activation, still_owner, None, true);
+            }
+            None => {}
+        }
+    }
+    /// The start hook has done what it can.
+    fn hook_ran(
+        &mut self,
+        activation: Activation,
+        still_owner: bool,
+        pointer: Option<Vec<u8>>,
+        could_tell: bool,
+    ) {
+        let snapshot_stored = self.node.status(&activation.actor).built_txid >= 1;
+        self.out.push(Output::StartHook {
+            activation: activation.clone(),
+            snapshot_stored,
+            still_owner,
+            pointer,
+        });
+        if still_owner {
+            self.tell_core(if could_tell {
+                Event::HookDone(activation)
+            } else {
+                Event::HookFailed(activation)
+            });
         }
     }
 

@@ -8,7 +8,10 @@ mod actor;
 mod invariants;
 mod lease;
 pub mod probe;
+mod seam;
 pub mod store;
+
+pub use seam::{LeaseState, STATED_SKEW_MS, adoption_key, control_of};
 
 use probe::Probe;
 use serde::{Deserialize, Serialize};
@@ -105,6 +108,9 @@ pub struct Lease {
     pub holder: Process,
     pub revision: u64,
     pub expires_ms: u64,
+    /// It was taken away, so this node can reply for nothing until it has adopted what it missed.
+    #[serde(default)]
+    pub revoked: bool,
 }
 
 /// Storage and execution callbacks carry the activation they belong to.
@@ -154,6 +160,17 @@ pub enum Event {
     },
     StorageFailed(Activation),
     Completed(RequestId, Response),
+    /// The start hook: read the owner record again, and whether the app has a control actor.
+    Recheck(Activation),
+    /// The machine here has adopted this change for this app.
+    Adopt {
+        app: String,
+        change: u64,
+    },
+    /// Take this node's lease away.
+    Revoke(u64),
+    /// This node's lease was taken away, as whoever did it says.
+    Revoked,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,6 +203,14 @@ pub enum Effect {
         actor: String,
         result: GiveUpResult,
     },
+    /// What the start hook's recheck found. `control` is the app's control actor, if it has one.
+    Rechecked {
+        activation: Activation,
+        still_owner: bool,
+        control: Option<String>,
+    },
+    /// This process held this actor under this epoch and no longer does.
+    Lost(Activation),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -217,6 +242,8 @@ struct Actor {
     /// Do not submit another check before this monotonic time.
     retry_at: Option<u64>,
     draining: bool,
+    /// The start hook waits to hear from the owner record.
+    rechecking: bool,
 }
 
 #[derive(Debug)]
@@ -254,6 +281,38 @@ enum Pending {
         /// The durable TXID when this batch froze. Every member is at or below it.
         ready_txid: u64,
     },
+    /// A check's read of this node's own lease record, before its read of the owner record.
+    CheckLease {
+        activation: Activation,
+        batch: Vec<u64>,
+        ready_txid: u64,
+    },
+    Recheck(Activation),
+    ControlRead {
+        activation: Activation,
+        control: String,
+    },
+    RevokeRead {
+        node: u64,
+        tries: u8,
+    },
+    RevokeWrite {
+        node: u64,
+        tries: u8,
+    },
+    AdoptWrite {
+        app: String,
+        change: u64,
+    },
+    SweepList(seam::Sweep),
+    SweepAdopted {
+        sweep: seam::Sweep,
+        node: u64,
+    },
+    SweepLease {
+        sweep: seam::Sweep,
+        node: u64,
+    },
 }
 
 /// What a pending owner-record GET is deciding. For observers only.
@@ -277,6 +336,15 @@ pub struct Ownership {
     out: Vec<Effect>,
     reached: Reached<Probe>,
     timing: Timing,
+    /// What the actor machine's seam asks of a node is on. See [`Ownership::with_seam`].
+    seam: bool,
+    /// This node's lease was taken away. It replies for nothing and claims nothing until it adopts.
+    revoked: bool,
+    /// The machine here has adopted what it missed, so this process may take a revoked lease up again.
+    has_adopted: bool,
+    to_adopt: Vec<(String, u64)>,
+    /// Changes this node has adopted that some node may not have.
+    watches: BTreeMap<(String, u64), seam::Watch>,
 }
 
 impl Ownership {
@@ -296,6 +364,11 @@ impl Ownership {
             pending: BTreeMap::new(),
             out: vec![],
             reached: Reached::default(),
+            seam: false,
+            revoked: false,
+            has_adopted: false,
+            to_adopt: vec![],
+            watches: BTreeMap::new(),
         }
     }
     /// The probes this process has taken. See [`probe`].
@@ -325,6 +398,11 @@ impl Ownership {
     pub fn is_live(&self) -> bool {
         self.mode == Mode::Live
     }
+    /// This process has stopped for good, and only a new one can serve.
+    #[must_use]
+    pub fn has_stopped(&self) -> bool {
+        self.mode == Mode::Stopped
+    }
     #[must_use]
     pub fn may_handle(&self, a: &Activation) -> bool {
         matches!(self.actors.get(&a.actor), Some(Slot::Held(s)) if s.activation == *a && s.restored && !s.draining)
@@ -346,17 +424,24 @@ impl Ownership {
             Slot::Held(a) => a.retry_at.map(|t| t.saturating_sub(now.mono_ms)),
             Slot::Claiming => None,
         });
-        let mut delay = requests.chain(retries).min();
-        if let Some(l) = &self.lease {
-            let mut d = l
-                .record
-                .expires_ms
-                .saturating_sub(now.wall_ms)
-                .min(l.expires_mono.saturating_sub(now.mono_ms));
-            if !self.lease_busy {
-                d = d.min(l.renew_at.saturating_sub(now.mono_ms));
+        let mut delay = requests.chain(retries).chain(self.next_sweep_ms(now)).min();
+        if let Some(l) = self.lease.as_ref().filter(|_| !self.revoked) {
+            let renewing_a_lapsed_lease = self.seam && self.lease_expired(now);
+            if renewing_a_lapsed_lease {
+                if !self.lease_busy {
+                    delay = Some(0);
+                }
+            } else {
+                let mut d = l
+                    .record
+                    .expires_ms
+                    .saturating_sub(now.wall_ms)
+                    .min(l.expires_mono.saturating_sub(now.mono_ms));
+                if !self.lease_busy {
+                    d = d.min(l.renew_at.saturating_sub(now.mono_ms));
+                }
+                delay = Some(delay.map_or(d, |x| x.min(d)));
             }
-            delay = Some(delay.map_or(d, |x| x.min(d)));
         }
         delay
     }
@@ -425,15 +510,19 @@ impl Ownership {
             }
             Event::GiveUp { actor, etag, epoch } => self.give_up(now, actor, etag, epoch),
             Event::Start => {}
+            Event::Recheck(activation) => self.recheck(now, &activation),
+            Event::Adopt { app, change } => self.adopt(now, app, change),
+            Event::Revoke(node) => self.revoke(now, node, seam::TRIES),
+            Event::Revoked => self.heard_revoked(),
         }
         std::mem::take(&mut self.out)
     }
     fn claim(&mut self, now: Now, actor: String) {
-        if self.is_live() && self.lease_expired(now) {
+        if self.stops_at_expiry(now) {
             self.hit(Probe::LeaseExpiredAtClaim);
             self.stop("lease expired");
         }
-        if !self.is_live() {
+        if !self.is_live() || self.revoked {
             self.hit(Probe::ClaimWhileNotServing);
             self.out.push(Effect::Unload {
                 actor,
@@ -476,7 +565,9 @@ impl Ownership {
             }
             // At least 1 ms, so a lease with almost nothing left never sends a renewal
             // that is due at once. The next timer then finds the lease expired.
-            timeout = timeout.min(remaining / 2).max(1);
+            if !self.seam || remaining > 0 {
+                timeout = timeout.min(remaining / 2).max(1);
+            }
         }
         self.pending
             .insert(id, (now.mono_ms.saturating_add(timeout), pending));
@@ -506,6 +597,22 @@ impl Ownership {
                 batch,
                 ready_txid,
             } => self.check_result(now, id, &activation, batch, ready_txid, r),
+            Pending::CheckLease {
+                activation,
+                batch,
+                ready_txid,
+            } => self.check_lease_result(now, &activation, batch, ready_txid, r),
+            Pending::Recheck(activation) => self.recheck_result(now, &activation, r),
+            Pending::ControlRead {
+                activation,
+                control,
+            } => self.control_result(now, &activation, control, r),
+            Pending::RevokeRead { node, tries } => self.revoke_read(now, node, tries, r),
+            Pending::RevokeWrite { node, tries } => self.revoke_written(now, node, tries, &r),
+            Pending::AdoptWrite { app, change } => self.adopt_written(app, change, &r),
+            Pending::SweepList(sweep) => self.sweep_listed(now, sweep, r),
+            Pending::SweepAdopted { sweep, node } => self.sweep_adopted(now, sweep, node, &r),
+            Pending::SweepLease { sweep, node } => self.sweep_lease(now, sweep, node, r),
         }
     }
     fn stop(&mut self, reason: impl Into<String>) {
@@ -520,15 +627,30 @@ impl Ownership {
                 });
             }
         }
+        if self.seam {
+            for slot in std::mem::take(&mut self.actors).into_values() {
+                if let Slot::Held(a) = slot {
+                    self.out.push(Effect::Lost(a.activation));
+                }
+            }
+        }
         self.actors.clear();
+        self.watches.clear();
         self.out.push(Effect::Stopped(reason.into()));
     }
     fn unload(&mut self, actor: String, reason: impl Into<String>) {
-        self.actors.remove(&actor);
+        if let Some(Slot::Held(a)) = self.actors.remove(&actor)
+            && self.seam
+        {
+            self.out.push(Effect::Lost(a.activation));
+        }
         self.pending.retain(|_, (_, p)| match p {
             Pending::OwnerRead(a) | Pending::PeerRead { actor: a, .. } => a != &actor,
             Pending::OwnerWrite(c) | Pending::OwnerResolve(c, _) => c.actor != actor,
-            Pending::Check { activation, .. } => activation.actor != actor,
+            Pending::Check { activation, .. }
+            | Pending::CheckLease { activation, .. }
+            | Pending::Recheck(activation)
+            | Pending::ControlRead { activation, .. } => activation.actor != actor,
             _ => true,
         });
         self.out.push(Effect::Unload {

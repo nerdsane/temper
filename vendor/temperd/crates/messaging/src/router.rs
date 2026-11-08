@@ -11,14 +11,16 @@ use crate::{
 };
 use std::collections::{BTreeMap, VecDeque};
 use temperd_execution::{
-    Message, MessageId,
+    Message, MessageId, READ_POINTER,
     engine::{Engine, Input as EngineInput, Output as EngineOutput},
 };
-use temperd_ownership::{Effect as OwnerEffect, Now, Process};
+use temperd_ownership::{Activation, Effect as OwnerEffect, Now, Process};
 use temperd_storage::node::IoId;
 
 /// Calls the router makes up for a handler's messages sit in the top half, apart from its callers'.
 const DELIVERY_CALLS: u64 = 1 << 63;
+/// The same for what a start hook asks of an app's control actor.
+const HOOK_CALLS: u64 = 1 << 62;
 
 #[derive(Clone, Debug)]
 pub enum Input {
@@ -94,6 +96,11 @@ enum Todo {
         actor: String,
         body: Vec<u8>,
     },
+    /// A start hook's read of the app's pointer, from the control actor's holder wherever it is.
+    AskPointer {
+        call: u64,
+        actor: String,
+    },
     Engine(EngineInput),
 }
 
@@ -103,6 +110,11 @@ pub struct Router {
     engine: Engine,
     deliveries: BTreeMap<u64, (String, MessageId)>,
     next_delivery: u64,
+    /// The activation whose start hook each of these calls is for.
+    hooks: BTreeMap<u64, Activation>,
+    next_hook: u64,
+    /// How long a start hook's read may take.
+    hook_limit_ms: u64,
     todo: VecDeque<Todo>,
     out: Vec<Output>,
 }
@@ -124,6 +136,9 @@ impl Router {
             engine: Engine::new(process, address, execution, storage),
             deliveries: BTreeMap::new(),
             next_delivery: 0,
+            hooks: BTreeMap::new(),
+            next_hook: 0,
+            hook_limit_ms: execution.hook_limit_ms,
             todo: VecDeque::new(),
             out: vec![],
         }
@@ -234,6 +249,22 @@ impl Router {
                         self.effect(effect);
                     }
                 }
+                Todo::AskPointer { call, actor } => {
+                    let local = self.local(&actor);
+                    let event = Event::Send {
+                        call,
+                        actor,
+                        body: READ_POINTER.to_vec(),
+                        limit_ms: None,
+                        wait_ms: Some(self.hook_limit_ms),
+                        has_caller: false,
+                        retry_ms: None,
+                        local,
+                    };
+                    for effect in self.core.step(now, event) {
+                        self.effect(effect);
+                    }
+                }
                 Todo::Engine(input) => {
                     for output in self.engine.step(now, input) {
                         self.engine_output(output);
@@ -265,14 +296,27 @@ impl Router {
                 self.todo
                     .push_back(Todo::Engine(EngineInput::Receive(message)));
             }
-            Effect::Finish { call, result } => match self.deliveries.remove(&call) {
-                Some((from, message)) => self.out.push(Output::DeliveryEnded {
-                    from,
-                    message,
-                    result,
-                }),
-                None => self.out.push(Output::Finish { call, result }),
-            },
+            Effect::Finish { call, result } => {
+                if let Some(activation) = self.hooks.remove(&call) {
+                    let pointer = match result {
+                        Ok(bytes) => Ok((!bytes.is_empty()).then_some(bytes)),
+                        Err(error) => Err(format!("{error:?}")),
+                    };
+                    self.todo.push_back(Todo::Engine(EngineInput::PointerRead {
+                        activation,
+                        pointer,
+                    }));
+                    return;
+                }
+                match self.deliveries.remove(&call) {
+                    Some((from, message)) => self.out.push(Output::DeliveryEnded {
+                        from,
+                        message,
+                        result,
+                    }),
+                    None => self.out.push(Output::Finish { call, result }),
+                }
+            }
         }
     }
 
@@ -304,6 +348,18 @@ impl Router {
                     call,
                     actor: message.to.clone(),
                     body: message.body.clone(),
+                });
+            }
+            EngineOutput::PointerWanted {
+                activation,
+                control,
+            } => {
+                self.next_hook += 1;
+                let call = HOOK_CALLS | self.next_hook;
+                self.hooks.insert(call, activation.clone());
+                self.todo.push_back(Todo::AskPointer {
+                    call,
+                    actor: control.clone(),
                 });
             }
             EngineOutput::Owner(OwnerEffect::Stopped(_)) => {

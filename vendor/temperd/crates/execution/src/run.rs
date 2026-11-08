@@ -4,7 +4,7 @@
 //! an error, a panic or a cancel the executor has no instance, so the next handler cannot
 //! start without a rebuild.
 use crate::actor::{Actor, Ctx, Timer};
-use crate::{Firing, LibraryRun, RunResult, TimerChange};
+use crate::{Firing, LibraryRun, POINTER_KEY, READ_POINTER, RunResult, TimerChange};
 use std::{
     any::Any,
     future::Future,
@@ -66,6 +66,12 @@ pub fn start<A: Actor>(
     mut ctx: Ctx,
 ) -> CatchPanic<impl Future<Output = Finished<A>> + Send> {
     CatchPanic::new(async move {
+        if message == READ_POINTER {
+            return match ctx.get(POINTER_KEY) {
+                Ok(pointer) => Ok((instance, ctx, pointer.unwrap_or_default())),
+                Err(error) => Err((ctx, error)),
+            };
+        }
         match instance.handle(message, &mut ctx).await {
             Ok(reply) => match ctx.note_change() {
                 Ok(()) => Ok((instance, ctx, reply)),
@@ -137,7 +143,7 @@ pub fn library(
                     .filter(|row| row.generation == firing.generation)
                 {
                     if row.retries_left == 0 {
-                        txn.timer_fired(&firing.name, firing.generation)?;
+                        txn.timer_gave_up(&row)?;
                     } else {
                         let wait = names::backoff_ms(u64::from(row.attempt));
                         let deadline = now.wall_ms.saturating_add(wait);
