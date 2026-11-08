@@ -66,6 +66,11 @@ pub fn load(
     let mut spec: Option<&BundleFile> = None;
     let mut sources: Vec<(&BundleFile, Vec<u8>)> = Vec::new();
     for file in files {
+        if file.text == temper_quint::library::TEXT {
+            // The library beside a spec, for Quint's tools to read, is what ships with the kernel. It is no
+            // part of the bundle, and its version is inside the hash.
+            continue;
+        }
         if file.path.ends_with(QUINT_SKIN) {
             if spec.is_some() {
                 return Err(LoadRefusal::SecondSpec { path: file.path.clone() });

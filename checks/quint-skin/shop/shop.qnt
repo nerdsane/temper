@@ -1,4 +1,4 @@
-// One app that uses every form the Temper library lists, and must load. Only this file and modules/ are the bundle.
+// One app that uses every form the Temper library lists, and must load. Only this file and the two Rust files beside it are the bundle.
 module item_record {
   import temper.* from "./temper"
 
@@ -28,6 +28,46 @@ module item_record {
   }
   pure def attach_guard(t: Row, i: AttachIn, c: Ctx): bool = true
   pure def attach_apply(t: Row, i: AttachIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, file: i.file }, follow: [] }
+  // temper:generated begin
+  type Do =
+    | DoChange_item(ChangeIn)
+    | DoAttach(AttachIn)
+  var item_record_rows: ItemId -> Row
+  var item_record_out: List[Follow[Do, Msg, Ask]]
+  action item_record_init: bool = all {
+    item_record_rows' = Map(),
+    item_record_out' = [],
+  }
+  action item_record_keep: bool = all {
+    item_record_rows' = item_record_rows,
+    item_record_out' = [],
+  }
+  action do_change_item(id: ItemId, i: ChangeIn, c: Ctx): bool = {
+    all {
+      item_record_rows.keys().contains(id),
+      Set(Held).contains(item_record_rows.get(id).status),
+      change_item_guard(item_record_rows.get(id), i, c),
+      item_record_rows' = item_record_rows.put(id, change_item_apply(item_record_rows.get(id), i, c).next),
+      item_record_out' = change_item_apply(item_record_rows.get(id), i, c).follow,
+    }
+  }
+  action do_attach(id: ItemId, i: AttachIn, c: Ctx): bool = {
+    all {
+      item_record_rows.keys().contains(id),
+      Set(Held).contains(item_record_rows.get(id).status),
+      attach_guard(item_record_rows.get(id), i, c),
+      item_record_rows' = item_record_rows.put(id, attach_apply(item_record_rows.get(id), i, c).next),
+      item_record_out' = attach_apply(item_record_rows.get(id), i, c).follow,
+    }
+  }
+  action item_record_step(c: Ctx): bool = {
+    nondet id = oneOf(wrapper_ids)
+    any {
+      { nondet k_quantity = oneOf(Set(0, 1)) do_change_item(id, { quantity: k_quantity, }, c) },
+      { nondet k_file = oneOf(wrapper_blobs) do_attach(id, { file: k_file, }, c) },
+    }
+  }
+  // temper:generated end
 }
 
 module customer_record {
@@ -55,6 +95,45 @@ module customer_record {
     next: { ...t, nick: or_else(i.sent_by, i.note) },
     follow: [],
   }
+  // temper:generated begin
+  type Do =
+    | DoJoin(JoinIn)
+    | DoGreet(GreetIn)
+  var customer_record_rows: CustomerId -> Row
+  var customer_record_out: List[Follow[Do, Msg, Ask]]
+  action customer_record_init: bool = all {
+    customer_record_rows' = Map(),
+    customer_record_out' = [],
+  }
+  action customer_record_keep: bool = all {
+    customer_record_rows' = customer_record_rows,
+    customer_record_out' = [],
+  }
+  action do_join(id: CustomerId, i: JoinIn, c: Ctx): bool = {
+    all {
+      not(customer_record_rows.keys().contains(id)),
+      join_guard(i, c),
+      customer_record_rows' = customer_record_rows.put(id, join_apply(i, c).next),
+      customer_record_out' = join_apply(i, c).follow,
+    }
+  }
+  action do_greet(id: CustomerId, i: GreetIn, c: Ctx): bool = {
+    all {
+      customer_record_rows.keys().contains(id),
+      Set(Active).contains(customer_record_rows.get(id).status),
+      greet_guard(customer_record_rows.get(id), i, c),
+      customer_record_rows' = customer_record_rows.put(id, greet_apply(customer_record_rows.get(id), i, c).next),
+      customer_record_out' = greet_apply(customer_record_rows.get(id), i, c).follow,
+    }
+  }
+  action customer_record_step(c: Ctx): bool = {
+    nondet id = oneOf(wrapper_ids)
+    any {
+      { nondet k_nick = oneOf(Set("a", "b")) do_join(id, { nick: k_nick, }, c) },
+      { nondet k_note = oneOf(Set("a", "b")) nondet k_sent_by = oneOf(Set(None)) do_greet(id, { note: k_note, sent_by: k_sent_by, }, c) },
+    }
+  }
+  // temper:generated end
 }
 
 module order_record {
@@ -103,8 +182,9 @@ module order_record {
     rate: int,
   }
   type PayIn = { amount: int }
-  type AddIn = { part: str, quantity: int }
-  type OldRow = { amount: int }
+  type AddIn = { part: str, quantity: int, file: Blob }
+  type ChangeSomeIn = { part: str, quantity: int }
+  type OldRow = { amount: int, owner: User, customer: customer_record::CustomerId, due: Time }
 
   pure val record: RecordDecl = { name: "Order", status: "status" }
   pure val wire_names: List[WireName] = [
@@ -136,6 +216,7 @@ module order_record {
     KeyFromPrincipal({ move: "open_order", key: "who" }),
     KeyActingFor({ move: "open_order", key: "for_whom" }),
     KeyFromSpec({ move: "open_order", key: "rate", value: SpecInt(5) }),
+    KeyStoredBytes({ move: "add_item", key: "file" }),
   ]
   pure val initial: { summary: str, notes: List[str], settled_with: Opt[str] } = { summary: "", notes: [], settled_with: None }
   pure val timers: List[TimerDecl] = [
@@ -149,7 +230,7 @@ module order_record {
   pure def is_live(v: View): bool = v.self.status == Open or v.self.status == Paid
   pure def owner_only(t: Row, c: Ctx): bool = person_of(c.principal) == t.owner
   pure def total_kept(t: Row): int = larger(t.total, MINIMUM)
-  pure def to_the_settled_path(): Paths = {
+  pure val settled_paths: Paths = {
     applied: Some("settled"), failed: Some("settled"), unknown: Some("settled"), refused: Some("settled"),
   }
 
@@ -189,19 +270,19 @@ module order_record {
     require(not(is_anonymous(c)) and not(is_platform(c)) and not(is_app(c)), "Someone known pays."),
   }
   pure def pay_apply(v: View, i: PayIn, c: Ctx): Move[View, Do, Msg, Ask] = {
-    val paths: Paths = to_the_settled_path()
+    val before_paying: Status = v.self.status
     {
-      next: { ...v, self: { ...v.self, status: Paid, last_status: v.self.status, summary: format("paid {}", [as_text(i.amount)]) } },
+      next: { ...v, self: { ...v.self, status: Paid, last_status: before_paying, summary: format("paid {}", [as_text(i.amount)]) } },
       follow: [
         Intent(DoClose(Nothing)),
         IntentOnChild({ child: child_id(v.id, "first"), msg: DoChange_item({ quantity: 1 }) }),
-        SendToRecord({ to: v.self.customer, msg: DoGreet({ note: "thanks" }), paths: paths }),
-        SendToApp({ alias: "billing", msg: DoInvoice({ amount: i.amount }), foreign_id: None, paths: paths }),
+        SendToRecord({ to: v.self.customer, msg: DoGreet({ note: "thanks" }), paths: settled_paths }),
+        SendToApp({ alias: "billing", msg: DoInvoice({ amount: i.amount }), foreign_id: None, paths: settled_paths }),
         ArmTimer({ timer: "by_field", input: DoRemind(Nothing) }),
         CancelTimer("nightly"),
-        CallOutside({ destination: "payments", request: AskCharge({ amount: i.amount }), paths: paths }),
-        RunModule({ mod: "score", input: AskScore({ total: v.self.total }), paths: paths }),
-        GiveGrant({ holder: v.self.owner, what: GrantGroup("staff"), scope: None, expiry: Some(c.now), budget: None, paths: paths }),
+        CallOutside({ destination: "payments", request: AskCharge({ amount: i.amount }), paths: settled_paths }),
+        RunModule({ mod: "score", input: AskScore({ total: v.self.total }), paths: settled_paths }),
+        GiveGrant({ holder: v.self.owner, what: GrantGroup("staff"), scope: None, expiry: Some(c.now), budget: None, paths: settled_paths }),
         TakeGrant({ holder: v.self.owner, what: GrantKeyUse({ mod: "charge", destination: "payments" }), scope: None, expiry: None, budget: Some(3), paths: no_paths }),
       ],
     }
@@ -225,13 +306,17 @@ module order_record {
     next: { ...v, self: { ...v.self, total: total_kept(v.self) } },
     follow: [],
   }
-  pure def add_item_guard(v: View, i: AddIn, c: Ctx): bool = require(i.quantity > 0, "An item has a quantity.")
+  pure def add_item_guard(v: View, i: AddIn, c: Ctx): bool = and {
+    require(i.quantity > 0, "An item has a quantity."),
+    require(not(v.item_record_rows.keys().contains(child_id(v.id, i.part))), "It is a new item."),
+  }
   pure def add_item_apply(v: View, i: AddIn, c: Ctx): Move[View, Do, Msg, Ask] = {
-    next: { ...v, item_record_rows: v.item_record_rows.put(child_id(v.id, i.part), { status: item_record::Held, quantity: i.quantity, file: v.item_record_rows.get(child_id(v.id, i.part)).file }) },
+    next: { ...v, item_record_rows: v.item_record_rows.put(child_id(v.id, i.part), { status: item_record::Held, quantity: i.quantity, file: i.file }) },
     follow: [],
   }
-  pure def change_some_item_guard(v: View, i: AddIn, c: Ctx): bool = true
-  pure def change_some_item_apply(v: View, i: AddIn, c: Ctx): Move[View, Do, Msg, Ask] = {
+  pure def change_some_item_guard(v: View, i: ChangeSomeIn, c: Ctx): bool =
+    require(v.item_record_rows.keys().contains(child_id(v.id, i.part)), "The item is there.")
+  pure def change_some_item_apply(v: View, i: ChangeSomeIn, c: Ctx): Move[View, Do, Msg, Ask] = {
     next: { ...v, item_record_rows: v.item_record_rows.set(child_id(v.id, i.part), { ...v.item_record_rows.get(child_id(v.id, i.part)), quantity: i.quantity }) },
     follow: [],
   }
@@ -259,6 +344,149 @@ module order_record {
     counts: Map(),
     settled_with: None,
   }
+  // temper:generated begin
+  type Do =
+    | DoOpen_order(OpenIn)
+    | DoPay(PayIn)
+    | DoClose(NoInput)
+    | DoSettled(NoInput)
+    | DoRemind(NoInput)
+    | DoAdd_item(AddIn)
+    | DoChange_some_item(AddIn)
+  type View = {
+    id: OrderId,
+    self: Row,
+    item_record_rows: item_record::ItemId -> item_record::Row,
+  }
+  var order_record_rows: OrderId -> Row
+  var order_record_out: List[Follow[Do, Msg, Ask]]
+  action order_record_init: bool = all {
+    order_record_rows' = Map(),
+    order_record_out' = [],
+  }
+  action order_record_keep: bool = all {
+    order_record_rows' = order_record_rows,
+    order_record_out' = [],
+  }
+  action do_open_order(id: OrderId, i: OpenIn, c: Ctx): bool = {
+    all {
+      not(order_record_rows.keys().contains(id)),
+      open_order_guard(i, c),
+      order_record_rows' = order_record_rows.put(id, open_order_apply(i, c).next),
+      order_record_out' = open_order_apply(i, c).follow,
+      item_record::item_record_rows' = item_record::item_record_rows,
+      item_record::item_record_out' = [],
+    }
+  }
+  action do_pay(id: OrderId, i: PayIn, c: Ctx): bool = {
+    val v: View = {
+      id: id,
+      self: order_record_rows.get(id),
+      item_record_rows: children_of(item_record::item_record_rows, id),
+    }
+    all {
+      order_record_rows.keys().contains(id),
+      Set(Open).contains(v.self.status),
+      pay_guard(v, i, c),
+      order_record_rows' = order_record_rows.put(id, pay_apply(v, i, c).next.self),
+      order_record_out' = pay_apply(v, i, c).follow,
+      item_record::item_record_rows' = written_over(item_record::item_record_rows, pay_apply(v, i, c).next.item_record_rows),
+      item_record::item_record_out' = [],
+    }
+  }
+  action do_close(id: OrderId, i: NoInput, c: Ctx): bool = {
+    val v: View = {
+      id: id,
+      self: order_record_rows.get(id),
+      item_record_rows: children_of(item_record::item_record_rows, id),
+    }
+    all {
+      order_record_rows.keys().contains(id),
+      Set(Paid).contains(v.self.status),
+      close_guard(v, i, c),
+      order_record_rows' = order_record_rows.put(id, close_apply(v, i, c).next.self),
+      order_record_out' = close_apply(v, i, c).follow,
+      item_record::item_record_rows' = written_over(item_record::item_record_rows, close_apply(v, i, c).next.item_record_rows),
+      item_record::item_record_out' = [],
+    }
+  }
+  action do_settled(id: OrderId, i: NoInput, c: Ctx): bool = {
+    val v: View = {
+      id: id,
+      self: order_record_rows.get(id),
+      item_record_rows: children_of(item_record::item_record_rows, id),
+    }
+    all {
+      order_record_rows.keys().contains(id),
+      Set(Paid).contains(v.self.status),
+      settled_guard(v, i, c),
+      order_record_rows' = order_record_rows.put(id, settled_apply(v, i, c).next.self),
+      order_record_out' = settled_apply(v, i, c).follow,
+      item_record::item_record_rows' = written_over(item_record::item_record_rows, settled_apply(v, i, c).next.item_record_rows),
+      item_record::item_record_out' = [],
+    }
+  }
+  action do_remind(id: OrderId, i: NoInput, c: Ctx): bool = {
+    val v: View = {
+      id: id,
+      self: order_record_rows.get(id),
+      item_record_rows: children_of(item_record::item_record_rows, id),
+    }
+    all {
+      order_record_rows.keys().contains(id),
+      Set(Open, Paid).contains(v.self.status),
+      remind_guard(v, i, c),
+      order_record_rows' = order_record_rows.put(id, remind_apply(v, i, c).next.self),
+      order_record_out' = remind_apply(v, i, c).follow,
+      item_record::item_record_rows' = written_over(item_record::item_record_rows, remind_apply(v, i, c).next.item_record_rows),
+      item_record::item_record_out' = [],
+    }
+  }
+  action do_add_item(id: OrderId, i: AddIn, c: Ctx): bool = {
+    val v: View = {
+      id: id,
+      self: order_record_rows.get(id),
+      item_record_rows: children_of(item_record::item_record_rows, id),
+    }
+    all {
+      order_record_rows.keys().contains(id),
+      Set(Open).contains(v.self.status),
+      add_item_guard(v, i, c),
+      order_record_rows' = order_record_rows.put(id, add_item_apply(v, i, c).next.self),
+      order_record_out' = add_item_apply(v, i, c).follow,
+      item_record::item_record_rows' = written_over(item_record::item_record_rows, add_item_apply(v, i, c).next.item_record_rows),
+      item_record::item_record_out' = [],
+    }
+  }
+  action do_change_some_item(id: OrderId, i: AddIn, c: Ctx): bool = {
+    val v: View = {
+      id: id,
+      self: order_record_rows.get(id),
+      item_record_rows: children_of(item_record::item_record_rows, id),
+    }
+    all {
+      order_record_rows.keys().contains(id),
+      Set(Open).contains(v.self.status),
+      change_some_item_guard(v, i, c),
+      order_record_rows' = order_record_rows.put(id, change_some_item_apply(v, i, c).next.self),
+      order_record_out' = change_some_item_apply(v, i, c).follow,
+      item_record::item_record_rows' = written_over(item_record::item_record_rows, change_some_item_apply(v, i, c).next.item_record_rows),
+      item_record::item_record_out' = [],
+    }
+  }
+  action order_record_step(c: Ctx): bool = {
+    nondet id = oneOf(wrapper_ids)
+    any {
+      { nondet k_total = oneOf(Set(0, 1)) nondet k_code = oneOf(Set("a", "b")) nondet k_email = oneOf(Set("a", "b")) nondet k_customer = oneOf(wrapper_ids) nondet k_tags = oneOf(Set(Set(), Set("a", "b"))) nondet k_at = oneOf(wrapper_times) nondet k_who = oneOf(wrapper_people) nondet k_for_whom = oneOf(wrapper_users) nondet k_rate = oneOf(Set(0, 1)) do_open_order(id, { total: k_total, code: k_code, email: k_email, customer: k_customer, tags: k_tags, at: k_at, who: k_who, for_whom: k_for_whom, rate: k_rate, }, c) },
+      { nondet k_amount = oneOf(Set(0, 1)) do_pay(id, { amount: k_amount, }, c) },
+      { do_close(id, Nothing, c) },
+      { do_settled(id, Nothing, c) },
+      { do_remind(id, Nothing, c) },
+      { nondet k_part = oneOf(Set("a", "b")) nondet k_quantity = oneOf(Set(0, 1)) do_add_item(id, { part: k_part, quantity: k_quantity, }, c) },
+      { nondet k_part = oneOf(Set("a", "b")) nondet k_quantity = oneOf(Set(0, 1)) do_change_some_item(id, { part: k_part, quantity: k_quantity, }, c) },
+    }
+  }
+  // temper:generated end
 }
 
 module shop {
@@ -357,4 +585,36 @@ module shop {
     [every(order_record::order_record_rows, o => o.total >= 0)],
     "A paid order closes, through its own close.",
   )
+  // temper:generated begin
+  var now: Time
+  action init: bool = all {
+    now' = 0,
+    item_record::item_record_init,
+    customer_record::customer_record_init,
+    order_record::order_record_init,
+  }
+  action step: bool = {
+    nondet principal = oneOf(wrapper_people)
+    val c: Ctx = { now: now, principal: principal, cause: ByRequest }
+    all {
+      now' = after(now, seconds(1)),
+      any {
+        all {
+          item_record::item_record_step(c),
+          customer_record::customer_record_keep,
+          order_record::order_record_keep,
+        },
+        all {
+          customer_record::customer_record_step(c),
+          item_record::item_record_keep,
+          order_record::order_record_keep,
+        },
+        all {
+          order_record::order_record_step(c),
+          customer_record::customer_record_keep,
+        },
+      },
+    }
+  }
+  // temper:generated end
 }

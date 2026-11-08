@@ -1551,8 +1551,22 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok((action, input, owner))
     }
 
-    fn read_paths(&self, module: usize, expr: &'a Expr<'a>) -> Result<OutcomePaths, Refusal> {
+    fn read_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<OutcomePaths, Refusal> {
         let mut paths = OutcomePaths::default();
+        // A `pure val` of paths, by its name, is as literal as what it holds.
+        let expr = match &expr.kind {
+            ExprKind::Name(name) if name.last().text != "no_paths" => match self.program().find_value(module, name) {
+                Some(Found::Definition { module: behind, definition }) => match &definition.body {
+                    Some(body) => {
+                        self.lowering.used.insert((behind, name.last().text));
+                        body
+                    }
+                    None => return self.not_literal(module, expr.span, "paths"),
+                },
+                Some(_) | None => return self.not_literal(module, expr.span, "paths"),
+            },
+            _ => expr,
+        };
         let fields = match &expr.kind {
             ExprKind::Name(name) if name.last().text == "no_paths" => return Ok(paths),
             ExprKind::Record { spread: None, fields } => fields,
