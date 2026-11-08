@@ -96,6 +96,33 @@ instead. For monotonic elapsed time, create a
 `temper_sdk::determinism::time::Instant` and call its `elapsed()` method.
 Both std `elapsed` methods require manual changes; no automatic fix is offered.
 
+## Structure lints
+
+A second group, `structure`, holds a project to what its own crates may contain
+and reach. Rules see the code after macro expansion, with resolved paths, so a
+macro, a string or a re-export hides nothing from them.
+
+The group is off by default. A gate runs the driver as `RUSTC_WORKSPACE_WRAPPER` and
+turns the group on where no attribute can lower it:
+
+```sh
+cargo check --all-targets --config 'build.rustflags=["--force-warn=structure"]'
+```
+
+`--all-targets` is what makes the `--test` compile that shows test functions. The
+driver is not part of cargo's fingerprint, so give a run a clean target directory,
+with `CARGO_INCREMENTAL=0`, when the driver has changed.
+
+Which crate each rule holds in is `CRATES` in `src/structure.rs`, read by package
+name, so every target of a package is held to its row. That list is the one part
+that belongs to a project.
+
+| Lint | Flags |
+| --- | --- |
+| `structure_test_code` | Test functions, however written, and the `test` and `doctest` cfgs |
+
+Refused cfgs report as rustc's own `unexpected_cfgs`, at the group's level.
+
 ## Opting out
 
 Use `#[expect]` to record an intentional exception:

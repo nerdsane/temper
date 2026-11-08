@@ -17,6 +17,7 @@ extern crate rustc_trait_selection;
 mod denylist;
 mod lints;
 mod path;
+mod structure;
 
 use rustc_driver::{Callbacks, Compilation};
 use rustc_interface::interface::{Compiler, Config};
@@ -41,6 +42,7 @@ impl Callbacks for DeterminismCallbacks {
     }
 
     fn config(&mut self, config: &mut Config) {
+        structure::SetUp::set_up(config);
         // Load the runtime's metadata even before user code references it, so
         // automatic fixes can check whether their replacement API exists.
         config.opts.externs = Externs::new(
@@ -79,6 +81,7 @@ impl Callbacks for DeterminismCallbacks {
             );
 
             store.register_late_pass(|_| Box::new(lints::Determinism::default()));
+            structure::SetUp::set_up(store);
         }));
     }
 }

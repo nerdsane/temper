@@ -50,5 +50,8 @@ Each is one commit on this repo's history, small enough to offer back.
 | Vendored harness: a name for a list of rows | `crates/dst/src/lib.rs` | Clippy, under this tree's own gate |
 | Vendored harness: what the routers say and what a node has committed can be read from outside | `crates/dst/src/lib.rs`: `record_outputs`, `take_outputs`, `committed_rows` | The trace hash and the invariant hook |
 | Vendored harness: the bucket's owner record can be read from outside | `crates/dst/src/lib.rs`: `owner_of` | Checks that compare a holder's epoch with the owner record |
+| Determinism linter: a structure lint group, and no test code | `determinism/linter`: `structure_test_code`, the `structure` group, the list of crates | Test code a text scan can't see, written by a macro or under `cfg_attr` |
+
+`CRATES` and the lists beside it in `determinism/linter/src/structure.rs` name this project's crates, and the fixtures in `tests/ui/structure` use the same names. The rest of the structure lints is generic, so offering them back means replacing those lists.
 
 `rustfmt.toml` here is empty and new, so this tree keeps its own format inside a repo that sets its own.
