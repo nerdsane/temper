@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Our own Quint parser reads what the pinned Quint's parser reads: the same accept or refuse and the
+# same tree on every Quint file in the private corpus, on hand-written cases and on mutants of the
+# corpus, and no input panics it or runs it out of a 2 MiB stack. A missing corpus or Quint fails this.
+# covers = ["S-IR-01"]
+# route = "structure"
+set -euo pipefail
+corpus="$HOME/dd/temper-v2-records/work/corpus"
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+quint_tool="$(command -v quint)" || { echo "no quint on PATH"; exit 1; }
+quint_package="$(dirname "$(readlink -f "$quint_tool")")/../.."
+case "$(node -p "require('$quint_package/package.json').version")" in
+    0.33.*) ;;
+    *) echo "Quint is not the pinned 0.33.x"; exit 1 ;;
+esac
+# Exit 1 means the parsers disagree, so a build that fails has to say something else.
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-quint || exit 2
+rustc --edition 2024 -o "$built/compare" -L "dependency=$built/target/debug/deps" \
+    --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
+    checks/quint-parser/compare.rs || exit 2
+"$built/compare" "$corpus" "$quint_package" checks/quint-parser/quint_tree.js checks/quint-parser/cases.txt \
+    "$built" 1 5000 0 100000
