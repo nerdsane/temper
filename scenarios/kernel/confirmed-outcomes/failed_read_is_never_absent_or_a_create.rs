@@ -12,7 +12,7 @@
 //!
 //! One record is written large enough to leave SQLite's page cache, since what SQLite holds it does not read. Only
 //! the handler's own run sees the fault, and the harness must say a read really went wrong.
-use super::truth::{Caller, Run, each_path, note, number_of, read, said_of_read, write};
+use super::truth::{Caller, Run, Script, each_path, note, number_of, read, said_of_read, write};
 use crate::Ending;
 use temper_kernel::outcome::{ReadOutcome, Receipt, WriteOutcome};
 use temper_sim::{Event, Failure, FaultKind, Options, Step, World};
@@ -107,7 +107,6 @@ pub fn run(seed: u64) -> Ending {
         faults: vec![],
         ..Options::default()
     };
-    let paths: [(&str, fn(&mut Run<Caller>) -> Result<(), Failure>); 2] =
-        [("an I/O error", an_io_error), ("a refused read", a_refused_read)];
+    let paths: [(&str, Script<Caller>); 2] = [("an I/O error", an_io_error), ("a refused read", a_refused_read)];
     each_path(seed, &options, &paths)
 }
