@@ -131,6 +131,8 @@ struct RefusedLemmaRow {
     question: String,
     lemma_proof: String,
     lemma_question: String,
+    /// Why the lemma's question is refused, in the checker's word for it.
+    why: String,
 }
 
 /// What the manifest lists.
@@ -210,12 +212,13 @@ fn read_manifest(text: &str) -> Result<Manifest, CouldNotRun> {
                     why: why.to_string(),
                 });
             }
-            ["lemma-refused", proof, question, lemma_proof, lemma_question] => {
+            ["lemma-refused", proof, question, lemma_proof, lemma_question, why] => {
                 refused_lemma_rows.push(RefusedLemmaRow {
                     proof: proof.to_string(),
                     question: question.to_string(),
                     lemma_proof: lemma_proof.to_string(),
                     lemma_question: lemma_question.to_string(),
+                    why: why.to_string(),
                 });
             }
             ["found-a-run", kind, reach, assumes, verdict] => {
@@ -884,7 +887,7 @@ fn run_lemmas_not_held(
     Ok(())
 }
 
-/// A lemma whose own question has a signature the checker must refuse. Agents can hand one in, and a false
+/// A lemma whose own question the checker must refuse. Agents can hand one in, and a false
 /// rule could be proven through it with no bad signature in the rule's own question. So the rule has a model
 /// here, the lemma's proof must be refused at its question, and the proof citing it then holds no lemma.
 fn run_refused_lemmas(
@@ -908,7 +911,7 @@ fn run_refused_lemmas(
         match check(&lemma_question, &lemma_proof, &[]) {
             Ok(accepted) => {
                 report.fail(format!(
-                    "{}: the checker accepted it over a bad signature",
+                    "{}: the checker accepted it over a question it must refuse",
                     row.lemma_proof
                 ));
                 let cited = [Lemma {
@@ -919,8 +922,11 @@ fn run_refused_lemmas(
                     report.fail(format!("{}: the checker accepted a false rule through it", row.proof));
                 }
             }
-            Err(refusal) if refusal.command == 0 && reason_word(refusal.why) == "Term" => {}
-            Err(refusal) => report.fail(format!("{}: refused as {:?}, not Term", row.lemma_proof, refusal.why)),
+            Err(refusal) if refusal.command == 0 && reason_word(refusal.why) == row.why => {}
+            Err(refusal) => report.fail(format!(
+                "{}: refused as {:?}, not {}",
+                row.lemma_proof, refusal.why, row.why
+            )),
         }
         match check(&question, &proof, &[]) {
             Ok(_) => report.fail(format!("{}: the checker accepted a proof of a false claim", row.proof)),
@@ -928,7 +934,7 @@ fn run_refused_lemmas(
             Err(refusal) => report.fail(format!("{}: refused as {:?}, not LemmaNotHeld", row.proof, refusal.why)),
         }
     }
-    say(&format!("lemmas over a bad signature refused: {}", rows.len()));
+    say(&format!("lemmas it must refuse the question of: {}", rows.len()));
     Ok(())
 }
 

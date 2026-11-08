@@ -24,6 +24,8 @@ use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::Stamp;
 use temper_ir::values::{Name, Value};
 
+/*@ data { @*/
+
 /// Why evaluating part of a move could not go on. The move is refused for it, and a rule that could not
 /// be read counts as broken, never as passed. Nothing here holds text from a value (C-03).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +76,10 @@ pub enum StepError {
     /// A time too far from the epoch to have a calendar date.
     TimeOffTheCalendar,
 }
+
+/*@ } @*/
+
+/*@ verus! { @*/
 
 pub type Step<T> = Result<T, StepError>;
 
@@ -186,3 +192,5 @@ pub trait ValueSide {
     fn digest(&mut self, text: &Self::Term) -> Step<Self::Term>;
     fn calendar(&mut self, part: CalendarPart, time: &Self::Term) -> Step<Self::Term>;
 }
+
+/*@ } @*/
