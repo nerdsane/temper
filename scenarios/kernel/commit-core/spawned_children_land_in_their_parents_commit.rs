@@ -9,7 +9,7 @@
 //! over finds the children there.
 use super::orders::{
     LogRule, LogView, Orders, PAST_ANY_LEASE_MS, Watching, Workload, applied, ask, body_of, log_on, move_of, name,
-    request_of, script_then_faults, stamp, stopped, under_faults,
+    request_of, script_then_faults, stamp, stopped, under_faults, written_names,
 };
 use crate::Ending;
 use std::collections::BTreeSet;
@@ -18,7 +18,15 @@ use temper_kernel::commit::{CommitRecord, MoveReply, WrittenRecord};
 use temper_sim::{Failure, Request, Schedule, Sim, Step};
 
 const ORDERS: [&str; 3] = ["p0", "p1", "p2"];
-const ACTIONS: [&str; 7] = ["Open", "AddLines", "AddOverLine", "FinishLine", "Touch", "Hold", "Release"];
+const ACTIONS: [&str; 7] = [
+    "Open",
+    "AddLines",
+    "AddOverLine",
+    "FinishLine",
+    "Touch",
+    "Hold",
+    "Release",
+];
 
 #[derive(Debug, Default)]
 struct ChildrenInTheirParentsCommit {
@@ -68,7 +76,7 @@ impl LogRule for ChildrenInTheirParentsCommit {
                 return Err(format!(
                     "{}: its move writes {wanted} lines beside its order, and its commit holds {:?}",
                     here(),
-                    commit.written
+                    written_names(commit)
                 ));
             }
             for line in lines_of(commit) {

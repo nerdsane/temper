@@ -53,7 +53,7 @@ fn holds_the_move(commit: &CommitRecord) -> Result<(), String> {
         let armed = |one: &Planned<Value>| matches!(one, Planned::ArmTimer { timer: of, at, .. } if *of == name(timer) && *at == due);
         if !commit.follow_ons.iter().any(armed) {
             return Err(format!(
-                "its move went into a timed status and its commit holds no {timer} due at {due:?}: it holds {:?}",
+                "its move went into a timed status and its commit holds no {timer} due {after} ms on: it holds {:?}",
                 commit.follow_ons
             ));
         }
@@ -128,7 +128,13 @@ impl LogRule for TimerInItsCommit {
 }
 
 fn script(sim: &mut Sim<Orders>, checks: &mut Watching<TimerInItsCommit>, seed: u64) -> Result<(), Failure> {
-    let reply = ask(sim, checks, seed, (1, "made"), &body_of(&move_of("Wait", "made", "made-1")))?;
+    let reply = ask(
+        sim,
+        checks,
+        seed,
+        (1, "made"),
+        &body_of(&move_of("Wait", "made", "made-1")),
+    )?;
     applied(sim, seed, "a record's first move into a timed status", &reply)?;
     let made = log_on(sim, seed, 1, "made")?;
     let due = made.last().and_then(|last| last.next_due.as_ref()).map(millis);
@@ -147,12 +153,24 @@ fn script(sim: &mut Sim<Orders>, checks: &mut Watching<TimerInItsCommit>, seed: 
     }
 
     for (action, key) in [("Open", "moved-1"), ("Hold", "moved-2")] {
-        let reply = ask(sim, checks, seed, (1, "moved"), &body_of(&move_of(action, "moved", key)))?;
+        let reply = ask(
+            sim,
+            checks,
+            seed,
+            (1, "moved"),
+            &body_of(&move_of(action, "moved", key)),
+        )?;
         applied(sim, seed, action, &reply)?;
     }
     sim.apply(Step::Crash(1), checks)?;
     sim.pass(PAST_ANY_LEASE_MS, &[2, 3], checks)?;
-    let reply = ask(sim, checks, seed, (2, "moved"), &body_of(&move_of("Remind", "moved", "moved-3")))?;
+    let reply = ask(
+        sim,
+        checks,
+        seed,
+        (2, "moved"),
+        &body_of(&move_of("Remind", "moved", "moved-3")),
+    )?;
     applied(sim, seed, "a move after a takeover", &reply)?;
     if !checks.rule.due_seen_on.contains(&2) {
         return Err(stopped(
@@ -162,7 +180,13 @@ fn script(sim: &mut Sim<Orders>, checks: &mut Watching<TimerInItsCommit>, seed: 
         ));
     }
     for (action, key) in [("Quiet", "moved-4"), ("Release", "moved-5")] {
-        let reply = ask(sim, checks, seed, (2, "moved"), &body_of(&move_of(action, "moved", key)))?;
+        let reply = ask(
+            sim,
+            checks,
+            seed,
+            (2, "moved"),
+            &body_of(&move_of(action, "moved", key)),
+        )?;
         applied(sim, seed, action, &reply)?;
     }
     sim.apply(Step::Boot(1), checks)

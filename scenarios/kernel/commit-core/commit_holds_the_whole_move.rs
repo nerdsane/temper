@@ -14,6 +14,7 @@
 use super::orders::{
     BUNDLE, CONTROL_POSITION, EXPIRY_MS, LogRule, LogView, Orders, SHIPMENT, Watching, Workload, app, applied, ask,
     body_of, log_on, millis, move_of, name, request_of, script_then_faults, stopped, the_agent, time_of, under_faults,
+    written_names,
 };
 use crate::Ending;
 use std::collections::BTreeMap;
@@ -59,19 +60,22 @@ impl WholeMove {
     /// `Everything` armed its timer, told the shipment and left its intent, each in this commit.
     fn holds_everything(commit: &CommitRecord) -> Result<(), String> {
         let due = Value::Time(time_of(millis(&commit.commit_time) + EXPIRY_MS));
-        let armed = commit.follow_ons.iter().any(|one| {
-            matches!(one, Planned::ArmTimer { timer, at, .. } if *timer == name("expiry") && *at == due)
-        });
+        let armed = commit
+            .follow_ons
+            .iter()
+            .any(|one| matches!(one, Planned::ArmTimer { timer, at, .. } if *timer == name("expiry") && *at == due));
         let told = Value::Id {
             record: name("Shipment"),
             id: OpaqueId::new(SHIPMENT.to_owned()),
         };
-        let sent = commit.follow_ons.iter().any(|one| {
-            matches!(one, Planned::Message { action, to, .. } if *action == name("Told") && *to == told)
-        });
-        let intended = commit.follow_ons.iter().any(|one| {
-            matches!(one, Planned::Intent { action, on: None, .. } if *action == name("Settled"))
-        });
+        let sent = commit
+            .follow_ons
+            .iter()
+            .any(|one| matches!(one, Planned::Message { action, to, .. } if *action == name("Told") && *to == told));
+        let intended = commit
+            .follow_ons
+            .iter()
+            .any(|one| matches!(one, Planned::Intent { action, on: None, .. } if *action == name("Settled")));
         if !armed || !sent || !intended {
             return Err(format!(
                 "its move armed a timer, sent a message and left an intent, and its commit holds {:?}",
@@ -82,13 +86,15 @@ impl WholeMove {
             return Err("its move armed a timer, and its commit names no next due time".to_owned());
         };
         if Value::Time(next.clone()) > due {
-            return Err(format!("its timer is due at {due:?}, and its commit says {next:?} is next"));
+            return Err(format!(
+                "its timer is due at {due:?}, and its commit says {next:?} is next"
+            ));
         }
         let wrote_the_child = commit.written.iter().any(|one| one.record == name("Line"));
         if !wrote_the_child {
             return Err(format!(
                 "its move spawned a child, and its commit wrote {:?}",
-                commit.written
+                written_names(commit)
             ));
         }
         Ok(())
@@ -112,11 +118,14 @@ impl WholeMove {
             ("principal and acting_for", commit.principal == request.principal),
             ("bundle hash", commit.bundle == BUNDLE),
             ("control log position", commit.control_position == CONTROL_POSITION),
-            ("platform log positions", commit.platform_positions == request.platform_positions),
+            (
+                "platform log positions",
+                commit.platform_positions == request.platform_positions,
+            ),
             ("trace context", commit.trace_context == request.trace_context),
         ];
         if let Some((fact, _)) = facts.iter().find(|(_, holds)| !holds) {
-            return Err(format!("its commit does not hold its {fact}: {commit:?}"));
+            return Err(format!("its commit does not hold its {fact}"));
         }
         let Some(declared) = self.app.action(&commit.action) else {
             return Err("its action is not this app's".to_owned());
@@ -131,7 +140,8 @@ impl WholeMove {
         if !commit.written.iter().any(|one| one.id == request.record) {
             return Err(format!(
                 "its request moved {:?} and its commit wrote {:?}",
-                request.record, commit.written
+                request.record,
+                written_names(commit)
             ));
         }
         if commit.action == name("Everything") {
@@ -170,7 +180,7 @@ impl LogRule for WholeMove {
                 return Err(format!(
                     "{}: its commit wrote a record of another actor: {:?}",
                     here(),
-                    commit.written
+                    written_names(commit)
                 ));
             }
             if view.actor == SHIPMENT && commit.cause.of_move() == Some(Cause::Request) {
@@ -204,16 +214,32 @@ fn script(sim: &mut Sim<Orders>, checks: &mut Watching<WholeMove>, seed: u64) ->
 
     let before = log_on(sim, seed, 1, ORDER)?;
     if !before.iter().any(|commit| commit.position == position) {
-        return Err(stopped(sim, seed, format!("the log holds no commit at position {position}, the one its reply named")));
+        return Err(stopped(
+            sim,
+            seed,
+            format!("the log holds no commit at position {position}, the one its reply named"),
+        ));
     }
     let refused = checks.rule.send(move_of("Hold", ORDER, "whole-3"));
     let reply = ask(sim, checks, seed, (1, ORDER), &body_of(&refused))?;
     if matches!(MoveReply::from_bytes(&reply), Ok(MoveReply::Applied { .. })) {
-        return Err(stopped(sim, seed, "a move from a status it does not start from committed".to_owned()));
+        return Err(stopped(
+            sim,
+            seed,
+            "a move from a status it does not start from committed".to_owned(),
+        ));
     }
     let after = log_on(sim, seed, 1, ORDER)?;
     if after.len() != before.len() {
-        return Err(stopped(sim, seed, format!("a refused move took the log from {} to {} commits", before.len(), after.len())));
+        return Err(stopped(
+            sim,
+            seed,
+            format!(
+                "a refused move took the log from {} to {} commits",
+                before.len(),
+                after.len()
+            ),
+        ));
     }
 
     let person = Principal::verified(CallerKind::Person, OpaqueId::new("person-2".to_owned()), None);
@@ -227,7 +253,11 @@ fn script(sim: &mut Sim<Orders>, checks: &mut Watching<WholeMove>, seed: u64) ->
     let commit = log.iter().find(|commit| commit.position == at);
     let acted_for = commit.map(|commit| commit.principal.acting_for().cloned());
     if acted_for != Some(None) || commit.is_some_and(|commit| commit.principal == the_agent()) {
-        return Err(stopped(sim, seed, format!("a person's move committed as {:?}", commit.map(|one| &one.principal))));
+        return Err(stopped(
+            sim,
+            seed,
+            format!("a person's move committed as {:?}", commit.map(|one| &one.principal)),
+        ));
     }
     Ok(())
 }

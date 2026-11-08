@@ -8,7 +8,7 @@
 //! the app and is in the log no more times than runs of it began.
 use super::orders::{
     LogRule, LogView, Orders, PAST_ANY_LEASE_MS, Watching, Workload, applied, ask, body_of, log_on, move_of,
-    request_of, script_then_faults, stopped, under_faults,
+    request_of, script_then_faults, stopped, under_faults, written_names,
 };
 use crate::Ending;
 use std::collections::BTreeMap;
@@ -73,7 +73,7 @@ impl LogRule for OneAppendAsThePlatform {
             if !commit.written.is_empty() {
                 return Err(format!(
                     "{here}: a bookkeeping commit wrote records of the app: {:?}",
-                    commit.written
+                    written_names(commit)
                 ));
             }
             self.read += 1;
@@ -120,7 +120,11 @@ fn books(
         ));
     }
     if checks.rule.read == read_before {
-        return Err(stopped(sim, seed, "no view of the log read the kernel's commit".to_owned()));
+        return Err(stopped(
+            sim,
+            seed,
+            "no view of the log read the kernel's commit".to_owned(),
+        ));
     }
     for (other, before) in others.into_iter().filter(|(other, _)| *other != actor) {
         let after = log_on(sim, seed, node, other).map(|log| log.len()).ok();
@@ -136,12 +140,30 @@ fn books(
 }
 
 fn script(sim: &mut Sim<Orders>, checks: &mut Watching<OneAppendAsThePlatform>, seed: u64) -> Result<(), Failure> {
-    let reply = ask(sim, checks, seed, (1, ORDER), &body_of(&move_of("Open", ORDER, "booked-1")))?;
+    let reply = ask(
+        sim,
+        checks,
+        seed,
+        (1, ORDER),
+        &body_of(&move_of("Open", ORDER, "booked-1")),
+    )?;
     let opened = applied(sim, seed, "a first move", &reply)?;
     books(sim, checks, seed, (1, ORDER), KernelCause::Move { position: opened })?;
-    books(sim, checks, seed, (1, BOOKKEEPER), KernelCause::Period { period: 1_000 })?;
+    books(
+        sim,
+        checks,
+        seed,
+        (1, BOOKKEEPER),
+        KernelCause::Period { period: 1_000 },
+    )?;
     books(sim, checks, seed, (1, ORDER), KernelCause::Period { period: 1_001 })?;
-    let reply = ask(sim, checks, seed, (1, ORDER), &body_of(&move_of("Touch", ORDER, "booked-2")))?;
+    let reply = ask(
+        sim,
+        checks,
+        seed,
+        (1, ORDER),
+        &body_of(&move_of("Touch", ORDER, "booked-2")),
+    )?;
     applied(sim, seed, "a move after the kernel's commits", &reply)?;
 
     sim.apply(Step::Crash(1), checks)?;

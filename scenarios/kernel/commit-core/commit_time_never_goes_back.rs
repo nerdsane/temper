@@ -8,14 +8,14 @@
 //! skew, hands the actor to a node whose clock is behind, and then lets the clock pass the last commit, where
 //! the time must follow it again.
 use super::orders::{
-    LogRule, LogView, Orders, STEPS_UNDER_FAULTS, Watching, Workload, applied, ask, body_of, log_on, move_of, name,
-    request_of, script_then_faults, stamp, stopped,
+    LogRule, LogView, Orders, STEPS_UNDER_FAULTS, Watching, Workload, applied, ask, body_of, log_on, millis, move_of,
+    name, request_of, script_then_faults, stamp, stopped,
 };
 use crate::Ending;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::{Time, Value};
 use temper_kernel::commit::CommitRecord;
-use temper_sim::{FaultKind, Failure, Options, Request, Schedule, Sim, Step};
+use temper_sim::{Failure, FaultKind, Options, Request, Schedule, Sim, Step};
 
 const ORDERS: [&str; 3] = ["c0", "c1", "c2"];
 const ACTIONS: [&str; 5] = ["Open", "Touch", "Checked", "Hold", "Release"];
@@ -48,10 +48,10 @@ impl LogRule for NeverBack {
                 && commit.commit_time < before.commit_time
             {
                 return Err(format!(
-                    "{}: its commit time {:?} is before the actor's last, {:?}",
+                    "{}: its commit time {} is before the actor's last, {}",
                     here(),
-                    commit.commit_time,
-                    before.commit_time
+                    millis(&commit.commit_time),
+                    millis(&before.commit_time)
                 ));
             }
             last = Some(commit);
@@ -59,9 +59,10 @@ impl LogRule for NeverBack {
                 let updated = stamp(&written.fields, "updated");
                 if updated != Some(&commit.commit_time) {
                     return Err(format!(
-                        "{}: a record it wrote says it was updated at {updated:?}, and its commit time is {:?}",
+                        "{}: a record it wrote says it was updated at {:?}, and its commit time is {}",
                         here(),
-                        commit.commit_time
+                        updated.map(millis),
+                        millis(&commit.commit_time)
                     ));
                 }
             }
@@ -74,9 +75,9 @@ impl LogRule for NeverBack {
                     .and_then(|order| order.fields.get(&name("seen")));
                 if seen != Some(&Value::Time(commit.commit_time.clone())) {
                     return Err(format!(
-                        "{}: its effect read now as {seen:?}, and its commit time is {:?}",
+                        "{}: its effect read now as {seen:?}, and its commit time is {}",
                         here(),
-                        commit.commit_time
+                        millis(&commit.commit_time)
                     ));
                 }
             }
@@ -120,7 +121,11 @@ fn script(sim: &mut Sim<Orders>, checks: &mut Watching<NeverBack>, seed: u64) ->
         return Err(stopped(
             sim,
             seed,
-            format!("a holder's clock stepped back and its commit's time went from {first:?} to {held:?}"),
+            format!(
+                "a holder's clock stepped back and its commit's time went from {} to {}",
+                millis(&first),
+                millis(&held)
+            ),
         ));
     }
     let guarded = commits(sim, checks, seed, 1, ("Checked", "clocked-3"))?;
@@ -128,21 +133,31 @@ fn script(sim: &mut Sim<Orders>, checks: &mut Watching<NeverBack>, seed: u64) ->
         return Err(stopped(
             sim,
             seed,
-            format!("a holder's clock stepped back and a guarded commit's time went from {first:?} to {guarded:?}"),
+            format!(
+                "a holder's clock stepped back and a guarded commit's time went from {} to {}",
+                millis(&first),
+                millis(&guarded)
+            ),
         ));
     }
 
     sim.pass(CATCH_UP_MS, &[1, 2, 3], checks)?;
     let caught_up = commits(sim, checks, seed, 1, ("Touch", "clocked-4"))?;
-    if caught_up <= first {
+    let clock = millis(&first) + i128::from(CATCH_UP_MS) - i128::from(STEP_BACK_MS);
+    if millis(&caught_up) != clock {
         return Err(stopped(
             sim,
             seed,
-            format!("the holder's clock passed the last commit, {first:?}, and its commit's time stayed at {caught_up:?}"),
+            format!(
+                "the holder's clock passed the last commit, {}, and reads {clock}, and its commit's time is {}",
+                millis(&first),
+                millis(&caught_up)
+            ),
         ));
     }
 
-    sim.apply(Step::SkewWall(2, -STEP_BACK_MS), checks)?;
+    // Node 1's clock is still a step back, so node 2's goes two, to be behind it and inside the skew.
+    sim.apply(Step::SkewWall(2, -2 * STEP_BACK_MS), checks)?;
     sim.apply(Step::Shutdown(1), checks)?;
     sim.drive(checks, |_| true, |_| false)?;
     let taken_over = commits(sim, checks, seed, 2, ("Touch", "clocked-5"))?;
@@ -151,7 +166,9 @@ fn script(sim: &mut Sim<Orders>, checks: &mut Watching<NeverBack>, seed: u64) ->
             sim,
             seed,
             format!(
-                "the actor went to a node whose clock is behind and its commit's time went from {caught_up:?} to {taken_over:?}"
+                "the actor went to a node whose clock is behind and its commit's time went from {} to {}",
+                millis(&caught_up),
+                millis(&taken_over)
             ),
         ));
     }

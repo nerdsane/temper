@@ -200,13 +200,7 @@ fn everyone_moves(actions: &[Action]) -> Policy {
 /// two lines at once and names one on the order, and `Everything` does all a move can in its one commit.
 pub fn app() -> App {
     const ANY: &[&str] = &["Open", "Waiting"];
-    let first_line = Type::Sum(
-        [
-            (name("None"), None),
-            (name("Some"), Some(Type::Id(name("Line")))),
-        ]
-        .into(),
-    );
+    let first_line = Type::Sum([(name("None"), None), (name("Some"), Some(Type::Id(name("Line"))))].into());
     let no_line = Value::Sum {
         variant: name("None"),
         payload: None,
@@ -296,11 +290,7 @@ pub fn app() -> App {
             "Everything",
             "Order",
             from(&["Open"]),
-            vec![
-                set("status", status("Waiting")),
-                set("seen", now()),
-                spawn_line("x"),
-            ],
+            vec![set("status", status("Waiting")), set("seen", now()), spawn_line("x")],
             vec![arm("expiry"), tell_the_shipment(), settle_later()],
         ),
         action("Settled", "Order", from(ANY), vec![set("seen", now())], vec![]),
@@ -422,6 +412,13 @@ pub fn stamp<'a>(fields: &'a BTreeMap<Name, Value>, which: &str) -> Option<&'a T
     }
 }
 
+/// What a commit wrote, by type and id, to say in a failure.
+pub fn written_names(commit: &CommitRecord) -> Vec<String> {
+    let each = commit.written.iter();
+    each.map(|one| format!("{} {}", one.record.as_str(), one.id.as_str()))
+        .collect()
+}
+
 /// One node's committed view of one actor's log, with the timers committed beside it.
 #[derive(Debug)]
 pub struct LogView {
@@ -469,10 +466,11 @@ impl<R: LogRule> Watching<R> {
         };
         let mut commits = Vec::with_capacity(rows.len());
         for (at, (key, row)) in rows.iter().enumerate() {
-            let commit = CommitRecord::from_row(row).map_err(|why| {
-                format!("{actor} on node {}: a row of its log does not read: {why:?}", node.id())
-            })?;
-            let first = commits.first().map_or(commit.position, |first: &CommitRecord| first.position);
+            let commit = CommitRecord::from_row(row)
+                .map_err(|why| format!("{actor} on node {}: a row of its log does not read: {why:?}", node.id()))?;
+            let first = commits
+                .first()
+                .map_or(commit.position, |first: &CommitRecord| first.position);
             let in_place = u64::try_from(at).is_ok_and(|at| first + at == commit.position);
             if !in_place || *key != log_key(commit.position) {
                 return Err(format!(
@@ -553,14 +551,22 @@ pub fn ask<R: LogRule>(
         return Ok(reply);
     }
     let said = checks.not_answered.take().unwrap_or_else(|| "nothing".to_owned());
-    Err(stopped(sim, seed, format!("{actor} was asked from node {from} and said {said}")))
+    Err(stopped(
+        sim,
+        seed,
+        format!("{actor} was asked from node {from} and said {said}"),
+    ))
 }
 
 /// The position a move's reply says it committed at. A move a script needs must commit.
 pub fn applied(sim: &Sim<Orders>, seed: u64, what: &str, reply: &[u8]) -> Result<u64, Failure> {
     match MoveReply::from_bytes(reply) {
         Ok(MoveReply::Applied { position }) => Ok(position),
-        other => Err(stopped(sim, seed, format!("{what} did not commit: it answered {other:?}"))),
+        other => Err(stopped(
+            sim,
+            seed,
+            format!("{what} did not commit: it answered {other:?}"),
+        )),
     }
 }
 
@@ -597,7 +603,11 @@ pub fn log_on(sim: &Sim<Orders>, seed: u64, node: u64, actor: &str) -> Result<Ve
         .find(|view| view.id() == node)
         .map(|view| view.rows(actor, LOG_PREFIX));
     let Some(Ok(Some(rows))) = rows else {
-        return Err(stopped(sim, seed, format!("node {node} has no log of {actor} to read: {rows:?}")));
+        return Err(stopped(
+            sim,
+            seed,
+            format!("node {node} has no log of {actor} to read: {rows:?}"),
+        ));
     };
     rows.iter()
         .map(|(_, row)| {
