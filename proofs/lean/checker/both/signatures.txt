@@ -1,0 +1,99 @@
+; Declarations and facts with no proof, one to a line, and what both checkers must make of them: `reads`, or
+; the Rust checker's word for why it refuses them. So the Rust reader can't take a signature Lean's
+; `Signature` can't say, as far as these reach. What z3 4.15.4 and cvc5 1.4.2 say of each is above it.
+
+; ---- a name said twice in a datatype: both solvers refuse each ----
+Term (declare-datatype D ((c (s Int) (s Int))))
+Term (declare-datatype D ((c (s Int) (s Bool))))
+Term (declare-datatype D ((c (s Int) (t Int) (s Int))))
+Term (declare-datatype D ((a (s Int)) (b (s Int))))
+Term (declare-datatype D ((c) (c)))
+Term (declare-datatype D ((c (s Int)) (c (s Int))))
+Term (declare-datatype D ((c (s Int)) (c (t Bool))))
+Term (declare-datatype D ((a (s Int)) (s)))
+Term (declare-datatype D ((c (c Int))))
+
+; ---- a datatype with no finite value: both solvers refuse each ----
+Term (declare-datatype D ())
+Term (declare-datatype D ((c (f D))))
+Term (declare-datatype D ((c (f D)) (d (x Int) (g D))))
+Term (declare-datatype D ((c (f (Array Int D)))))
+Term (declare-datatype D ((c (f (Array Int (Array Int D))))))
+Term (declare-datatype D ((c (f D)))) (declare-const x D)
+
+; ---- a map whose key holds a map. Lean's values can't hold a function from maps, and no rule of an app needs
+; one. Z3 reads these, but for a datatype keying a map by itself. cvc5 refuses a map keyed by a map once a term
+; reads it, and reads the rest ----
+Term (declare-const a (Array (Array Int Int) Int))
+Term (declare-datatype R ((r (m (Array Int Int))))) (declare-const a (Array R Int))
+Term (declare-datatype R ((r (m (Array Int Int))))) (declare-datatype Q ((q (x R)))) (declare-const a (Array Q Int))
+Term (declare-datatype D ((nil) (c (f (Array D Int)))))
+Term (declare-fun f ((Array (Array Int Int) Int)) Int)
+Term (declare-datatype D ((c (f (Array (Array Int Int) Int)))))
+Term (assert (forall ((a (Array (Array Int Int) Int))) true))
+Term (declare-const a (Array Int (Array (Array Int Int) Int)))
+Term (declare-datatype R ((r (m (Array Int Int))))) (declare-const a (Array (Array R Int) Int))
+
+; ---- a name said again as something else: both solvers refuse each ----
+Term (declare-const x Int) (declare-const x Bool)
+Term (declare-fun f (Int) Int) (declare-fun f (Bool) Int)
+Term (declare-datatype D ((a))) (declare-datatype D ((a) (b)))
+Term (declare-datatype D ((a) (b))) (declare-datatype D ((a)))
+Term (declare-datatype D ((a) (b))) (declare-datatype D ((b) (a)))
+Term (declare-datatype D ((a (s Int)))) (declare-datatype D ((a (t Int))))
+Term (declare-datatype D ((a))) (declare-datatype E ((a)))
+Term (declare-datatype D ((a (s Int)))) (declare-datatype E ((b (s Int))))
+Term (declare-const a Int) (declare-datatype D ((a)))
+Term (declare-const s Int) (declare-datatype D ((a (s Int))))
+Term (declare-sort D 0) (declare-datatype D ((a)))
+Term (declare-datatype D ((a))) (declare-sort D 0)
+
+; ---- a sort or a binder named as what the language holds for itself ----
+ReservedName (declare-sort Int 0)
+ReservedName (declare-sort Bool 0)
+ReservedName (declare-sort Array 0)
+ReservedName (declare-sort Real 0)
+ReservedName (declare-sort String 0)
+ReservedName (declare-datatype Int ((c)))
+ReservedName (declare-datatype Bool ((c)))
+ReservedName (declare-datatype Real ((c)))
+ReservedName (declare-datatype D ((true)))
+ReservedName (declare-datatype D ((c (true Int))))
+ReservedName (declare-const 99999999999999999999999999999999999999999 Int)
+ReservedName (assert (forall ((true Bool)) true))
+ReservedName (assert (forall ((5 Int)) (> 5 0)))
+ReservedName (assert (forall ((and Bool)) and))
+ReservedName (assert (forall ((@x Int)) true))
+
+; ---- what no question holds ----
+Term (declare-const x Int) (assert x)
+Term (assert 1)
+Unsupported (assert (> (witness (forall ((u Int)) (> u 0)) 0) 0))
+Unsupported (declare-const x Int) (assert (> (purify x) 0))
+Unsupported (assert (> (var u Int) 0))
+Unsupported (declare-const r Real)
+Unsupported (declare-sort T 1)
+Unsupported (declare-datatype D ((c (f E))))
+Unsupported (declare-const x D) (declare-datatype D ((a)))
+
+; ---- what both solvers read, and both checkers ----
+reads (declare-datatype D ((nil) (cons (h Int) (t D))))
+reads (declare-datatype D ((cons (h Int) (t D)) (nil)))
+reads (declare-datatype D ((nil) (c (f (Array Int D)))))
+reads (declare-datatype R ((r (m (Array Int Int)))))
+reads (declare-datatype R ((r (m (Array Int Int))))) (declare-datatype Q ((q (x R))))
+reads (declare-datatype L ((nil) (cons (h Int) (t L)))) (declare-const a (Array L Int))
+reads (declare-datatype R ((r (h Int)))) (declare-const a (Array R Int))
+reads (declare-const a (Array Bool Int))
+reads (declare-const a (Array Int (Array Int Int)))
+reads (declare-sort T 0) (declare-const a (Array T T))
+reads (declare-fun f ((Array Int Int)) Int)
+reads (declare-datatype c ((c)))
+reads (declare-datatype s ((c (s Int))))
+reads (declare-const Int Int)
+reads (declare-datatype D ((a))) (declare-datatype D ((a)))
+reads (declare-datatype D ((a (s Int)) (b (t D)))) (declare-datatype D ((a (s Int)) (b (t D))))
+reads (declare-const x Int) (declare-const x Int)
+reads (declare-sort T 0) (declare-sort T 0)
+reads (declare-datatype D ((a) (b (at D) (n Int)))) (declare-datatype E ((e (d D) (m (Array D D)))))
+reads (assert (forall ((a (Array Int Int))) (= (select a 0) (select a 0))))
