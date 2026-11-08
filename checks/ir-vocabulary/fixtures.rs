@@ -25,7 +25,7 @@ use temper_ir::kinds::policy::{
     ActionRef, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
 };
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::kinds::record::{AlternateId, Field, Record, Stamp, Superstate};
+use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Stamp, Superstate, ThirdParty};
 use temper_ir::kinds::rule::{HelperFact, ProofStep, Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, KINDS, Kind, Sentence};
@@ -118,6 +118,10 @@ fn field(field_name: &str, ty: Type) -> Field {
         server_derived: false,
         personal_to: None,
         initial: None,
+        elements_owned_by: None,
+        third_party: None,
+        short_lived: None,
+        sentence: None,
     }
 }
 
@@ -127,6 +131,7 @@ fn record(record_name: &str, statuses: &[&str], mut fields: Vec<Field>) -> Recor
         name: name(record_name),
         fields,
         status: name("status"),
+        status_sentences: BTreeMap::new(),
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: None,
@@ -159,6 +164,7 @@ fn action(action_name: &str, on: &str, sources: Sources, keys: Vec<InputKey>) ->
         effects: Vec::new(),
         follow_ons: Vec::new(),
         published: false,
+        sentence: None,
     }
 }
 
@@ -223,8 +229,35 @@ fn whole_app() -> App {
                 ..field("summary", Type::Text)
             },
             field("customer", Type::Id(name("Customer"))),
+            Field {
+                elements_owned_by: Some(name("note_owners")),
+                sentence: Some(sentence("Notes, each its owner's.")),
+                initial: Some(Value::List(Vec::new())),
+                ..field("notes", Type::List(Box::new(Type::Text)))
+            },
+            Field {
+                initial: Some(Value::List(Vec::new())),
+                ..field("note_owners", Type::List(Box::new(Type::User)))
+            },
+            Field {
+                third_party: Some(ThirdParty {
+                    owner: Some(name("owner")),
+                    destroyed_by: Some(name("Close")),
+                }),
+                initial: Some(Value::Text(String::new())),
+                ..field("guest_phone", Type::Text)
+            },
+            Field {
+                short_lived: Some(ShortLived {
+                    destroyed_by: Some(name("Close")),
+                    expires_after: Some(Milliseconds(60_000)),
+                }),
+                initial: Some(Value::Text(String::new())),
+                ..field("access_code", Type::Text)
+            },
         ],
     );
+    order.status_sentences = [(name("Closed"), sentence("Nothing more happens to it."))].into();
     order.fields[1].index = true;
     order.superstates = vec![Superstate {
         name: name("Live"),
@@ -288,6 +321,7 @@ fn whole_app() -> App {
         condition: binary(BinaryOp::Equal, input("amount"), this_field("Order", "total")),
         sentence: sentence("The amount paid is the order's total."),
     }];
+    pay.sentence = Some(sentence("The customer pays the order."));
     pay.effects = vec![
         set("status", status("Paid")),
         set(
@@ -978,6 +1012,116 @@ fn record_breaks() -> Vec<Break> {
             problem: Problem::Undeclared(name("nowhere")),
         },
         Break {
+            what: "a list's element owners that name no field",
+            change: |app| the_field(app, "Order", "notes").elements_owned_by = Some(name("nobody")),
+            kind: Kind::Record,
+            problem: Problem::Undeclared(name("nobody")),
+        },
+        Break {
+            what: "a list's element owners that are no list of users",
+            change: |app| the_field(app, "Order", "notes").elements_owned_by = Some(name("owner")),
+            kind: Kind::Record,
+            problem: Problem::ElementOwnersNotListsOfUsers(name("owner")),
+        },
+        Break {
+            what: "element owners on a field that is no list",
+            change: |app| the_field(app, "Order", "email").elements_owned_by = Some(name("note_owners")),
+            kind: Kind::Record,
+            problem: Problem::ElementOwnersNotListsOfUsers(name("note_owners")),
+        },
+        Break {
+            what: "a third party's value that nothing can destroy",
+            change: |app| {
+                the_field(app, "Order", "guest_phone").third_party = Some(ThirdParty {
+                    owner: None,
+                    destroyed_by: None,
+                });
+            },
+            kind: Kind::Record,
+            problem: Problem::NothingDestroysItsKey(name("guest_phone")),
+        },
+        Break {
+            what: "a third party's value whose owner is undeclared",
+            change: |app| {
+                the_field(app, "Order", "guest_phone").third_party = Some(ThirdParty {
+                    owner: Some(name("nobody")),
+                    destroyed_by: None,
+                });
+            },
+            kind: Kind::Record,
+            problem: Problem::Undeclared(name("nobody")),
+        },
+        Break {
+            what: "a third party's value whose owner is not a user field",
+            change: |app| {
+                the_field(app, "Order", "guest_phone").third_party = Some(ThirdParty {
+                    owner: Some(name("code")),
+                    destroyed_by: None,
+                });
+            },
+            kind: Kind::Record,
+            problem: Problem::PersonalOwnerNotAUser(name("code")),
+        },
+        Break {
+            what: "a third party's value destroyed by an undeclared move",
+            change: |app| {
+                the_field(app, "Order", "guest_phone").third_party = Some(ThirdParty {
+                    owner: None,
+                    destroyed_by: Some(name("Ghost")),
+                });
+            },
+            kind: Kind::Record,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a short-lived value that nothing can destroy",
+            change: |app| {
+                the_field(app, "Order", "access_code").short_lived = Some(ShortLived {
+                    destroyed_by: None,
+                    expires_after: None,
+                });
+            },
+            kind: Kind::Record,
+            problem: Problem::NothingDestroysItsKey(name("access_code")),
+        },
+        Break {
+            what: "a short-lived value destroyed by another record's move",
+            change: |app| {
+                the_field(app, "Order", "access_code").short_lived = Some(ShortLived {
+                    destroyed_by: Some(name("Greet")),
+                    expires_after: None,
+                });
+            },
+            kind: Kind::Record,
+            problem: Problem::ActionOfAnotherRecord(name("Greet")),
+        },
+        Break {
+            what: "a field with a blank sentence",
+            change: |app| the_field(app, "Order", "notes").sentence = Some(sentence(" ")),
+            kind: Kind::Record,
+            problem: Problem::NoSentence,
+        },
+        Break {
+            what: "a sentence on an undeclared status",
+            change: |app| {
+                the_record(app, "Order")
+                    .status_sentences
+                    .insert(name("Lost"), sentence("It is gone."));
+            },
+            kind: Kind::Record,
+            problem: Problem::Undeclared(name("Lost")),
+        },
+        Break {
+            what: "a status with a blank sentence",
+            change: |app| {
+                the_record(app, "Order")
+                    .status_sentences
+                    .insert(name("Open"), sentence(""));
+            },
+            kind: Kind::Record,
+            problem: Problem::NoSentence,
+        },
+        Break {
             what: "an initial value of another type",
             change: |app| the_field(app, "Order", "summary").initial = Some(int(1)),
             kind: Kind::Record,
@@ -1147,6 +1291,12 @@ fn action_breaks() -> Vec<Break> {
             },
             kind: Kind::Action,
             problem: Problem::ServerSourceNotOfItsType(name("rate")),
+        },
+        Break {
+            what: "an action with a blank sentence",
+            change: |app| the_action(app, "Pay").sentence = Some(sentence(" ")),
+            kind: Kind::Action,
+            problem: Problem::NoSentence,
         },
         Break {
             what: "a guard with no sentence",
@@ -3086,6 +3236,83 @@ fn requests(broken: &mut Vec<String>) {
         InputRefusalReason::WrongType,
         broken,
     );
+
+    // An optional key may be left out, meaning None. Anything else stays what it was: a required key
+    // stays required, a wrong payload stays wrong, and an undeclared key stays refused.
+    let optional_int = || Type::Sum([(name("None"), None), (name("Some"), Some(Type::Int))].into());
+    let optional = InputSchema {
+        keys: vec![caller_key("maybe", optional_int()), caller_key("must", Type::Int)],
+    };
+    let none = Value::Sum {
+        variant: name("None"),
+        payload: None,
+    };
+    let some = |value: Value| Value::Sum {
+        variant: name("Some"),
+        payload: Some(Box::new(value)),
+    };
+    let must = ("must".to_string(), int(1));
+    match optional.check_request(std::slice::from_ref(&must), &server()) {
+        Ok(checked) if checked.get(&name("maybe")) == Some(&none) => {}
+        other => broken.push(format!("a left-out optional key must mean None, and got {other:?}")),
+    }
+    let given = vec![must.clone(), ("maybe".to_string(), some(int(2)))];
+    match optional.check_request(&given, &server()) {
+        Ok(checked) if checked.get(&name("maybe")) == Some(&some(int(2))) => {}
+        other => broken.push(format!("a given optional key must keep its value, and got {other:?}")),
+    }
+    let cases = [
+        (vec![], "must", InputRefusalReason::Missing),
+        (
+            vec![must.clone(), ("maybe".to_string(), some(Value::Bool(true)))],
+            "maybe",
+            InputRefusalReason::WrongType,
+        ),
+        (
+            vec![must.clone(), ("surprise".to_string(), none.clone())],
+            "surprise",
+            InputRefusalReason::Undeclared,
+        ),
+    ];
+    for (request, key, reason) in cases {
+        expect_refused(&optional, &request, &server(), key, reason, broken);
+    }
+    // Only the library's optional type: a sum that merely has a payload-free variant has to be given.
+    let not_optional = [
+        sum(&["None", "Other"]),
+        Type::Sum([(name("None"), None), (name("Some"), None)].into()),
+        Type::Sum([(name("None"), Some(Type::Int)), (name("Some"), Some(Type::Int))].into()),
+        Type::Sum(
+            [
+                (name("None"), None),
+                (name("Some"), Some(Type::Int)),
+                (name("Zed"), None),
+            ]
+            .into(),
+        ),
+    ];
+    for ty in not_optional {
+        let schema = InputSchema {
+            keys: vec![caller_key("maybe", ty)],
+        };
+        expect_refused(&schema, &[], &server(), "maybe", InputRefusalReason::Missing, broken);
+    }
+    // So may a follow-on and a send, since each gives what a caller would.
+    let mut app = whole_app();
+    the_action(&mut app, "Greet")
+        .input
+        .keys
+        .push(caller_key("maybe", optional_int()));
+    app.imports[0].contract.inputs[0].keys.push(PublishedKey {
+        name: name("maybe"),
+        ty: optional_int(),
+        personal: false,
+    });
+    if let Err(refusal) = check_app(&app, &CEILINGS) {
+        broken.push(format!(
+            "a follow-on that leaves out an optional key was refused: {refusal:?}"
+        ));
+    }
 
     // A value nested past the limit is a typed refusal, not a crash.
     let mut deep_type = Type::Int;
