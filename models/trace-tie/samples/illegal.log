@@ -1,0 +1,14 @@
+Transition
+EpochWritten actor=a record=1.1.1
+Acquire hold=1.1.1.a
+Recover hold=1.1.1.a load=new
+StageFile hold=1.1.1.a file=1 snapshot=true commit=1
+StoreReceive hold=1.1.1.a file=1 snapshot=true commit=1
+Request hold=1.1.1.a message=1 rows=-
+Stage hold=1.1.1.a ticket=1 message=1 commit=1 database=- sends=
+Bind hold=1.1.1.a ticket=1 file=1
+Transition
+Transition
+Recheck hold=1.1.1.a read=1.1.9 tickets=1
+Answer node=1 message=1 says=reply.7
+CallerHears node=1 says=reply.7 from=here

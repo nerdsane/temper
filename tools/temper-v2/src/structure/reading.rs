@@ -4,7 +4,7 @@
 //! `structure/app_input.rs` and `structure/limits.rs` are each a program of its own, which its script
 //! builds alone, so neither is a module of `temper-v2`. They share the tool's own scanner and JSON
 //! reader through this file. Exit 1 means a rule is broken; exit 2 means the check could not run. Both
-//! fail a landing, but only exit 1 catches a plant.
+//! fail the gate, but only exit 1 catches a plant.
 
 use std::fs;
 use std::ops::Range;
@@ -17,7 +17,19 @@ pub mod json;
 pub mod source;
 
 use json::Json;
-use source::{Scan, scan, source_files};
+use source::{Scan, source_files};
+
+/// A file's tokens with no literal among them: these rules read the code around a literal, and
+/// `string_literals` reads the literal.
+pub fn scan(text: &str) -> Scan {
+    let is_literal = |token: &String| {
+        let unprefixed = token.trim_start_matches(['b', 'c', 'r']);
+        unprefixed.starts_with(['"', '\'', '#'])
+    };
+    let mut scanned = source::scan(text);
+    scanned.tokens.retain(|token| !is_literal(token));
+    scanned
+}
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -46,8 +58,6 @@ impl Crate {
 
 pub struct Workspace {
     pub root: PathBuf,
-    /// Where the workspace builds.
-    pub target: PathBuf,
     pub crates: Vec<Crate>,
 }
 
@@ -85,12 +95,7 @@ pub fn workspace() -> Result<Workspace> {
                 .collect(),
         });
     }
-    let target = metadata.get("target_directory").str().unwrap_or("target");
-    Ok(Workspace {
-        root,
-        target: PathBuf::from(target),
-        crates,
-    })
+    Ok(Workspace { root, crates })
 }
 
 pub fn real_path(path: &Path) -> PathBuf {
@@ -225,6 +230,24 @@ fn end_of_type(tokens: &[String], start: usize) -> Option<usize> {
             ">" | ")" | "]" if inner > 0 => inner -= 1,
             "=" if inner == 0 => return Some(i),
             ";" | "," | ">" | ")" | "]" | "{" | "}" if inner == 0 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The bracket that closes the one at `open`.
+pub fn closer(tokens: &[String], open: usize) -> Option<usize> {
+    let mut depth = 0;
+    for (i, token) in tokens.iter().enumerate().skip(open) {
+        match token.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
             _ => {}
         }
     }

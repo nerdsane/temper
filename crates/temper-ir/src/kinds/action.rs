@@ -1,0 +1,145 @@
+//! Action: one row of the app's transition table (S-IR-04).
+//!
+//! Every effect reads the records as they were before the move, so the next state is one expression
+//! the prover reads directly, and the guard and effects read only the records of the action's own
+//! actor. An action reaches anything else by a follow-on, a later move or a call after the commit.
+
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+
+use crate::kinds::Sentence;
+use crate::kinds::expr::Expr;
+use crate::kinds::message::AppMessage;
+use crate::kinds::policy::Grantable;
+use crate::schema::InputSchema;
+use crate::values::Name;
+
+/// One row of the transition table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Action {
+    pub name: Name,
+    /// The record type this action moves, which says which actor it runs in.
+    pub record: Name,
+    pub sources: Sources,
+    /// Its closed input schema, apart from the record's fields (S-IR-06).
+    pub input: InputSchema,
+    /// A chain of conditions, each with its sentence.
+    pub guard: Vec<Require>,
+    pub effects: Vec<Effect>,
+    pub follow_ons: Vec<FollowOn>,
+    /// May another app message this action (S-TENANT-02)? Off unless the spec says so.
+    pub published: bool,
+}
+
+/// Where a move of this action may start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sources {
+    /// An initial action: its move is on an absent record, and the record exists once it commits
+    /// (S-COMMIT-04).
+    Absent,
+    /// A declared list of the record's statuses.
+    Statuses(Vec<Name>),
+}
+
+/// One link of a guard: the library's `require(condition, sentence)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Require {
+    pub condition: Expr,
+    pub sentence: Sentence,
+}
+
+/// A change in the move's own commit. A field changes only through one of these, each naming its field,
+/// so no key of an input reaches a field unless an effect reads it (S-IR-06).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// One field of one record of the move's actor.
+    Set { on: Target, field: Name, value: Expr },
+    /// A new child in the move's entity group, with its fields.
+    Spawn {
+        record: Name,
+        id: Expr,
+        fields: BTreeMap<Name, Expr>,
+    },
+}
+
+/// Which record of the move's actor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// The move's own record.
+    This,
+    /// A child of its entity group.
+    Child { record: Name, id: Expr },
+}
+
+/// A move the kernel starts because of this one's commit, or a call it makes after the commit. Nothing
+/// here runs in the move's own step (S-WORK-12).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FollowOn {
+    /// A later move on the same actor (S-WORK-05).
+    Intent {
+        action: Name,
+        on: Target,
+        input: BTreeMap<Name, Expr>,
+    },
+    /// A change to another actor of this app (S-WORK-05).
+    Message {
+        action: Name,
+        to: Expr,
+        input: BTreeMap<Name, Expr>,
+        paths: OutcomePaths,
+    },
+    /// A message to another app (S-WORK-06).
+    ToOtherApp(AppMessage),
+    ArmTimer {
+        timer: Name,
+        input: BTreeMap<Name, Expr>,
+    },
+    CancelTimer {
+        timer: Name,
+    },
+    /// A call through the egress door to a declared destination, never an address (S-DOOR-07).
+    OutsideCall {
+        destination: Name,
+        request: Expr,
+        paths: OutcomePaths,
+    },
+    /// A call of a declared module (S-MODULE-08).
+    ModuleCall {
+        module: Name,
+        input: Expr,
+        paths: OutcomePaths,
+    },
+    /// The only way an action gives or takes a grant (S-POLICY-03).
+    Grant(GrantChange),
+}
+
+/// The moves a follow-on's typed outcome goes on to, each naming an action of the sender's actor.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutcomePaths {
+    /// It was applied, or answered.
+    pub applied: Option<Name>,
+    pub failed: Option<Name>,
+    pub unknown: Option<Name>,
+    pub refused: Option<Name>,
+}
+
+impl OutcomePaths {
+    pub fn named(&self) -> impl Iterator<Item = &Name> {
+        [&self.applied, &self.failed, &self.unknown, &self.refused]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// A message to the app's control actor naming holder, what it grants, scope, expiry and budget, which
+/// ends in a typed outcome (S-IR-04).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrantChange {
+    pub gives: bool,
+    pub holder: Expr,
+    pub what: Grantable,
+    pub scope: Option<Expr>,
+    pub expiry: Option<Expr>,
+    pub budget: Option<Expr>,
+    pub paths: OutcomePaths,
+}

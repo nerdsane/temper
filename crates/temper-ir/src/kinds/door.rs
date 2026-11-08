@@ -1,0 +1,125 @@
+//! Door: a route with its verifier, a key handle with its place, or a destination (S-IR-04).
+//!
+//! A destination is a name the bundle declares, and no address reaches the door any other way
+//! (S-DOOR-07), so nothing here is built from a request or a record.
+
+use alloc::string::String;
+
+use crate::limits::Milliseconds;
+use crate::values::Name;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Door {
+    Route(Route),
+    KeyHandle(KeyHandle),
+    Destination(Destination),
+}
+
+impl Door {
+    pub fn name(&self) -> &Name {
+        match self {
+            Door::Route(route) => &route.name,
+            Door::KeyHandle(handle) => &handle.name,
+            Door::Destination(destination) => &destination.name,
+        }
+    }
+}
+
+/// An inbound route, which runs one declared action for a caller its verifier accepts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Route {
+    pub name: Name,
+    pub path: String,
+    pub verifier: Verifier,
+    pub action: Name,
+}
+
+/// What checks a route's caller: a verifier the kernel ships, by name, and the key handle it checks
+/// with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verifier {
+    pub name: Name,
+    pub key: Name,
+}
+
+/// A secret by its handle, and where it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyHandle {
+    pub name: Name,
+    pub place: KeyPlace,
+}
+
+/// Where a key goes in a call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyPlace {
+    Header(String),
+    QueryParameter(String),
+}
+
+/// A declared way out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Destination {
+    pub name: Name,
+    /// No higher than the host's ceiling (C-04). Both kinds of destination declare one (S-WORK-07).
+    pub deadline: Milliseconds,
+    pub reach: Reach,
+}
+
+/// What a destination reaches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reach {
+    Endpoint(Endpoint),
+    /// A connection service and the tool it runs, never the service's endpoint (S-DOOR-04).
+    ConnectionService {
+        service: Name,
+        tool: Name,
+    },
+}
+
+/// A fixed scheme, host, port and path prefix, with what the app declares of the target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    pub scheme: Scheme,
+    pub host: String,
+    pub port: u16,
+    pub path_prefix: String,
+    /// Does the target honour the effect's idempotency key (S-DOOR-12)?
+    pub honours_keys: bool,
+    /// May this destination carry personal data (S-DOOR-07)?
+    pub may_carry_personal_data: bool,
+    /// How long the target keeps keys, which bounds resends. Only a target that honours keys has this.
+    pub keeps_keys_for: Option<Milliseconds>,
+    /// What settles an unknown outcome before any resend (S-DOOR-12).
+    pub status_query: Option<StatusQuery>,
+    /// Never resend after an unknown outcome. This wins over a status query (S-DOOR-12).
+    pub at_most_once: bool,
+    /// Relays deltas to the client through one decoder (S-DOOR-13).
+    pub streamed: Option<StreamDecoder>,
+}
+
+impl Endpoint {
+    /// The "may repeat" label: an effect here may run twice, since the target does not honour its key
+    /// (S-DOOR-12). It is read from the mark and never kept beside it, so the two can't differ.
+    pub fn may_repeat(&self) -> bool {
+        !self.honours_keys
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scheme {
+    Http,
+    Https,
+}
+
+/// The path, under the destination's prefix, that the kernel calls with the effect's key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusQuery {
+    pub path: String,
+}
+
+/// The closed set of stream decoders (S-DOOR-13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamDecoder {
+    TextDeltasInServerSentEvents,
+    TextDeltasInNewlineDelimitedJson,
+}

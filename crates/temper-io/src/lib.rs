@@ -1,5 +1,6 @@
-//! The only crate that touches files, the environment, processes or clocks. It moves bytes and decides
-//! nothing.
+//! The only crate that touches the operating system. It moves bytes and decides nothing.
+
+pub mod net;
 
 use std::env;
 use std::fs;

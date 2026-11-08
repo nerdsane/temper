@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The IR's kinds and value types are the closed set SPEC lists, each kind with its stated proof method
+# and no catch-all in any code that reads them, and each action's input is a closed schema: the real
+# loader and the real request check refuse every fixture they must, each for its typed reason.
+# covers = ["S-IR-04", "S-IR-06"]
+# route = "structure"
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/lint" checks/ir-vocabulary/lint.rs || exit 2
+"$built/lint"
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-ir -p temper-check || exit 2
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=$built/target/debug/deps" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
+    checks/ir-vocabulary/fixtures.rs || exit 2
+"$built/fixtures"

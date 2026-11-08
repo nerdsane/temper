@@ -2,13 +2,16 @@
 //! fact = "a timer's give-up is recorded"
 //!
 //! A timer fails every run until its retries run out. Once it has given up, a machine reading its own
-//! rows must be able to find that it did.
+//! rows must be able to find that it did. The machine wrote nothing of its own here, so a row that names
+//! the timer, by its key or its value and under any prefix, is the record.
 use crate::Ending;
 use crate::sample::Sample;
 use crate::workload::{ending, run_seed};
 use temper_sim::{Event, NodeView, Options, Request, Scenario, Schedule, World};
 
 const ACTOR: &str = "g";
+/// A name no other row could hold by chance.
+const TIMER: &str = "timer-that-gives-up";
 
 #[derive(Default)]
 struct GiveUp {
@@ -25,7 +28,7 @@ impl Scenario for GiveUp {
         }
         Some(Request {
             actor: ACTOR.to_owned(),
-            body: b"timer t 1000 1 99".to_vec(),
+            body: format!("timer {TIMER} 1000 1 99").into_bytes(),
         })
     }
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
@@ -41,7 +44,8 @@ impl Scenario for GiveUp {
         } else if self.seen_set {
             self.gave_up = true;
             if let Some(rows) = node.rows(ACTOR, b"")? {
-                self.recorded = rows.iter().any(|(key, _)| String::from_utf8_lossy(key).contains('t'));
+                let names_it = |bytes: &[u8]| String::from_utf8_lossy(bytes).contains(TIMER);
+                self.recorded = rows.iter().any(|(key, value)| names_it(key) || names_it(value));
             }
         }
         Ok(())

@@ -1,0 +1,16 @@
+check: every_protocol_step_is_judged
+must-say: trace check: stage
+why: Every file is recorded as a snapshot, against what the store's key says it is.
+
+diff --git a/crates/temper-sim/src/recording.rs b/crates/temper-sim/src/recording.rs
+--- a/crates/temper-sim/src/recording.rs
++++ b/crates/temper-sim/src/recording.rs
+@@ -367,7 +367,7 @@ impl Recording {
+             EngineOutput::Notice(Notice::Built { activation, name, seq }) => ProtocolStep::StageFile {
+                 hold: hold(activation),
+                 file: name.txid,
+-                snapshot: name.snapshot,
++                snapshot: true,
+                 commit: *seq,
+             },
+             EngineOutput::Work(Work::Start {

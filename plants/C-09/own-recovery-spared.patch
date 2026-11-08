@@ -1,0 +1,22 @@
+check: every_fault_kind_fires
+why: No fault that has a target hits a node in its own recovery, though faults go on elsewhere. A recovery bug behind such a run has met nothing it would meet.
+
+diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
+index 21e384c..6a0dfe5 100644
+--- a/crates/temper-sim/src/lib.rs
++++ b/crates/temper-sim/src/lib.rs
+@@ -1135,12 +1135,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+                 .collect::<Vec<u64>>();
+             return self.draw_fault(usual, &not_recovering);
+         }
+-        if !recovering.is_empty()
+-            && let Some(step) = self.draw_fault(FaultKind::weight_in_recovery, &recovering)
+-        {
+-            return Some(step);
+-        }
+-        self.draw_fault(usual, &up)
++        let spared = up.iter().copied().filter(|n| !recovering.contains(n)).collect::<Vec<u64>>();
++        self.draw_fault(usual, &spared)
+     }
+     /// A fault of a kind drawn by these weights, if it can hit one of these nodes now.
+     fn draw_fault(&mut self, weight_of: impl Fn(FaultKind) -> u32, on: &[u64]) -> Option<Step> {

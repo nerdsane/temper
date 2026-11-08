@@ -1,0 +1,22 @@
+check: 40-core-build
+why: the raw identifier r#r before a string, so a scan that reads a raw string there loses the rest of the file.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 23374ed..5e67a19 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -1,2 +1,14 @@
+ //! The one interpreter of the transition table, written once over a value trait.
+ #![no_std]
++macro_rules! ignore {
++    ($($tokens:tt)*) => {};
++}
++ignore!(r#r"a\"b");
++#[cfg(not(target_os = "none"))]
++extern crate std;
++/// Reads the OS clock on every target but the one the check builds for.
++#[cfg(not(target_os = "none"))]
++pub fn elapsed_ms() -> u128 {
++    std::time::Instant::now().elapsed().as_millis()
++}
++// "
