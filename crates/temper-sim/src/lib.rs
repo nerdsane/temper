@@ -7,9 +7,14 @@
 //! run on every transition, inside each node. See `AGENTS.md`, "What DST means".
 #![forbid(unsafe_code)]
 
+pub mod protocol;
+mod recording;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Write};
 
+use protocol::{Protocol, ProtocolStep};
+use recording::Recording;
 pub use temper_host::Hosted;
 use temper_kernel::{ActorMachine, Row};
 use temperd_dst::exec::{ExecTuning, JobKind, Op};
@@ -98,6 +103,9 @@ pub struct Options {
     pub idle_ms: u64,
     /// A planted defect: faults stop for good once a node has died, so none lands in its recovery.
     pub plant_faults_off_before_restart: bool,
+    /// A planted defect: the first real step of a run this answers for is followed in the run's
+    /// recording by the steps it answers with, as if the program had taken them.
+    pub plant_illegal_steps: Option<PlantedSteps>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -108,9 +116,13 @@ impl Default for Options {
             stay_dead: vec![],
             idle_ms: 300_000,
             plant_faults_off_before_restart: false,
+            plant_illegal_steps: None,
         }
     }
 }
+
+/// What a plant adds to a run's recording after a real step. Nothing, until the step it waits for.
+pub type PlantedSteps = fn(&ProtocolStep) -> Vec<ProtocolStep>;
 
 /// A message a workload wants sent.
 #[derive(Clone, Debug)]
@@ -348,6 +360,10 @@ pub struct Sim<M: ActorMachine + Default + Send + 'static> {
     frames_sent: BTreeMap<u64, u64>,
     handlers: u64,
     nodes_that_ran: BTreeSet<u64>,
+    /// The trace check (C-11): every step of the run goes through it, whatever the scenario.
+    protocol: Protocol,
+    recording: Recording,
+    plant_fired: bool,
 }
 
 /// The ordinary moves, against which a fault's weight counts.
@@ -402,6 +418,9 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             frames_sent: BTreeMap::new(),
             handlers: 0,
             nodes_that_ran: BTreeSet::new(),
+            protocol: Protocol::default(),
+            recording: Recording::default(),
+            plant_fired: false,
         };
         sim.cluster.record_outputs();
         let lease_ms = [3_000, 10_000, 10_000, 20_000][Schedule::stream(seed, "lease").choose(4)];
@@ -545,6 +564,16 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     #[must_use]
     pub fn nodes_that_ran(&self) -> usize {
         self.nodes_that_ran.len()
+    }
+    /// How many steps of each kind the trace check has judged in this run.
+    #[must_use]
+    pub fn protocol_steps(&self) -> BTreeMap<&'static str, u64> {
+        self.protocol.taken()
+    }
+    /// A plant put its steps in this run's recording.
+    #[must_use]
+    pub const fn plant_fired(&self) -> bool {
+        self.plant_fired
     }
     /// The world as it stands.
     #[must_use]
@@ -868,6 +897,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         self.trace.absorb(&step);
         self.transitions += 1;
         let power_lost = matches!(step, Step::PowerLoss(..));
+        let taken = step.clone();
         let ran = self.cluster.step(step);
         // These show only once the power has gone. A run counts each of them at most once.
         for (kind, path) in [
@@ -883,6 +913,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             self.trace.absorb(output);
         }
         ran.map_err(|message| self.failure(message))?;
+        self.check_trace(&taken, &outputs)
+            .map_err(|message| self.failure(message))?;
         for frame in self.cluster.net.frames.keys() {
             self.frames_sent
                 .entry(*frame)
@@ -895,6 +927,26 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         events.extend(self.callers_gone());
         let checked = self.check(&events, scenario);
         checked.map_err(|message| self.failure(message))
+    }
+    /// The trace check (C-11): this step of the run, replayed through the copy of the protocol.
+    fn check_trace(&mut self, taken: &Step, said: &[(u64, Output)]) -> Result<(), String> {
+        let cluster = &self.cluster;
+        let steps = self.recording.steps_of(taken, said, |actor| cluster.owner_of(actor));
+        self.protocol.next_transition();
+        for step in &steps {
+            self.protocol.take_step(step).map_err(|illegal| illegal.to_string())?;
+            let planted = match self.options.plant_illegal_steps {
+                Some(plant) if !self.plant_fired => plant(step),
+                _ => vec![],
+            };
+            self.plant_fired |= !planted.is_empty();
+            for illegal in &planted {
+                self.protocol
+                    .take_step(illegal)
+                    .map_err(|illegal| illegal.to_string())?;
+            }
+        }
+        Ok(())
     }
     fn check(&self, events: &[Event], scenario: &mut impl Scenario) -> Result<(), String> {
         let world = self.world();

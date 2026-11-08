@@ -10,6 +10,9 @@ mod host_conformance;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
+#[path = "../../../scenarios/sim/trace_check/mod.rs"]
+mod sim_trace_check;
+mod trace_check;
 mod workload;
 
 /// A scenario's ending: its trace hash, and what failed if something did.
@@ -36,7 +39,10 @@ pub struct Entry {
 }
 
 fn every_scenario() -> impl Iterator<Item = &'static Entry> {
-    sim_foundation::SCENARIOS.iter().chain(host_conformance::SCENARIOS)
+    sim_foundation::SCENARIOS
+        .iter()
+        .chain(host_conformance::SCENARIOS)
+        .chain(sim_trace_check::SCENARIOS)
 }
 
 fn known_failing(name: &str) -> Option<&'static host_conformance::KnownFailing> {
