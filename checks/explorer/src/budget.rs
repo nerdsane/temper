@@ -8,9 +8,12 @@ use std::os::fd::{FromRawFd, RawFd};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use stateright::{Checker, Model, Property};
-use temper_check::explorer::report::Ending;
+use temper_check::explorer::report::{BudgetKind, Ending, RefusedSend};
 use temper_check::explorer::search::{Shortcut, search};
-use temper_step::explore::{Instance, RecordSlots};
+use temper_ir::limits::BYTES_PER_EXPLORED_STATE;
+use temper_step::explore::{
+    AppFacts, ExploreStep, FollowOn, Instance, PendingRow, RecordSlots, Renaming, RuleAt, RuleFacts, RuleKind, Taken,
+};
 
 use crate::compare::{Log, no_limits};
 use crate::fixtures::registry::{
@@ -64,6 +67,167 @@ pub fn heap_during<T>(work: impl FnOnce() -> T) -> (T, u64) {
     let highest = HIGHEST.load(Ordering::Relaxed);
     (result, highest.saturating_sub(before) as u64)
 }
+
+/// A line of states, and then `fan` more after the last of them, all one level. A state from `refused_from`
+/// on has `rows` journal-only sends its receiver refuses. A refused send leaves the state as it was, so it is
+/// only ever a state seen again, and all it adds is the run the report keeps.
+struct Refusals {
+    line: u32,
+    fan: u32,
+    refused_from: u32,
+    rows: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RefusalMove {
+    Next(u32),
+    Deliver(u32),
+}
+
+impl ExploreStep for Refusals {
+    type State = u32;
+    type Move = RefusalMove;
+    type Value = i64;
+
+    fn facts(&self) -> AppFacts<i64> {
+        AppFacts {
+            record_types: Vec::new(),
+            messages: Vec::new(),
+            actions: vec!["next".to_string(), "deliver".to_string()],
+            action_inputs: Vec::new(),
+            branches: Vec::new(),
+            inputs: Vec::new(),
+            rules: vec![RuleFacts {
+                name: "holds".to_string(),
+                kind: RuleKind::Safety,
+                mentions: Vec::new(),
+                compares: Vec::new(),
+            }],
+        }
+    }
+
+    fn start(&self, _: &Instance<i64>) -> Vec<u32> {
+        vec![0]
+    }
+
+    fn app_moves(&self, _: &Instance<i64>, state: &u32, moves: &mut Vec<RefusalMove>) {
+        let last = self.line - 1;
+        if *state < last {
+            moves.push(RefusalMove::Next(state + 1));
+        } else if *state == last {
+            moves.extend((self.line..self.line + self.fan).map(RefusalMove::Next));
+        }
+    }
+
+    fn pending(&self, state: &u32, rows: &mut Vec<PendingRow<RefusalMove>>) {
+        if *state >= self.refused_from {
+            rows.extend((0..self.rows).map(|row| PendingRow {
+                follow_on: FollowOn::Timer,
+                position: 0,
+                held: false,
+                journal_only: Some("a seat may be past taking this".to_string()),
+                delivers: RefusalMove::Deliver(row),
+            }));
+        }
+    }
+
+    fn step(&self, state: &u32, one_move: &RefusalMove, taken: &mut Taken) -> Option<u32> {
+        match one_move {
+            RefusalMove::Next(next) => Some(*next),
+            RefusalMove::Deliver(_) => {
+                taken.refuse_send();
+                Some(*state)
+            }
+        }
+    }
+
+    fn action_of(&self, one_move: &RefusalMove) -> usize {
+        usize::from(matches!(one_move, RefusalMove::Deliver(_)))
+    }
+
+    fn rule_at(&self, _: usize, _: &u32) -> RuleAt {
+        RuleAt::Holds
+    }
+
+    fn encode(&self, state: &u32, _: &Renaming, bytes: &mut Vec<u8>) {
+        bytes.extend(state.to_le_bytes());
+    }
+
+    fn decode(&self, bytes: &[u8]) -> Option<u32> {
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    }
+
+    fn rename_move(&self, one_move: &RefusalMove, _: &Renaming) -> RefusalMove {
+        *one_move
+    }
+}
+
+/// A refused send is a state seen again, which stores no state, but the report keeps its run. So the budget
+/// has to count that, and by then the run has to exist in the count: the runs are built once the levels are
+/// over, after the last time the budget is read.
+pub fn a_refused_send_spends_what_it_keeps(log: &mut Log) {
+    let instance = Instance {
+        records: Vec::new(),
+        inputs: Vec::new(),
+    };
+    let run = |fixture: Refusals| heap_during(|| search(&fixture, &instance, Some(0), Shortcut::None, &no_limits()));
+    let on_a_line = |line: u32, rows: u32| Refusals {
+        line,
+        fan: 0,
+        refused_from: 0,
+        rows,
+    };
+    let (plain, _) = run(on_a_line(200, 0));
+    let (refused, heap) = run(on_a_line(200, 4));
+    let (plain, refused) = (plain.report, refused.report);
+    let held = refused.refused_sends.iter().map(|send| {
+        let sentence = send.journal_only.as_ref().map_or(0, String::len);
+        let moves = send.run.moves.len() * size_of::<RefusalMove>();
+        size_of::<RefusedSend<RefusalMove>>() + sentence + send.run.start.len() + moves
+    });
+    let held = held.sum::<usize>() as u64;
+    log.check(
+        plain.ending == Ending::Exhausted
+            && refused.ending == Ending::Exhausted
+            && plain.states == refused.states
+            && refused.stored_bytes >= plain.stored_bytes + held
+            && refused.stored_bytes <= heap,
+        format!(
+            "the same {} states with {} refused sends: the budget's count goes from {} to {}, at least the {held} their \
+             runs hold, and no more than the heap's {heap}",
+            refused.states,
+            refused.refused_sends.len(),
+            plain.stored_bytes,
+            refused.stored_bytes
+        ),
+    );
+    let limit = BYTES_PER_EXPLORED_STATE.value().0;
+    let one_wide_level = Refusals {
+        line: 500,
+        fan: 200,
+        refused_from: 500,
+        rows: 100,
+    };
+    for (what, fixture) in [("a long line", on_a_line(2_000, 4)), ("one wide level", one_wide_level)] {
+        let (searched, heap) = run(fixture);
+        let stored = u64::from(searched.store.len()).max(1);
+        log.check(
+            searched.report.out_of_budget() == Some(BudgetKind::BytesPerState)
+                && heap / stored < HEAP_OVER_THE_COUNT * limit,
+            format!(
+                "{what}, its sends refused: {}, with {stored} states stored and {} refused sends kept: {} bytes of heap \
+                 per state stored, and {} by the budget, whose limit is {limit}",
+                searched.report.ending_line(),
+                searched.report.refused_sends.len(),
+                heap / stored,
+                searched.report.stored_bytes / stored
+            ),
+        );
+    }
+}
+
+/// The budget counts what a list holds, and the heap has what the list reserved besides.
+const HEAP_OVER_THE_COUNT: u64 = 2;
 
 /// The protocol both are counted on: the registry with more records than a rule asks for, so that
 /// start-up is lost in the search.

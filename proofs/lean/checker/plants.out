@@ -55,10 +55,12 @@ caught  a-wrong-read-is-one-value-per-model: breaks sameWrongRead_is_not_sound
 caught  equation-between-two-sorts: breaks sortOf_eq_inv
 caught  ite-with-branches-of-two-sorts: breaks meaning_sorted
 caught  a-read-at-a-key-of-any-sort: breaks meaning_sorted
+caught  a-constructor-said-twice-counts: breaks constructor_said_twice_is_refused
+caught  dt-inst-reads-the-first-field-twice: breaks dtInst_is_sound
 caught  a-datatype-with-no-finite-value-counts: breaks value_of_declared
 caught  a-symbol-of-an-undeclared-sort: breaks declared_of_symbol
 caught  a-record-holding-a-map-has-no-value: breaks record_holding_a_map_has_a_model
-caught  no-check-of-the-signature: breaks accepted_question_has_a_model
+caught  no-check-of-the-signature: breaks accepted_signature_has_a_model
 caught  a-row-with-no-theorem: breaks every_rule_is_sound
 caught  a-row-dropped-from-the-theorem: breaks every_rule_is_sound
 caught  a-step-in-a-scope-rests-on-nothing: breaks conclude
@@ -78,4 +80,4 @@ caught  resolution-on-a-pivot-that-is-no-formula: disagrees with the Rust checke
 caught  a-reading-of-a-witness-of-an-open-formula: disagrees with the Rust checker in Replay.Steps
 caught  a-binder-may-repeat-a-variable: disagrees with the Rust checker in Replay.Steps
 caught  cong-on-a-purified-term: disagrees with the Rust checker in Replay.Steps
-80 of 80 plants caught
+82 of 82 plants caught
