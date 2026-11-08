@@ -1,23 +1,29 @@
 #!/usr/bin/env bash
 # Every function in kernel code runs in at least one check: the compiler's own coverage, summed over
-# every scenario on a few seeds and the scripts named below. A function ran if any instance of it ran,
-# and a closure is part of the function around it. The tree is also built with every feature on, so a
-# function behind a switch no check turns on is counted, and found not to have run.
+# every scenario on a few seeds and every script in checks/ but those named below as running none. A
+# function ran if any instance of it ran, and a closure is part of the function around it. The tree is
+# also built with every feature on, so a function behind a switch no check turns on is counted, and
+# found not to have run.
 #
 # no-unrun-code/not-yet-run.txt names what was already there and unrun when this check landed. A function
 # it does not name fails, and a line stays only until its function runs or goes: promises/held.txt holds
 # this row until the list is empty. Exit 1 means a function ran in no check, and exit 2 that this could
 # not tell.
 #
-# What this can't see: two functions a macro makes on one source line count as one, and a script that
-# runs kernel code but is not named below counts for nothing, so what only it runs fails here until it is.
+# What this can't see: two functions a macro makes on one source line count as one, and what a script
+# named below runs counts for nothing.
 # covers = ["C-14"]
 # route = "structure"
 set -uo pipefail
 
-# The scripts that run kernel code themselves, each of which must pass where this runs. A scenario needs
-# no line here. 48-explorer-search runs some too, but it reads a hardware counter not every host has.
-run_kernel_code=(43-small-checker 48-explorer-follow-ons 48-typed-ids 49-ir-vocabulary)
+# Scripts that only read or build the tree, or that run nothing but scenarios and models, which is why
+# they are not run again here. A script not named here runs, so a new check counts from its first day.
+run_no_kernel_code=(
+    10-build 20-lint 40-core-build 41-crate-graph 42-no-escapes 43-no-issuer 43-one-way-out 45-app-input
+    45-assertion-backends 46-limits 47-determinism 47-ir-encoding-proof 48-scope 49-one-owner 50-ledger 60-dst
+    61-no-unrun-code 70-plants 71-trace-check-canaries 72-trace-check-against-the-model 80-largest-future
+    81-lines-and-packages
+)
 seeds="1 2 3"
 list=checks/no-unrun-code/not-yet-run.txt
 
@@ -72,11 +78,15 @@ done <"$work/scenarios" >"$work/runs"
 (cd "$work/empty" && xargs -P "$(nproc)" -L 1 env -i "LLVM_PROFILE_FILE=$LLVM_PROFILE_FILE" "$scenarios" --run \
     <"$work/runs" >/dev/null 2>&1)
 
-for script in "${run_kernel_code[@]}"; do
-    "checks/$script" >"$work/said" 2>&1 || {
-        tail -n 20 "$work/said" >&2
-        cannot_tell "checks/$script did not pass, so what it runs is not known"
-    }
+# Whether each passes is its own result, and what it ran before it failed still ran. But what looks unrun
+# below may be what a failed one would have run.
+did_not_pass=()
+for path in checks/*; do
+    script="$(basename "$path")"
+    if [ ! -f "$path" ] || [ ! -x "$path" ] || [[ " ${run_no_kernel_code[*]} " == *" $script "* ]]; then
+        continue
+    fi
+    "$path" >/dev/null 2>&1 || did_not_pass+=("$script")
 done
 
 # Only now, so nothing above runs what only this build turns on. Its code is counted and never run.
@@ -153,5 +163,8 @@ echo "no-unrun-code: $ran of $(wc -l <"$work/functions") functions in kernel cod
 if [ -n "$not_listed" ]; then
     echo "no-unrun-code: these functions ran in no check. Run each in one, or delete it:"
     sed 's/^/  /' <<<"$not_listed"
+    if [ "${#did_not_pass[@]}" -gt 0 ]; then
+        cannot_tell "these checks did not pass here and may have run them: ${did_not_pass[*]}"
+    fi
     exit 1
 fi
