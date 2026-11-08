@@ -485,10 +485,10 @@ fn stop_short<T>(refusal: Refusal) -> Step<Decided<T>> {
 /// the move by this name, and over solver terms it stays what stopped the formula. A time the calendar can't
 /// say is the move's and no effect's, so it stays as it is.
 fn cannot_apply(effect: &Name, why: StepError) -> StepError {
-    match why {
-        StepError::TimeOffTheCalendar => why,
-        _ => StepError::EffectCannotApply { effect: effect.clone() },
+    if matches!(why, StepError::TimeOffTheCalendar) {
+        return why;
     }
+    StepError::EffectCannotApply { effect: effect.clone() }
 }
 
 /// A first record of a type: its declared initial values and the commit's time as both stamps. Effects
