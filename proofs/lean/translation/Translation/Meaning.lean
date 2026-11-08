@@ -112,7 +112,7 @@ def FollowOn.stops (followOn : FollowOn) (view : MoveSlot → Row) (after : Row)
     | .timer _ wait => wait.stops (moveView after (view .input) (view .context))
     | .intent _ => false
     | .message _ to _ => to.stops view
-    | .call _ => false
+    | .call request _ => request.2.stops view
 
 /-- Does anything this move evaluates stop: its guard, an effect, or a follow-on's values? -/
 def Action.stops (action : Action) (view : MoveSlot → Row) : Bool :=
@@ -125,11 +125,12 @@ def Action.goesThrough (action : Action) (view : MoveSlot → Row) : Bool :=
   action.guard.eval view && !action.stops view
 
 /-- A follow-on waiting in a commit: its values are fixed when the commit that armed it runs, a timer's
-`wait` here holding its due time and a message's `to` the record it goes to. `sender` is the record whose
-commit armed it. -/
+`wait` here holding its due time, a message's `to` the record it goes to and a call's request what it sends.
+`senderType` and `sender` are the record whose commit armed it. -/
 structure Queued where
   name : String
-  kind : FollowOnKind Int Nat
+  kind : FollowOnKind Int Nat RequestValue
+  senderType : String
   sender : Nat
   input : Row
 
@@ -185,7 +186,7 @@ def allowedView (world : World) (move : Attempt) : Option (MoveSlot → Row) :=
 /-- A follow-on's values in the commit that arms it. A guard, an effect and a follow-on's input read the
 records as they were before the move. A timer's wait is the one thing read later, on `after`, the record as
 the move leaves it, since a first move arms a timer on a record that did not exist before it. -/
-def arm (view : MoveSlot → Row) (after : Row) (ownId : Nat) (followOn : FollowOn) : Queued where
+def arm (view : MoveSlot → Row) (after : Row) (ownType : String) (ownId : Nat) (followOn : FollowOn) : Queued where
   name := followOn.name
   kind :=
     match followOn.kind with
@@ -193,9 +194,31 @@ def arm (view : MoveSlot → Row) (after : Row) (ownId : Nat) (followOn : Follow
       .timer fires (view .context nowField + wait.eval (moveView after (view .input) (view .context)))
     | .intent action => .intent action
     | .message action to paths => .message action (to.eval view) paths
-    | .call paths => .call paths
+    | .call request paths => .call ⟨request.1, request.2.eval view⟩ paths
+  senderType := ownType
   sender := ownId
   input := applyEffects followOn.input view blankRow
+
+/-- The rows a move's commit arms, in the order its action declares them. -/
+def armedBy (move : Attempt) (view : MoveSlot → Row) : List Queued :=
+  move.action.followOns.map
+    (arm view (applyEffects move.action.effects view (view .record)) move.action.recordType move.target)
+
+/-- Is this follow-on a timer? -/
+def FollowOnKind.isTimer {Wait To Request : Type} : FollowOnKind Wait To Request → Bool
+  | .timer _ _ => true
+  | _ => false
+
+/-- This new arming replaces that row: both are of one timer, on one record. Nothing but a timer is replaced. -/
+def Queued.replaces (armed queued : Queued) : Bool :=
+  armed.kind.isTimer && queued.kind.isTimer && armed.name == queued.name &&
+    armed.senderType == queued.senderType && armed.sender == queued.sender
+
+/-- One row joins the queue. A record holds one arming per timer (`LogSoFar::timers` and `follow_timers` in
+`temper-kernel`), so a timer armed again leaves no row of its last arming, which then never fires (S-WORK-02).
+A later one of a move's own follow-ons replaces an earlier one the same way. -/
+def enqueue (pending : List Queued) (armed : Queued) : List Queued :=
+  pending.filter (fun queued => !armed.replaces queued) ++ [armed]
 
 /-- One table with one row replaced. -/
 def putRow (records : String → Nat → Option Row) (recordType : String) (id : Nat) (row : Row) :
@@ -208,15 +231,15 @@ def tryMove (world : World) (move : Attempt) : World :=
   match allowedView world move with
   | none => world
   | some view =>
-    let after := applyEffects move.action.effects view (view .record)
-    { records := putRow world.records move.action.recordType move.target after
-      pending := world.pending ++ move.action.followOns.map (arm view after move.target) }
+    { records := putRow world.records move.action.recordType move.target
+        (applyEffects move.action.effects view (view .record))
+      pending := (armedBy move view).foldl enqueue world.pending }
 
 /-- Is a follow-on due, by the context's time? Only a timer waits for one. -/
 def isDue (queued : Queued) (context : Row) : Bool :=
   match queued.kind with
   | .timer _ dueAt => decide (dueAt ≤ context nowField)
-  | .intent _ | .message _ _ _ | .call _ => true
+  | .intent _ | .message _ _ _ | .call _ _ => true
 
 /-- The world with a step's follow-on taken off the queue. A delivered follow-on and a given-up
 follow-on are both over, whether or not the move they lead to is refused. -/
@@ -237,9 +260,9 @@ def OutcomePaths.on (paths : OutcomePaths) : Outcome → Option String
 
 /-- The action an end other than delivery runs. A timer and an intent declare no paths, so that end writes
 no record of the app. -/
-def FollowOnKind.pathOn {Wait To : Type} : FollowOnKind Wait To → Outcome → Option String
+def FollowOnKind.pathOn {Wait To Request : Type} : FollowOnKind Wait To Request → Outcome → Option String
   | .timer _ _, _ | .intent _, _ => none
-  | .message _ _ paths, outcome | .call paths, outcome => paths.on outcome
+  | .message _ _ paths, outcome | .call _ paths, outcome => paths.on outcome
 
 /-- What a follow-on's delivery runs: the action, the record and the input. An outside answer is what came
 back, and a call with no `applied` path moves nothing when it is answered. -/
@@ -248,7 +271,7 @@ def Queued.delivery (queued : Queued) (answer : Row) : Option (String × Nat × 
   | .timer fires _ => some (fires, queued.sender, queued.input)
   | .intent action => some (action, queued.sender, queued.input)
   | .message action to _ => some (action, to, queued.input)
-  | .call paths => paths.applied.map fun action => (action, queued.sender, answer)
+  | .call _ paths => paths.applied.map fun action => (action, queued.sender, answer)
 
 /-- The move a step tries, if it leads to one. Every kind of step leads to a move on the same
 footing: a follow-on is a separate later move, with no special treatment (S-WORK-12). An end other than
@@ -295,7 +318,7 @@ def returnedOutcome (world : World) (next : Step) (applied : Bool) : List Queued
       match queued.kind with
       | .message _ _ paths =>
         match if applied then paths.applied else paths.refused with
-        | some path => [⟨queued.name, .intent path, queued.sender, blankRow⟩]
+        | some path => [⟨queued.name, .intent path, queued.senderType, queued.sender, blankRow⟩]
         | none => []
       | _ => []
     | none => []
@@ -326,8 +349,16 @@ def Ends (world : World) (next : Step) (queued : Queued) : Prop :=
     world.pending[position]? = some queued ∧ isDue queued context = true
   | _ => False
 
-/-- Everything queued ends, by being delivered or in another outcome. It says nothing about what a
-person or an agent does.
+/-- The step commits a move that arms this row's timer again on its record, so the row is over and never
+fires (S-WORK-02). -/
+def Replaces (app : App) (world : World) (next : Step) (queued : Queued) : Prop :=
+  ∃ move view, attemptOf app world next = some move ∧
+    allowedView (takeFollowOn world next) move = some view ∧
+    ∃ armed ∈ armedBy move view, armed.replaces queued = true
+
+/-- Everything queued ends, by being delivered or in another outcome, unless a later arming of its timer
+replaces it first. It says nothing about what a person or an agent does: nothing makes anyone arm a timer again,
+and a run on which someone keeps doing it meets this, with no fire ever owed.
 
 This is what a liveness rule assumes here, and it is stronger than the one fairness predicate that
 landed, `run_is_fair` in `crates/temper-step/src/explore.rs`. That one owes no row that is held and no
@@ -336,7 +367,8 @@ every row to end. A run the explorer calls fair because a row waits for a releas
 predicate, so a liveness proof here says nothing about it. `Translation.lean` says what that leaves. -/
 def EverythingQueuedEnds (app : App) (run : Nat → Step) : Prop :=
   ∀ n queued, queued ∈ (worldAt app run n).pending →
-    ∃ m, n ≤ m ∧ Ends (worldAt app run m) (run m) queued
+    ∃ m, n ≤ m ∧
+      (Ends (worldAt app run m) (run m) queued ∨ Replaces app (worldAt app run m) (run m) queued)
 
 /-- No step of this run is a give-up, so every follow-on on it that ends is delivered. S-VERIFY-03 lets a
 liveness proof assume no such thing. A rule that rests on a timer holds only with it, which is
@@ -364,7 +396,7 @@ def stepRuleSays (holds : Expr BeforeAndAfter .bool) (ofNewRecord : Expr OneReco
   | none, after => ofNewRecord.eval (oneRecordView after)
 
 /-- What each rule kind claims. Rules hold on every run, for any number of records. A liveness
-rule is about every run on which everything queued ends. -/
+rule is about every run on which everything queued ends or is replaced. -/
 def Rule.HoldsOnEveryRun (app : App) : Rule → Prop
   | .singleRecord recordType holds _ =>
     ∀ run n id row, (worldAt app run n).records recordType id = some row →

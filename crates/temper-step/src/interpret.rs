@@ -46,8 +46,49 @@ pub struct Frame<'a, T> {
 }
 
 impl<'a, T> Frame<'a, T> {
+    /*@
+    /// The app this frame's expressions are of.
+    pub closed spec fn reads_app(&self) -> App {
+        *self.app
+    }
+
+    /// The records `Expr::Table` reads.
+    pub closed spec fn reads_tables(&self) -> Tables<T> {
+        *self.tables
+    }
+
+    /// The records `Expr::NextTable` reads, if it can.
+    pub closed spec fn reads_next(&self) -> Option<Tables<T>> {
+        match self.next_tables {
+            Some(tables) => Some(*tables),
+            None => None,
+        }
+    }
+
+    /// The record `Expr::This` reads and its id, if it can.
+    pub closed spec fn reads_own(&self) -> Option<(T, T)> {
+        match (self.this, self.this_id) {
+            (Some(this), Some(id)) => Some((*this, *id)),
+            _ => None,
+        }
+    }
+
+    /// No binder holds anything yet.
+    pub closed spec fn binds_nothing(&self) -> bool {
+        self.bound is None
+    }
+    @*/
+
     /// `Expr::Table` reads `tables`, and nothing else can be read until a method below adds it.
-    pub fn over(app: &'a App, tables: &'a Tables<T>) -> Self {
+    pub fn over(app: &'a App, tables: &'a Tables<T>) -> Self /*@ named fresh @*/
+    /*@
+        ensures
+            fresh.reads_app() == *app,
+            fresh.reads_tables() == *tables,
+            fresh.reads_next() is None,
+            fresh.reads_own() is None,
+            fresh.binds_nothing(),
+    @*/ {
         Self {
             app,
             tables,
@@ -59,7 +100,15 @@ impl<'a, T> Frame<'a, T> {
     }
 
     /// `Expr::This` reads this record, and a child's id is made from this id.
-    pub fn reading_this(self, this: &'a T, id: &'a T) -> Self {
+    pub fn reading_this(self, this: &'a T, id: &'a T) -> Self /*@ named it_reads @*/
+    /*@
+        ensures
+            it_reads.reads_app() == self.reads_app(),
+            it_reads.reads_tables() == self.reads_tables(),
+            it_reads.reads_next() == self.reads_next(),
+            it_reads.reads_own() == Some((*this, *id)),
+            it_reads.binds_nothing() == self.binds_nothing(),
+    @*/ {
         Self {
             this: Some(this),
             this_id: Some(id),
@@ -68,7 +117,15 @@ impl<'a, T> Frame<'a, T> {
     }
 
     /// `Expr::NextTable` reads these tables: a step rule's records after the move.
-    pub fn reading_next(self, next_tables: &'a Tables<T>) -> Self {
+    pub fn reading_next(self, next_tables: &'a Tables<T>) -> Self /*@ named it_reads @*/
+    /*@
+        ensures
+            it_reads.reads_app() == self.reads_app(),
+            it_reads.reads_tables() == self.reads_tables(),
+            it_reads.reads_next() == Some(*next_tables),
+            it_reads.reads_own() == self.reads_own(),
+            it_reads.binds_nothing() == self.binds_nothing(),
+    @*/ {
         Self {
             next_tables: Some(next_tables),
             ..self
@@ -342,7 +399,7 @@ fn bound_value<T: Clone>(frame: &Frame<'_, T>, name: &Name) -> Step<T> {
 
 /*@ verus! { @*/
 
-fn table_of<'t, T>(tables: &'t Tables<T>, record: &Name) -> Step<&'t T> {
+pub(crate) fn table_of<'t, T>(tables: &'t Tables<T>, record: &Name) -> Step<&'t T> {
     match tables.get(record) {
         Some(table) => Ok(table),
         None => Err(StepError::NoSuchTable(record.clone())),

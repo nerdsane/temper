@@ -4,7 +4,7 @@ import Witness.Tiny
 
 namespace Translation.Witness.LivenessAsksOnePath
 
-def bank : FollowOn := ⟨"bank", .call ⟨some "finish", some "finish", none, none⟩, []⟩
+def bank : FollowOn := ⟨"bank", .call noRequest ⟨some "finish", some "finish", none, none⟩, []⟩
 def requestWithCall : Action := firstMoveOn "T" "request" [setStatus "Waiting"] [bank]
 def finish : Action := laterMove "finish" ["Waiting"] [setStatus "Finished"]
 def app : App := ⟨[requestWithCall, finish]⟩
@@ -18,7 +18,7 @@ theorem nothing_happens_after_the_end (later : Nat) (atLeast : 2 ≤ later) :
 
 def armed : Queued :=
   let view := moveView blankRow blankRow blankRow
-  arm view (applyEffects requestWithCall.effects view blankRow) 0 bank
+  arm view (applyEffects requestWithCall.effects view blankRow) "T" 0 bank
 
 theorem the_end_ends_everything : EverythingQueuedEnds app callEndsUnknown :=
   everything_ends_if_the_one_follow_on_ends nothing_happens_after_the_end (queued := armed) rfl

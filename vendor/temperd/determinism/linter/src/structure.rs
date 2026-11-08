@@ -101,8 +101,16 @@ const SIMULATOR: &[Rule] = &[
         "std::io::stdio::_print",
         "std::io::Write",
         "std::panic::catch_unwind",
+        "std::sync::poison::mutex::Mutex",
+        "std::sync::poison::mutex::MutexGuard",
+        "std::sync::poison::PoisonError",
     ]),
     ListedReach(&[
+        "temper_io::net::NetError",
+        "temper_io::net::Network",
+        "temper_io::net::Pending",
+        "temper_io::net::Protection",
+        "temper_io::net::Stream",
         "temper_sim",
         "temperd_dst",
         "temperd_execution::actor::Actor",
@@ -146,6 +154,15 @@ const SCENARIOS: &[Rule] = &[
         "std::io::stdio::_print",
     ]),
     ListedReach(&[
+        "temper_egress::client::target::ParseRefused",
+        "temper_egress::client::Client$",
+        "temper_egress::client::Client::over",
+        "temper_egress::client::ClientError",
+        "temper_egress::client::ConnectRefused",
+        "temper_egress::client::Method",
+        "temper_egress::client::Reply",
+        "temper_egress::door",
+        "temper_io::net::Network",
         "temper_sim",
         "temperd_dst::exec::JobKind",
         "temperd_dst::Step",
@@ -467,8 +484,12 @@ fn resolved(cx: &LateContext<'_>, expr: &Expr<'_>) -> Option<DefId> {
     }
 }
 
-/// Whether `real_path` is `path`, or something inside it.
+/// Whether `real_path` is `path`, or something inside it. A path ending in `$` is that
+/// item alone, so a row can name a type and leave out one of its functions.
 fn within(real_path: &str, path: &str) -> bool {
+    if let Some(alone) = path.strip_suffix('$') {
+        return real_path == alone;
+    }
     real_path
         .strip_prefix(path)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))

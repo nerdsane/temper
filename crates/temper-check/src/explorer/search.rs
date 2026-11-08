@@ -127,8 +127,8 @@ pub(super) struct Walk<'a, S: ExploreStep> {
     /// over, after the last read of the budget, so they count from when they are kept. The one run an ending
     /// holds doesn't: it is one run, whatever else the search did.
     refused_bytes: u64,
-    /// The bytes of the largest start state, as each of those runs holds a start state.
-    largest_start: usize,
+    /// What each start state takes in a run, by which start state it is, as each of those runs holds its own.
+    start_bytes: Vec<usize>,
     /// The actions whose claim has a refused run already.
     claim_refused: Vec<bool>,
     /// The range of the last level it finished.
@@ -173,7 +173,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             reads_claims,
             refused_sends: Vec::new(),
             refused_bytes: 0,
-            largest_start: 0,
+            start_bytes: Vec::new(),
             level_start: 0,
             level_end: 0,
             depth: 0,
@@ -247,11 +247,11 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             self.canonicalize(state);
             let best = core::mem::take(&mut self.best);
             let inserted = self.store.insert(&best, None, ordinal_of(ordinal));
-            self.largest_start = self.largest_start.max(best.len());
             self.best = best;
             if inserted == Inserted::Full {
                 return LevelsEnd::Defect(Defect::StoreFull);
             }
+            self.start_bytes.push(self.plain_bytes(state).len());
         }
         self.level_end = self.store.len();
         loop {
@@ -308,8 +308,22 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         true
     }
 
+    /// What a run to this stored state holds of its start state, as `refused_run` will build it. A state that
+    /// isn't stored has no run, and `refused_run` makes that a defect.
+    fn start_bytes_of(&self, index: u32) -> usize {
+        let mut at = index;
+        while let Some((parent, ordinal)) = self.store.came_from(at) {
+            if parent == at {
+                return self.start_bytes.get(place_of(ordinal)).copied().unwrap_or(0);
+            }
+            at = parent;
+        }
+        0
+    }
+
     /// Adds a refused send to the list, and to what the budget counts: the list's entry, the report's, a copy
-    /// of the sentence in each, a start state, and a move for each level down to here and one more.
+    /// of the sentence in each, the start state its run holds, and a move for each level down to here and one
+    /// more.
     fn keep_refused_send(&mut self, index: u32, ordinal: u32, sentence: Option<String>) {
         let sentence_bytes = sentence.as_ref().map_or(0, String::len);
         let moves = self.depth.saturating_add(1);
@@ -318,7 +332,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         let holds = [
             count_of(entries),
             count_of(sentence_bytes.saturating_mul(2)),
-            count_of(self.largest_start),
+            count_of(self.start_bytes_of(index)),
             moves,
         ];
         self.refused_bytes = holds

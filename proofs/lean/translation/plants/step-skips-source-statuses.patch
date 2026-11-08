@@ -1,6 +1,6 @@
 --- a/Translation/Meaning.lean
 +++ b/Translation/Meaning.lean
-@@ -114,7 +114,8 @@
+@@ -172,7 +172,8 @@
    match action.start, stored with
    | .firstMove initial, none => some initial
    | .fromStatuses statuses, some row =>
@@ -9,4 +9,4 @@
 +    some row
    | _, _ => none
  
- /-- What the move sees if it is allowed: it starts and its guard passes. Otherwise it is refused. -/
+ /-- What the move sees if it is allowed: it starts and it goes through. Otherwise it is refused. -/
