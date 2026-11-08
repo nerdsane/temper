@@ -1,11 +1,11 @@
 --- a/Translation/Meaning.lean
 +++ b/Translation/Meaning.lean
-@@ -258,7 +258,7 @@
-       stepRuleSays holds ofNewRecord ((worldAt app run n).records recordType move.target)
-         (applyEffects move.action.effects view (view .record)) = true
-   | .liveness recordType whenever eventually _ =>
--    ∀ run, EverythingQueuedEnds app run → ∀ n id row,
-+    ∀ run, EverythingQueuedEnds app run → ∀ n id row, n = 0 →
-       (worldAt app run n).records recordType id = some row →
-       whenever.eval (oneRecordView row) = true →
-       ∃ m, n ≤ m ∧ ∃ later, (worldAt app run m).records recordType id = some later ∧
+@@ -306,7 +306,7 @@
+ 
+ /-- On this run, from any state where `whenever` holds, `eventually` holds at that state or a later one. -/
+ def LeadsToOn (app : App) (run : Nat → Step) (whenever eventually : TablesExpr) : Prop :=
+-  ∀ n, whenever.Holds (worldAt app run n).records →
++  ∀ n, n = 0 → whenever.Holds (worldAt app run n).records →
+     ∃ m, n ≤ m ∧ eventually.Holds (worldAt app run m).records
+ 
+ /-- What a step rule says of one committed move: `stored` is what the move's record held before it,

@@ -23,6 +23,12 @@ use temper_ir::verdict_record::{
 };
 use temper_kernel::admitted::{Load, Standing, decide_load, verdicts_among};
 
+/// Every version of the proof checker a release has named, with its rule table's hash, oldest first, and the
+/// same for B-04's budget. A row never changes: new values take a new version in `THIS_RELEASE`, which
+/// re-admits every app (S-EVOLVE-12), and a new row here, so a new hash under an old version fails.
+const CHECKER_RELEASES: [(u64, &str); 1] = [(1, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674")];
+const BUDGET_RELEASES: [(u64, &str); 1] = [(1, "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5")];
+
 const BUNDLE: &str = "ab01";
 const OTHER: &str = "cd02";
 
@@ -126,8 +132,28 @@ fn hash_holds_the_ir_version(findings: &mut Vec<String>) {
     }
 }
 
+/// This release's version and hash are the newest pair this check holds, and the versions only rise.
+fn pair_is_held(what: &str, held: &[(u64, &str)], version: u64, hash: &str, findings: &mut Vec<String>) {
+    if !held.windows(2).all(|rows| rows[0].0 < rows[1].0) {
+        findings.push(format!("the versions this check holds for {what} do not rise: {held:?}"));
+    }
+    if held.last() != Some(&(version, hash)) {
+        findings.push(format!(
+            "this release's key names {what} version {version} with hash {hash}, and the newest pair this check holds is {:?}: a new hash needs a new version, which re-admits every app, and a new row in checks/admission-binary/fixtures.rs",
+            held.last()
+        ));
+    }
+}
+
 /// The key serve reads is the key of the checker admission runs.
 fn checker_is_the_releases(findings: &mut Vec<String>) {
+    pair_is_held(
+        "the proof checker",
+        &CHECKER_RELEASES,
+        THIS_RELEASE.proof_checker,
+        PROOF_CHECKER_TABLE,
+        findings,
+    );
     let checker = this_checker();
     let version = format!("small-checker-{}", THIS_RELEASE.proof_checker);
     if checker.version != version || checker.table.hex() != PROOF_CHECKER_TABLE {
@@ -143,6 +169,13 @@ fn checker_is_the_releases(findings: &mut Vec<String>) {
 /// admission can finish. Values that move with the key standing would leave old verdicts reading as this
 /// version's, with no re-admission, and the same key recomputing to something else.
 fn budget_is_the_releases(findings: &mut Vec<String>) {
+    pair_is_held(
+        "the budget",
+        &BUDGET_RELEASES,
+        THIS_RELEASE.calibration,
+        CALIBRATED_VALUES,
+        findings,
+    );
     let values = [
         CVC5_WORK.value().0,
         Z3_WORK.value().0,

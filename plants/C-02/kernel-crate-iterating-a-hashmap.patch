@@ -1,0 +1,14 @@
+check: 47-determinism
+why: no trick: a kernel crate that no linted crate links was never read.
+
+diff --git a/crates/temper-egress/src/lib.rs b/crates/temper-egress/src/lib.rs
+index 835d4df..d711e32 100644
+--- a/crates/temper-egress/src/lib.rs
++++ b/crates/temper-egress/src/lib.rs
+@@ -2,2 +2,6 @@
+ 
++pub fn audit_read(m: &std::collections::HashMap<u64, u64>) -> Option<u64> {
++    m.keys().next().copied()
++}
++
+ pub mod client;

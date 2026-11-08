@@ -6,6 +6,7 @@
 //! can stop a key's form being taken: such a key sorts first, and encoding the whole refuses it. Lookups
 //! compare keys one by one, since a map in an IR value is short.
 
+use alloc::vec;
 use alloc::vec::Vec;
 use core::slice;
 
@@ -329,6 +330,16 @@ impl<'a, K, V> IntoIterator for &'a SortedMap<K, V> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.entries.iter()
+    }
+}
+
+/// Its entries, in the map's own order.
+impl<K, V> IntoIterator for SortedMap<K, V> {
+    type Item = (K, V);
+    type IntoIter = vec::IntoIter<(K, V)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
     }
 }
 

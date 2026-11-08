@@ -1,5 +1,5 @@
-//! What each backend really heard, from real runs of the simulator with every fault on. The binary
-//! `assertion-report` prints this, and `checks/45-assertion-backends` reads it.
+//! What each backend really heard, from real runs of the simulator with every fault on. This package's
+//! binary prints this, and `checks/45-assertion-backends` reads it.
 //!
 //! Both backends hear one run through the library. Hyp's end of the socket is a buffer here, so what
 //! it heard can be read back and held against what the simulator evaluated.
