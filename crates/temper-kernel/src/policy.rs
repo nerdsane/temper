@@ -12,13 +12,13 @@ use core::fmt::Debug;
 
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::policy::{ActionRef, Grantable};
-use temper_ir::kinds::principal::{CallerKind, Cause};
-use temper_ir::values::{Name, OpaqueId, Value};
+use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved};
 
 /// The keys of a policy request, and whatever else the evaluator's own form of a request names beside them.
 /// A record's field or an input's key named like one of these changes nothing.
-pub const REQUEST_KEYS: [&str; 6] = ["principal", "acting_for", "cause", "action", "resource", "input"];
+pub const REQUEST_KEYS: [&str; 7] = ["principal", "acting_for", "cause", "now", "action", "resource", "input"];
 
 /// Who a move acts for, always there: a person, or a value that says there is none.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +44,33 @@ impl Authority {
     pub const fn of(grants: Vec<HeldGrant>) -> Self {
         Self { grants }
     }
+
+    /// The principal as a request holds it: its groups and roles come from these grants and nothing else.
+    fn principal(&self, who: &Principal) -> RequestPrincipal {
+        let mut groups = Vec::new();
+        let mut roles = Vec::new();
+        for grant in self.grants.iter().filter(|grant| grant.holder == *who.id()) {
+            match &grant.gives {
+                Grantable::Group(group) => groups.push(group.0.clone()),
+                Grantable::Role(role) => roles.push(role.0.clone()),
+                Grantable::ConsequenceClass(_)
+                | Grantable::KeyUse { .. }
+                | Grantable::Ownership
+                | Grantable::Approver => {}
+            }
+        }
+        RequestPrincipal {
+            kind: who.kind(),
+            id: who.id().clone(),
+            groups,
+            roles,
+        }
+    }
+}
+
+fn acting_for(who: &Principal) -> ActingFor {
+    who.acting_for()
+        .map_or(ActingFor::NoPerson, |person| ActingFor::Person(person.clone()))
 }
 
 /// The principal as a request holds it.
@@ -69,6 +96,7 @@ pub struct PolicyRequest {
     pub principal: RequestPrincipal,
     pub acting_for: ActingFor,
     pub cause: Cause,
+    pub now: Time,
     pub action: ActionRef,
     pub resource: RequestResource,
     pub input: BTreeMap<Name, Value>,
@@ -76,7 +104,7 @@ pub struct PolicyRequest {
 
 impl PolicyRequest {
     /// The request for one move the step has computed. A first move's resource is the record it would make.
-    pub fn for_move(one: &Move, action: &Action, before: &ActorRecords, moved: &Moved, _authority: &Authority) -> Self {
+    pub fn for_move(one: &Move, action: &Action, before: &ActorRecords, moved: &Moved, authority: &Authority) -> Self {
         let fields = before
             .record(&action.record, &one.record)
             .or_else(|| moved.next_records().record(&action.record, &one.record));
@@ -85,17 +113,10 @@ impl PolicyRequest {
             Some((key.clone(), value.clone()))
         });
         Self {
-            principal: RequestPrincipal {
-                kind: one.principal.kind(),
-                id: one.principal.id().clone(),
-                groups: Vec::new(),
-                roles: Vec::new(),
-            },
-            acting_for: one
-                .principal
-                .acting_for()
-                .map_or(ActingFor::NoPerson, |person| ActingFor::Person(person.clone())),
+            principal: authority.principal(&one.principal),
+            acting_for: acting_for(&one.principal),
             cause: one.cause,
+            now: one.now.clone(),
             action: ActionRef(one.action.clone()),
             resource: RequestResource {
                 record: action.record.clone(),
@@ -105,6 +126,46 @@ impl PolicyRequest {
             input: input.collect(),
         }
     }
+}
+
+/// One read of one record asked of the app's policy, built only by the kernel (S-POLICY-02). It names no field:
+/// the answer says which of the record's fields this caller may have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadRequest {
+    pub principal: RequestPrincipal,
+    pub acting_for: ActingFor,
+    pub cause: Cause,
+    pub now: Time,
+    pub resource: RequestResource,
+}
+
+impl ReadRequest {
+    /// The request for this caller's read of this record, as it stands.
+    pub fn for_record(
+        who: &Principal,
+        cause: Cause,
+        now: Time,
+        resource: RequestResource,
+        authority: &Authority,
+    ) -> Self {
+        Self {
+            principal: authority.principal(who),
+            acting_for: acting_for(who),
+            cause,
+            now,
+            resource,
+        }
+    }
+}
+
+/// What the door says of one read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadAnswer {
+    /// The fields a statement lets this caller read. A field no statement names is withheld, and none at all
+    /// means the read is refused.
+    Fields(Vec<Name>),
+    /// The policy could not decide, which withholds everything (S-AUTH-11).
+    EngineError { why: String },
 }
 
 /// What the door says of one request.
@@ -123,4 +184,5 @@ pub enum PolicyAnswer {
 /// What answers the kernel's policy requests.
 pub trait PolicyDoor: Debug + Send {
     fn decide(&self, request: &PolicyRequest) -> PolicyAnswer;
+    fn readable(&self, request: &ReadRequest) -> ReadAnswer;
 }
