@@ -875,12 +875,7 @@ impl Engine {
         could_tell: bool,
     ) {
         let snapshot_stored = self.node.status(&activation.actor).built_txid >= 1;
-        self.out.push(Output::StartHook {
-            activation: activation.clone(),
-            snapshot_stored,
-            still_owner,
-            pointer,
-        });
+        drop((snapshot_stored, pointer));
         if still_owner {
             self.tell_core(if could_tell {
                 Event::HookDone(activation)
