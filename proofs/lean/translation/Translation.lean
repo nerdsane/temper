@@ -32,8 +32,8 @@ translation. Those four are what a person must read and agree with. `Main` holds
 translation asks is valid, the rule holds on every run, for any number of records. It covers
 single-record rules with a helper fact, cross-record rules over two different records with a helper
 fact per side, step rules on every move, first moves included, and liveness rules over a one-hop
-outline, on every run on which everything queued ends, however it ends. A liveness rule with no outline
-gets no questions, so it is never proven.
+outline, on every run on which everything queued ends, however it ends, or is replaced by a later arming of its
+timer. A liveness rule with no outline gets no questions, so it is never proven.
 
 A liveness rule here is what `RuleForm::Liveness` is: from any state where `whenever` holds, `eventually`
 holds then or later, over whole tables, with no record of its own. The questions are about one record, so
@@ -50,9 +50,17 @@ asking about delivery alone, with its claim limited to runs with no give-up, as
 `every_open_invoice_settles_while_nothing_gives_up` shows. See "Findings" below.
 
 A move that arrives must not stop. Taking one count of milliseconds from another stops the move below zero, as
-the Rust step does, so each arriving action's question asks that it can't, and
-`an_arriving_move_that_can_stop_has_an_invalid_question` shows one that can. Each question about a move assumes
-the move goes through, so it asks nothing of one that stops.
+the Rust step does, in a guard, an effect or any value it fixes for a follow-on, a call's request included. So each
+arriving action's question asks that it can't, and `an_arriving_move_that_can_stop_has_an_invalid_question` and
+`an_arriving_move_whose_request_can_stop_has_an_invalid_question` show moves that can. Each question about a move
+assumes the move goes through, so it asks nothing of one that stops.
+
+A record holds one arming per timer, so a timer armed again replaces its last arming, which never fires (S-WORK-02,
+`follow_timers` in `temper-kernel`). A person could keep doing that, and the record would wait for ever on a run on
+which everything queued ended or was replaced: `a_timer_armed_again_for_ever_leaves_the_rule_false`. So each move
+that arms the outline's timer must take a waiting record to arrival (`rearmingArrives`), and
+`a_move_that_arms_the_timer_again_has_an_invalid_question` shows one that does not. Only the weaker theorem can
+meet this, since a timer never gets through the main theorem's questions.
 
 `Example` proves rules of all four kinds on one app and shows a false rule whose question is rightly
 invalid. `RealRuns` shows this is not empty: moves commit, a run makes any number of records, a run
@@ -60,11 +68,11 @@ exists on which a waiting record arrives, and every rule kind can be false. It a
 small runs: declared initial values, due times, armed inputs, outside answers, ends by each path, which
 record a follow-on moves, and that a refused move leaves everything as it was.
 
-52 planted bugs under `plants/` each break the proof or `RealRuns`. For 22 of them a witness also
-proves the main claim false under that bug, so no other proof could exist either. A 53rd stays on
-the list because it is not caught: see below. The other 30 are bugs in `Meaning` a proof about rules
+62 planted bugs under `plants/` each break the proof or `RealRuns`. For 24 of them a witness also
+proves the main claim false under that bug, so no other proof could exist either. A 63rd stays on
+the list because it is not caught: see below. The other 38 are bugs in `Meaning` a proof about rules
 need not notice, or that would leave it empty, and they break `RealRuns`, which imports no such proof. The
-author of the proof wrote these plants, six of them from what a reviewer's audit got through, so they
+authors of the proof wrote these plants, many of them from what a reviewer's audit got through, so they
 have had no independent round of their own.
 `check.sh` runs all of this, `plants/RESULTS.txt` keeps where each bug broke the proof, and `AXIOMS.txt`
 keeps the `#print axioms` output of every main theorem. `checks/49-lean-translation` runs `check.sh` on
@@ -72,11 +80,13 @@ every gate run.
 
 `checks/49-lean-meaning` is decision 51's comparison. Apps in this model's part of the IR, which the real
 loader admits, and steps on them go through the real Rust step and through `Meaning`, and after every step
-the two must print the same records, the same queued follow-ons and the same moves that could not run. Eight
+the two must print the same records, the same queued follow-ons and the same moves that could not run. Twelve
 bugs planted in `Meaning` must each make them differ. It compares one move at a time. Of the follow-ons, only a
 timer's fire reaches a Rust move so far (`fire_of` in `temper-kernel`), so which move a row's end leads to is the
-sample program's reading of SPEC, written once more, and that half compares two readings. It says nothing of what
-this model leaves out, and it samples: a difference no sample reaches stays unseen.
+sample program's reading of SPEC, written once more, and that half compares two readings. So does which row an
+arming replaces: `temper-kernel` is not linked, so the sample program writes what `follow_timers` does once more.
+What a row holds, a call's request among it, comes from the real step. The comparison says nothing of what this
+model leaves out, and it samples: a difference no sample reaches stays unseen.
 
 ## What is assumed
 
@@ -97,8 +107,8 @@ this model leaves out, and it samples: a difference no sample reaches stays unse
   with SMT-LIB's integers and Booleans is assumed too.
 - The kernel runs what the model calls a run: one move at a time, each applied once, under one
   bundle. Its log, fence, dedup and delivery are the kernel models' and the simulator's job.
-- For a liveness rule, everything queued ends (`EverythingQueuedEnds`), which says a due timer's time
-  does come. S-VERIFY-03 lets a liveness proof assume only what the kernel does by itself, and this
+- For a liveness rule, everything queued ends or a later arming of its timer replaces it
+  (`EverythingQueuedEnds`), which says a due timer's time does come. S-VERIFY-03 lets a liveness proof assume only what the kernel does by itself, and this
   assumes more than the fairness predicate that landed. `run_is_fair` in
   `crates/temper-step/src/explore.rs` owes no held row and no row behind one, as
   `checks/explorer/src/search_checks.rs` holds: "its release is a person's move". Such a run is fair to
@@ -106,7 +116,9 @@ this model leaves out, and it samples: a difference no sample reaches stays unse
   the difference. S-EVOLVE-15 puts a quarantined record outside every rule, so that case is not unsound.
   S-EVOLVE-15's default of holding an app is another matter: its timers wait for a release, and nothing
   exempts a rule meanwhile. So a liveness rule proven here says nothing of a run on which an app stays
-  held. With no held row the two predicates should agree, and nothing proves that.
+  held. Both predicates count a replaced arming as over: `run_is_fair` knows a row by the move that delivers it,
+  which names its arming, so the next arming is a new row, and `a_replaced_arming_owes_nothing` shows it here.
+  With no held row the two predicates should agree, and nothing proves that.
 - For a liveness rule, the move a path names commits if its status and guard allow it and nothing it evaluates
   stops on a count below zero. A move is refused here only for those, so `ending_action_arrives` shows only
   that it is not refused for them. The real kernel can also refuse it for a reached budget or chain bound
@@ -121,6 +133,8 @@ this model leaves out, and it samples: a difference no sample reaches stays unse
 - The loader's checks: one effect per field, fields of the declared types, status names that exist, a
   first move that sets every field with no declared initial value, a first move that reads no record, and no
   literal count below zero. A row here gives every field a value, so nothing here refuses any of those.
+  `temper-ir` declares a timer once, with what it fires and its wait, and here each follow-on that arms one says
+  them, so two armings of one timer could differ, which only widens the model.
 - That a subtraction of counts lowers to `minusCount`. A time and a count are `.int` here, so nothing here tells
   a count from an integer, and an app written with `minus` on a count would not stop. Nothing lowers the IR to
   this model yet. The comparison's samples write each one by hand, in both forms.
@@ -169,7 +183,8 @@ value, even where it would stop on a count below zero: the real rule check would
   - Created and updated stamps, and `Field.initial` as a field's own: here a first move's action carries
     the whole row it starts from, so two first moves on one type could differ, which only widens the model.
 - Claims and unique keys, policy and principals, doors and module contracts as anything but any
-  input, messages to other apps, timer cancel and replace, deletes, deploys and converters.
+  input, messages to other apps, timer cancel, deletes, deploys and converters. An app that cancels a timer
+  can't be written here, so nothing here is about one.
 - S-VERIFY-03's new default, a cross-record rule that holds only when no message between its records
   is in flight: this model has no in-flight state a rule can name.
 - Value types beyond Booleans, integers, text, statuses and record ids: time, blobs, lists, sets, maps,
@@ -201,7 +216,8 @@ name timers as what carries them, and S-VERIFY-03's planted defect treats an exp
 from a person acting. S-WORK-03's status
 leaves how a give-up closes with Sesh. Giving a timer a give-up action in the IR, or counting these rules as
 proven by the weaker theorem, would each change what SPEC promises, so neither is done here. If Sesh decides
-a rule may rest on a timer with the give-up named in its basis, the theorem for that is already here.
+a rule may rest on a timer with the give-up named in its basis, the theorem for that is already here, and it asks
+that no move can put that timer off while the record waits.
 
 The corpus's `LeadsTo` says a record whose status is in `from` reaches one in `to`, so it is per record.
 `RuleForm::Liveness` is per state and names no record. Its nearest form, "there is a record such that" on both

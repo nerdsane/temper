@@ -121,28 +121,38 @@ structure OutcomePaths where
   unknown : Option String
   refused : Option String
 
+/-- A call's request as an action declares it: one expression of any type, read on the records before the
+move. `FollowOn::OutsideCall` holds one as `request`, and `FollowOn::ModuleCall` as `input`. -/
+abbrev RequestExpr := (t : ValueType) × Expr MoveSlot t
+
+/-- A call's request once a commit has fixed it. -/
+abbrev RequestValue := (t : ValueType) × t.Value
+
 /-- What a follow-on is, as `FollowOn` is in `temper-ir`. The kernel runs it as a separate later move
-(S-WORK-12). `Wait` and `To` are expressions when an action declares it and values once a commit has fixed
-it, so this one shape serves both.
+(S-WORK-12). `Wait`, `To` and `Request` are expressions when an action declares it and values once a commit has
+fixed it, so this one shape serves both.
 
 - A timer fires its action on the record that armed it. Its `wait` is read as the move leaves that record,
   and its due time is the commit's time plus that wait (`timer_due` in `interpret.rs`). It declares no
   outcome paths, so its give-up, when the host stops delivering it, writes no record of the app (S-WORK-03).
+  A record holds one arming per timer, the follow-on's `name`, so arming it again replaces the last (S-WORK-02).
 - An intent is a later move on the same record. It too declares no paths.
 - A message runs its action on the record it names. Its outcome comes back to the sender.
 - A call, outside or to a module, has no action of its own: its answer takes the `applied` path, with the
-  answer as its input, and each other outcome its own path. -/
-inductive FollowOnKind (Wait To : Type) where
+  answer as its input, and each other outcome its own path. The commit evaluates its `request`, which can stop
+  the move, as the Rust step's `plan` does. -/
+inductive FollowOnKind (Wait To Request : Type) where
   | timer (fires : String) (wait : Wait)
   | intent (action : String)
   | message (action : String) (to : To) (paths : OutcomePaths)
-  | call (paths : OutcomePaths)
+  | call (request : Request) (paths : OutcomePaths)
 
 /-- A follow-on an action declares. `input` is what its move gets, fixed by the commit that arms it. A
-timer's `wait` also reads `.record`, there meaning the record after the move. -/
+timer's `wait` also reads `.record`, there meaning the record after the move. A call's move gets its answer, so
+a real call has no `input`: what it sends is its `request`. -/
 structure FollowOn where
   name : String
-  kind : FollowOnKind (Expr MoveSlot .int) (Expr MoveSlot .recordId)
+  kind : FollowOnKind (Expr MoveSlot .int) (Expr MoveSlot .recordId) RequestExpr
   input : List Effect
 
 /-- One row of the app's transition table. -/
