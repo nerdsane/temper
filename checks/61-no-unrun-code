@@ -16,7 +16,7 @@
 set -uo pipefail
 
 # The scripts that run kernel code themselves. A scenario needs no line here.
-run_kernel_code=(43-small-checker 48-explorer-follow-ons 48-typed-ids 49-ir-vocabulary)
+run_kernel_code=(43-small-checker 48-explorer-follow-ons 48-explorer-search 48-typed-ids 49-ir-vocabulary)
 seeds="1 2 3"
 list=checks/no-unrun-code/not-yet-run.txt
 
