@@ -1145,11 +1145,9 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
 /// proof can go through both (C-12). `@this` stands for the question's hash, as a proof in `refused/` has it.
 fn judge(question: &str, proof: &str, lemmas: &[String]) -> Result<(), CouldNotRun> {
     let mut held: Vec<(String, Acceptance)> = Vec::new();
-    for pair in lemmas.chunks(2) {
-        let [lemma_question, lemma_proof] = pair else {
-            say("could not run: a lemma's question with no proof");
-            return Err(CouldNotRun);
-        };
+    let mut rest = lemmas;
+    while let [lemma_question, lemma_proof, others @ ..] = rest {
+        rest = others;
         let lemma_question = read_text(lemma_question)?;
         let lemma_proof = read_text(lemma_proof)?;
         let cited: Vec<Lemma<'_>> = held
@@ -1161,6 +1159,10 @@ fn judge(question: &str, proof: &str, lemmas: &[String]) -> Result<(), CouldNotR
             CouldNotRun
         })?;
         held.push((lemma_question, accepted));
+    }
+    if !rest.is_empty() {
+        say("could not run: a lemma's question with no proof");
+        return Err(CouldNotRun);
     }
     let question = read_text(question)?;
     let proof = read_text(proof)?;
