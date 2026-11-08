@@ -6,8 +6,7 @@
 //! whether it arrived, and it needs none: the entry stays, a later scan sends another wake, and the timer
 //! runs on its owner, which stayed up throughout.
 use super::wake_scripted::{
-    Jobs, WATCHED_MS, Watch, ended, frames_held_back, knows_the_way, scan_at_the_minute, timer_set_on,
-    up_to_the_minute,
+    Jobs, WATCHED_MS, Watch, ended, frames_held_back, knows_the_way, scan_at_the_minute, timer_set_on, up_to_the_minute,
 };
 use crate::Ending;
 use temper_sim::{Failure, FaultKind, Sim, Step};
