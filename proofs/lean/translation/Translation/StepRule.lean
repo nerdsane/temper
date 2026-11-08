@@ -21,13 +21,13 @@ theorem step_rule_holds {app : App} {recordType : String} {holds : Expr BeforeAn
   have sameRecords : (takeFollowOn world (run n)).records = world.records :=
     taking_a_follow_on_keeps_the_records world (run n)
   rw [allowed_view_reads_only_the_records sameRecords] at allowed
-  obtain ⟨before, starts, isView, guardPasses⟩ := allowed_view_is_the_moves_view allowed
+  obtain ⟨before, starts, isView, goes⟩ := allowed_view_is_the_moves_view allowed
   subst isView
   have isAsked : keepsStepRule holds ofNewRecord move.action ∈
       stepRuleQuestions app recordType holds ofNewRecord :=
     List.mem_map.mpr ⟨move.action, attempted_action_is_asked_about attempted onType.symm, rfl⟩
   have seen := allowed_move_meets_the_question move.action _ before blankRow move.input move.context
-    starts guardPasses
+    starts goes
   have answer := valid _ isAsked (assignmentFor before blankRow move.input move.context)
   have concluded := conclusion_of_implication answer seen.allowed
   rw [onType] at starts
