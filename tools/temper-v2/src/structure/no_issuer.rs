@@ -164,7 +164,7 @@ const CREDENTIALS: [&str; 15] = [
 const TOKENS: [&str; 2] = ["token", "tokens"];
 const TOKEN_KINDS: [&str; 7] = ["access", "api", "auth", "bearer", "id", "refresh", "session"];
 /// A token with one of these beside it says what it is, and it is not a credential.
-const OTHER_TOKENS: [&str; 11] = [
+const OTHER_TOKENS: [&str; 12] = [
     "cancel",
     "cancellation",
     "continuation",
@@ -175,6 +175,7 @@ const OTHER_TOKENS: [&str; 11] = [
     "parser",
     "resume",
     "shutdown",
+    "skip",
     "stop",
 ];
 /// Words for what a credential can be made of, which count only beside a word for issuing. Beside
@@ -213,7 +214,7 @@ const ISSUER_WORDS: [&str; 2] = ["issuer", "issuers"];
 const OWN_ISSUER: [&str; 5] = ["builtin", "default", "embedded", "internal", "local"];
 const KEY_WORDS: [&str; 4] = ["jwk", "jwks", "key", "keys"];
 /// Beside a key, these say it is new. A start reads store keys, so `make_key` says nothing there.
-const NEW_KEY_WORDS: [&str; 4] = ["fresh", "gen", "generate", "random"];
+const NEW_KEY_WORDS: [&str; 5] = ["create", "fresh", "gen", "generate", "random"];
 /// What a constant's name ends in when it says it holds a key, beside what can only be a credential.
 const HELD_KEY_WORDS: [&str; 8] = ["key", "keys", "pass", "secret", "secrets", "seed", "token", "tokens"];
 /// The fewest bytes that count as a key, and more than any one word of a store's key has.
@@ -686,8 +687,12 @@ fn breaks(words: &[String]) -> Option<&'static str> {
     let credential = says_a_credential(words);
     let token = credential || (has(&TOKENS) && !has(&OTHER_TOKENS)) || has(&SIGNATURES);
     let what = token || has(&LIKE_CREDENTIALS) || has(&AT_START) || has(&HOLDERS) || has(&ISSUER_WORDS);
-    if has(&ISSUING) && what {
+    if says_issuing(words) && what {
         return Some("issues a credential");
+    }
+    // `build_principal_from_credential` reads one, and `make_credential_from_claims` makes one.
+    if let Some(from) = words.iter().position(|word| word == "from") {
+        return breaks(&words[..from]);
     }
     let makes = ((token || (key && has(&ISSUER_WORDS))) && has(&MAKING))
         || (credential && has(&LOOSELY_MAKING))
@@ -701,6 +706,16 @@ fn breaks(words: &[String]) -> Option<&'static str> {
         return Some("makes a credential");
     }
     None
+}
+
+/// Is one of these a word for issuing? An issuer's mark that it signs people in (S-AUTH-02) is not: it
+/// says what a credential verified against that issuer may yield, and the kernel makes nothing by it.
+fn says_issuing(words: &[String]) -> bool {
+    let is_the_mark = |i: usize| {
+        let next = words.get(i + 1).map(String::as_str);
+        words[i] == "signs" && matches!(next, Some("in" | "people"))
+    };
+    (0..words.len()).any(|i| ISSUING.contains(&words[i].as_str()) && !is_the_mark(i))
 }
 
 /// Do these words, in the one door out, say only that it signs what it sends? That uses a key from the
@@ -897,7 +912,8 @@ impl Function {
         if only_says_making && says_a_credential(&self.within) && !within_reads {
             return Some("makes a credential");
         }
-        // `fn on_boot() { let credential = .. }`: nothing at boot has a reason to name one, or a new key.
+        // `fn on_boot() { let credential = .. }` and `fn generate_key_at_boot()`: nothing at boot has a
+        // reason to name one, or a new key.
         let at_boot = called_at_boot || self.is_named_for_boot() || BOOT_BY_ITSELF.contains(&self.name.as_str());
         // Inside a lexer or a parser a bare token is what it reads: `impl Lexer { fn start() }`.
         let among_other_tokens = any_of(&self.within, &OTHER_TOKENS);
@@ -910,7 +926,7 @@ impl Function {
             let is_one = says_a_credential(&body_name) || is_a_token || is_a_new_key;
             is_one && !body_name.iter().any(|word| reads(word))
         };
-        if at_boot && !only_reads && self.body.iter().any(names_one) {
+        if at_boot && !only_reads && (names_one(&self.name) || self.body.iter().any(names_one)) {
             return Some("makes a credential or key at boot");
         }
         if !any_of(&name, &ISSUING) {
