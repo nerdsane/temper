@@ -3,9 +3,10 @@
 //!
 //! Each ticket is armed, and a seed's workload then arms, replaces and cancels its timers under the faults on the
 //! list and a version roll, a full disk apart (`faults_here`). Once the workload is done no request comes. When the faults end and time has passed,
-//! no log leaves an arming live: each fired or was cancelled, or a give-up ended it.
+//! no log leaves an arming live: each fired or was cancelled, or a give-up ended it. The logs are read off the
+//! nodes' disks and no request asks to see them, since one that woke a ticket would fire what was still due.
 use super::tickets::{
-    IDLE_MS, Tickets, WATCHED_MS, Watching, Work, faults_here, live_armings, log_when_asked, moved, scripted, settle,
+    IDLE_MS, Tickets, WATCHED_MS, Watching, Work, faults_here, live_armings, longest_view, moved, scripted, settle,
     stopped, watch,
 };
 use crate::Ending;
@@ -29,7 +30,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
     settle(sim, checks, seed)?;
     watch(sim, checks, WATCHED_MS)?;
     for ticket in TICKETS {
-        let log = log_when_asked(sim, checks, seed, ticket)?;
+        let (log, _) = longest_view(sim, seed, ticket)?;
         let live = live_armings(&log);
         if !live.is_empty() {
             return Err(stopped(

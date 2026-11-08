@@ -335,8 +335,10 @@ pub struct Watching {
     /// The seed's workload, if the scenario has one.
     pub work: Option<Work>,
     /// A log with a live arming must have a timer set beside it (L2-046). A host's give-up leaves a gap here,
-    /// until its commit, so a scenario that brings one about leaves this off.
+    /// until its commit, so a ticket in `may_give_up` is left out, and a scenario looks at it once it has settled.
     pub live_arming_has_its_timer: bool,
+    /// Tickets whose every delivery fails, so that the host gives up on them.
+    pub may_give_up: BTreeSet<String>,
     /// Tickets whose logs hold a row no machine reads, so nothing reads them here either.
     pub unreadable: BTreeSet<String>,
     /// When a view first held a fire of this ticket, in simulated ms since the run began.
@@ -392,7 +394,7 @@ impl Watching {
             self.first_give_up_ms.entry(actor.to_owned()).or_insert(elapsed_ms);
         }
         let live = live_armings(&commits);
-        if self.live_arming_has_its_timer && !live.is_empty() {
+        if self.live_arming_has_its_timer && !live.is_empty() && !self.may_give_up.contains(actor) {
             if timers.is_empty() {
                 return Err(format!(
                     "{where_}: its log leaves {live:?} live and no timer is set beside it"
@@ -596,6 +598,25 @@ fn log_where_it_ran(
         }
     }
     Ok(commits)
+}
+
+/// The longest log of this ticket on any node's disk, and the timers beside it, read with no request, so that
+/// nothing wakes it by looking.
+pub fn longest_view(sim: &Sim<Tickets>, seed: u64, ticket: &str) -> Result<(Vec<CommitRecord>, Vec<String>), Failure> {
+    let mut longest = (Vec::new(), Vec::new());
+    let world = sim.world();
+    for node in world.nodes() {
+        let (Ok(Some(rows)), Ok(Some(timers))) = (node.rows(ticket, LOG_PREFIX), node.timers(ticket)) else {
+            continue;
+        };
+        let commits: Result<Vec<CommitRecord>, _> = rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect();
+        let commits =
+            commits.map_err(|why| stopped(sim, seed, format!("a row of {ticket}'s log does not read: {why:?}")))?;
+        if commits.len() >= longest.0.len() {
+            longest = (commits, timers);
+        }
+    }
+    Ok(longest)
 }
 
 /// What a ticket that was armed once and left alone must show: its one arming ended in one fire.
