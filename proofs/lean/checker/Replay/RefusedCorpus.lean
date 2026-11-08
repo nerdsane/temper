@@ -2128,4 +2128,222 @@ example : firstRefused signature [] facts {} commands = some 0 := by
 
 end ASelectorOfAnotherSort
 
+-- a_constructor_repeats_a_selector_to_prove_false: the question itself is refused (Term), by the reader here.
+
+-- a_selector_of_two_sorts_anyway: the question itself is refused (Term), by the reader here.
+
+-- a_selector_in_two_constructors_anyway: the question itself is refused (Term), by the reader here.
+
+namespace AConstructorSaidTwiceAnyway
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := [("D", [("c", []), ("c", [])])]
+
+def unreadable : Term := .app .list []
+
+def facts : List Term := []
+def commands : List Command := []
+
+/-- Rust: refused at command 0, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end AConstructorSaidTwiceAnyway
+
+namespace AConstructorSaidTwiceWithFieldsAnyway
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := [("D", [("c", [.int]), ("c", [.int])])]
+
+def unreadable : Term := .app .list []
+
+def facts : List Term := []
+def commands : List Command := []
+
+/-- Rust: refused at command 0, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end AConstructorSaidTwiceWithFieldsAnyway
+
+namespace ADatatypeWithNoFiniteValueToProveFalse
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := [("D", [("c", [(.data "D")])])]
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.var ⟨"v", (.data "D")⟩)
+def t1 : Term := (.quant .forall_ [⟨"v", (.data "D")⟩] .false_)
+def t2 : Term := (.app .eq [t1, .false_])
+def facts : List Term := [t1]
+def commands : List Command := [
+  .assume t1,
+  .step .quantUnusedVars [] [t2] none,
+  .step .eqResolve [0, 1] [] none]
+
+/-- Rust: refused at command 0, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end ADatatypeWithNoFiniteValueToProveFalse
+
+namespace ADatatypeWithNoFiniteValueThroughAMapAnyway
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := [("D", [("c", [(.map .int (.data "D"))])])]
+
+def unreadable : Term := .app .list []
+
+def facts : List Term := []
+def commands : List Command := []
+
+/-- Rust: refused at command 0, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end ADatatypeWithNoFiniteValueThroughAMapAnyway
+
+namespace AMapKeyedByAMapAnyway
+
+def signature : Signature where
+  sorts := []
+  symbols := [("a", [], (.map (.map .int .int) .int))]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def facts : List Term := []
+def commands : List Command := []
+
+/-- Rust: refused at command 0, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end AMapKeyedByAMapAnyway
+
+namespace AMapKeyedByARecordHoldingAMapAnyway
+
+def signature : Signature where
+  sorts := []
+  symbols := [("a", [], (.map (.data "Q") .int))]
+  datatypes := [("R", [("r", [(.map .int .int)])]), ("Q", [("q", [(.data "R")])])]
+
+def unreadable : Term := .app .list []
+
+def facts : List Term := []
+def commands : List Command := []
+
+/-- Rust: refused at command 0, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end AMapKeyedByARecordHoldingAMapAnyway
+
+namespace ADatatypeKeyingAMapByItselfAnyway
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := [("D", [("nil", []), ("c", [(.map (.data "D") .int)])])]
+
+def unreadable : Term := .app .list []
+
+def facts : List Term := []
+def commands : List Command := []
+
+/-- Rust: refused at command 0, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end ADatatypeKeyingAMapByItselfAnyway
+
+namespace ABinderOverAMapKeyedByAMapAnyway
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.var ⟨"a", (.map (.map .int .int) .int)⟩)
+def t1 : Term := (.quant .forall_ [⟨"a", (.map (.map .int .int) .int)⟩] .true_)
+def facts : List Term := [t1]
+def commands : List Command := []
+
+/-- Rust: refused at command 0, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end ABinderOverAMapKeyedByAMapAnyway
+
+-- a_constant_declared_as_two_sorts_anyway: the question itself is refused (Term), by the reader here.
+
+-- a_datatype_declared_with_more_constructors_anyway: the question itself is refused (Term), by the reader here.
+
+-- a_sort_named_as_a_builtin_anyway: the question itself is refused (ReservedName), by the reader here.
+
+-- a_datatype_named_as_a_builtin_anyway: the question itself is refused (ReservedName), by the reader here.
+
+-- a_binder_named_true_anyway: the question itself is refused (ReservedName), by the reader here.
+
+-- holds_a_witness_anyway: the question itself is refused (Unsupported), by the reader here.
+
+namespace AFactThatIsNoFormulaAnyway
+
+def signature : Signature where
+  sorts := []
+  symbols := [("x", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "x") [])
+def facts : List Term := [t0]
+def commands : List Command := []
+
+/-- Rust: refused at command 0, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+end AFactThatIsNoFormulaAnyway
+
+namespace ARuleProvenThroughThatHelper
+
+def signature : Signature where
+  sorts := []
+  symbols := [("balance", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "balance") [])
+def t1 : Term := (.app .eq [t0, (.int (5))])
+def t2 : Term := (.app .lt [t0, (.int (0))])
+def t3 : Term := (.app .not [t2])
+def t4 : Term := (.app .ge [(.int (5)), (.int (0))])
+def t5 : Term := (.app .eq [(.int (5)), t0])
+def t6 : Term := (.app .ge [t0, (.int (0))])
+def facts : List Term := [t1, t3]
+def commands : List Command := [
+  .assume t1,
+  .assume t3,
+  .step .evaluate [] [t4] none,
+  .step .symm [0] [] (some t5),
+  .step .refl [] [(.int (0))] none,
+  .step .cong [0, 4] [t6] none,
+  .step .trueElim [2] [] none,
+  .step .symm [5] [] none,
+  .step .eqResolve [6, 7] [] none,
+  .lemma [] 1000000000 none,
+  .step .contra [8, 9] [] none]
+
+/-- Rust: refused at command 10, LemmaNotHeld. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 9 := by
+  decide +kernel
+
+end ARuleProvenThroughThatHelper
+
 end Checker.Replay.RefusedCorpus

@@ -1,12 +1,13 @@
 import Checker.Substitution
 
 /-!
-# Every signature the checker takes has a model
+# Every signature Lean's checker takes has a model
 
 If a signature had no model, every theorem about its models would be empty, and a proof over it would
-claim nothing and be refused by nothing. `wellFormed` is what the checker asks of a signature, and
+claim nothing and be refused by nothing. `wellFormed` is what Lean's checker asks of a signature, and
 `model_exists` says it is enough. It holds for a record holding a map, and fails for a datatype with no
-finite value, which cvc5 and Z3 refuse too.
+finite value, which cvc5 and Z3 refuse too. This is a model of the declarations and not of a question's
+facts, and it says nothing of the Rust reader, which `both/signatures.txt` holds to the same signatures.
 -/
 
 namespace Checker
@@ -90,7 +91,7 @@ theorem value_of_declared (hw : sig.wellFormed = true) :
       simp only [wellFormed, Bool.and_eq_true, List.all_eq_true] at hw
       simp only [declared, Bool.not_eq_true'] at h
       obtain ⟨e, he, rfl⟩ := mem_datatypes_of_ctors h
-      have := (hw.1 e he).1.2
+      have := (hw.1 e he).1.1.2
       exact value_of_valuesGrow _ _ (by simpa [datatypesWithValues] using this)
   | .map k v, h => by
       simp only [declared, Bool.and_eq_true] at h
@@ -132,7 +133,7 @@ noncomputable def someModel (sig : Signature) (hw : sig.wellFormed = true) : Mod
     simp only [hf, Option.getD_some]
     exact valueOf_sorted hw hdecl
 
-/-- **A signature the checker takes has a model.** -/
+/-- **A signature Lean's checker takes has a model.** -/
 theorem model_exists (hw : sig.wellFormed = true) : Nonempty (Model sig) := ⟨sig.someModel hw⟩
 
 end Signature

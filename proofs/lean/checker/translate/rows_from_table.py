@@ -289,7 +289,7 @@ end Checker
               "-- What accepting a proof means"]
     axioms += [f"#print axioms Checker.{t}" for t in (
         "accepted_proof_means_the_claim_holds", "accepted_proof_refutes_the_facts",
-        "accepted_question_has_a_model", "no_accepted_proof_of_false", "every_rule_is_sound",
+        "accepted_signature_has_a_model", "no_accepted_proof_of_false", "every_rule_is_sound",
         "checkCommand_good", "congUnderQuantifier_follows", "Row.apply_is_sound", "eval_sorted",
         "eval_subst", "eval_congr", "Signature.model_exists", "HasSort.key_of",
         "polynomialValue_mul", "normalForm_value", "eval_renamed", "witnesses_value")]
@@ -298,7 +298,8 @@ end Checker
     axioms += [f"#print axioms Checker.Witnesses.{t}" for t in (
         "readsAlike_is_not_sound", "sameWrongRead_is_not_sound", "neverBuiltByB_is_not_sound",
         "everyFunctionIsAnArray_is_not_sound", "record_holding_a_map_has_a_model",
-        "datatype_with_no_finite_value_has_no_model", "datatype_with_no_finite_value_is_refused")]
+        "datatype_with_no_finite_value_has_no_model", "datatype_with_no_finite_value_is_refused",
+        "constructor_said_twice_is_refused")]
     axioms += ["", "-- Each row of the rule table, by hand and then as data"]
     axioms += [f"#print axioms Checker.{camel(r['name'])}_is_sound" for r in hand]
     axioms += [f"#print axioms Checker.Rows.{camel(r['name'])}_valid" for r in data]

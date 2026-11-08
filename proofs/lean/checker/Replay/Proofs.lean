@@ -22,3 +22,5 @@ import Replay.AgentEachOperatorEvaluated
 import Replay.AgentThreeTruthsCannotDiffer
 import Replay.RefusedCorpus
 import Replay.Steps
+import Replay.Whole
+import Replay.Signatures

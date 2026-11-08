@@ -485,22 +485,24 @@ theorem accepted_proof_means_the_claim_holds {sig : Signature} {known : List (Li
   · exact hgiven a ha
   · simpa using hnot
 
-/-- A question the checker accepts a proof of has a model, so what it says is not empty. -/
-theorem accepted_question_has_a_model {sig : Signature} {known : List (List Term)}
+/-- The signature of a question this checker accepts a proof of has a model, so a theorem about its models
+is not empty. The facts have none: that is what accepting a proof of them says. -/
+theorem accepted_signature_has_a_model {sig : Signature} {known : List (List Term)}
     {facts : List Term} {commands : List Command} (h : accepts sig known facts commands = true) :
     Nonempty (Model sig) := by
   simp only [accepts, isQuestion, Bool.and_eq_true] at h
   exact Signature.model_exists h.1.1
 
-/-- **The rules can't prove `false` from nothing.** So the theorems above are not empty: the checker
-accepts no proof of everything. -/
+/-- **This checker's rules can't prove `false` from nothing.** So the theorems above are not empty: it
+accepts no proof of everything. It says nothing of the Rust checker, which is held to this only by the
+cases that go through both. -/
 theorem no_accepted_proof_of_false {sig : Signature} {known : List (List Term)}
     (hknown : ∀ r ∈ known, Refuted sig r) (commands : List Command) :
     accepts sig known [] commands = false := by
   apply Classical.byContradiction
   intro hne
   have hacc : accepts sig known [] commands = true := by simpa using hne
-  obtain ⟨m⟩ := accepted_question_has_a_model hacc
+  obtain ⟨m⟩ := accepted_signature_has_a_model hacc
   exact accepted_proof_refutes_the_facts hknown hacc m m.someEnv m.someEnv_sorted (by simp)
 
 end Checker

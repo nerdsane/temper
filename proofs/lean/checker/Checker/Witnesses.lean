@@ -13,7 +13,7 @@ change to `Meaning.lean` that brought it back breaks a proof.
 - `everyFunctionIsAnArray_is_not_sound`: a model may have fewer arrays than there are functions.
 
 `record_holding_a_map_has_a_model` and `datatype_with_no_finite_value_has_no_model` say which signatures
-have models, and so which questions the checker can take.
+have models, and so which questions this checker can take.
 -/
 
 namespace Checker.Witnesses
@@ -204,10 +204,22 @@ end
 theorem datatype_with_no_finite_value_has_no_model : Model noFiniteValue → False :=
   fun m => no_value_of_noFiniteValue (m.someValue_sorted (.data "D") (by decide))
 
-/-- The checker refuses every proof over such a signature, so nothing is claimed of it. -/
+/-- This checker refuses every proof over such a signature, so nothing is claimed of it. -/
 theorem datatype_with_no_finite_value_is_refused (known : List (List Term)) (facts : List Term)
     (commands : List Command) : accepts noFiniteValue known facts commands = false := by
   have : noFiniteValue.wellFormed = false := by decide
+  simp [accepts, isQuestion, this]
+
+/-! ## A constructor said twice -/
+
+/-- A datatype with one constructor said twice, which cvc5 and Z3 refuse. -/
+def constructorSaidTwice : Signature where
+  datatypes := [("D", [("c", []), ("c", [])])]
+
+/-- This checker refuses every proof over such a signature, as the Rust reader does. -/
+theorem constructor_said_twice_is_refused (known : List (List Term)) (facts : List Term)
+    (commands : List Command) : accepts constructorSaidTwice known facts commands = false := by
+  have : constructorSaidTwice.wellFormed = false := by decide
   simp [accepts, isQuestion, this]
 
 /-! ## A model may have fewer arrays than there are functions -/

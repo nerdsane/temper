@@ -224,6 +224,13 @@ PLANTS = [
           ("| .select, [.map k v, i] => if sig.isKey k ∧ i = k then some v else none",
            "| .select, [.map _ v, _] => some v")),
     # ---- Which signatures the checker takes ----
+    plant("a-constructor-said-twice-counts", "Checker/Syntax.lean", "constructor_said_twice_is_refused",
+          (" && noRepeats (d.2.map (·.1))) &&", ") &&")),
+    # What the Rust checker did with one selector over two fields: both of them read the first. Lean can't say
+    # such a datatype, and the rule made to read that way is false.
+    plant("dt-inst-reads-the-first-field-twice", RULES + "Datatypes.lean", "dtInst_is_sound",
+          ("(List.range n).map fun i => .app (.field d c i) [x]",
+           "(List.range n).map fun _ => .app (.field d c 0) [x]")),
     plant("a-datatype-with-no-finite-value-counts", "Checker/Syntax.lean", "value_of_declared",
           ("!(sig.ctorsOf d.1).isEmpty && sig.datatypesWithValues.contains d.1 &&",
            "!(sig.ctorsOf d.1).isEmpty &&")),
@@ -231,9 +238,9 @@ PLANTS = [
           ("sig.symbols.all fun s => s.2.1.all sig.declared && sig.declared s.2.2",
            "sig.symbols.all fun s => s.2.1.all sig.declared")),
     plant("a-record-holding-a-map-has-no-value", "Checker/Syntax.lean", "record_holding_a_map_has_a_model",
-          ("(sig.ctorsOf d.1).all fun c => c.2.all sig.declared",
-           "(sig.ctorsOf d.1).all fun c => c.2.all fun t => sig.declared t && sig.isKey t")),
-    plant("no-check-of-the-signature", "Checker/Proof.lean", "accepted_question_has_a_model",
+          ("((sig.ctorsOf d.1).all fun c => c.2.all sig.declared)",
+           "((sig.ctorsOf d.1).all fun c => c.2.all fun t => sig.declared t && sig.isKey t)")),
+    plant("no-check-of-the-signature", "Checker/Proof.lean", "accepted_signature_has_a_model",
           ("sig.wellFormed && facts.all fun f =>", "facts.all fun f =>")),
     # ---- A dropped case in the checker ----
     plant("a-row-with-no-theorem", "Checker/RuleTable.lean", "every_rule_is_sound",

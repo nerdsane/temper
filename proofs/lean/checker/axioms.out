@@ -1,6 +1,6 @@
 'Checker.accepted_proof_means_the_claim_holds' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Checker.accepted_proof_refutes_the_facts' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Checker.accepted_question_has_a_model' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Checker.accepted_signature_has_a_model' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Checker.no_accepted_proof_of_false' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Checker.every_rule_is_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Checker.checkCommand_good' depends on axioms: [propext, Classical.choice, Quot.sound]
@@ -25,6 +25,7 @@
  Classical.choice,
  Quot.sound]
 'Checker.Witnesses.datatype_with_no_finite_value_is_refused' depends on axioms: [propext, Quot.sound]
+'Checker.Witnesses.constructor_said_twice_is_refused' depends on axioms: [propext, Quot.sound]
 'Checker.boolOrDeMorgan_is_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Checker.boolAndDeMorgan_is_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Checker.boolOrAndDistrib_is_sound' depends on axioms: [propext, Classical.choice, Quot.sound]

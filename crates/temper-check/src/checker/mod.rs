@@ -386,6 +386,11 @@ impl<'t> Run<'t, '_> {
                 apply_computed(self.terms, rule, &given_premises, &given_args, &context)?
             }
         };
+        // `reordering` and `chain_m_resolution` return their argument, of any sort. What is no formula
+        // is no conclusion, as Lean's checker has it.
+        if self.terms.sort_of(concluded)? != BOOL {
+            return Err(Why::Term(TermError::IllSorted));
+        }
         self.steps.push(TracedStep {
             rule: row.name,
             premises: given_premises,
