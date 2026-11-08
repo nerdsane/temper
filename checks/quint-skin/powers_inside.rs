@@ -60,14 +60,14 @@ fn check(built: &Path) -> Result<Vec<String>> {
                 if power.ends_with("::") {
                     path.starts_with(power)
                 } else {
-                    path == *power
+                    path == *power || path.strip_prefix(power).is_some_and(|rest| rest.starts_with("::{constructor"))
                 }
             });
             if !is_power {
                 return;
             }
             // Naming a type is no building. A struct's expression and a variant's constructor outside a pattern are.
-            let builds = !in_pattern && (is_struct_expr || (path.contains("::Door::") && line.contains("Ctor")));
+            let builds = !in_pattern && (is_struct_expr || path.contains("{constructor"));
             if !builds {
                 return;
             }
@@ -150,7 +150,9 @@ fn read_dump(
     let mut child = command.spawn().map_err(|e| format!("cargo rustc: {e}"))?;
     let stdout = child.stdout.take().ok_or("cargo rustc gave no output")?;
     let mut opened_patterns: Vec<usize> = Vec::new();
-    let mut struct_at: Option<usize> = None;
+    // A struct's expression or pattern is `kind: Struct(`, `Resolved(`, and then its path. An item's is not.
+    let mut after_struct = false;
+    let mut struct_path_next = false;
     let mut owner = String::new();
     let mut span = String::new();
     let mut functions = 0;
@@ -164,11 +166,13 @@ fn read_dump(
         if trimmed.starts_with("pat: Pat {") || trimmed.starts_with("Pat {") {
             opened_patterns.push(indent);
         }
-        if struct_at.is_some_and(|opened| indent <= opened) {
-            struct_at = None;
+        if after_struct {
+            struct_path_next = trimmed == "Resolved(";
         }
-        if trimmed.starts_with("kind: Struct(") {
-            struct_at = Some(indent);
+        after_struct = trimmed == "kind: Struct(";
+        let is_struct_path = struct_path_next && trimmed.starts_with("DefId(");
+        if is_struct_path {
+            struct_path_next = false;
         }
         if let Some(place) = trimmed.strip_prefix("span: ").map(|place| place.trim_end_matches(',')) {
             span.clear();
@@ -183,7 +187,7 @@ fn read_dump(
         if trimmed.starts_with("kind: Fn") {
             functions += 1;
         }
-        visit(trimmed, !opened_patterns.is_empty(), struct_at.is_some(), &owner, &span);
+        visit(trimmed, !opened_patterns.is_empty(), is_struct_path, &owner, &span);
     }
     let status = child.wait().map_err(|e| format!("cargo rustc: {e}"))?;
     if !status.success() {
