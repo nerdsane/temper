@@ -118,7 +118,7 @@ Stopped, so no result: `--size=crashes2` (the size now named `two-crashes`) by B
 
 ## A check of the main model
 
-The author planted one-line changes in temporary copies of the main model, and searched `two-nodes` for the shortest run. Each was caught by the property named. This is the author's own check of the properties' reach, not the independent plant round the protocol asks for (4.10). The copies are not kept; each change is below.
+The author planted one-line changes in temporary copies of the main model, and searched `two-nodes` for the shortest run. Each was caught by the property named. This is the author's own check of the properties' reach, not the independent plant round the protocol asks for (4.10). The copies are not in git; each change is below.
 
 | Plant | Caught by | Shortest run |
 |---|---|---|

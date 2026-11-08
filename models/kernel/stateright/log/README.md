@@ -56,7 +56,7 @@ The host's facts come from the seam in the build's ARCHITECTURE page and from th
 | `three-keys` | 2 | 3 | 1, 1, 1, 1, 1 |
 
 ```sh
-../run.sh log check                                       # the default size, about a minute
+../run.sh log check                                       # the default size: about a minute, more with other runs on the machine
 ../run.sh log check --size=two-nodes --mode=shortest --stop=X-1
 ../run.sh log/races check                                 # every race, with its rule and without
 ../run.sh log/races check --race=reply_rechecks_owner_after_the_store

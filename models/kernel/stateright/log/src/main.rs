@@ -67,7 +67,7 @@ fn show_run(steps: &[Step], last: &State) {
 }
 
 /// A breadth-first search on one thread that keeps each state's parent and stops at the first
-/// state where the named property fails, so its run is a shortest one.
+/// state where the named property fails, or the named witness is reached, so its run is a shortest one.
 fn shortest_run(m: &LogModel, stop: &str) -> (usize, Option<(Vec<Step>, State)>) {
     let property = m.properties().into_iter().find(|p| p.name.starts_with(stop)).expect("--stop names a property");
     let print = |s: &State| {
@@ -80,7 +80,7 @@ fn shortest_run(m: &LogModel, stop: &str) -> (usize, Option<(Vec<Step>, State)>)
     let mut queue = VecDeque::from([start]);
     let mut steps = vec![];
     while let Some(s) = queue.pop_front() {
-        if !(property.condition)(m, &s) {
+        if (property.condition)(m, &s) == (property.expectation == Expectation::Sometimes) {
             let (mut run, mut at) = (vec![], print(&s));
             while let Some(Some((before, step))) = parent.get(&at) {
                 run.push(*step);
@@ -185,16 +185,17 @@ fn run_shortest(m: LogModel, stop: &str) {
     let secs = started.elapsed().as_secs_f64();
     let result = match &found {
         Some((run, last)) => {
-            println!("{stop} FAILS: shortest run, {} steps; {states} states; {secs:.1} s", run.len());
+            let word = if stop.starts_with("W-") { "reached" } else { "FAILS" };
+            println!("{stop} {word}: shortest run, {} steps; {states} states; {secs:.1} s", run.len());
             show_run(run, last);
-            format!("{stop}=FAILS-in-{}-steps", run.len())
+            format!("{stop}={word}-in-{}-steps", run.len())
         }
         None => {
-            println!("{stop}: no failure in {states} states; {secs:.1} s");
-            format!("{stop}=no-failure")
+            println!("{stop}: not found in {states} states; {secs:.1} s");
+            format!("{stop}=not-found")
         }
     };
-    let label = format!("shortest run to a failure of {stop} at {} (BFS, one thread)", size_text(&m.size));
+    let label = format!("shortest run to {stop} at {} (BFS, one thread)", size_text(&m.size));
     println!("label: {label}");
     log_run(&result, &format!("{states} unique"), secs, &label);
 }
