@@ -1,6 +1,7 @@
 //! One move, one commit (S-COMMIT-01), on the real machine through the simulator.
 use crate::Entry;
 
+mod a_fire_is_one_append_of_the_whole_move;
 mod commit_holds_the_whole_move;
 mod commit_time_never_goes_back;
 mod every_move_is_checked_at_the_position_it_fills;
@@ -34,5 +35,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "every_move_is_checked_at_the_position_it_fills",
         run: every_move_is_checked_at_the_position_it_fills::run,
+    },
+    Entry {
+        name: "a_fire_is_one_append_of_the_whole_move",
+        run: a_fire_is_one_append_of_the_whole_move::run,
     },
 ];
