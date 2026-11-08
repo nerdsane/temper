@@ -61,10 +61,10 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   gate's translator wrote cvc5's proofs into the one proof language, kept in `stored/`, and Lean's kernel
   runs Lean's checker on them, on the very text the Rust checker reads:
   - 17 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
-  - 93 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
+  - 105 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists. Of a question it can't read, Lean's side is the
     reader's refusal.
-  - 339 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
+  - 342 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
     differently, and shapes that a plant in the Rust would otherwise slip past. Each is marked and goes through
     both. They hold no row's whole behaviour: `plants/rust.py` plants 113 bugs in the Rust, each caught by
     a case or a stored proof, and a bug it doesn't list may still go unseen.

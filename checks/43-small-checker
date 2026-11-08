@@ -3,9 +3,11 @@
 # The Verus proof of the verdict code; then real cvc5 proofs through the translation and the checker, with
 # Ethos and Logos judging what the solver wrote and Z3 giving its opinion of every question accepted, each
 # step of each accepted proof and each schema row; the mutation corpus, all of which the checker must
-# refuse; hand-written proofs, each refused for its own reason, one for each rule's side condition; a
-# verdict from what those tools really answered; and its basis, read against C-12's trusted base and what
-# this file says is not yet proven. What needs questions from an app's rules says "not yet".
+# refuse; hand-written proofs, each refused for its own reason, one for each rule's side condition; each
+# case proofs/lean/checker holds both checkers to, on the Rust checker here, with no Lean; Ethos and Logos
+# each refusing a real proof with one thing wrong; a verdict from what those tools really answered; and its
+# basis, read against what the run read and passed in, C-12's trusted base and what this file says is not
+# yet proven. What needs questions from an app's rules says "not yet".
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-VERIFY-03"]
 # route = "proven"
@@ -23,7 +25,16 @@ z3="$tools/z3"
 ethos="$tools/ethos"
 logos="$tools/logos"
 calculus="$tools/cpc/Cpc.eo"
-verus="$(command -v verus || true)"
+# Verus, in the folder for the pinned version where a machine keeps one, as checks/admission-binary looks
+# for it, or else on the search path. A machine with neither can't run this, which is no pass.
+verus=""
+for candidate in "${HOME:-}/opt/verus-0.2026.10.26/verus-x86-linux/verus" \
+    "${HOME:-}/.local/opt/verus-0.2026.10.26/verus-x86-linux/verus" "$(command -v verus || true)"; do
+    if [ -x "$candidate" ]; then
+        verus="$candidate"
+        break
+    fi
+done
 for tool in "$cvc5" "$z3" "$ethos" "$logos" "$verus"; do
     if [ ! -x "$tool" ]; then
         echo "small-checker: no tool at ${tool:-verus}" >&2
@@ -96,6 +107,7 @@ timeout 900 "$gate" run \
     --agent proofs/checker/agent \
     --refused proofs/checker/refused \
     --manifest proofs/checker/manifest.txt \
+    --cases proofs/lean/checker \
     --cvc5 "$cvc5" --z3 "$z3" --ethos "$ethos" --logos "$logos" --calculus "$calculus" \
     --scratch "$scratch" \
     --every 1 --audit no >"$output" 2>&1
@@ -120,8 +132,14 @@ number_after() {
 at_least "real proofs were accepted" "$(grep -c 'checker=accepts' "$output")" 17
 at_least "questions got a verdict" "$(grep -c 'verdict-once-explored=' "$output")" 25
 at_least "agent proofs were accepted" "$(grep -c "an agent's proof, accepted" "$output")" 5
-at_least "hand-written proofs were refused" "$(number_after 'hand-written proofs refused, each for its own reason')" 91
+at_least "hand-written proofs were refused" "$(number_after 'hand-written proofs refused, each for its own reason')" 103
 at_least "lemmas were refused as not held" "$(number_after 'lemmas refused as not held')" 3
+at_least "lemmas' facts were refused as the question's" "$(number_after "lemmas held whose facts were not taken for the question's")" 1
+at_least "step cases held" "$(number_after 'step cases held')" 342
+at_least "whole proofs held" "$(number_after 'whole proofs held')" 8
+at_least "signatures held" "$(number_after 'signatures held')" 80
+at_least "ways of breaking a real proof were handed to Ethos and Logos" \
+    "$(number_after 'ways of breaking a real proof that Ethos and Logos were each handed')" 2
 at_least "lemmas over a bad signature were refused" "$(number_after 'lemmas over a bad signature refused')" 1
 at_least "verdicts came from a run" "$(number_after 'verdicts from a run the explorer found')" 2
 at_least "edited steps were refused" "$(number_after 'mutants refused: edited step')" 1242
