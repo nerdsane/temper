@@ -3,5 +3,21 @@
 version = 4
 
 [[package]]
+name = "temper-check"
+version = "0.1.0"
+
+[[package]]
+name = "temper-ir"
+version = "0.1.0"
+
+[[package]]
+name = "temper-quint"
+version = "0.1.0"
+
+[[package]]
+name = "temper-step"
+version = "0.1.0"
+
+[[package]]
 name = "temper-v2"
 version = "0.1.0"

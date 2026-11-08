@@ -1,0 +1,38 @@
+# Every crate in the workspace, and any directory under crates/, is listed here or the
+# crate-graph check fails. A change here is a protected change.
+#
+#   crate <name> <class> [may ...]
+#
+# class:  core    no_std, no features, depends only on the core, builds with no operating system
+#         kernel  forbids unsafe code, lint suppressions and trust escapes
+#         harness builds and simulates; ships in no node binary
+#         tool    the temper-v2 CLI: std only
+# may:    http    depend on an HTTP client
+#         os      call files, the environment, processes, clocks, threads or sockets
+#         runtime depend on the pinned runtime in vendor/
+
+crate temper-ir core
+crate temper-step core
+crate temper-check core
+crate temper-kernel core
+crate temper-quint core
+
+crate temper-host kernel runtime
+crate temper-api kernel
+crate temper-egress kernel http
+crate temper-wasm kernel
+crate temper-policy kernel
+crate temper-io kernel os
+crate temper-serve kernel
+crate temper-admission kernel
+
+crate temper-sim harness runtime
+crate temper-scenarios harness os
+
+crate temper-v2 tool
+
+# The outside crates the rules name.
+group http-client attohttpc awc curl hyper-rustls hyper-tls isahc minreq reqwest surf ureq
+group os-crate dirs fs-err fs2 fs4 getrandom home libc mio nix notify rustix signal-hook socket2 sysinfo tempfile walkdir which
+group no-serve cranelift-codegen cvc5 cvc5-sys temper-admission verus_builtin vstd wasmtime-cranelift z3 z3-sys
+group gate-only ethos logos stateright

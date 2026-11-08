@@ -1,0 +1,12 @@
+check: 41-crate-graph
+why: a crate other than the door depends on an HTTP client.
+
+diff --git a/crates/temper-step/Cargo.toml b/crates/temper-step/Cargo.toml
+index 501d8af..c0853e3 100644
+--- a/crates/temper-step/Cargo.toml
++++ b/crates/temper-step/Cargo.toml
+@@ -10 +10,4 @@ publish.workspace = true
+ workspace = true
++
++[dependencies]
++reqwest = "0.12"

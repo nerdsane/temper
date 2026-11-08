@@ -1,0 +1,12 @@
+check: 41-crate-graph
+why: the checking library depends on the pinned runtime.
+
+diff --git a/crates/temper-check/Cargo.toml b/crates/temper-check/Cargo.toml
+index dbeca08..7be1466 100644
+--- a/crates/temper-check/Cargo.toml
++++ b/crates/temper-check/Cargo.toml
+@@ -10 +10,4 @@ publish.workspace = true
+ workspace = true
++
++[dependencies]
++temperd = { path = "../../vendor/temperd" }

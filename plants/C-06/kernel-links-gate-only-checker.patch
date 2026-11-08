@@ -1,0 +1,12 @@
+check: 41-crate-graph
+why: a kernel crate links a reference checker only the gate may use.
+
+diff --git a/crates/temper-step/Cargo.toml b/crates/temper-step/Cargo.toml
+index 501d8af..3306f4b 100644
+--- a/crates/temper-step/Cargo.toml
++++ b/crates/temper-step/Cargo.toml
+@@ -10 +10,4 @@ publish.workspace = true
+ workspace = true
++
++[dependencies]
++stateright = "0.31"

@@ -1,0 +1,12 @@
+check: 40-core-build
+why: a core crate gains a dependency outside the core, which links std.
+
+diff --git a/crates/temper-ir/Cargo.toml b/crates/temper-ir/Cargo.toml
+index a136fdc..06d6b78 100644
+--- a/crates/temper-ir/Cargo.toml
++++ b/crates/temper-ir/Cargo.toml
+@@ -10 +10,4 @@ publish.workspace = true
+ workspace = true
++
++[dependencies]
++libc = "0.2"

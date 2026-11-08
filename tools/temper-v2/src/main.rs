@@ -3,10 +3,18 @@
 //! - `check`: run every executable in `checks/`, each in its own memory-limited scope.
 //! - `land <branch>`: rebase the branch on main in a fresh worktree, run `check` there,
 //!   and only if every check passes, push it and move main.
-//! - `status`: what landed, what is open, and each one's last check result.
+//! - `status`: the promise ledger, what landed, what is open, and each one's last check result.
+//! - `dst`, `plant`, and the structure checks: see their modules.
 //!
-//! Results live in the repository's git directory (`temper-v2/results/<commit>`), shared
-//! by every worktree and never committed.
+//! Results live in the repository's git directory (`temper-v2/results/<commit>`, `dst/<commit>`
+//! and `plants/<commit>`), shared by every worktree and never committed.
+
+mod dst;
+mod json;
+mod ledger;
+mod plant;
+mod source;
+mod structure;
 
 use std::env;
 use std::fs;
@@ -23,17 +31,34 @@ usage: temper-v2 <command>
   check                      run every check in checks/ on this tree
   land <branch> [--approved <text>]
                              rebase <branch> on main, run every check, and move main if all pass
-  status [--json]            what landed, what is open, and each one's last check result
+  status [--json]            the promise ledger, what landed, what is open, each last check result
+  dst <scenario|all> [--seeds N] [--seed S] [--twice]
+                             run DST and print each trace hash; --twice checks each seed repeats
+  plant <ID|all|touched>     apply each planted bug in a throwaway worktree; its check must fail
+  core-build                 the core is no_std, with no features or outside dependencies
+  crate-graph                the crate-graph rules, from cargo metadata and the sources
+  no-escapes                 kernel crates hold no lint suppressions or trust escapes
+  ledger-check               the ID list, covers lines, plants and RED.md files agree
+  ids [SPEC.md]              print the IDs in SPEC's headings, to regenerate promises/ids.txt
 
 A change to a protected path (checks/, tools/, AGENTS.md, .claude/, rust-toolchain.toml,
-an existing model or scenario, or the external dependency set) lands only with
---approved, carrying Sesh's words and where they were said.
+promises/, an existing model, scenario or plant, or the external dependency set) lands only
+with --approved, carrying Sesh's words and where they were said.
 ";
 
 /// Paths whose every change needs Sesh's approval (D56).
-const PROTECTED: &[&str] = &["checks/", "tools/", "AGENTS.md", ".claude/", "rust-toolchain.toml"];
+const PROTECTED: &[&str] = &[
+    "checks/",
+    "tools/",
+    "AGENTS.md",
+    ".claude/",
+    "rust-toolchain.toml",
+    "promises/",
+];
 /// Paths where adding is free but changing or deleting needs approval (D56).
-const PROTECTED_IF_CHANGED: &[&str] = &["models/", "scenarios/"];
+const PROTECTED_IF_CHANGED: &[&str] = &["models/", "scenarios/", "plants/"];
+/// Set inside a memory-limited scope, so nested commands don't start another.
+const IN_BOX: &str = "TEMPER_V2_IN_BOX";
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -42,6 +67,13 @@ fn main() -> ExitCode {
         Some("check") => check_cmd(),
         Some("land") => land_cmd(rest),
         Some("status") => status_cmd(rest),
+        Some("dst") => dst::dst_cmd(rest),
+        Some("plant") => plant::plant_cmd(rest),
+        Some("core-build") => structure::core_build_cmd(),
+        Some("crate-graph") => structure::crate_graph_cmd(),
+        Some("no-escapes") => structure::no_escapes_cmd(),
+        Some("ledger-check") => ledger::check_cmd(),
+        Some("ids") => ledger::ids_cmd(rest),
         _ => {
             print!("{USAGE}");
             return ExitCode::from(2);
@@ -138,22 +170,50 @@ fn systemd_scopes_work() -> bool {
         .unwrap_or(false)
 }
 
-/// Runs one check in its own systemd scope with a memory limit and no swap, so a spike
-/// kills this job and not the desktop app (N20). Without systemd it runs unboxed.
-fn run_boxed(tree: &Path, script: &Path, boxed: bool) -> io::Result<std::process::Output> {
+/// A systemd scope with a memory limit and no swap, so a spike kills this job and not the
+/// desktop app (N20). What runs in it finds IN_BOX set, and at most four cargo jobs.
+fn scope_command() -> Command {
     let mem = env::var("TEMPER_V2_MEM").unwrap_or_else(|_| "16G".to_string());
+    let mut c = Command::new("systemd-run");
+    c.args(["--user", "--scope", "--quiet", "--collect"])
+        .arg(format!("--property=MemoryMax={mem}"))
+        .arg("--property=MemorySwapMax=0")
+        .arg("--")
+        .env(IN_BOX, "1");
+    if env::var_os("CARGO_BUILD_JOBS").is_none() {
+        c.env("CARGO_BUILD_JOBS", "4");
+    }
+    c
+}
+
+/// Runs one check in its own scope. Without systemd it runs unboxed.
+fn run_boxed(tree: &Path, script: &Path, boxed: bool) -> io::Result<std::process::Output> {
     let mut cmd = if boxed {
-        let mut c = Command::new("systemd-run");
-        c.args(["--user", "--scope", "--quiet", "--collect"])
-            .arg(format!("--property=MemoryMax={mem}"))
-            .arg("--property=MemorySwapMax=0")
-            .arg("--")
-            .arg(script);
+        let mut c = scope_command();
+        c.arg(script);
         c
     } else {
         Command::new(script)
     };
     cmd.current_dir(tree).stdin(Stdio::null()).output()
+}
+
+/// Re-runs this very command inside one scope and ends with its exit code, unless it is in one.
+fn run_in_box() -> Result<()> {
+    if env::var_os(IN_BOX).is_some() {
+        return Ok(());
+    }
+    if !systemd_scopes_work() {
+        println!("  (systemd scopes unavailable: this runs without a memory limit)");
+        return Ok(());
+    }
+    let exe = env::current_exe().map_err(|e| e.to_string())?;
+    let status = scope_command()
+        .arg(exe)
+        .args(env::args_os().skip(1))
+        .status()
+        .map_err(|e| format!("systemd-run: {e}"))?;
+    std::process::exit(status.code().unwrap_or(2));
 }
 
 fn run_checks(tree: &Path) -> Result<Vec<CheckRun>> {
@@ -420,6 +480,7 @@ fn land_cmd(args: &[String]) -> Result<bool> {
         println!("{branch} has nothing that is not already on main");
         return Ok(true);
     }
+    ledger::record_rebase(&root, &main, &tip, &new)?;
 
     let protected = protected_changes(&wt.path, &main, &new)?;
     if !protected.is_empty() {
@@ -472,6 +533,7 @@ fn status_cmd(args: &[String]) -> Result<bool> {
     let state = state_dir(&root)?;
     let records = all_records(&state);
     let main = git_opt(&root, &["rev-parse", "--verify", "--quiet", "refs/heads/main"]).unwrap_or_default();
+    let promises = ledger::compute(&root, &state, &main)?;
     let origin = git_opt(&root, &["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"]).unwrap_or_default();
     let sync = if main.is_empty() {
         "no main yet"
@@ -542,13 +604,15 @@ fn status_cmd(args: &[String]) -> Result<bool> {
             })
             .collect();
         println!(
-            "{{\"main\":\"{main}\",\"sync\":\"{sync}\",\"main_check\":\"{}\",\"branches\":[{}],\"landed\":[{}]}}",
+            "{{\"main\":\"{main}\",\"sync\":\"{sync}\",\"main_check\":\"{}\",\"branches\":[{}],\"landed\":[{}],{}}}",
             esc(&verdict(&main)),
             items.join(","),
-            lands.join(",")
+            lands.join(","),
+            promises.json()
         );
         return Ok(true);
     }
+    promises.print();
     if main.is_empty() {
         println!("main: none yet");
     } else {

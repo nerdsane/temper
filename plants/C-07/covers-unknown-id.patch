@@ -1,0 +1,12 @@
+check: 50-ledger
+why: a check names an ID SPEC does not have.
+
+diff --git a/checks/40-core-build b/checks/40-core-build
+index d2e74cf..b1ae13d 100755
+--- a/checks/40-core-build
++++ b/checks/40-core-build
+@@ -3,3 +3,3 @@
+ # with no operating system.
+-# covers = ["C-02"]
++# covers = ["S-NOT-99"]
+ # route = "structure"

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# The ID list matches SPEC, and covers lines, plants and RED.md files name only what exists.
+# covers = ["C-07"]
+# route = "structure"
+set -euo pipefail
+${TEMPER_V2:-cargo run -q --locked -p temper-v2 --} ledger-check
