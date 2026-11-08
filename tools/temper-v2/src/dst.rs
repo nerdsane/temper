@@ -214,7 +214,9 @@ fn classify(root: &Path, scenario: &str, seed: u64, out: &Output) -> Outcome {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     let traces = stdout.lines().filter(|l| l.starts_with("trace ")).count();
-    let mut lines = stderr.lines().filter(|l| !l.trim().is_empty() && !l.starts_with("note:"));
+    let mut lines = stderr
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with("note:"));
     let said = lines.next_back().unwrap_or_default();
     if traces > 1 {
         return Outcome::Crash(format!("{traces} trace lines, not one"));
