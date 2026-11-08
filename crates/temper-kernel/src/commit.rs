@@ -1111,8 +1111,10 @@ impl MoveMachine {
     ) -> Result<Vec<Journaled>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let mut stored = Stored::at(log.commit_time(txn.now()), log.next_due());
-        let written: Result<Vec<_>, InputError> = changes.iter().map(OutsideChange::to_written).collect();
-        stored.written = written?;
+        stored.written = changes
+            .iter()
+            .map(OutsideChange::to_written)
+            .collect::<Result<Vec<_>, InputError>>()?;
         let journaled = journaled_in(log.next_position, &stored.written)?;
         self.append_commit(request, CommitCause::Move(cause), log.next_position, stored, txn)?;
         Ok(journaled)

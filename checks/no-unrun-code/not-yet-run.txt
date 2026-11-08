@@ -123,8 +123,6 @@ crates/temper-kernel/src/commit.rs: fn on_timer
 crates/temper-kernel/src/commit.rs: fn to_bytes
 crates/temper-kernel/src/commit.rs: fn to_bytes
 crates/temper-kernel/src/commit.rs: fn to_row
-crates/temper-kernel/src/journal.rs: fn at
-crates/temper-kernel/src/journal.rs: fn write
 crates/temper-kernel/src/log.rs: fn byte
 crates/temper-kernel/src/log.rs: fn caller_kind
 crates/temper-kernel/src/log.rs: fn caller_kind_tag

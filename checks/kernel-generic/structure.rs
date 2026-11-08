@@ -422,7 +422,7 @@ fn door(qualifier: &'static str, method: &str) -> Door {
 fn read_and_write_doors(mirs: &[Mir]) -> Doors {
     let mut doors = Doors {
         reads: vec![door("Txn", "get"), door("Txn", "list")],
-        writes: vec![door("Txn", "put"), door("Txn", "delete"), door("JournalWriter", "at")],
+        writes: vec![door("Txn", "put"), door("Txn", "delete")],
     };
     grow(mirs, &mut doors.reads);
     grow(mirs, &mut doors.writes);
