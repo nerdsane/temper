@@ -1401,7 +1401,12 @@ fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
             Door::KeyHandle(_) => {}
             Door::Destination(destination) => {
                 check_destination(destination, ceilings)?;
-                check_reply_mark(app, Kind::Door, &destination.name, destination.reply_short_lived.as_ref())?;
+                check_reply_mark(
+                    app,
+                    Kind::Door,
+                    &destination.name,
+                    destination.reply_short_lived.as_ref(),
+                )?;
             }
         }
     }

@@ -105,16 +105,16 @@ impl Int {
 
     /// The number in decimal digits, a minus before them if it is below zero.
     pub fn to_decimal(&self) -> String {
-        let base = u16::from(DECIMAL_BASE);
+        let base = decimal_base();
         let mut digits = Vec::new();
         let mut left = self.magnitude.clone();
         while !left.is_empty() {
             let mut remainder = 0_u8;
-            let mut quotient = Vec::with_capacity(left.len());
+            let mut quotient = Vec::new();
             for byte in &left {
                 let held = u16::from_be_bytes([remainder, *byte]);
-                let [_, digit] = held.wrapping_div(base).to_be_bytes();
-                let [_, rest] = held.wrapping_rem(base).to_be_bytes();
+                let [_, digit] = held.checked_div(base).unwrap_or_default().to_be_bytes();
+                let [_, rest] = held.checked_rem(base).unwrap_or_default().to_be_bytes();
                 quotient.push(digit);
                 remainder = rest;
             }
@@ -147,7 +147,7 @@ impl Int {
         if bytes.is_empty() || (bytes.first() == Some(&b'0') && !is_zero) || (negative && is_zero) {
             return Err(refused);
         }
-        let base = u16::from(DECIMAL_BASE);
+        let base = decimal_base();
         let mut magnitude: Vec<u8> = Vec::new();
         for byte in bytes {
             if !byte.is_ascii_digit() {
@@ -191,8 +191,10 @@ impl Int {
     }
 }
 
-/// Ten, for decimal digits, said in what a digit is so that it is no limit.
-const DECIMAL_BASE: u8 = b'9'.wrapping_sub(b'0').wrapping_add(1);
+/// Ten, for decimal digits, said in what a digit is, since it is no limit.
+fn decimal_base() -> u16 {
+    u16::from(b'9'.wrapping_sub(b'0').wrapping_add(1))
+}
 
 /// By the numbers' order, so that a set or a map of integers keeps it.
 impl Ord for Int {

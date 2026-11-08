@@ -168,7 +168,9 @@ fn number_of(json: &Json) -> Result<&Int, JsonRefusal> {
 fn text_of(json: &Json) -> Result<&str, JsonRefusal> {
     match json {
         Json::Text(text) => Ok(text),
-        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Array(_) | Json::Object(_) => Err(JsonRefusal::NotOfItsType),
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Array(_) | Json::Object(_) => {
+            Err(JsonRefusal::NotOfItsType)
+        }
     }
 }
 
