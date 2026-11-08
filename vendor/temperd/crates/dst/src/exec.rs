@@ -1513,7 +1513,9 @@ impl<A: Actor> Cluster<A> {
                 Output::WakeRefused { .. } => {
                     self.coverage.insert("a wake was refused");
                 }
-                Output::WakeMoved { actor, node: to } => {
+                Output::WakeMoved {
+                    actor, node: to, ..
+                } => {
                     self.coverage
                         .insert("a wake was routed to the actor's owner");
                     self.wake_routes.insert(actor, to);

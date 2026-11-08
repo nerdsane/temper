@@ -74,4 +74,17 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         };
         self.0.on_timer(&timer, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
     }
+    async fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+        let timer = DueTimer {
+            name: timer.name,
+            deadline_ms: timer.deadline_ms,
+            attempt: timer.attempt,
+            payload: timer.payload,
+        };
+        let journaled = self.0.on_give_up(&timer, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)?;
+        if journaled {
+            ctx.forget_give_up(&timer.name)?;
+        }
+        Ok(())
+    }
 }
