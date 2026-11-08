@@ -780,13 +780,21 @@ impl Audit {
         check: RequestId,
         at: usize,
     ) -> Result<(), String> {
-        if self.opaque {
-            return Ok(());
-        }
         let owner = Owner {
             holder: Some(a.holder),
             epoch: a.epoch,
         };
+        // Which replies a check may cover says nothing here for another actor, but the read it rests on does.
+        if self.opaque {
+            let read = self.checks.get(&check).and_then(|cert| cert.owner.as_ref());
+            if read != Some(&owner) {
+                let text = format!(
+                    "a reply of {a:?} left on a check that read the owner record as {read:?}"
+                );
+                return self.reject(text);
+            }
+            return Ok(());
+        }
         let eligible = self
             .checks
             .get(&check)
