@@ -47,6 +47,25 @@ enum Undecided {
     Evaluation(cedar::PolicyID),
 }
 
+impl Undecided {
+    /// Where it stopped, in words.
+    fn why(&self) -> String {
+        match self {
+            Self::TypesUnread => "the door's own types did not read".to_owned(),
+            Self::StatementUnbuilt { at } => format!("statement-{at} did not become Cedar's policy"),
+            Self::Limit(limit) => format!("{limit:?}"),
+            Self::PastTheBudget { work, budget } => {
+                format!(
+                    "one evaluation would spend {}, past the app's budget of {}",
+                    work.0, budget.0
+                )
+            }
+            Self::RequestUnbuilt => "the request could not be put in the evaluator's form".to_owned(),
+            Self::Evaluation(statement) => format!("{statement} could not be evaluated"),
+        }
+    }
+}
+
 impl From<LimitReached> for Undecided {
     fn from(limit: LimitReached) -> Self {
         Self::Limit(limit)
@@ -304,18 +323,14 @@ impl PolicyDoor for CedarDoor {
         match self.decide_move(request) {
             Ok(true) => PolicyAnswer::Permit,
             Ok(false) => PolicyAnswer::Refuse,
-            Err(undecided) => PolicyAnswer::EngineError {
-                why: format!("{undecided:?}"),
-            },
+            Err(undecided) => PolicyAnswer::EngineError { why: undecided.why() },
         }
     }
 
     fn readable(&self, request: &ReadRequest) -> ReadAnswer {
         match self.fields_readable(request) {
             Ok(fields) => ReadAnswer::Fields(fields),
-            Err(undecided) => ReadAnswer::EngineError {
-                why: format!("{undecided:?}"),
-            },
+            Err(undecided) => ReadAnswer::EngineError { why: undecided.why() },
         }
     }
 }

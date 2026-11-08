@@ -217,7 +217,14 @@ fn app() -> App {
     App {
         records: vec![record_type(NOTE, note_fields), record_type(OTHER, vec![])],
         actions: vec![
-            opening(OPEN, NOTE, vec![]),
+            opening(
+                OPEN,
+                NOTE,
+                vec![
+                    set(TITLE, literal(text("a title"))),
+                    set(SECRET, literal(text("a secret"))),
+                ],
+            ),
             a_move(STAMP, NOTE, vec![]),
             a_move(BANNED, NOTE, vec![]),
             a_move(LABEL, NOTE, vec![label_key]),
