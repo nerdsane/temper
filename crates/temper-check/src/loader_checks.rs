@@ -16,21 +16,22 @@ use alloc::vec::Vec;
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Sources, Target};
 use temper_ir::kinds::converter::Converter;
-use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Route};
-use temper_ir::kinds::expr::{Expr, UnaryOp};
+use temper_ir::kinds::door::{Destination, Door, DoorMark, Endpoint, Reach, Route};
+use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Grantable, ReadFields, Statement, What, Who};
 use temper_ir::kinds::record::{
     Field, KERNEL_COMMIT_ACTION, OUTSIDE_BLOB_FIELD, OUTSIDE_CHANGE_FIELD, OUTSIDE_CHANGE_RECORD, Record, STAMP_NAMES,
-    ShortLived,
 };
-use temper_ir::kinds::rule::{AggregateForm, Rule, RuleForm};
+use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, KINDS, Kind};
 use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Name, Type};
+
+use crate::obligation::{aggregate_form, counts_records};
 
 /// What the host allows, handed in by whatever runs the loader, since each limit is read from one
 /// place and a loader that kept its own would be a second copy (C-04).
@@ -706,12 +707,6 @@ fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), Lo
             Problem::PersonalFieldCannotBeErased(field.name.clone()),
         )?;
     }
-    refuse_if(
-        field.keeps_text_form && !matches!(field.ty, Type::Int | Type::Time | Type::Milliseconds),
-        kind,
-        &record.name,
-        Problem::TextFormOnNoNumber(field.name.clone()),
-    )?;
     if let Some(owners) = &field.elements_owned_by {
         let Some(owners_field) = record.field(owners) else {
             return refuse(kind, &record.name, Problem::Undeclared(owners.clone()));
@@ -1211,7 +1206,9 @@ fn check_destination_named(app: &App, kind: Kind, within: &Name, name: &Name) ->
     match app.door(name) {
         None => refuse(kind, within, Problem::Undeclared(name.clone())),
         Some(Door::Destination(_)) => Ok(()),
-        Some(Door::Route(_) | Door::KeyHandle(_)) => refuse(kind, within, Problem::WrongKindOfDoor(name.clone())),
+        Some(Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_)) => {
+            refuse(kind, within, Problem::WrongKindOfDoor(name.clone()))
+        }
     }
 }
 
@@ -1274,42 +1271,13 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
     Ok(())
 }
 
-/// Does this expression read a table of records, anywhere inside it?
-fn reads_a_table(expr: &Expr) -> bool {
-    let mut pending = alloc::vec![expr];
-    while let Some(current) = pending.pop() {
-        if matches!(current, Expr::Table(_) | Expr::NextTable(_)) {
-            return true;
-        }
-        pending.extend(current.parts());
-    }
-    false
-}
-
-/// A collection one record's field holds, which is one stored value, whatever record the field is of.
-fn is_one_stored_value(expr: &Expr) -> bool {
-    if let Expr::Unary(UnaryOp::Keys, held) = expr {
-        return matches!(held.as_ref(), Expr::Field { .. });
-    }
-    matches!(expr, Expr::Field { .. })
-}
-
-/// A rule counts records only through the closed aggregate forms (S-IR-04, S-VERIFY-03). What it counts
-/// inside one stored value it reads like any other value, so that is no count of records. Inside a form,
-/// a condition's own reads are held to the same.
+/// A rule counts records only through the closed aggregate forms (S-IR-04, S-VERIFY-03). Inside a form, a
+/// condition's own reads are held to the same.
 fn check_counts(expr: &Expr, rule: &Name) -> Result<(), LoaderRefusal> {
     let mut pending = alloc::vec![expr];
     while let Some(current) = pending.pop() {
-        let mut counts_records = false;
-        if let Expr::Unary(UnaryOp::Size | UnaryOp::Length, over) = current {
-            counts_records = !is_one_stored_value(over) && reads_a_table(over);
-        }
-        if let Expr::Fold { over, start, body, .. } = current {
-            counts_records =
-                (!is_one_stored_value(over) && reads_a_table(over)) || reads_a_table(start) || reads_a_table(body);
-        }
         refuse_if(
-            counts_records && AggregateForm::of(current).is_none(),
+            counts_records(current) && aggregate_form(current).is_none(),
             Kind::Rule,
             rule,
             Problem::CountOutsideTheAggregateForms,
@@ -1410,39 +1378,61 @@ fn check_app_message(app: &App, action: &Action, message: &AppMessage) -> Result
 // ---- Door ----
 
 fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
-    no_repeats(Kind::Door, app.doors.iter().map(Door::name))?;
+    no_repeats(Kind::Door, app.doors.iter().filter_map(Door::name))?;
+    no_repeats(Kind::Door, app.doors.iter().filter_map(reply_mark_of))?;
     for door in &app.doors {
         match door {
             Door::Route(route) => check_route(app, route)?,
             Door::KeyHandle(_) => {}
-            Door::Destination(destination) => {
-                check_destination(destination, ceilings)?;
-                check_reply_mark(
-                    app,
-                    Kind::Door,
-                    &destination.name,
-                    destination.reply_short_lived.as_ref(),
-                )?;
-            }
+            Door::Destination(destination) => check_destination(destination, ceilings)?,
+            Door::Mark(mark) => check_door_mark(app, mark)?,
         }
     }
     Ok(())
 }
 
-/// A short-lived reply's key has something that destroys it, as a short-lived field's has.
-fn check_reply_mark(app: &App, kind: Kind, within: &Name, mark: Option<&ShortLived>) -> Result<(), LoaderRefusal> {
-    let Some(mark) = mark else {
-        return Ok(());
-    };
-    if let Some(action) = &mark.destroyed_by {
-        must_declare(app.action(action).is_some(), kind, within, action)?;
+/// What a short-lived reply's mark names, if this door is one.
+fn reply_mark_of(door: &Door) -> Option<&Name> {
+    match door {
+        Door::Mark(DoorMark::ShortLivedReply { of, .. }) => Some(of),
+        Door::Mark(DoorMark::KeepsTextForm { .. }) | Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) => None,
     }
-    refuse_if(
-        mark.destroyed_by.is_none() && mark.expires_after.is_none(),
-        kind,
-        within,
-        Problem::NothingDestroysItsKey(within.clone()),
-    )
+}
+
+/// A mark names something declared: a text form, a number field; a short-lived reply, a destination or a
+/// module, whose key has something that destroys it, as a short-lived field's has.
+fn check_door_mark(app: &App, mark: &DoorMark) -> Result<(), LoaderRefusal> {
+    let kind = Kind::Door;
+    match mark {
+        DoorMark::KeepsTextForm { record, field } => {
+            let Some(declared) = app.record(record) else {
+                return refuse(kind, record, Problem::Undeclared(record.clone()));
+            };
+            let Some(declared) = declared.field(field) else {
+                return refuse(kind, record, Problem::Undeclared(field.clone()));
+            };
+            refuse_if(
+                !matches!(declared.ty, Type::Int | Type::Time | Type::Milliseconds),
+                kind,
+                record,
+                Problem::TextFormOnNoNumber(field.clone()),
+            )
+        }
+        DoorMark::ShortLivedReply { of, mark } => {
+            let is_destination = matches!(app.door(of), Some(Door::Destination(_)));
+            let is_module = app.module_contracts.iter().any(|contract| contract.name == *of);
+            must_declare(is_destination || is_module, kind, of, of)?;
+            if let Some(action) = &mark.destroyed_by {
+                must_declare(app.action(action).is_some(), kind, of, action)?;
+            }
+            refuse_if(
+                mark.destroyed_by.is_none() && mark.expires_after.is_none(),
+                kind,
+                of,
+                Problem::NothingDestroysItsKey(of.clone()),
+            )
+        }
+    }
 }
 
 fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
@@ -1451,7 +1441,7 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
     match app.door(&route.verifier.key) {
         None => refuse(kind, &route.name, Problem::Undeclared(route.verifier.key.clone())),
         Some(Door::KeyHandle(_)) => Ok(()),
-        Some(Door::Route(_) | Door::Destination(_)) => {
+        Some(Door::Route(_) | Door::Destination(_) | Door::Mark(_)) => {
             refuse(kind, &route.name, Problem::WrongKindOfDoor(route.verifier.key.clone()))
         }
     }
@@ -1532,7 +1522,6 @@ fn check_module_contract(app: &App, contract: &ModuleContract) -> Result<(), Loa
     let kind = Kind::ModuleContract;
     check_type(app, &contract.input, kind, &contract.name)?;
     check_type(app, &contract.answer, kind, &contract.name)?;
-    check_reply_mark(app, kind, &contract.name, contract.reply_short_lived.as_ref())?;
     match &contract.form {
         ModuleForm::Pure => {}
         ModuleForm::Calling { destinations } => {
@@ -1733,7 +1722,7 @@ fn declared_names(app: &App) -> Vec<(Kind, &Name)> {
     }
     found.extend(app.timers.iter().map(|timer| (Kind::Timer, &timer.name)));
     found.extend(app.imports.iter().map(|import| (Kind::Message, &import.alias)));
-    found.extend(app.doors.iter().map(|door| (Kind::Door, door.name())));
+    found.extend(app.doors.iter().filter_map(Door::name).map(|name| (Kind::Door, name)));
     found.extend(
         app.module_contracts
             .iter()

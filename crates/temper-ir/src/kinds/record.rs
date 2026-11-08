@@ -48,9 +48,6 @@ pub struct Field {
     pub elements_owned_by: Option<Name>,
     pub third_party: Option<ThirdParty>,
     pub short_lived: Option<ShortLived>,
-    /// A number whose JSON form must stay text, in decimal digits, and not the table's number
-    /// (`crate::json`).
-    pub keeps_text_form: bool,
     /// The one sentence a field may carry, kept in the IR and read by no rule.
     pub sentence: Option<Sentence>,
 }

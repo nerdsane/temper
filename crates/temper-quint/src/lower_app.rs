@@ -11,7 +11,8 @@ use alloc::vec::Vec;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder, Verifier,
+    Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
+    Verifier,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -302,8 +303,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut rules = Vec::new();
         let mut timers = Vec::new();
         let record_modules: Vec<usize> = self.lowering.records.keys().copied().collect();
+        let mut text_forms = Vec::new();
         for index in record_modules {
-            records.push(self.read_record(index)?);
+            let record = self.read_record(index)?;
+            text_forms.extend(self.read_text_forms(index, &record.name)?);
+            records.push(record);
             actions.extend(self.read_actions(index)?);
             timers.extend(self.read_timers(index)?);
         }
@@ -319,8 +323,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             rules.extend(self.read_rules(index)?);
         }
         let mut doors = self.read_doors(last)?;
-        let (mut module_contracts, module_hashes) = self.read_modules(last)?;
-        self.read_short_lived_replies(last, &mut doors, &mut module_contracts)?;
+        let (module_contracts, module_hashes) = self.read_modules(last)?;
+        let replies = self.read_short_lived_replies(last, &doors, &module_contracts)?;
+        doors.extend(text_forms);
+        doors.extend(replies);
         let converters = self.read_converters(last)?;
         let policy = self.read_policy(last)?;
         let limits = self.read_limits(last)?;
@@ -573,7 +579,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                 elements_owned_by: None,
                 third_party: None,
                 short_lived: None,
-                keeps_text_form: false,
                 sentence: None,
             });
         }
@@ -750,7 +755,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let Some(field) = text_of(payload) else {
                     return self.not_literal(index, span, form);
                 };
-                self.marked_field(index, record, field, span)?.keeps_text_form = true;
+                // It lands among the doors, by `read_text_forms`: here its field must be declared.
+                self.marked_field(index, record, field, span)?;
             }
             "FieldSays" => {
                 let says = Sentence(self.literal_text(index, payload, "says")?.to_string());
@@ -2306,48 +2312,64 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(made)
     }
 
+    /// Which of this record type's fields keep a text form, each a mark among the app's doors.
+    fn read_text_forms(&self, index: usize, record: &Name) -> Result<Vec<Door>, Refusal> {
+        let marks = self
+            .program()
+            .module(index)
+            .and_then(|module| value_of(module, "marks"));
+        let mut made = Vec::new();
+        for mark in marks.and_then(list_items).unwrap_or_default() {
+            if let Some(("KeepsTextForm", Some(payload))) = constructor_of(mark)
+                && let Some(field) = text_of(payload)
+            {
+                made.push(Door::Mark(DoorMark::KeepsTextForm {
+                    record: record.clone(),
+                    field: self.lowering.wire(index, field, mark.span)?,
+                }));
+            }
+        }
+        Ok(made)
+    }
+
     /// Which destinations' replies and which modules' answers are short-lived, each by its name.
     fn read_short_lived_replies(
         &self,
         index: usize,
-        doors: &mut [Door],
-        contracts: &mut [ModuleContract],
-    ) -> Result<(), Refusal> {
+        doors: &[Door],
+        contracts: &[ModuleContract],
+    ) -> Result<Vec<Door>, Refusal> {
         let Some(module) = self.program().module(index) else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let Some(replies) = value_of(module, "short_lived_replies") else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let Some(items) = list_items(replies) else {
             return self.not_literal(index, replies.span, "short_lived_replies");
         };
+        let mut made = Vec::new();
         for item in items {
             let expires_after = match self.literal_option(index, item, "expires_after")? {
                 Some(inner) => Some(Milliseconds(self.literal_millis(index, inner)?)),
                 None => None,
             };
-            let mark = Some(ShortLived {
+            let mark = ShortLived {
                 destroyed_by: self.optional_move(index, item, "destroyed_by")?,
                 expires_after,
-            });
+            };
             let of = self.literal_name(index, item, "of")?;
-            let destination = doors.iter_mut().find_map(|door| match door {
-                Door::Destination(destination) if destination.name == of => Some(destination),
-                Door::Destination(_) | Door::Route(_) | Door::KeyHandle(_) => None,
-            });
-            if let Some(destination) = destination {
-                destination.reply_short_lived = mark;
-                continue;
-            }
-            let Some(contract) = contracts.iter_mut().find(|contract| contract.name == of) else {
+            let is_destination = doors
+                .iter()
+                .any(|door| matches!(door, Door::Destination(destination) if destination.name == of));
+            if !is_destination && !contracts.iter().any(|contract| contract.name == of) {
                 return self
                     .lowering
                     .refuse_named(index, item.span, Reason::MissingDeclaration, of.as_str());
-            };
-            contract.reply_short_lived = mark;
+            }
+            made.push(Door::Mark(DoorMark::ShortLivedReply { of, mark }));
         }
-        Ok(())
+        Ok(made)
     }
 
     fn read_key_place(&self, index: usize, payload: &'a Expr<'a>) -> Result<KeyPlace, Refusal> {
@@ -2385,7 +2407,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             keeps_keys_for,
             status_query,
             at_most_once: self.literal_bool(index, payload, "at_most_once")?,
-            reply_short_lived: None,
             reach: self.read_reach(index, self.literal_field(index, payload, "reach")?)?,
         })
     }
@@ -2468,7 +2489,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                 input: self.named_alias(index, module, input, item.span)?,
                 answer: self.named_alias(index, module, answer, item.span)?,
                 constraints: kept,
-                reply_short_lived: None,
             });
         }
         Ok((made, hashes))

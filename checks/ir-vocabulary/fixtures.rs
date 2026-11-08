@@ -18,12 +18,14 @@ use std::process::ExitCode;
 
 use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem, check_app};
+use temper_check::obligation::aggregate_form;
 use temper_ir::errors::{InputError, LimitReached};
 use temper_ir::json::{Json, JsonRefusal, field_from_json, field_to_json, from_json, to_json};
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder, Verifier,
+    Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
+    Verifier,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -147,7 +149,6 @@ fn field(field_name: &str, ty: Type) -> Field {
         elements_owned_by: None,
         third_party: None,
         short_lived: None,
-        keeps_text_form: false,
         sentence: None,
     }
 }
@@ -231,7 +232,6 @@ fn stated_destination(destination_name: &str, reach: Reach) -> Destination {
             path: "/v1/status".to_string(),
         }),
         at_most_once: false,
-        reply_short_lived: None,
         reach,
     }
 }
@@ -300,7 +300,6 @@ fn whole_app() -> App {
                 ..field("email", personal(Type::Text))
             },
             Field {
-                keeps_text_form: true,
                 initial: Some(int(0)),
                 ..field("ledger_number", Type::Int)
             },
@@ -741,10 +740,6 @@ fn whole_app() -> App {
                 honours_keys: false,
                 keeps_keys_for: None,
                 at_most_once: true,
-                reply_short_lived: Some(ShortLived {
-                    destroyed_by: Some(name("Close")),
-                    expires_after: None,
-                }),
                 ..stated_destination("mailer", Reach::Endpoint(endpoint()))
             }),
             destination(
@@ -761,6 +756,24 @@ fn whole_app() -> App {
                     tool: name("send_invite"),
                 },
             ),
+            Door::Mark(DoorMark::KeepsTextForm {
+                record: name("Order"),
+                field: name("ledger_number"),
+            }),
+            Door::Mark(DoorMark::ShortLivedReply {
+                of: name("mailer"),
+                mark: ShortLived {
+                    destroyed_by: Some(name("Close")),
+                    expires_after: None,
+                },
+            }),
+            Door::Mark(DoorMark::ShortLivedReply {
+                of: name("score"),
+                mark: ShortLived {
+                    destroyed_by: None,
+                    expires_after: Some(Milliseconds(60_000)),
+                },
+            }),
         ],
         module_contracts: vec![
             ModuleContract {
@@ -774,10 +787,6 @@ fn whole_app() -> App {
                     holds: binary(BinaryOp::GreaterOrEqual, Expr::Bound(name("answer")), number(0)),
                     must_never_fail: false,
                 }],
-                reply_short_lived: Some(ShortLived {
-                    destroyed_by: None,
-                    expires_after: Some(Milliseconds(60_000)),
-                }),
             },
             ModuleContract {
                 name: name("charge"),
@@ -788,8 +797,7 @@ fn whole_app() -> App {
                 input: Type::Int,
                 answer: Type::Int,
                 constraints: Vec::new(),
-                reply_short_lived: None,
-            },
+                    },
         ],
         converters: vec![Converter {
             record: name("Order"),
@@ -914,6 +922,15 @@ fn the_endpoint<'a>(app: &'a mut App, destination_name: &str) -> &'a mut Endpoin
         Reach::Endpoint(endpoint) => endpoint,
         Reach::ConnectionService { .. } => unreachable!("the fixture's destination has an endpoint"),
     }
+}
+
+/// This reply's mark, and no other, is the one given.
+fn mark_reply(app: &mut App, of: &str, mark: ShortLived) {
+    let wanted = name(of);
+    app.doors.retain(
+        |door| !matches!(door, Door::Mark(DoorMark::ShortLivedReply { of: marked, .. }) if *marked == wanted),
+    );
+    app.doors.push(Door::Mark(DoorMark::ShortLivedReply { of: wanted, mark }));
 }
 
 fn the_contract<'a>(app: &'a mut App, contract_name: &str) -> &'a mut ModuleContract {
@@ -1419,12 +1436,6 @@ fn record_breaks() -> Vec<Break> {
             },
             kind: Kind::Record,
             problem: Problem::PersonalFieldCannotBeErased(name("email")),
-        },
-        Break {
-            what: "a field that keeps a text form and holds text",
-            change: |app| the_field(app, "Order", "code").keeps_text_form = true,
-            kind: Kind::Record,
-            problem: Problem::TextFormOnNoNumber(name("code")),
         },
         Break {
             what: "a size budget on a field that holds no blob",
@@ -2587,12 +2598,46 @@ fn other_kind_breaks() -> Vec<Break> {
         },
         // Door
         Break {
+            what: "a field that keeps a text form and holds text",
+            change: |app| {
+                app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+                    record: name("Order"),
+                    field: name("code"),
+                }));
+            },
+            kind: Kind::Door,
+            problem: Problem::TextFormOnNoNumber(name("code")),
+        },
+        Break {
+            what: "a text form on an undeclared record type",
+            change: |app| {
+                app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+                    record: name("Ghost"),
+                    field: name("total"),
+                }));
+            },
+            kind: Kind::Door,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a text form on an undeclared field",
+            change: |app| {
+                app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+                    record: name("Order"),
+                    field: name("ghost"),
+                }));
+            },
+            kind: Kind::Door,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
             what: "a short-lived reply that nothing can destroy",
             change: |app| {
-                the_destination(app, "mailer").reply_short_lived = Some(ShortLived {
+                let mark = ShortLived {
                     destroyed_by: None,
                     expires_after: None,
-                });
+                };
+                mark_reply(app, "mailer", mark);
             },
             kind: Kind::Door,
             problem: Problem::NothingDestroysItsKey(name("mailer")),
@@ -2600,13 +2645,52 @@ fn other_kind_breaks() -> Vec<Break> {
         Break {
             what: "a short-lived reply destroyed by an undeclared move",
             change: |app| {
-                the_destination(app, "mailer").reply_short_lived = Some(ShortLived {
+                let mark = ShortLived {
                     destroyed_by: Some(name("Ghost")),
                     expires_after: None,
-                });
+                };
+                mark_reply(app, "mailer", mark);
             },
             kind: Kind::Door,
             problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a short-lived reply of nothing declared",
+            change: |app| {
+                let mark = ShortLived {
+                    destroyed_by: Some(name("Close")),
+                    expires_after: None,
+                };
+                mark_reply(app, "ghost", mark);
+            },
+            kind: Kind::Door,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "a short-lived reply of a key handle, which replies to nothing",
+            change: |app| {
+                let mark = ShortLived {
+                    destroyed_by: Some(name("Close")),
+                    expires_after: None,
+                };
+                mark_reply(app, "hook_key", mark);
+            },
+            kind: Kind::Door,
+            problem: Problem::Undeclared(name("hook_key")),
+        },
+        Break {
+            what: "two marks on one reply",
+            change: |app| {
+                app.doors.push(Door::Mark(DoorMark::ShortLivedReply {
+                    of: name("mailer"),
+                    mark: ShortLived {
+                        destroyed_by: None,
+                        expires_after: Some(Milliseconds(1)),
+                    },
+                }));
+            },
+            kind: Kind::Door,
+            problem: Problem::Repeated(name("mailer")),
         },
         Break {
             what: "two doors with one name",
@@ -2733,23 +2817,25 @@ fn other_kind_breaks() -> Vec<Break> {
         Break {
             what: "a short-lived answer that nothing can destroy",
             change: |app| {
-                the_contract(app, "score").reply_short_lived = Some(ShortLived {
+                let mark = ShortLived {
                     destroyed_by: None,
                     expires_after: None,
-                });
+                };
+                mark_reply(app, "score", mark);
             },
-            kind: Kind::ModuleContract,
+            kind: Kind::Door,
             problem: Problem::NothingDestroysItsKey(name("score")),
         },
         Break {
             what: "a short-lived answer destroyed by an undeclared move",
             change: |app| {
-                the_contract(app, "score").reply_short_lived = Some(ShortLived {
+                let mark = ShortLived {
                     destroyed_by: Some(name("Ghost")),
                     expires_after: None,
-                });
+                };
+                mark_reply(app, "score", mark);
             },
-            kind: Kind::ModuleContract,
+            kind: Kind::Door,
             problem: Problem::Undeclared(name("Ghost")),
         },
         Break {
@@ -4081,8 +4167,8 @@ fn counting_rules(broken: &mut Vec<String>) {
         broken.push("every aggregate form is read here".to_string());
     }
     for (form, expr) in of_each {
-        if AggregateForm::of(&expr) != Some(form) {
-            broken.push(format!("{expr:?} is the form {form:?}, and reads as {:?}", AggregateForm::of(&expr)));
+        if aggregate_form(&expr) != Some(form) {
+            broken.push(format!("{expr:?} is the form {form:?}, and reads as {:?}", aggregate_form(&expr)));
         }
         if !AGGREGATE_FORMS.contains(&form) {
             broken.push(format!("AGGREGATE_FORMS leaves out {form:?}"));
@@ -4092,8 +4178,8 @@ fn counting_rules(broken: &mut Vec<String>) {
         }
         // After the move, as a step rule reads it, it is the same form.
         let after = next_table_form(&expr);
-        if AggregateForm::of(&after) != Some(form) {
-            broken.push(format!("{form:?} over the records after a move reads as {:?}", AggregateForm::of(&after)));
+        if aggregate_form(&after) != Some(form) {
+            broken.push(format!("{form:?} over the records after a move reads as {:?}", aggregate_form(&after)));
         }
         // Under another expression it is still counted, and still loads.
         let mut app = whole_app();
@@ -4125,7 +4211,7 @@ fn counting_rules(broken: &mut Vec<String>) {
         bound,
         body: Box::new(Expr::Binary(op, two, one)),
     };
-    if AggregateForm::of(&flipped) != Some(AggregateForm::SumOfField) {
+    if aggregate_form(&flipped) != Some(AggregateForm::SumOfField) {
         broken.push("a sum is the same sum added the other way round".to_string());
     }
     // How many items one record's field holds is one stored value, in any rule, and no count of records.
@@ -4927,43 +5013,56 @@ fn json_table(broken: &mut Vec<String>) {
         (Type::Time, Value::Time(Time(Int::from_i128(12)))),
         (Type::Milliseconds, Value::Milliseconds(Int::from_i128(12))),
     ];
+    let order = name("Order");
+    // The whole app with one more number field, marked or not.
+    let with_number = |ty: &Type, marked: bool| {
+        let mut app = whole_app();
+        the_record(&mut app, "Order").fields.push(field("n", ty.clone()));
+        if marked {
+            app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+                record: name("Order"),
+                field: name("n"),
+            }));
+        }
+        app
+    };
     for (ty, value) in numbers {
-        let plain = field("n", ty.clone());
-        let marked = Field {
-            keeps_text_form: true,
-            ..plain.clone()
-        };
+        let number = field("n", ty.clone());
+        let plain = with_number(&ty, false);
+        let marked = with_number(&ty, true);
         let digits = match &value {
             Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => number.to_decimal(),
             other => unreachable!("{other:?} is a number here"),
         };
-        match field_to_json(&marked, &value) {
+        match field_to_json(&marked, &order, &number, &value) {
             Ok(said) if said == text(&digits) => {}
             other => broken.push(format!("{value:?} that keeps a text form must be {digits:?}, and is {other:?}")),
         }
-        match field_from_json(&marked, &text(&digits)) {
+        match field_from_json(&marked, &order, &number, &text(&digits)) {
             Ok(said) if said == value => {}
             other => broken.push(format!("{digits:?} must read as {value:?}, and gives {other:?}")),
         }
-        if let Ok(Json::Text(_)) = field_to_json(&plain, &value) {
+        if let Ok(Json::Text(_)) = field_to_json(&plain, &order, &number, &value) {
             broken.push(format!("{value:?} with no mark must have the table's form, and has text"));
         }
-        if let Ok(number) = field_to_json(&marked, &value)
-            && field_from_json(&plain, &number).is_ok()
+        if let Ok(form) = field_to_json(&marked, &order, &number, &value)
+            && field_from_json(&plain, &order, &number, &form).is_ok()
         {
-            broken.push(format!("{number:?} read as {ty:?} with no mark, and it holds a number's digits"));
+            broken.push(format!("{form:?} read as {ty:?} with no mark, and it holds a number's digits"));
         }
-        if let Ok(number) = field_to_json(&plain, &value)
-            && field_from_json(&marked, &number).is_ok()
+        if let Ok(form) = field_to_json(&plain, &order, &number, &value)
+            && field_from_json(&marked, &order, &number, &form).is_ok()
         {
-            broken.push(format!("{number:?} read as a field that keeps a text form, and it is a number"));
+            broken.push(format!("{form:?} read as a field that keeps a text form, and it is a number"));
+        }
+        // The mark is this field's, of this record type's, and no other's.
+        if field_from_json(&marked, &name("Customer"), &number, &text(&digits)).is_ok() {
+            broken.push(format!("{digits:?} read as text on a record type with no mark"));
         }
     }
-    let millis = Field {
-        keeps_text_form: true,
-        ..field("n", Type::Milliseconds)
-    };
-    if field_from_json(&millis, &text("-1")) != Err(JsonRefusal::NotOfItsType) {
+    let millis = field("n", Type::Milliseconds);
+    let marked_millis = with_number(&Type::Milliseconds, true);
+    if field_from_json(&marked_millis, &order, &millis, &text("-1")) != Err(JsonRefusal::NotOfItsType) {
         broken.push("a count of milliseconds below zero is of no type, in text too".to_string());
     }
 
@@ -5109,31 +5208,130 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
     Ok(())
 }
 
-/// The forms this file reads as IR, as the skin lowers them.
+/// The forms this file reads as IR, as the skin lowers them: every mark, each with what it says, on what it
+/// marks and nowhere else.
 fn lowered_marks(ir: &App, broken: &mut Vec<String>) {
     let order = ir.record(&name("Order"));
+    let item = ir.record(&name("Item"));
     let field_of = |field: &str| order.and_then(|order| order.field(&name(field)));
-    if !field_of("email").is_some_and(|email| email.personal_to.is_some() && email.ty.includes_erased_value()) {
+    let says = |text: &str| Some(sentence(text));
+    let moved_by_close = Some(name("close"));
+    if !field_of("email").is_some_and(|email| email.personal_to == Some(name("owner")) && email.ty.includes_erased_value()) {
         broken.push("a personal field's mark and its erased value did not come through the skin".to_string());
     }
-    if !field_of("total").is_some_and(|total| total.keeps_text_form) {
+    if !field_of("total").is_some_and(|total| total.index) {
+        broken.push("an indexed field did not come through the skin".to_string());
+    }
+    if !field_of("owner").is_some_and(|owner| owner.server_derived) {
+        broken.push("a server-derived field did not come through the skin".to_string());
+    }
+    if !field_of("notes").is_some_and(|notes| notes.elements_owned_by == Some(name("note_owners"))) {
+        broken.push("a list's element owners did not come through the skin".to_string());
+    }
+    if !field_of("notes").is_some_and(|notes| notes.sentence == says("Notes, each its owner's.")) {
+        broken.push("a field's sentence did not come through the skin".to_string());
+    }
+    let third_party = ThirdParty {
+        owner: Some(name("owner")),
+        destroyed_by: moved_by_close.clone(),
+    };
+    if !field_of("guest_phone").is_some_and(|phone| phone.third_party == Some(third_party.clone())) {
+        broken.push("a third-party value's mark did not come through the skin".to_string());
+    }
+    let short_lived = ShortLived {
+        destroyed_by: moved_by_close.clone(),
+        expires_after: Some(Milliseconds(60_000)),
+    };
+    if !field_of("access_code").is_some_and(|code| code.short_lived == Some(short_lived.clone())) {
+        broken.push("a short-lived field's mark did not come through the skin".to_string());
+    }
+    // A field with none of these has none of them.
+    if !field_of("code").is_some_and(|code| {
+        !code.index
+            && !code.server_derived
+            && code.personal_to.is_none()
+            && code.elements_owned_by.is_none()
+            && code.third_party.is_none()
+            && code.short_lived.is_none()
+            && code.sentence.is_none()
+    }) {
+        broken.push("a field with no marks came through the skin with one".to_string());
+    }
+    if !ir.keeps_text_form(&name("Order"), &name("total")) {
         broken.push("a field's text form did not come through the skin".to_string());
     }
-    if !field_of("code").is_some_and(|code| !code.keeps_text_form) {
+    if ir.keeps_text_form(&name("Order"), &name("code")) {
         broken.push("a field with no text form came through the skin with one".to_string());
     }
-    let reply_of = |door: &str| match ir.door(&name(door)) {
-        Some(Door::Destination(destination)) => destination.reply_short_lived.clone(),
-        _ => None,
+    let by_code = AlternateId {
+        name: name("by_code"),
+        fields: vec![name("code")],
     };
-    if reply_of("stream_out").is_none_or(|mark| mark.expires_after != Some(Milliseconds(60_000))) {
+    if order.is_none_or(|order| order.alternate_ids != [by_code.clone()]) {
+        broken.push("an alternate id did not come through the skin".to_string());
+    }
+    let live = Superstate {
+        name: name("Live"),
+        statuses: vec![name("Opened"), name("Paid")],
+    };
+    if order.is_none_or(|order| order.superstates != [live.clone()]) {
+        broken.push("a superstate did not come through the skin".to_string());
+    }
+    let closed_says = sentence("Nothing more happens to it.");
+    if order.is_none_or(|order| order.status_sentences.get(&name("Closed")) != Some(&closed_says)) {
+        broken.push("a status's sentence did not come through the skin".to_string());
+    }
+    if item.is_none_or(|item| item.parent != Some(name("Order"))) {
+        broken.push("a child type's parent did not come through the skin".to_string());
+    }
+    let action_of = |action: &str| ir.action(&name(action));
+    if action_of("pay").is_none_or(|pay| pay.sentence != says("The customer pays the order.")) {
+        broken.push("a move's sentence did not come through the skin".to_string());
+    }
+    if action_of("close").is_none_or(|close| close.sentence.is_some()) {
+        broken.push("a move with no sentence came through the skin with one".to_string());
+    }
+    if action_of("greet").is_none_or(|greet| !greet.published) {
+        broken.push("a published move did not come through the skin".to_string());
+    }
+    if action_of("pay").is_none_or(|pay| pay.published) {
+        broken.push("a move published by nothing came through the skin as published".to_string());
+    }
+    // Where each key's value comes from, by its own mark: a key the kernel gives can't turn into a caller's.
+    let key_sources = [
+        ("OpenOrder", "at", InputSource::Server(ServerSource::CommitTime)),
+        ("OpenOrder", "who", InputSource::Server(ServerSource::Principal)),
+        ("OpenOrder", "for_whom", InputSource::Server(ServerSource::ActingFor)),
+        ("OpenOrder", "rate", InputSource::Server(ServerSource::Spec(int(5)))),
+        ("add_item", "file", InputSource::Server(ServerSource::StoredBytes)),
+        ("attach", "file", InputSource::Server(ServerSource::StoredBytes)),
+        ("OpenOrder", "total", InputSource::Caller),
+        ("add_item", "part", InputSource::Caller),
+    ];
+    for (action, key, source) in key_sources {
+        let declared = action_of(action).and_then(|action| action.input.keys.iter().find(|one| one.name == name(key)));
+        if declared.map(|one| &one.source) != Some(&source) {
+            broken.push(format!(
+                "{action}'s key {key} must come from {source:?} through the skin, and is {declared:?}"
+            ));
+        }
+    }
+    let reply_of = |of: &str| ir.reply_short_lived(&name(of));
+    let of_stream_out = ShortLived {
+        destroyed_by: None,
+        expires_after: Some(Milliseconds(60_000)),
+    };
+    if reply_of("stream_out") != Some(&of_stream_out) {
         broken.push("a destination's short-lived replies did not come through the skin".to_string());
     }
     if reply_of("payments").is_some() {
         broken.push("a destination with no mark came through the skin with one".to_string());
     }
-    let score = ir.module_contracts.iter().find(|contract| contract.name == name("score"));
-    if !score.is_some_and(|score| score.reply_short_lived.as_ref().is_some_and(|mark| mark.destroyed_by.is_some())) {
+    let of_score = ShortLived {
+        destroyed_by: moved_by_close,
+        expires_after: None,
+    };
+    if reply_of("score") != Some(&of_score) {
         broken.push("a module's short-lived answers did not come through the skin".to_string());
     }
     let policy_rule = ir.rules.iter().find(|rule| rule.name == name("anonymous_never_closes"));
@@ -5158,7 +5356,7 @@ fn lowered_marks(ir: &App, broken: &mut Vec<String>) {
                 _ => None,
             });
             holds.and_then(|holds| match holds {
-                Expr::Binary(_, one, _) => AggregateForm::of(one),
+                Expr::Binary(_, one, _) => aggregate_form(one),
                 _ => None,
             })
         })

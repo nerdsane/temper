@@ -156,7 +156,6 @@ fn order_record(called: &str) -> Record {
             elements_owned_by: None,
             third_party: None,
             short_lived: None,
-            keeps_text_form: false,
             sentence: None,
         }],
         status: name("status"),

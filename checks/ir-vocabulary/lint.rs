@@ -37,7 +37,7 @@ const SKIN_CRATE: &str = "temper-quint";
 const CLOSED_OPERATORS_FILE: &str = "crates/temper-quint/src/closed.rs";
 
 /// Every closed enum, with exactly the variants it may have.
-const CLOSED_ENUMS: [(&str, &[&str]); 23] = [
+const CLOSED_ENUMS: [(&str, &[&str]); 24] = [
     (
         "Kind",
         &[
@@ -164,7 +164,8 @@ const CLOSED_ENUMS: [(&str, &[&str]); 23] = [
     ("RuleForm", &["SingleRecord", "CrossRecord", "Liveness", "Step", "Policy"]),
     ("AggregateForm", &["CountOfRecords", "CountWhere", "SumOfField"]),
     ("TimerWhen", &["Wait", "Cron"]),
-    ("Door", &["Route", "KeyHandle", "Destination"]),
+    ("Door", &["Route", "KeyHandle", "Destination", "Mark"]),
+    ("DoorMark", &["KeepsTextForm", "ShortLivedReply"]),
     ("Reach", &["Endpoint", "ConnectionService"]),
     (
         "StreamDecoder",
@@ -199,7 +200,7 @@ const CLOSED_ENUMS: [(&str, &[&str]); 23] = [
 
 /// The enums code must read whole, since each is what a tool has to treat case by case. `Value` is
 /// left out: a function of two values refuses a pair it has no meaning for, and the type says which.
-const NO_CATCH_ALL: [&str; 18] = [
+const NO_CATCH_ALL: [&str; 19] = [
     "Kind",
     "ProofMethod",
     "Type",
@@ -216,6 +217,7 @@ const NO_CATCH_ALL: [&str; 18] = [
     "AggregateForm",
     "TimerWhen",
     "Door",
+    "DoorMark",
     "Reach",
     "InputSource",
 ];

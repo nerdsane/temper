@@ -5,8 +5,10 @@
 //! are written in, on the worked example's loss message too, whose values here are what Quint gives: `t` is the
 //! record before the move. A statechart runs as its written rules say, and most of all a self-transition that
 //! calls no helper enters nothing. A field changes only through an effect its action declares, whatever the
-//! keys of its input are called. A key its schema does not declare is refused through the real actor machine,
-//! which writes nothing for it.
+//! keys of its input are called, on the move's own record and on a child it spawns or sets. A key its schema
+//! does not declare is refused through the real actor machine, which writes nothing for it, and a key the kernel
+//! gives holds what that machine hands in. An integer keeps every bit past any machine word, through the real
+//! step and through the machine's commit row.
 //!
 //! The rows behind the machine's transaction are the one thing this program stands in for. The script builds it
 //! against the real crates and runs it.
@@ -38,6 +40,18 @@ const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
 const NOW: i128 = 5_000;
+/// 2^128 - 1 and 2^128: the last number 128 bits hold, and the first they do not.
+const TOP_OF_128_BITS: &str = "340282366920938463463374607431768211455";
+const PAST_128_BITS: &str = "340282366920938463463374607431768211456";
+/// 2^200 and what the operators make of it, each worked out apart from the code it checks.
+const BIG: &str = "1606938044258990275541962092341162602522202993782792835301376";
+const BIG_PLUS_ONE: &str = "1606938044258990275541962092341162602522202993782792835301377";
+const BIG_NEGATED: &str = "-1606938044258990275541962092341162602522202993782792835301376";
+const TWICE_BIG: &str = "3213876088517980551083924184682325205044405987565585670602752";
+const THRICE_BIG: &str = "4820814132776970826625886277023487807566608981348378505904128";
+const BIG_SQUARED: &str =
+    "2582249878086908589655919172003011874329705792829223512830659356540647622016841194629645353280137831435903171972747493376";
+const THIRD_OF_BIG: &str = "535646014752996758513987364113720867507400997927597611767125";
 const EARLIER: i128 = 1_000;
 /// How long the statechart's delayed transition waits, as its spec says.
 const THIRTY_SECONDS: i128 = 30_000;
@@ -58,7 +72,13 @@ fn main() -> ExitCode {
         broken.push(why);
     }
     fields_change_only_through_effects(&mut broken);
+    if let Err(why) = child_fields_change_only_through_effects(&mut broken) {
+        broken.push(why);
+    }
     undeclared_keys_through_the_machine(&mut broken);
+    if let Err(why) = integers_past_128_bits(&mut broken) {
+        broken.push(why);
+    }
     if broken.is_empty() {
         println!("ir-vocabulary: step fixtures ok");
         return ExitCode::SUCCESS;
@@ -125,7 +145,6 @@ fn plain_field(field: &str, ty: Type, initial: Option<Value>) -> Field {
         elements_owned_by: None,
         third_party: None,
         short_lived: None,
-        keeps_text_form: false,
         sentence: None,
     }
 }
@@ -813,6 +832,109 @@ fn fields_change_only_through_effects(broken: &mut Vec<String>) {
     }
 }
 
+/// A holder and its part, whose every key shares a field's name, with an effect on one of them only. A child
+/// is where v1's params wrote same-named fields too (L2-086).
+fn holder_app() -> App {
+    let fields = || {
+        vec![
+            plain_field("body", Type::Text, Some(text("first"))),
+            plain_field("count", Type::Int, Some(int(0))),
+            plain_field("tag", Type::Text, Some(text("kept"))),
+        ]
+    };
+    let named_like_fields = || {
+        vec![
+            caller_key("body", Type::Text),
+            caller_key("count", Type::Int),
+            caller_key("tag", Type::Text),
+        ]
+    };
+    app(
+        vec![
+            record("Holder", None, &["Live"], fields()),
+            record("Part", Some("Holder"), &["Held"], fields()),
+        ],
+        vec![
+            action(
+                "AddPart",
+                "Holder",
+                from("Live"),
+                named_like_fields(),
+                vec![Effect::Spawn {
+                    record: name("Part"),
+                    id: id_of_child(PART),
+                    fields: [(name("count"), input("count"))].into(),
+                }],
+            ),
+            action(
+                "TouchPart",
+                "Holder",
+                from("Live"),
+                named_like_fields(),
+                vec![on_child(PART, "count", input("count"))],
+            ),
+        ],
+    )
+}
+
+/// The one part this move wrote, whole.
+fn part_written(moved: &Moved) -> Option<&BTreeMap<Name, Value>> {
+    moved.written().iter().find_map(|(of_type, id)| match id {
+        Value::Id { id, .. } if *of_type == name("Part") => moved.next_records().record(&name("Part"), id),
+        _ => None,
+    })
+}
+
+fn child_fields_change_only_through_effects(broken: &mut Vec<String>) -> Result<(), String> {
+    let table = table_of(holder_app(), broken, "the holder app");
+    let at_rest = |status: &str, count: i128| {
+        vec![
+            ("status", status_value(status)),
+            ("body", text("first")),
+            ("count", int(count)),
+            ("tag", text("kept")),
+        ]
+    };
+    let id = OpaqueId::new("one".to_string());
+    let holder = whole_record(&at_rest("Live", 0), EARLIER, EARLIER);
+    let actor = ActorRecords::new().with_stored(&name("Holder"), &id, holder.clone());
+    let keys = note_keys(7);
+    let holder_is_untouched = |moved: &Moved, broken: &mut Vec<String>, what: &str| {
+        for field in ["status", "body", "count", "tag"] {
+            let found = moved.next_records().record(&name("Holder"), &id).and_then(|fields| fields.get(&name(field)));
+            if found != holder.get(&name(field)) {
+                broken.push(format!("{what}: the holder's {field} must stay as it was, and holds {found:?}"));
+            }
+        }
+    };
+
+    // A spawned child takes the fields its effect gives it, and its type's initial values for the rest.
+    let spawned = run_move(&table, &actor, "AddPart", "one", &keys)?;
+    let expected = whole_record(&at_rest("Held", 7), NOW, NOW);
+    if part_written(&spawned) != Some(&expected) {
+        broken.push(format!(
+            "a spawned child's keys named like its fields reach it only through its effect: it must hold \
+             {expected:?}, and holds {:?}",
+            part_written(&spawned)
+        ));
+    }
+    holder_is_untouched(&spawned, broken, "a spawn with keys named like the holder's fields");
+
+    // A set child changes in the one field its effect names.
+    let held = spawned.next_records().clone();
+    let touched = run_move(&table, &held, "TouchPart", "one", &note_keys(9))?;
+    let expected = whole_record(&at_rest("Held", 9), NOW, NOW);
+    if part_written(&touched) != Some(&expected) {
+        broken.push(format!(
+            "a set child's keys named like its fields reach it only through its effect: it must hold {expected:?}, \
+             and holds {:?}",
+            part_written(&touched)
+        ));
+    }
+    holder_is_untouched(&touched, broken, "a set on a child with keys named like the holder's fields");
+    Ok(())
+}
+
 // ---- an undeclared key, through the real actor machine ----
 
 /// One actor's rows behind the transaction: all a machine sees of the world.
@@ -820,11 +942,13 @@ fn fields_change_only_through_effects(broken: &mut Vec<String>) {
 struct Rows {
     rows: BTreeMap<Vec<u8>, Vec<u8>>,
     left: usize,
+    /// How far the holder's clock stands from `NOW`, which can go back across a takeover.
+    ahead: i128,
 }
 
 impl Txn for Rows {
     fn now(&self) -> u64 {
-        u64::try_from(NOW).unwrap_or_default()
+        u64::try_from(NOW + self.ahead).unwrap_or_default()
     }
 
     fn epoch(&self) -> u64 {
@@ -868,15 +992,45 @@ impl Txn for Rows {
     }
 }
 
-/// A note with a key the kernel gives, for the machine to be sent.
+/// The caller a machine's fixture moves are made for, an agent, so that who it is and who it acts for differ.
+fn an_agent() -> Principal {
+    Principal::verified(
+        CallerKind::AgentForPerson,
+        OpaqueId::new("agent-1".to_string()),
+        Some(OpaqueId::new("person-1".to_string())),
+    )
+}
+
+/// A note with a key of each source the machine has a value of, each stored by an effect, so that what the
+/// machine hands in shows in its commit.
 fn machine_app() -> App {
     let mut app = note_app();
+    if let Some(note) = app.records.iter_mut().find(|record| record.name == name("Note")) {
+        note.fields.extend([
+            plain_field("seen", Type::Time, Some(time(0))),
+            plain_field("by", Type::Principal, Some(Value::Principal(someone()))),
+            plain_field("for_whom", Type::User, Some(Value::User(OpaqueId::new("nobody".to_string())))),
+            plain_field("rate", Type::Int, Some(int(0))),
+        ]);
+    }
     if let Some(touch) = app.actions.iter_mut().find(|action| action.name == name("Touch")) {
-        touch.input.keys.push(InputKey {
-            name: name("at"),
-            ty: Type::Time,
-            source: InputSource::Server(ServerSource::CommitTime),
-        });
+        let server_key = |key: &str, ty: Type, source: ServerSource| InputKey {
+            name: name(key),
+            ty,
+            source: InputSource::Server(source),
+        };
+        touch.input.keys.extend([
+            server_key("at", Type::Time, ServerSource::CommitTime),
+            server_key("who", Type::Principal, ServerSource::Principal),
+            server_key("acting_for", Type::User, ServerSource::ActingFor),
+            server_key("from_the_spec", Type::Int, ServerSource::Spec(int(5))),
+        ]);
+        touch.effects.extend([
+            set("seen", input("at")),
+            set("by", input("who")),
+            set("for_whom", input("acting_for")),
+            set("rate", input("from_the_spec")),
+        ]);
     }
     app
 }
@@ -886,7 +1040,7 @@ fn request(action: &str, keys: &[(&str, Value)]) -> MoveRequest {
         action: name(action),
         record: OpaqueId::new("n".to_string()),
         input: keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect(),
-        principal: someone(),
+        principal: an_agent(),
         key: format!("{action} {keys:?}"),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
@@ -986,27 +1140,41 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
         }
     }
 
-    // The same request, with those keys gone, is what commits: that is what the refusals turned on.
-    match handled(&mut machine, &mut rows, &request("Touch", &note_keys(2)))? {
-        MoveReply::Applied { position: 1 } => {}
-        other => broken.push(format!("the sound request must commit at position 1, and got {other:?}")),
-    }
-    let commit = commit_at(&rows, 1)?;
-    let expected = whole_record(
-        &[
-            ("status", status_value("Open")),
-            ("body", text("first")),
-            ("count", int(2)),
-            ("tag", text("kept")),
-        ],
-        NOW,
-        NOW,
-    );
-    match commit.written.as_slice() {
-        [written] if written.fields == expected => {}
-        other => broken.push(format!(
-            "keys named like fields reach a commit only through effects, and it holds {other:?}"
-        )),
+    // The same request, with those keys gone, is what commits: that is what the refusals turned on. Each key
+    // the kernel gives holds what it says: the commit's time, ahead of the first move's here, then held when the
+    // holder's clock goes back, the verified principal, who it acts for, and the spec's value.
+    let later = NOW + 1_000;
+    let expected = |count: i128, updated: i128| {
+        whole_record(
+            &[
+                ("status", status_value("Open")),
+                ("body", text("first")),
+                ("count", int(count)),
+                ("tag", text("kept")),
+                ("seen", time(later)),
+                ("by", Value::Principal(an_agent())),
+                ("for_whom", Value::User(OpaqueId::new("person-1".to_string()))),
+                ("rate", int(5)),
+            ],
+            NOW,
+            updated,
+        )
+    };
+    for (position, ahead, count) in [(1, 1_000, 2), (2, -1_000, 3)] {
+        rows.ahead = ahead;
+        match handled(&mut machine, &mut rows, &request("Touch", &note_keys(count)))? {
+            MoveReply::Applied { position: at } if at == position => {}
+            other => broken.push(format!("the sound request must commit at position {position}, and got {other:?}")),
+        }
+        let commit = commit_at(&rows, position)?;
+        match commit.written.as_slice() {
+            [written] if written.fields == expected(count, later) => {}
+            other => broken.push(format!(
+                "with the clock {ahead} ms from the first move's, keys named like fields reach a commit only through \
+                 effects, and keys the kernel gives hold what it gives: it must hold {:?}, and holds {other:?}",
+                expected(count, later)
+            )),
+        }
     }
 
     // A kernel move with an undeclared key has no caller, so its refusal is journaled, and it changes no record.
@@ -1018,11 +1186,145 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
         payload: fired.to_bytes().map_err(|why| format!("{why:?}"))?,
     };
     machine.on_timer(&timer, &mut rows).map_err(|why| format!("{why:?}"))?;
-    let journaled = commit_at(&rows, 2)?;
+    let journaled = commit_at(&rows, 3)?;
     if !journaled.written.is_empty() || !matches!(journaled.refused, Some(RefusedFor::BadInput { .. })) {
         broken.push(format!(
             "a kernel move's undeclared key must be journaled as refused and write nothing: {journaled:?}"
         ));
+    }
+    Ok(())
+}
+
+// ---- integers past any machine word ----
+
+fn big(digits: &str) -> Value {
+    Value::Int(Int::from_decimal(digits).expect("a fixture's digits are a number"))
+}
+
+/// A number with a key to work it by, each operator's result stored.
+fn big_app() -> App {
+    let number = record(
+        "Number",
+        None,
+        &["Live"],
+        vec![
+            plain_field("n", Type::Int, Some(int(0))),
+            plain_field("below", Type::Bool, Some(Value::Bool(false))),
+        ],
+    );
+    let key = || vec![caller_key("by", Type::Int)];
+    let working = |action_name: &str, op: BinaryOp| {
+        action(
+            action_name,
+            "Number",
+            from("Live"),
+            key(),
+            vec![set("n", binary(op, this("Number", "n"), input("by")))],
+        )
+    };
+    app(
+        vec![number],
+        vec![
+            action("Start", "Number", Sources::Absent, key(), vec![set("n", input("by"))]),
+            working("Add", BinaryOp::Add),
+            working("Subtract", BinaryOp::Subtract),
+            working("Multiply", BinaryOp::Multiply),
+            working("Divide", BinaryOp::Divide),
+            working("Remainder", BinaryOp::Remainder),
+            action(
+                "Compare",
+                "Number",
+                from("Live"),
+                key(),
+                vec![set("below", binary(BinaryOp::Less, this("Number", "n"), input("by")))],
+            ),
+        ],
+    )
+}
+
+/// Integers are unbounded (S-IR-04): each operator keeps every bit through the real step, the one store encoding
+/// holds them, and they come back from a real commit row.
+fn integers_past_128_bits(broken: &mut Vec<String>) -> Result<(), String> {
+    let table = table_of(big_app(), broken, "the number app");
+    let id = OpaqueId::new("n".to_string());
+    let holding = |digits: &str| {
+        let fields = whole_record(
+            &[
+                ("status", status_value("Live")),
+                ("n", big(digits)),
+                ("below", Value::Bool(false)),
+            ],
+            EARLIER,
+            EARLIER,
+        );
+        ActorRecords::new().with_stored(&name("Number"), &id, fields)
+    };
+    let cases = [
+        ("Add", TOP_OF_128_BITS, "1", PAST_128_BITS),
+        ("Subtract", PAST_128_BITS, "1", TOP_OF_128_BITS),
+        ("Add", BIG, BIG, TWICE_BIG),
+        ("Add", BIG, "1", BIG_PLUS_ONE),
+        ("Subtract", TWICE_BIG, BIG, BIG),
+        ("Subtract", BIG, TWICE_BIG, BIG_NEGATED),
+        ("Add", BIG_NEGATED, TWICE_BIG, BIG),
+        ("Multiply", BIG, BIG, BIG_SQUARED),
+        ("Multiply", BIG_NEGATED, "1", BIG_NEGATED),
+        ("Divide", BIG_SQUARED, BIG, BIG),
+        ("Divide", BIG, "3", THIRD_OF_BIG),
+        ("Remainder", BIG, "3", "1"),
+        ("Remainder", BIG_PLUS_ONE, BIG, "1"),
+    ];
+    for (action_name, from_digits, by, wanted) in cases {
+        let moved = run_move(&table, &holding(from_digits), action_name, "n", &[("by", big(by))])?;
+        let found = moved.next_records().record(&name("Number"), &id).and_then(|fields| fields.get(&name("n")));
+        if found != Some(&big(wanted)) {
+            broken.push(format!("{from_digits} {action_name} {by} must be {wanted}, and is {found:?}"));
+        }
+    }
+    let orders = [(BIG, BIG_PLUS_ONE, true), (BIG_PLUS_ONE, BIG, false), (BIG, BIG, false), (BIG_NEGATED, BIG, true)];
+    for (from_digits, by, below) in orders {
+        let moved = run_move(&table, &holding(from_digits), "Compare", "n", &[("by", big(by))])?;
+        let found = moved.next_records().record(&name("Number"), &id).and_then(|fields| fields.get(&name("below")));
+        if found != Some(&Value::Bool(below)) {
+            broken.push(format!("{from_digits} < {by} must be {below}, and is {found:?}"));
+        }
+    }
+
+    // The one store encoding: a sign byte, then 2^200's 26 bytes, of which the first is 1 and the rest 0.
+    let mut stored = vec![0_u8, 1];
+    stored.extend([0_u8; 25]);
+    let two_to_the_200 = Int::from_decimal(BIG).map_err(|why| format!("{BIG}: {why:?}"))?;
+    if two_to_the_200.to_store_bytes() != stored {
+        broken.push(format!("2^200's store encoding must be {stored:?}, and is {:?}", two_to_the_200.to_store_bytes()));
+    }
+    for digits in [TOP_OF_128_BITS, PAST_128_BITS, BIG, BIG_NEGATED, BIG_SQUARED] {
+        let number = Int::from_decimal(digits).map_err(|why| format!("{digits}: {why:?}"))?;
+        if number.to_decimal() != digits {
+            broken.push(format!("{digits} is written {}", number.to_decimal()));
+        }
+        if Int::from_store_bytes(&number.to_store_bytes()).as_ref() != Ok(&number) {
+            broken.push(format!("{digits} does not come back from its store encoding"));
+        }
+    }
+
+    // Through the machine: the commit row holds it whole, and the next move reads it back from the log.
+    let serving = Serving {
+        bundle: "the number app".to_string(),
+        control_position: 0,
+    };
+    let mut machine = MoveMachine::new(TransitionTable::new(big_app()), serving);
+    let mut rows = Rows::default();
+    let steps = [("Start", BIG, BIG), ("Add", BIG, TWICE_BIG), ("Add", BIG, THRICE_BIG)];
+    for (position, (action_name, by, wanted)) in (0_u64..).zip(steps) {
+        match handled(&mut machine, &mut rows, &request(action_name, &[("by", big(by))]))? {
+            MoveReply::Applied { position: at } if at == position => {}
+            other => broken.push(format!("{action_name} of {by} must commit at position {position}, and got {other:?}")),
+        }
+        let commit = commit_at(&rows, position)?;
+        match commit.written.as_slice() {
+            [written] if written.fields.get(&name("n")) == Some(&big(wanted)) => {}
+            other => broken.push(format!("the commit of {action_name} must hold n = {wanted}, and holds {other:?}")),
+        }
     }
     Ok(())
 }

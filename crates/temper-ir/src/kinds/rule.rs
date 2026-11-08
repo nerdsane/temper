@@ -7,10 +7,10 @@
 
 use alloc::vec::Vec;
 
-use crate::kinds::expr::{BinaryOp, BindOp, Expr, UnaryOp};
+use crate::kinds::expr::Expr;
 use crate::kinds::policy::{Decision, What, Who};
 use crate::kinds::{ProofMethod, Sentence};
-use crate::values::{Name, Value};
+use crate::values::Name;
 
 /*~ data { ~*/
 
@@ -44,7 +44,8 @@ pub enum RuleForm {
 }
 
 /// The closed set of ways a rule may count records. A rule that counts any other way is refused, with
-/// the suggestion to keep a count by message or read it from an index (S-VERIFY-03).
+/// the suggestion to keep a count by message or read it from an index (S-VERIFY-03). The obligation
+/// builder says which form an expression has.
 ///
 /// Each is a function of one type's table that a move changes only through the records it writes. So
 /// each is proved as any rule is, by induction on one move, and at run time a rule that reads one actor's
@@ -79,66 +80,6 @@ impl AggregateForm {
             }
         }
     }
-
-    /// The form this one expression has, if it has one. Only the whole shape counts: a sum of anything
-    /// but one field, or a fold that does more than add, is none of them.
-    pub fn of(expr: &Expr) -> Option<Self> {
-        if let Expr::Unary(UnaryOp::Size, counted) = expr {
-            if keys_of_a_table(counted).is_some() {
-                return Some(Self::CountOfRecords);
-            }
-            if let Expr::Bind {
-                op: BindOp::Filter,
-                over,
-                ..
-            } = counted.as_ref()
-                && keys_of_a_table(over).is_some()
-            {
-                return Some(Self::CountWhere);
-            }
-        }
-        if let Expr::Fold {
-            over,
-            start,
-            total,
-            bound,
-            body,
-        } = expr
-            && let Some(table) = keys_of_a_table(over)
-            && matches!(start.as_ref(), Expr::Literal(Value::Int(_)))
-            && is_sum_of_one_field(body, table, total, bound)
-        {
-            return Some(Self::SumOfField);
-        }
-        None
-    }
-}
-
-/// The table this expression's keys are of, if that is all it is.
-fn keys_of_a_table(expr: &Expr) -> Option<&Expr> {
-    if let Expr::Unary(UnaryOp::Keys, table) = expr
-        && matches!(table.as_ref(), Expr::Table(_) | Expr::NextTable(_))
-    {
-        return Some(table);
-    }
-    None
-}
-
-/// `total + table.get(bound).field`, either way round.
-fn is_sum_of_one_field(body: &Expr, table: &Expr, total: &Name, bound: &Name) -> bool {
-    let is_total = |side: &Expr| matches!(side, Expr::Bound(name) if name == total);
-    let is_field = |side: &Expr| {
-        if let Expr::Field { of, .. } = side
-            && let Expr::Binary(BinaryOp::Get, held, key) = of.as_ref()
-        {
-            return held.as_ref() == table && matches!(key.as_ref(), Expr::Bound(name) if name == bound);
-        }
-        false
-    };
-    if let Expr::Binary(BinaryOp::Add, one, two) = body {
-        return (is_total(one) && is_field(two)) || (is_field(one) && is_total(two));
-    }
-    false
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

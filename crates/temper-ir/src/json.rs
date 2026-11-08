@@ -1,29 +1,29 @@
 //! One stated table: each value type's JSON form, both ways (S-IR-06, S-READ-03).
 //!
-//! | Type           | JSON form                                                                        |
-//! |----------------|----------------------------------------------------------------------------------|
-//! | `Bool`         | `true` or `false`                                                                |
-//! | `Int`          | a number of any size                                                             |
-//! | `Text`         | a string                                                                         |
-//! | `Time`         | a number, milliseconds since the Unix epoch                                      |
-//! | `Milliseconds` | a number, never below zero                                                       |
-//! | `Blob`         | `{"hash": "<lower-case hex>", "size": <number>}`, out only                       |
-//! | `Record`       | an object with exactly its fields                                                |
-//! | `List`         | an array, in order                                                               |
-//! | `Set`          | an array in the values' order, with no value twice                               |
-//! | `Map`          | an array of `[key, value]` pairs in the keys' order, with no key twice           |
-//! | `Sum`          | a payload-free variant's name as a string; else `{"<variant>": <payload>}`       |
-//! | `Id`           | a string, the opaque id, which its type says the record type of                  |
-//! | `ForeignId`    | a string, the opaque id, which its type says the alias of                        |
-//! | `User`         | a string, the opaque id                                                          |
-//! | `Principal`    | `{"kind": "<kind>", "id": "<id>", "acting_for": "<id>" or null}`, out only       |
+//! | Type | JSON form |
+//! | --- | --- |
+//! | `Bool` | `true` or `false` |
+//! | `Int` | a number of any size |
+//! | `Text` | a string |
+//! | `Time` | a number, milliseconds since the Unix epoch |
+//! | `Milliseconds` | a number, never below zero |
+//! | `Blob` | `{"hash": "<lower-case hex>", "size": <number>}`, out only |
+//! | `Record` | an object with exactly its fields |
+//! | `List` | an array, in order |
+//! | `Set` | an array in the values' order, with no value twice |
+//! | `Map` | an array of `[key, value]` pairs in the keys' order, with no key twice |
+//! | `Sum` | a payload-free variant's name as a string; else `{"<variant>": <payload>}` |
+//! | `Id` | a string, the opaque id, which its type says the record type of |
+//! | `ForeignId` | a string, the opaque id, which its type says the alias of |
+//! | `User` | a string, the opaque id |
+//! | `Principal` | `{"kind": "<kind>", "id": "<id>", "acting_for": "<id>" or null}`, out only |
 //!
 //! So a value comes back from its form as the same value, given its type, and nothing else reads as it.
 //! No type's form is `null` on the way in: a left-out optional input key means `None` (S-IR-06), which
 //! `InputSchema::check_request` says, and an object's keys are its own to close. A blob's hash and size
 //! and a principal are what only the kernel gives (S-IR-06), so they leave and never enter.
 //!
-//! A field that must keep a text form declares it (`Field::keeps_text_form`), and then its number is a
+//! A field that must keep a text form declares it (`DoorMark::KeepsTextForm`), and then its number is a
 //! string of decimal digits, both ways. This holds no parser or writer of JSON's own text, which is the
 //! API's, and that takes the numbers' digits through `Int::to_decimal` and `Int::from_decimal`.
 
@@ -33,6 +33,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::errors::{InputError, LimitReached};
+use crate::kinds::App;
 use crate::kinds::principal::{CallerKind, Principal};
 use crate::kinds::record::Field;
 use crate::limits::{Bytes, DepthLeft, RECURSION};
@@ -295,8 +296,8 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
 }
 
 /// A field's JSON form: the table's, or for a field that keeps a text form, its number's digits.
-pub fn field_to_json(field: &Field, value: &Value) -> Result<Json, LimitReached> {
-    if field.keeps_text_form {
+pub fn field_to_json(app: &App, record: &Name, field: &Field, value: &Value) -> Result<Json, LimitReached> {
+    if app.keeps_text_form(record, &field.name) {
         match value {
             Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => {
                 return Ok(Json::Text(number.to_decimal()));
@@ -319,8 +320,8 @@ pub fn field_to_json(field: &Field, value: &Value) -> Result<Json, LimitReached>
 }
 
 /// The value of a field a JSON form is, by [`field_to_json`]'s rule, or why it is none.
-pub fn field_from_json(field: &Field, json: &Json) -> Result<Value, JsonRefusal> {
-    if !field.keeps_text_form {
+pub fn field_from_json(app: &App, record: &Name, field: &Field, json: &Json) -> Result<Value, JsonRefusal> {
+    if !app.keeps_text_form(record, &field.name) {
         return from_json(json, &field.ty, DepthLeft::of(RECURSION));
     }
     let number = Int::from_decimal(text_of(json)?).map_err(|why| match why {
