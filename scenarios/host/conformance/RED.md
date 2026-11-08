@@ -36,3 +36,15 @@ scenario=corrupted_disk_keeps_answered_writes seed=35 commit=5adc6e27e301ceafb50
 scenario=timer_is_delivered_on_one_node is timer_is_delivered_while_set on one node, whose body failed at its own red commit above.
 
 replaced_holder_late_write_may_return's second path, with no failure, came after green and has not been seen red by a missing behaviour, since the runtime has that behaviour. It needs its late write to show or it fails, and the plant that fences at the write fails the scenario.
+
+## A wake that crosses nodes
+
+These ran at the commit below, on the runtime as it came, where a wake loops back to the node whose scan found it. Each failed on its own assertion, on all of seeds 0 to 49.
+
+scenario=wake_to_a_node_that_just_died seed=0 commit=46e5ee41446598ef176633cb66b094459f739387 assertion=no wake left node 1 for its owner, node 2, which had just died: nothing tested
+scenario=wake_follows_an_owner_change seed=0 commit=46e5ee41446598ef176633cb66b094459f739387 assertion=no wake took the old route to node 1, only []: nothing tested
+scenario=wake_arrives_twice seed=0 commit=46e5ee41446598ef176633cb66b094459f739387 assertion=no wake's frame arrived twice, of []: nothing tested
+scenario=wake_lost_on_its_way_leaves_the_entry seed=0 commit=46e5ee41446598ef176633cb66b094459f739387 assertion=no wake's frame was lost, of []: nothing tested
+scenario=timer_is_delivered_through_network_faults seed=0 commit=46e5ee41446598ef176633cb66b094459f739387 assertion=timers set and answered that never ran: ["t1", "t2"], in 12277422 ms
+
+The first four failed because the wake they watch does not exist there, and their later assertions, that the timer still runs, are the ones the code they wait for has to meet. At the same commit timer_is_delivered_while_set failed on seeds 2, 31, 43 and 108 of 0 to 299, and passed on seeds 66 and 163, which the schedule had moved on from since they were recorded.
