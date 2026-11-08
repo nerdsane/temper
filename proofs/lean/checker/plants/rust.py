@@ -205,6 +205,14 @@ PLANTS = [
      "if false && scope.iter().any(|(name, _)| *name == head) {"),
     ("a-question-may-write-is", X, '[Sexp::Word("is"), Sexp::Word(constructor), of] if !self.in_question => {',
      '[Sexp::Word("is"), Sexp::Word(constructor), of] => {'),
+    # A constructor or selector named as a solver's own function, whose reading a solver doesn't share.
+    ("a-constructor-may-be-a-solvers-function", X, "        refuse_datatype_name(constructor_name)?;\n",
+     "        refuse_reserved(constructor_name)?;\n"),
+    ("a-selector-may-be-a-solvers-function", X, "            refuse_datatype_name(selector)?;\n",
+     "            refuse_reserved(selector)?;\n"),
+    ("is-dash-is-a-name", X, '        "is-",\n', ""),
+    ("a-solvers-family-is-a-name", X, '        "str.",\n', ""),
+    ("abs-is-a-name", X, '                | "abs"\n', ""),
 ]
 
 SOLVERS = "crates/temper-admission/src/solvers.rs"
