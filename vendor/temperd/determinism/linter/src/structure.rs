@@ -1,0 +1,458 @@
+//! The `structure` lints: what a project's crates may hold and reach, after expansion.
+//!
+//! Each rule is a lint of its own and off by default, so nothing changes for a
+//! project that does not ask. [`GATE`] in the environment turns them all on and makes
+//! a finding fail the build; `--force-warn=structure` only reports them. Which crate
+//! each rule holds in is [`CRATES`], the one list here that belongs to a project, read
+//! by package name so that every target of a package is held to it.
+
+pub mod harness_reach;
+pub mod kernel_panic;
+pub mod second_implementation;
+pub mod suppression;
+pub mod target;
+pub mod test_code;
+pub mod unlisted_crate;
+pub mod world_reach;
+
+use std::sync::LazyLock;
+use std::{env, fs};
+
+use rustc_hir::def::{DefKind, Res};
+use rustc_hir::def_id::DefId;
+use rustc_hir::{Attribute, Expr, ExprKind, HirId, Path};
+use rustc_interface::interface::Config;
+use rustc_lint::{LateContext, LintContext as _, LintId, LintStore};
+use rustc_middle::ty::print::{with_no_trimmed_paths, with_no_visible_paths};
+use rustc_middle::ty::{self, GenericArg, Ty};
+use rustc_session::lint::{Level, Lint};
+use rustc_span::{FileName, Span};
+
+use crate::path::DefinitionPath as _;
+use Rule::{ListedReach, NoPanic, NoSecondImplementation, NoSuppression, NoTests, NoWorld};
+
+/// A crate that decides, and ships in a node. A list here is what a dependency may be
+/// called for, so a helper crate can't carry the world or the harness in.
+const KERNEL: &[Rule] = &[
+    NoTests,
+    NoWorld(&[]),
+    ListedReach(&[]),
+    NoSuppression,
+    NoPanic,
+];
+/// The crate that decides, and alone touches the operating system or the network.
+const KERNEL_WITH_IO: &[Rule] = &[NoTests, ListedReach(&[]), NoSuppression, NoPanic];
+/// A crate that decides, and goes out only through that crate, whose failures say which
+/// `ErrorKind` they were. No other crate may call it unless its row says so, since through
+/// it they would go out too.
+const THROUGH_IO: &[Rule] = &[
+    NoTests,
+    NoWorld(&[IO_FAILURE_KIND]),
+    ListedReach(&[IO_CRATE]),
+    NoSuppression,
+    NoPanic,
+];
+/// The same, for the install gate, whose binaries call its library.
+const ADMISSION: &[Rule] = &[
+    NoTests,
+    NoWorld(&[IO_FAILURE_KIND]),
+    ListedReach(&["temper_admission", IO_CRATE]),
+    NoSuppression,
+    NoPanic,
+];
+/// A crate that decides, and runs on the runtime's real seams.
+const HOST: &[Rule] = &[
+    NoTests,
+    NoWorld(&[]),
+    ListedReach(&[
+        "temperd_execution::actor",
+        "temperd_ownership::actor_prefix",
+        "temperd_ownership::Now",
+    ]),
+    NoSuppression,
+    NoPanic,
+];
+/// The simulator, and what it may call of the runtime, its harness alone among crates.
+/// The runtime holds real clocks and files as well as the seams of its simulation, and
+/// only a list tells them apart. Of the world, hyp's backend writes to any `Write` it is
+/// handed, and the report's binary prints what it heard and survives a run that panics.
+const SIMULATOR: &[Rule] = &[
+    NoTests,
+    NoSecondImplementation,
+    NoWorld(&[
+        "std::io::error::Error",
+        "std::io::stdio::_print",
+        "std::io::Write",
+        "std::panic::catch_unwind",
+    ]),
+    ListedReach(&[
+        "temper_sim",
+        "temperd_dst",
+        "temperd_execution::actor::Actor",
+        "temperd_execution::core::Execution",
+        "temperd_execution::core::View",
+        "temperd_execution::engine",
+        "temperd_execution::Firing",
+        "temperd_execution::Message",
+        "temperd_execution::Outcome",
+        "temperd_execution::Outgoing",
+        "temperd_messaging::router::Output",
+        "temperd_messaging::wire::answer::Kind",
+        "temperd_messaging::wire::Answer",
+        "temperd_messaging::NeverRan",
+        "temperd_messaging::SendError",
+        "temperd_ownership::store::Operation",
+        "temperd_ownership::Activation",
+        "temperd_ownership::Effect",
+        "temperd_ownership::Owner",
+        "temperd_ownership::Process",
+        "temperd_ownership::RequestId",
+        "temperd_ownership::Timing",
+        "temperd_storage::core::Status",
+        "temperd_storage::db::TimerRow",
+        "temperd_storage::names::Name",
+        "temperd_storage::names::Plan",
+        "temperd_storage::node::IoId",
+        "temperd_storage::node::Node",
+        "temperd_storage::node::Notice",
+        "temperd_timers::core::Timers",
+    ]),
+];
+/// The scenarios, and what the simulator hands on to them.
+const SCENARIOS: &[Rule] = &[
+    NoTests,
+    NoSecondImplementation,
+    NoWorld(&[
+        "std::env::args",
+        "std::env::Args",
+        "std::io::stdio::_eprint",
+        "std::io::stdio::_print",
+    ]),
+    ListedReach(&[
+        "temper_sim",
+        "temperd_dst::exec::JobKind",
+        "temperd_dst::Step",
+        "temperd_dst::schedule::Schedule",
+        "temperd_ownership::Process",
+        "temperd_ownership::RequestId",
+        "temperd_storage::node::IoId",
+    ]),
+];
+/// The build's own tool.
+const TOOL: &[Rule] = &[NoTests, NoSecondImplementation, ListedReach(&[])];
+
+/// Which crate each rule holds in, by package name.
+static CRATES: &[(&str, &[Rule])] = &[
+    ("temper-ir", KERNEL),
+    ("temper-step", KERNEL),
+    ("temper-check", KERNEL),
+    ("temper-kernel", KERNEL),
+    ("temper-quint", KERNEL),
+    ("temper-quint-parser", KERNEL),
+    ("temper-host", HOST),
+    ("temper-api", KERNEL),
+    ("temper-wasm", KERNEL),
+    ("temper-policy", KERNEL),
+    ("temper-serve", KERNEL),
+    ("temper-admission", ADMISSION),
+    ("temper-bundle", THROUGH_IO),
+    ("temper-egress", THROUGH_IO),
+    ("temper-io", KERNEL_WITH_IO),
+    ("temper-sim", SIMULATOR),
+    ("temper-scenarios", SCENARIOS),
+    ("temper-v2", TOOL),
+];
+
+/// In the environment of a run, this makes it a gate. Flags can be replaced or lost, as
+/// a target's `rustflags` replace `build.rustflags`, and a build script or a `[env]` table
+/// can add to the environment but not take away from it.
+pub const GATE: &str = "DETERMINISM_STRUCTURE";
+/// The other lint group of this driver.
+const DETERMINISM: &str = "determinism";
+/// A binary a package may build besides its own, by package and by compiled name, held to
+/// that package's row all the same. The gate's run of the small checker needs what admission
+/// holds, nothing else may link admission (C-15), and admission's own binary has no modes
+/// (S-VERIFY-07), so it can be neither a crate of its own nor part of that binary.
+const OTHER_BINARIES: &[(&str, &str)] = &[("temper-admission", "proof_gate")];
+/// The crate that does the I/O, under its compiled name.
+const IO_CRATE: &str = "temper_io";
+/// What a failure from that crate says it was: plain data, reaching nothing.
+const IO_FAILURE_KIND: &str = "std::io::error::ErrorKind";
+/// The prefix of the runtime's crate names, and where those crates are.
+const RUNTIME: (&str, &str) = ("temperd_", "vendor/temperd/");
+/// The only `cfg` names a crate on the list may ask after. A `cfg` that evaluates false
+/// hides whatever it holds from every lint here, so a switch has to be asked for first.
+const LISTED_CFGS: &[&str] = &[];
+/// Where a crate outside production may still implement [`SEAM`], from the workspace root:
+/// the scenarios' folders, and the two files that name the simulator's own test actors.
+const SAMPLE_FOLDERS: &[&str] = &[
+    "scenarios/sim/foundation",
+    "scenarios/host/conformance",
+    "crates/temper-scenarios/src/sample.rs",
+    "crates/temper-sim/src/assertions/report.rs",
+];
+/// The traits only production code implements, and the crate that defines them.
+const SEAM: (&str, &[&str]) = ("temper_kernel", &["ActorMachine", "Txn"]);
+
+/// The row of the package being compiled, which cargo names.
+static HERE: LazyLock<Option<&'static [Rule]>> = LazyLock::new(|| {
+    let Ok(package) = env::var("CARGO_PKG_NAME") else {
+        return None;
+    };
+    let row = CRATES.iter().find(|(name, _)| *name == package);
+    row.map(|(_, rules)| *rules)
+});
+
+/// One rule a crate can be held to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rule {
+    /// [`harness_reach`]: only these, beyond itself, the standard library, and the
+    /// production crates that touch no I/O.
+    ListedReach(&'static [&'static str]),
+    /// [`kernel_panic`].
+    NoPanic,
+    /// [`second_implementation`].
+    NoSecondImplementation,
+    /// [`suppression`].
+    NoSuppression,
+    /// [`test_code`].
+    NoTests,
+    /// [`world_reach`], but for what this names: a binary's arguments, verdict and output.
+    NoWorld(&'static [&'static str]),
+}
+
+/// Set the group up on what the driver hands its callbacks.
+pub trait SetUp {
+    /// Prepare this for the group.
+    fn set_up(&mut self);
+}
+
+impl SetUp for Config {
+    /// Have rustc refuse every `cfg` but [`LISTED_CFGS`], in a crate on the list.
+    ///
+    /// A `cfg` that evaluates false leaves nothing for a lint pass to see, but rustc
+    /// checks every name it parses, in `#[cfg]`, `cfg_attr` and `cfg!`, inside macro
+    /// output too. So the names go from what it expects, and the check stays on,
+    /// whatever a build script or the command line declared: `cfg(any())` turns it off.
+    /// `unexpected_cfgs` reports them at the group's level. Names rustc does not check
+    /// are `cfg(true)` and `cfg(false)`, which switch on nothing, and the nightly
+    /// `version` and `target` forms, which a stable build refuses.
+    fn set_up(&mut self) {
+        // Under a gate no flag has a say. `--cap-lints` is the one thing that beats a
+        // forbid, and what a forbid can't beat is a force-warn that got there first. It
+        // is forbidden lint by lint, because rustc lets an attribute lower a forbidden
+        // group, with a warning.
+        let gate = env::var_os(GATE).is_some();
+        if gate {
+            let gate_owns = |name: &str| name.starts_with("structure") || name == "unexpected_cfgs";
+            self.opts.lint_opts.retain(|(name, _)| !gate_owns(name));
+            self.opts
+                .lint_opts
+                .extend(lints().map(|lint| (lint.name_lower(), Level::Forbid)));
+            self.opts.lint_cap = None;
+            // This gate is not the one that judges determinism, which holds in fewer crates.
+            self.opts
+                .lint_opts
+                .push((DETERMINISM.to_owned(), Level::Allow));
+        }
+        let asked = |(name, set): &&(String, Level)| name == "structure" && *set != Level::Allow;
+        let given = self
+            .opts
+            .lint_opts
+            .iter()
+            .rev()
+            .find(asked)
+            .map(|(_, set)| *set);
+        let level = if gate { Some(Level::Forbid) } else { given };
+        if let (Some(on), Some(_)) = (level, *HERE) {
+            self.opts.lint_opts.push(("unexpected_cfgs".to_owned(), on));
+            self.crate_check_cfg.push("cfg()".to_owned());
+            self.psess_created = Some(Box::new(|psess| {
+                let check = &mut psess.check_config;
+                check.exhaustive_names = true;
+                check
+                    .expecteds
+                    .retain(|name, _| LISTED_CFGS.contains(&name.as_str()));
+            }));
+        }
+    }
+}
+
+impl SetUp for LintStore {
+    /// Register every structure lint, its pass, and the group.
+    fn set_up(&mut self) {
+        self.register_lints(&lints());
+        self.register_group(true, "structure", None, lints().map(LintId::of).to_vec());
+        self.register_late_pass(|_| Box::new(test_code::TestCode));
+        self.register_late_pass(|_| Box::new(second_implementation::SecondImplementation));
+        self.register_late_pass(|_| Box::new(world_reach::WorldReach));
+        self.register_late_pass(|_| Box::new(harness_reach::HarnessReach));
+        self.register_late_pass(|_| Box::new(suppression::Suppression));
+        self.register_late_pass(|_| Box::new(kernel_panic::KernelPanic));
+        self.register_late_pass(|_| Box::new(unlisted_crate::UnlistedCrate));
+        self.register_late_pass(|_| Box::new(target::Target));
+    }
+}
+
+/// Every lint of the group. A function, because rustc tells lints apart by address, and
+/// a list built at compile time may hold copies of them.
+fn lints() -> [&'static Lint; 8] {
+    [
+        test_code::STRUCTURE_TEST_CODE,
+        second_implementation::STRUCTURE_SECOND_IMPLEMENTATION,
+        world_reach::STRUCTURE_WORLD_REACH,
+        harness_reach::STRUCTURE_HARNESS_REACH,
+        suppression::STRUCTURE_SUPPRESSION,
+        kernel_panic::STRUCTURE_KERNEL_PANIC,
+        unlisted_crate::STRUCTURE_UNLISTED_CRATE,
+        target::STRUCTURE_TARGET,
+    ]
+}
+
+/// Whether the package being compiled is held to `rule`.
+fn holds(rule: Rule) -> bool {
+    HERE.is_some_and(|rules| rules.contains(&rule))
+}
+
+/// Where the package being compiled may reach, if it is held to [`ListedReach`].
+fn may_reach() -> Option<&'static [&'static str]> {
+    HERE.unwrap_or_default().iter().find_map(|rule| {
+        if let ListedReach(may) = *rule {
+            Some(may)
+        } else {
+            None
+        }
+    })
+}
+
+/// What the package being compiled may reach of the world, if it is held to [`NoWorld`].
+fn may_reach_of_the_world() -> Option<&'static [&'static str]> {
+    HERE.unwrap_or_default().iter().find_map(|rule| {
+        if let NoWorld(may) = *rule {
+            Some(may)
+        } else {
+            None
+        }
+    })
+}
+
+/// Whether the code at `span` was written in a sample folder. Where the file really is,
+/// so neither `..` in a `#[path]` nor a symlink can place it there.
+fn in_a_sample_folder(cx: &LateContext<'_>, span: Span) -> bool {
+    let written_in = cx
+        .sess()
+        .source_map()
+        .span_to_filename(span.source_callsite());
+    let file = if let FileName::Real(real) = written_in {
+        real.local_path()
+            .and_then(|path| fs::canonicalize(path).ok())
+    } else {
+        None
+    };
+    let root = env::current_dir().and_then(fs::canonicalize).ok();
+    file.zip(root).is_some_and(|(at, from)| {
+        at.strip_prefix(from).is_ok_and(|inside| {
+            SAMPLE_FOLDERS
+                .iter()
+                .any(|folder| inside.starts_with(folder))
+        })
+    })
+}
+
+/// Where a definition really lives, whichever path or re-export named it.
+fn real_path(cx: &LateContext<'_>, definition: DefId) -> String {
+    let shown = with_no_trimmed_paths!(with_no_visible_paths!(cx.tcx.def_path_str(definition)));
+    shown.strip_generics().replace("::::", "::")
+}
+
+/// Report at the code the user wrote, under the lint levels of `hir_id`.
+fn report(cx: &LateContext<'_>, lint: &'static Lint, hir_id: HirId, span: Span, message: String) {
+    cx.tcx
+        .node_span_lint(lint, hir_id, span.source_callsite(), |diag| {
+            diag.primary_message(message);
+        });
+}
+
+/// Every attribute of the crate, and the node it is on. rustc's lint pass hands over only
+/// those on the nodes it visits, and attributes on generic parameters and on the fields of a
+/// struct pattern can lower lints too.
+fn every_attribute<'tcx>(cx: &LateContext<'tcx>) -> impl Iterator<Item = (HirId, &'tcx Attribute)> {
+    let tcx = cx.tcx;
+    tcx.hir_crate_items(()).owners().flat_map(move |owner| {
+        tcx.hir_attr_map(owner)
+            .map
+            .iter()
+            .flat_map(move |&(local_id, attributes)| {
+                attributes
+                    .iter()
+                    .map(move |attribute| (HirId { owner, local_id }, attribute))
+            })
+    })
+}
+
+/// What a value of this type holds and can run, under any generics, whatever path it came by.
+fn definitions_in(held: Ty<'_>) -> impl Iterator<Item = DefId> + '_ {
+    let parts = held.walk().filter_map(GenericArg::as_type);
+    parts.filter_map(|part| {
+        let kind = *part.kind();
+        if let ty::Adt(adt, _) = kind {
+            Some(adt.did())
+        } else if let ty::FnDef(definition, _) | ty::Foreign(definition) = kind {
+            Some(definition)
+        } else if let ty::Alias(_, alias) = kind {
+            Some(alias.def_id)
+        } else if let ty::Dynamic(bounds, ..) = kind {
+            bounds.principal_def_id()
+        } else {
+            None
+        }
+    })
+}
+
+/// Every definition held by a value of the body being linted, and where it first shows:
+/// every expression and pattern has a type, so a value reached by a field, an operator or
+/// a `for` loop shows.
+fn held_in_body(cx: &LateContext<'_>) -> Vec<(DefId, HirId, Span)> {
+    let results = cx.typeck_results();
+    let mut held: Vec<(DefId, HirId, Span)> = Vec::new();
+    for (local_id, value) in results.node_types().items_in_stable_order() {
+        let hir_id = HirId {
+            owner: results.hir_owner,
+            local_id,
+        };
+        for definition in definitions_in(*value) {
+            if !definition.is_local() && !held.iter().any(|(seen, ..)| *seen == definition) {
+                held.push((definition, hir_id, cx.tcx.hir_span(hir_id)));
+            }
+        }
+    }
+    held
+}
+
+/// What a path names, and if it names a type alias, what the alias stands for: `type Mine =
+/// Harness` lands on `Harness` in a signature, where no value is there to show it.
+fn named_by_path(cx: &LateContext<'_>, path: &Path<'_>) -> Vec<DefId> {
+    let mut named: Vec<DefId> = path.res.opt_def_id().into_iter().collect();
+    if let Res::Def(DefKind::TyAlias, alias) = path.res {
+        named.extend(definitions_in(cx.tcx.type_of(alias).skip_binder()));
+    }
+    named
+}
+
+/// The definition an expression calls or names, however it got there.
+fn resolved(cx: &LateContext<'_>, expr: &Expr<'_>) -> Option<DefId> {
+    if let ExprKind::Path(qpath) = &expr.kind {
+        cx.qpath_res(qpath, expr.hir_id).opt_def_id()
+    } else if matches!(expr.kind, ExprKind::MethodCall(..)) {
+        cx.typeck_results().type_dependent_def_id(expr.hir_id)
+    } else {
+        None
+    }
+}
+
+/// Whether `real_path` is `path`, or something inside it.
+fn within(real_path: &str, path: &str) -> bool {
+    real_path
+        .strip_prefix(path)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+}

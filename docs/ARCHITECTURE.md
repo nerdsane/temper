@@ -26,6 +26,7 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | Simulator | Seeded scheduler over the runtime's real engine and its simulated bucket, disk, network and clock. Runs real v2 actors on real nodes | `temper-sim` |
 | Serve | The serving binary. Links no solver or verifier | `temper-serve` |
 | Admission | The install gate binary. Pipes SMT-LIB text to solvers, runs Verus and rustc | `temper-admission` |
+| Bundle | What an author runs on a bundle's files before proposing it: writes a spec's marked part, loads a directory | `temper-bundle` |
 
 Core crates: `temper-ir`, `temper-step`, `temper-check`, `temper-kernel`, `temper-quint`, `temper-quint-parser`. They are no_std with alloc, declare no features, and have no dependencies outside the core, so they can be proved with Verus and built for a target with no operating system.
 

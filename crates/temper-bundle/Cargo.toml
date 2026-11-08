@@ -1,0 +1,19 @@
+[package]
+name = "temper-bundle"
+version = "0.1.0"
+description = "What an author runs on a bundle's files before proposing it"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "temper-bundle"
+path = "src/bin/temper_bundle.rs"
+
+[dependencies]
+temper-check = { path = "../temper-check" }
+temper-io = { path = "../temper-io" }
+temper-ir = { path = "../temper-ir" }
+
+[lints]
+workspace = true

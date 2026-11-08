@@ -119,7 +119,8 @@ pub struct Bounds {
 /// All that one search says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report<M> {
-    /// The rule it checked. A search for a state set alone checks none.
+    /// The rule it checked. A search for a state set alone checks none, and a search of sends no rule's
+    /// search holds names them here.
     pub rule: Option<String>,
     pub ending: Ending<M>,
     /// The deepest level it finished: the claim "explored to depth N".

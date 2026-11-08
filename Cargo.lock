@@ -821,6 +821,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "temper-bundle"
+version = "0.1.0"
+dependencies = [
+ "temper-check",
+ "temper-io",
+ "temper-ir",
+]
+
+[[package]]
 name = "temper-check"
 version = "0.1.0"
 dependencies = [

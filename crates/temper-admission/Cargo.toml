@@ -11,10 +11,6 @@ name = "temper-admission"
 path = "src/bin/temper_admission.rs"
 
 [[bin]]
-name = "temper-bundle"
-path = "src/bin/temper_bundle.rs"
-
-[[bin]]
 name = "proof-gate"
 path = "src/bin/proof_gate.rs"
 

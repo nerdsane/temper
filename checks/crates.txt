@@ -29,6 +29,7 @@ crate temper-policy kernel
 crate temper-io kernel os
 crate temper-serve kernel
 crate temper-admission kernel
+crate temper-bundle kernel
 
 crate temper-sim harness runtime
 crate temper-scenarios harness entry
