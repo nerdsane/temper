@@ -564,27 +564,6 @@ fn cannot_apply(effect: &Name) -> StepError {
     StepError::EffectCannotApply { effect: effect.clone() }
 }
 
-/// What an effect that can't go on is refused by.
-const fn effect_writes(effect: &Effect) -> &Name {
-    match effect {
-        Effect::Set { field, .. } => field,
-        Effect::Spawn { record, .. } => record,
-    }
-}
-
-/// What a follow-on that can't go on is refused by. A change of a grant goes nowhere of its own, so the action
-/// that declares it says which.
-const fn follow_on_names<'a>(action: &'a Action, follow_on: &'a FollowOn) -> &'a Name {
-    match follow_on {
-        FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => action,
-        FollowOn::ToOtherApp(message) => &message.action,
-        FollowOn::ArmTimer { timer, .. } | FollowOn::CancelTimer { timer } => timer,
-        FollowOn::OutsideCall { destination, .. } => destination,
-        FollowOn::ModuleCall { module, .. } => module,
-        FollowOn::Grant(_) => &action.name,
-    }
-}
-
 /// A first record of a type: its declared initial values and the commit's time as both stamps. Effects
 /// then fill what has no initial value, and the loader refuses a first move that leaves one out.
 fn blank_record<S: ValueSide>(
@@ -787,7 +766,10 @@ pub fn transition<S: Evaluates>(
         /*@ let ghost before = writes.written@; @*/
         let applied = apply_effect(side, app, action, effect, &id, &frame, &mut writes);
         let Ok(applied) = applied else {
-            return Err(cannot_apply(effect_writes(effect)));
+            return Err(cannot_apply(match effect {
+                Effect::Set { field, .. } => field,
+                Effect::Spawn { record, .. } => record,
+            }));
         };
         if let Some(refusal) = applied {
             return stop_short(refusal);
@@ -810,7 +792,15 @@ pub fn transition<S: Evaluates>(
     @*/
     {
         let Ok(planned) = plan(side, app, action, follow_on, &id, &frame, &writes.next) else {
-            return Err(cannot_apply(follow_on_names(action, follow_on)));
+            return Err(cannot_apply(match follow_on {
+                FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => action,
+                FollowOn::ToOtherApp(message) => &message.action,
+                FollowOn::ArmTimer { timer, .. } | FollowOn::CancelTimer { timer } => timer,
+                FollowOn::OutsideCall { destination, .. } => destination,
+                FollowOn::ModuleCall { module, .. } => module,
+                // A change of a grant goes nowhere of its own, so the action that declares it says which.
+                FollowOn::Grant(_) => &action.name,
+            }));
         };
         follow_ons.push(planned);
     }
