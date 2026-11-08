@@ -935,7 +935,7 @@ fn translated_proof(question: &str, options: &[String]) -> Result<(), CouldNotRu
         say("could not run: the question can't be read");
         return Err(CouldNotRun);
     };
-    let Answer::Unsat { proof } = ask_cvc5(&tools, &question, &options.get("work")?)? else {
+    let Answer::Unsat { proof } = ask_cvc5(&tools, &question, CVC5_WORK)? else {
         say("could not run: cvc5 wrote no proof");
         return Err(CouldNotRun);
     };
@@ -979,7 +979,7 @@ fn main() -> ExitCode {
         _ => {
             say("usage: proof-gate run --name value .. | hash <question> | rule-table \
                  | judge <question> <proof> [<lemma question> <lemma proof>].. \
-                 | translate <question> --cvc5 <path> --work <units>");
+                 | translate <question> --cvc5 <path>");
             (false, "gate: could-not-run")
         }
     };

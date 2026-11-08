@@ -50,14 +50,14 @@ caught  a-key-may-hold-a-map: breaks isKey_of_field
 caught  implies-means-or: breaks eval_implies
 caught  forall-reaches-past-its-sorts: breaks holds_forall
 caught  a-witness-makes-its-formula-true: breaks witnesses_value
-NOT CAUGHT  a-map-may-differ-where-no-key-reads: it broke ['meaning_sorted'] and not maps_that_read_alike_are_one_map
+caught  a-map-may-differ-where-no-key-reads: breaks maps_that_read_alike_are_one_map
 caught  a-wrong-read-is-one-value-per-model: breaks sameWrongRead_is_not_sound
 caught  equation-between-two-sorts: breaks sortOf_eq_inv
 caught  ite-with-branches-of-two-sorts: breaks meaning_sorted
 caught  a-read-at-a-key-of-any-sort: breaks meaning_sorted
 caught  a-datatype-with-no-finite-value-counts: breaks value_of_declared
-NOT CAUGHT  a-symbol-of-an-undeclared-sort: it does not compile: errors in ['someModel']
-NOT CAUGHT  a-record-holding-a-map-has-no-value: it broke ['value_of_hasValueGiven'] and not record_holding_a_map_has_a_model
+caught  a-symbol-of-an-undeclared-sort: breaks declared_of_symbol
+caught  a-record-holding-a-map-has-no-value: breaks record_holding_a_map_has_a_model
 caught  no-check-of-the-signature: breaks accepted_question_has_a_model
 caught  a-row-with-no-theorem: breaks every_rule_is_sound
 caught  a-row-dropped-from-the-theorem: breaks every_rule_is_sound
@@ -70,12 +70,12 @@ caught  a-lemma-says-what-nobody-refuted: breaks checkCommand_good
 caught  congruence-under-a-quantifier-ignores-open-scopes: breaks congUnderQuantifier_spec
 caught  a-fact-may-have-free-variables: breaks accepted_proof_refutes_the_facts
 caught  a-proof-cut-short-is-accepted: breaks accepted_proof_refutes_the_facts
-NOT CAUGHT  and-elim-reads-a-negative-index: it broke ['Checker/Rules/Common.lean'] and not only Replay/Steps.lean
-NOT CAUGHT  aci-norm-with-neither-and-nor-or: it broke ['Checker/Rules/Clauses.lean'] and not only Replay/Steps.lean
-NOT CAUGHT  evaluate-has-no-xor: it broke ['Checker/Rules/Evaluate.lean'] and not only Replay/Steps.lean
-NOT CAUGHT  scaled-difference-has-no-last-factor: it broke ['Checker/Rules/Arithmetic.lean'] and not only Replay/Steps.lean
+caught  and-elim-reads-a-negative-index: disagrees with the Rust checker in Replay.Steps
+caught  aci-norm-with-neither-and-nor-or: disagrees with the Rust checker in Replay.Steps
+caught  evaluate-knows-less-of-xor: disagrees with the Rust checker in Replay.Steps
+caught  scaled-difference-knows-less-of-a-last-factor: disagrees with the Rust checker in Replay.Steps
 caught  resolution-on-a-pivot-that-is-no-formula: disagrees with the Rust checker in Replay.Steps
 caught  a-reading-of-a-witness-of-an-open-formula: disagrees with the Rust checker in Replay.Steps
 caught  a-binder-may-repeat-a-variable: disagrees with the Rust checker in Replay.Steps
 caught  cong-on-a-purified-term: disagrees with the Rust checker in Replay.Steps
-73 of 80 plants caught
+80 of 80 plants caught
