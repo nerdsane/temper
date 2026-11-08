@@ -39,21 +39,31 @@ Each is one commit on this repo's history, small enough to offer back.
 | Commit | What | Why |
 | --- | --- | --- |
 | Vendored harness: Cluster runs any Actor, with the test actor as its default | `crates/dst`: `Cluster<A = TestActor>`, `Exec<A>`, `Host<A>`, journals take any actor | v2 runs its own actor on the real engine under this harness |
-| Vendored harness: the audit treats any other actor as opaque | `crates/dst`: audit, timers audit, messaging | It keeps what holds for any actor and skips what reads the test actor's messages |
+| Vendored harness: the audit treats any other actor as opaque | `crates/dst`: audit, timers audit, messaging | It keeps what holds for any actor and skips what reads the test actor's messages. Two later patches here give back what this one took too far: all rows, and a reply's check |
 | Vendored harness: handlers are polled under their node's clock | `crates/dst/src/exec.rs` | Production code reading the clock in a handler reads the simulated, skewed one |
 | Vendored harness: a step can carry another actor's message body | `crates/dst/src/exec.rs`: `Op::Body` | The body of a message for another actor |
 | Vendored harness: a frame can arrive twice or pass another | `crates/dst`: `Step::NetCopy`, `Step::NetPass`, `net_disorder_steps` | Duplicated and reordered messages. The test actor's storms do not take them |
 | Vendored simulated disk: lost syncs, a crash inside a commit, and what a power loss tore | `crates/simdisk`, `crates/dst`: `Step::LoseSyncs`, `Step::CrashInCommit`, `PowerLoss` | Lost fsync, a crash between a commit's writes, and knowing a write was torn |
-| Vendored simulated disk: a power loss ends lost syncs | `crates/simdisk` | The next power cycle starts with a disk that keeps what it syncs |
+| Vendored simulated disk: a power loss ends lost syncs | `crates/simdisk` | Undone below: lost syncs are the disk's, and a power loss ends them no more than a crash does |
 | Vendored execution: a handler's context knows its epoch | `crates/execution`, `crates/runtime`, `crates/dst`: `Ctx::epoch` | The seam's transaction gives the machine its holder's epoch |
-| Vendored harness: a name for a list of rows | `crates/dst/src/lib.rs` | Clippy, under this tree's own gate |
+| Vendored harness: a name for a list of rows | `crates/dst/src/lib.rs` | This tree's own lint refuses the full type on `committed_rows`, in the next patch, which it goes with when offered back. The repo's gate does not lint `vendor/` |
 | Vendored harness: what the routers say and what a node has committed can be read from outside | `crates/dst/src/lib.rs`: `record_outputs`, `take_outputs`, `committed_rows` | The trace hash and the invariant hook |
 | Vendored harness: the bucket's owner record can be read from outside | `crates/dst/src/lib.rs`: `owner_of` | Checks that compare a holder's epoch with the owner record |
 | Vendored simulated disk: a commit's writes can be counted, a disk can fill | `crates/simdisk`: `writes`, `take_ran_out`, `fill`, `take_refused`, lost syncs counted only with new bytes | A crash after its commit told from one inside it, and a full disk |
-| Vendored harness: what a fault did is recorded where it happened | `crates/dst`: `Harm`, `Landed`, `Cluster::landed`, `recovering`, `commit_crashes`, `largest_commit_writes`, `boots` | A fault that changed nothing leaves no record, whatever a step asked for |
+| Vendored harness: what a fault did is recorded where it happened | `crates/dst`: `Harm`, `Landed`, `Cluster::landed`, `recovering`, `largest_commit_writes`, `boots` | A fault that changed nothing leaves no record, whatever a step asked for |
 | Vendored harness: a network split, a frame held back, and what each did | `crates/dst`: `Step::NetSplit`, `Step::NetHold`, `Net::is_split`, `Net::held_until` | A sustained split and a real delay, which single-link breaks and moving every clock are not |
 | Vendored harness: a clock can jump ahead, and take an actor from a live holder | `crates/dst`: `Step::ClockAhead` | A holder replaced while it is still serving |
 | Vendored harness: a node lost with its disk, a disk that fills, and what damage did | `crates/dst`: `Step::LoseNode`, `Step::DiskFull`, `committed_timers`, harm for a damaged upload and a disk error | The rest of the faults the standard names |
 | Vendored simulated disk: a byte can change where it lies | `crates/simdisk`: `corrupt`, `crates/dst`: `Step::CorruptDisk` | A disk that returns what no one wrote |
+| Vendored simulated disk: every change counts, and a failed disk stays failed | `crates/simdisk`: `spend_write`, `crates/dst/src/disk.rs` | A crash can land between any two changes: writes, truncates, syncs, files made, replaced or deleted |
+| Vendored simulated disk: lost syncs go on through a power loss | `crates/simdisk` | Undoes the patch above that ended them |
+| Vendored harness: harm counts as in recovery only on the node it hits | `crates/dst`: `Cluster::harmed`, `Landed::node`, `node_recovering` | A fault on a healthy node beside a recovering one is not a fault in recovery |
+| Vendored harness: a crash can land in any disk work | `crates/dst`: `Step::CrashInWork` in place of `Step::CrashInCommit`, `WorkCrash`, `Harm::DiedInWork` | Crashes inside an install, a capture, a rollback, a checkpoint or a compaction, and a power loss inside any of them |
+| Vendored harness: a machine's clock keeps its skew through a restart | `crates/dst`: `NodeClock::skew_ms`, `ahead_ms` | A clock is the machine's and not the process's. A node lost with its disk comes back as a new machine |
+| Vendored harness: the audit compares every row of any actor | `crates/dst`: `ActorState::rows`, `hash_rows`, `Audit::owner_rows` | What files rebuild to said nothing about an actor whose rows are not the test actor's |
+| Vendored harness: a reply of any actor needs a passed check | `crates/dst`: `OpaqueReply`, `Audit::release`, `outcome`, `bound`, `delivered_opaque`, `Exec::sent_by` | A reply leaves only after a check begun once it was durable, and a send only with a released success, whichever actor it is |
+| Vendored execution: a page of rows | `crates/storage`, `crates/execution`: `list_page` | The seam's list takes a start key and a most-rows limit, so a page costs what it returns |
+| Vendored harness: the bucket's files and what a restore gave can be read from outside | `crates/dst`: `stored_keys`, `restored_rows` | Checks on where a snapshot lies and on a restore's rows, read at the moment it finishes |
+| Vendored simulated disk: a byte can change where given bytes lie | `crates/simdisk`: `corrupt_bytes`, `crates/dst`: `Step::CorruptDiskBytes` | A scenario that damages one key on every seed, and not on a lucky one |
 
 `rustfmt.toml` here is empty and new, so this tree keeps its own format inside a repo that sets its own.
