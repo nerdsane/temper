@@ -861,6 +861,7 @@ name = "temper-kernel"
 version = "0.1.0"
 dependencies = [
  "temper-ir",
+ "temper-step",
 ]
 
 [[package]]
