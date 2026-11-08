@@ -11,15 +11,17 @@
 //! Two entries are one resource when, in one unit, what one says it is holds nothing the other doesn't,
 //! by its resource or by its name. Words differ, so this can't see two names for one thing.
 //!
-//! A limit turned into a setting is a parameter, a field or a binding named for a limit that holds text
-//! or a bare number, which is how one read at run time gets in: `work: &str`, `max_spawns: u64`. It takes
-//! the `Limit` or an amount instead. A setting under another name is for a reader to see.
+//! A limit turned into a setting is a parameter, a field or a binding named for a limit whose type holds
+//! text or a bare number anywhere in it, which is how one read at run time gets in: `work: &str`,
+//! `max_spawns: u64`, `max_retries: Option<u32>`, `max_nonzero: NonZeroU64`. It takes the `Limit` or an
+//! amount instead. A setting under another name is for a reader to see.
 //!
-//! In the other layers (the simulator, the scenarios and the models) a model's own search sizes are not
-//! limits, but they can't borrow a limit's name. A copy there is what defines a limit's own name, a name
-//! that holds all the words of a limit's at any number, since one that differs is the drift this stops
+//! In the other layers (the simulator, the scenarios, the models and the proofs) a model's own search sizes
+//! are not limits, but they can't borrow a limit's name. A copy there is what defines a limit's own name, a
+//! name that holds all the words of a limit's at any number, since one that differs is the drift this stops
 //! (`recursionLimit = 64`, `MAX_TERM_NODES = 5`), or the same words at the same number. What a run counts
-//! up from nothing is `let mut`, and no copy of anything.
+//! up from nothing is `let mut`, and no copy of anything. A layer in another language reads the limit out
+//! of the one file, as `proofs/lean/checker/translate/proof_to_lean.py` does.
 //!
 //! The script builds this file alone, as a program (see `reading.rs`).
 
@@ -63,6 +65,8 @@ const LIMIT_WORDS: [&str; 6] = ["budget", "cap", "ceiling", "limit", "max", "max
 const LIMIT_WORD_IN_TEXT: &str = "work";
 /// The types of text.
 const TEXT_TYPES: [&str; 2] = ["str", "String"];
+/// How the types that wrap one bare number start.
+const NUMBER_WRAPPERS: [&str; 3] = ["NonZero", "AtomicI", "AtomicU"];
 /// The one file that holds a limit's value as a bare number: the refusal that reports it.
 const REFUSAL_FILE: &str = "crates/temper-ir/src/errors.rs";
 /// Calls whose argument is a clock, whatever its value.
@@ -119,8 +123,14 @@ const NO_REASON: [&str; 7] = [
     "tbd",
     "todo",
 ];
+/// Where the other layers keep what isn't a crate of the workspace.
+const OTHER_LAYERS: [&str; 3] = ["models", "proofs", "scenarios"];
+/// What a package manager fetched under a layer, which is no layer of ours.
+const FETCHED: &str = ".lake";
 /// The files a model can hold a constant in.
 const MODEL_FILES: [&str; 4] = ["rs", "qnt", "tla", "cfg"];
+/// The languages whose strings and comments the Rust scanner can't read, and what opens a line's comment.
+const OTHER_LANGUAGES: [(&str, &str); 3] = [("lean", "--"), ("py", "#"), ("sh", "#")];
 
 fn main() -> ExitCode {
     finish("limits", check())
@@ -185,17 +195,21 @@ fn check() -> Result<Vec<String>> {
             );
         }
     }
-    for dir in ["models", "scenarios"] {
+    for dir in OTHER_LAYERS {
         for path in all_files(&root.join(dir), root) {
             let kind = path.extension().and_then(|kind| kind.to_str()).unwrap_or_default();
-            if !MODEL_FILES.contains(&kind) {
+            let other_language = OTHER_LANGUAGES.iter().find(|language| language.0 == kind);
+            let is_read = MODEL_FILES.contains(&kind) || other_language.is_some();
+            if !is_read || path.components().any(|part| part.as_os_str() == FETCHED) {
                 continue;
             }
             let shown = path.strip_prefix(root).unwrap_or(&path).display().to_string();
             let bytes = fs::read(&path).map_err(|e| format!("{shown}: {e}"))?;
             let text = String::from_utf8_lossy(&bytes);
             // In a model's own language a quote primes a name, and opens nothing as it would in Rust.
-            let scanned = if kind == "rs" {
+            let scanned = if let Some((language, comment)) = other_language {
+                scan(&code_of(language, comment, &text))
+            } else if kind == "rs" {
                 scan(&text)
             } else {
                 scan(&text.replace('\'', " "))
@@ -211,6 +225,55 @@ fn check() -> Result<Vec<String>> {
         }
     }
     Ok(broken)
+}
+
+/// A file in another language with its comments and strings blanked, and with nothing left that the Rust
+/// scanner would open: a Lean name can hold a quote, and `/` starts a comment only in Rust. In Python and
+/// shell a line ends a statement, which this writes down, as `:` there ends a line and starts no type.
+fn code_of(language: &str, comment: &str, text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let at = |i: usize, word: &str| word.chars().enumerate().all(|(n, c)| chars.get(i + n) == Some(&c));
+    let is_lean = language == "lean";
+    let mut code = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if at(i, comment) {
+            i = (i..chars.len()).find(|&j| chars[j] == '\n').unwrap_or(chars.len());
+        } else if is_lean && at(i, "/-") {
+            let mut depth = 0;
+            while i < chars.len() {
+                if at(i, "/-") {
+                    depth += 1;
+                    i += 2;
+                } else if at(i, "-/") {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        } else if chars[i] == '"' || (chars[i] == '\'' && !is_lean) {
+            let quote: String = std::iter::repeat_n(chars[i], 3).collect();
+            let closing = if language == "py" && at(i, &quote) { quote } else { chars[i].to_string() };
+            i += closing.chars().count();
+            while i < chars.len() && !at(i, &closing) {
+                i += if chars[i] == '\\' { 2 } else { 1 };
+            }
+            i += closing.chars().count();
+            code.push(' ');
+        } else {
+            match chars[i] {
+                '\'' | '/' => code.push(' '),
+                '\n' if !is_lean => code.push(';'),
+                c => code.push(c),
+            }
+            i += 1;
+        }
+    }
+    code
 }
 
 // ---- the definitions ----
@@ -591,7 +654,7 @@ fn numbered_arms(tokens: &[String], i: usize) -> usize {
     arms
 }
 
-/// A parameter, a field or a binding named for a limit, typed as text or a bare number.
+/// A parameter, a field or a binding named for a limit, with text or a bare number anywhere in its type.
 fn settings(tokens: &[String]) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let mut found = Vec::new();
@@ -599,24 +662,52 @@ fn settings(tokens: &[String]) -> Vec<String> {
         if word(i + 1) != ":" {
             continue;
         }
-        let mut at = i + 2;
-        while matches!(word(at), "&" | "mut") {
-            at += 1;
-        }
-        let kind = word(at);
+        let kind = type_at(tokens, i + 2);
+        let holds = |is_it: &dyn Fn(&str) -> bool| kind.iter().any(|word| is_it(word));
         let words = name_words(token);
         let names_a_limit = words.iter().any(|word| LIMIT_WORDS.contains(&word.as_str()));
-        let is_text = TEXT_TYPES.contains(&kind);
-        let is_plain_number = NUMBER_TYPES.contains(&kind) && kind.starts_with(['u', 'i', 'f']);
+        let is_text = holds(&|word| TEXT_TYPES.contains(&word));
+        let is_plain_number = holds(&|word| {
+            let is_plain = NUMBER_TYPES.contains(&word) && word.starts_with(['u', 'i', 'f']);
+            is_plain || NUMBER_WRAPPERS.iter().any(|wrapper| word.starts_with(wrapper))
+        });
         if (is_text && (names_a_limit || words.iter().any(|word| word == LIMIT_WORD_IN_TEXT)))
             || (is_plain_number && names_a_limit)
         {
+            let kind = kind.join(" ");
             found.push(format!(
                 "`{token}: {kind}` holds a limit as a setting: take the Limit or an amount from {LIMITS_FILE}, or remove it"
             ));
         }
     }
     found
+}
+
+/// The tokens of the type starting here. In a struct literal this is a value, whose type ends at the first
+/// thing a type can't hold: `.`, `as`, or a call.
+fn type_at(tokens: &[String], start: usize) -> &[String] {
+    let is_function_type = |word: &str| matches!(word, "fn" | "Fn" | "FnMut" | "FnOnce");
+    let mut depth = 0_usize;
+    let mut at = start;
+    while let Some(token) = tokens.get(at) {
+        let before = at.checked_sub(1).map_or("", |j| tokens[j].as_str());
+        match token.as_str() {
+            "." | "as" | "?" => break,
+            "(" if at > start && before.starts_with(char::is_alphabetic) && !is_function_type(before) => break,
+            "<" | "(" | "[" => depth += 1,
+            ">" if before == "-" => {}
+            ">" | ")" | "]" => {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+            "," | ";" | "=" | "{" | "}" | "|" if depth == 0 => break,
+            _ => {}
+        }
+        at += 1;
+    }
+    &tokens[start..at]
 }
 
 /// `Limit::new` and `Limit { .. }` belong to one file, however its privacy may change.

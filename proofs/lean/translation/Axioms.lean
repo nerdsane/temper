@@ -5,10 +5,14 @@ anything beyond Lean's three standard axioms. -/
 
 #print axioms Translation.valid_questions_mean_the_rule_holds
 #print axioms Translation.a_liveness_rule_with_no_outline_gets_no_questions
+#print axioms Translation.a_rule_about_every_record_gets_no_questions
+#print axioms Translation.delivery_questions_mean_the_rule_holds_while_nothing_gives_up
 #print axioms Translation.single_record_rule_holds
 #print axioms Translation.cross_record_rule_holds
 #print axioms Translation.step_rule_holds
 #print axioms Translation.liveness_rule_holds
+#print axioms Translation.liveness_rule_holds_while_nothing_gives_up
+#print axioms Translation.each_record_arrives
 #print axioms Translation.left_side_questions_are_enough
 #print axioms Translation.term_of_expression_means_the_expression
 #print axioms Translation.terms_after_mean_the_row_after
@@ -16,7 +20,9 @@ anything beyond Lean's three standard axioms. -/
 #print axioms Translation.Example.without_its_helper_the_rule_has_an_invalid_question
 #print axioms Translation.Example.amount_never_changes
 #print axioms Translation.Example.every_amount_is_within_every_ceiling
-#print axioms Translation.Example.every_open_invoice_settles
+#print axioms Translation.Example.every_charge_is_answered
+#print axioms Translation.Example.every_open_invoice_settles_while_nothing_gives_up
+#print axioms Translation.Example.the_timer_alone_has_an_invalid_question
 #print axioms Translation.Example.the_invoice_opens_and_expires
 #print axioms Translation.Example.a_run_where_everything_ends_exists
 #print axioms Translation.Example.runs_make_any_number_of_records
@@ -27,8 +33,13 @@ anything beyond Lean's three standard axioms. -/
 #print axioms Translation.Example.a_timer_does_not_fire_before_it_is_due
 #print axioms Translation.Example.a_timer_fires_when_due_with_the_input_it_was_armed_with
 #print axioms Translation.Example.an_outside_answer_is_what_came_back
-#print axioms Translation.Example.a_give_up_reads_the_answer_it_is_given
-#print axioms Translation.Example.a_follow_on_moves_the_record_it_names
+#print axioms Translation.Example.a_path_reads_the_answer_it_is_given
+#print axioms Translation.Example.a_timer_give_up_writes_no_record
+#print axioms Translation.Example.a_timer_does_not_give_up_before_it_is_due
+#print axioms Translation.Example.a_timer_comes_due_by_the_record_its_move_leaves
+#print axioms Translation.Example.a_message_moves_the_record_it_names_and_ends_on_its_sender
+#print axioms Translation.Example.a_delivered_message_returns_to_its_sender_on_its_path
+#print axioms Translation.Example.a_timer_that_gives_up_leaves_the_rule_false
 #print axioms Translation.Example.a_fire_reads_the_time_it_fires_at
 #print axioms Translation.Example.a_later_commit_keeps_what_is_queued
 #print axioms Translation.Example.a_refused_move_leaves_everything_as_it_was

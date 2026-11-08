@@ -1,11 +1,11 @@
 --- a/Translation/Meaning.lean
 +++ b/Translation/Meaning.lean
-@@ -183,7 +183,7 @@
-       if isDue queued context then
-         match app.actionNamed queued.action with
-         | some action =>
--          some ⟨action, queued.target, if queued.answeredOutside then answer else queued.input,
-+          some ⟨action, queued.target, queued.input,
-             context⟩
-         | none => none
-       else none
+@@ -201,7 +201,7 @@
+   | .timer fires _ => some (fires, queued.sender, queued.input)
+   | .intent action => some (action, queued.sender, queued.input)
+   | .message action to _ => some (action, to, queued.input)
+-  | .call paths => paths.applied.map fun action => (action, queued.sender, answer)
++  | .call paths => paths.applied.map fun action => (action, queued.sender, queued.input)
+ 
+ /-- The move a step tries, if it leads to one. Every kind of step leads to a move on the same
+ footing: a follow-on is a separate later move, with no special treatment (S-WORK-12). An end other than

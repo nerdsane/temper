@@ -1,11 +1,11 @@
 --- a/Translation/Meaning.lean
 +++ b/Translation/Meaning.lean
-@@ -135,7 +135,7 @@
-     | .ownRecord => ownId
-     | .recordAt id => id.eval view
-   dueAt := followOn.dueAt.eval view
+@@ -148,7 +148,7 @@
+     | .message action to paths => .message action (to.eval view) paths
+     | .call paths => .call paths
+   sender := ownId
 -  input := applyEffects followOn.input view blankRow
 +  input := blankRow
-   answeredOutside := followOn.answeredOutside
  
  /-- One table with one row replaced. -/
+ def putRow (records : String → Nat → Option Row) (recordType : String) (id : Nat) (row : Row) :

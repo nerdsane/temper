@@ -3,8 +3,8 @@
 //! It runs first at admission, to return a concrete run for a false rule, and it gives no verdict: all
 //! it can say is "explored to depth N". One search runs per rule, over the records that rule mentions,
 //! and one over any types that send and that no rule's search holds, since a send is a claim of its own
-//! (S-WORK-12). Every bound it holds to is printed. Work counts in stored states and bytes per stored
-//! state, and nothing here can read a clock.
+//! (S-WORK-12). Every bound it holds to is printed. Work counts in explored states, each stored state and
+//! each move tried counting as one, and in bytes per stored state, and nothing here can read a clock.
 //!
 //! The core is sequential, so the same step gives the same report and the same first bad run however
 //! many workers a shell may run over parts of the frontier. It follows the search and the report that
@@ -27,7 +27,9 @@ pub mod store;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use temper_ir::limits::{Bytes, Count, Levels};
+use temper_ir::limits::{
+    BYTES_PER_EXPLORED_STATE, Bytes, Count, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP, Levels,
+};
 use temper_step::explore::{ExploreStep, RuleKind};
 
 use bounds::{instance_for, sends_no_rule_reaches};
@@ -42,6 +44,16 @@ pub struct Budget {
     pub states_per_rule: Count,
     pub states_per_app: Count,
     pub bytes_per_state: Bytes,
+}
+
+impl Budget {
+    /// What every app gets. Only its states and its bytes stop a search, so no depth bound is set.
+    pub const CALIBRATED: Budget = Budget {
+        max_depth: Levels(u64::MAX),
+        states_per_rule: EXPLORED_STATES_PER_RULE.value(),
+        states_per_app: EXPLORED_STATES_WHOLE_APP.value(),
+        bytes_per_state: BYTES_PER_EXPLORED_STATE.value(),
+    };
 }
 
 /// One report per rule, in the app's order, one for each set of types that send and that no rule's search

@@ -7,7 +7,7 @@ only the data. What it means is in `Meaning.lean`, and the questions asked of it
 
 A proof here is about this Lean description of the IR and not about the Rust IR in `temper-ir`,
 which is far richer. `Translation.lean` lists the differences that matter. Keeping the two equal is
-the job of the gate's comparison of sampled moves (C-12), which does not exist yet.
+the job of the gate's comparison of sampled moves (C-12), `checks/49-lean-meaning`.
 -/
 
 namespace Translation
@@ -106,22 +106,38 @@ inductive Start where
   | firstMove (initial : Row)
   | fromStatuses (statuses : List String)
 
-/-- Which record a follow-on goes to. -/
-inductive FollowOnTarget where
-  | ownRecord
-  | recordAt (id : Expr MoveSlot .recordId)
+/-- The moves a follow-on's typed outcome goes on to (`OutcomePaths` in `temper-ir`). Each names an action
+of the sender's actor and runs on the sender's record, whichever record the follow-on went to (S-WORK-05,
+S-WORK-09). A path left out means that outcome moves nothing. -/
+structure OutcomePaths where
+  applied : Option String
+  failed : Option String
+  unknown : Option String
+  refused : Option String
 
-/-- A follow-on an action declares: a timer, an intent, a message or an outside call. The kernel
-runs it as a separate later move (S-WORK-12). `answeredOutside` marks an outside call or a module,
-whose answer is any value and arrives only when the follow-on ends. -/
+/-- What a follow-on is, as `FollowOn` is in `temper-ir`. The kernel runs it as a separate later move
+(S-WORK-12). `Wait` and `To` are expressions when an action declares it and values once a commit has fixed
+it, so this one shape serves both.
+
+- A timer fires its action on the record that armed it. Its `wait` is read as the move leaves that record,
+  and its due time is the commit's time plus that wait (`timer_due` in `interpret.rs`). It declares no
+  outcome paths, so its give-up, when the host stops delivering it, writes no record of the app (S-WORK-03).
+- An intent is a later move on the same record. It too declares no paths.
+- A message runs its action on the record it names. Its outcome comes back to the sender.
+- A call, outside or to a module, has no action of its own: its answer takes the `applied` path, with the
+  answer as its input, and each other outcome its own path. -/
+inductive FollowOnKind (Wait To : Type) where
+  | timer (fires : String) (wait : Wait)
+  | intent (action : String)
+  | message (action : String) (to : To) (paths : OutcomePaths)
+  | call (paths : OutcomePaths)
+
+/-- A follow-on an action declares. `input` is what its move gets, fixed by the commit that arms it. A
+timer's `wait` also reads `.record`, there meaning the record after the move. -/
 structure FollowOn where
   name : String
-  action : String
-  giveUpAction : Option String
-  target : FollowOnTarget
-  dueAt : Expr MoveSlot .int
+  kind : FollowOnKind (Expr MoveSlot .int) (Expr MoveSlot .recordId)
   input : List Effect
-  answeredOutside : Bool
 
 /-- One row of the app's transition table. -/
 structure Action where
@@ -136,12 +152,18 @@ structure Action where
 structure App where
   actions : List Action
 
-/-- A leads-to outline: the kernel's own follow-on that a liveness rule leans on, and the actions
-that take its fire and its give-up. A liveness rule with no outline gets no questions. -/
+/-- A leads-to outline: the kernel's own follow-on that a liveness rule leans on, and the actions whose
+moves arrive. A liveness rule with no outline gets no questions. -/
 structure LeadsToOutline where
   followOn : String
-  onFire : String
-  onGiveUp : String
+  arrivals : List String
+
+/-- What a liveness rule reads: whole tables, with no record of its own (`RuleForm::Liveness` names none,
+and the explorer reads it of each state). This is the part of its expression form that this spike covers:
+one record type, with one "there is" or "every". -/
+inductive TablesExpr where
+  | someRecord (recordType : String) (holds : Expr OneRecord .bool)
+  | everyRecord (recordType : String) (holds : Expr OneRecord .bool)
 
 /-- The rule kinds S-IR-04 lists, and the step rule of its default.
 
@@ -150,14 +172,15 @@ structure LeadsToOutline where
 - A step rule is checked on every move. `holds` reads a record before and after a move on it.
   `ofNewRecord` reads the record a first move makes, which has no before: S-IR-04's "records before
   the move" hold no row for it, as `rule_checks.rs` runs it. `.literal true` is how a rule says it asks
-  nothing of a new record, which is written in the rule and asked of the rule's author. -/
+  nothing of a new record, which is written in the rule and asked of the rule's author.
+- A liveness rule says that from any state where `whenever` holds, `eventually` holds at that state or a
+  later one (`RuleForm::Liveness`). -/
 inductive Rule where
   | singleRecord (recordType : String) (holds helper : Expr OneRecord .bool)
   | crossRecord (leftType rightType : String) (holds : Expr TwoRecords .bool)
       (leftHelper rightHelper : Expr OneRecord .bool)
   | stepRule (recordType : String) (holds : Expr BeforeAndAfter .bool)
       (ofNewRecord : Expr OneRecord .bool)
-  | liveness (recordType : String) (whenever eventually : Expr OneRecord .bool)
-      (outline : Option LeadsToOutline)
+  | liveness (whenever eventually : TablesExpr) (outline : Option LeadsToOutline)
 
 end Translation

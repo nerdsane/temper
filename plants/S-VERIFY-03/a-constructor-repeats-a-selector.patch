@@ -1,0 +1,17 @@
+check: 43-small-checker
+why: S-VERIFY-03: a constructor may repeat a selector again, so one selector reads two fields, and the checker accepts a proof of false from no facts, and through a lemma a false rule whose own question has no bad signature.
+
+diff --git a/crates/temper-step/src/terms.rs b/crates/temper-step/src/terms.rs
+index ac7cbb7..3712cb5 100644
+--- a/crates/temper-step/src/terms.rs
++++ b/crates/temper-step/src/terms.rs
+@@ -423,9 +423,6 @@ impl Terms {
+             }
+             let mut fields_have_values = true;
+             for field in &constructor.fields {
+-                if !names.insert(field.selector.as_str()) {
+-                    return Err(TermError::BadDatatype);
+-                }
+                 fields_have_values &= self.has_a_value_without(datatype, field.sort)?;
+             }
+             has_a_value |= fields_have_values;

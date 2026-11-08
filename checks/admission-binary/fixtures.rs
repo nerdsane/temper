@@ -16,7 +16,11 @@ use temper_check::checker::hash::sha256;
 use temper_check::checker::table::this_checker;
 use temper_io::{files_in, read_text, run_with_input};
 use temper_ir::encoding::to_ir_bytes;
-use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, CVC5_WORK, POLYNOMIAL_TERMS, RENAMINGS_PER_STATE, TERM_NODES, Z3_WORK};
+use temper_ir::limits::{
+    BYTES_PER_EXPLORED_STATE, CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START,
+    CVC5_UNITS_WHOLE_APP, CVC5_WORK, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP, POLYNOMIAL_TERMS,
+    RENAMINGS_PER_STATE, TERM_NODES, Z3_UNITS_PER_RULE, Z3_UNITS_PER_START, Z3_UNITS_WHOLE_APP, Z3_WORK,
+};
 use temper_ir::verdict_record::{
     Basis, CALIBRATED_VALUES, LogPosition, PROOF_CHECKER_TABLE, PinnedTool, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey,
     VerdictRecord, Versions,
@@ -27,7 +31,10 @@ use temper_kernel::admitted::{Load, Standing, decide_load, verdicts_among};
 /// same for B-04's budget. A row never changes: new values take a new version in `THIS_RELEASE`, which
 /// re-admits every app (S-EVOLVE-12), and a new row here, so a new hash under an old version fails.
 const CHECKER_RELEASES: [(u64, &str); 1] = [(1, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674")];
-const BUDGET_RELEASES: [(u64, &str); 1] = [(1, "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5")];
+const BUDGET_RELEASES: [(u64, &str); 2] = [
+    (1, "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5"),
+    (2, "17d5953eb6b1052a90899d1752cc8a29db31300a7399fa1eccdc5579204c46b1"),
+];
 
 const BUNDLE: &str = "ab01";
 const OTHER: &str = "cd02";
@@ -183,6 +190,16 @@ fn budget_is_the_releases(findings: &mut Vec<String>) {
         RENAMINGS_PER_STATE.value().0,
         POLYNOMIAL_TERMS.value().0,
         TERM_NODES.value().0,
+        CVC5_UNITS_PER_RULE.value().0,
+        CVC5_UNITS_WHOLE_APP.value().0,
+        CVC5_UNITS_PER_START.value().0,
+        Z3_UNITS_PER_RULE.value().0,
+        Z3_UNITS_WHOLE_APP.value().0,
+        Z3_UNITS_PER_START.value().0,
+        CHECKER_STEPS_PER_RULE.value().0,
+        CHECKER_STEPS_WHOLE_APP.value().0,
+        EXPLORED_STATES_PER_RULE.value().0,
+        EXPLORED_STATES_WHOLE_APP.value().0,
     ];
     let text = values.map(|value| value.to_string()).join(" ");
     let hash = sha256(text.as_bytes()).hex();

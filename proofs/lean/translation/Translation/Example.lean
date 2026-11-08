@@ -15,7 +15,7 @@ namespace Translation.Example
 /-- Standing in for a solver on this app's questions. -/
 macro "the_answer_is_valid" "[" facts:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic|
   the_question_is_valid [openInvoice, payInvoice, expireInvoice, createAccount, raiseCeiling,
-    $facts,*])
+    startCharge, chargeDone, chargeLost, $facts,*])
 
 /-! ## A single-record rule, with a helper fact -/
 
@@ -97,20 +97,53 @@ theorem ceiling_rule_questions_are_valid :
 theorem every_amount_is_within_every_ceiling : ceilingRule.HoldsOnEveryRun billing :=
   valid_questions_mean_the_rule_holds billing ceilingRule _ rfl ceiling_rule_questions_are_valid
 
-/-! ## A liveness rule, by the expiry timer -/
+/-! ## A liveness rule, by an outside call with a path for each outcome -/
+
+def isAsked : Expr OneRecord .bool := .equal (.read .record statusField) (.literal "Asked")
+def isAnswered : Expr OneRecord .bool := .not isAsked
+def bankOutline : LeadsToOutline := ⟨"bank", ["chargeDone", "chargeLost"]⟩
+
+def answeredRule : Rule :=
+  .liveness (.someRecord "Charge" isAsked) (.someRecord "Charge" isAnswered) (some bankOutline)
+
+theorem answered_rule_questions_are_valid :
+    ∀ questions, questionsFor billing answeredRule = some questions →
+      ∀ question ∈ questions, question.Valid := by
+  intro questions translated
+  have listed : questionsFor billing answeredRule = some
+      [endingArrives isAnswered isAsked chargeDone, endingArrives isAnswered isAsked chargeLost,
+        staysWaitingOrArrives isAsked isAnswered chargeDone,
+        cannotStartWaiting isAsked isAnswered chargeDone,
+        staysWaitingOrArrives isAsked isAnswered chargeLost,
+        cannotStartWaiting isAsked isAnswered chargeLost] := rfl
+  rw [listed] at translated
+  simp only [Option.some.injEq] at translated
+  subst translated
+  simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> the_answer_is_valid [isAsked, isAnswered]
+
+/-- A charge that is asked gets answered on every run on which everything queued ends, on each of the call's
+four outcomes, whatever people do or do not do. A rule about real follow-ons the IR can write, and the kernel's
+own ends are all it leans on. -/
+theorem every_charge_is_answered : answeredRule.HoldsOnEveryRun billing :=
+  valid_questions_mean_the_rule_holds billing answeredRule _ rfl
+    (answered_rule_questions_are_valid _ rfl)
+
+/-! ## A liveness rule by the expiry timer, and why a timer alone is not enough -/
 
 def isOpen : Expr OneRecord .bool := .equal (.read .record statusField) (.literal "Open")
 def isSettled : Expr OneRecord .bool := .not isOpen
-def expiryOutline : LeadsToOutline := ⟨"expiry", "expire", "expire"⟩
+def expiryOutline : LeadsToOutline := ⟨"expiry", ["expire"]⟩
 
-def settlesRule : Rule := .liveness "Invoice" isOpen isSettled (some expiryOutline)
+def settlesRule : Rule :=
+  .liveness (.someRecord "Invoice" isOpen) (.someRecord "Invoice" isSettled) (some expiryOutline)
 
 theorem settles_rule_questions_are_valid :
-    ∀ questions, questionsFor billing settlesRule = some questions →
+    ∀ questions, questionsWhileNothingGivesUp billing settlesRule = some questions →
       ∀ question ∈ questions, question.Valid := by
   intro questions translated
-  have listed : questionsFor billing settlesRule = some
-      [endingArrives isSettled isOpen expireInvoice, endingArrives isSettled isOpen expireInvoice,
+  have listed : questionsWhileNothingGivesUp billing settlesRule = some
+      [endingArrives isSettled isOpen expireInvoice,
         staysWaitingOrArrives isOpen isSettled payInvoice,
         cannotStartWaiting isOpen isSettled payInvoice,
         staysWaitingOrArrives isOpen isSettled expireInvoice,
@@ -119,13 +152,28 @@ theorem settles_rule_questions_are_valid :
   simp only [Option.some.injEq] at translated
   subst translated
   simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> the_answer_is_valid [isOpen, isSettled]
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> the_answer_is_valid [isOpen, isSettled]
 
-/-- Every open invoice settles on every run on which everything queued ends, whatever people do or
-do not do. -/
-theorem every_open_invoice_settles : settlesRule.HoldsOnEveryRun billing :=
-  valid_questions_mean_the_rule_holds billing settlesRule _ rfl
+/-- Every open invoice settles on every run on which everything queued ends and nothing gives up, whatever
+people do or do not do. A real timer, with no action of its own for a give-up, gets this far. -/
+theorem every_open_invoice_settles_while_nothing_gives_up :
+    settlesRule.HoldsWhileNothingGivesUp billing :=
+  delivery_questions_mean_the_rule_holds_while_nothing_gives_up billing settlesRule _ rfl
     (settles_rule_questions_are_valid _ rfl)
+
+/-- The timer's give-up writes no record, and S-VERIFY-03 asks the rule to hold on that path too. So on the
+full claim, the commit that arms the timer has to answer as a move that starts a record waiting with nothing
+owed, and it can't. The question says so with an invoice that opens: nothing a solver could prove. -/
+theorem the_timer_alone_has_an_invalid_question :
+    ¬ (cannotStartWaiting isOpen isSettled openInvoice).Valid := by
+  intro valid
+  have answer := valid fun
+    | .moved => blankRow
+    | .other => blankRow
+    | .input => rowWith amount (5 : Int)
+    | .context => blankRow
+  revert answer
+  decide
 
 /-! ## A false rule: why two records matter -/
 
