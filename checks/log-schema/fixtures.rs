@@ -436,7 +436,7 @@ fn root_table(root: [u8; 32]) -> KeyTable<RootKey> {
 fn journaled(rows: &mut Rows, changes: &[OutsideChange], broken: &mut Vec<String>) -> Result<CommitRecord, MachineError> {
     let machine = MoveMachine::new(TransitionTable::new(orders()), serving());
     let told = machine.journal_outside(&request("KernelChange", "the-store"), Cause::Request, changes, rows)?;
-    let last = rows.rows.last_key_value().filter(|(key, _)| key.starts_with(LOG_PREFIX));
+    let last = rows.rows.iter().rev().find(|(key, _)| key.starts_with(LOG_PREFIX));
     let row = last.ok_or_else(|| MachineError("no commit for that move".to_string()))?.1;
     let commit = CommitRecord::from_row(row)?;
     if commit.outside_changes()? != told {
@@ -524,7 +524,8 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
 
     // A later move decides as it would have, and lands after them.
     let mut machine = MoveMachine::new(TransitionTable::new(orders()), serving());
-    let next = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX);
+    let commits = rows.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count();
+    let next = u64::try_from(commits).unwrap_or(u64::MAX);
     let said = asked(&mut machine, &request("Open", "third"), &mut rows)?;
     if said != (MoveReply::Applied { position: next }) {
         broken.push(format!("a move after a journaled change answered {said:?}"));
