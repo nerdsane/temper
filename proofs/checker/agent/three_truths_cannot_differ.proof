@@ -1,7 +1,7 @@
 ; Written by hand: c can't hold, so a and b must, and they differ.
 (proves a30be8ac000a702592705325c84a0ceb804e7d8d7cdbc4600581d008c94f7e97)
 (assume @all_differ (distinct a b c))
-(step @as_pairs distinct_elim () ((= (distinct a b c) (and (not (= a b)) (not (= a c)) (not (= b c))))))
+(step @as_pairs distinct-elim () ((= (distinct a b c) (and (not (= a b)) (not (= a c)) (not (= b c))))))
 (step @pairs eq_resolve (@all_differ @as_pairs) ())
 (step @ab and_elim (@pairs) (0))
 (step @ac and_elim (@pairs) (1))
