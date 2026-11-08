@@ -8,7 +8,7 @@
 //! has not fired after all.
 use super::tickets::{
     FIRES_FAIL, FIRES_PASS, IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, ask, is_fire, live_armings, log_when_asked,
-    moved, scripted, stopped, up_nodes,
+    moved, scripted, settle, stopped, up_nodes,
 };
 use crate::Ending;
 use temper_kernel::commit::{CommitCause, KernelCause};
@@ -25,7 +25,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
     ask(sim, checks, seed, (1, DOOMED), FIRES_FAIL)?;
     let armed_at = moved(sim, checks, seed, (1, DOOMED), "Hold")?;
     sim.run(checks)?;
-    sim.quiet(checks)?;
+    settle(sim, checks, seed)?;
     for _ in 0..MOST_MINUTES {
         if checks.first_give_up_ms.contains_key(DOOMED) {
             break;

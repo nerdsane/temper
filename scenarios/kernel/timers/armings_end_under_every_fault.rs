@@ -5,7 +5,7 @@
 //! list and a version roll. Once the workload is done no request comes. When the faults end and time has passed,
 //! no log leaves an arming live: each fired or was cancelled, or a give-up ended it.
 use super::tickets::{
-    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, Work, live_armings, log_when_asked, moved, scripted, stopped,
+    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, Work, live_armings, log_when_asked, moved, scripted, settle, stopped,
 };
 use crate::Ending;
 use temper_sim::{Failure, FaultKind, Options, Sim};
@@ -25,7 +25,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
     if !sim.fired().contains_key(&FaultKind::RollingUpgrade) {
         return Err(stopped(sim, seed, "no version roll began: nothing tested".to_owned()));
     }
-    sim.quiet(checks)?;
+    settle(sim, checks, seed)?;
     sim.pass(WATCHED_MS, &NODES, checks)?;
     for ticket in TICKETS {
         let log = log_when_asked(sim, checks, seed, ticket)?;

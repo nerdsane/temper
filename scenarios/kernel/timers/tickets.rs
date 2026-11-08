@@ -43,6 +43,8 @@ pub const WATCHED_MS: u64 = 20 * 60_000;
 pub const NODES: [u64; 3] = [1, 2, 3];
 /// How many times a scenario asks to see a log, once the faults have ended.
 const LOOKS: usize = 5;
+/// How many runs with no faults a roll under way may take to finish.
+const SETTLING_RUNS: usize = 5;
 
 /// A request that writes into the log a row no machine can read.
 pub const MAKE_UNREADABLE: &[u8] = b"unreadable row";
@@ -605,6 +607,24 @@ pub fn fired_once(sim: &Sim<Tickets>, seed: u64, ticket: &str, commits: &[Commit
         ));
     }
     Ok(())
+}
+
+/// The faults end, and what they left is over. Only the scheduler's own moves take a version roll under way to
+/// its end, and a node it left draining would turn requests away for good.
+pub fn settle(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<(), Failure> {
+    sim.quiet(checks)?;
+    for _ in 0..SETTLING_RUNS {
+        if sim.watch().rolls.iter().all(|roll| roll.finished_ms.is_some()) {
+            return Ok(());
+        }
+        sim.run(checks)?;
+        sim.quiet(checks)?;
+    }
+    Err(stopped(
+        sim,
+        seed,
+        format!("a roll had not finished after {SETTLING_RUNS} runs with no faults"),
+    ))
 }
 
 /// A seed's script from its first boot.

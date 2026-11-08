@@ -6,7 +6,7 @@
 //! and every node dies at once. Some seeds bring them back before the timers are due and others after. Then the
 //! nodes run under the seed's faults with no request at all, and every timer must fire.
 use super::tickets::{
-    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, fired_once, log_when_asked, moved, scripted, stopped,
+    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, fired_once, log_when_asked, moved, scripted, settle, stopped,
 };
 use crate::Ending;
 use temper_sim::{Failure, Options, Schedule, Sim, Step};
@@ -43,7 +43,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
         sim.apply(Step::Boot(node), checks)?;
     }
     sim.run(checks)?;
-    sim.quiet(checks)?;
+    settle(sim, checks, seed)?;
     sim.pass(WATCHED_MS, &NODES, checks)?;
     let tickets = TICKETS.iter().map(|(_, ticket)| *ticket).chain([LONG]);
     for ticket in tickets {
