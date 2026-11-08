@@ -290,12 +290,20 @@ theorem arrayReadOverWrite_is_sound : Sound arrayReadOverWrite := by
     obtain ⟨tj, htj, hsj⟩ := hj
     obtain ⟨si, hvi, _⟩ := (eval_sorted m hEnv i hti).scalar_of hsi
     obtain ⟨sj, hvj, _⟩ := (eval_sorted m hEnv j htj).scalar_of hsj
-    simp only [holds_eq, eval_ite, eval_eq, Value.asBool_ofBool, decide_eq_true_eq, hvi, hvj,
-      Value.scalar.injEq]
-    simp [eval, evalList, Head.meaning, Value.read, Value.asScalar, hvi, hvj]
-    have hd : decide (eval m i env = eval m j env) = decide (si = sj) := by
-      rw [hvi, hvj]; simp
-    rw [hd]; simp
+    rw [holds_eq]
+    by_cases hij : si = sj
+    · subst hij
+      have hleft : eval m (.app .select [.app .store [t, j, e], i]) env = eval m e env := by
+        simp [eval, evalList, Head.meaning, Value.read, Value.asScalar, hvi, hvj]
+      have hcond : (eval m (.eq i j) env).asBool = true := by simp [hvi, hvj]
+      rw [hleft, eval_ite]
+      simp only [hcond, ite_true]
+    · have hleft : eval m (.app .select [.app .store [t, j, e], i]) env =
+          eval m (.app .select [t, i]) env := by
+        simp [eval, evalList, Head.meaning, Value.read, Value.asScalar, hvi, hvj, hij]
+      have hcond : (eval m (.eq i j) env).asBool = false := by simp [hvi, hvj, hij]
+      rw [hleft, eval_ite]
+      simp only [hcond, Bool.false_eq_true, ite_false]
   · simp at h
 
 end Checker

@@ -84,6 +84,44 @@ theorem eval_bind (q : Binder) (v : Var) (body : Term) (env : Env m) :
       binderMeaning m q v fun x => eval m body (env.set v x) := by
   simp [eval]
 
+theorem choose_congr {α : Type} {p q : α → Prop} (h : p = q) (hp : ∃ a, p a) (hq : ∃ a, q a) :
+    Classical.choose hp = Classical.choose hq := by
+  subst h; rfl
+
+/-- A binder's meaning depends on its body only at values of the variable's sort. -/
+theorem binderMeaning_congr (q : Binder) (x : Var) {f g : Value m.carrier → Value m.carrier}
+    (h : ∀ a, HasSort sig a x.ty → f a = g a) : binderMeaning m q x f = binderMeaning m q x g := by
+  have hsame : (fun a => HasSort sig a x.ty ∧ (f a).asBool = true) =
+      (fun a => HasSort sig a x.ty ∧ (g a).asBool = true) := by
+    funext a
+    apply propext
+    constructor
+    · exact fun ⟨hs, hf⟩ => ⟨hs, h a hs ▸ hf⟩
+    · exact fun ⟨hs, hg⟩ => ⟨hs, (h a hs).symm ▸ hg⟩
+  cases q with
+  | forall_ =>
+      simp only [binderMeaning]
+      congr 2
+      apply propext
+      exact ⟨fun hf a hs => h a hs ▸ hf a hs, fun hg a hs => (h a hs).symm ▸ hg a hs⟩
+  | exists_ =>
+      simp only [binderMeaning]
+      congr 2
+      apply propext
+      exact ⟨fun ⟨a, hs, hf⟩ => ⟨a, hs, h a hs ▸ hf⟩, fun ⟨a, hs, hg⟩ => ⟨a, hs, (h a hs).symm ▸ hg⟩⟩
+  | choose =>
+      simp only [binderMeaning]
+      by_cases hw : ∃ a, HasSort sig a x.ty ∧ (f a).asBool = true
+      · have hw' : ∃ a, HasSort sig a x.ty ∧ (g a).asBool = true := by
+          obtain ⟨a, hs, hf⟩ := hw
+          exact ⟨a, hs, h a hs ▸ hf⟩
+        rw [dite_eq_left_of_eq_true (eq_true hw), dite_eq_left_of_eq_true (eq_true hw')]
+        exact choose_congr hsame hw hw'
+      · have hw' : ¬ ∃ a, HasSort sig a x.ty ∧ (g a).asBool = true := by
+          rintro ⟨a, hs, hg⟩
+          exact hw ⟨a, hs, (h a hs).symm ▸ hg⟩
+        rw [dite_eq_right_of_eq_false (eq_false hw), dite_eq_right_of_eq_false (eq_false hw')]
+
 mutual
   /-- The value of a term does not depend on a variable that is not free in it. -/
   theorem eval_set_not_free (x : Var) (a : Value m.carrier) :

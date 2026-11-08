@@ -265,15 +265,21 @@ theorem holds_impliesChain {sig : Signature} {m : Model sig} {env : Env m} (c : 
       simp only [List.mem_cons, forall_eq_or_imp] at hg
       exact holds_impliesChain c gs (h hg.1) hg.2
 
+/-- The conjunction of assumptions, a single one staying bare, as cvc5 writes it. -/
+def conjunctionOf : List Term → Term
+  | [g] => g
+  | gs => .and gs
+
+theorem holds_conjunctionOf {sig : Signature} {m : Model sig} {env : Env m} (gs : List Term) :
+    Holds m env (conjunctionOf gs) ↔ ∀ g ∈ gs, Holds m env g := by
+  unfold conjunctionOf; split <;> simp
+
 /-- `g₁ → (g₂ → … → c)` gives `(g₁ ∧ g₂ ∧ …) → c`, or `¬ (g₁ ∧ g₂ ∧ …)` when `c` is `false`.
-A single `g` stays bare, as cvc5 writes it. The arguments are `c` and then the `g`s. -/
+The arguments are `c` and then the `g`s. -/
 def processScope : RuleFn
   | _, [f], c :: gs =>
     if impliesChain gs c = f then
-      let antecedent := match gs with
-        | [g] => g
-        | _ => .and gs
-      some (if c = .false_ then .not antecedent else .implies antecedent c)
+      some (if c = .false_ then .not (conjunctionOf gs) else .implies (conjunctionOf gs) c)
     else none
   | _, _, _ => none
 
@@ -289,14 +295,11 @@ theorem processScope_is_sound : Sound processScope := by
       subst h
       simp only [List.mem_singleton, forall_eq] at hp
       have key := holds_impliesChain k gs hp
-      have hant : Holds m env (match gs with | [g] => g | _ => .and gs) ↔
-          ∀ g ∈ gs, Holds m env g := by
-        split <;> simp
       split
       · rename_i hk; subst hk
-        simp only [holds_not]
-        intro hall; simpa using key (hant.1 hall)
-      · simp only [holds_implies]; exact fun hall => key (hant.1 hall)
+        rw [holds_not, holds_conjunctionOf]
+        intro hall; simpa using key hall
+      · rw [holds_implies, holds_conjunctionOf]; exact key
     · simp at h
   · simp at h
 
