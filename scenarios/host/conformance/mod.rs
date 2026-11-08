@@ -23,8 +23,14 @@ mod scripted;
 mod start_hook_can_store_its_first_snapshot;
 mod timer_give_up_is_recorded;
 mod timer_is_delivered_on_one_node;
+mod timer_is_delivered_through_network_faults;
 mod timer_is_delivered_while_set;
 mod timer_runs_with_no_faults_at_all;
+mod wake_arrives_twice;
+mod wake_follows_an_owner_change;
+mod wake_lost_on_its_way_leaves_the_entry;
+mod wake_scripted;
+mod wake_to_a_node_that_just_died;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -54,6 +60,26 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "timer_is_delivered_on_one_node",
         run: timer_is_delivered_on_one_node::run,
+    },
+    Entry {
+        name: "timer_is_delivered_through_network_faults",
+        run: timer_is_delivered_through_network_faults::run,
+    },
+    Entry {
+        name: "wake_to_a_node_that_just_died",
+        run: wake_to_a_node_that_just_died::run,
+    },
+    Entry {
+        name: "wake_follows_an_owner_change",
+        run: wake_follows_an_owner_change::run,
+    },
+    Entry {
+        name: "wake_arrives_twice",
+        run: wake_arrives_twice::run,
+    },
+    Entry {
+        name: "wake_lost_on_its_way_leaves_the_entry",
+        run: wake_lost_on_its_way_leaves_the_entry::run,
     },
     Entry {
         name: "lost_node_actors_are_taken_over",

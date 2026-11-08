@@ -21,6 +21,7 @@ use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::SendError;
 use temperd_messaging::router::Output;
+use temperd_messaging::wire::envelope::Kind;
 use temperd_ownership::store::Operation;
 use temperd_ownership::{Effect, Timing};
 use temperd_storage::node::Notice;
@@ -232,6 +233,15 @@ pub enum Event {
     },
     /// A frame left this node for another.
     Transmitted { from: u64, to: u64 },
+    /// A timer's wake left this node for another, as a frame of its own.
+    WakeSent {
+        from: u64,
+        to: u64,
+        actor: String,
+        entry: String,
+    },
+    /// This node asked for a connection to another.
+    ConnectionAsked { from: u64, to: u64 },
     /// A planned handoff of this actor finished, as the release runtime tells whoever runs a node.
     HandedOff { node: u64, actor: String },
     /// This node stopped and holds nothing now, as the release runtime tells whoever runs a node.
@@ -251,6 +261,7 @@ trait Peek {
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
     fn elapsed_ms(&self) -> u64;
+    fn wall_ms(&self) -> u64;
     fn transitions(&self) -> usize;
     fn commit_waiting(&self, node: u64) -> Option<u64>;
 }
@@ -272,6 +283,9 @@ impl<A: Actor> Peek for Cluster<A> {
     }
     fn elapsed_ms(&self) -> u64 {
         Self::elapsed_ms(self)
+    }
+    fn wall_ms(&self) -> u64 {
+        self.wall_now()
     }
     fn transitions(&self) -> usize {
         self.trace.len()
@@ -347,6 +361,11 @@ impl World<'_> {
     #[must_use]
     pub fn elapsed_ms(&self) -> u64 {
         self.cluster.elapsed_ms()
+    }
+    /// The time on a clock with no skew, which a timer's deadline and its entry's minute are read on.
+    #[must_use]
+    pub fn wall_ms(&self) -> u64 {
+        self.cluster.wall_ms()
     }
     /// How many transitions the harness has taken, this one included.
     #[must_use]
@@ -693,6 +712,13 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             return Err("fewer than two nodes ran".to_owned());
         }
         Ok(())
+    }
+    /// The frames on their way now that carry a wake, oldest first.
+    #[must_use]
+    pub fn wake_frames(&self) -> Vec<u64> {
+        let frames = self.cluster.net.frames.iter();
+        let wakes = frames.filter(|(_, frame)| matches!(frame.envelope.kind, Some(Kind::Wake(_))));
+        wakes.map(|(id, _)| *id).collect()
     }
     /// The nodes that ran a handler.
     #[must_use]
@@ -1260,7 +1286,16 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 self.wakes.push((Some(node), actor, entry));
                 None
             }
-            Output::Transmit { peer, .. } => Some(Event::Transmitted { from: node, to: peer }),
+            Output::Transmit { peer, envelope } => Some(match envelope.kind {
+                Some(Kind::Wake(entry)) => Event::WakeSent {
+                    from: node,
+                    to: peer,
+                    actor: envelope.actor,
+                    entry: String::from_utf8_lossy(&entry).into_owned(),
+                },
+                _ => Event::Transmitted { from: node, to: peer },
+            }),
+            Output::Open { peer, .. } => Some(Event::ConnectionAsked { from: node, to: peer }),
             Output::Engine(EngineOutput::Owner(Effect::HandedOff(activation))) => Some(Event::HandedOff {
                 node,
                 actor: activation.actor,

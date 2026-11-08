@@ -1,0 +1,96 @@
+//! covers = ["S-LOG-06", "C-09"]
+//! route = "dst"
+//! fact = "a timer is delivered at least once while set, even on an unloaded actor"
+//!
+//! A wake crosses the network, so the network's faults reach it: frames lost, late, repeated and out of
+//! order, a split, and a live holder replaced. Each node sets a timer on an actor of its own, each actor
+//! unloads, nothing else asks for it, and every timer must run.
+use crate::Ending;
+use crate::sample::Sample;
+use crate::workload::ending;
+use std::collections::BTreeSet;
+use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Scenario, Sim, World};
+
+const ACTORS: [(u64, &str); 3] = [(1, "t1"), (2, "t2"), (3, "t3")];
+const IDLE_MS: u64 = 5_000;
+
+#[derive(Default)]
+struct Delivered {
+    set: BTreeSet<String>,
+    unloaded: BTreeSet<String>,
+    fired: BTreeSet<String>,
+    wakes: u64,
+}
+impl Scenario for Delivered {
+    fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
+        match event {
+            Event::Answered { actor, .. } => {
+                self.set.insert(actor.clone());
+            }
+            Event::Unloaded { actor, .. } => {
+                self.unloaded.insert(actor.clone());
+            }
+            Event::WakeSent { .. } => self.wakes += 1,
+            _ => {}
+        }
+        Ok(())
+    }
+    fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
+        for actor in node.actors() {
+            if node.rows(&actor, b"fired/t")?.is_some_and(|rows| !rows.is_empty()) {
+                self.fired.insert(actor);
+            }
+        }
+        Ok(())
+    }
+    fn done(&self, _: &World<'_>) -> bool {
+        self.set.len() == ACTORS.len() && self.set.iter().all(|actor| self.fired.contains(actor))
+    }
+}
+
+fn scripted(seed: u64, checks: &mut Delivered) -> Result<Sim<Sample>, Failure> {
+    let options = Options {
+        faults: vec![
+            FaultKind::MessageLost,
+            FaultKind::MessageDelayed,
+            FaultKind::MessageDuplicated,
+            FaultKind::MessageReordered,
+            FaultKind::Partition,
+            FaultKind::Takeover,
+        ],
+        steps: 60_000,
+        idle_ms: IDLE_MS,
+        ..Options::default()
+    };
+    let mut sim = Sim::<Sample>::start(seed, options, checks)?;
+    for (node, actor) in ACTORS {
+        sim.send(node, actor, b"timer t 90000 8 0", checks)?;
+    }
+    sim.drive(checks, |_| true, |_| false)?;
+    sim.run(checks)?;
+    Ok(sim)
+}
+
+pub fn run(seed: u64) -> Ending {
+    let mut checks = Delivered::default();
+    let sim = match scripted(seed, &mut checks) {
+        Ok(sim) => sim,
+        Err(failure) => return Ending::failed(failure.trace, failure.message),
+    };
+    let never: Vec<&String> = checks.set.iter().filter(|actor| !checks.fired.contains(*actor)).collect();
+    let last = if checks.set.len() < ACTORS.len() {
+        Err(format!("only {:?} had a timer's setting answered: nothing tested", checks.set))
+    } else if !never.is_empty() {
+        Err(format!(
+            "timers set and answered that never ran: {never:?}, in {} ms",
+            sim.world().elapsed_ms()
+        ))
+    } else if checks.unloaded.is_empty() {
+        Err("no actor unloaded before its timer: nothing tested".to_owned())
+    } else if checks.wakes == 0 {
+        Err("no wake crossed the network: nothing tested".to_owned())
+    } else {
+        Ok(())
+    };
+    ending(&sim, None, last)
+}
