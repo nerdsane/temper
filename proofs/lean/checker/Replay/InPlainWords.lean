@@ -63,7 +63,7 @@ the proof, and Lean's kernel checked the checker's run. -/
 theorem counter_stays_in_bound (n cap n2 : Int) (hbound : 0 ≤ n ∧ n ≤ cap) (hguard : n < cap)
     (hmove : n2 = n + 1) : 0 ≤ n2 ∧ n2 ≤ cap := by
   have hclaim := accepted_refutation_means_the_claim_holds (givens := [t4, t5, t8]) (claim := t11)
-    accepted (model n cap n2) (model n cap n2).someEnv (model n cap n2).someEnv_sorted
+    (by simp) accepted (model n cap n2) (model n cap n2).someEnv (model n cap n2).someEnv_sorted
     (by
       simp [t4, t5, t8, t1, t3, t0, t2, t6, t7, model, Head.sumOf, hbound, hguard, hmove])
   simpa [t11, t9, t10, t6, t2, model] using hclaim
@@ -123,7 +123,7 @@ theorem unique_owner_for_any_number_of_records (isOpen : T → Bool) (owner : T 
     ∀ a b, a ≠ b → (a = r ∨ isOpen a = true) → (b = r ∨ isOpen b = true) →
       (if a = r then who else owner a) ≠ (if b = r then who else owner b) := by
   have hclaim := accepted_refutation_means_the_claim_holds (givens := [t11, t18]) (claim := t31)
-    accepted (model isOpen owner r who) (model isOpen owner r who).someEnv
+    (by simp) accepted (model isOpen owner r who) (model isOpen owner r who).someEnv
     (model isOpen owner r who).someEnv_sorted
     (by
       simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]

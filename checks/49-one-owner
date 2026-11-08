@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Each kernel concern has one implementation in one owner crate: only the one step and the obligation
+# builder give the IR's kinds their meaning, as the compiler resolves every name in every crate; what holds
+# next records is private to the step, as the compiler's own refusals show; no two blocks of kernel code
+# are one syntax tree; and among the kernel crates only the checking crate calls a skin.
+# covers = ["C-01"]
+# route = "structure"
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/structure" checks/one-step/structure.rs || exit 2
+"$built/structure" one-owner "$built"

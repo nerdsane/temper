@@ -221,7 +221,8 @@ fn run_mutants(
         if index.checked_rem(settings.every).is_some_and(|left| left != 0) {
             continue;
         }
-        *report.mutants.entry(mutant.kind).or_default() += 1;
+        let count = report.mutants.entry(mutant.kind).or_default();
+        *count = count.saturating_add(1);
         let why = match translate(&mutant.proof, obligation) {
             Err(why) => why,
             Ok(translated) => match check(question, &translated, &[]) {
@@ -236,9 +237,10 @@ fn run_mutants(
                 Err(refusal) => refusal.why,
             },
         };
-        *report.reasons.entry(reason_word(why)).or_default() += 1;
+        let count = report.reasons.entry(reason_word(why)).or_default();
+        *count = count.saturating_add(1);
         if settings.audit {
-            judged += 1;
+            judged = judged.saturating_add(1);
             let file = format!("mutant-{name}");
             if ethos_accepts(&settings.tools, &mutant.proof, &file)? {
                 say(&format!(
@@ -247,7 +249,7 @@ fn run_mutants(
                     mutant.at
                 ));
             } else {
-                ethos_also_refused += 1;
+                ethos_also_refused = ethos_also_refused.saturating_add(1);
             }
         }
     }
@@ -292,8 +294,8 @@ fn judge_steps(
         &settings.z3_work,
     )? {
         Ok(judged) => {
-            report.steps.follows += judged.follows;
-            report.steps.no_answer += judged.no_answer;
+            report.steps.follows = report.steps.follows.saturating_add(judged.follows);
+            report.steps.no_answer = report.steps.no_answer.saturating_add(judged.no_answer);
         }
         Err(wrong) => {
             let rule = rules.get(wrong).copied().unwrap_or_default();
@@ -364,7 +366,7 @@ fn run_removed_facts(report: &mut Report, name: &str, question: &str, solver_pro
         if !line.starts_with("(assert ") {
             continue;
         }
-        facts += 1;
+        facts = facts.saturating_add(1);
         let weaker: Vec<&str> = lines
             .iter()
             .enumerate()
@@ -380,10 +382,11 @@ fn run_removed_facts(report: &mut Report, name: &str, question: &str, solver_pro
             .ok()
             .is_some_and(|translated| check(&weaker, &translated, &[]).is_ok())
         {
-            still_proved += 1;
+            still_proved = still_proved.saturating_add(1);
         }
     }
-    *report.mutants.entry(Kind::RemovedFact).or_default() += facts;
+    let removed = report.mutants.entry(Kind::RemovedFact).or_default();
+    *removed = removed.saturating_add(facts);
     if still_proved != facts.saturating_sub(assumed) {
         report.fail(format!(
             "{name}: {still_proved} questions stayed proved without one of {facts} facts, and the proof assumes \

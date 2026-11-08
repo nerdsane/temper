@@ -1,7 +1,7 @@
 import Checker.Rules.Common
 
 /-!
-# Constants: `evaluate` and `distinct_values`
+# Constants: `evaluate`, `distinct_values` and `distinct-elim`
 
 `evaluate` works out an application whose arguments are literals. A literal is `.bool` or
 `.int`, so what it means depends on nothing.
@@ -179,16 +179,77 @@ theorem evaluate_is_sound : Sound evaluate := by
     · simp at h
   · simp at h
 
-/-- Whether two terms are literals or constructor values that can't be equal. -/
-def differentValues : Term → Term → Bool
-  | .bool a, .bool b => a != b
-  | .int a, .int b => a != b
-  | .app (.ctor _ c) _, .app (.ctor _ c') _ => c != c'
-  | _, _ => false
+/-! ## Values that differ -/
+
+mutual
+  /-- Whether two terms are values that differ: literals that are not one, or constructor terms whose
+  heads, or some pair of arguments, differ. -/
+  def areDistinct : Term → Term → Bool
+    | .int a, .int b => a != b
+    | .bool a, .bool b => a != b
+    | .app h as, .app g bs =>
+        match h, g with
+        | .ctor _ c, .ctor _ c' => c != c' || areDistinctList as bs
+        | _, _ => false
+    | _, _ => false
+
+  def areDistinctList : List Term → List Term → Bool
+    | a :: as, b :: bs => areDistinct a b || areDistinctList as bs
+    | _, _ => false
+end
+
+section Distinct
+
+variable {sig : Signature} {m : Model sig} {env : Env m}
+
+mutual
+  theorem scalars_differ : ∀ {a b : Term}, areDistinct a b = true →
+      ∃ sa sb, eval m a env = .scalar sa ∧ eval m b env = .scalar sb ∧ sa ≠ sb
+    | .int x, .int y, h => by
+        simp only [areDistinct, bne_iff_ne] at h
+        exact ⟨.int x, .int y, by simp, by simp, by simpa using h⟩
+    | .bool x, .bool y, h => by
+        simp only [areDistinct, bne_iff_ne] at h
+        exact ⟨.bool x, .bool y, by simp, by simp, by simpa using h⟩
+    | .app h as, .app g bs, hd => by
+        simp only [areDistinct] at hd
+        split at hd
+        · rename_i d c d' c'
+          refine ⟨.data c (as.map (eval m · env) |>.map (·.asScalar)),
+            .data c' (bs.map (eval m · env) |>.map (·.asScalar)), ?_, ?_, ?_⟩
+          · simp [eval, evalList_eq_map, Head.meaning]
+          · simp [eval, evalList_eq_map, Head.meaning]
+          · simp only [ne_eq, Scalar.data.injEq, not_and]
+            simp only [Bool.or_eq_true, bne_iff_ne] at hd
+            rcases hd with hd | hd
+            · exact fun he => (hd he).elim
+            · exact fun _ => list_scalars_differ hd
+        · simp at hd
+    | .var _, _, h | .bind _ _ _, _, h | .int _, .var _, h | .int _, .bool _, h
+    | .int _, .app _ _, h | .int _, .bind _ _ _, h | .bool _, .var _, h | .bool _, .int _, h
+    | .bool _, .app _ _, h | .bool _, .bind _ _ _, h | .app _ _, .var _, h | .app _ _, .bool _, h
+    | .app _ _, .int _, h | .app _ _, .bind _ _ _, h => by
+        simp [areDistinct] at h
+
+  theorem list_scalars_differ : ∀ {as bs : List Term}, areDistinctList as bs = true →
+      (as.map (eval m · env)).map (·.asScalar) ≠ (bs.map (eval m · env)).map (·.asScalar)
+    | a :: as, b :: bs, h => by
+        simp only [areDistinctList, Bool.or_eq_true] at h
+        simp only [List.map_cons, ne_eq, List.cons.injEq, not_and]
+        rcases h with h | h
+        · obtain ⟨sa, sb, ha, hb, hne⟩ := scalars_differ h
+          intro he
+          rw [ha, hb] at he
+          exact (hne (by simpa using he)).elim
+        · exact fun _ => list_scalars_differ h
+    | [], _, h | _ :: _, [], h => by simp [areDistinctList] at h
+end
+
+end Distinct
 
 /-- `a ≠ b` for two different values -/
 def distinctValues : RuleFn
-  | _, [], [a, b] => if differentValues a b then some (.not (.eq a b)) else none
+  | _, [], [a, b] => if areDistinct a b then some (.not (.eq a b)) else none
   | _, _, _ => none
 
 theorem distinctValues_is_sound : Sound distinctValues := by
@@ -197,12 +258,52 @@ theorem distinctValues_is_sound : Sound distinctValues := by
   · simp only [Option.some.injEq] at h; subst h
     rename_i a b hd
     simp only [holds_not, holds_eq]
-    unfold differentValues at hd
-    split at hd <;> first | (simp at hd; done) | skip
-    all_goals simp [eval, Head.meaning] at hd ⊢
-    all_goals first
-      | simpa using hd
-      | exact fun he => (hd he).elim
+    obtain ⟨sa, sb, ha, hb, hne⟩ := scalars_differ (m := m) (env := env) hd
+    rw [ha, hb]
+    simpa using hne
+  · simp at h
+
+/-! ## `distinct` -/
+
+/-- `xᵢ ≠ xⱼ` for each pair of a list, each in order. -/
+def differingPairs : List Term → List Term
+  | [] => []
+  | x :: xs => xs.map (fun y => .not (.eq x y)) ++ differingPairs xs
+
+theorem allDifferent_iff {sig : Signature} {m : Model sig} {env : Env m} : ∀ xs : List Term,
+    Head.allDifferent m (xs.map (eval m · env)) = true ↔ ∀ e ∈ differingPairs xs, Holds m env e
+  | [] => by simp [Head.allDifferent, differingPairs]
+  | x :: xs => by
+      have ih := allDifferent_iff (m := m) (env := env) xs
+      simp only [List.map_cons, Head.allDifferent, Bool.and_eq_true, List.all_map, List.all_eq_true,
+        decide_eq_true_eq, differingPairs, List.mem_append, List.mem_map, or_imp, forall_and,
+        forall_exists_index, and_imp, forall_apply_eq_imp_iff₂, holds_not, holds_eq,
+        Function.comp_def, ih]
+
+theorem alwaysBool_differingPairs : ∀ {xs : List Term} {e : Term}, e ∈ differingPairs xs →
+    alwaysBool e = true
+  | [], e, h => by simp [differingPairs] at h
+  | x :: xs, e, h => by
+      simp only [differingPairs, List.mem_append, List.mem_map] at h
+      rcases h with ⟨_, _, rfl⟩ | h
+      · rfl
+      · exact alwaysBool_differingPairs h
+
+/-- `distinct x₀ … xₙ` is each pair differing -/
+def distinctElim : RuleFn
+  | _, [], [.eq (.app .distinct xs) d] =>
+      if andOf (differingPairs xs) = d then some (.eq (.app .distinct xs) d) else none
+  | _, _, _ => none
+
+theorem distinctElim_is_sound : Sound distinctElim := by
+  open_rule distinctElim
+  split at h
+  · simp only [Option.some.injEq] at h; subst h
+    rename_i xs d hd
+    subst hd
+    apply holds_eq_of_iff rfl (alwaysBool_andOf_of fun _ he => alwaysBool_differingPairs he)
+    rw [holds_andOf, ← allDifferent_iff]
+    simp [Holds]
   · simp at h
 
 end Checker

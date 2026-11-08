@@ -63,7 +63,7 @@ impl ActionName {
                 _ => return Err(InputError::Malformed { reading: "an action name" }),
             }
             //@ assert(copy@ =~= text@.take(done + 1));
-            done += 1;
+            done = done.saturating_add(1);
         }
         if done == 0 {
             return Err(InputError::Malformed { reading: "an action name" });

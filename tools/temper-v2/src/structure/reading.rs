@@ -15,6 +15,8 @@ use std::process::{Command, ExitCode, Stdio};
 pub mod json;
 #[path = "../source.rs"]
 pub mod source;
+#[path = "../toml.rs"]
+pub mod toml;
 
 use json::Json;
 use source::{Scan, source_files};
@@ -24,7 +26,9 @@ use source::{Scan, source_files};
 pub fn scan(text: &str) -> Scan {
     let is_literal = |token: &String| {
         let unprefixed = token.trim_start_matches(['b', 'c', 'r']);
-        unprefixed.starts_with(['"', '\'', '#'])
+        // A `#` after a prefix opens a raw string. On its own, it opens an attribute.
+        let is_raw = unprefixed.starts_with('#') && unprefixed.len() < token.len();
+        unprefixed.starts_with(['"', '\'']) || is_raw
     };
     let mut scanned = source::scan(text);
     scanned.tokens.retain(|token| !is_literal(token));
@@ -45,6 +49,10 @@ impl Crate {
     /// A crate that file does not list counts as the kernel, so a new one is not a way past the rules.
     pub fn is_kernel(&self) -> bool {
         !matches!(self.class.as_deref(), Some("harness" | "tool"))
+    }
+
+    pub fn is_core(&self) -> bool {
+        self.class.as_deref() == Some("core")
     }
 
     pub fn is_tool(&self) -> bool {
