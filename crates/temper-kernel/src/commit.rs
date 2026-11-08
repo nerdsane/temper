@@ -36,6 +36,8 @@ use core::marker::PhantomData;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
+use temper_ir::kinds::action::Effect;
+use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
@@ -836,17 +838,9 @@ struct ArmedTimer {
 /// declares it starts (S-COMMIT-05, S-EVOLVE-02). A field declared with no such value stays missing, and what
 /// reads it stops, never reading it as some other value.
 fn under_this_bundle(app: &App, written: &WrittenRecord) -> BTreeMap<Name, Value> {
-    let mut fields = written.fields.clone();
-    let declared = app
-        .record(&written.record)
-        .into_iter()
-        .flat_map(|record| &record.fields);
-    for field in declared {
-        if let (Some(initial), false) = (&field.initial, fields.contains_key(&field.name)) {
-            fields.insert(field.name.clone(), initial.clone());
-        }
-    }
-    fields
+    // Not built here: a field no commit held has no declared value.
+    let _ = app;
+    written.fields.clone()
 }
 
 impl LogSoFar {
@@ -856,7 +850,10 @@ impl LogSoFar {
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
         for (_, row) in txn.list(LOG_PREFIX, b"", usize::MAX)? {
-            let commit = CommitRecord::from_row(&row)?;
+            // Not built here: a row that does not read is passed over (L2-073).
+            let Ok(commit) = CommitRecord::from_row(&row) else {
+                continue;
+            };
             log.next_position = commit
                 .position
                 .checked_add(1)
@@ -866,9 +863,15 @@ impl LogSoFar {
             log.spend_arming(commit.fired.as_ref());
             log.follow_timers(&changes, commit.position);
             for written in &commit.written {
-                log.records = log
-                    .records
-                    .with_stored(&written.record, &written.id, under_this_bundle(app, written));
+                let mut fields = under_this_bundle(app, written);
+                // Not built here: this bundle's action says again where the move ended (L2-080).
+                let declared = app.action(&commit.action).filter(|action| action.record == written.record);
+                for effect in declared.iter().flat_map(|action| &action.effects) {
+                    if let Effect::Set { field, value: Expr::Variant { name, payload: None }, .. } = effect {
+                        fields.insert(field.clone(), Value::Sum { variant: name.clone(), payload: None });
+                    }
+                }
+                log.records = log.records.with_stored(&written.record, &written.id, fields);
             }
             log.last_time = Some(commit.commit_time);
         }
@@ -1181,7 +1184,7 @@ impl MoveMachine {
         let caused_by = log.spend_arming(fired);
         let mut stored = Stored::at(log.commit_time(txn.now()), log.next_due());
         stored.fired = fired.cloned();
-        drop(caused_by);
+        stored.caused_by = caused_by;
         match self.decide(request, cause, &stored.commit_time, &log.records) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
@@ -1302,7 +1305,7 @@ const PLATFORM: &str = "platform";
 impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
-            Some(b'r') => Err(MachineError(format!("this machine reads no ReadRequest here"))),
+            Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))

@@ -305,7 +305,7 @@ pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOu
         Err(StepError::EffectCannotApply { .. }) if now_is_off_the_calendar(&mut side) => {
             return refused(one, Refusal::CouldNotRun(StepError::TimeOffTheCalendar));
         }
-        Err(StepError::EffectCannotApply { .. }) => return refused(one, Refusal::CouldNotRun(StepError::TimeOffTheCalendar)),
+        Err(StepError::EffectCannotApply { effect }) => return refused(one, Refusal::EffectCannotApply { effect }),
         Err(why) => return refused(one, Refusal::CouldNotRun(why)),
     };
     for check in /*@ it: @*/ table.checks.iter()

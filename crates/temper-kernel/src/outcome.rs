@@ -20,7 +20,7 @@ use temper_ir::kinds::principal::Principal;
 use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::MachineError;
-use crate::commit::RefusedFor;
+use crate::commit::{MoveReply, RefusedFor};
 use crate::log::{Reader, put_position, put_text, read_position, read_value, write_value};
 
 /// What failed, and all an answer says of it. What else is known of it goes only to telemetry.
@@ -101,25 +101,68 @@ pub enum CallEnded<'a> {
     MayHaveRun,
 }
 
-/// What the caller of a write to this actor hears. Not built here: every call reads as failed.
-pub fn write_outcome(actor: &str, _ended: CallEnded<'_>) -> WriteOutcome {
-    WriteOutcome::Failed {
-        code: FailureCode::Runtime,
-        reflects: Reflects {
-            actor: actor.to_string(),
-            position: None,
+/// What the caller of a write to this actor hears. Committed comes only from a reply that says so, refused and
+/// failed only when nothing of the move committed, and whatever else a handler may have done is unknown.
+pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
+    let reflects = |position| Reflects {
+        actor: actor.to_string(),
+        position,
+    };
+    match ended {
+        CallEnded::Replied(reply) => match MoveReply::reflecting(reply) {
+            Ok((MoveReply::Applied { position }, _)) => WriteOutcome::Committed {
+                receipt: Receipt {
+                    actor: actor.to_string(),
+                    position,
+                },
+            },
+            Ok((MoveReply::Refused { reason }, position)) => WriteOutcome::Refused {
+                reason,
+                reflects: reflects(position),
+            },
+            // A handler ran, and what it did can't be read from this.
+            Err(_) => WriteOutcome::Unknown {
+                reflects: reflects(None),
+            },
+        },
+        CallEnded::HandlerFailed => WriteOutcome::Failed {
+            code: FailureCode::Store,
+            reflects: reflects(None),
+        },
+        CallEnded::NeverRan => WriteOutcome::Failed {
+            code: FailureCode::Runtime,
+            reflects: reflects(None),
+        },
+        CallEnded::MayHaveRun => WriteOutcome::Unknown {
+            reflects: reflects(None),
         },
     }
 }
 
-/// What the caller of a read of this actor hears. Not built here: every call reads as failed.
-pub fn read_outcome(actor: &str, _ended: CallEnded<'_>) -> ReadOutcome {
-    ReadOutcome::Failed {
-        code: FailureCode::Runtime,
-        reflects: Reflects {
-            actor: actor.to_string(),
-            position: None,
+/// What the caller of a read of this actor hears. A read changes nothing, so anything but a reply that says
+/// found or absent is failed, and absent is never said for any of those.
+pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
+    let reflects = |position| Reflects {
+        actor: actor.to_string(),
+        position,
+    };
+    let failed = |code| ReadOutcome::Failed {
+        code,
+        reflects: reflects(None),
+    };
+    match ended {
+        CallEnded::Replied(reply) => match ReadReply::from_bytes(reply) {
+            Ok(ReadReply::Found { fields, position }) => ReadOutcome::Found {
+                fields,
+                reflects: reflects(Some(position)),
+            },
+            Ok(ReadReply::Absent { position }) => ReadOutcome::Absent {
+                reflects: reflects(position),
+            },
+            Err(_) => failed(FailureCode::Runtime),
         },
+        CallEnded::HandlerFailed => failed(FailureCode::Store),
+        CallEnded::NeverRan | CallEnded::MayHaveRun => failed(FailureCode::Runtime),
     }
 }
 
