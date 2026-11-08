@@ -19,6 +19,7 @@ crate temper-step core
 crate temper-check core
 crate temper-kernel core
 crate temper-quint core
+crate temper-quint-parser core
 
 crate temper-host kernel runtime
 crate temper-api kernel

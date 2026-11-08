@@ -124,6 +124,15 @@ pub const RECURSION: Limit<Levels> = Limit::new(
     Reason::Resource("a thread's default 2 MiB stack, at up to 16 KiB a level"),
 );
 
+/// How much one move may evaluate over values, counted in the things it touches. A small spec can ask for
+/// far more than its size: a fold that doubles a list or squares an integer takes a node's memory in a few
+/// dozen items.
+pub const MOVE_WORK: Limit<Count> = Limit::new(
+    "evaluation per move",
+    Count(16_777_216),
+    Reason::Attack("a spec whose fold doubles a value until the node runs out of memory"),
+);
+
 /// How many more levels a recursive function may go. Every recursive function in kernel code takes one
 /// and spends it, so that no input can take it past its limit (C-03). It can't be copied or kept after
 /// spending it, so the only levels a recursive call can go on with are those spending it gave.
@@ -185,6 +194,13 @@ pub const RECORDS_A_RULE_COMPARES: Limit<Count> = Limit::new(
     Reason::Spec("S-VERIFY-04: 3 when the rule compares records of one type"),
 );
 
+/// How many records of a type one search holds, when only messages connect it to what the rule names.
+pub const RECORDS_MESSAGES_CONNECT: Limit<Count> = Limit::new(
+    "records of a type connected by messages to what a rule names, in one search",
+    Count(1),
+    Reason::Spec("S-VERIFY-04: 1 record of every other type connected by messages"),
+);
+
 /// What one explored state may cost. A search that reaches this per state has run out of its budget.
 pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
     "bytes per explored state",
@@ -216,4 +232,25 @@ pub const TERM_NODES: Limit<Count> = Limit::new(
     "nodes of one term in a proof, written out in full",
     Count(1_048_576),
     Reason::Attack("a proof that shares a term with itself until walking it would never end"),
+);
+
+/// How much work cvc5 may spend on one question, in its own deterministic resource count and never a clock.
+pub const CVC5_WORK: Limit<Count> = Limit::new(
+    "cvc5 resource units per question",
+    Count(2_000_000),
+    Reason::Attack("a question built to keep a solver working forever, which would hold the install gate"),
+);
+
+/// How much work Z3 may spend on a second opinion, in its own deterministic resource count.
+pub const Z3_WORK: Limit<Count> = Limit::new(
+    "z3 resource units per question",
+    Count(5_000_000),
+    Reason::Attack("a question built to keep a solver working forever, which would hold the install gate"),
+);
+
+/// What a question gets that asks to see what running out does, so that it does.
+pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
+    "resource units of a question that asks to run out",
+    Count(5),
+    Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
 );

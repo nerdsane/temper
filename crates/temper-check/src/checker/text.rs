@@ -32,17 +32,15 @@ pub enum Sexp<'a> {
 impl<'a> Sexp<'a> {
     /// The word this is, if it is one.
     pub fn word(&self) -> Option<&'a str> {
-        match self {
-            Sexp::Word(word) => Some(word),
-            _ => None,
-        }
+        if let Sexp::Word(word) = self { Some(word) } else { None }
     }
 
     /// The list this is, if it is one.
     pub fn list(&self) -> Option<&[Sexp<'a>]> {
-        match self {
-            Sexp::List(items) => Some(items),
-            _ => None,
+        if let Sexp::List(items) = self {
+            Some(items)
+        } else {
+            None
         }
     }
 }
@@ -288,7 +286,61 @@ impl TermReader<'_> {
             Sexp::Quoted(_) => Err(Why::Unsupported),
             Sexp::List(items) => {
                 let below = depth.deeper()?;
-                self.read_application(items, scope, below)
+                match items.as_slice() {
+                    [Sexp::Word(word @ ("forall" | "exists")), Sexp::List(binder), body] => {
+                        let quantifier = if *word == "forall" {
+                            Quantifier::Forall
+                        } else {
+                            Quantifier::Exists
+                        };
+                        let outer = scope.len();
+                        let mut vars = Vec::new();
+                        for binding in binder {
+                            let Some([Sexp::Word(name), sort]) = binding.list() else {
+                                return Err(Why::Malformed);
+                            };
+                            let sort = read_sort(self.terms, sort, below.child())?;
+                            let var = self.terms.var(name, sort);
+                            vars.push(var);
+                            scope.push((name, var));
+                        }
+                        let body = self.read(body, scope, below.child());
+                        scope.truncate(outer);
+                        Ok(self.terms.quantified(quantifier, vars, body?)?)
+                    }
+                    [Sexp::Word("var"), Sexp::Word(name), sort] if !self.in_question => {
+                        let sort = read_sort(self.terms, sort, below.child())?;
+                        Ok(self.terms.var(name, sort))
+                    }
+                    [Sexp::Word("purify"), of] if !self.in_question => {
+                        let of = self.read(of, scope, below.child())?;
+                        Ok(self.terms.purified(of)?)
+                    }
+                    [Sexp::Word("witness"), of, Sexp::Word(index)] if !self.in_question => {
+                        let of = self.read(of, scope, below.child())?;
+                        let index = index.parse::<usize>().map_err(|_| Why::Malformed)?;
+                        Ok(self.terms.witness(of, index)?)
+                    }
+                    [Sexp::Word("is"), Sexp::Word(constructor), of] => {
+                        let of = self.read(of, scope, below.child())?;
+                        self.read_tester(constructor, of)
+                    }
+                    [Sexp::List(head), of] => match head.as_slice() {
+                        [Sexp::Word("_"), Sexp::Word("is"), Sexp::Word(constructor)] => {
+                            let of = self.read(of, scope, below.child())?;
+                            self.read_tester(constructor, of)
+                        }
+                        _ => Err(Why::Unsupported),
+                    },
+                    [Sexp::Word(head), arguments @ ..] => {
+                        let mut args = Vec::new();
+                        for argument in arguments {
+                            args.push(self.read(argument, scope, below.child())?);
+                        }
+                        self.read_call(head, args)
+                    }
+                    _ => Err(Why::Unsupported),
+                }
             }
         }
     }
@@ -312,54 +364,6 @@ impl TermReader<'_> {
         self.terms.call(name, Vec::new()).map_err(|_| Why::Unsupported)
     }
 
-    fn read_application<'t>(
-        &mut self,
-        items: &[Sexp<'t>],
-        scope: &mut Vec<(&'t str, TermId)>,
-        below: temper_ir::limits::Below,
-    ) -> Result<TermId, Why> {
-        match items {
-            [Sexp::Word("forall"), Sexp::List(binder), body] => {
-                self.read_quantified(Quantifier::Forall, binder, body, scope, below)
-            }
-            [Sexp::Word("exists"), Sexp::List(binder), body] => {
-                self.read_quantified(Quantifier::Exists, binder, body, scope, below)
-            }
-            [Sexp::Word("var"), Sexp::Word(name), sort] if !self.in_question => {
-                let sort = read_sort(self.terms, sort, below.child())?;
-                Ok(self.terms.var(name, sort))
-            }
-            [Sexp::Word("purify"), of] if !self.in_question => {
-                let of = self.read(of, scope, below.child())?;
-                Ok(self.terms.purified(of)?)
-            }
-            [Sexp::Word("witness"), of, Sexp::Word(index)] if !self.in_question => {
-                let of = self.read(of, scope, below.child())?;
-                let index = index.parse::<usize>().map_err(|_| Why::Malformed)?;
-                Ok(self.terms.witness(of, index)?)
-            }
-            [Sexp::Word("is"), Sexp::Word(constructor), of] => {
-                let of = self.read(of, scope, below.child())?;
-                self.read_tester(constructor, of)
-            }
-            [Sexp::List(head), of] => match head.as_slice() {
-                [Sexp::Word("_"), Sexp::Word("is"), Sexp::Word(constructor)] => {
-                    let of = self.read(of, scope, below.child())?;
-                    self.read_tester(constructor, of)
-                }
-                _ => Err(Why::Unsupported),
-            },
-            [Sexp::Word(head), arguments @ ..] => {
-                let mut args = Vec::new();
-                for argument in arguments {
-                    args.push(self.read(argument, scope, below.child())?);
-                }
-                self.read_call(head, args)
-            }
-            _ => Err(Why::Unsupported),
-        }
-    }
-
     fn read_tester(&mut self, constructor: &str, of: TermId) -> Result<TermId, Why> {
         let constructor = self.terms.known_name(constructor).ok_or(Why::Unsupported)?;
         Ok(self.terms.is_built_by(constructor, of)?)
@@ -378,9 +382,12 @@ impl TermReader<'_> {
             return Err(Why::Unsupported);
         }
         let name = self.terms.known_name(head).ok_or(Why::Unsupported)?;
-        self.terms.call(name, args).map_err(|error| match error {
-            temper_step::terms::TermError::UnknownName => Why::Unsupported,
-            other => Why::Term(other),
+        self.terms.call(name, args).map_err(|error| {
+            if error == temper_step::terms::TermError::UnknownName {
+                Why::Unsupported
+            } else {
+                Why::Term(error)
+            }
         })
     }
 
@@ -393,29 +400,5 @@ impl TermReader<'_> {
             return Ok(self.terms.int(negative));
         }
         Ok(self.terms.op(Op::Neg, alloc::vec![arg])?)
-    }
-
-    fn read_quantified<'t>(
-        &mut self,
-        quantifier: Quantifier,
-        binder: &[Sexp<'t>],
-        body: &Sexp<'t>,
-        scope: &mut Vec<(&'t str, TermId)>,
-        below: temper_ir::limits::Below,
-    ) -> Result<TermId, Why> {
-        let outer = scope.len();
-        let mut vars = Vec::new();
-        for binding in binder {
-            let Some([Sexp::Word(name), sort]) = binding.list() else {
-                return Err(Why::Malformed);
-            };
-            let sort = read_sort(self.terms, sort, below.child())?;
-            let var = self.terms.var(name, sort);
-            vars.push(var);
-            scope.push((name, var));
-        }
-        let body = self.read(body, scope, below.child());
-        scope.truncate(outer);
-        Ok(self.terms.quantified(quantifier, vars, body?)?)
     }
 }

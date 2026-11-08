@@ -1278,7 +1278,7 @@ theorem arithElimGt_valid : arithElimGt.Valid := by
   simp only [holds_not, holds_lt, holds_le, holds_gt, holds_ge, holds_and, holds_eq, eval_var, eval_add,
     eval_sub, eval_int, Value.asInt_ofInt, Head.sumOf, List.map_cons, List.map_nil, List.foldr_cons,
     List.foldr_nil, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
-    Value.scalar.injEq, Scalar.int.injEq, hvt, hvs]
+    Value.int.injEq, hvt, hvs]
   omega
 
 /-- `(= (< t s) (not (>= t s)))` -/
@@ -1298,7 +1298,7 @@ theorem arithElimLt_valid : arithElimLt.Valid := by
   simp only [holds_not, holds_lt, holds_le, holds_gt, holds_ge, holds_and, holds_eq, eval_var, eval_add,
     eval_sub, eval_int, Value.asInt_ofInt, Head.sumOf, List.map_cons, List.map_nil, List.foldr_cons,
     List.foldr_nil, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
-    Value.scalar.injEq, Scalar.int.injEq, hvt, hvs]
+    Value.int.injEq, hvt, hvs]
   omega
 
 /-- `(= (> t s) (>= t (+ s 1)))` -/
@@ -1363,7 +1363,7 @@ theorem arithLeqNorm_valid : arithLeqNorm.Valid := by
   simp only [holds_not, holds_lt, holds_le, holds_gt, holds_ge, holds_and, holds_eq, eval_var, eval_add,
     eval_sub, eval_int, Value.asInt_ofInt, Head.sumOf, List.map_cons, List.map_nil, List.foldr_cons,
     List.foldr_nil, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
-    Value.scalar.injEq, Scalar.int.injEq, hvt, hvs]
+    Value.int.injEq, hvt, hvs]
   omega
 
 /-- `(= (not (>= t s)) (>= s (+ t 1)))` -/
@@ -1383,7 +1383,7 @@ theorem arithGeqTighten_valid : arithGeqTighten.Valid := by
   simp only [holds_not, holds_lt, holds_le, holds_gt, holds_ge, holds_and, holds_eq, eval_var, eval_add,
     eval_sub, eval_int, Value.asInt_ofInt, Head.sumOf, List.map_cons, List.map_nil, List.foldr_cons,
     List.foldr_nil, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
-    Value.scalar.injEq, Scalar.int.injEq, hvt, hvs]
+    Value.int.injEq, hvt, hvs]
   omega
 
 /-- `(= (>= t s) (>= (- t s) 0))` -/
@@ -1418,7 +1418,7 @@ theorem arithEqElimInt_valid : arithEqElimInt.Valid := by
   simp only [holds_not, holds_lt, holds_le, holds_gt, holds_ge, holds_and, holds_eq, eval_var, eval_add,
     eval_sub, eval_int, Value.asInt_ofInt, Head.sumOf, List.map_cons, List.map_nil, List.foldr_cons,
     List.foldr_nil, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
-    Value.scalar.injEq, Scalar.int.injEq, hvt, hvs]
+    Value.int.injEq, hvt, hvs]
   omega
 
 /-- `(= (>= (ite c t s) r) (ite c (>= t r) (>= s r)))` -/
@@ -1502,13 +1502,16 @@ theorem arrayReadOverWriteSplit_valid : arrayReadOverWriteSplit.Valid := by
   simp only [arrayReadOverWriteSplit, rowVar] at hp ⊢
   simp only [holds_eq, eval_ite, eval_eq, eval_select, eval_store]
   have ha' : eval m (.var ⟨"a", .bool⟩) ρ = .map va := by simp [hva]
-  have hi' : eval m (.var ⟨"i", .bool⟩) ρ = .scalar vi := by simp [hvi]
-  have hj' : eval m (.var ⟨"j", .bool⟩) ρ = .scalar vj := by simp [hvj]
+  have hi' : eval m (.var ⟨"i", .bool⟩) ρ = vi.toValue := by simp [hvi]
+  have hj' : eval m (.var ⟨"j", .bool⟩) ρ = vj.toValue := by simp [hvj]
   rw [ha', hi', hj']
-  simp only [Value.read_map, Value.asScalar_scalar, Value.asBool_ofBool]
+  simp only [Value.read_map, Key.asKey_toValue, Value.asBool_ofBool]
   by_cases hij : vi = vj
   · subst hij; simp
-  · simp [hij]
+  · have hne : vi.toValue ≠ vj.toValue := fun he => hij (by
+      have := congrArg Value.asKey he
+      simpa only [Key.asKey_toValue] using this)
+    simp [hij, hne]
 
 /-- `(= (store (store a i e) i f) (store a i f))` -/
 def arrayStoreOverwrite : Row where
@@ -1524,7 +1527,7 @@ theorem arrayStoreOverwrite_valid : arrayStoreOverwrite.Valid := by
   obtain ⟨vi, hvi⟩ := hk "i" .index (by simp [arrayStoreOverwrite])
   simp only [arrayStoreOverwrite, rowVar] at hp ⊢
   simp only [holds_eq, eval_store, eval_var, hvi]
-  simp only [Value.read_map, Value.asScalar_scalar]
+  simp only [Value.read_map, Key.asKey_toValue]
   congr 1
   funext k
   by_cases hk' : k = vi <;> simp_all
@@ -1544,9 +1547,9 @@ theorem arrayStoreSelf_valid : arrayStoreSelf.Valid := by
   simp only [arrayStoreSelf, rowVar] at hp ⊢
   simp only [holds_eq, eval_store, eval_select]
   have ha' : eval m (.var ⟨"a", .bool⟩) ρ = .map va := by simp [hva]
-  have hi' : eval m (.var ⟨"i", .bool⟩) ρ = .scalar vi := by simp [hvi]
+  have hi' : eval m (.var ⟨"i", .bool⟩) ρ = vi.toValue := by simp [hvi]
   rw [ha', hi']
-  simp only [Value.read_map, Value.asScalar_scalar, eval_var, hva]
+  simp only [Value.read_map, Key.asKey_toValue, eval_var, hva]
   congr 1
   funext k
   by_cases hk' : k = vi

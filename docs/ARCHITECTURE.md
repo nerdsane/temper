@@ -11,7 +11,7 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | Layer | What it does | Crate |
 |---|---|---|
 | App | One Quint file plus the Rust modules it names | written by authors |
-| Quint skin | Our own parser for the accepted subset. Lowers to the IR. Refuses anything else | `temper-quint` |
+| Quint skin | Our own parser for the accepted subset. Lowers to the IR. Refuses anything else | `temper-quint-parser` (text to tree), `temper-quint` (lowering) |
 | IR | Closed kinds and value types, canonical encoding, content hash. The transition table lives here: per action, its source statuses, guard, effects and follow-ons | `temper-ir` |
 | Step | The one interpreter of the table, written once over a value trait. Values for the runtime, simulator and explorer; solver terms for the prover | `temper-step` |
 | Checking | Loader checks, explorer, obligation builder, the small proof checker, the verdict | `temper-check` |
@@ -27,7 +27,7 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | Serve | The serving binary. Links no solver or verifier | `temper-serve` |
 | Admission | The install gate binary. Pipes SMT-LIB text to solvers, runs Verus and rustc | `temper-admission` |
 
-Core crates: `temper-ir`, `temper-step`, `temper-check`, `temper-kernel`, `temper-quint`. They are no_std with alloc, declare no features, and have no dependencies outside the core, so they can be proved with Verus and built for a target with no operating system.
+Core crates: `temper-ir`, `temper-step`, `temper-check`, `temper-kernel`, `temper-quint`, `temper-quint-parser`. They are no_std with alloc, declare no features, and have no dependencies outside the core, so they can be proved with Verus and built for a target with no operating system.
 
 ## The seam
 

@@ -1,0 +1,6 @@
+; `dt-cons-eq`: comparing fields is for one constructor, and two have `dt-cons-eq-clash`.
+(proves @this)
+(step @e dt-cons-eq () ((= (= opened closed) true)))
+(step @t true_elim (@e) ())
+(step @n distinct_values () (opened closed))
+(step @done contra (@t @n) () false)

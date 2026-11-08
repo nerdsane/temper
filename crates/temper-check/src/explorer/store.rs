@@ -6,6 +6,8 @@
 use alloc::vec::Vec;
 use core::mem::size_of;
 
+use super::report::Defect;
+
 /// Where one state's bytes end, and how the search first reached it.
 #[derive(Clone, Copy, Debug)]
 struct Entry {
@@ -41,9 +43,22 @@ pub enum Inserted {
     Full,
 }
 
+/// Where an index sits in a list. One a `usize` can't hold misses whatever it is used on.
+pub(super) fn place_of(index: u32) -> usize {
+    usize::try_from(index).unwrap_or(usize::MAX)
+}
+
+/// `count` copies of a value, or the store's defect when memory can't hold them.
+pub(super) fn filled<T: Clone>(value: T, count: usize) -> Result<Vec<T>, Defect> {
+    let mut made = Vec::new();
+    made.try_reserve_exact(count).map_err(|_| Defect::StoreFull)?;
+    made.resize(count, value);
+    Ok(made)
+}
+
 /// A word at a time, as a program reads memory: a state is compared in full, so this need not be strong.
 fn hash_of(bytes: &[u8]) -> u32 {
-    let mut hash = bytes.len() as u64;
+    let mut hash = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let mut mix = |word: u64| {
         hash = (hash.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
     };
@@ -56,13 +71,13 @@ fn hash_of(bytes: &[u8]) -> u32 {
         *place = *byte;
     }
     mix(u64::from_le_bytes(last));
-    (hash >> 32) as u32
+    u32::try_from(hash >> 32).unwrap_or(u32::MAX)
 }
 
 impl StateStore {
     /// How many states it holds.
     pub fn len(&self) -> u32 {
-        self.entries.len() as u32
+        u32::try_from(self.entries.len()).unwrap_or(u32::MAX)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -71,7 +86,7 @@ impl StateStore {
 
     /// The bytes of one state.
     pub fn state(&self, index: u32) -> Option<&[u8]> {
-        let index = index as usize;
+        let index = place_of(index);
         let start = match index.checked_sub(1) {
             Some(before) => self.entries.get(before)?.end,
             None => 0,
@@ -83,7 +98,7 @@ impl StateStore {
     /// The state this one was first found from, and which offered move led here. A start state names
     /// itself, with which start state it is.
     pub fn came_from(&self, index: u32) -> Option<(u32, u32)> {
-        let entry = self.entries.get(index as usize)?;
+        let entry = self.entries.get(place_of(index))?;
         Some((entry.parent, entry.ordinal))
     }
 
@@ -91,7 +106,8 @@ impl StateStore {
     pub fn stored_bytes(&self) -> u64 {
         let entries = self.entries.len().saturating_mul(size_of::<Entry>());
         let table = self.table.len().saturating_mul(size_of::<Slot>());
-        self.bytes.len().saturating_add(entries).saturating_add(table) as u64
+        let bytes = self.bytes.len().saturating_add(entries).saturating_add(table);
+        u64::try_from(bytes).unwrap_or(u64::MAX)
     }
 
     /// Puts in a state unless a state with these exact bytes is here already.
@@ -101,11 +117,13 @@ impl StateStore {
             return Inserted::Full;
         };
         if (self.entries.len().saturating_add(1)).saturating_mul(4) > self.table.len().saturating_mul(3) {
-            self.grow();
+            let Ok(()) = self.grow() else {
+                return Inserted::Full;
+            };
         }
         let tag = hash_of(bytes);
         let mask = self.table.len().saturating_sub(1);
-        let mut place = tag as usize & mask;
+        let mut place = place_of(tag) & mask;
         loop {
             let Some(slot) = self.table.get(place).copied() else {
                 return Inserted::Full;
@@ -113,7 +131,7 @@ impl StateStore {
             if slot.index_plus_one == 0 {
                 break;
             }
-            let found = slot.index_plus_one - 1;
+            let found = slot.index_plus_one.saturating_sub(1);
             if slot.tag == tag && self.state(found) == Some(bytes) {
                 return Inserted::Seen(found);
             }
@@ -132,12 +150,12 @@ impl StateStore {
     }
 
     /// Doubles the table. A slot's tag says where it goes, so no state is read.
-    fn grow(&mut self) {
+    fn grow(&mut self) -> Result<(), Defect> {
         let size = self.table.len().saturating_mul(2).max(1);
         let mask = size.saturating_sub(1);
-        let mut table = alloc::vec![Slot::default(); size];
+        let mut table = filled(Slot::default(), size)?;
         for slot in self.table.iter().filter(|slot| slot.index_plus_one != 0) {
-            let mut place = slot.tag as usize & mask;
+            let mut place = place_of(slot.tag) & mask;
             while let Some(taken) = table.get_mut(place) {
                 if taken.index_plus_one == 0 {
                     *taken = *slot;
@@ -147,5 +165,6 @@ impl StateStore {
             }
         }
         self.table = table;
+        Ok(())
     }
 }

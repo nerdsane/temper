@@ -33,6 +33,8 @@ impl ExploreStep for Doors {
         let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect();
         AppFacts {
             record_types: names(&["Door"]),
+            messages: Vec::new(),
+            action_inputs: Vec::new(),
             actions: names(&["open", "close", "bring"]),
             branches: names(&["open", "open_refused", "close", "close_refused", "bring"]),
             inputs: Vec::new(),
@@ -69,6 +71,7 @@ impl ExploreStep for Doors {
                 },
                 position: 0,
                 held: false,
+                journal_only: None,
                 delivers: Move::Bring(slot),
             });
         }

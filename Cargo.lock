@@ -861,11 +861,19 @@ name = "temper-kernel"
 version = "0.1.0"
 dependencies = [
  "temper-ir",
+ "temper-step",
 ]
 
 [[package]]
 name = "temper-quint"
 version = "0.1.0"
+
+[[package]]
+name = "temper-quint-parser"
+version = "0.1.0"
+dependencies = [
+ "temper-ir",
+]
 
 [[package]]
 name = "temper-scenarios"

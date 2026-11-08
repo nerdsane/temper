@@ -13,6 +13,7 @@ use temper_step::explore::{ExploreStep, Instance, PendingRow, RuleAt, may_go_nex
 use super::replay::replay;
 use super::report::{Defect, Ending, NeverAnsweredRun};
 use super::search::{Edge, Graph, LevelsEnd, SearchLimits, Searched, Shortcut, Walk};
+use super::store::{filled, place_of};
 
 /// S-VERIFY-04's search for one liveness rule, whose path has been replayed through the step.
 pub fn search_liveness<S: ExploreStep>(
@@ -21,17 +22,18 @@ pub fn search_liveness<S: ExploreStep>(
     rule: usize,
     limits: &SearchLimits,
 ) -> Searched<S::Move> {
-    let mut walk = Walk::new(step, instance, Shortcut::None, limits, Some(Graph::default()));
+    let mut walk = Walk::new(step, instance, Shortcut::None, limits, Some(Graph::default()), true);
     let ending = match walk.run_levels(None) {
         LevelsEnd::Exhausted => match never_answered(&walk, rule) {
             Ok(Some(run)) => Ending::NeverAnswered(run),
             Ok(None) => Ending::Exhausted,
             Err(defect) => Ending::CheckerDefect(defect),
         },
-        LevelsEnd::Broken(_) => Ending::CheckerDefect(Defect::RuleNotBroken),
-        LevelsEnd::HitDepthBound => Ending::HitDepthBound,
-        LevelsEnd::RanOutOfBudget(kind) => Ending::RanOutOfBudget(kind),
-        LevelsEnd::Defect(defect) => Ending::CheckerDefect(defect),
+        end @ (LevelsEnd::Broken(_)
+        | LevelsEnd::HitDepthBound
+        | LevelsEnd::RanOutOfBudget(_)
+        | LevelsEnd::AssignmentsPastBudget { .. }
+        | LevelsEnd::Defect(_)) => walk.ending_of(end),
     };
     walk.into_searched(Some(rule), ending)
 }
@@ -45,22 +47,22 @@ fn rows_of<S: ExploreStep>(walk: &Walk<'_, S>, index: u32) -> Result<Vec<Pending
 }
 
 fn is_set(flags: &[bool], index: u32) -> bool {
-    flags.get(index as usize).copied().unwrap_or(false)
+    flags.get(place_of(index)).copied().unwrap_or(false)
 }
 
 fn set(flags: &mut [bool], index: u32, value: bool) {
-    if let Some(flag) = flags.get_mut(index as usize) {
+    if let Some(flag) = flags.get_mut(place_of(index)) {
         *flag = value;
     }
 }
 
 /// A word per stored state, read and written without a chance of a panic.
 fn number_at(numbers: &[u32], index: u32) -> u32 {
-    numbers.get(index as usize).copied().unwrap_or(0)
+    numbers.get(place_of(index)).copied().unwrap_or(0)
 }
 
 fn set_number(numbers: &mut [u32], index: u32, value: u32) {
-    if let Some(number) = numbers.get_mut(index as usize) {
+    if let Some(number) = numbers.get_mut(place_of(index)) {
         *number = value;
     }
 }
@@ -73,10 +75,10 @@ struct OpenRegion {
 }
 
 fn open_region<S: ExploreStep>(walk: &Walk<'_, S>, graph: &Graph, rule: usize) -> Result<OpenRegion, Defect> {
-    let count = walk.store.len() as usize;
-    let mut open = alloc::vec![false; count];
-    let mut answered = alloc::vec![false; count];
-    let mut came_from = alloc::vec![None; count];
+    let count = place_of(walk.store.len());
+    let mut open = filled(false, count)?;
+    let mut answered = filled(false, count)?;
+    let mut came_from = filled(None, count)?;
     let mut queue = Vec::new();
     for index in 0..walk.store.len() {
         let state = walk.decode(index)?;
@@ -91,11 +93,11 @@ fn open_region<S: ExploreStep>(walk: &Walk<'_, S>, graph: &Graph, rule: usize) -
     }
     let mut next = 0;
     while let Some(index) = queue.get(next).copied() {
-        next += 1;
+        next = next.saturating_add(1);
         for edge in graph.out_of(index) {
             if !is_set(&open, edge.target) && !is_set(&answered, edge.target) {
                 set(&mut open, edge.target, true);
-                if let Some(place) = came_from.get_mut(edge.target as usize) {
+                if let Some(place) = came_from.get_mut(place_of(edge.target)) {
                     *place = Some(index);
                 }
                 queue.push(edge.target);
@@ -112,10 +114,10 @@ fn first_fair_part<S: ExploreStep>(
     graph: &Graph,
     open: &[bool],
 ) -> Result<Option<Vec<u32>>, Defect> {
-    let count = walk.store.len() as usize;
-    let mut number = alloc::vec![0_u32; count];
-    let mut lowest = alloc::vec![0_u32; count];
-    let mut on_stack = alloc::vec![false; count];
+    let count = place_of(walk.store.len());
+    let mut number = filled(0_u32, count)?;
+    let mut lowest = filled(0_u32, count)?;
+    let mut on_stack = filled(false, count)?;
     let mut stack = Vec::new();
     let mut next_number: u32 = 1;
     let mut frames: Vec<(u32, usize)> = Vec::new();
@@ -132,7 +134,7 @@ fn first_fair_part<S: ExploreStep>(
         while let Some((node, next_edge)) = frames.last_mut() {
             let node = *node;
             if let Some(edge) = graph.out_of(node).get(*next_edge) {
-                *next_edge += 1;
+                *next_edge = next_edge.saturating_add(1);
                 let target = edge.target;
                 if !is_set(open, target) {
                     continue;
@@ -184,12 +186,12 @@ fn first_fair_part<S: ExploreStep>(
 /// The edges of the shortest way from `from`, over at least one move, to a state that `reached` likes,
 /// staying inside `within`.
 fn way_to(graph: &Graph, within: &[bool], from: u32, reached: impl Fn(u32) -> bool) -> Option<Vec<Edge>> {
-    let mut seen = alloc::vec![false; within.len()];
+    let mut seen = filled(false, within.len()).ok()?;
     let mut queue: Vec<(u32, Option<usize>, Option<Edge>)> = alloc::vec![(from, None, None)];
     let mut next = 0;
     while let Some((at, _, _)) = queue.get(next).copied() {
         let this = next;
-        next += 1;
+        next = next.saturating_add(1);
         for edge in graph.out_of(at) {
             if !is_set(within, edge.target) {
                 continue;
@@ -221,8 +223,8 @@ fn moves_along<S: ExploreStep>(walk: &Walk<'_, S>, from: u32, edges: &[Edge]) ->
     for edge in edges {
         let state = walk.decode(at)?;
         offered_moves(walk.step, walk.instance, &state, &mut offered);
-        let move_number = moves.len() as u64;
-        let one_move = offered.get(edge.ordinal as usize);
+        let move_number = u64::try_from(moves.len()).unwrap_or(u64::MAX);
+        let one_move = offered.get(place_of(edge.ordinal));
         moves.push(one_move.ok_or(Defect::DoesNotReplay { move_number })?.clone());
         at = edge.target;
     }
@@ -236,7 +238,7 @@ fn fair_cycle<S: ExploreStep>(
     part: &[u32],
     entry: u32,
 ) -> Result<Vec<S::Move>, Defect> {
-    let mut within = alloc::vec![false; walk.store.len() as usize];
+    let mut within = filled(false, place_of(walk.store.len()))?;
     for member in part {
         set(&mut within, *member, true);
     }
@@ -250,10 +252,12 @@ fn fair_cycle<S: ExploreStep>(
     }
     let lacks = |row: &PendingRow<S::Move>, index: u32| {
         !rows_at
-            .get(index as usize)
+            .get(place_of(index))
             .is_some_and(|rows| may_go_next(rows).iter().any(|other| other.delivers == row.delivers))
     };
-    let owed: Vec<&PendingRow<S::Move>> = rows_at.get(entry as usize).map_or(Vec::new(), |rows| may_go_next(rows));
+    let owed: Vec<&PendingRow<S::Move>> = rows_at
+        .get(place_of(entry))
+        .map_or(Vec::new(), |rows| may_go_next(rows));
     let mut cycle = Vec::new();
     let mut at = entry;
     let mut visited = alloc::vec![entry];
@@ -283,7 +287,7 @@ fn run_to<S: ExploreStep>(
 ) -> Result<(S::State, Vec<S::Move>), Defect> {
     let mut in_region = alloc::vec![entry];
     let mut at = entry;
-    while let Some(before) = region.came_from.get(at as usize).copied().flatten() {
+    while let Some(before) = region.came_from.get(place_of(at)).copied().flatten() {
         in_region.push(before);
         at = before;
     }
@@ -299,15 +303,15 @@ fn run_to<S: ExploreStep>(
     }
     let (_, start_ordinal) = walk.store.came_from(at).ok_or(Defect::StateNotStored)?;
     let start = walk.step.start(walk.instance);
-    let start = start.get(start_ordinal as usize).ok_or(Defect::StateNotStored)?;
+    let start = start.get(place_of(start_ordinal)).ok_or(Defect::StateNotStored)?;
     chain.reverse();
     let mut moves = Vec::new();
     let mut offered = Vec::new();
     for (from, to) in chain.iter().zip(chain.iter().skip(1)) {
         let (_, ordinal) = walk.store.came_from(*to).ok_or(Defect::StateNotStored)?;
         offered_moves(walk.step, walk.instance, &walk.decode(*from)?, &mut offered);
-        let move_number = moves.len() as u64;
-        let one_move = offered.get(ordinal as usize);
+        let move_number = u64::try_from(moves.len()).unwrap_or(u64::MAX);
+        let one_move = offered.get(place_of(ordinal));
         moves.push(one_move.ok_or(Defect::DoesNotReplay { move_number })?.clone());
     }
     in_region.reverse();

@@ -25,7 +25,7 @@ def expiryTimer : FollowOn where
 def openInvoice : Action where
   name := "open"
   recordType := "Invoice"
-  start := .firstMove
+  start := .firstMove blankRow
   guard := .and (.lessThan (.literal (0 : Int)) (.read .input amount))
     (.atMost (.read .input amount) (.literal (1000 : Int)))
   effects := [⟨statusField, .literal "Open"⟩, ⟨amount, .read .input amount⟩,
@@ -51,7 +51,7 @@ def expireInvoice : Action where
 def createAccount : Action where
   name := "createAccount"
   recordType := "Account"
-  start := .firstMove
+  start := .firstMove blankRow
   guard := .atMost (.literal (1000 : Int)) (.read .input ceiling)
   effects := [⟨statusField, .literal "Active"⟩, ⟨ceiling, .read .input ceiling⟩]
   followOns := []

@@ -12,8 +12,8 @@ use core::fmt;
 use crate::encoding::Canonical;
 use crate::values::Name;
 
-/// What a field of a view shows. The list is closed, none of it holds text or bytes from a run, and a
-/// new form is a new variant here.
+/// What a field of a view shows. The list is closed, and none of it holds text or bytes from a run: a
+/// new form is a new variant here that holds a `&Name` or a `u64`, and the check refuses any other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown<'a> {
     /// A secret, by its handle.
@@ -36,7 +36,7 @@ impl View<'_> {
     pub fn encoded(&self) -> Vec<u8> {
         let mut out = Vec::new();
         word(self.what, &mut out);
-        (self.fields.len() as u64).encode(&mut out);
+        u64::try_from(self.fields.len()).unwrap_or(u64::MAX).encode(&mut out);
         for (label, shown) in self.fields {
             word(label, &mut out);
             match shown {
