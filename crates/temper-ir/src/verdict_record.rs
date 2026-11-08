@@ -9,6 +9,8 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use crate::limits::CALIBRATION_VERSION;
+
 /// The versions a verdict is keyed by, beside the bundle's hash. A pinned solver is not one: a solver only
 /// proposes and a stored proof still stands, so the solver set goes in the basis (S-EVOLVE-12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,7 +31,7 @@ pub const THIS_RELEASE: Versions = Versions {
     verifier: 1,
     proof_checker: 1,
     reviewer: 0,
-    calibration: 2,
+    calibration: CALIBRATION_VERSION.value().0,
 };
 
 /// The hash of this release's rule table. Admission won't run unless it is its checker's, so a table that

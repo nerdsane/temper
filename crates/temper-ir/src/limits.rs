@@ -331,6 +331,14 @@ pub const EXPLORED_STATES_WHOLE_APP: Limit<Count> = Limit::new(
     Reason::Spec("B-04: explored states, per app"),
 );
 
+/// Which calibration these budgets are, which a verdict's key names. It holds nothing back, and it is here
+/// since the numbers it names are, and it moves with them.
+pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
+    "calibration version of these budgets",
+    Count(2),
+    Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
+);
+
 /// How much work Z3 may spend on a second opinion, in its own deterministic resource count.
 pub const Z3_WORK: Limit<Count> = Limit::new(
     "z3 resource units per question",
