@@ -321,12 +321,6 @@ class Translator:
             cur = self.apply("skolemize", [cur])
         return cur
 
-    def rule_bool_or_de_morgan(self, ps, args):
-        return self.apply("boolOrDeMorgan", [], [self.t(a) for a in args])
-
-    def rule_bool_and_de_morgan(self, ps, args):
-        return self.apply("boolAndDeMorgan", [], [self.t(a) for a in args])
-
 
 # ---- Writing Lean ----
 
