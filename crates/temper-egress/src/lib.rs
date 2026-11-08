@@ -1,3 +1,5 @@
 //! The one way out: the kernel's only HTTP client, and the egress door on top of it.
 
 pub mod client;
+pub mod secret;
+pub mod telemetry;
