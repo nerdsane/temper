@@ -269,6 +269,33 @@ theorem holds_exists (v : Var) (body : Term) : Holds m env (.exists_ v body) ↔
     ∃ x, HasSort sig x v.ty ∧ Holds m (env.set v x) body := by
   simp [Holds, eval, binderMeaning]
 
+/-! ## Formulas that are always Booleans -/
+
+/-- A formula whose value is a Boolean whatever is inside it, sorted or not. -/
+def alwaysBool : Term → Bool
+  | .bool _ => true
+  | .app .not _ | .app .and _ | .app .or _ | .app .implies _ | .app .eq _
+  | .app .lt _ | .app .le _ | .app .gt _ | .app .ge _ => true
+  | .bind .forall_ _ _ | .bind .exists_ _ _ => true
+  | _ => false
+
+theorem eval_alwaysBool {t : Term} (h : alwaysBool t = true) :
+    eval m t env = .ofBool (eval m t env).asBool := by
+  unfold alwaysBool at h
+  split at h <;> first | (simp at h; done) | skip
+  all_goals simp only [eval, binderMeaning, Value.asBool_ofBool]
+  all_goals
+    rename_i args
+    generalize evalList m args env = vs
+    rcases vs with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp [Head.meaning]
+
+/-- Two always-Boolean formulas are equal when they hold together. -/
+theorem holds_eq_of_iff {a b : Term} (ha : alwaysBool a = true) (hb : alwaysBool b = true)
+    (h : Holds m env a ↔ Holds m env b) : Holds m env (.eq a b) := by
+  rw [holds_eq, eval_alwaysBool ha, eval_alwaysBool hb]
+  simp only [Holds] at h
+  cases h1 : (eval m a env).asBool <;> cases h2 : (eval m b env).asBool <;> simp_all
+
 end Evaluating
 
 end Checker

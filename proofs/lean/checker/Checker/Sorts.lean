@@ -341,6 +341,20 @@ theorem sortOf_eq_inv {a b : Term} {s : Ty} (h : sortOf sig (.eq a b) = some s) 
   rename_i s1 s2
   exact ⟨s1, rfl, by rw [h.1]⟩
 
+/-- An equation is Bool-sorted if it is sorted at all. -/
+theorem sortOf_eq_bool {a b : Term} {s : Ty} (h : sortOf sig (.eq a b) = some s) : s = .bool := by
+  cases ha : sortOf sig a <;> cases hb : sortOf sig b <;>
+    simp [sortOf_app, sortsOf_cons, sortsOf_nil, ha, hb, Head.resultSort] at h
+  exact h.2.symm
+
+/-- A `forall` or `exists` is Bool-sorted if it is sorted at all. -/
+theorem sortOf_forall_inv {x : Var} {b : Term} {s : Ty} (h : sortOf sig (.forall_ x b) = some s) :
+    s = .bool := by
+  unfold sortOf at h
+  by_cases hc : sig.declared x.ty = true ∧ sortOf sig b = some .bool
+  · simpa [hc] using h.symm
+  · simp [hc] at h
+
 /-- Two terms of one sort, one of them Bool-sorted, have Bool values, so they are equal when
 they hold together. -/
 theorem value_eq_of_holds_iff (m : Model sig) {env : Env m} (hEnv : env.Sorted) {a b : Term}
