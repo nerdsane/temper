@@ -2,7 +2,7 @@
 //! file but a parsed name (S-IR-02, C-03). The first such error ends the reading: no warning admits
 //! anything, and there is no lenient mode.
 
-use temper_ir::errors::{InputError, LimitReached};
+use temper_ir::errors::LimitReached;
 use temper_ir::values::Name;
 use temper_quint_parser::{Location, ParseError, ParseErrorKind, Span};
 
@@ -214,14 +214,5 @@ pub enum Reason {
 impl From<LimitReached> for Reason {
     fn from(reached: LimitReached) -> Self {
         Self::Limit(reached)
-    }
-}
-
-impl From<InputError> for Reason {
-    fn from(error: InputError) -> Self {
-        match error {
-            InputError::Limit(reached) => Self::Limit(reached),
-            InputError::Malformed { .. } => Self::NotAName,
-        }
     }
 }
