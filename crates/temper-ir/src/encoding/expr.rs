@@ -1437,9 +1437,8 @@ pub(crate) fn decode_expr(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
         b'\x00' | b'\x01' | b'\x02' | b'\x03' | b'\x04' | b'\x05' | b'\x06' | b'\x07' | b'\x08' => {
             decode_expr_leaf(input, at, below.child())
         }
-        b'\x0a' | b'\x0f' | b'\x10' | b'\x11' | b'\x12' | b'\x13' | b'\x14' | b'\x15' | b'\x16' | b'\x17' | b'\x18' | b'\x19' | b'\x1a' => {
-            decode_expr_far(input, at, below.child())
-        }
+        b'\x0a' | b'\x0f' | b'\x10' | b'\x11' | b'\x12' | b'\x13' | b'\x14' | b'\x15' | b'\x16' | b'\x17' | b'\x18'
+        | b'\x19' | b'\x1a' => decode_expr_far(input, at, below.child()),
         _ => {
             //@ proof {
             //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))

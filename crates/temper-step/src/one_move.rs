@@ -83,7 +83,12 @@ impl ActorRecords {
         let Value::Record(fields) = rows.get(&id_value(record, id))? else {
             return None;
         };
-        Some(fields.iter().map(|(name, value)| (name.clone(), value.clone())).collect())
+        Some(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+        )
     }
 
     /// These tables with an empty one for each type of this entity group that has no record yet.

@@ -1145,12 +1145,10 @@ impl ActorMachine for MoveMachine {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 reply.to_bytes(None)
             }
-            _ if names_an_invalid_id(request) => {
-                MoveReply::Refused {
-                    reason: RefusedFor::InvalidId,
-                }
-                .to_bytes(None)
+            _ if names_an_invalid_id(request) => MoveReply::Refused {
+                reason: RefusedFor::InvalidId,
             }
+            .to_bytes(None),
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;
                 let (reply, decided_on) = self.commit_move(&asked, Cause::Request, None, txn)?;

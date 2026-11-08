@@ -180,8 +180,7 @@ impl Canonical for ThirdParty {
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         let below = spent(depth.deeper())?;
-        let ((got_owner, got_destroyed_by), next) =
-            read2::<Option<Name>, Option<Name>>(input, at, below.child())?;
+        let ((got_owner, got_destroyed_by), next) = read2::<Option<Name>, Option<Name>>(input, at, below.child())?;
         Ok((
             ThirdParty {
                 owner: got_owner,
@@ -417,12 +416,8 @@ impl Canonical for OutcomePaths {
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         let below = spent(depth.deeper())?;
-        let ((got_applied, got_failed, got_unknown, got_refused), next) = read4::<
-            Option<Name>,
-            Option<Name>,
-            Option<Name>,
-            Option<Name>,
-        >(input, at, below.child())?;
+        let ((got_applied, got_failed, got_unknown, got_refused), next) =
+            read4::<Option<Name>, Option<Name>, Option<Name>, Option<Name>>(input, at, below.child())?;
         Ok((
             OutcomePaths {
                 applied: got_applied,

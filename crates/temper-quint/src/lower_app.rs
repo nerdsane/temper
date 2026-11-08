@@ -981,7 +981,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     Some(("MoveSays", Some(payload)))
                         if field_of(payload, "move").and_then(text_of) == Some(one.name) =>
                     {
-                        sentence = Some(Sentence((self.literal_text(index, payload, "says")?.to_string()).into()));
+                        sentence = Some(Sentence(
+                            (self.literal_text(index, payload, "says")?.to_string()).into(),
+                        ));
                     }
                     Some(_) | None => {}
                 }
@@ -1613,7 +1615,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                     env,
                     below.child(),
                 )?;
-                FollowOn::ArmTimer { timer, input: input.into() }
+                FollowOn::ArmTimer {
+                    timer,
+                    input: input.into(),
+                }
             }
             "CancelTimer" => {
                 let Some(timer) = text_of(payload) else {
@@ -2303,7 +2308,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         let status_query = match self.literal_option(index, payload, "status_query")? {
             Some(inner) => match text_of(inner) {
-                Some(path) => Some(StatusQuery { path: path.to_string().into() }),
+                Some(path) => Some(StatusQuery {
+                    path: path.to_string().into(),
+                }),
                 None => return self.not_literal(index, inner.span, "status_query"),
             },
             None => None,

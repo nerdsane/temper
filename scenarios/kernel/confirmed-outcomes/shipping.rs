@@ -95,11 +95,7 @@ fn binary(op: BinaryOp, one: Expr, two: Expr) -> Expr {
 fn spawn_label(part: &str) -> Effect {
     Effect::Spawn {
         record: name_of("Label"),
-        id: binary(
-            BinaryOp::ChildId,
-            Expr::This,
-            Expr::Literal(Value::Text(part.into())),
-        ),
+        id: binary(BinaryOp::ChildId, Expr::This, Expr::Literal(Value::Text(part.into()))),
         fields: [(name_of("status"), status("Fresh"))].into(),
     }
 }

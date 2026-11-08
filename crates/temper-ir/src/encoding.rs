@@ -832,7 +832,12 @@ impl IrBytes {
 /// by code no proof reads (`Int::from_i128`, `SortedMap::insert`), so this takes no one's word that what it is
 /// given is a value: what gets bytes here has the form of a value, and they decode. `depth` writes it, and
 /// `check` reads it back.
-pub fn write_read_back<T: Canonical>(value: &T, out: &mut Vec<u8>, depth: DepthLeft, check: DepthLeft) -> Result<(), InputError>
+pub fn write_read_back<T: Canonical>(
+    value: &T,
+    out: &mut Vec<u8>,
+    depth: DepthLeft,
+    check: DepthLeft,
+) -> Result<(), InputError>
 //@ requires check.left() == depth.left(),
 //@ ensures
 //@     value.is_value(depth.left()) ==> result is Ok,

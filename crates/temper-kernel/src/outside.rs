@@ -56,10 +56,7 @@ pub enum OutsideChange {
 }
 
 fn fields_with_word(word: &str) -> Result<BTreeMap<Name, Value>, InputError> {
-    Ok(BTreeMap::from([(
-        Name::parse(CHANGE_FIELD)?,
-        Value::Text(word.into()),
-    )]))
+    Ok(BTreeMap::from([(Name::parse(CHANGE_FIELD)?, Value::Text(word.into()))]))
 }
 
 impl OutsideChange {

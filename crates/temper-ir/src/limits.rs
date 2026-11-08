@@ -167,7 +167,8 @@ pub const fn fits_a_record_id(length: usize) -> bool
 
 //@ } // verus!
 
-const _: () = assert!(fits_a_record_id(RECORD_ID.value().0 as usize) && !fits_a_record_id(RECORD_ID.value().0 as usize + 1));
+const _: () =
+    assert!(fits_a_record_id(RECORD_ID.value().0 as usize) && !fits_a_record_id(RECORD_ID.value().0 as usize + 1));
 
 /// How deep kernel code may recurse on what an app gave it. A deep input once overflowed the stack and
 /// took every tenant on the node with it (L2-180).

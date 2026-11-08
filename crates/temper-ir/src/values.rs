@@ -259,7 +259,7 @@ impl OpaqueId {
 
     /// What `parse` reads, and the theorem says what it takes: exactly the text of an id, as it came.
     pub fn parse_bytes(text: &[u8]) -> Result<Self, InputError>
-    //@ ensures
+//@ ensures
     //@     result is Ok <==> is_id_text(text@),
     //@     result matches Ok(id) ==> id@ == text@,
     {
@@ -551,13 +551,17 @@ impl OpaqueId {
     /// two pairs of a parent and a part give one id, and the whole is held to the one rule of an id.
     pub fn child(&self, own: &str) -> Result<Self, InputError> {
         if own.is_empty() || own.contains('.') {
-            return Err(InputError::Malformed { reading: "a child's part" });
+            return Err(InputError::Malformed {
+                reading: "a child's part",
+            });
         }
         let mut whole = self.0.utf8.clone();
         whole.push(b'.');
         whole.extend_from_slice(own.as_bytes());
         if !id_text(&whole) {
-            return Err(InputError::Malformed { reading: "a child's id" });
+            return Err(InputError::Malformed {
+                reading: "a child's id",
+            });
         }
         Ok(Self(Text { utf8: whole }))
     }
