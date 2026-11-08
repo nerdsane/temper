@@ -59,6 +59,13 @@ fn from_where_it_says(cx: &LateContext<'_>, krate: CrateNum) -> bool {
             .iter()
             .all(|path| path.starts_with(env!("DETERMINISM_SYSROOT")));
     }
+    let listed = CRATES
+        .iter()
+        .find(|(package, _)| package.replace('-', "_") == name.as_str());
+    let of_the_runtime = name.as_str().starts_with(RUNTIME.0);
+    if listed.is_none() && !of_the_runtime {
+        return true;
+    }
     let root = cx
         .sess()
         .source_map()
@@ -69,13 +76,10 @@ fn from_where_it_says(cx: &LateContext<'_>, krate: CrateNum) -> bool {
     let (_, root) = root.embeddable_name(RemapPathScopeComponents::DIAGNOSTICS);
     let here = env::current_dir().unwrap_or_default();
     let root = root.strip_prefix(&here).unwrap_or(root);
-    let listed = CRATES
-        .iter()
-        .find(|(package, _)| package.replace('-', "_") == name.as_str());
-    if let Some((package, _)) = listed {
-        return root == Path::new(&format!("crates/{package}/src/lib.rs"));
+    match listed {
+        Some((package, _)) => root == Path::new(&format!("crates/{package}/src/lib.rs")),
+        None => root.starts_with(RUNTIME.1),
     }
-    !name.as_str().starts_with(RUNTIME.0) || root.starts_with(RUNTIME.1)
 }
 
 impl HarnessReach {
@@ -113,6 +117,18 @@ impl<'tcx> LateLintPass<'tcx> for HarnessReach {
             return;
         };
         let at_the_crate = cx.tcx.def_span(CRATE_DEF_ID);
+        // Flags that reach this crate reach its dependencies, whose paths say where they are from.
+        if !cx.sess().opts.remap_path_prefix.is_empty() {
+            let message =
+                "`--remap-path-prefix` can say a crate is from where it is not".to_owned();
+            report(
+                cx,
+                STRUCTURE_HARNESS_REACH,
+                CRATE_HIR_ID,
+                at_the_crate,
+                message,
+            );
+        }
         for &krate in cx.tcx.crates(()) {
             let name = cx.tcx.crate_name(krate);
             if !from_where_it_says(cx, krate) {
