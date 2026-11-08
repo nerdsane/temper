@@ -3,12 +3,12 @@
 
 extern crate alloc;
 
-pub mod errors;
-pub mod kinds;
 pub mod encoding;
 pub mod errors;
+pub mod errors;
 pub mod ids;
+pub mod kinds;
 pub mod limits;
 pub mod schema;
-pub mod values;
 pub mod scope;
+pub mod values;

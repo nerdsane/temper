@@ -110,13 +110,6 @@ impl<'a> Bench<'a> {
         Ok(Bench {
             worktree,
             target: build_output.join("plants"),
-            // One per worktree: checks running at once in two worktrees must not share build output.
-            target: state.join(format!(
-                "plant-target-{}",
-                root.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            )),
             seeds: seeds.trim().to_string(),
             clean_runs: HashMap::new(),
             results: fs::read_to_string(state.join("dst").join(head))
