@@ -1,0 +1,7 @@
+(proves @this)
+(assume @a (= balance 5))
+(assume @b (not (forall ((|balance| Int)) (= balance 5))))
+(step @u quant-unused-vars () ((= (forall ((|balance| Int)) (= balance 5)) (= balance 5))))
+(step @s symm (@u) ())
+(step @q eq_resolve (@a @s) ())
+(step @false contra (@q @b) ())

@@ -7,6 +7,8 @@ use crate::kinds::expr::Expr;
 use crate::kinds::record::ShortLived;
 use crate::values::{Name, Type};
 
+/*~ data { ~*/
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleContract {
     pub name: Name,
@@ -38,3 +40,5 @@ pub struct Constraint {
     pub holds: Expr,
     pub must_never_fail: bool,
 }
+
+/*~ } ~*/

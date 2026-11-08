@@ -15,24 +15,38 @@
 //!   Anything else that took next records from them, over a side of its own, would run no rule.
 //! - What holds next records and generated checks has no public way in: each program under
 //!   `must-not-compile/` must be refused by the compiler for privacy, and for nothing else.
-//! - No two blocks of kernel code are one syntax tree once names and literals are set aside.
+//! - No two blocks of kernel code are one syntax tree once names and literals are set aside, `self` and
+//!   `Self` being names, since moving a method to another type or crate changes exactly those.
 //! - Only the checking crate depends on a skin among the kernel crates: one loader calls it.
+//! - The journal's one store write: among the kernel crates, only `temper-kernel`'s `commit` and `log` modules
+//!   name a commit row's key, its prefix or what makes its value. The harness reads the log by them, and
+//!   ships in no node. The compiler's dump of each kernel crate's bodies says what every call and every
+//!   function taken as a value reaches, whatever it is called and however it is imported:
+//!   `MoveMachine::append_commit` holds the one `Txn::put` of a commit's row and `JournalWriter::put` the
+//!   one of a typed view's, which sits under a prefix of its own and can't be a commit's. No other kernel
+//!   code reaches `Txn::put` or `Txn::delete`, but the read models' file may `put`, whose rows S-LOG-04 holds
+//!   to what folding the log gives.
+//! - All of those go by fixed paths and names, and moving one would turn its rule off with nothing found,
+//!   even with the old path kept as an alias, which the compiler resolves past. So a run that does not see
+//!   `interpret` name each kind, the step's two functions, the journal's names and its two writes fails.
 //!
 //! `no-waits`:
 //! - `temper-step` depends only on the IR.
 //! - The core has no coroutine and names nothing of futures, tasks, pinning, atomics or spinning.
-//! - `temper-step` holds no trait object and no function pointer, so no handle can be carried in. The
-//!   program `step_takes_only_data.rs` holds the type of `step` itself and of all it takes.
+//! - `temper-step` and the IR, the only crates whose types it can take, hold no trait object and no function
+//!   pointer, so no handle can be carried in. The program `step_takes_only_data.rs` holds the type of `step`
+//!   itself and of all it takes, and a function pointer is plain data to it, so this is what refuses one.
 //!
 //! What this can't see: a second interpreter that names none of those kinds, which can only read them
-//! through their `Debug` text, a block copied with its shape changed, and a macro in the IR that writes
-//! a function called what a derive writes. The script's fixtures and S-VERIFY-05's differential are what
+//! through their `Debug` text, a block copied with its shape changed, a macro in the IR that writes a
+//! function called what a derive writes, and a write that goes round the transaction to the runtime's own,
+//! which `checks/49-one-log-schema` refuses. The script's fixtures and S-VERIFY-05's differential are what
 //! catch a meaning that changed.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check
 //! could not run, as in `reading.rs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -68,6 +82,25 @@ const SKIN_PARSER: &str = "temper-quint-parser";
 const CHECKING: &str = "temper-check";
 const STEP: &str = "temper-step";
 const IR: &str = "temper-ir";
+const KERNEL: &str = "temper-kernel";
+/// What makes a commit row's key, as it sits in `temper-kernel`.
+const LOG_KEYS: [&str; 2] = ["log::log_key", "log::LOG_PREFIX"];
+/// What makes a commit row's value, as a run says it.
+const LOG_VALUE: &str = "CommitRecord::to_row";
+/// The step's two functions, as they sit in `temper-step`.
+const STEP_FUNCTIONS: [&str; 2] = ["interpret::transition", "interpret::evaluate"];
+/// Where the transaction declares what writes to the store, as it sits in `temper-kernel`.
+const PUT: &str = "Txn::put";
+const SEAM_WRITES: [&str; 2] = [PUT, "Txn::delete"];
+/// The kernel's two calls of `put`, each by how its function's path starts and ends: a commit's row, and a
+/// typed view's.
+const THE_WRITES: [(&str, &str); 2] = [("commit::{impl#", "}::append_commit"), ("journal::{impl#", "}::put")];
+/// The module whose rows are what folding the log gives, which S-LOG-04's check holds them to.
+const READ_MODELS: &str = "read_models";
+/// The compiler's two dumps: each crate's items once names resolve, and each body once types do, which is
+/// the only one that says which function a method call reaches.
+const ITEMS: &str = "hir-tree";
+const BODIES: &str = "thir-tree";
 /// The compiler's codes for what privacy refuses.
 const PRIVACY: [&str; 5] = ["E0451", "E0603", "E0616", "E0624", "E0423"];
 /// How long a block has to be before two of one shape are a copy. Smaller ones are the same few calls
@@ -134,11 +167,18 @@ fn targets_of(ws: &Workspace, krate: &Crate) -> Result<Vec<Vec<String>>> {
     Ok(targets)
 }
 
-/// Runs the compiler's dump of each of a crate's targets and walks it. Returns how many functions it saw.
-fn read_dump(ws: &Workspace, krate: &Crate, built: &Path, visit: &mut dyn FnMut(&Place<'_>)) -> Result<usize> {
+/// Runs one of the compiler's dumps of each of a crate's targets and walks it. Returns how many functions
+/// it saw.
+fn read_dump(
+    ws: &Workspace,
+    krate: &Crate,
+    dump: &str,
+    built: &Path,
+    visit: &mut dyn FnMut(&Place<'_>),
+) -> Result<usize> {
     let mut functions = 0;
     for target in targets_of(ws, krate)? {
-        functions += read_target(ws, krate, &target, built, visit)?;
+        functions += read_target(ws, krate, &target, dump, built, visit)?;
     }
     Ok(functions)
 }
@@ -148,6 +188,7 @@ fn read_target(
     ws: &Workspace,
     krate: &Crate,
     target: &[String],
+    dump: &str,
     built: &Path,
     visit: &mut dyn FnMut(&Place<'_>),
 ) -> Result<usize> {
@@ -157,7 +198,7 @@ fn read_target(
     command
         .args(["rustc", "-q", "--locked", "--profile", "check", "-p", &krate.name])
         .args(target)
-        .args(["--", "-Zunpretty=hir-tree"])
+        .args(["--", &format!("-Zunpretty={dump}")])
         .current_dir(&ws.root)
         .env("RUSTC_BOOTSTRAP", "1")
         .env("CARGO_TARGET_DIR", built.join("dump"))
@@ -184,13 +225,16 @@ fn read_target(
             span.clear();
             span.push_str(place);
         }
-        if trimmed.starts_with("hir_id: HirId(DefId(0:") || trimmed.starts_with("owner_id: DefId(0:") {
+        // The dump opens each item or body with its path, and only then says what it is called.
+        let opens_a_body = trimmed.starts_with("DefId(0:") && trimmed.ends_with("):");
+        let opens_an_item = opens_a_body || (trimmed.starts_with("DefId(0:") && trimmed.ends_with("=> OwnerNodes {"));
+        if opens_an_item || trimmed.starts_with("hir_id: HirId(DefId(0:") || trimmed.starts_with("owner_id: DefId(0:") {
             if let Some(found) = local_path(trimmed) {
                 owner.clear();
                 owner.push_str(found);
             }
         }
-        if trimmed.starts_with("kind: Fn") {
+        if opens_a_body || trimmed.starts_with("kind: Fn") {
             functions += 1;
         }
         visit(&Place {
@@ -223,19 +267,31 @@ fn into_crate<'a>(line: &'a str, krate: &str) -> Option<&'a str> {
     after.split(')').next()
 }
 
+/// The function in `temper-kernel` this line of a body calls or takes as a value, as the compiler resolved
+/// it: `Txn::put`. Whatever a function's type goes on to name of its arguments is no part of it.
+fn kernel_function<'a>(line: &'a str) -> Option<&'a str> {
+    let (_, named) = line.strip_prefix("ty: FnDef(DefId(")?.split_once(" ~ ")?;
+    let (_, path) = named.strip_prefix("temper_kernel[")?.split_once("]::")?;
+    path.split(')').next()
+}
+
 // ---- one-owner ----
 
 fn one_owner(built: &Path) -> Result<Vec<String>> {
     let ws = workspace()?;
     let mut broken = Vec::new();
     let mut functions = 0;
+    let mut seen = Seen::default();
     for krate in read_crates(&ws) {
-        functions += read_dump(&ws, krate, built, &mut |place| {
+        functions += read_dump(&ws, krate, ITEMS, built, &mut |place| {
+            seen.read(krate, place);
             let ir = into_crate(place.line, "temper_ir");
             let step = into_crate(place.line, "temper_step");
+            let kernel = into_crate(place.line, "temper_kernel");
             let found = ir
                 .and_then(|path| Some((path, refused_here(krate, place, path)?)))
-                .or_else(|| step.and_then(|path| Some((path, past_the_rules(krate, place, path)?))));
+                .or_else(|| step.and_then(|path| Some((path, past_the_rules(krate, place, path)?))))
+                .or_else(|| kernel.filter(|path| LOG_KEYS.contains(path)).and_then(|path| Some((path, second_log_writer(krate, place)?))));
             if let Some((path, why)) = found {
                 let finding = format!("{}: {path}: {why}", place.span);
                 if !broken.contains(&finding) {
@@ -243,10 +299,30 @@ fn one_owner(built: &Path) -> Result<Vec<String>> {
                 }
             }
         })?;
+        if !krate.is_kernel() {
+            continue;
+        }
+        let bodies = read_dump(&ws, krate, BODIES, built, &mut |place| {
+            let Some(path) = kernel_function(place.line) else {
+                return;
+            };
+            seen.read_body(krate, place, path);
+            let why = if is_log_value(path) { second_log_writer(krate, place) } else { second_store_write(place, path) };
+            if let Some(why) = why {
+                let finding = format!("{}: {}: {}: {why}", krate.name, place.owner, path);
+                if !broken.contains(&finding) {
+                    broken.push(finding);
+                }
+            }
+        })?;
+        if bodies == 0 {
+            return Err(format!("the compiler's dump of {}'s bodies holds none, so this read no call in it", krate.name));
+        }
     }
     if functions == 0 {
         return Err("the compiler's dumps hold no function, so this read nothing".to_string());
     }
+    broken.extend(seen.missing());
     broken.extend(what_compiled(&ws, built)?);
     broken.extend(copies(&ws));
     broken.extend(who_calls_the_skin(&ws)?);
@@ -301,9 +377,106 @@ fn only_defines(place: &Place<'_>, path: &str) -> bool {
 /// Why a crate may not name this part of the step, if it may not: taking next records from `transition`,
 /// or a rule's truth from `evaluate`, is a move no rule checked (S-VERIFY-06).
 fn past_the_rules(krate: &Crate, place: &Place<'_>, path: &str) -> Option<&'static str> {
-    let is_the_step = path == "interpret::transition" || path == "interpret::evaluate";
+    let is_the_step = STEP_FUNCTIONS.contains(&path);
     let may = krate.name == STEP || (krate.name == CHECKING && in_module(place, "obligation"));
     (is_the_step && !may).then_some("a move goes through temper_step::step, which checks every rule on it")
+}
+
+/// Why this place may not name a commit row's form, if it may not: the journal schema has one store write
+/// (C-01), and a second one would decide what the log holds for itself. The harness ships in no node, and
+/// reads the log by these names.
+fn second_log_writer(krate: &Crate, place: &Place<'_>) -> Option<&'static str> {
+    let may = !krate.is_kernel() || (krate.name == KERNEL && (in_module(place, "commit") || in_module(place, "log")));
+    (!may).then_some("the journal schema has one store write, in temper-kernel's commit and log modules")
+}
+
+/// Is this function what makes a commit row's value?
+fn is_log_value(path: &str) -> bool {
+    path.starts_with("commit::{impl#") && path.ends_with("}::to_row")
+}
+
+/// Which of the kernel's two calls of `put` is in this function, if one is.
+fn the_write_in(owner: &str) -> Option<&'static str> {
+    let is_it = |(module, function): &(&str, &str)| owner.starts_with(module) && owner.ends_with(function);
+    THE_WRITES.iter().find(|write| is_it(write)).map(|(module, _)| *module)
+}
+
+/// Why this kernel code may not reach this function of the transaction, if it is a store write it may not
+/// make.
+fn second_store_write(place: &Place<'_>, path: &str) -> Option<&'static str> {
+    let may = !SEAM_WRITES.contains(&path)
+        || (path == PUT && (the_write_in(place.owner).is_some() || in_module(place, READ_MODELS)));
+    (!may).then_some("the journal schema has one store write, and this is another call of the transaction's put or delete")
+}
+
+/// What the rules go by, as a run reads it where it must be.
+#[derive(Default)]
+struct Seen {
+    names: BTreeSet<&'static str>,
+    /// Where each of the kernel's two writes calls `put`.
+    puts: BTreeMap<&'static str, BTreeSet<String>>,
+}
+
+impl Seen {
+    fn read(&mut self, krate: &Crate, place: &Place<'_>) {
+        match krate.name.as_str() {
+            STEP => {
+                if let Some(path) = into_crate(place.line, "temper_ir").filter(|_| in_module(place, "interpret")) {
+                    let kinds = OPERATORS.into_iter().chain(MEANINGS);
+                    self.names.extend(kinds.filter(|kind| path.starts_with(kind)));
+                }
+                if let Some(path) = into_crate(place.line, "temper_step") {
+                    self.names.extend(STEP_FUNCTIONS.into_iter().filter(|function| path == *function));
+                }
+            }
+            KERNEL => {
+                if let Some(path) = into_crate(place.line, "temper_kernel") {
+                    let names = LOG_KEYS.into_iter().chain(SEAM_WRITES);
+                    self.names.extend(names.filter(|name| path == *name));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// What a body of a kernel crate reaches in `temper-kernel`. The dump says a call's function twice, at
+    /// one place: the call's type, and the type of what it calls.
+    fn read_body(&mut self, krate: &Crate, place: &Place<'_>, path: &str) {
+        if krate.name != KERNEL {
+            return;
+        }
+        if is_log_value(path) {
+            self.names.insert(LOG_VALUE);
+        }
+        if path == PUT
+            && let Some(write) = the_write_in(place.owner)
+        {
+            self.puts.entry(write).or_default().insert(place.span.to_string());
+        }
+    }
+
+    /// Each thing a rule goes by that this run did not see where it must be. A rule can't say a thing is
+    /// where it may not be while it looks for it by a path nothing has any more.
+    fn missing(&self) -> Vec<String> {
+        let unseen = |name: &&'static str| !self.names.contains(name);
+        let mut missing = Vec::new();
+        for kind in OPERATORS.into_iter().chain(MEANINGS).filter(unseen) {
+            missing.push(format!("{STEP}'s interpret names no {kind}, and the rules read the IR's kinds by that path"));
+        }
+        for function in STEP_FUNCTIONS.into_iter().filter(unseen) {
+            missing.push(format!("{STEP} holds no {function}, and the rules read the one step by that path"));
+        }
+        for name in LOG_KEYS.into_iter().chain(SEAM_WRITES).chain([LOG_VALUE]).filter(unseen) {
+            missing.push(format!("{KERNEL} names no {name}, and the rules read the journal's store write by that name"));
+        }
+        for (module, function) in THE_WRITES {
+            let puts = self.puts.get(module).map_or(0, BTreeSet::len);
+            if puts != 1 {
+                missing.push(format!("{module}...{function} calls put {puts} times, and the journal schema's write is one"));
+            }
+        }
+        missing
+    }
 }
 
 /// Each program under `must-not-compile/` against the real crate: refused for privacy is a pass, and it
@@ -364,6 +537,7 @@ fn what_compiled(ws: &Workspace, built: &Path) -> Result<Vec<String>> {
 
 /// Blocks of kernel code that are one tree once names and literals are set aside, which is what a copy
 /// that was only renamed looks like. Each pair is said once, at the outermost block that is a copy.
+/// `is_keyword` leaves `self` and `Self` out, so a method moved to another type is the same tree.
 fn copies(ws: &Workspace) -> Vec<String> {
     let mut seen: BTreeMap<String, Vec<(String, usize, usize)>> = BTreeMap::new();
     for krate in ws.crates.iter().filter(|krate| krate.is_kernel()) {
@@ -410,10 +584,10 @@ fn copies(ws: &Workspace) -> Vec<String> {
 }
 
 fn is_keyword(token: &str) -> bool {
-    const KEYWORDS: [&str; 34] = [
+    const KEYWORDS: [&str; 32] = [
         "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false",
         "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return",
-        "self", "Self", "static", "struct", "super", "trait", "true", "while",
+        "static", "struct", "super", "trait", "true", "while",
     ];
     KEYWORDS.contains(&token)
 }
@@ -474,7 +648,9 @@ fn no_waits(built: &Path) -> Result<Vec<String>> {
     let mut step_functions = 0;
     for krate in ws.crates.iter().filter(|krate| krate.is_core()) {
         let is_step = krate.name == STEP;
-        let functions = read_dump(&ws, krate, built, &mut |place| {
+        // All the step can take is in these two, since it depends on nothing else.
+        let can_reach_the_step = is_step || krate.name == IR;
+        let functions = read_dump(&ws, krate, ITEMS, built, &mut |place| {
             let mut found = Vec::new();
             if place.line.starts_with("kind: Coroutine(") {
                 found.push("a coroutine: nothing in the core suspends");
@@ -484,10 +660,10 @@ fn no_waits(built: &Path) -> Result<Vec<String>> {
             }
             // The compiler's own `Debug` for a large type writes a trait object in its `fmt`.
             let in_fmt = place.owner.ends_with("::fmt") || place.owner.contains("::fmt::");
-            if is_step && !in_fmt && place.line.starts_with("kind: TraitObject(") {
+            if can_reach_the_step && !in_fmt && place.line.starts_with("kind: TraitObject(") {
                 found.push("a trait object: a handle to the outside can be carried in by one");
             }
-            if is_step && place.line.starts_with("kind: FnPtr(") {
+            if can_reach_the_step && place.line.starts_with("kind: FnPtr(") {
                 found.push("a function pointer: a handle to the outside can be carried in by one");
             }
             for what in found {

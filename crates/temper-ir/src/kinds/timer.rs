@@ -6,6 +6,8 @@ use alloc::string::String;
 use crate::kinds::expr::Expr;
 use crate::values::Name;
 
+/*~ data { ~*/
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Timer {
     pub name: Name,
@@ -23,3 +25,5 @@ pub enum TimerWhen {
     /// A schedule, whose next time is a pure function over pinned time-zone rules.
     Cron { schedule: String, zone: String },
 }
+
+/*~ } ~*/

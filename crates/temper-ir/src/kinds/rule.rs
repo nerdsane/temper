@@ -12,6 +12,8 @@ use crate::kinds::policy::{Decision, What, Who};
 use crate::kinds::{ProofMethod, Sentence};
 use crate::values::{Name, Value};
 
+/*~ data { ~*/
+
 /// One rule. Its verdict is S-VERIFY-03's, and nothing here decides it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
@@ -152,3 +154,5 @@ pub struct ProofStep {
     pub claim: Expr,
     pub cites: Vec<Name>,
 }
+
+/*~ } ~*/

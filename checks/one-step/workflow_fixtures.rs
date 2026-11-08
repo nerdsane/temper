@@ -4,12 +4,14 @@
 //! expiry, a child it owns, a message to an actor it does not own and a module's answer. Each move is one
 //! step that returns at once, and what it starts leaves as data, one item for each follow-on the action
 //! declares, with the outcome paths the spec declares. No move changes a record its action does not
-//! name, so nothing cascades, and only a later move, started by whatever carried the follow-on out, takes
-//! the record on. The loader admits this app, so all of it is declared.
+//! name, so nothing cascades: what a move says it wrote is its own record and the children its effects
+//! name, and every other record stays as it was, whether or not the move lists it. Only a later move,
+//! started by whatever carried the follow-on out, takes the record on. The loader admits this app, so all
+//! of it is declared.
 //!
 //! The script builds this file against the real crates and runs it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
 use temper_check::loader_checks::{Ceilings, check_app};
@@ -293,13 +295,43 @@ fn app_of(actions: Vec<Action>) -> App {
 struct Walk {
     table: TransitionTable,
     actor: ActorRecords,
-    /// The child's id, as the move that spawned it says it.
-    task: Option<OpaqueId>,
     broken: Vec<String>,
 }
 
 fn order_id() -> OpaqueId {
     OpaqueId::new("order".to_string())
+}
+
+/// What `task_id` makes on the order, written out here: the count of its parent's id, the parent's id, then
+/// its part.
+fn the_task_id() -> OpaqueId {
+    OpaqueId::new("5:ordercharge".to_string())
+}
+
+/// What an action declares it writes: its own record, and the child each of its effects names. Every
+/// effect here on a child names the one task.
+fn declared_writes(action: &Action) -> BTreeSet<(Name, Value)> {
+    let written = |record: &Name, id: OpaqueId| {
+        let id = Value::Id {
+            record: record.clone(),
+            id,
+        };
+        (record.clone(), id)
+    };
+    let mut writes = BTreeSet::from([written(&action.record, order_id())]);
+    for effect in &action.effects {
+        match effect {
+            Effect::Set {
+                on: Target::Child { record, .. },
+                ..
+            }
+            | Effect::Spawn { record, .. } => {
+                writes.insert(written(record, the_task_id()));
+            }
+            Effect::Set { on: Target::This, .. } => {}
+        }
+    }
+    writes
 }
 
 impl Walk {
@@ -323,7 +355,7 @@ impl Walk {
     }
 
     /// One move that must happen. It holds that the move left one planned item per declared follow-on,
-    /// and wrote nothing outside what it declares.
+    /// and wrote its own record and the children its effects name and changed nothing else.
     fn go(&mut self, action: &str, keys: &[(String, Value)], cause: Cause) -> Option<Moved> {
         let moved = match self.outcome(action, keys, CallerKind::Person, cause) {
             StepOutcome::Applied(moved) => moved,
@@ -340,10 +372,7 @@ impl Walk {
                 moved.follow_ons().len()
             ));
         }
-        for (record, id) in moved.written() {
-            if let (true, Value::Id { id, .. }) = (*record == name("Task"), id) {
-                self.task = Some(id.clone());
-            }
+        for (record, _) in moved.written() {
             if !self.table.app().same_group(record, &declared.record) {
                 self.broken.push(format!(
                     "{action} wrote a {} in its own step, which is another actor, and only a message reaches one",
@@ -351,8 +380,29 @@ impl Walk {
                 ));
             }
         }
+        let written: BTreeSet<(Name, Value)> = moved.written().iter().cloned().collect();
+        let declares = declared_writes(declared);
+        if written != declares {
+            self.broken.push(format!(
+                "{action} wrote {written:?}, and declares {declares:?}: a child changes only by a declared move"
+            ));
+        }
+        // A record's first move makes its group's empty tables, so there it has nothing to cascade to.
+        let is_first = self.actor == ActorRecords::new();
+        if !is_first && self.with_only_what_it_lists(&moved) != *moved.next_records() {
+            self.broken.push(format!("{action} changed a record it does not list as written"));
+        }
         self.actor = moved.next_records().clone();
         Some(moved)
+    }
+
+    /// These records with only what the move lists as written taken from what it left.
+    fn with_only_what_it_lists(&self, moved: &Moved) -> ActorRecords {
+        let listed = moved.written().iter().filter_map(|(record, id)| {
+            let Value::Id { id, .. } = id else { return None };
+            Some((record, id, moved.next_records().record(record, id)?.clone()))
+        });
+        listed.fold(self.actor.clone(), |records, (record, id, fields)| records.with_stored(record, id, fields))
     }
 
     fn status(&self) -> Option<Value> {
@@ -370,15 +420,13 @@ impl Walk {
     }
 
     fn task_status(&self) -> Option<Value> {
-        let id = self.task.as_ref()?;
-        self.actor.record(&name("Task"), id)?.get(&name("status")).cloned()
+        self.actor.record(&name("Task"), &the_task_id())?.get(&name("status")).cloned()
     }
 
     fn start(table: TransitionTable) -> Self {
         Self {
             table,
             actor: ActorRecords::new(),
-            task: None,
             broken: Vec::new(),
         }
     }
@@ -459,6 +507,10 @@ fn the_other_ways(table: &TransitionTable) -> Vec<String> {
     let _ = walk.go("Charge", &[], Cause::IntentDelivery);
     let _ = walk.go("Compensate", &[], Cause::EffectAnswer);
     walk.the_status_is("Compensate", "Refunded");
+    // The order is final and the task it owns stays as it was: no declared move reached it.
+    if walk.task_status() != Some(status_value("Waiting")) {
+        walk.broken.push("a parent's final status changed its child with no declared move".to_string());
+    }
 
     let mut waiting = Walk::start(table.clone());
     if waiting.requested().is_none() {

@@ -43,7 +43,8 @@
 //! crate no kernel crate may link, so no real start can do that yet: settling that is not this file's to do.
 //!
 //! What this can't see: a service missing from the list below, code for a service under a name that
-//! says nothing of it, and a URL built from pieces. It holds the parse and the connect check as words, so
+//! says nothing of it, a URL built from pieces, and a program's name not spaced off from the words around
+//! it, as in `$(curl`. It holds the parse and the connect check as words, so
 //! it can't say those words are right, and nothing here has run them: that waits for a scenario of the
 //! door's, which needs a simulated network no scenario has yet. Rules about a crate not built yet start to
 //! bite when it joins the workspace.
@@ -143,8 +144,10 @@ const REQUEST_FIELDS: [&str; 4] = ["method", "target", "headers", "body"];
 /// A word that says what the kernel has none of.
 const ADAPTERS: [&str; 2] = ["adapter", "adapters"];
 /// Services the kernel has no code for. Words differ and services are many, so this can only catch the
-/// ones it lists. A name in two words, such as `GitHub`, is read both ways.
-const SERVICES: [&str; 32] = [
+/// ones it lists. A name in two words, such as `GitHub`, is read both ways. `executor` alone says something
+/// else too, so here it stands only in two words that say the service: its plugin, client and API, and the
+/// apps, tools, workflows and connections it keeps, in the plural too since that is how its paths say them.
+const SERVICES: [&str; 43] = [
     "anthropic",
     "atlassian",
     "auth0",
@@ -155,7 +158,18 @@ const SERVICES: [&str; 32] = [
     "confluence",
     "datadog",
     "discord",
+    "executorapi",
+    "executorapp",
+    "executorapps",
+    "executorclient",
+    "executorconnection",
+    "executorconnections",
     "executorplugin",
+    "executorservice",
+    "executortool",
+    "executortools",
+    "executorworkflow",
+    "executorworkflows",
     "gcp",
     "github",
     "gitlab",
@@ -178,8 +192,8 @@ const SERVICES: [&str; 32] = [
     "twilio",
     "zendesk",
 ];
-/// Services whose name alone says something else too, as `executor` does of what runs code, so only a
-/// module of that name says the service.
+/// Services whose name alone says something else too, as `executor` does of what runs code, so of the name
+/// alone only a module says the service.
 const SERVICE_MODULES: [&str; 1] = ["executor"];
 /// How a host a string names ends.
 const TOP_LEVEL_DOMAINS: [&str; 9] = ["ai", "app", "cloud", "co", "com", "dev", "io", "net", "org"];
@@ -672,13 +686,16 @@ fn hosts_in(text: &str) -> Vec<String> {
 
 fn no_network_program(source: &str) -> Vec<String> {
     let literals = string_literals(source);
+    // A literal can be a whole command line, as what `sh -c` runs is, so each of its words is read. A path
+    // to a program names it too, as `/usr/bin/curl` does.
+    let names_a_program = |word: &str| NETWORK_PROGRAMS.contains(&word.rsplit('/').next().unwrap_or_default());
     let named = literals
         .iter()
-        .filter(|literal| NETWORK_PROGRAMS.contains(&literal.text.trim()));
+        .filter(|literal| literal.text.split_whitespace().any(names_a_program));
     named
         .map(|literal| {
             format!(
-                "{:?} is a program that opens a connection, around the client",
+                "{:?} names a program that opens a connection, around the client",
                 literal.text
             )
         })
