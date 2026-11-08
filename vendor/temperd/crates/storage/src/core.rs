@@ -131,6 +131,7 @@ enum Sending {
     Fetch,
     Upload,
     ReadBack,
+    Delete,
 }
 
 #[derive(Debug)]
@@ -158,6 +159,8 @@ struct Actor {
     bytes_since_snapshot: u64,
     closing: bool,
     final_stored: bool,
+    /// The earlier epochs' files this holder listed.
+    earlier: Vec<Name>,
 }
 
 /// What a test can compare with a model. A read-only view of an activation.
@@ -398,6 +401,7 @@ impl Storage {
                 bytes_since_snapshot: 0,
                 closing: false,
                 final_stored: false,
+                earlier: vec![],
             },
         );
         if reusable {
@@ -441,6 +445,7 @@ impl Storage {
             return;
         }
         let listed = std::mem::take(seen);
+        s.earlier = listed.iter().filter(|n| n.epoch < a.epoch).copied().collect();
         match plan_restore(&listed) {
             Some(plan) => {
                 s.stage = Stage::Fetching {
@@ -475,11 +480,25 @@ impl Storage {
         else {
             unreachable!("matched just above")
         };
+        let earlier = std::mem::take(&mut s.earlier);
         self.out.push(Effect::Install {
             activation: a.clone(),
             plan: Some(plan),
             objects,
         });
+        for name in earlier {
+            self.next += 1;
+            let id = RequestId {
+                process: self.process,
+                sequence: self.next,
+            };
+            let deadline = now.mono_ms.saturating_add(self.config.timing.request_ms);
+            self.pending.insert(id, (deadline, a.clone(), Sending::Delete));
+            self.out.push(Effect::Send(Request {
+                id,
+                operation: Operation::delete(object_key(&a.actor, name)),
+            }));
+        }
     }
 
     // ---- Uploader. One file at a time, in TXID order. ----
@@ -567,7 +586,7 @@ impl Storage {
             Sending::List(_) => Probe::ListRetried,
             Sending::Fetch => Probe::FetchRetried,
             Sending::Upload => Probe::UploadRetried,
-            Sending::ReadBack => Probe::ReadBackRetried,
+            Sending::ReadBack | Sending::Delete => Probe::ReadBackRetried,
         });
         let (base, most) = (self.config.retry_base_ms, self.config.retry_max_ms);
         let Some(s) = self.held_mut(a) else { return };
@@ -599,7 +618,7 @@ impl Storage {
                 Some(Sending::Fetch) => self.fetch(now, &a),
                 Some(Sending::Upload) => self.upload(now, &a),
                 Some(Sending::ReadBack) => self.read_back(now, &a),
-                None => {}
+                Some(Sending::Delete) | None => {}
             }
         }
     }
@@ -607,6 +626,9 @@ impl Storage {
         let Some((_, a, sending)) = self.pending.remove(&id) else {
             return;
         };
+        if matches!(sending, Sending::Delete) {
+            return;
+        }
         let Some(s) = self.held_mut(&a) else { return };
         s.in_flight = false;
         if !matches!(response, Response::Failed(_)) {
