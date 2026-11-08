@@ -2,16 +2,16 @@
 
 Retries return the first receipt (S-COMMIT-03), on the real machine through the simulator. Each scenario ran at the commit below, where `MoveMachine` writes no dedup entry and reads none, so every repeat runs again, takes a write with no key, keeps no params digest and no follow-on keys, reads neither If-Match nor a pin, and makes no digest for a key of its own. Each failed on its own assertion on five seeds of five, seeds 0 to 4, against that unfinished production path. These are the seed 0 lines, pasted as `temper-v2 dst` printed them.
 
-scenario=a_repeat_gets_its_first_receipt seed=0 commit=52dfe235ccbe087bf51a67b348512bda8ce381d4 assertion=transition 156: repeated on node 1, Deposit at position 2: its key Caller("pay") is already in the commit at 1
-scenario=same_key_another_write_is_a_typed_conflict seed=0 commit=52dfe235ccbe087bf51a67b348512bda8ce381d4 assertion=transition 134: contested on node 1, Withdraw at position 2: its key Caller("pay") is already in the commit at 1
-scenario=a_write_without_a_key_is_refused seed=0 commit=52dfe235ccbe087bf51a67b348512bda8ce381d4 assertion=transition 86: unkeyed on node 1, Deposit at position 1: it commits under a key of 0 bytes
-scenario=keys_stay_out_of_record_state seed=0 commit=52dfe235ccbe087bf51a67b348512bda8ce381d4 assertion=transition 72: kept on node 1, Open at position 0: its commit keeps no digest of its params
-scenario=a_repeat_comes_before_if_match_and_a_pin seed=0 commit=52dfe235ccbe087bf51a67b348512bda8ce381d4 assertion=transition 162: moved-on on node 1, Deposit at position 2: its key Caller("pay") is already in the commit at 1
-scenario=a_key_belongs_to_the_actor_it_reaches seed=0 commit=52dfe235ccbe087bf51a67b348512bda8ce381d4 assertion=transition 151: a repeat of "open" on here, first committed at 0, was refused: RecordExists
-scenario=follow_ons_keep_keys_of_their_own seed=0 commit=52dfe235ccbe087bf51a67b348512bda8ce381d4 assertion=transition 142: sender-one on node 1, Tell at position 1: its commit holds 1 follow-ons and 0 keys for them
-scenario=a_caller_cannot_take_a_kernel_key seed=0 commit=52dfe235ccbe087bf51a67b348512bda8ce381d4 assertion=transition 138: the commit that arms it keeps [], and a caller worked out Kernel([])
-scenario=a_kernel_move_keeps_a_digest_of_its_cause seed=0 commit=52dfe235ccbe087bf51a67b348512bda8ce381d4 assertion=transition 114: booked on node 1, kernel_commit at position 1: a kernel's commit keeps a key of 10 bytes
-scenario=past_the_window_a_repeat_is_new seed=0 commit=52dfe235ccbe087bf51a67b348512bda8ce381d4 assertion=transition 210: busy-1 on node 1, Deposit at position 2: its key Caller("seed-write-1") committed 0 ms before, inside the window
+scenario=a_repeat_gets_its_first_receipt seed=0 commit=75fa48b6b070faab88505fcab4fdebb5deeee4ef assertion=transition 156: repeated on node 1, Deposit at position 2: its key Caller("pay") is already in the commit at 1
+scenario=same_key_another_write_is_a_typed_conflict seed=0 commit=75fa48b6b070faab88505fcab4fdebb5deeee4ef assertion=transition 134: contested on node 1, Withdraw at position 2: its key Caller("pay") is already in the commit at 1
+scenario=a_write_without_a_key_is_refused seed=0 commit=75fa48b6b070faab88505fcab4fdebb5deeee4ef assertion=transition 86: unkeyed on node 1, Deposit at position 1: it commits under a key of 0 bytes
+scenario=keys_stay_out_of_record_state seed=0 commit=75fa48b6b070faab88505fcab4fdebb5deeee4ef assertion=transition 72: kept on node 1, Open at position 0: its commit keeps no digest of its params
+scenario=a_repeat_comes_before_if_match_and_a_pin seed=0 commit=75fa48b6b070faab88505fcab4fdebb5deeee4ef assertion=transition 162: moved-on on node 1, Deposit at position 2: its key Caller("pay") is already in the commit at 1
+scenario=a_key_belongs_to_the_actor_it_reaches seed=0 commit=75fa48b6b070faab88505fcab4fdebb5deeee4ef assertion=transition 151: a repeat of "open" on here, first committed at 0, was refused: RecordExists
+scenario=follow_ons_keep_keys_of_their_own seed=0 commit=75fa48b6b070faab88505fcab4fdebb5deeee4ef assertion=transition 142: sender-one on node 1, Tell at position 1: its commit holds 1 follow-ons and 0 keys for them
+scenario=a_caller_cannot_take_a_kernel_key seed=0 commit=75fa48b6b070faab88505fcab4fdebb5deeee4ef assertion=transition 138: the commit that arms it keeps [], and a caller worked out Kernel([])
+scenario=a_kernel_move_keeps_a_digest_of_its_cause seed=0 commit=75fa48b6b070faab88505fcab4fdebb5deeee4ef assertion=transition 114: booked on node 1, kernel_commit at position 1: a kernel's commit keeps a key of 10 bytes
+scenario=past_the_window_a_repeat_is_new seed=0 commit=75fa48b6b070faab88505fcab4fdebb5deeee4ef assertion=transition 210: busy-1 on node 1, Deposit at position 2: its key Caller("seed-write-1") committed 0 ms before, inside the window
 
 A scenario stops at the first thing it holds that fails, so each ran only as far as the line above. What its script asks after that has not run, and the builder is the first to meet it. If a scenario is wrong, say so.
 
