@@ -147,6 +147,9 @@ refused   by both  a_helper_repeats_a_selector: Rust 0 Term; Lean reader refuses
 refused   by both  a_rule_proven_through_that_helper: Rust 10 LemmaNotHeld; Lean accepts = false; refused at the same command, 10
 refused   by both  a_binder_quoted_true_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
 refused   by both  a_rule_proven_through_a_quoted_binder: Rust 2 LemmaNotHeld; Lean accepts = false; refused at the same command, 2
+not held  by Rust  a_lemma_read_over_other_declarations: 2 LemmaNotHeld, citing three_truths_cannot_differ
+not held  by Rust  another_checkers_lemma_is_no_lemma: 1 LemmaNotHeld, citing no_number_is_both
+not held  by Rust  a_lemma_read_over_another_datatype: 1 LemmaNotHeld, citing every_row_no_solver_reaches
 ok  line 5: rust=passes
 ok  line 6: rust=passes
 ok  line 7: rust=passes
