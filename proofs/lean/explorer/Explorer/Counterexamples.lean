@@ -258,6 +258,34 @@ theorem bytes_budget_can_hide_a_violation :
     ended (search flags (countingStore 3) bothDone ⟨10, 100, .perRule, 4⟩) = .found := by
   decide
 
+theorem countingStore_holds_every_state (perState : Nat) (states seen : List Flags) :
+    (states.foldl (fun seen state => (countingStore perState).insert state seen) seen).length =
+      states.length + seen.length := by
+  induction states generalizing seen with
+  | nil => simp
+  | cons head rest ih =>
+    simp only [List.foldl_cons, ih, List.length_cons]
+    simp only [countingStore, List.length_cons]
+    omega
+
+/-- A store that really counts can meet `Store.RoomForBytes`: at 3 bytes a state, a budget of 4 has room
+for anything. -/
+theorem countingStore_has_room (states : List Flags) : (countingStore 3).RoomForBytes 4 states := by
+  intro chosen someStored _ _
+  have some : 0 < chosen.length := List.length_pos_iff.mpr someStored
+  have holds := countingStore_holds_every_state 3 chosen []
+  simp only [List.length_nil, Nat.add_zero] at holds
+  show ((countingStore 3).holding chosen).length * 3 < chosen.length * 4
+  rw [Store.holding, show (countingStore 3).empty = [] from rfl, holds]
+  omega
+
+/-- `search_finds_a_violation_within_its_bounds`, every assumption met, with the bytes really counted. -/
+theorem search_finds_this_violation_with_bytes_counted :
+    ∃ trail, (search flags (countingStore 3) bothDone ⟨2, 8, .perRule, 4⟩).ending = .foundViolation trail :=
+  search_finds_a_violation_within_its_bounds (countingStore_is_lawful 3) both_done_within_two rfl
+    (Nat.le_refl _) (statesWithin := everyFlags) (fun other _ => every_flags_listed other) (by decide)
+    (countingStore_has_room _)
+
 /-- The states budget, named as what it stands for. -/
 theorem states_budget_names_itself :
     budgetNamed (search flags worstTable nothingBad ⟨10, 2, .perApp, 1⟩) = some (.states .perApp) ∧

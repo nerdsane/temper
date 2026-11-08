@@ -54,16 +54,18 @@ impl Hash {
 /// The SHA-256 of these bytes.
 pub fn sha256(bytes: &[u8]) -> Hash {
     let mut message = bytes.to_vec();
-    let bits = (bytes.len() as u64).wrapping_mul(u64::from(u8::BITS));
+    let bits = u64::try_from(bytes.len())
+        .unwrap_or(u64::MAX)
+        .wrapping_mul(u64::from(u8::BITS));
     // A one bit, then zeros up to where the length still fits in the last block.
-    let room = PADDING.len() - size_of::<u64>();
-    let used = bytes.as_chunks::<{ PADDING.len() }>().1.len() + 1;
+    let room = PADDING.len().saturating_sub(size_of::<u64>());
+    let used = bytes.as_chunks::<{ PADDING.len() }>().1.len().saturating_add(1);
     let zeros = if used <= room {
-        room - used
+        room.saturating_sub(used)
     } else {
-        PADDING.len() + room - used
+        PADDING.len().saturating_add(room).saturating_sub(used)
     };
-    message.extend(PADDING.iter().take(1 + zeros));
+    message.extend(PADDING.iter().take(zeros.saturating_add(1)));
     message.extend(bits.to_be_bytes());
 
     let mut state = START;
@@ -78,7 +80,7 @@ pub fn sha256(bytes: &[u8]) -> Hash {
 }
 
 fn one_block(state: [u32; START.len()], block: &[u8; PADDING.len()]) -> [u32; START.len()] {
-    let mut schedule: Vec<u32> = Vec::with_capacity(ROUNDS.len());
+    let mut schedule: Vec<u32> = Vec::new();
     for word in block.as_chunks::<{ size_of::<u32>() }>().0 {
         schedule.push(u32::from_be_bytes(*word));
     }

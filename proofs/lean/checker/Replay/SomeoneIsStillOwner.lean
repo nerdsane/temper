@@ -28,12 +28,12 @@ def t13 : Term := (.bind .forall_ ⟨"u", (.sort "U")⟩ t12)
 def t14 : Term := (.app .not [t10])
 def t15 : Term := (.app .not [t14])
 def t16 : Term := (.app .or [t15, t11])
-def t17 : Term := (.app .and [])
-def t18 : Term := (.app .and [t14, t6])
-def t19 : Term := (.app .not [t18])
-def t20 : Term := (.bind .forall_ ⟨"u", (.sort "U")⟩ t19)
-def t21 : Term := (.app .not [t20])
-def t22 : Term := (.bind .exists_ ⟨"u", (.sort "U")⟩ t18)
+def t17 : Term := (.app .and [t14, t6])
+def t18 : Term := (.app .not [t17])
+def t19 : Term := (.bind .forall_ ⟨"u", (.sort "U")⟩ t18)
+def t20 : Term := (.app .not [t19])
+def t21 : Term := (.bind .exists_ ⟨"u", (.sort "U")⟩ t17)
+def t22 : Term := (.app .eq [t21, t20])
 def t23 : Term := (.app .not [t5])
 def t24 : Term := (.app .and [t23, t6])
 def t25 : Term := (.app .eq [t2, t0])
@@ -41,6 +41,11 @@ def t26 : Term := (.app .not [t1])
 def t27 : Term := (.app .or [t25, t26])
 def t28 : Term := (.app .not [t27])
 def t29 : Term := (.app .or [t25, t26, t28])
+def t30 : Term := (.app .list [.false_, .true_])
+def t31 : Term := (.app .list [t1, t25])
+def t32 : Term := (.app .list [t0])
+def t33 : Term := (.app .list [.true_, .false_])
+def t34 : Term := (.app .list [t27, t13])
 
 def assertions : List Term := [t1, t4, t9]
 
@@ -51,17 +56,17 @@ def proof : List Line := [
   .apply .boolDoubleNotElim [] [t13],
   .apply .refl [] [t11],
   .apply .boolDoubleNotElim [] [t10],
-  .apply .cong [5, 4] [t16],
-  .apply .boolAndDeMorgan [] [t14, t6, t17],
+  .apply .naryCong [5, 4] [t16],
+  .apply .boolAndDeMorgan [] [t14, t6, .true_],
   .apply .trans [7, 6] [],
   .congUnderBinder .forall_ ⟨"u", (.sort "U")⟩ 8,
-  .apply .cong [9] [t21],
+  .apply .cong [9] [t20],
   .apply .existsElim [] [t22],
   .apply .trans [11, 10] [],
   .apply .refl [] [t6],
-  .apply .eqSymmRewrite [] [(.var ⟨"u", (.sort "U")⟩), t2],
+  .apply .eqSymm [] [(.var ⟨"u", (.sort "U")⟩), t2],
   .apply .cong [14] [t23],
-  .apply .cong [15, 13] [t24],
+  .apply .naryCong [15, 13] [t24],
   .apply .iteThenFalse [] [t5, t6],
   .apply .trans [17, 16] [],
   .congUnderBinder .exists_ ⟨"u", (.sort "U")⟩ 18,
@@ -72,20 +77,16 @@ def proof : List Line := [
   .apply .symm [1] [],
   .apply .cnfOrPos [] [t27],
   .apply .reordering [25] [t29],
-  .apply .resolution [26, 0] [.false_, t1],
-  .apply .resolution [27, 24] [.true_, t25],
-  .apply .reordering [28] [t28],
+  .apply .chainMResolution [26, 0, 24] [t28, t30, t31],
   .assume t13,
-  .apply .instantiate [23] [t0],
-  .scope t13 31,
-  .apply .processScope [32] [t27, t13],
-  .apply .impliesElim [33] [],
-  .apply .resolution [34, 29] [.true_, t27],
-  .apply .resolution [35, 23] [.false_, t13],
-  .apply .reordering [36] [.false_]]
+  .apply .instantiate [23] [t32],
+  .scope t13 29,
+  .apply .processScope [30] [t27],
+  .apply .impliesElim [31] [],
+  .apply .chainMResolution [32, 27, 23] [.false_, t33, t34]]
 
 /-- The checker accepts cvc5's proof that these assertions can't all hold. -/
-theorem accepted : accepts signature assertions .false_ proof = true := by
+theorem accepted : accepts signature [] assertions .false_ proof = true := by
   decide +kernel
 
 end Checker.Replay.SomeoneIsStillOwner

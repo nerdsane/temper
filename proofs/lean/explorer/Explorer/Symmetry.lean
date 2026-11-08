@@ -12,7 +12,7 @@ reaches, in `count` moves, exactly the canonical forms of what the real system r
 moves. So no violation is lost, none is made up, and the depth printed is the real depth.
 
 The Lean here takes `rename` as given. Whether an app's real step and rule do ignore renaming is what
-`RenamingsAreHarmless` assumes, and `Explorer/Examples.lean` shows what goes wrong when one doesn't.
+`RenamingsAreHarmless` assumes, and `Explorer/Counterexamples.lean` shows what goes wrong when one doesn't.
 
 A run the canonical search stores replays through `sys.canonically canon`, not through `sys`: each of
 its steps may rename the records. `canonical_state_is_real` says a real run of the same length exists,

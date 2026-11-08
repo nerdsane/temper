@@ -224,12 +224,12 @@ pub fn judge_claims(
     let mut answered = 0_usize;
     for line in finished.output.lines() {
         match line.trim() {
-            "unsat" => judged.follows += 1,
-            "unknown" => judged.no_answer += 1,
+            "unsat" => judged.follows = judged.follows.saturating_add(1),
+            "unknown" => judged.no_answer = judged.no_answer.saturating_add(1),
             "sat" => return Ok(Err(answered)),
             _ => return Err(SolverFailure::NoAnswer),
         }
-        answered += 1;
+        answered = answered.saturating_add(1);
     }
     if answered != claims.len() {
         return Err(SolverFailure::NoAnswer);
@@ -240,9 +240,10 @@ pub fn judge_claims(
 /// A variable's name for a solver: its id keeps two sorts of one name apart, and a prefix keeps it from
 /// any name the question declared.
 fn constant_name(terms: &Terms, term: TermId) -> Result<String, SolverFailure> {
-    let name = match terms.node(term).map_err(|_| SolverFailure::NoAnswer)? {
-        Node::Var { name, .. } => terms.name_text(*name).unwrap_or_default(),
-        _ => "witness",
+    let name = if let Node::Var { name, .. } = terms.node(term).map_err(|_| SolverFailure::NoAnswer)? {
+        terms.name_text(*name).unwrap_or_default()
+    } else {
+        "witness"
     };
     Ok(format!("v{term:?}_{name}").replace(['(', ')'], "_"))
 }
@@ -525,12 +526,13 @@ impl<'a> Translation<'a> {
     /// A quantifier's variables, written `((x Sort) ..)`. The solver writes them as a list it may have
     /// named, of variables it may have named.
     fn binder(&self, binder: &Sexp<'a>) -> Result<Sexp<'a>, Why> {
-        let items = match binder {
-            Sexp::Word(name) => self.lists.get(name).ok_or(Why::Unsupported)?.as_slice(),
-            _ => match binder.list() {
+        let items = if let Sexp::Word(name) = binder {
+            self.lists.get(name).ok_or(Why::Unsupported)?.as_slice()
+        } else {
+            match binder.list() {
                 Some([Sexp::Word("@list"), items @ ..]) => items,
                 _ => return Err(Why::Unsupported),
-            },
+            }
         };
         let mut bound = Vec::new();
         for item in items {

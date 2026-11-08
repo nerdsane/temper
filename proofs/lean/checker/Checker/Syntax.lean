@@ -31,9 +31,12 @@ structure Var where
   ty : Ty
   deriving DecidableEq, Repr
 
-/-- What a term can apply. A declared constant is a `symbol` with no arguments. -/
+/-- What a term can apply. A declared constant is a `symbol` with no arguments. `purify t` is a
+solver's name for `t`, standing for its value. `list` holds a list argument of a step, and no formula
+may hold one: it has no sort. -/
 inductive Head where
-  | not | and | or | implies | eq | ite
+  | not | and | or | implies | xor | eq | distinct | ite
+  | purify | list
   | add | sub | neg | mul | lt | le | gt | ge
   | select | store
   | symbol (name : Name)
@@ -101,7 +104,10 @@ instance : DecidableEq Term := fun a b =>
 @[match_pattern] abbrev and (fs : List Term) : Term := .app .and fs
 @[match_pattern] abbrev or (fs : List Term) : Term := .app .or fs
 @[match_pattern] abbrev implies (a b : Term) : Term := .app .implies [a, b]
+@[match_pattern] abbrev xor (a b : Term) : Term := .app .xor [a, b]
 @[match_pattern] abbrev eq (a b : Term) : Term := .app .eq [a, b]
+@[match_pattern] abbrev purify (t : Term) : Term := .app .purify [t]
+@[match_pattern] abbrev list (ts : List Term) : Term := .app .list ts
 @[match_pattern] abbrev ite (c a b : Term) : Term := .app .ite [c, a, b]
 @[match_pattern] abbrev add (ts : List Term) : Term := .app .add ts
 @[match_pattern] abbrev sub (a b : Term) : Term := .app .sub [a, b]
