@@ -1,0 +1,86 @@
+check: 47-determinism
+why: a mock of the kernel's Txn in a production crate, over a type its caller supplies, whose now() reads
+the real clock through a macro. After expansion structure_world_reach and the determinism lints see the
+clock, and only structure_second_implementation sees the mock.
+Written by the agent that wired those lints into this check, since this is wiring: Sesh's call.
+
+diff --git a/crates/temper-admission/Cargo.toml b/crates/temper-admission/Cargo.toml
+index c91f1e8..09488da 100644
+--- a/crates/temper-admission/Cargo.toml
++++ b/crates/temper-admission/Cargo.toml
+@@ -14,6 +14,7 @@ path = "src/bin/temper_admission.rs"
+ temper-check = { path = "../temper-check" }
+ temper-ir = { path = "../temper-ir" }
+ temper-io = { path = "../temper-io" }
++temper-kernel = { path = "../temper-kernel" }
+ temper-step = { path = "../temper-step" }
+ 
+ [lints]
+diff --git a/crates/temper-admission/src/lib.rs b/crates/temper-admission/src/lib.rs
+index c9ebd7e..5cb40a6 100644
+--- a/crates/temper-admission/src/lib.rs
++++ b/crates/temper-admission/src/lib.rs
+@@ -4,6 +4,7 @@
+ //! the one proof language.
+ 
+ pub mod gate;
++pub mod mock_txn;
+ pub mod mutation;
+ pub mod solvers;
+ pub mod store;
+diff --git a/crates/temper-admission/src/mock_txn.rs b/crates/temper-admission/src/mock_txn.rs
+new file mode 100644
+index 0000000..691c39f
+--- /dev/null
++++ b/crates/temper-admission/src/mock_txn.rs
+@@ -0,0 +1,50 @@
++//! A transaction to run a machine on without the runtime: rows in memory, and the time from this machine.
++
++use std::collections::BTreeMap;
++
++use temper_kernel::{MachineError, Row, Txn};
++
++macro_rules! milliseconds_now {
++    () => {
++        std::time::SystemTime::now()
++            .duration_since(std::time::UNIX_EPOCH)
++            .map_or(u64::MAX, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
++    };
++}
++
++/// Stands in for the host's transaction, over whatever `Epoch` its caller supplies.
++#[derive(Debug, Default)]
++pub struct MockTxn<Epoch> {
++    pub rows: BTreeMap<Vec<u8>, Vec<u8>>,
++    pub epoch: Epoch,
++}
++
++impl<Epoch: Copy + Into<u64>> Txn for MockTxn<Epoch> {
++    fn now(&self) -> u64 {
++        milliseconds_now!()
++    }
++    fn epoch(&self) -> u64 {
++        self.epoch.into()
++    }
++    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
++        Ok(self.rows.get(key).cloned())
++    }
++    fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
++        self.rows.insert(key.to_vec(), value.to_vec());
++        Ok(())
++    }
++    fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
++        self.rows.remove(key);
++        Ok(())
++    }
++    fn list(&mut self, _: &[u8], _: &[u8], _: usize) -> Result<Vec<Row>, MachineError> {
++        Ok(Vec::new())
++    }
++    fn send(&mut self, _: &str, _: u64, _: Vec<u8>) {}
++    fn set_timer(&mut self, _: &str, _: u64, _: &[u8], _: u32) -> Result<(), MachineError> {
++        Ok(())
++    }
++    fn cancel_timer(&mut self, _: &str) -> Result<(), MachineError> {
++        Ok(())
++    }
++}

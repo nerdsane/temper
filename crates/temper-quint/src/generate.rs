@@ -525,7 +525,7 @@ pub fn with_generated_parts(text: &str, program: &Program<'_>) -> Result<String,
     let mut out = String::new();
     let mut copied = 0;
     for (index, module) in program.modules.iter().enumerate() {
-        if module.is_library || !core::ptr::eq(module.text, text) {
+        if module.is_library || module.text != text {
             continue;
         }
         let span = module.module.span;
