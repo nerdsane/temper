@@ -1192,10 +1192,12 @@ impl<'p, 'a> Lowering<'p, 'a> {
         let [parent, part] = arguments else {
             return self.refuse_named(module, span, Reason::WrongArgumentCount, "child_id");
         };
-        let parent = match self.lower(module, parent, env, below.child())? {
-            // A child's parent, said as the move's own record, is that record's id.
-            Held::OwnId => self.node(module, span, Ir::This, Shape::Plain, &[])?,
-            other => self.value(module, span, other)?,
+        let parent = self.lower(module, parent, env, below.child())?;
+        // A child's parent, said as the move's own record, is that record's id.
+        let parent = if matches!(parent, Held::OwnId) {
+            self.node(module, span, Ir::This, Shape::Plain, &[])?
+        } else {
+            self.value(module, span, parent)?
         };
         let part = self.lower_value(module, part, env, below.child())?;
         Ok(Held::Value(self.binary_node(module, span, BinaryOp::ChildId, &parent, &part, Shape::Plain)?))

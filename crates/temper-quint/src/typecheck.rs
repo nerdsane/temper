@@ -918,10 +918,10 @@ impl<'p, 'a> Checker<'p, 'a> {
                 self.annotation(behind, annotation, &mut BTreeMap::new(), below.child())
             }
             Some(Found::Constructor { module: behind, constructor }) => {
-                self.constructor_type(behind, constructor, span, &below)
+                self.constructor_type(behind, constructor, span, below)
             }
             Some(Found::Definition { module: behind, definition }) => {
-                self.definition_use(module, behind, definition, name.last().text, span, &below)
+                self.definition_use(module, behind, definition, name.last().text, span, below)
             }
         }
     }
@@ -993,7 +993,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         let mut fields = BTreeMap::new();
         fields.insert(field.to_string(), held.clone());
         let tail = self.unifier.fresh_tail();
-        self.unify(module, span, of, &Ty::Record(Row { fields, tail }), &below)?;
+        self.unify(module, span, of, &Ty::Record(Row { fields, tail }), below)?;
         Ok(held)
     }
 
@@ -1169,18 +1169,18 @@ impl<'p, 'a> Checker<'p, 'a> {
             | BinaryOperator::Less
             | BinaryOperator::GreaterOrEqual
             | BinaryOperator::LessOrEqual => {
-                self.unify(module, span, left, right, &below)?;
+                self.unify(module, span, left, right, below)?;
                 let is_a_moment = matches!(
                     self.unifier.shallow(left),
                     Ty::Nominal(Nominal::Time | Nominal::Millis, _)
                 );
                 if !is_a_moment {
-                    self.unify(module, span, &Ty::Int, left, &below)?;
+                    self.unify(module, span, &Ty::Int, left, below)?;
                 }
                 Ok(Ty::Bool)
             }
             BinaryOperator::NotEqual | BinaryOperator::Equal => {
-                self.unify(module, span, left, right, &below)?;
+                self.unify(module, span, left, right, below)?;
                 Ok(Ty::Bool)
             }
             BinaryOperator::And

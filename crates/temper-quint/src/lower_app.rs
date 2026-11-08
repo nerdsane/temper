@@ -40,6 +40,9 @@ use crate::shape::in_marked_part;
 type Ir = temper_ir::kinds::expr::Expr;
 type IrType = temper_ir::values::Type;
 
+/// A move value: the action it names, its keys, and the module that declares it, if this file does.
+type MoveValue = (Name, BTreeMap<Name, Ir>, Option<usize>);
+
 /// A template's text is in the file: this keeps its prefix and hash for the sheet (S-IR-01).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TemplateUse {
@@ -94,6 +97,21 @@ struct Reading<'p, 'a> {
     quint_moves: BTreeMap<&'a str, Name>,
     /// Each published action's constructor, and its wire name.
     imported_moves: BTreeMap<String, Name>,
+}
+
+/// A call on a child's table: which operator, on what table, at what key, with what row.
+fn table_call<'a>(expr: &'a Expr<'a>) -> Option<(&'a str, &'a Expr<'a>, &'a Expr<'a>, &'a Expr<'a>)> {
+    if let ExprKind::MethodCall { receiver, operator, arguments } = &expr.kind
+        && let [key, row] = arguments.as_slice()
+    {
+        return Some((operator.last().text, receiver, key, row));
+    }
+    if let ExprKind::Call { operator, arguments } = &expr.kind
+        && let [table, key, row] = arguments.as_slice()
+    {
+        return Some((operator.last().text, table, key, row));
+    }
+    None
 }
 
 fn is_authored(module: &Indexed<'_>) -> bool {
@@ -994,73 +1012,69 @@ impl<'p, 'a> Reading<'p, 'a> {
         out: &mut Vec<Require>,
     ) -> Result<(), Refusal> {
         let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
-        match &expr.kind {
-            ExprKind::Boolean(true) => Ok(()),
-            ExprKind::AndBlock(items) => {
-                for item in items {
-                    self.guard_chain(module, item, env, below.child(), out)?;
-                }
-                Ok(())
-            }
-            ExprKind::Binary { operator: BinaryOperator::And, left, right } => {
-                self.guard_chain(module, left, env, below.child(), out)?;
-                self.guard_chain(module, right, env, below.child(), out)
-            }
-            ExprKind::Call { operator, arguments } => {
-                let named = operator.last().text;
-                if named == "and" && operator.as_plain().is_some() {
-                    for item in arguments {
-                        self.guard_chain(module, item, env, below.child(), out)?;
-                    }
-                    return Ok(());
-                }
-                match self.program().find_value(module, operator) {
-                    Some(Found::Definition { module: behind, .. })
-                        if named == "require" && self.program().is_from_library(behind) =>
-                    {
-                        let [condition, sentence] = arguments.as_slice() else {
-                            return self.lowering.refuse(module, expr.span, Reason::GuardNotAChain);
-                        };
-                        let Some(sentence) = text_of(sentence) else {
-                            return self.lowering.refuse(module, sentence.span, Reason::SentenceNotLiteral);
-                        };
-                        let condition = self.lowering.lower_value(module, condition, env, below.child())?;
-                        out.push(Require {
-                            condition: condition.expr,
-                            sentence: Sentence(sentence.to_string()),
-                        });
-                        Ok(())
-                    }
-                    Some(Found::Definition { module: behind, definition }) => {
-                        self.lowering.used.insert((behind, named));
-                        let Some(body) = &definition.body else {
-                            return self.lowering.refuse(module, expr.span, Reason::GuardNotAChain);
-                        };
-                        let parameters = parameter_names(definition);
-                        if parameters.len() != arguments.len() {
-                            return self.lowering.refuse(module, expr.span, Reason::WrongArgumentCount);
-                        }
-                        let mut inner: Env<'a> = Vec::new();
-                        for (parameter, argument) in parameters.iter().zip(arguments) {
-                            let held = self.lowering.lower(module, argument, env, below.child())?;
-                            if let Some(name) = parameter {
-                                inner.push((name, held));
-                            }
-                        }
-                        self.guard_chain(behind, body, &inner, below.child(), out)
-                    }
-                    Some(_) | None => self.lowering.refuse(module, expr.span, Reason::GuardNotAChain),
-                }
-            }
-            ExprKind::Let { definitions, body } => {
-                let mut inner = env.clone();
-                for definition in definitions {
-                    self.bind_let(module, definition, &mut inner, below.child())?;
-                }
-                self.guard_chain(module, body, &inner, below.child(), out)
-            }
-            _ => self.lowering.refuse(module, expr.span, Reason::GuardNotAChain),
+        if matches!(expr.kind, ExprKind::Boolean(true)) {
+            return Ok(());
         }
+        if let ExprKind::AndBlock(items) = &expr.kind {
+            for item in items {
+                self.guard_chain(module, item, env, below.child(), out)?;
+            }
+            return Ok(());
+        }
+        if let ExprKind::Binary { operator: BinaryOperator::And, left, right } = &expr.kind {
+            self.guard_chain(module, left, env, below.child(), out)?;
+            return self.guard_chain(module, right, env, below.child(), out);
+        }
+        if let ExprKind::Let { definitions, body } = &expr.kind {
+            let mut inner = env.clone();
+            for definition in definitions {
+                self.bind_let(module, definition, &mut inner, below.child())?;
+            }
+            return self.guard_chain(module, body, &inner, below.child(), out);
+        }
+        let ExprKind::Call { operator, arguments } = &expr.kind else {
+            return self.lowering.refuse(module, expr.span, Reason::GuardNotAChain);
+        };
+        let named = operator.last().text;
+        if named == "and" && operator.as_plain().is_some() {
+            for item in arguments {
+                self.guard_chain(module, item, env, below.child(), out)?;
+            }
+            return Ok(());
+        }
+        let Some(Found::Definition { module: behind, definition }) = self.program().find_value(module, operator) else {
+            return self.lowering.refuse(module, expr.span, Reason::GuardNotAChain);
+        };
+        if named == "require" && self.program().is_from_library(behind) {
+            let [condition, sentence] = arguments.as_slice() else {
+                return self.lowering.refuse(module, expr.span, Reason::GuardNotAChain);
+            };
+            let Some(sentence) = text_of(sentence) else {
+                return self.lowering.refuse(module, sentence.span, Reason::SentenceNotLiteral);
+            };
+            let condition = self.lowering.lower_value(module, condition, env, below.child())?;
+            out.push(Require {
+                condition: condition.expr,
+                sentence: Sentence(sentence.to_string()),
+            });
+            return Ok(());
+        }
+        self.lowering.used.insert((behind, named));
+        let Some(body) = &definition.body else {
+            return self.lowering.refuse(module, expr.span, Reason::GuardNotAChain);
+        };
+        let parameters = parameter_names(definition);
+        if parameters.len() != arguments.len() {
+            return self.lowering.refuse(module, expr.span, Reason::WrongArgumentCount);
+        }
+        let mut inner: Env<'a> = Vec::new();
+        for (parameter, argument) in parameters.iter().zip(arguments) {
+            let held = self.lowering.lower(module, argument, env, below.child())?;
+            if let Some(name) = parameter {
+                inner.push((name, held));
+            }
+        }
+        self.guard_chain(behind, body, &inner, below.child(), out)
     }
 
     fn bind_let(
@@ -1192,22 +1206,13 @@ impl<'p, 'a> Reading<'p, 'a> {
         effects: &mut Vec<Effect>,
     ) -> Result<(), Refusal> {
         let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
-        let (operator, table, key, row): (&str, &'a Expr<'a>, &'a Expr<'a>, &'a Expr<'a>) = match &expr.kind {
-            ExprKind::MethodCall { receiver, operator, arguments } => match arguments.as_slice() {
-                [key, row] => (operator.last().text, &**receiver, key, row),
-                _ => return self.lowering.refuse(module, expr.span, Reason::NextNotAView),
-            },
-            ExprKind::Call { operator, arguments } => match arguments.as_slice() {
-                [table, key, row] => (operator.last().text, table, key, row),
-                _ => return self.lowering.refuse(module, expr.span, Reason::NextNotAView),
-            },
-            _ => {
-                let held = self.lowering.lower_value(module, expr, env, below.child())?;
-                if held.expr == Ir::Table(child.clone()) {
-                    return Ok(());
-                }
-                return self.lowering.refuse(module, expr.span, Reason::NextNotAView);
+        let called = table_call(expr);
+        let Some((operator, table, key, row)) = called else {
+            let held = self.lowering.lower_value(module, expr, env, below.child())?;
+            if held.expr == Ir::Table(child.clone()) {
+                return Ok(());
             }
+            return self.lowering.refuse(module, expr.span, Reason::NextNotAView);
         };
         self.child_effects(module, child, table, env, below.child(), effects)?;
         let key = self.lowering.lower_value(module, key, env, below.child())?;
@@ -1255,47 +1260,43 @@ impl<'p, 'a> Reading<'p, 'a> {
                 field: field.clone(),
             })
         };
-        match &expr.kind {
-            ExprKind::Record { spread, fields } => {
-                let mut changed = match spread {
-                    Some(spread) => self.next_fields(module, record, identity, spread, env, below.child())?,
-                    None => BTreeMap::new(),
-                };
-                for field in fields {
-                    let name = self.lowering.field_wire(record, field.label.text, module, field.label.span)?;
-                    let value = self.lowering.lower_value(module, &field.value, env, below.child())?;
-                    if field_of_identity(&name).as_ref() == Some(&value.expr) {
-                        changed.remove(&name);
-                    } else {
-                        changed.insert(name, value);
-                    }
-                }
-                Ok(changed)
-            }
-            ExprKind::If { branches, otherwise } => {
-                let mut result = self.next_fields(module, record, identity, otherwise, env, below.child())?;
-                for branch in branches.iter().rev() {
-                    let condition = self.lowering.lower_value(module, &branch.condition, env, below.child())?;
-                    let then = self.next_fields(module, record, identity, &branch.then, env, below.child())?;
-                    result = self.merge_branches(module, expr.span, &condition, then, result, &field_of_identity)?;
-                }
-                Ok(result)
-            }
-            ExprKind::Let { definitions, body } => {
-                let mut inner = env.clone();
-                for definition in definitions {
-                    self.bind_let(module, definition, &mut inner, below.child())?;
-                }
-                self.next_fields(module, record, identity, body, &inner, below.child())
-            }
-            _ => {
-                let held = self.lowering.lower_value(module, expr, env, below.child())?;
-                if identity == Some(&held.expr) {
-                    Ok(BTreeMap::new())
+        if let ExprKind::Record { spread, fields } = &expr.kind {
+            let mut changed = match spread {
+                Some(spread) => self.next_fields(module, record, identity, spread, env, below.child())?,
+                None => BTreeMap::new(),
+            };
+            for field in fields {
+                let name = self.lowering.field_wire(record, field.label.text, module, field.label.span)?;
+                let value = self.lowering.lower_value(module, &field.value, env, below.child())?;
+                if field_of_identity(&name).as_ref() == Some(&value.expr) {
+                    changed.remove(&name);
                 } else {
-                    self.lowering.refuse(module, expr.span, Reason::NextNotAView)
+                    changed.insert(name, value);
                 }
             }
+            return Ok(changed);
+        }
+        if let ExprKind::If { branches, otherwise } = &expr.kind {
+            let mut result = self.next_fields(module, record, identity, otherwise, env, below.child())?;
+            for branch in branches.iter().rev() {
+                let condition = self.lowering.lower_value(module, &branch.condition, env, below.child())?;
+                let then = self.next_fields(module, record, identity, &branch.then, env, below.child())?;
+                result = self.merge_branches(module, expr.span, &condition, then, result, &field_of_identity)?;
+            }
+            return Ok(result);
+        }
+        if let ExprKind::Let { definitions, body } = &expr.kind {
+            let mut inner = env.clone();
+            for definition in definitions {
+                self.bind_let(module, definition, &mut inner, below.child())?;
+            }
+            return self.next_fields(module, record, identity, body, &inner, below.child());
+        }
+        let held = self.lowering.lower_value(module, expr, env, below.child())?;
+        if identity == Some(&held.expr) {
+            Ok(BTreeMap::new())
+        } else {
+            self.lowering.refuse(module, expr.span, Reason::NextNotAView)
         }
     }
 
@@ -1357,23 +1358,23 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             return Ok(());
         }
-        match &expr.kind {
-            ExprKind::MethodCall { receiver, operator, arguments } if operator.last().text == "concat" => {
-                self.read_follows(module, receiver, env, below.child(), out)?;
-                for argument in arguments {
-                    self.read_follows(module, argument, env, below.child(), out)?;
-                }
-                Ok(())
+        if let ExprKind::MethodCall { receiver, operator, arguments } = &expr.kind
+            && operator.last().text == "concat"
+        {
+            self.read_follows(module, receiver, env, below.child(), out)?;
+            for argument in arguments {
+                self.read_follows(module, argument, env, below.child(), out)?;
             }
-            ExprKind::Let { definitions, body } => {
-                let mut inner = env.clone();
-                for definition in definitions {
-                    self.bind_let(module, definition, &mut inner, below.child())?;
-                }
-                self.read_follows(module, body, &inner, below.child(), out)
-            }
-            _ => self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral),
+            return Ok(());
         }
+        if let ExprKind::Let { definitions, body } = &expr.kind {
+            let mut inner = env.clone();
+            for definition in definitions {
+                self.bind_let(module, definition, &mut inner, below.child())?;
+            }
+            return self.read_follows(module, body, &inner, below.child(), out);
+        }
+        self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral)
     }
 
     fn read_follow(
@@ -1518,15 +1519,14 @@ impl<'p, 'a> Reading<'p, 'a> {
         })
     }
 
-    /// A move value: the action its constructor names, its keys, and the module that declares it, if this file
-    /// does.
+    /// A move value, read off its constructor.
     fn read_move_value(
         &mut self,
         module: usize,
         expr: &'a Expr<'a>,
         env: &Env<'a>,
         depth: DepthLeft,
-    ) -> Result<(Name, BTreeMap<Name, Ir>, Option<usize>), Refusal> {
+    ) -> Result<MoveValue, Refusal> {
         let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
         let Some((label, payload)) = constructor_of(expr) else {
             return self.lowering.refuse(module, expr.span, Reason::MoveValueNotLiteral);
@@ -1557,29 +1557,28 @@ impl<'p, 'a> Reading<'p, 'a> {
     fn read_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<OutcomePaths, Refusal> {
         let mut paths = OutcomePaths::default();
         // A `pure val` of paths, by its name, is as literal as what it holds.
-        let expr = match &expr.kind {
-            ExprKind::Name(name) if name.last().text != "no_paths" => match self.program().find_value(module, name) {
-                Some(Found::Definition { module: behind, definition }) => match &definition.body {
-                    Some(body) => {
-                        self.lowering.used.insert((behind, name.last().text));
-                        body
-                    }
-                    None => return self.not_literal(module, expr.span, "paths"),
-                },
-                Some(_) | None => return self.not_literal(module, expr.span, "paths"),
-            },
-            _ => expr,
-        };
-        let fields = match &expr.kind {
-            ExprKind::Name(name) if name.last().text == "no_paths" => return Ok(paths),
-            ExprKind::Record { spread: None, fields } => fields,
-            ExprKind::Record { spread: Some(spread), fields }
-                if matches!(&spread.kind, ExprKind::Name(name) if name.last().text == "no_paths") =>
-            {
-                fields
+        let mut expr = expr;
+        if let ExprKind::Name(name) = &expr.kind {
+            if name.last().text == "no_paths" {
+                return Ok(paths);
             }
-            _ => return self.not_literal(module, expr.span, "paths"),
+            let Some(Found::Definition { module: behind, definition }) = self.program().find_value(module, name) else {
+                return self.not_literal(module, expr.span, "paths");
+            };
+            let Some(body) = &definition.body else {
+                return self.not_literal(module, expr.span, "paths");
+            };
+            self.lowering.used.insert((behind, name.last().text));
+            expr = body;
+        }
+        let ExprKind::Record { spread, fields } = &expr.kind else {
+            return self.not_literal(module, expr.span, "paths");
         };
+        if let Some(spread) = spread
+            && !matches!(&spread.kind, ExprKind::Name(name) if name.last().text == "no_paths")
+        {
+            return self.not_literal(module, expr.span, "paths");
+        }
         for field in fields {
             let chosen = match constructor_of(&field.value) {
                 Some(("None", None)) => None,
