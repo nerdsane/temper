@@ -200,8 +200,9 @@ pub enum Step {
     NetAnswer(u64),
     /// From now on this node's disk loses what it syncs, or stops losing it.
     LoseSyncs(u64, bool),
-    /// This commit runs on a disk that fails after so many writes, and the node dies with it.
-    CrashInCommit(u64, u64, u32),
+    /// This disk work runs on a disk that fails after so many changes, and the node dies with it. With
+    /// a seed the machine loses power, and otherwise a process dies.
+    CrashInWork(u64, u64, u32, Option<u64>),
     /// A second copy of a frame is on its way.
     NetCopy(u64),
     /// A frame reaches its node ahead of earlier ones on its connection.
@@ -233,6 +234,8 @@ pub enum Harm {
     KilledRecovering,
     /// A write of a commit failed, and the node died with it.
     DiedInCommit,
+    /// A change to the disk failed in other work, and the node died with it.
+    DiedInWork,
     /// A holder woke with time gone by that it had not seen.
     HolderStalled,
     /// A store's reply was lost after it applied the request.
@@ -279,10 +282,12 @@ pub struct Landed {
     pub recovering: bool,
 }
 
-/// A crash that came inside a commit: the commit's writes that landed before the one that failed.
+/// A crash that came inside a piece of disk work: what work it was, and the changes to the disk that
+/// landed before the one that failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CommitCrash {
+pub struct WorkCrash {
     pub node: u64,
+    pub kind: exec::JobKind,
     pub writes_landed: u64,
 }
 
@@ -513,8 +518,8 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     pub coverage: BTreeSet<&'static str>,
     /// What faults did, in order.
     pub landed: Vec<Landed>,
-    /// Each crash that came inside a commit, in order.
-    pub commit_crashes: Vec<CommitCrash>,
+    /// Each crash that came inside a piece of work, in order.
+    pub work_crashes: Vec<WorkCrash>,
     /// The most writes any commit took.
     pub largest_commit_writes: u64,
     _run: RunGuard,
@@ -601,7 +606,7 @@ impl<A: Actor> Cluster<A> {
             stored: vec![],
             coverage: BTreeSet::new(),
             landed: vec![],
-            commit_crashes: vec![],
+            work_crashes: vec![],
             largest_commit_writes: 0,
             _run: begin_run(0).expect("one simulator run at a time"),
         }
@@ -1318,23 +1323,28 @@ impl<A: Actor> Cluster<A> {
                     .lose_syncs(on);
                 Ok(())
             }
-            Step::CrashInCommit(n, work, writes) => {
-                if self.job_kind(n, work) != Some(exec::JobKind::Commit) {
-                    return Err("no such commit".into());
-                }
+            Step::CrashInWork(n, work, writes, power_loss) => {
+                let kind = self.job_kind(n, work).ok_or("no such work")?;
                 let disk = self.disks.get(&n).ok_or("node never booted")?.clone();
                 let before = disk.writes();
                 disk.fail_after_writes(writes);
-                self.run_job(n, work)?;
+                let ran = self.run_job(n, work);
                 if disk.take_ran_out() {
-                    self.coverage.insert("a crash came inside a commit");
-                    self.commit_crashes.push(CommitCrash {
+                    self.coverage.insert("a crash came between two writes");
+                    self.work_crashes.push(WorkCrash {
                         node: n,
+                        kind,
                         writes_landed: disk.writes() - before,
                     });
-                    self.harmed(n, Harm::DiedInCommit);
+                    let harm = match kind {
+                        exec::JobKind::Commit => Harm::DiedInCommit,
+                        _ => Harm::DiedInWork,
+                    };
+                    self.harmed(n, harm);
+                } else {
+                    ran?;
                 }
-                self.die(n, None)
+                self.die(n, power_loss)
             }
             Step::NetLose(frame) => {
                 let to = self.net.frames.get(&frame).map(|f| f.to.node);

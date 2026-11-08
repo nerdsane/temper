@@ -74,7 +74,7 @@ fn sweep_one(seed: u64, count: u64, writes: u64, checks: &mut Together) -> Resul
         });
     };
     let budget = u32::try_from(writes).unwrap_or(u32::MAX);
-    sim.apply(Step::CrashInCommit(1, work, budget), checks)?;
+    sim.apply(Step::CrashInWork(1, work, budget, None), checks)?;
     let landed = sim.commit_crashes().last().copied();
     sim.apply(Step::Boot(1), checks)?;
     sim.pass(PAST_ANY_LEASE_MS, &[1, 2, 3], checks)?;

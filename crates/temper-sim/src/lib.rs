@@ -112,7 +112,7 @@ impl FaultKind {
         Some(match harm {
             Harm::Killed => Self::CrashRestart,
             Harm::KilledRecovering => return None,
-            Harm::DiedInCommit => Self::CrashInCommit,
+            Harm::DiedInCommit | Harm::DiedInWork => Self::CrashInCommit,
             Harm::LostWithDisk => Self::NodeLost,
             Harm::HolderStalled => Self::StalledHolder,
             Harm::LiveHolderReplaced => Self::Takeover,
@@ -675,7 +675,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     /// For each crash that came inside a commit, the writes that landed before the one that failed.
     #[must_use]
     pub fn commit_crashes(&self) -> Vec<u64> {
-        let crashes = self.cluster.commit_crashes.iter();
+        let crashes = self.cluster.work_crashes.iter();
         crashes.map(|crash| crash.writes_landed).collect()
     }
     /// The lease this seed drew.
@@ -924,7 +924,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 for node in up {
                     for work in self.cluster.outstanding(node).jobs {
                         if self.cluster.job_kind(node, work) == Some(JobKind::Commit) {
-                            steps.push(Step::CrashInCommit(node, work, writes));
+                            steps.push(Step::CrashInWork(node, work, writes, None));
                         }
                     }
                 }
@@ -1099,7 +1099,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     /// What the run must remember of a step.
     fn note_step(&mut self, step: &Step) {
         match step {
-            Step::Crash(n) | Step::LoseNode(n) | Step::PowerLoss(n, _) | Step::CrashInCommit(n, ..) => {
+            Step::Crash(n) | Step::LoseNode(n) | Step::PowerLoss(n, _) | Step::CrashInWork(n, ..) => {
                 self.deaths += 1;
                 self.losing_syncs.remove(n);
                 for (origin, ..) in &mut self.wakes {
@@ -1134,7 +1134,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         };
         match step {
             Step::Crash(n) if self.cluster.stopped(n) => step,
-            Step::Crash(_) | Step::CrashInCommit(..) => {
+            Step::Crash(_) | Step::CrashInWork(..) => {
                 return_an_error();
                 Step::Advance(0)
             }
