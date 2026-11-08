@@ -42,20 +42,20 @@ const KERNEL: &[Rule] = &[
 ];
 /// The crate that decides, and alone touches the operating system or the network.
 const KERNEL_WITH_IO: &[Rule] = &[NoTests, ListedReach(&[]), NoSuppression, NoPanic];
-/// A crate that decides, and goes out only through that crate. No other crate may call it
-/// unless its row says so, since through it they would go out too.
+/// A crate that decides, and goes out only through that crate, whose failures say which
+/// `ErrorKind` they were. No other crate may call it unless its row says so, since through
+/// it they would go out too.
 const THROUGH_IO: &[Rule] = &[
     NoTests,
-    NoWorld(&[]),
+    NoWorld(&[IO_FAILURE_KIND]),
     ListedReach(&[IO_CRATE]),
     NoSuppression,
     NoPanic,
 ];
-/// The same, for the install gate: its binaries call its library, and a failure from the
-/// I/O crate says which `ErrorKind` it was.
+/// The same, for the install gate, whose binaries call its library.
 const ADMISSION: &[Rule] = &[
     NoTests,
-    NoWorld(&["std::io::error::ErrorKind"]),
+    NoWorld(&[IO_FAILURE_KIND]),
     ListedReach(&["temper_admission", IO_CRATE]),
     NoSuppression,
     NoPanic,
@@ -176,6 +176,8 @@ const DETERMINISM: &str = "determinism";
 const OTHER_BINARIES: &[(&str, &str)] = &[("temper-admission", "proof_gate")];
 /// The crate that does the I/O, under its compiled name.
 const IO_CRATE: &str = "temper_io";
+/// What a failure from that crate says it was: plain data, reaching nothing.
+const IO_FAILURE_KIND: &str = "std::io::error::ErrorKind";
 /// The prefix of the runtime's crate names, and where those crates are.
 const RUNTIME: (&str, &str) = ("temperd_", "vendor/temperd/");
 /// The only `cfg` names a crate on the list may ask after. A `cfg` that evaluates false
