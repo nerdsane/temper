@@ -500,7 +500,7 @@ impl<A: Actor> Cluster<A> {
             router_log: None,
             engine_log: None,
             trace: vec![],
-            audit: Audit::default(),
+            audit: Audit::for_actor(!exec::is_test_actor::<A>()),
             notices: vec![],
             stored: vec![],
             coverage: BTreeSet::new(),

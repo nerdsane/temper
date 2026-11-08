@@ -120,8 +120,18 @@ pub struct Audit {
     last_ticket: BTreeMap<Slot, u64>,
     /// The rules for durable timers, in `timers_audit.rs`.
     pub timers: super::timers_audit::TimerAudit,
+    /// The cluster runs some other actor than the test actor. Its messages and rows say nothing
+    /// this audit can read, so it checks what holds for any actor: who may write which file, what
+    /// files rebuild to, one handler at a time on a node, tickets in order, the timer rules.
+    pub(super) opaque: bool,
 }
 impl Audit {
+    pub(super) fn for_actor(opaque: bool) -> Self {
+        Self {
+            opaque,
+            ..Self::default()
+        }
+    }
     fn reject(&mut self, violation: impl Into<String>) -> Result<(), String> {
         let violation = violation.into();
         if self.record_only {
@@ -143,6 +153,9 @@ impl Audit {
         write: bool,
         at: usize,
     ) -> Result<(), String> {
+        if self.opaque {
+            return Ok(());
+        }
         if self.calls.contains_key(&id) {
             return Err(format!("reused client ID {id}"));
         }
@@ -173,6 +186,9 @@ impl Audit {
         write: bool,
         at: usize,
     ) -> Result<(), String> {
+        if self.opaque {
+            return Ok(());
+        }
         let Some(call) = self.calls.get_mut(&id) else {
             return self.invoke(node, actor, id, write, at);
         };
@@ -206,6 +222,9 @@ impl Audit {
         if another_is_live {
             self.reject(format!("message {id} started beside a live handler"))?;
         }
+        if self.opaque {
+            return Ok(());
+        }
         if memory != Some(saved) {
             self.reject(format!(
                 "message {id} started on an instance holding {memory:?}, and saved state is {saved:?}"
@@ -226,6 +245,9 @@ impl Audit {
     /// A handler failed and rolled back. Its error waits in the gate like a reply, behind
     /// the state its text could reveal, so that is its view.
     pub(super) fn held_error(&mut self, a: &Activation, id: u64) -> Result<(), String> {
+        if self.opaque {
+            return Ok(());
+        }
         let local = self.locals.get(&(actor_prefix(&a.actor), a.epoch));
         let view = local
             .and_then(|l| l.values().next_back())
@@ -260,6 +282,9 @@ impl Audit {
     }
     /// The executor told a caller how its message ended.
     pub(super) fn outcome(&mut self, id: u64, outcome: &Outcome) -> Result<(), String> {
+        if self.opaque {
+            return Ok(());
+        }
         let call = self.calls.get(&id).ok_or("replied to an unknown call")?;
         let released = call.returned.is_some();
         match outcome {
@@ -280,6 +305,9 @@ impl Audit {
     }
     /// A message was refused. No handler may have run for it.
     pub(super) fn refused(&mut self, id: u64) -> Result<(), String> {
+        if self.opaque {
+            return Ok(());
+        }
         let call = self.calls.get(&id).ok_or("refused an unknown call")?;
         if call.started {
             self.reject(format!(
@@ -290,6 +318,9 @@ impl Audit {
     }
     /// A message a handler sent left. It may leave only with a released success.
     pub(super) fn delivered(&mut self, _node: u64, from: &str, out: u64) -> Result<(), String> {
+        if self.opaque {
+            return Ok(());
+        }
         let Some(by) = self.sent_by.get(&out).copied() else {
             return self.reject(format!("{from} sent message {out}, which no handler sent"));
         };
@@ -344,6 +375,10 @@ impl Audit {
     ) -> Result<(), String> {
         if self.claims.get(&(owner_key(&a.actor), a.epoch)) != Some(&a.holder) {
             self.reject("handled without a successful claim")?;
+        }
+        if self.opaque {
+            self.commit_with_no_call(a, seq);
+            return Ok(());
         }
         let call = self.calls.get_mut(&id).ok_or("handled an unknown call")?;
         call.handled = Some((a.clone(), view.clone()));
@@ -523,6 +558,9 @@ impl Audit {
     }
     /// Storage says this reply's changes are all in files through `txid`.
     pub(super) fn bound(&mut self, id: u64, txid: u64) -> Result<(), String> {
+        if self.opaque {
+            return Ok(());
+        }
         let call = self.calls.get_mut(&id).ok_or("bound an unknown call")?;
         call.bound = Some(txid);
         Ok(())
@@ -742,6 +780,9 @@ impl Audit {
         check: RequestId,
         at: usize,
     ) -> Result<(), String> {
+        if self.opaque {
+            return Ok(());
+        }
         let owner = Owner {
             holder: Some(a.holder),
             epoch: a.epoch,

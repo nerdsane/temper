@@ -430,6 +430,7 @@ impl<A: Actor> Cluster<A> {
         }
         let actor = activation.actor.clone();
         let payload: Option<TimerPayload> = serde_json::from_slice(&row.payload).ok();
+        let opaque = self.audit.opaque;
         let t = &mut self.audit.timers;
         if row.deadline_ms > now_ms {
             t.reject(format!(
@@ -464,11 +465,15 @@ impl<A: Actor> Cluster<A> {
                 row.name
             ));
         }
-        let Some(payload) = payload else {
-            t.reject(format!(
-                "{} has a payload the test actor did not write",
-                row.name
-            ));
+        let Some(payload) = payload.filter(|_| !opaque) else {
+            t.fired_count += 1;
+            t.last_fired_at = t.last_fired_at.max(now_ms);
+            if !opaque {
+                t.reject(format!(
+                    "{} has a payload the test actor did not write",
+                    row.name
+                ));
+            }
             return self.audit_timer_violations();
         };
         t.fired_count += 1;

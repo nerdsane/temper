@@ -1932,7 +1932,7 @@ impl<A: Actor> Cluster<A> {
             let client_id = |id: u64| h.exec.names.get(&id).copied().unwrap_or(id);
             if let Some(id) = waiting
                 .iter()
-                .find(|id| self.audit.call(client_id(**id)).is_none())
+                .find(|id| !self.audit.opaque && self.audit.call(client_id(**id)).is_none())
             {
                 violations.push(format!(
                     "{actor}'s mailbox holds {id}, which no caller sent"
