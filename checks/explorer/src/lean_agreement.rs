@@ -15,6 +15,7 @@ use std::fmt::Debug;
 
 use temper_check::explorer::report::{BudgetKind, Ending, Report};
 use temper_check::explorer::search::{SearchLimits, Shortcut, search};
+use temper_check::explorer::store::{Inserted, StateStore};
 use temper_ir::limits::{Bytes, Count, Levels};
 use temper_step::explore::{
     AppFacts, ExploreStep, Instance, PendingRow, RecordSlots, Renaming, RuleAt, RuleFacts, RuleKind, Taken,
@@ -371,7 +372,28 @@ fn one_set(set: &str, cut_short_allowed: usize, log: &mut Log) -> Result<(), Str
     Ok(())
 }
 
+/// Lean's `keepNew` leaves the store as it was when a state is there already. So must the real one: what the
+/// bytes budget reads depends on what is stored and nothing else, at any size of the table. That includes 1
+/// and 2, where the table is full when it is looked in.
+fn a_state_already_stored_spends_nothing(log: &mut Log) {
+    let mut store = StateStore::default();
+    let mut spent = 0_u64;
+    for n in 0..1_000_u64 {
+        let bytes = n.to_le_bytes();
+        store.insert(&bytes, None, 0);
+        let before = store.stored_bytes();
+        if store.insert(&bytes, None, 0) != Inserted::Seen(n as u32) || store.stored_bytes() != before {
+            spent += 1;
+        }
+    }
+    log.check(
+        spent == 0,
+        format!("seeing a state again spends nothing, as the table grows through 1,000 states: {spent} did"),
+    );
+}
+
 pub fn run(log: &mut Log) -> Result<(), String> {
+    a_state_already_stored_spends_nothing(log);
     for (set, cut_short) in CUT_SHORT_BY_MOVES {
         one_set(set, cut_short, log)?;
     }
