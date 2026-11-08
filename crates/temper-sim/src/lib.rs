@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod assertions;
+pub mod outside;
 pub mod protocol;
 pub mod protocol_log;
 mod recording;
@@ -23,10 +24,14 @@ mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Write};
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
 
 use protocol::{Protocol, ProtocolStep};
 use recording::Recording;
 pub use temper_host::Hosted;
+use temper_kernel::commit::MoveRequest;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, read_outcome, write_outcome};
 use temper_kernel::{MakesMachine, Row};
 pub use temperd_dst::exec::JobKind;
@@ -371,6 +376,12 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
+/// Is this a move on a record that is its own actor? A takeover's fault can't aim it at another actor,
+/// where its record is not, as a real caller's routing never would.
+fn is_a_move_on_its_own_actor(request: &Request) -> bool {
+    MoveRequest::from_bytes(&request.body).is_ok_and(|asked| asked.record.as_str() == request.actor)
+}
+
 /// Something a scenario hears of, as it happens.
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -458,8 +469,15 @@ impl Event {
     /// How this call ended, in the terms the kernel reads, if this is a call ending.
     fn call_ended(&self) -> Option<(&str, CallEnded<'_>)> {
         match self {
-            Self::Answered { actor, reply, .. } => Some((actor, temper_host::call_ended(Ok(reply)))),
-            Self::NotAnswered { actor, told, .. } => Some((actor, temper_host::call_ended(Err(told)))),
+            Self::Answered { actor, reply, .. } => Some((actor, CallEnded::Replied(reply))),
+            Self::NotAnswered { actor, told, .. } => Some((
+                actor,
+                match told {
+                    SendError::Handler(_) => CallEnded::HandlerFailed,
+                    SendError::NeverRan(_) => CallEnded::NeverRan,
+                    SendError::Unknown(_) => CallEnded::MayHaveRun,
+                },
+            )),
             _ => None,
         }
     }
@@ -908,19 +926,60 @@ impl<M: MakesMachine> Sim<M> {
             if scenario.done(&self.world()) {
                 return Ok(());
             }
-            for step in self.due_later() {
-                self.take(step, scenario)?;
-            }
-            let step = match self.sustained_step().or_else(|| self.fault_step()) {
-                Some(step) => step,
-                None => self.ordinary_step(scenario),
-            };
-            self.take(step, scenario)?;
-            if let Some((node, holder)) = self.creep_wanted.take() {
-                self.creep(node, holder, scenario)?;
-            }
+            self.scheduled_step(scenario)?;
         }
         Ok(())
+    }
+
+    /// One transition of the seed's schedule, faults included.
+    fn scheduled_step(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        for step in self.due_later() {
+            self.take(step, scenario)?;
+        }
+        let step = match self.sustained_step().or_else(|| self.fault_step()) {
+            Some(step) => step,
+            None => self.ordinary_step(scenario),
+        };
+        self.take(step, scenario)?;
+        if let Some((node, holder)) = self.creep_wanted.take() {
+            self.creep(node, holder, scenario)?;
+        }
+        Ok(())
+    }
+
+    /// Runs what a node does outside any handler, such as a call through the door, on a node the seed
+    /// picks. The task takes turns with the seed's schedule: each time it waits, one transition runs,
+    /// faults included. It does not move while its node is stalled, and its node's death takes it, which
+    /// this says with `None`.
+    pub fn run_task<T>(
+        &mut self,
+        task: impl Future<Output = T>,
+        scenario: &mut impl Scenario,
+    ) -> Result<Option<T>, Failure> {
+        let mut task = pin!(task);
+        let mut turn = Context::from_waker(Waker::noop());
+        let mut node = None;
+        for _ in 0..DRIVE_STEPS {
+            let up = self.up();
+            let on = match node {
+                Some(on) => on,
+                None if up.is_empty() => {
+                    self.scheduled_step(scenario)?;
+                    continue;
+                }
+                None => *node.insert(up[self.pick.choose(up.len())]),
+            };
+            if !self.cluster.booted(on) {
+                return Ok(None);
+            }
+            if !self.cluster.paused(on)
+                && let Poll::Ready(ended) = task.as_mut().poll(&mut turn)
+            {
+                return Ok(Some(ended));
+            }
+            self.scheduled_step(scenario)?;
+        }
+        Err(self.failure(format!("a task was still going after {DRIVE_STEPS} steps")))
     }
 
     /// Send a message now, from this node. A node lost for good has no callers left, so they call from
@@ -1617,9 +1676,13 @@ impl<M: MakesMachine> Sim<M> {
             && let Some(request) = scenario.next_request(&mut self.work)
         {
             let epoch = self.cluster.owner_of(&actor).map(|owner| owner.epoch);
-            let request = Request {
-                actor: actor.clone(),
-                ..request
+            let request = if is_a_move_on_its_own_actor(&request) {
+                request
+            } else {
+                Request {
+                    actor: actor.clone(),
+                    ..request
+                }
             };
             let step = self.send_step(node, self.next_call + 1, request);
             self.take(step, scenario)?;
