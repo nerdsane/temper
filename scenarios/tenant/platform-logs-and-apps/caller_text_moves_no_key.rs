@@ -6,7 +6,7 @@
 //! readable name, an issuer, an audience, a vault handle, goes in values and never in a key. So no row's key
 //! on any node, no actor's name and no key table id holds any of it, and it can't reach another scope's
 //! facts. A name of this kind may be refused or kept as written, and either way the app's id is its own.
-use super::load::Shown;
+use super::load::{LOOK_STEPS, Shown};
 use super::script::{
     Script, Stop, bind_input, claim_input, get, input, keys_made, pair_input, person, scripted_then_under_faults, text,
     the_platform,
@@ -135,7 +135,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
 
 fn options() -> Options {
     Options {
-        steps: 3_000,
+        steps: LOOK_STEPS,
         ..Options::default()
     }
 }

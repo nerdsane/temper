@@ -6,7 +6,7 @@
 //! that drew it changes holder or restarts, so nothing kept in memory can draw one twice. Ids can't be
 //! guessed from one another. Every id any run answers is checked against all earlier ones at each answer,
 //! under the seed's faults too, crashes inside a commit among them.
-use super::load::Shown;
+use super::load::{LOOK_STEPS, Shown};
 use super::script::{Script, Stop, TenantMade, get, input, person, scripted_then_under_faults, text, the_platform};
 use crate::Ending;
 use std::collections::BTreeSet;
@@ -125,7 +125,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
 
 fn options() -> Options {
     Options {
-        steps: 3_000,
+        steps: LOOK_STEPS,
         rates: vec![
             (FaultKind::CrashInCommit, 40),
             (FaultKind::CrashRestart, 40),

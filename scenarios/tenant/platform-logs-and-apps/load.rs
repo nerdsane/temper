@@ -17,6 +17,13 @@ use temper_sim::{Event, Options, Request, Scenario, Schedule, World};
 
 /// How many requests one seed's workload sends.
 const ASKS: u64 = 80;
+/// How many it keeps out at once. Each ask is drawn from what earlier answers made, so with no limit nearly
+/// all of them are create-tenant, sent before anything has been answered.
+const MOST_OUT: usize = 3;
+/// How many turns it waits with that many out before it stops counting the oldest, which may never end.
+const MOST_TURNS_WAITING: u64 = 100;
+/// How many steps a run of the look takes, for its asks to go out a few at a time and be answered.
+pub const LOOK_STEPS: usize = 8_000;
 /// A look runs at least this many seeds, and goes on to the most for as long as it has not seen enough.
 const LEAST_SEEDS: u64 = 2;
 const MOST_SEEDS: u64 = 32;
@@ -104,7 +111,11 @@ struct Load {
     next_key: u64,
     next_title: u64,
     tenants: Vec<TenantView>,
-    sent: BTreeMap<u64, Sent>,
+    /// By key, the log each request was meant for, and what it was.
+    sent: BTreeMap<u64, (String, Sent)>,
+    /// The keys sent that have not ended.
+    out: BTreeSet<u64>,
+    turns_waiting: u64,
     watch: Watch,
     shown: Shown,
 }
@@ -117,6 +128,8 @@ impl Load {
             next_title: 0,
             tenants: vec![],
             sent: BTreeMap::new(),
+            out: BTreeSet::new(),
+            turns_waiting: 0,
             watch: Watch::default(),
             shown: Shown::default(),
         }
@@ -147,7 +160,8 @@ impl Load {
             verified_under: who.verified_under.clone(),
         };
         let body = request.to_bytes().ok()?;
-        self.sent.insert(self.next_key, sent);
+        self.sent.insert(self.next_key, (log.clone(), sent));
+        self.out.insert(self.next_key);
         Some(Request { actor: log, body })
     }
 
@@ -382,14 +396,18 @@ impl Load {
 
     /// Nobody heard what it did, so it may have done it, then or later.
     fn not_answered(&mut self, sent: Sent) {
+        self.ended_unheard(sent);
+        if let Sent::Rotate { tenant, version } = sent {
+            self.tenants[tenant].in_doubt.insert(version);
+        }
+    }
+
+    /// What was waiting on this ask, which told nothing of the log it meant, may go on.
+    fn ended_unheard(&mut self, sent: Sent) {
         match sent {
             Sent::Claim { tenant } => self.tenants[tenant].stage = Stage::ToClaim,
             Sent::Bind { tenant, claim } => self.tenants[tenant].stage = Stage::ToBind { claim },
-            Sent::Rotate { tenant, version } => {
-                let view = &mut self.tenants[tenant];
-                view.rotating = false;
-                view.in_doubt.insert(version);
-            }
+            Sent::Rotate { tenant, .. } => self.tenants[tenant].rotating = false,
             _ => {}
         }
     }
@@ -412,6 +430,14 @@ impl Scenario for Load {
         if self.asks_left == 0 {
             return None;
         }
+        if self.out.len() >= MOST_OUT {
+            self.turns_waiting += 1;
+            if self.turns_waiting < MOST_TURNS_WAITING {
+                return None;
+            }
+            self.out.pop_first();
+        }
+        self.turns_waiting = 0;
         self.asks_left -= 1;
         let live: Vec<usize> = (0..self.tenants.len()).filter(|t| !self.tenants[*t].gone).collect();
         if live.is_empty() || rng.choose(16) == 0 {
@@ -432,17 +458,27 @@ impl Scenario for Load {
                 .map(|request| request.key)
                 .map_err(|error| format!("a platform request did not read: {}", error.0))
         };
+        // The simulator's takeover may send an ask to whichever actor is restoring. What that actor did with
+        // it, the watch has heard, under that actor's name, and it says nothing of the log the ask meant.
         match event {
-            Event::Answered { body, reply, .. } => {
+            Event::Answered { actor, body, reply, .. } => {
                 let reply = PlatformReply::from_bytes(reply)
                     .map_err(|error| format!("a platform reply did not read: {}", error.0))?;
-                if let Some(sent) = self.sent.get(&read_key(body)?).copied() {
-                    self.answered(sent, &reply)?;
+                let key = read_key(body)?;
+                self.out.remove(&key);
+                match self.sent.get(&key).cloned() {
+                    Some((meant, sent)) if meant == *actor => self.answered(sent, &reply)?,
+                    Some((_, sent)) => self.ended_unheard(sent),
+                    None => {}
                 }
             }
-            Event::NotAnswered { body, .. } => {
-                if let Some(sent) = self.sent.get(&read_key(body)?).copied() {
-                    self.not_answered(sent);
+            Event::NotAnswered { actor, body, .. } => {
+                let key = read_key(body)?;
+                self.out.remove(&key);
+                match self.sent.get(&key).cloned() {
+                    Some((meant, sent)) if meant == *actor => self.not_answered(sent),
+                    Some((_, sent)) => self.ended_unheard(sent),
+                    None => {}
                 }
             }
             _ => {}

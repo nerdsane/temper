@@ -16,7 +16,7 @@ use temper_kernel::platform::{
 };
 use temper_sim::{Event, Failure, Options, Scenario, Schedule, Sim, Step, World};
 
-/// Past the longest lease a seed can draw.
+/// Past the longest lease a seed can draw, and past the 20 s a caller's keepalive gives a silent peer.
 const LEASE_PASSED_MS: u64 = 25_000;
 pub const NODES: [u64; 3] = [1, 2, 3];
 /// How many times, with time passing, one ask is sent before it counts as never answered.
@@ -228,13 +228,18 @@ pub fn keys_destroyed(commit: &CommitRecord) -> Result<Vec<KeyId>, Stop> {
         .collect())
 }
 
+/// By position in one log, the move an answer said committed there.
+type Answered = BTreeMap<u64, (u64, Name, Principal)>;
+
 /// What a whole run has seen, which every run's checks hold it to at each event.
 #[derive(Debug, Default)]
 pub struct Watch {
     tenants: BTreeMap<TenantId, u64>,
     apps: BTreeMap<AppId, u64>,
-    /// By log and position, the move an answer said committed there.
-    answered: BTreeMap<String, BTreeMap<u64, (u64, Name, Principal)>>,
+    /// What each log has answered so far.
+    answered: BTreeMap<String, Answered>,
+    /// What a log had answered when a restore of it began, by the log and that restore's epoch.
+    begun: BTreeMap<(String, u64), Answered>,
     /// Restores that had an answered move to look for.
     pub restores_checked: u64,
 }
@@ -249,7 +254,18 @@ impl Watch {
                     self.applied(actor, &request, position, &made)?;
                 }
             }
-            Event::Restored { actor, rows, .. } => self.restored(actor, rows)?,
+            Event::RestoreBegan { actor, epoch, .. } => {
+                let owed = self.answered.get(actor).cloned().unwrap_or_default();
+                self.begun.insert((actor.clone(), *epoch), owed);
+            }
+            Event::Restored { actor, epoch, rows, .. } => {
+                let Some(owed) = self.begun.remove(&(actor.clone(), *epoch)) else {
+                    return Err(format!(
+                        "{actor} finished a restore at epoch {epoch} that nobody heard begin"
+                    ));
+                };
+                self.restored(actor, &owed, rows)?;
+            }
             _ => {}
         }
         Ok(())
@@ -293,8 +309,10 @@ impl Watch {
         Ok(())
     }
 
-    /// A restore gives whole commit rows of the one schema, with no hole, and every answered move.
-    fn restored(&mut self, log: &str, rows: &[(Vec<u8>, Vec<u8>)]) -> Result<(), String> {
+    /// A restore gives whole commit rows of the one schema, with no hole, and every move answered before
+    /// it began. One answered since may be a later holder's, which took the log over while this restore
+    /// was still reading, so this restore can't owe it.
+    fn restored(&mut self, log: &str, owed: &Answered, rows: &[(Vec<u8>, Vec<u8>)]) -> Result<(), String> {
         let mut commits = BTreeMap::new();
         for (key, row) in rows.iter().filter(|(key, _)| key.starts_with(LOG_PREFIX)) {
             let commit = CommitRecord::from_row(row)
@@ -313,7 +331,6 @@ impl Watch {
             let positions: Vec<u64> = commits.keys().copied().collect();
             return Err(format!("{log} restored a log with a hole: {positions:?}"));
         }
-        let owed = self.answered.get(log).into_iter().flatten();
         let mut any = false;
         for (position, (_, word, principal)) in owed {
             any = true;
@@ -484,13 +501,20 @@ impl Script {
         Ok(())
     }
 
-    /// The holder stalls past its lease, another node takes the log over, and it wakes.
+    /// The holder stalls past its lease, and its peers give up on it, since a caller's route to it stands
+    /// until its connection breaks. Another node takes the log over, it wakes, finds its lease gone and
+    /// shuts down, and it is replaced, since a node shutting down refuses every send it is asked to make.
     pub fn holder_stalls(&mut self, log: &str) -> Result<(), Stop> {
         let Some(holder) = self.holder(log)? else {
             return Ok(());
         };
         self.sim.apply(Step::Pause(holder), &mut self.heard)?;
         self.paused.insert(holder);
+        for peer in Self::others_of(holder) {
+            if self.sim.linked(peer, holder) {
+                self.sim.apply(Step::NetStall(peer, holder), &mut self.heard)?;
+            }
+        }
         self.sim
             .pass(LEASE_PASSED_MS, &Self::others_of(holder), &mut self.heard)?;
         // Another node loads it for this ask, while the old holder sleeps.
@@ -498,6 +522,9 @@ impl Script {
         self.sim.apply(Step::Resume(holder), &mut self.heard)?;
         self.paused.remove(&holder);
         self.sim.drive(&mut self.heard, |_| true, |_| false)?;
+        // Time passing shows it its lease is gone and it stops. Only a stopped node is replaced.
+        self.sim.quiet(&mut self.heard)?;
+        self.sim.quiet(&mut self.heard)?;
         Ok(())
     }
 
@@ -727,6 +754,8 @@ pub fn scripted_then_under_faults(
         Err(Stop::Said(said)) => return Ending::failed(scripted.sim.trace_hash(), said),
         Err(Stop::Sim(failure)) => return Ending::failed(failure.trace, failure.message),
     };
+    // One simulator runs at a time, and the look starts its own.
+    drop(scripted);
     let looked = load::look(seed, options, enough);
     Ending {
         trace: folded(&[first, looked.trace]),
