@@ -89,21 +89,29 @@ theorem no_one_acting_leaves_nothing_queued : EverythingQueuedEnds approvalApp r
     rfl
 
 /-- On that run the request waits forever. -/
-theorem no_one_acting_never_arrives {m : Nat} {later : Row} (atLeast : 1 ≤ m)
-    (stored : (worldAt approvalApp requestAndNoOneActs m).records "T" 0 = some later) :
+theorem no_one_acting_never_arrives {m id : Nat} {later : Row} (atLeast : 1 ≤ m)
+    (stored : (worldAt approvalApp requestAndNoOneActs m).records "T" id = some later) :
     isDone.eval (oneRecordView later) = false := by
   rw [idling_changes_nothing no_one_acts_after_the_request m atLeast] at stored
-  have sameRow : some (applyEffects request.effects (moveView blankRow blankRow blankRow) blankRow) =
-      some later := stored
-  cases sameRow
-  decide
+  by_cases isZero : id = 0
+  · subst isZero
+    have sameRow : some (applyEffects request.effects (moveView blankRow blankRow blankRow) blankRow) =
+        some later := stored
+    cases sameRow
+    decide
+  · rw [one_call_makes_one_record "T" rfl isZero] at stored
+    simp at stored
+
+/-- "A waiting record leads to a done one", the rule these witnesses ask about. -/
+def waitingLeadsToDone (outline : Option LeadsToOutline) : Rule :=
+  .liveness (.someRecord "T" isWaiting) (.someRecord "T" isDone) outline
 
 /-- A rule that needs the request to end breaks on that run, whatever its outline says. -/
 theorem an_approval_with_no_timer_breaks (outline : Option LeadsToOutline) :
-    ¬ (Rule.liveness "T" isWaiting isDone outline).HoldsOnEveryRun approvalApp := by
+    ¬ (waitingLeadsToDone outline).HoldsOnEveryRun approvalApp := by
   intro holds
-  obtain ⟨m, atLeast, later, stored, arrived⟩ :=
-    holds requestAndNoOneActs no_one_acting_leaves_nothing_queued 1 0 _ rfl (by decide)
+  obtain ⟨m, atLeast, id, later, stored, arrived⟩ :=
+    holds requestAndNoOneActs no_one_acting_leaves_nothing_queued 1 ⟨0, _, rfl, by decide⟩
   rw [no_one_acting_never_arrives atLeast stored] at arrived
   simp at arrived
 

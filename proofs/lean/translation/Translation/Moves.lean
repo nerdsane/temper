@@ -27,7 +27,11 @@ theorem taking_a_follow_on_keeps_the_records (world : World) (next : Step) :
     split
     · split <;> rfl
     · rfl
-  | giveUp position answer context => rfl
+  | giveUp position outcome answer context =>
+    simp only [takeFollowOn]
+    split
+    · split <;> rfl
+    · rfl
   | idle => rfl
   | call action target input context => rfl
 
@@ -52,22 +56,26 @@ theorem attempted_action_is_in_the_app {app : App} {world : World} {next : Step}
     split at attempted
     · split at attempted
       · split at attempted
-        · rename_i action named
-          simp only [Option.some.injEq] at attempted
-          subst attempted
-          exact named_action_is_in_the_app named
+        · split at attempted
+          · rename_i action named
+            simp only [Option.some.injEq] at attempted
+            subst attempted
+            exact named_action_is_in_the_app named
+          · simp at attempted
         · simp at attempted
       · simp at attempted
     · simp at attempted
-  | giveUp position answer context =>
+  | giveUp position outcome answer context =>
     simp only [attemptOf] at attempted
     split at attempted
     · split at attempted
       · split at attempted
-        · rename_i action named
-          simp only [Option.some.injEq] at attempted
-          subst attempted
-          exact named_action_is_in_the_app named
+        · split at attempted
+          · rename_i action named
+            simp only [Option.some.injEq] at attempted
+            subst attempted
+            exact named_action_is_in_the_app named
+          · simp at attempted
         · simp at attempted
       · simp at attempted
     · simp at attempted

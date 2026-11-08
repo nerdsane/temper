@@ -57,7 +57,8 @@ pub struct InputFacts<V> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppFacts<V> {
     pub record_types: Vec<String>,
-    /// Which types send messages to which, as `(from, to)` indexes into `record_types`.
+    /// Which types send messages to which, as `(from, to)` indexes into `record_types`. An intent is a
+    /// message from a type to itself.
     pub messages: Vec<(usize, usize)>,
     pub actions: Vec<String>,
     /// Which inputs each action takes, as `(action, input)` indexes. An action not here takes none.
@@ -377,6 +378,11 @@ pub trait ExploreStep {
 
 /// Every move a state offers: the app's, then the follow-ons that `may_go_next` allows. Search and
 /// replay both read the moves from here, and so does anything else that drives the step.
+///
+/// A timer's give-up is not one of them. It is the kernel's commit and not the step's move, it writes no
+/// record of the app (S-WORK-03), and only a proof must hold on it, since a search gives no verdict
+/// (S-VERIFY-03). So a rule false only on a give-up gets no run from here and is not proven either.
+/// `proofs/lean/translation/Translation.lean` says what follows from that.
 pub fn offered_moves<S: ExploreStep>(
     step: &S,
     instance: &Instance<S::Value>,

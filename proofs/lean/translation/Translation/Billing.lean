@@ -12,15 +12,12 @@ abbrev amount : Field := ⟨"amount", .int⟩
 abbrev paid : Field := ⟨"paid", .int⟩
 abbrev ceiling : Field := ⟨"ceiling", .int⟩
 
-/-- A timer every new invoice arms: it expires the invoice, on its fire and on its give-up. -/
+/-- A timer every new invoice arms: it expires the invoice when it fires, a day after the commit. As in
+`temper-ir`, it names the action its fire runs and nothing else. -/
 def expiryTimer : FollowOn where
   name := "expiry"
-  action := "expire"
-  giveUpAction := some "expire"
-  target := .ownRecord
-  dueAt := .plus (.read .context nowField) (.literal (86400000 : Int))
+  kind := .timer "expire" (.literal (86400000 : Int))
   input := []
-  answeredOutside := false
 
 def openInvoice : Action where
   name := "open"
@@ -64,10 +61,39 @@ def raiseCeiling : Action where
   effects := [⟨ceiling, .read .input ceiling⟩]
   followOns := []
 
-def billing : App := ⟨[openInvoice, payInvoice, expireInvoice, createAccount, raiseCeiling]⟩
+/-- An outside call every new charge makes. Its answer settles the charge, and each other outcome has its own
+declared path, which leaves the charge lost. -/
+def bankCall : FollowOn where
+  name := "bank"
+  kind := .call ⟨some "chargeDone", some "chargeLost", some "chargeLost", some "chargeLost"⟩
+  input := []
+
+def startCharge : Action where
+  name := "startCharge"
+  recordType := "Charge"
+  start := .firstMove blankRow
+  guard := .literal true
+  effects := [⟨statusField, .literal "Asked"⟩]
+  followOns := [bankCall]
+
+def chargeDone : Action where
+  name := "chargeDone"
+  recordType := "Charge"
+  start := .fromStatuses ["Asked"]
+  guard := .literal true
+  effects := [⟨statusField, .literal "Done"⟩]
+  followOns := []
+
+def chargeLost : Action := { chargeDone with
+  name := "chargeLost"
+  effects := [⟨statusField, .literal "Lost"⟩] }
+
+def billing : App := ⟨[openInvoice, payInvoice, expireInvoice, createAccount, raiseCeiling, startCharge,
+  chargeDone, chargeLost]⟩
 
 theorem invoice_actions : actionsOn billing "Invoice" = [openInvoice, payInvoice, expireInvoice] := rfl
 theorem account_actions : actionsOn billing "Account" = [createAccount, raiseCeiling] := rfl
+theorem charge_actions : actionsOn billing "Charge" = [startCharge, chargeDone, chargeLost] := rfl
 
 /-- An input or a context with one integer field set. -/
 def rowWith (field : Field) (value : field.type.Value) : Row := fun other =>
