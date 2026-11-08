@@ -120,7 +120,7 @@ pub fn run(seed: u64) -> Ending {
         survived_restore: false,
         next_read: 0,
     };
-    let mut sim = start::<Sample>(seed, condition.options(40_000));
+    let mut sim = start::<Sample>(seed, condition, condition.options(40_000));
     let failure = script(&mut sim, condition, &mut checks).err();
     let fact = if checks.recorded.is_none() && checks.timer_gone {
         Err("a timer out of retries is gone, and no record of it can be read".to_owned())

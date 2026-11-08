@@ -36,7 +36,7 @@ fn script(sim: &mut Sim<Sample>, condition: Condition, checks: &mut Stale) -> Re
 pub fn run(seed: u64) -> Ending {
     let condition = Condition::of_seed(seed);
     let mut checks = Stale::default();
-    let mut sim = start::<Sample>(seed, condition.options(3_000));
+    let mut sim = start::<Sample>(seed, condition, condition.options(3_000));
     let failure = script(&mut sim, condition, &mut checks).err();
     let fact = if checks.restores_checked == 0 {
         Err(format!(

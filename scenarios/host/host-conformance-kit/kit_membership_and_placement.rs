@@ -73,7 +73,7 @@ pub fn run(seed: u64) -> Ending {
         ..condition.options(8_000)
     };
     let mut checks = Asks::default();
-    let mut sim = start::<KitActor>(seed, options);
+    let mut sim = start::<KitActor>(seed, condition, options);
     let (failure, fact) = match script(&mut sim, condition, &mut checks) {
         Ok(fact) => (None, fact),
         Err(failure) => (Some(failure), Ok(())),

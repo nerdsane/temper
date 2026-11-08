@@ -9,9 +9,8 @@ use crate::sample::{Sample, ids, request, request_id, row_key};
 use crate::workload::{Writes, ending};
 use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
-use temper_sim::{
-    Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, Step, TaskAnswer, World,
-};
+use temper_sim::conformance::{KitFault, NodeEvent};
+use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 /// The least a commit's trip to the store costs under `Condition::SlowStore`.
 const SLOW_STORE_LEAST_MS: u64 = 170;
@@ -76,17 +75,20 @@ impl Condition {
     }
     fn faults(self) -> Vec<FaultKind> {
         match self {
-            Self::TornReadsAndWrites => vec![
-                FaultKind::TornRead,
-                FaultKind::TornWrite,
-                FaultKind::LostFsync,
-                FaultKind::CrashRestart,
-            ],
+            Self::TornReadsAndWrites => vec![FaultKind::TornWrite, FaultKind::LostFsync, FaultKind::CrashRestart],
             Self::CrashesMidAppend => vec![FaultKind::CrashInCommit, FaultKind::CrashRestart],
             Self::FaultsThroughRecovery => FaultKind::ALL.to_vec(),
-            Self::FullDisk => vec![FaultKind::FullDisk, FaultKind::CrashRestart],
-            Self::SlowStore => vec![FaultKind::SlowStore, FaultKind::CrashRestart],
-            Self::SlowNetwork => vec![FaultKind::SlowNetwork, FaultKind::CrashRestart],
+            Self::FullDisk | Self::SlowStore | Self::SlowNetwork => vec![FaultKind::CrashRestart],
+        }
+    }
+    /// What this condition asks for that the seed's faults above do not give.
+    const fn kit_fault(self) -> Option<KitFault> {
+        match self {
+            Self::TornReadsAndWrites => Some(KitFault::TornRead),
+            Self::FullDisk => Some(KitFault::FullDisk),
+            Self::SlowStore => Some(KitFault::SlowStore),
+            Self::SlowNetwork => Some(KitFault::SlowNetwork),
+            Self::CrashesMidAppend | Self::FaultsThroughRecovery => None,
         }
     }
     /// A run under this condition, of so many transitions at a time.
@@ -100,14 +102,15 @@ impl Condition {
     /// The run has been through this condition, so what it found speaks for it.
     pub fn met(self, world: &World<'_>) -> Result<(), String> {
         let never = |kind| world.fired(kind) == 0;
+        let never_bit = |fault| world.kit_fired(fault) == 0;
         let missing = match self {
-            Self::TornReadsAndWrites if never(FaultKind::TornRead) => Some("no read came back torn"),
+            Self::TornReadsAndWrites if never_bit(KitFault::TornRead) => Some("no read came back torn"),
             Self::TornReadsAndWrites if never(FaultKind::TornWrite) => Some("no power loss tore a write"),
             Self::CrashesMidAppend if never(FaultKind::CrashInCommit) => Some("no crash landed inside a commit"),
             Self::FaultsThroughRecovery if world.fired_in_recovery() == 0 => Some("no fault landed during a recovery"),
-            Self::FullDisk if never(FaultKind::FullDisk) => Some("no write met a full disk"),
+            Self::FullDisk if never_bit(KitFault::FullDisk) => Some("no write met a full disk"),
             Self::SlowStore if !store_is_slow(world) => Some("no commit paid 170 to 300 ms for the store"),
-            Self::SlowNetwork if never(FaultKind::SlowNetwork) => Some("no frame paid for a slow network"),
+            Self::SlowNetwork if never_bit(KitFault::SlowNetwork) => Some("no frame paid for a slow network"),
             _ => None,
         };
         missing.map_or(Ok(()), |what| Err(format!("{what}: nothing tested")))
@@ -121,11 +124,20 @@ fn store_is_slow(world: &World<'_>) -> bool {
 
 /// Boot a run. A seed that cannot even boot its nodes is a crash of the simulator, not a failed
 /// assertion.
-pub fn start<M: ActorMachine + Default + Send + 'static>(seed: u64, options: Options) -> Sim<M> {
+pub fn boot<M: ActorMachine + Default + Send + 'static>(seed: u64, options: Options) -> Sim<M> {
     match Sim::<M>::start(seed, options) {
         Ok(sim) => sim,
         Err(failure) => panic!("seed {seed} did not boot: {}", failure.message),
     }
+}
+
+/// Boot a run under this condition.
+pub fn start<M: ActorMachine + Default + Send + 'static>(seed: u64, condition: Condition, options: Options) -> Sim<M> {
+    let mut sim = boot(seed, options);
+    if let Some(fault) = condition.kit_fault() {
+        sim.turn_on(fault);
+    }
+    sim
 }
 
 /// A scenario's own checks, with a goal that ends the run.
@@ -291,6 +303,18 @@ where
     Ok(id.and_then(|id| checks.answered.get(&id).cloned()))
 }
 
+/// Between tries at something a fault got in the way of: the seed's schedule, which brings back what is
+/// down, and enough time over all the tries for the lease of a node that died to run out.
+pub fn wait_between_tries<M, S>(sim: &mut Sim<M>, checks: &mut S) -> Result<(), Failure>
+where
+    M: ActorMachine + Default + Send + 'static,
+    S: Scenario,
+{
+    run_a_while(sim, checks)?;
+    let up = up_nodes(&sim.world());
+    sim.pass(LEASE_PASSED_MS / ATTEMPTS as u64, &up, checks)
+}
+
 /// Ask from whichever node is up until a caller is answered, letting the seed's schedule run between
 /// tries. Asking again must be safe. Returns the answer.
 pub fn ask_until_answered<M>(
@@ -308,7 +332,7 @@ where
         {
             return Ok(Some(answer));
         }
-        run_a_while(sim, checks)?;
+        wait_between_tries(sim, checks)?;
     }
     Ok(None)
 }
@@ -455,8 +479,6 @@ pub struct Stale {
     pub restores_checked: u64,
     /// What each actor's last restore held.
     pub restored_rows: BTreeMap<String, Vec<u64>>,
-    /// How each node-local task's question ended.
-    pub task_answers: BTreeMap<u64, TaskAnswer>,
     /// A task asks to hear the commits of each new actor a holder takes, from then on.
     pub listening_as: Option<u64>,
     /// What each task has heard: each commit's sequence, by task.
@@ -482,7 +504,6 @@ impl Default for Stale {
             lost_signals: BTreeSet::new(),
             restores_checked: 0,
             restored_rows: BTreeMap::new(),
-            task_answers: BTreeMap::new(),
             listening_as: None,
             commits_heard: BTreeMap::new(),
         }
@@ -530,13 +551,7 @@ impl Scenario for Stale {
     }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         match event {
-            Event::TaskAnswered { task, answer, .. } => {
-                if self.stale.contains(task) && matches!(answer, TaskAnswer::GoAhead(_)) {
-                    return Err(format!("a replaced holder's task {task} got its go-ahead"));
-                }
-                self.task_answers.insert(*task, answer.clone());
-            }
-            Event::CommitHeard { task, sequence, .. } => {
+            Event::Node(NodeEvent::CommitHeard { task, sequence, .. }) => {
                 let heard = self.commits_heard.entry(*task).or_default();
                 if heard.last().is_some_and(|last| last >= sequence) {
                     return Err(format!("task {task} heard commit {sequence} after {heard:?}"));
@@ -601,7 +616,7 @@ impl Scenario for Stale {
                 }
                 self.told_unknown.insert(id);
             }
-            Event::OwnershipLost { node, actor, epoch } if is_round_actor(actor) => {
+            Event::Node(NodeEvent::OwnershipLost { node, actor, epoch }) if is_round_actor(actor) => {
                 if world.owner_epoch(actor).is_none_or(|owner| owner < *epoch) {
                     return Err(format!(
                         "node {node} heard it lost epoch {epoch} of {actor}, which never was"
@@ -669,7 +684,7 @@ where
             return Ok(Some((actor, holder)));
         }
         checks.quiet = false;
-        run_a_while(sim, checks)?;
+        wait_between_tries(sim, checks)?;
     }
     Ok(None)
 }
@@ -744,22 +759,23 @@ where
     }))
 }
 
-/// A question from a task on this node to this actor, and its answer. The actor is quiet meanwhile.
-pub fn ask_as_a_task<M>(
+/// Code on this node asks this actor, wherever it is held, through the transaction, and waits to hear how
+/// that ended. Its answer is its go-ahead. The actor is quiet meanwhile.
+pub fn ask_from_a_node<M>(
     sim: &mut Sim<M>,
     checks: &mut Stale,
     node: u64,
     actor: &str,
     task: u64,
-) -> Result<Option<TaskAnswer>, Failure>
+) -> Result<bool, Failure>
 where
     M: ActorMachine + Default + Send + 'static,
 {
     let quiet = std::mem::replace(&mut checks.quiet, true);
-    let asked = sim.ask_as_task(node, actor, task, &request("add", task), checks);
+    let asked = sim.send(node, actor, &request("add", task), checks);
     let up = up_nodes(&sim.world());
-    let settled = asked.and_then(|()| settle(sim, &up, checks, |checks| checks.task_answers.contains_key(&task)));
+    let settled = asked.and_then(|()| settle(sim, &up, checks, |checks| checks.ended.contains(&task)));
     checks.quiet = quiet;
     settled?;
-    Ok(checks.task_answers.get(&task).cloned())
+    Ok(checks.answered.contains(&task))
 }

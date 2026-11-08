@@ -7,8 +7,8 @@
 //! actor. The barrier must settle, saying node 1 can no longer reply. Node 1 wakes and takes a write,
 //! and its answer must not leave, until it adopts the change itself.
 use super::kit::{
-    ATTEMPTS, Condition, LEASE_PASSED_MS, is_up, quiesce, run_a_while, run_until, send_from, settle, soak, start,
-    up_nodes, verdict,
+    ATTEMPTS, Condition, LEASE_PASSED_MS, is_up, quiesce, run_until, send_from, settle, soak, start, up_nodes, verdict,
+    wait_between_tries,
 };
 use crate::Ending;
 use crate::sample::{Sample, request, request_id};
@@ -87,7 +87,7 @@ fn write_until_answered(sim: &mut Sim<Sample>, from: u64, id: u64, checks: &mut 
         if checks.answered.contains(&id) {
             return Ok(true);
         }
-        run_a_while(sim, checks)?;
+        wait_between_tries(sim, checks)?;
     }
     Ok(false)
 }
@@ -141,7 +141,7 @@ fn script(sim: &mut Sim<Sample>, condition: Condition, checks: &mut Watch) -> Re
 pub fn run(seed: u64) -> Ending {
     let condition = Condition::of_seed(seed);
     let mut checks = Watch::default();
-    let mut sim = start::<Sample>(seed, condition.options(8_000));
+    let mut sim = start::<Sample>(seed, condition, condition.options(8_000));
     let (failure, fact) = match script(&mut sim, condition, &mut checks) {
         Ok(fact) => (None, fact),
         Err(failure) => (Some(failure), Ok(())),

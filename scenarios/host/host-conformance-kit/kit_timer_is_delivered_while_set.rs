@@ -87,7 +87,7 @@ pub fn run(seed: u64) -> Ending {
         load: Load::new(condition),
         actors: BTreeMap::new(),
     };
-    let mut sim = start::<Sample>(seed, options);
+    let mut sim = start::<Sample>(seed, condition, options);
     let failure = run_through(&mut sim, condition, &mut checks).err();
     let of = |wanted: fn(&Timer) -> bool| -> Vec<&String> {
         let actors = checks.actors.iter();

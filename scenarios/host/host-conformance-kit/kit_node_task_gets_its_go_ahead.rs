@@ -2,15 +2,16 @@
 //! route = "dst"
 //! fact = "a node-local task's go-ahead, and its ask of any actor"
 //!
-//! A task asks an actor through the transaction, from the node holding it and from another, and gets its
-//! go-ahead only once what it journaled is durable: the holder dies at that moment, and the next holder
-//! must show it. A replaced holder's task gets no go-ahead from its own stale run.
+//! Code on a node asks an actor through the transaction, from the node holding it and from another, as
+//! work outside any handler does to journal. Its answer is its go-ahead, so what it journaled must be
+//! durable by then: the holder dies at that moment, and the next holder must show it. A replaced holder's
+//! task gets no go-ahead from its own stale run, which the shared checks fail on the transition it does.
 use super::kit::{
-    Condition, KitActor, Stale, StallAt, ask_as_a_task, is_up, new_actor_and_holder, run_until, soak, stall_a_holder,
+    Condition, KitActor, Stale, StallAt, ask_from_a_node, is_up, new_actor_and_holder, run_until, soak, stall_a_holder,
     start, up_nodes, verdict,
 };
 use crate::Ending;
-use temper_sim::{Failure, Sim, Step, TaskAnswer};
+use temper_sim::{Failure, Sim, Step};
 
 /// Far above any write of a run's, so that a task's row is its own.
 const FROM_THE_HOLDER: u64 = 1 << 50;
@@ -34,11 +35,11 @@ fn go_ahead_survives(
         checks.quiet = false;
         return Ok(Err("no other node was up: nothing tested".to_owned()));
     };
-    let answer = ask_as_a_task(sim, checks, asker, &actor, task)?;
+    let go_ahead = ask_from_a_node(sim, checks, asker, &actor, task)?;
     checks.quiet = false;
-    if !matches!(answer, Some(TaskAnswer::GoAhead(_))) {
+    if !go_ahead {
         return Ok(Err(format!(
-            "a task on node {asker} asked the actor node {holder} holds and got {answer:?}, not a go-ahead"
+            "code on node {asker} asked the actor node {holder} holds and was never answered"
         )));
     }
     if is_up(&sim.world(), holder) {
@@ -69,7 +70,7 @@ fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> 
     if let Some(replaced) = stall_a_holder(sim, checks, StallAt::NothingOpen)?
         && is_up(&sim.world(), replaced.node)
     {
-        ask_as_a_task(sim, checks, replaced.node, &replaced.actor, FROM_A_REPLACED_HOLDER)?;
+        ask_from_a_node(sim, checks, replaced.node, &replaced.actor, FROM_A_REPLACED_HOLDER)?;
     }
     Ok(Ok(()))
 }
@@ -77,7 +78,7 @@ fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> 
 pub fn run(seed: u64) -> Ending {
     let condition = Condition::of_seed(seed);
     let mut checks = Stale::default();
-    let mut sim = start::<KitActor>(seed, condition.options(6_000));
+    let mut sim = start::<KitActor>(seed, condition, condition.options(6_000));
     let (failure, fact) = match script(&mut sim, condition, &mut checks) {
         Ok(fact) => (None, fact),
         Err(failure) => (Some(failure), Ok(())),

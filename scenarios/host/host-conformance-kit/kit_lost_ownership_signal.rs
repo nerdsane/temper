@@ -40,7 +40,7 @@ pub fn run(seed: u64) -> Ending {
     let condition = Condition::of_seed(seed);
     let mut checks = Stale::default();
     let mut replaced = vec![];
-    let mut sim = start::<Sample>(seed, condition.options(3_000));
+    let mut sim = start::<Sample>(seed, condition, condition.options(3_000));
     let failure = script(&mut sim, condition, &mut checks, &mut replaced).err();
     let fact = if checks.stale.is_empty() {
         Err("no replaced holder finished a run: nothing tested".to_owned())

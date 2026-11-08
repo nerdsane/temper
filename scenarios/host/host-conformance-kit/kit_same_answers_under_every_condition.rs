@@ -16,7 +16,7 @@ const WRITES_A_ROUND: u64 = 16;
 const ROUNDS: u64 = 16;
 
 #[derive(Default)]
-struct Asks {
+struct OneAtATime {
     waiting: bool,
     writes_wanted: u64,
     /// How many writes have been answered, and so how many a read must show.
@@ -25,7 +25,7 @@ struct Asks {
     /// The last read's answer, for the writes it must show.
     answer: Option<(u64, Vec<u8>)>,
 }
-impl Scenario for Asks {
+impl Scenario for OneAtATime {
     fn next_request(&mut self, _: &mut Schedule) -> Option<Request> {
         if self.waiting || self.answer_is_current() {
             return None;
@@ -59,13 +59,13 @@ impl Scenario for Asks {
         Ok(())
     }
 }
-impl Asks {
+impl OneAtATime {
     fn answer_is_current(&self) -> bool {
         self.written == self.writes_wanted && self.answer.as_ref().is_some_and(|(at, _)| *at == self.written)
     }
 }
 
-fn script(sim: &mut Sim<Sample>, condition: Condition, checks: &mut Asks) -> Result<Result<(), String>, Failure> {
+fn script(sim: &mut Sim<Sample>, condition: Condition, checks: &mut OneAtATime) -> Result<Result<(), String>, Failure> {
     for round in 1..=ROUNDS {
         checks.writes_wanted = round * WRITES_A_ROUND;
         run_until(sim, checks, |checks, _| checks.answer_is_current())?;
@@ -93,8 +93,8 @@ fn script(sim: &mut Sim<Sample>, condition: Condition, checks: &mut Asks) -> Res
 
 pub fn run(seed: u64) -> Ending {
     let condition = Condition::of_seed(seed);
-    let mut checks = Asks::default();
-    let mut sim = start::<Sample>(seed, condition.options(10_000));
+    let mut checks = OneAtATime::default();
+    let mut sim = start::<Sample>(seed, condition, condition.options(10_000));
     let (failure, fact) = match script(&mut sim, condition, &mut checks) {
         Ok(fact) => (None, fact),
         Err(failure) => (Some(failure), Ok(())),

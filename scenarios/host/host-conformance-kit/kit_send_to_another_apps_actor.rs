@@ -83,7 +83,7 @@ impl Scenario for Watch {
 pub fn run(seed: u64) -> Ending {
     let condition = Condition::of_seed(seed);
     let mut checks = Watch::default();
-    let mut sim = start::<Sample>(seed, condition.options(8_000));
+    let mut sim = start::<Sample>(seed, condition, condition.options(8_000));
     let failure = run_through(&mut sim, condition, &mut checks).err();
     let fact = if checks.answered.is_empty() {
         Err("no write that sends was answered: nothing tested".to_owned())

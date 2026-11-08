@@ -71,7 +71,7 @@ pub fn run(seed: u64) -> Ending {
         failures_heard: 0,
         answered: 0,
     };
-    let mut sim = start::<Sample>(seed, condition.options(8_000));
+    let mut sim = start::<Sample>(seed, condition, condition.options(8_000));
     let failure = run_through(&mut sim, condition, &mut checks).err();
     let fact = if checks.failures_heard == 0 || checks.answered == 0 {
         Err(format!(

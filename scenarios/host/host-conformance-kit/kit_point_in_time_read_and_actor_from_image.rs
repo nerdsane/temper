@@ -93,7 +93,7 @@ pub fn run(seed: u64) -> Ending {
     // The time asked for is on the run's clock, and a skewed node would store another.
     options.faults.retain(|kind| *kind != FaultKind::ClockSkew);
     let mut checks = Asks::default();
-    let mut sim = start::<KitActor>(seed, options);
+    let mut sim = start::<KitActor>(seed, condition, options);
     let (failure, fact) = match script(&mut sim, condition, &mut checks) {
         Ok(fact) => (None, fact),
         Err(failure) => (Some(failure), Ok(())),

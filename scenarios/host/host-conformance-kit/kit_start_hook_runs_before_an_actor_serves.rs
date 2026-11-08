@@ -10,6 +10,7 @@ use super::kit::{Condition, KitActor, run_through, send_from, settle, start, up_
 use crate::Ending;
 use crate::workload::Writes;
 use std::collections::{BTreeMap, BTreeSet};
+use temper_sim::conformance::NodeEvent;
 use temper_sim::{Event, Failure, Request, Scenario, Schedule, Sim, World};
 
 const CONTROL: &str = "hooked-app/control";
@@ -37,14 +38,14 @@ impl Scenario for Hooks {
     }
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         match event {
-            Event::StartHook {
+            Event::Node(NodeEvent::StartHook {
                 node,
                 actor,
                 epoch,
                 snapshot_stored,
                 still_owner,
                 pointer,
-            } => {
+            }) => {
                 self.hooked.insert((*node, actor.clone(), *epoch), *still_owner);
                 if *snapshot_stored {
                     self.snapshots.insert((actor.clone(), *epoch));
@@ -117,7 +118,7 @@ fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Hooks) -> 
 pub fn run(seed: u64) -> Ending {
     let condition = Condition::of_seed(seed);
     let mut checks = Hooks::default();
-    let mut sim = start::<KitActor>(seed, condition.options(8_000));
+    let mut sim = start::<KitActor>(seed, condition, condition.options(8_000));
     let (failure, fact) = match script(&mut sim, condition, &mut checks) {
         Ok(fact) => (None, fact),
         Err(failure) => (Some(failure), Ok(())),

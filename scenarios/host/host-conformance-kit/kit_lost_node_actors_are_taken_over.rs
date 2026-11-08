@@ -95,7 +95,7 @@ pub fn run(seed: u64) -> Ending {
         ended: BTreeSet::new(),
         fired_on: BTreeMap::new(),
     };
-    let mut sim = start::<Sample>(seed, options);
+    let mut sim = start::<Sample>(seed, condition, options);
     let failure = script(&mut sim, condition, &mut checks).err();
     let never: Vec<&str> = ACTORS
         .into_iter()

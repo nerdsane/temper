@@ -7,12 +7,11 @@
 //! run on every transition, inside each node. See `AGENTS.md`, "What DST means".
 #![forbid(unsafe_code)]
 
-mod kit;
+pub mod conformance;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Write};
 
-pub use kit::{Barrier, DatabaseImage, GiveUp, LeaseState, Page, TaskAnswer};
 pub use temper_host::Hosted;
 use temper_kernel::{ActorMachine, Row};
 use temperd_dst::exec::{ExecTuning, JobKind, Op};
@@ -59,14 +58,6 @@ pub enum FaultKind {
     TornWrite,
     LostFsync,
     ClockSkew,
-    /// A read from a disk or the bucket comes back with part of what it asked for.
-    TornRead,
-    /// A disk has no room, for a while, so what a node writes to it fails.
-    FullDisk,
-    /// Each commit's trip to the store costs 170 to 300 ms of simulated time.
-    SlowStore,
-    /// Each frame costs far more simulated time than a healthy network's.
-    SlowNetwork,
 }
 impl FaultKind {
     pub const ALL: [Self; 12] = [
@@ -83,8 +74,6 @@ impl FaultKind {
         Self::LostFsync,
         Self::ClockSkew,
     ];
-    /// What S-LOG-06's kit asks for beyond `ALL`. Nothing fires these yet (see `kit.rs`).
-    pub const KIT: [Self; 4] = [Self::TornRead, Self::FullDisk, Self::SlowStore, Self::SlowNetwork];
     /// How likely this is against the scheduler's ordinary moves, which weigh 10,000.
     const fn weight(self) -> u32 {
         match self {
@@ -94,7 +83,6 @@ impl FaultKind {
             Self::Takeover => 2,
             Self::MessageLost | Self::MessageDelayed | Self::StoreReplyLost => 30,
             Self::MessageDuplicated | Self::MessageReordered => 60,
-            Self::TornRead | Self::FullDisk | Self::SlowStore | Self::SlowNetwork => 0,
         }
     }
 }
@@ -167,34 +155,8 @@ pub enum Event {
     },
     /// This holder's database is ready, with what a restore gave it.
     Restored { node: u64, actor: String, epoch: u64 },
-    /// The seam's lost-ownership signal: this node held this actor under this epoch and no longer does.
-    OwnershipLost { node: u64, actor: String, epoch: u64 },
-    /// How a node-local task's question to an actor ended, as [`Sim::ask_as_task`] asked it.
-    TaskAnswered {
-        node: u64,
-        actor: String,
-        task: u64,
-        answer: TaskAnswer,
-    },
-    /// A node-local task hears a commit its actor confirmed, as [`Sim::hear_commits`] asked. `sequence`
-    /// grows with each commit of the actor.
-    CommitHeard {
-        node: u64,
-        actor: String,
-        task: u64,
-        sequence: u64,
-    },
-    /// The start hook ran for this holder before its actor served. It stored the first snapshot, or did
-    /// not. It rechecked the owner record and found this holder there, or did not. `pointer` is what it
-    /// read of the app's pointer: key `pointer` of the actor `<app>/control`, from that actor's holder.
-    StartHook {
-        node: u64,
-        actor: String,
-        epoch: u64,
-        snapshot_stored: bool,
-        still_owner: bool,
-        pointer: Option<Vec<u8>>,
-    },
+    /// What the seam's node part said.
+    Node(conformance::NodeEvent),
 }
 
 /// Committed rows under a prefix. `None` while a handler has the database open.
@@ -267,16 +229,6 @@ pub struct World<'a> {
     fired_in_recovery: u64,
 }
 impl World<'_> {
-    /// How often this fault kind has fired so far.
-    #[must_use]
-    pub fn fired(&self, kind: FaultKind) -> u64 {
-        self.fired.get(&kind).copied().unwrap_or(0)
-    }
-    /// Faults so far that landed while some node was recovering from a restart.
-    #[must_use]
-    pub const fn fired_in_recovery(&self) -> u64 {
-        self.fired_in_recovery
-    }
     /// The nodes up now.
     #[must_use]
     pub fn nodes(&self) -> Vec<NodeView<'_>> {
@@ -863,7 +815,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 let delta = self.fault.choose(span as usize) as i64 - WIDEST_SKEW_MS as i64;
                 up.into_iter().map(|n| Step::SkewWall(n, delta)).collect()
             }
-            FaultKind::TornRead | FaultKind::FullDisk | FaultKind::SlowStore | FaultKind::SlowNetwork => vec![],
         }
     }
 

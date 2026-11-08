@@ -10,11 +10,11 @@ use crate::sample::Sample;
 use crate::workload::{Writes, folded};
 use temper_sim::{Event, Request, Scenario, Schedule, World};
 
-struct Load {
+struct Writing {
     writes: Writes,
     answered: bool,
 }
-impl Scenario for Load {
+impl Scenario for Writing {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
         self.writes.next(rng)
     }
@@ -30,8 +30,8 @@ impl Scenario for Load {
 pub fn run(seed: u64) -> Ending {
     let condition = Condition::of_seed(seed);
     let nothing = {
-        let mut sim = start::<Sample>(seed, condition.options(0));
-        let mut load = Load {
+        let mut sim = start::<Sample>(seed, condition, condition.options(0));
+        let mut load = Writing {
             writes: Writes::new(),
             answered: false,
         };
@@ -42,8 +42,8 @@ pub fn run(seed: u64) -> Ending {
         return Ending::failed(nothing.trace, "a run of no steps passed the kit's verdict");
     }
     let ran = {
-        let mut sim = start::<Sample>(seed, condition.options(8_000));
-        let mut load = Load {
+        let mut sim = start::<Sample>(seed, condition, condition.options(8_000));
+        let mut load = Writing {
             writes: Writes::new(),
             answered: false,
         };

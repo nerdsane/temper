@@ -102,7 +102,7 @@ pub fn run(seed: u64) -> Ending {
         writes: Some(Writes::new()),
         ..Survive::default()
     };
-    let mut sim = start::<Sample>(seed, condition.options(8_000));
+    let mut sim = start::<Sample>(seed, condition, condition.options(8_000));
     let failure = script(&mut sim, condition, &mut checks).err();
     let fact = if checks.answered.is_empty() {
         Err("no write was answered: nothing tested".to_owned())

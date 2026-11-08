@@ -1,18 +1,50 @@
-//! What S-LOG-06's conformance kit asks of the simulator and of the seam's node part. This is the
-//! surface alone, so that the kit's scenarios can name what they need and find it missing: nothing
-//! here does anything yet, and the fault kinds in `FaultKind::KIT` never fire.
-use crate::{Failure, NodeView, Scenario, Sim, World};
+//! What S-LOG-06's conformance kit names and the pinned runtime does not offer yet: the items of the
+//! seam's node part that no step or event reaches, and the conditions the simulator cannot make yet.
+//!
+//! This is a surface, with nothing behind it: each answer below is what a host with that item missing
+//! has to say, so a kit scenario reaches its own assertion and says what is missing. Whatever the pinned
+//! runtime already does, a scenario drives directly and does not go through here. The behaviour goes
+//! behind these signatures in `temper_host::node`, in this folder and in `vendor/temperd`.
+use crate::{Failure, FaultKind, NodeView, Scenario, Sim, World};
 use temper_kernel::{ActorMachine, Row};
 
-/// How a node-local task's question to an actor ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TaskAnswer {
-    /// Its transaction is durable and its holder still owned the actor, so the task may go on.
-    GoAhead(Vec<u8>),
-    /// The run failed or could not commit, and nothing of it landed.
-    Failed(String),
-    /// The run may have landed, and its answer was blocked.
-    Unknown(String),
+/// Conditions the kit asks for that the simulator cannot make yet. None of them ever fires.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KitFault {
+    /// A read from a disk or the bucket comes back with part of what it asked for.
+    TornRead,
+    /// A disk has no room, for a while, so what a node writes to it fails.
+    FullDisk,
+    /// Each commit's trip to the store costs 170 to 300 ms of simulated time.
+    SlowStore,
+    /// Each frame costs far more simulated time than a healthy network's.
+    SlowNetwork,
+}
+
+/// What the seam's node part tells a node, as it happens.
+#[derive(Clone, Debug)]
+pub enum NodeEvent {
+    /// The lost-ownership signal: this node held this actor under this epoch and no longer does.
+    OwnershipLost { node: u64, actor: String, epoch: u64 },
+    /// A node-local task hears a commit its actor confirmed, as [`Sim::hear_commits`] asked. `sequence`
+    /// grows with each commit of the actor.
+    CommitHeard {
+        node: u64,
+        actor: String,
+        task: u64,
+        sequence: u64,
+    },
+    /// The start hook ran for this holder before its actor served. It stored the first snapshot, or did
+    /// not. It rechecked the owner record and found this holder there, or did not. `pointer` is what it
+    /// read of the app's pointer: key `pointer` of the actor `<app>/control`, from that actor's holder.
+    StartHook {
+        node: u64,
+        actor: String,
+        epoch: u64,
+        snapshot_stored: bool,
+        still_owner: bool,
+        pointer: Option<Vec<u8>>,
+    },
 }
 
 /// A timer's give-up, as the runtime recorded it where a later holder can read it.
@@ -57,6 +89,8 @@ pub struct Page {
 pub struct DatabaseImage(pub Vec<u8>);
 
 impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+    /// This run goes on under this condition from now on, from the seed.
+    pub const fn turn_on(&mut self, _fault: KitFault) {}
     /// From now on what this node writes to its disk fails as a full disk does.
     pub fn fill_disk(&mut self, _node: u64, _scenario: &mut impl Scenario) -> Result<(), Failure> {
         Ok(())
@@ -65,20 +99,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     pub fn free_disk(&mut self, _node: u64, _scenario: &mut impl Scenario) -> Result<(), Failure> {
         Ok(())
     }
-    /// A task on this node asks an actor, held here or not, through the transaction, as work outside any
-    /// handler does to journal and get its go-ahead. It ends in [`crate::Event::TaskAnswered`].
-    pub fn ask_as_task(
-        &mut self,
-        _node: u64,
-        _actor: &str,
-        _task: u64,
-        _body: &[u8],
-        _scenario: &mut impl Scenario,
-    ) -> Result<(), Failure> {
-        Ok(())
-    }
     /// A task on this node asks to hear each commit this actor it holds confirms, from now on. Each
-    /// comes in [`crate::Event::CommitHeard`].
+    /// comes in [`NodeEvent::CommitHeard`].
     pub fn hear_commits(
         &mut self,
         _node: u64,
@@ -116,10 +138,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     #[must_use]
     pub const fn placement(&self, _node: u64, _actor: &str) -> Option<u64> {
         None
-    }
-    /// This node hands its actors on and takes no new ones.
-    pub fn drain(&mut self, _node: u64, _scenario: &mut impl Scenario) -> Result<(), Failure> {
-        Ok(())
     }
     /// This node lets this actor go now, whatever its idle time.
     pub fn unload(&mut self, _node: u64, _actor: &str, _scenario: &mut impl Scenario) -> Result<(), Failure> {
@@ -175,6 +193,21 @@ impl NodeView<'_> {
 }
 
 impl World<'_> {
+    /// How often this fault kind has fired so far.
+    #[must_use]
+    pub fn fired(&self, kind: FaultKind) -> u64 {
+        self.fired.get(&kind).copied().unwrap_or(0)
+    }
+    /// Faults so far that landed while some node was recovering from a restart.
+    #[must_use]
+    pub const fn fired_in_recovery(&self) -> u64 {
+        self.fired_in_recovery
+    }
+    /// How often this condition has bitten so far.
+    #[must_use]
+    pub const fn kit_fired(&self, _fault: KitFault) -> u64 {
+        0
+    }
     /// The fastest and the slowest of a commit's trips to the store so far, on the run's clock.
     #[must_use]
     pub const fn store_trips_ms(&self) -> Option<(u64, u64)> {
