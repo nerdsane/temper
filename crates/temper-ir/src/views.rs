@@ -36,7 +36,7 @@ impl View<'_> {
     pub fn encoded(&self) -> Vec<u8> {
         let mut out = Vec::new();
         word(self.what, &mut out);
-        (self.fields.len() as u64).encode(&mut out);
+        u64::try_from(self.fields.len()).unwrap_or(u64::MAX).encode(&mut out);
         for (label, shown) in self.fields {
             word(label, &mut out);
             match shown {
