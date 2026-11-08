@@ -12,10 +12,10 @@ mod json;
 #[path = "source.rs"]
 mod source;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use json::Json;
@@ -66,9 +66,9 @@ fn main() -> ExitCode {
 fn largest_future() -> Result<bool> {
     let crates = crates_in_the_build()?;
     if crates.own.is_empty() {
-        return Err("cargo metadata lists no crate under crates/".to_string());
+        return Err("cargo metadata lists no crate in the workspace".to_string());
     }
-    let selected: Vec<&str> = crates.own.iter().flat_map(|name| ["-p", name.as_str()]).collect();
+    let selected: Vec<&str> = crates.own.keys().flat_map(|name| ["-p", name.as_str()]).collect();
 
     // A crate that cargo finds fresh is not compiled, and then the compiler reports nothing about it.
     let cleaned = Command::new("cargo")
@@ -185,10 +185,11 @@ fn print_declared_names(rustc: &str, args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// v2's crates, which SPEC section 0 calls kernel crates, and the names of all the others in the
-/// build, the pinned runtime's included.
+/// v2's crates, which SPEC section 0 calls kernel crates, each with its directory, and the names of
+/// all the others in the build, the pinned runtime's included. v2's crates are the workspace's, the
+/// same ones cargo runs the wrapper for.
 struct CratesInTheBuild {
-    own: Vec<String>,
+    own: BTreeMap<String, PathBuf>,
     outside: BTreeSet<String>,
 }
 
@@ -205,16 +206,20 @@ fn crates_in_the_build() -> Result<CratesInTheBuild> {
         ));
     }
     let metadata = Json::parse(&String::from_utf8_lossy(&out.stdout)).map_err(|e| format!("cargo metadata: {e}"))?;
-    let root = env::current_dir().map_err(|e| e.to_string())?;
+    let members = metadata.get("workspace_members").arr();
     let mut crates = CratesInTheBuild {
-        own: Vec::new(),
+        own: BTreeMap::new(),
         outside: TOOLCHAIN_CRATES.iter().map(|name| name.to_string()).collect(),
     };
     for package in metadata.get("packages").arr() {
-        let manifest = Path::new(package.get("manifest_path").str().unwrap_or_default());
-        if manifest.starts_with(root.join("crates")) {
-            crates.own.extend(package.get("name").str().map(str::to_string));
-        } else if !manifest.starts_with(root.join("tools")) {
+        if members.iter().any(|member| member.str() == package.get("id").str()) {
+            let name = package.get("name").str().unwrap_or_default().to_string();
+            let manifest = Path::new(package.get("manifest_path").str().unwrap_or_default());
+            let dir = manifest
+                .parent()
+                .ok_or("cargo metadata: a manifest with no directory")?;
+            crates.own.insert(name, dir.to_path_buf());
+        } else {
             let targets = package.get("targets").arr().iter();
             let names = targets.filter_map(|target| target.get("name").str());
             crates.outside.extend(names.map(|name| name.replace('-', "_")));
