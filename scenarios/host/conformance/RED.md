@@ -27,3 +27,8 @@ scenario=any_node_reaches_the_holder seed=1 commit=328cefdcf68e5bf40fba73aefd334
 scenario=known_failing_facts_still_fail seed=1 commit=328cefdcf68e5bf40fba73aefd334195368d9087 assertion=barrier_can_tell_a_node_can_no_longer_reply fails on seed 0 another way: with its timers first: answered before true, stopped false, answered after its lease false, and it is recorded as: ran a message before its timers
 scenario=lost_ownership_is_signalled seed=1 commit=328cefdcf68e5bf40fba73aefd334195368d9087 assertion=a holder replaced while idle heard nothing it could act on
 scenario=start_hook_can_store_its_first_snapshot seed=1 commit=328cefdcf68e5bf40fba73aefd334195368d9087 assertion=the hook never ran
+
+These two came after, once the wake went where the release runtime sends it and bytes could change on a disk. Each has failed since it was written, on the facts themselves, and stays known-failing.
+
+scenario=timer_runs_with_no_faults_at_all seed=0 commit=14aa0dec6240711535d0e3624ad1fcc9e723665c assertion=timers set and answered that never ran: ["t1", "t2"], in 2700000 ms, with no fault at all
+scenario=corrupted_disk_keeps_answered_writes seed=35 commit=5adc6e27e301ceafb50691fee14c789f2fa1d722 assertion=transition 5348: b restored on node 3 at epoch 3 without write 292, answered in epoch 2

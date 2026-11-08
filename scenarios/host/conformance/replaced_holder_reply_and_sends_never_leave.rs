@@ -14,6 +14,8 @@ use temper_sim::{Event, Failure, Scenario, Sim, Step, World};
 
 const TARGET: &str = "target";
 
+type Script = fn(u64, &mut Watch) -> Result<Sim<Sample>, Failure>;
+
 #[derive(Default)]
 struct Watch {
     /// A send or a start on the target ends the run as a failure.
@@ -110,8 +112,7 @@ fn verdict(path: &str, checks: &Watch) -> Result<(), String> {
 
 pub fn run(seed: u64) -> Ending {
     let mut hashes = vec![];
-    let paths: [(&str, fn(u64, &mut Watch) -> Result<Sim<Sample>, Failure>); 2] =
-        [("stalled holder", stalled), ("live holder", alive)];
+    let paths: [(&str, Script); 2] = [("stalled holder", stalled), ("live holder", alive)];
     for (path, script) in paths {
         let mut checks = Watch::default();
         let sim = match script(seed, &mut checks) {
