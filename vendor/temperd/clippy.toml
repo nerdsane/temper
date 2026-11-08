@@ -1,0 +1,6 @@
+# Test failures should report the failed value/invariant directly. Production
+# code must propagate errors or document a proven invariant at the exact site.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+check-incompatible-msrv-in-tests = true

@@ -1,0 +1,146 @@
+# Determinism linter
+
+A Rust lint for nondeterministic API usage, with deterministic replacements for
+time, randomness, and hash collections.
+
+```sh
+cargo determinism check
+cargo determinism fix
+```
+
+## Components
+
+| Crate | Toolchain | Purpose |
+| --- | --- | --- |
+| [`temper-sdk`](../../sdk/README.md) | stable | Runtime replacements |
+| [`cargo-determinism`](../cargo) | stable | Cargo subcommand |
+| [`determinism-linter`](.) | pinned nightly | Rust compiler lints |
+
+Only the determinism linter requires nightly. Its driver runs as
+`RUSTC_WORKSPACE_WRAPPER`, so user projects and dependencies keep their normal
+toolchain.
+
+## Install
+
+```sh
+cargo install cargo-determinism
+cargo determinism setup
+cargo determinism check
+cargo add temper-sdk # when accepting replacements
+```
+
+`setup` installs the pinned nightly and builds the determinism linter driver in
+`~/.determinism`. It does not change the default toolchain.
+
+Projects that use `#[expect(...)]` for these lints also need:
+
+```toml
+[lints.rust]
+unknown_lints = "allow"
+```
+
+Stable rustc does not know the driver-only lint names. This setting also hides
+typos in other lint names, so omit it when the project has no opt-outs.
+
+## Lints
+
+Rules use resolved definition paths, so aliases and re-exports are detected
+without matching unrelated APIs that share a name.
+
+| Category | Lint | Flags | Fix |
+| --- | --- | --- | --- |
+| `time` | `nondeterministic_system_time_now` | `SystemTime::now` | Automatic |
+| `time` | `nondeterministic_instant_now` | `Instant::now` | Requires review |
+| `time` | `nondeterministic_system_time_elapsed` | `SystemTime::elapsed` | No replacement |
+| `time` | `nondeterministic_instant_elapsed` | `std::time::Instant::elapsed` | No replacement |
+| `rand` | `nondeterministic_random_value` | `rand::random` | Requires review |
+| `rand` | `nondeterministic_thread_rng` | `rand::rng`, `rand::thread_rng` | Requires review |
+| `rand` | `nondeterministic_os_rng` | `rand::rngs::OsRng` | No replacement |
+| `hasher` | `nondeterministic_random_hash_state` | `std::hash::RandomState` | Requires review |
+| `hasher` | `nondeterministic_default_hasher` | `std::hash::DefaultHasher` | Requires review |
+| `collections` | `nondeterministic_hash_map_type` | `std::collections::HashMap` | Requires review |
+| `collections` | `nondeterministic_hash_set_type` | `std::collections::HashSet` | Requires review |
+| `concurrency` | `nondeterministic_thread_spawn` | `std::thread::spawn`, `Builder::spawn`, `Builder::spawn_scoped`, `Scope::spawn` | No replacement |
+| `concurrency` | `nondeterministic_thread_sleep` | `std::thread::sleep` | No replacement |
+| `concurrency` | `nondeterministic_task_spawn` | `tokio::spawn`, `tokio::task::spawn_blocking`, `spawn_local`, and the `spawn` methods of `Handle`, `Runtime`, `JoinSet` and `LocalSet` | No replacement |
+| `env` | `nondeterministic_env_var` | `std::env::var`, `std::env::vars` | No replacement |
+| `env` | `nondeterministic_process_id` | `std::process::id` | No replacement |
+| `address` | `nondeterministic_pointer_format` | `{:p}` | No replacement |
+| `address` | `nondeterministic_pointer_address_cast` | pointer-to-integer casts | No replacement |
+
+The `determinism` lint group contains every rule. Checks fail on findings and
+stale `#[expect]` annotations by default:
+
+```sh
+cargo determinism check
+```
+
+### Fixes
+
+`cargo determinism fix` delegates to `cargo fix`, including Cargo's normal
+source-control checks and handling of machine-applicable suggestions. Pass
+options such as `--allow-dirty` or `--allow-no-vcs` when needed.
+
+Automatic fixes require the `temper-sdk` dependency and the replacement API.
+If either is missing, the lint prints a `cargo add` command instead
+of applying a rewrite that would fail to compile.
+
+Suggestions that require review change visible types and are not applied
+automatically. Rules without replacements require manual changes.
+Rewrites replace only the callee path, preserving
+generic arguments and call arguments.
+
+`SystemTime::elapsed()` reads the real clock even on a timestamp obtained from
+the SDK. Use `temper_sdk::determinism::time::now().duration_since(timestamp)`
+instead. For monotonic elapsed time, create a
+`temper_sdk::determinism::time::Instant` and call its `elapsed()` method.
+Both std `elapsed` methods require manual changes; no automatic fix is offered.
+
+## Opting out
+
+Use `#[expect]` to record an intentional exception:
+
+```rust
+#[expect(nondeterministic_system_time_now)]
+fn deliberate_timestamp() -> std::time::SystemTime {
+    std::time::SystemTime::now()
+}
+```
+
+This is the only supported way to disable a lint. Place the annotation on a
+function, module, or crate to choose the scope. An unfulfilled expectation is
+an error when running `cargo determinism check`.
+
+## Runtime replacements
+
+The [determinism runtime](../../sdk/README.md) provides the
+replacement APIs suggested by the linter. Its README covers setup, usage, and
+reproducibility guarantees. Concurrency lints report nondeterminism but do not
+make scheduling deterministic.
+
+## Development
+
+Run these commands from the repository root. The linter has its own pinned
+nightly toolchain, selected by changing into its directory:
+
+```sh
+cargo test --workspace --all-features
+(cd determinism/linter && cargo test --workspace)
+
+# Update rewrite fixtures.
+(cd determinism/linter && cargo test --test ui -- --bless)
+
+# Install from this checkout and lint the repository.
+cargo install --path determinism/cargo --locked
+cargo determinism setup --path determinism/linter
+cargo determinism check --workspace --all-features
+```
+
+When adding a rule, use `DETERMINISM_DEBUG_PATHS=1` to inspect rustc definition
+paths, then add the lint declaration, deny-list entry, and UI fixture.
+
+## Supported editions
+
+The linter supports Rust 2018 and newer. `check` and `fix` reject Rust 2015
+packages before lint analysis; migrate their edition before using the linter.
+Environment checks cover `std::env::{var, vars, var_os, vars_os}`.

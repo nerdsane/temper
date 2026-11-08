@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["tools/temper-v2"]
+# The pinned runtime keeps its own workspace. Crates here depend on its crates by path.
+exclude = ["vendor/temperd"]
 
 [workspace.package]
 edition = "2024"

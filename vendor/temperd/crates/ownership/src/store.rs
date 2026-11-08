@@ -1,0 +1,124 @@
+//! The object-store operations ownership needs. An executor performs them.
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Condition {
+    /// If-None-Match: *
+    Absent,
+    /// If-Match: <etag>
+    Matches(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Operation {
+    Get {
+        key: String,
+    },
+    Put {
+        key: String,
+        condition: Condition,
+        bytes: Vec<u8>,
+        /// Base64 SHA-256 of the bytes the sender meant to store. The store refuses
+        /// an upload whose bytes do not match, and stores nothing.
+        checksum: Option<String>,
+    },
+    /// One page of keys, in key order. Pages are separate requests, so an object
+    /// that lands during a listing may or may not appear in it.
+    List {
+        prefix: String,
+        token: Option<String>,
+    },
+    /// Remove an object. As on S3, a key that does not exist also answers `Deleted`.
+    Delete {
+        key: String,
+    },
+}
+
+impl Operation {
+    pub fn get(key: impl Into<String>) -> Self {
+        Self::Get { key: key.into() }
+    }
+    pub fn put(key: impl Into<String>, condition: Condition, bytes: Vec<u8>) -> Self {
+        Self::Put {
+            key: key.into(),
+            condition,
+            bytes,
+            checksum: None,
+        }
+    }
+    pub fn put_checked(
+        key: impl Into<String>,
+        condition: Condition,
+        bytes: Vec<u8>,
+        checksum: impl Into<String>,
+    ) -> Self {
+        Self::Put {
+            key: key.into(),
+            condition,
+            bytes,
+            checksum: Some(checksum.into()),
+        }
+    }
+    pub fn list(prefix: impl Into<String>, token: Option<String>) -> Self {
+        Self::List {
+            prefix: prefix.into(),
+            token,
+        }
+    }
+    pub fn delete(key: impl Into<String>) -> Self {
+        Self::Delete { key: key.into() }
+    }
+    pub(crate) fn json<T: Serialize>(key: String, condition: Condition, value: &T) -> Self {
+        Self::put(
+            key,
+            condition,
+            serde_json::to_vec(value).expect("protocol records serialize"),
+        )
+    }
+    /// The object this operation names, or the prefix of a listing.
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Get { key } | Self::Put { key, .. } | Self::Delete { key } => key,
+            Self::List { prefix, .. } => prefix,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Response {
+    Missing,
+    Found {
+        etag: String,
+        bytes: Vec<u8>,
+    },
+    Stored {
+        etag: String,
+    },
+    /// The condition did not hold. Nothing was written.
+    Conflict,
+    Listed {
+        keys: Vec<String>,
+        /// Present when more keys follow. Pass it back for the next page.
+        next: Option<String>,
+    },
+    /// The key no longer exists, whether or not it did before.
+    Deleted,
+    /// The outcome is unknown. A write may have taken effect.
+    Failed(String),
+}
+
+impl Response {
+    /// Decode a GET result. `Ok(None)` means the object does not exist.
+    pub fn object<T: DeserializeOwned>(self) -> Result<Option<(T, String)>, String> {
+        match self {
+            Self::Missing => Ok(None),
+            Self::Found { etag, bytes } => serde_json::from_slice(&bytes)
+                .map(|v| Some((v, etag)))
+                .map_err(|e| e.to_string()),
+            Self::Failed(e) => Err(e),
+            Self::Stored { .. } | Self::Conflict | Self::Listed { .. } | Self::Deleted => {
+                Err("unexpected response to GET".into())
+            }
+        }
+    }
+}
