@@ -76,14 +76,14 @@ impl ActorRecords {
     }
 
     /// One record's fields, its stamps among them, if it is there.
-    pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<&SortedMap<Name, Value>> {
+    pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<BTreeMap<Name, Value>> {
         let Value::Map(rows) = self.tables.get(record)? else {
             return None;
         };
         let Value::Record(fields) = rows.get(&id_value(record, id))? else {
             return None;
         };
-        Some(fields)
+        Some(fields.iter().map(|(name, value)| (name.clone(), value.clone())).collect())
     }
 
     /// These tables with an empty one for each type of this entity group that has no record yet.

@@ -832,7 +832,7 @@ fn written_records(moved: &Moved) -> Result<Vec<WrittenRecord>, MachineError> {
         written.push(WrittenRecord {
             record: record.clone(),
             id: id.clone(),
-            fields: fields.iter().map(|(name, value)| (name.clone(), value.clone())).collect(),
+            fields,
         });
     }
     Ok(written)
@@ -1034,10 +1034,7 @@ impl MoveMachine {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let position = log.last_position();
         let reply = match (log.records.record(&request.record, &request.id), position) {
-            (Some(fields), Some(position)) => ReadReply::Found {
-                fields: fields.iter().map(|(name, value)| (name.clone(), value.clone())).collect(),
-                position,
-            },
+            (Some(fields), Some(position)) => ReadReply::Found { fields, position },
             _ => ReadReply::Absent { position },
         };
         reply.to_bytes()
