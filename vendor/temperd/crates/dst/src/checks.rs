@@ -33,10 +33,16 @@ pub fn messaging_probes() -> Vec<&'static str> {
 }
 
 impl<A: Actor> Cluster<A> {
-    /// Add the code probes every core on every node has taken to `coverage`.
+    /// Add the code probes every core on every node has taken to `coverage`. A process takes a new
+    /// probe rarely, and `coverage` only grows, so bits it has seen on a node add no name to it.
     pub(super) fn note_probes(&mut self) {
-        let reached: Vec<&'static str> = self.nodes.values().flat_map(Host::probes).collect();
-        self.coverage.extend(reached);
+        for (node, host) in &self.nodes {
+            let bits = host.probe_bits();
+            if self.probes_noted.get(node) != Some(&bits) {
+                self.coverage.extend(host.probes());
+                self.probes_noted.insert(*node, bits);
+            }
+        }
     }
     /// Each core's `validate` on every node, so a broken rule ends the run at the step
     /// that broke it, with the schedule to replay.
@@ -57,7 +63,20 @@ impl<A: Actor> Cluster<A> {
     }
 }
 
+/// Which code probes a process's cores have taken, one catalogue to a place.
+pub type ProbeBits = [u64; 5];
+
 impl<A: Actor> Host<A> {
+    /// The code probes this process's cores have taken, as bits: what `probes` names.
+    pub(super) fn probe_bits(&self) -> ProbeBits {
+        [
+            self.node.ownership().probe_bits(),
+            self.node.storage().probe_bits(),
+            self.node.engine().map_or(0, |e| e.execution().probe_bits()),
+            self.node.engine().map_or(0, |e| e.timers().probe_bits()),
+            self.node.router().map_or(0, |r| r.messaging().probe_bits()),
+        ]
+    }
     /// The names of the code probes this process's cores have taken.
     pub(super) fn probes(&self) -> Vec<&'static str> {
         let mut names: Vec<&'static str> =
