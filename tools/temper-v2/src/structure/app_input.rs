@@ -1,0 +1,936 @@
+//! `checks/45-app-input` (C-03): no bundle, record or request can crash kernel code or be read as code
+//! by it. A kernel crate names nothing that panics, takes the program down or reads text as a query,
+//! and writes no error as bare text.
+//!
+//! Which function calls which is the compiler's to say: a method's name alone can't tell `self.0.len()`
+//! from a call to the method it sits in. So indexing and recursion are read from the MIR the compiler
+//! emits for each kernel crate, in a build directory of its own, since `RUSTFLAGS` would rebuild the
+//! others. The pinned toolchain fixes that text's form, and a run that finds no function is an error.
+//!
+//! What this can't see: a call through a function pointer kept in data, recursion through another
+//! crate, recursion in code the compiler writes, such as `drop` and derived traits, and a panic inside
+//! a call to `std` that has no checked form. C-03's simulator run with bad bundles, corrupt rows and
+//! deep inputs is what catches those, and that run needs a kernel that reads them, which comes later.
+//!
+//! The script builds this file alone, as a program (see `reading.rs`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+#[allow(dead_code)]
+mod reading;
+
+use reading::json::Json;
+use reading::source::{Scan, std_uses};
+use reading::{
+    Crate, Result, build_time_checks, constant_items, finish, number, real_path, scans, string_literals, workspace,
+};
+
+/// Names that panic or take the program down when an input reaches them. Comments and strings don't
+/// count, and `unwrap_or` is another word.
+const PANICS: [&str; 20] = [
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "expect",
+    "expect_err",
+    "handle_alloc_error",
+    "panic",
+    "panic_any",
+    "resume_unwind",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "unreachable_unchecked",
+    "unwrap",
+    "unwrap_err",
+    "unwrap_err_unchecked",
+    "unwrap_unchecked",
+];
+/// What ends the process, under `std`.
+const ENDS_THE_PROCESS: [&str; 2] = ["process::exit", "process::abort"];
+/// What the compiler calls for a panic, whatever macro or name in the source asked for it.
+const PANIC_CALLS: [&str; 3] = ["panicking", "begin_panic", "panic_fmt"];
+/// Calls into `std` that panic when they miss and have a form that doesn't: the type or module, the
+/// call and that form.
+const CHECKED_FORMS: [(&str, &str, &str); 6] = [
+    ("slice", "split_at", "split_at_checked"),
+    ("slice", "split_at_mut", "split_at_mut_checked"),
+    ("str", "split_at", "split_at_checked"),
+    ("str", "split_at_mut", "split_at_mut_checked"),
+    ("RefCell", "borrow", "try_borrow"),
+    ("RefCell", "borrow_mut", "try_borrow_mut"),
+];
+/// Calls that read their first argument as a query. Only a literal or a named constant may go there,
+/// with the data beside it as bound values. A typed kernel function picks another name.
+const QUERY_DOORS: [&str; 9] = [
+    "execute",
+    "execute_batch",
+    "prepare",
+    "prepare_cached",
+    "query",
+    "query_and_then",
+    "query_map",
+    "query_row",
+    "raw_sql",
+];
+/// Types whose text form the policy engine parses as code.
+const POLICY_TEXT: [&str; 8] = [
+    "Entities",
+    "EntityTypeName",
+    "EntityUid",
+    "Expression",
+    "Policy",
+    "PolicySet",
+    "RestrictedExpression",
+    "Template",
+];
+const POLICY_PARSERS: [&str; 4] = ["parse", "from_str", "from_json_str", "from_cedar"];
+/// How a SQL statement starts, and the clauses that give one away when its head is a variable.
+const SQL_STATEMENTS: [&str; 11] = [
+    "SELECT ", "INSERT ", "UPDATE ", "DELETE ", "REPLACE ", "CREATE ", "DROP ", "ALTER ", "PRAGMA ", "ATTACH ", "WITH ",
+];
+const SQL_CLAUSES: [&str; 4] = [" FROM ", " WHERE ", " VALUES", " SET "];
+/// Text in the policy language or the OData query language.
+const POLICY_AND_ODATA_TEXT: [&str; 4] = ["principal ==", "resource ==", "action ==", "$filter"];
+/// What the type that limits recursion is called (`crates/temper-ir/src/limits.rs`).
+const DEPTH: &str = "DepthLeft";
+
+fn main() -> ExitCode {
+    finish("app-input", check())
+}
+
+fn check() -> Result<Vec<String>> {
+    let workspace = workspace()?;
+    let root = &workspace.root;
+    let kernel: Vec<&Crate> = workspace.crates.iter().filter(|member| member.is_kernel()).collect();
+    if kernel.is_empty() {
+        return Err("no kernel crate is in the workspace, so there is nothing to read".to_string());
+    }
+    let sources = read_sources(root, &kernel)?;
+    let query_constants: BTreeSet<&str> = sources
+        .iter()
+        .flat_map(|(_, _, scanned, source)| query_constants(source, &scanned.tokens))
+        .collect();
+    let mut broken = Vec::new();
+    for (member, file, scanned, source) in &sources {
+        let mut found = crashes(scanned);
+        // A crate on the pinned runtime answers its traits, which say `Result<_, String>`.
+        if !member.may("runtime") {
+            found.extend(untyped_errors(&scanned.tokens));
+        }
+        found.extend(text_doors(&scanned.tokens));
+        found.extend(query_text(source, &scanned.tokens));
+        found.extend(query_constants_used(source, &scanned.tokens, &query_constants));
+        broken.extend(found.into_iter().map(|line| format!("{file}: {line}")));
+    }
+    let mut functions_read = 0;
+    for (name, mir) in compile_to_mir(root, &kernel, &workspace.target)? {
+        let text = fs::read_to_string(&mir).map_err(|e| format!("{}: {e}", mir.display()))?;
+        let functions = read_functions(root, &text)?;
+        functions_read += functions.len();
+        broken.extend(
+            judge_functions(&functions)
+                .into_iter()
+                .map(|line| format!("{name}: {line}")),
+        );
+    }
+    if functions_read == 0 {
+        return Err("the compiler's output held no function, so its form has changed".to_string());
+    }
+    Ok(broken)
+}
+
+/// Every kernel file with its crate, its tokens and its text.
+fn read_sources<'a>(root: &Path, kernel: &[&'a Crate]) -> Result<Vec<(&'a Crate, String, Scan, String)>> {
+    let mut sources = Vec::new();
+    for member in kernel {
+        for (file, scanned) in scans(root, &member.dir) {
+            let source = fs::read(root.join(&file)).map_err(|e| format!("{file}: {e}"))?;
+            sources.push((*member, file, scanned, String::from_utf8_lossy(&source).to_string()));
+        }
+    }
+    Ok(sources)
+}
+
+// ---- from the tokens ----
+
+/// What names a panic, ends the process, divides by something that may be zero, or is unsafe.
+fn crashes(scanned: &Scan) -> Vec<String> {
+    let tokens = &scanned.tokens;
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let at_build_time = build_time_checks(tokens);
+    let mut found = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if PANICS.contains(&token.as_str()) && !at_build_time[i] {
+            found.push(format!(
+                "{token} panics on what an app gave it: return a typed error (temper_ir::errors)"
+            ));
+        }
+        if token == "unsafe" {
+            found.push("unsafe code: kernel crates forbid it".to_string());
+        }
+        if token == "intrinsics" && word(i + 1) == "::" && word(i + 2) == "abort" {
+            found.push("intrinsics::abort ends the process".to_string());
+        }
+        if matches!(token.as_str(), "/" | "%") {
+            let divisor = if word(i + 1) == "=" { i + 2 } else { i + 1 };
+            let is_fixed = number(word(divisor)).is_some_and(|value| value != 0);
+            if !is_fixed {
+                found.push(format!(
+                    "{token} {} may divide by zero: use checked_div or checked_rem",
+                    word(divisor)
+                ));
+            }
+        }
+    }
+    for path in std_uses(tokens) {
+        if ENDS_THE_PROCESS.iter().any(|ending| path.starts_with(ending)) {
+            found.push(format!("std::{path} ends the process for every tenant on it"));
+        }
+    }
+    found
+}
+
+/// `Result<_, String>`, `Result<_, &str>` and `Box<dyn Error>`: an error with no type.
+fn untyped_errors(tokens: &[String]) -> Vec<String> {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut found = Vec::new();
+    for i in 0..tokens.len() {
+        if tokens[i] == "Result" && word(i + 1) == "<" {
+            let error = error_type(tokens, i + 1);
+            let plain = error.rsplit(|t| *t == "::").next().unwrap_or_default();
+            if matches!(plain, ["String"] | ["&", "str"] | ["&", "static", "str"]) {
+                found.push(format!(
+                    "Result<_, {}> is an error with no type: return one (temper_ir::errors)",
+                    plain.join(" ")
+                ));
+            }
+        }
+        if tokens[i] == "Box" && word(i + 1) == "<" && word(i + 2) == "dyn" {
+            let close = (i + 3..tokens.len()).find(|&j| matches!(word(j), ">" | "+"));
+            if close.is_some_and(|close| word(close - 1) == "Error") {
+                found.push("Box<dyn Error> is an error with no type: return one (temper_ir::errors)".to_string());
+            }
+        }
+    }
+    found
+}
+
+/// The last argument of the generics opening at `open`.
+fn error_type(tokens: &[String], open: usize) -> Vec<&str> {
+    let mut depth = 0;
+    let mut start = open + 1;
+    for i in open..tokens.len() {
+        match tokens[i].as_str() {
+            ">" if tokens[i - 1] == "-" => {}
+            "<" | "(" | "[" => depth += 1,
+            ">" | ")" | "]" => {
+                depth -= 1;
+                if depth == 0 {
+                    return tokens[start..i].iter().map(String::as_str).collect();
+                }
+            }
+            "," if depth == 1 => start = i + 1,
+            _ => {}
+        }
+    }
+    Vec::new()
+}
+
+/// A query door given anything but a literal or a named constant, and policy text being parsed.
+fn text_doors(tokens: &[String]) -> Vec<String> {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut found = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        let token = token.as_str();
+        let before = i.checked_sub(1).map_or("", |j| word(j));
+        if QUERY_DOORS.contains(&token) && word(i + 1) == "(" && before != "fn" && !is_fixed_text(tokens, i + 2) {
+            found.push(format!(
+                "{token} reads text as a query: give it a literal or a constant, and the data as bound values"
+            ));
+        }
+        let parses_as_type =
+            POLICY_TEXT.contains(&token) && word(i + 1) == "::" && POLICY_PARSERS.contains(&word(i + 2));
+        let parses_to_type = token == "parse" && word(i + 1) == "::" && POLICY_TEXT.contains(&word(i + 3));
+        let parses_to_annotated = token == "parse" && word(i + 1) == "(" && statement_names_policy_text(tokens, i);
+        if parses_as_type || parses_to_type || parses_to_annotated {
+            found.push("policy text is parsed here: hand the policy engine typed values".to_string());
+        }
+    }
+    found
+}
+
+fn statement_names_policy_text(tokens: &[String], i: usize) -> bool {
+    let statement = tokens[..i]
+        .iter()
+        .rev()
+        .take_while(|t| !matches!(t.as_str(), ";" | "{" | "}"));
+    statement.into_iter().any(|t| POLICY_TEXT.contains(&t.as_str()))
+}
+
+/// `scan` drops a string, so a literal first argument leaves `(` right before `,` or `)`. A constant is
+/// a path that ends in an upper-case name.
+fn is_fixed_text(tokens: &[String], start: usize) -> bool {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut i = start;
+    if word(i) == "&" {
+        i += 1;
+    }
+    if matches!(word(i), "," | ")") {
+        return true;
+    }
+    let mut last = "";
+    while word(i).starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        last = word(i);
+        i += 1;
+        if word(i) != "::" {
+            break;
+        }
+        i += 1;
+    }
+    let is_constant = !last.is_empty() && last.chars().all(|c| c.is_uppercase() || c.is_ascii_digit() || c == '_');
+    is_constant && matches!(word(i), "," | ")")
+}
+
+/// The constants that are all query or policy text.
+fn query_constants<'a>(source: &str, tokens: &'a [String]) -> Vec<&'a str> {
+    let literals = string_literals(source);
+    let query_text_at = |at: usize| {
+        literals
+            .iter()
+            .any(|l| reads_as_query(&l.text) && l.tokens_before(source) == at)
+    };
+    constant_items(tokens)
+        .into_iter()
+        .filter(|item| item.init.is_empty() && query_text_at(item.init.start))
+        .map(|item| tokens[item.name_at].as_str())
+        .collect()
+}
+
+/// A constant of query text goes to a query door whole. Anywhere else, it is on its way to being text
+/// built from data, whether a token names it or a format string does.
+fn query_constants_used(source: &str, tokens: &[String], constants: &BTreeSet<&str>) -> Vec<String> {
+    let in_a_door = |name_at: usize| {
+        let mut i = name_at;
+        while i >= 2 && tokens[i - 1] == "::" {
+            i -= 2;
+        }
+        if i >= 1 && tokens[i - 1] == "&" {
+            i -= 1;
+        }
+        i >= 2 && tokens[i - 1] == "(" && QUERY_DOORS.contains(&tokens[i - 2].as_str())
+    };
+    let definitions: Vec<usize> = constant_items(tokens).iter().map(|item| item.name_at).collect();
+    let mut found = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if constants.contains(token.as_str()) && !definitions.contains(&i) && !in_a_door(i) {
+            found.push(format!(
+                "{token} is query or policy text used outside a query door: hand the store and the policy engine typed values"
+            ));
+        }
+    }
+    for literal in string_literals(source) {
+        for constant in constants {
+            if literal.text.contains(&format!("{{{constant}}}")) || literal.text.contains(&format!("{{{constant}:")) {
+                found.push(format!(
+                    "{constant} is query or policy text built into a string: hand the store and the policy engine typed values"
+                ));
+            }
+        }
+    }
+    found
+}
+
+/// A string that reads as a query or as policy, unless it is a query door's first argument or all of
+/// a constant. Anywhere else, it is on its way to being text built from data.
+fn query_text(source: &str, tokens: &[String]) -> Vec<String> {
+    let mut found = Vec::new();
+    let items = constant_items(tokens);
+    for literal in string_literals(source).iter().filter(|l| reads_as_query(&l.text)) {
+        let at = literal.tokens_before(source);
+        let is_all_of_a_constant = items.iter().any(|item| item.init == (at..at));
+        let in_a_door = at >= 2 && tokens[at - 1] == "(" && QUERY_DOORS.contains(&tokens[at - 2].as_str());
+        if !is_all_of_a_constant && !in_a_door {
+            let start: String = literal.text.chars().take(40).collect();
+            found.push(format!(
+                "{start:?} is query or policy text built here: hand the store and the policy engine typed values"
+            ));
+        }
+    }
+    found
+}
+
+fn reads_as_query(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    let lower = trimmed.to_lowercase();
+    let is_policy = ["permit", "forbid"].iter().any(|effect| {
+        lower
+            .strip_prefix(effect)
+            .is_some_and(|rest| rest.trim_start().starts_with('('))
+    });
+    SQL_STATEMENTS.iter().any(|start| trimmed.starts_with(start))
+        || SQL_CLAUSES.iter().any(|clause| trimmed.contains(clause))
+        || (lower.starts_with("select ") && lower.contains(" from "))
+        || (lower.starts_with("update ") && lower.contains(" set "))
+        || lower.starts_with("insert into ")
+        || lower.starts_with("delete from ")
+        || is_policy
+        || POLICY_AND_ODATA_TEXT.iter().any(|piece| lower.contains(piece))
+}
+
+// ---- from the compiler ----
+
+/// Builds the kernel crates, each with its MIR, in a build directory of their own. The artifact lines
+/// say which file is this tree's, since a build directory can be shared. Returns crate and MIR file.
+fn compile_to_mir(root: &Path, kernel: &[&Crate], target: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let mut build = Command::new("cargo");
+    build.args(["build", "--locked", "--message-format=json"]);
+    for member in kernel {
+        build.args(["-p", &member.name]);
+    }
+    let out = build
+        .env("CARGO_TARGET_DIR", target.join("mir"))
+        .env("CARGO_PROFILE_DEV_OPT_LEVEL", "0")
+        .env("RUSTFLAGS", "--emit=mir")
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cargo build: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "building the kernel crates for their MIR: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let mut files = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let Ok(message) = Json::parse(line) else { continue };
+        if message.get("reason").str() != Some("compiler-artifact") {
+            continue;
+        }
+        let manifest = PathBuf::from(message.get("manifest_path").str().unwrap_or_default());
+        let dir = real_path(manifest.parent().unwrap_or(Path::new(".")));
+        let Some(member) = kernel.iter().find(|m| m.dir == dir) else {
+            continue;
+        };
+        files.push((member.name.clone(), mir_of_artifact(&message)?));
+    }
+    Ok(files)
+}
+
+/// A library's artifact names its file under `deps/`, with the hash the MIR file shares. A binary's
+/// names only the copy above it, which is a hard link to that file.
+fn mir_of_artifact(message: &Json) -> Result<PathBuf> {
+    let names = message.get("filenames").arr().iter().filter_map(Json::str);
+    let names: Vec<&Path> = names.map(Path::new).collect();
+    let in_deps = names.iter().find(|p| p.parent().is_some_and(|d| d.ends_with("deps")));
+    let found = match (in_deps, names.first()) {
+        (Some(file), _) => with_mir_extension(file),
+        (None, Some(binary)) => {
+            let inode = fs::metadata(binary)
+                .map_err(|e| format!("{}: {e}", binary.display()))?
+                .ino();
+            let deps = binary.parent().unwrap_or(Path::new(".")).join("deps");
+            let entries = fs::read_dir(&deps).map_err(|e| format!("{}: {e}", deps.display()))?;
+            let same_file = entries
+                .filter_map(|entry| entry.ok().map(|e| e.path()))
+                .find(|path| fs::metadata(path).is_ok_and(|m| m.ino() == inode));
+            same_file.as_deref().map(with_mir_extension).unwrap_or_default()
+        }
+        (None, None) => PathBuf::new(),
+    };
+    if found.is_file() {
+        return Ok(found);
+    }
+    Err(format!("no MIR file was written beside {names:?}"))
+}
+
+fn with_mir_extension(file: &Path) -> PathBuf {
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    let is_library = matches!(file.extension().and_then(|e| e.to_str()), Some("rlib" | "rmeta"));
+    let stem = if is_library {
+        stem.strip_prefix("lib").unwrap_or(&stem)
+    } else {
+        &stem
+    };
+    file.with_file_name(format!("{stem}.mir"))
+}
+
+/// Who a function is.
+#[derive(Default)]
+struct Identity {
+    /// Its path, with an inherent method under its type's name and a trait's under the trait's.
+    path: Vec<String>,
+    /// The trait and the type's name, for a method of a trait impl.
+    implements: Option<(String, String)>,
+    /// Inside an impl a macro wrote, whose type's name only the macro knows.
+    any_type: bool,
+}
+
+/// One function as the compiler wrote it, with its closures folded in.
+#[derive(Default)]
+struct Function {
+    /// What the compiler calls it.
+    name: String,
+    identity: Identity,
+    /// Its signature's parameters.
+    parameters: String,
+    calls: Vec<Callee>,
+    /// The functions it names without calling them, which what it hands them to can call.
+    named: Vec<Callee>,
+    indexes: bool,
+}
+
+/// What a call names.
+enum Callee {
+    /// `Expr::eval`, `m2::parse` or `solo`.
+    Path(Vec<String>),
+    /// `<Expr as Walk>::walk`.
+    Through {
+        type_name: String,
+        trait_name: String,
+        method: String,
+    },
+}
+
+fn read_functions(root: &Path, mir: &str) -> Result<Vec<Function>> {
+    let mut functions: BTreeMap<String, Function> = BTreeMap::new();
+    let mut current: Option<String> = None;
+    for line in mir.lines() {
+        if let Some(header) = line.strip_prefix("fn ") {
+            let open = opening_paren(header).unwrap_or(header.len());
+            let full = &header[..open];
+            let (name, closure) = match full.find("::{") {
+                Some(at) => (&full[..at], true),
+                None => (full, false),
+            };
+            current = None;
+            let Some(identity) = identify(root, name)? else {
+                continue;
+            };
+            let function = functions.entry(name.to_string()).or_default();
+            function.name = name.to_string();
+            function.identity = identity;
+            if !closure {
+                function.parameters = header[open..].split(") ->").next().unwrap_or_default().to_string();
+            }
+            current = Some(name.to_string());
+        } else if line == "}" {
+            current = None;
+        } else if let Some(function) = current.as_ref().and_then(|name| functions.get_mut(name)) {
+            let line = line.trim();
+            if line.starts_with("assert(") && line.contains("index out of bounds") {
+                function.indexes = true;
+            }
+            if let Some(callee) = callee_of(line) {
+                if matches!(&callee, Callee::Through { trait_name, .. } if trait_name == "Index" || trait_name == "IndexMut")
+                {
+                    function.indexes = true;
+                }
+                function.calls.push(callee);
+            }
+            function.named.extend(named_as_values(line));
+        }
+    }
+    Ok(functions.into_values().collect())
+}
+
+/// Who a function is, or `None` for what a derive wrote: a recursive type holds itself through a
+/// pointer type, so a derive's call back into it goes through code outside this crate.
+fn identify(root: &Path, name: &str) -> Result<Option<Identity>> {
+    let Some(start) = name.find("<impl at ") else {
+        return Ok(Some(Identity {
+            path: split_path(name),
+            implements: None,
+            any_type: false,
+        }));
+    };
+    let module: Vec<String> = split_path(name[..start].trim_end_matches("::"));
+    let rest = &name[start + "<impl at ".len()..];
+    let (span, method) = rest.split_once('>').ok_or_else(|| format!("can't read {name}"))?;
+    let method = method.trim_start_matches("::");
+    let text = read_span(root, span)?;
+    let Some(after_keyword) = text.strip_prefix("impl") else {
+        return Ok(None);
+    };
+    let after_generics = skip_generics(after_keyword.trim_start());
+    let header = after_generics.split(" where ").next().unwrap_or_default().trim();
+    if let Some(at) = top_level_for(header) {
+        let trait_name = last_segment(&header[..at]);
+        let type_name = last_segment(&header[at + " for ".len()..]);
+        return Ok(Some(Identity {
+            path: vec![trait_name.clone(), method.to_string()],
+            implements: Some((trait_name, type_name)),
+            any_type: false,
+        }));
+    }
+    let type_name = last_segment(header);
+    let any_type = type_name.starts_with('$');
+    let mut path = if header.contains("::") { Vec::new() } else { module };
+    path.extend([type_name, method.to_string()]);
+    Ok(Some(Identity {
+        path,
+        implements: None,
+        any_type,
+    }))
+}
+
+/// The source text a span like `src/lib.rs:7:1: 7:10` covers, on one line.
+fn read_span(root: &Path, span: &str) -> Result<String> {
+    let cannot = || format!("can't read the span {span}");
+    let (start, end) = span.rsplit_once(": ").ok_or_else(cannot)?;
+    let mut start_parts = start.rsplitn(3, ':');
+    let start_column: usize = start_parts.next().and_then(|n| n.parse().ok()).ok_or_else(cannot)?;
+    let start_line: usize = start_parts.next().and_then(|n| n.parse().ok()).ok_or_else(cannot)?;
+    let file = start_parts.next().ok_or_else(cannot)?;
+    let (end_line, end_column) = end.split_once(':').ok_or_else(cannot)?;
+    let end_line: usize = end_line.parse().map_err(|_| cannot())?;
+    let end_column: usize = end_column.parse().map_err(|_| cannot())?;
+    // A macro from outside the tree wrote this one, and nothing in the tree says what it holds.
+    if !root.join(file).starts_with(root) {
+        return Ok(String::new());
+    }
+    let text = fs::read_to_string(root.join(file)).map_err(|e| format!("{file}: {e}"))?;
+    let mut found = String::new();
+    for (index, line) in text.lines().enumerate() {
+        let number = index + 1;
+        if number < start_line || number > end_line {
+            continue;
+        }
+        let from = if number == start_line { start_column - 1 } else { 0 };
+        let to = if number == end_line {
+            end_column - 1
+        } else {
+            line.chars().count()
+        };
+        found.extend(line.chars().skip(from).take(to.saturating_sub(from)));
+        found.push(' ');
+    }
+    Ok(found.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Where a call's or a signature's arguments open, outside any generics.
+fn opening_paren(text: &str) -> Option<usize> {
+    let mut depth = 0;
+    let mut previous = ' ';
+    for (at, c) in text.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' if previous != '-' => depth -= 1,
+            '(' if depth == 0 => return Some(at),
+            _ => {}
+        }
+        previous = c;
+    }
+    None
+}
+
+/// What a line of MIR calls, if it is a call.
+fn callee_of(line: &str) -> Option<Callee> {
+    if !line.contains(") -> ") {
+        return None;
+    }
+    let assignment = line.split_once(" = ");
+    let call = assignment.map_or(line, |(_, right)| right);
+    let name = &call[..opening_paren(call)?];
+    let is_terminator = matches!(
+        name,
+        "assert" | "drop" | "switchInt" | "yield" | "falseEdge" | "falseUnwind"
+    );
+    if (assignment.is_none() && is_terminator) || name.starts_with("copy ") || name.starts_with("move ") {
+        return None;
+    }
+    Some(parse_callee(name))
+}
+
+/// The functions a line of MIR names as values. A function's type prints its path in braces after its
+/// signature, `fn(&'a N) -> u64 {depth}`, and a cast to a pointer starts from its path,
+/// `walk as fn(&N) -> u64 (PointerCoercion(ReifyFnPointer(Safe), Implicit))`.
+fn named_as_values(line: &str) -> Vec<Callee> {
+    let mut named = Vec::new();
+    let mut rest = line;
+    while let Some(signature) = rest.find("fn(") {
+        rest = &rest[signature..];
+        let Some(open) = rest.find('{') else { break };
+        let Some(close) = rest[open..].find('}') else { break };
+        let inside = &rest[open + 1..open + close];
+        // What the compiler made has no path: `{closure@src/lib.rs:7:1}` or `{constant#0}`.
+        if !rest[..open].contains(';') && !inside.contains(['@', '#']) {
+            named.push(parse_callee(inside));
+        }
+        rest = &rest[open + close + 1..];
+    }
+    if line.contains("ReifyFnPointer")
+        && let Some((_, value)) = line.split_once(" = ")
+        && let Some(at) = top_level_as(value)
+    {
+        named.push(parse_callee(&value[..at]));
+    }
+    named
+}
+
+fn parse_callee(name: &str) -> Callee {
+    if name.starts_with('<')
+        && let Some(close) = closing_angle(name)
+        && let Some(at) = top_level_as(&name[1..close])
+    {
+        let inner = &name[1..close];
+        return Callee::Through {
+            type_name: last_segment(&inner[..at]),
+            trait_name: last_segment(&inner[at + " as ".len()..]),
+            method: split_path(&name[close + 1..]).pop().unwrap_or_default(),
+        };
+    }
+    Callee::Path(split_path(name))
+}
+
+/// The segments of a path, with its generics gone.
+fn split_path(path: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut segment = String::new();
+    let mut depth = 0;
+    let mut previous = ' ';
+    for c in path.chars() {
+        match c {
+            '<' => depth += 1,
+            '>' if previous != '-' => depth -= 1,
+            ':' if depth == 0 => {
+                if !segment.is_empty() {
+                    segments.push(std::mem::take(&mut segment));
+                }
+            }
+            _ if depth == 0 => segment.push(c),
+            _ => {}
+        }
+        previous = c;
+    }
+    if !segment.is_empty() {
+        segments.push(segment);
+    }
+    segments
+}
+
+/// Where the `>` closing a text's first `<` is.
+fn closing_angle(text: &str) -> Option<usize> {
+    let mut depth = 0;
+    let mut previous = ' ';
+    for (at, c) in text.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' if previous != '-' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+        previous = c;
+    }
+    None
+}
+
+fn skip_generics(text: &str) -> &str {
+    match closing_angle(text) {
+        Some(close) if text.starts_with('<') => text[close + 1..].trim_start(),
+        _ => text,
+    }
+}
+
+fn at_top_level(text: &str, word: &str) -> Option<usize> {
+    let mut depth = 0;
+    let mut previous = ' ';
+    for (at, c) in text.char_indices() {
+        match c {
+            '<' | '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            '>' if previous != '-' => depth -= 1,
+            _ if depth == 0 && text[at..].starts_with(word) => return Some(at),
+            _ => {}
+        }
+        previous = c;
+    }
+    None
+}
+
+fn top_level_for(text: &str) -> Option<usize> {
+    at_top_level(text, " for ")
+}
+
+fn top_level_as(text: &str) -> Option<usize> {
+    at_top_level(text, " as ")
+}
+
+/// A type's or a trait's plain name: `Box` for `&'a mut alloc::boxed::Box<T>`.
+fn last_segment(text: &str) -> String {
+    let mut text = text.trim();
+    loop {
+        let before = text;
+        text = text.trim_start_matches('&').trim_start();
+        if text.starts_with('\'') {
+            text = text.split_once(' ').map_or("", |(_, rest)| rest);
+        }
+        text = text.strip_prefix("mut ").unwrap_or(text);
+        text = text.strip_prefix("dyn ").unwrap_or(text);
+        if text == before {
+            break;
+        }
+    }
+    split_path(text).pop().unwrap_or_default()
+}
+
+fn judge_functions(functions: &[Function]) -> Vec<String> {
+    let edges: Vec<Vec<usize>> = functions
+        .iter()
+        .map(|function| {
+            let reached = function.calls.iter().chain(&function.named);
+            reached.flat_map(|call| targets(functions, call)).collect()
+        })
+        .collect();
+    let mut found = Vec::new();
+    for (index, function) in functions.iter().enumerate() {
+        if function.indexes {
+            found.push(format!(
+                "{} indexes with [], which panics when it misses: use get",
+                function.name
+            ));
+        }
+        for call in &function.calls {
+            if let Callee::Path(path) = call {
+                found.extend(crash_in_a_call(path, functions).map(|what| format!("{}: {what}", function.name)));
+            }
+        }
+        if !reaches_itself(&edges, index) {
+            continue;
+        }
+        let takes_depth = function
+            .parameters
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| word == DEPTH);
+        let calls_depth = |method: &str| {
+            function.calls.iter().any(|call| {
+                matches!(call, Callee::Path(path) if path.len() >= 2 && path[path.len() - 2] == DEPTH && path[path.len() - 1] == method)
+            })
+        };
+        let spends_depth = calls_depth("deeper");
+        if !takes_depth {
+            found.push(format!(
+                "{} is recursive and takes no {DEPTH}: give it the typed depth limit",
+                function.name
+            ));
+        } else if !spends_depth {
+            found.push(format!(
+                "{} is recursive and never calls {DEPTH}::deeper, so its limit limits nothing",
+                function.name
+            ));
+        }
+        if calls_depth("of") {
+            found.push(format!(
+                "{} is recursive and calls {DEPTH}::of, which starts its limit again",
+                function.name
+            ));
+        }
+    }
+    found
+}
+
+/// What a call ends in, if it can only crash. The compiler prints a path as short as it can tell apart
+/// from every other, so `std::process::exit` can be just `exit`, unless this crate has one of its own.
+fn crash_in_a_call(path: &[String], functions: &[Function]) -> Option<String> {
+    let last = path.last()?.as_str();
+    let owner = path.iter().rev().nth(1).map_or("", String::as_str);
+    if path.iter().any(|segment| PANIC_CALLS.contains(&segment.as_str())) {
+        return Some("it panics on what an app gave it: return a typed error (temper_ir::errors)".to_string());
+    }
+    let is_ending = matches!(last, "exit" | "abort");
+    let is_own = functions.iter().any(|function| names_function(path, function));
+    if is_ending && (matches!(owner, "process" | "intrinsics") || (path.len() == 1 && !is_own)) {
+        return Some(format!("{last} ends the process for every tenant on it"));
+    }
+    let checked = CHECKED_FORMS.iter().find(|form| form.0 == owner && form.1 == last)?;
+    Some(format!(
+        "{owner}::{last} panics when it misses: use {}, and return a typed error",
+        checked.2
+    ))
+}
+
+fn reaches_itself(edges: &[Vec<usize>], start: usize) -> bool {
+    let mut seen = vec![false; edges.len()];
+    let mut pending: Vec<usize> = edges[start].clone();
+    while let Some(next) = pending.pop() {
+        if next == start {
+            return true;
+        }
+        if !seen[next] {
+            seen[next] = true;
+            pending.extend(&edges[next]);
+        }
+    }
+    false
+}
+
+/// The functions of this crate a call can reach. A call through a trait on a type no impl here names,
+/// such as a type parameter, can reach any of that trait's methods of that name.
+fn targets(functions: &[Function], callee: &Callee) -> Vec<usize> {
+    let indexed = functions.iter().enumerate();
+    match callee {
+        Callee::Path(path) => indexed
+            .filter(|(_, f)| names_function(path, f))
+            .map(|(i, _)| i)
+            .collect(),
+        Callee::Through {
+            type_name,
+            trait_name,
+            method,
+        } => {
+            let of_trait: Vec<(usize, &Function)> = indexed
+                .filter(|(_, f)| f.identity.path.last() == Some(method))
+                .filter(|(_, f)| {
+                    let path = &f.identity.path;
+                    let implements = f.identity.implements.as_ref();
+                    let is_impl = implements.is_some_and(|(name, _)| name == trait_name);
+                    let is_default = implements.is_none() && path.len() >= 2 && path[path.len() - 2] == *trait_name;
+                    is_impl || is_default
+                })
+                .collect();
+            let of_type = |f: &Function| {
+                let implements = f.identity.implements.as_ref();
+                implements.is_some_and(|(_, name)| name == type_name)
+            };
+            let exact: Vec<usize> = of_trait.iter().filter(|(_, f)| of_type(f)).map(|(i, _)| *i).collect();
+            if exact.is_empty() {
+                of_trait.iter().map(|(i, _)| *i).collect()
+            } else {
+                exact
+            }
+        }
+    }
+}
+
+/// Does this path name this function? A free function's is printed the same both ways. An inherent
+/// method's, printed with its type, may leave off or add the module its impl sits in.
+fn names_function(path: &[String], function: &Function) -> bool {
+    let identity = &function.identity;
+    let own = &identity.path;
+    if identity.implements.is_some() {
+        return false;
+    }
+    if !function.name.contains("<impl at ") {
+        return path == own;
+    }
+    if path.len() < 2 || own.len() < 2 || path.last() != own.last() {
+        return false;
+    }
+    if identity.any_type {
+        return true;
+    }
+    let shorter = path.len().min(own.len());
+    path[path.len() - shorter..] == own[own.len() - shorter..]
+}
