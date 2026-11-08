@@ -547,6 +547,55 @@ module visit_record {
   }
   pure def leave_guard(t: Row, i: NoInput, c: Ctx): bool = true
   pure def leave_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, status: Left }, follow: [] }
+  // temper:generated begin
+  type Do =
+    | DoVisit(VisitIn)
+    | DoLeave(NoInput)
+  var visit_record_rows: VisitId -> Row
+  var visit_record_out: List[Follow[Do, Msg, Ask]]
+  action visit_record_init: bool = all {
+    visit_record_rows' = Map(),
+    visit_record_out' = [],
+  }
+  action visit_record_keep: bool = all {
+    visit_record_rows' = visit_record_rows,
+    visit_record_out' = [],
+  }
+  action do_visit(id: VisitId, i: VisitIn, c: Ctx): bool = {
+    all {
+      visit_record_rows.keys().contains(id),
+      Set(Waiting, Seen).contains(visit_record_rows.get(id).status),
+      visit_guard(visit_record_rows.get(id), i, c),
+      visit_record_rows' = visit_record_rows.put(id, visit_apply(visit_record_rows.get(id), i, c).next),
+      visit_record_out' = visit_apply(visit_record_rows.get(id), i, c).follow,
+    }
+  }
+  action do_visit_first(id: VisitId, i: VisitIn, c: Ctx): bool = {
+    all {
+      not(visit_record_rows.keys().contains(id)),
+      visit_guard(initial, i, c),
+      visit_record_rows' = visit_record_rows.put(id, visit_apply(initial, i, c).next),
+      visit_record_out' = visit_apply(initial, i, c).follow,
+    }
+  }
+  action do_leave(id: VisitId, i: NoInput, c: Ctx): bool = {
+    all {
+      visit_record_rows.keys().contains(id),
+      Set(Seen).contains(visit_record_rows.get(id).status),
+      leave_guard(visit_record_rows.get(id), i, c),
+      visit_record_rows' = visit_record_rows.put(id, leave_apply(visit_record_rows.get(id), i, c).next),
+      visit_record_out' = leave_apply(visit_record_rows.get(id), i, c).follow,
+    }
+  }
+  action visit_record_step(c: Ctx): bool = {
+    nondet id = oneOf(wrapper_ids)
+    any {
+      { nondet k_note = oneOf(Set("a", "b")) do_visit(id, { note: k_note, }, c) },
+      { nondet k_note = oneOf(Set("a", "b")) do_visit_first(id, { note: k_note, }, c) },
+      { do_leave(id, Nothing, c) },
+    }
+  }
+  // temper:generated end
 }
 
 module shop {
@@ -654,6 +703,7 @@ module shop {
     item_record::item_record_init,
     customer_record::customer_record_init,
     order_record::order_record_init,
+    visit_record::visit_record_init,
   }
   action step: bool = {
     nondet principal = oneOf(wrapper_people)
@@ -665,15 +715,24 @@ module shop {
           item_record::item_record_step(c),
           customer_record::customer_record_keep,
           order_record::order_record_keep,
+          visit_record::visit_record_keep,
         },
         all {
           customer_record::customer_record_step(c),
           item_record::item_record_keep,
           order_record::order_record_keep,
+          visit_record::visit_record_keep,
         },
         all {
           order_record::order_record_step(c),
           customer_record::customer_record_keep,
+          visit_record::visit_record_keep,
+        },
+        all {
+          visit_record::visit_record_step(c),
+          item_record::item_record_keep,
+          customer_record::customer_record_keep,
+          order_record::order_record_keep,
         },
       },
     }
