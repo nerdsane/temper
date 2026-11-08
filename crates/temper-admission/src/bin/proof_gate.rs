@@ -10,14 +10,13 @@
 //! its exit code. Questions don't yet come from an app's rules, and what needs them says `not yet`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::process::ExitCode;
 
 use temper_admission::mutation::{Kind, mutants_of};
 use temper_admission::solvers::{
-    Answer, Judged, SecondOpinion, SolverFailure, StepClaim, Tools, ask_cvc5, ethos_accepts, judge_claims,
-    logos_accepts, second_opinion, translate,
+    Answer, Judged, SecondOpinion, SolverFailure, StepClaim, Tools, ask_cvc5, cvc5_version, ethos_accepts,
+    judge_claims, logos_accepts, second_opinion, translate,
 };
-use temper_check::checker::basis::{Basis, Bound, issue};
+use temper_check::checker::basis::{Basis, Bound, KernelFact, issue};
 use temper_check::checker::schema::instances_of_row;
 use temper_check::checker::table::{Form, RULES, table_text, this_checker};
 use temper_check::checker::text::read_question;
@@ -25,7 +24,7 @@ use temper_check::checker::verdict::{
     Assumes, Exploration, Facts, ProofOutcome, Reach, RefusedAs, RuleKind, Verdict, verdict_of,
 };
 use temper_check::checker::{Acceptance, Lemma, Trace, Why, check, check_traced};
-use temper_io::{arguments, files_in, read_text, say};
+use temper_io::{ExitCode, arguments, files_in, read_text, say};
 use temper_step::terms::Terms;
 
 /// What stops a run from being a result at all, which is no pass and no failure.
@@ -172,6 +171,8 @@ fn verdict_word(verdict: Verdict) -> &'static str {
 /// What every question of one run is run with.
 struct Settings {
     tools: Tools,
+    /// The version of the solver that writes the proofs, which every verdict's basis names.
+    solver_version: String,
     /// cvc5's budget, and the far smaller one a question asks for to show what running out does.
     work: String,
     small_work: String,
@@ -526,11 +527,17 @@ fn run_question(
     }
     facts.exploration = Exploration::NoRunWithinItsBounds;
     let bounds = vec![Bound::Printed("the explorer has not run: not yet".to_string())];
-    let issued = issue(
-        facts,
-        Basis::today(format!("cvc5: {answer_word}"), this_checker(), Vec::new(), bounds),
-        None,
-    );
+    // A liveness proof may assume what the one fairness predicate states, and its basis says so.
+    let kernel_facts = match row.kind {
+        RuleKind::Safety => Vec::new(),
+        RuleKind::Liveness => vec![
+            KernelFact::DueTimerFiresOrGiveUpIsJournaled,
+            KernelFact::QueuedFollowOnIsDeliveredOrEndsInAJournaledOutcome,
+            KernelFact::EveryOutsideCallEndsInAnOutcome,
+        ],
+    };
+    let basis = Basis::today(settings.solver_version.clone(), this_checker(), kernel_facts, bounds);
+    let issued = issue(facts, basis, None);
     let verdict = verdict_word(issued.verdict);
     if verdict != row.verdict {
         report.fail(format!(
@@ -538,8 +545,12 @@ fn run_question(
             row.verdict
         ));
     }
-    if issued.basis.trusted_base.is_empty() || issued.basis.not_yet_proven.is_empty() {
+    if issued.basis.solver.is_empty() || issued.basis.trusted_base.is_empty() || issued.basis.not_yet_proven.is_empty()
+    {
         report.fail(format!("{name}: its verdict names no basis"));
+    }
+    if matches!(row.kind, RuleKind::Liveness) && issued.basis.kernel_facts.is_empty() {
+        report.fail(format!("{name}: its liveness verdict names no kernel fact"));
     }
     if matches!(issued.verdict, Verdict::Rejected(_)) && issued.suggested_fix.is_none() {
         report.fail(format!("{name}: its refusal suggests no fix"));
@@ -649,15 +660,18 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
     let agent = options.get("agent")?;
     let refused = options.get("refused")?;
     let manifest = read_text(&options.get("manifest")?)?;
+    let tools = Tools {
+        cvc5: options.get("cvc5")?,
+        z3: options.get("z3")?,
+        ethos: options.get("ethos")?,
+        logos: options.get("logos")?,
+        calculus: options.get("calculus")?,
+        scratch: options.get("scratch")?,
+    };
+    let solver_version = cvc5_version(&tools)?;
     let settings = Settings {
-        tools: Tools {
-            cvc5: options.get("cvc5")?,
-            z3: options.get("z3")?,
-            ethos: options.get("ethos")?,
-            logos: options.get("logos")?,
-            calculus: options.get("calculus")?,
-            scratch: options.get("scratch")?,
-        },
+        tools,
+        solver_version,
         work: options.get("work")?,
         small_work: options.get("small-work")?,
         z3_work: options.get("z3-work")?,
@@ -706,10 +720,11 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
 
     let checker = this_checker();
     say(&format!(
-        "checker: {} table {} ({} rows)",
+        "checker: {} table {} ({} rows), solver: {}",
         checker.version,
         checker.table.hex(),
-        RULES.len()
+        RULES.len(),
+        settings.solver_version
     ));
     let reached = report.used.len();
     let unreached: Vec<&str> = RULES

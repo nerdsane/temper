@@ -8,6 +8,9 @@ use std::io::{self, ErrorKind, Write};
 use std::process::{Command, Stdio};
 use std::thread;
 
+/// What a program's `main` returns, so a program with no other business with the OS names nothing of it.
+pub use std::process::ExitCode;
+
 /// What could not be done, and what the system said of it. It holds no text from what was read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IoFailure {

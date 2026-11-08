@@ -107,6 +107,13 @@ fn read_cvc5_answer(finished: &Finished) -> Result<Answer, SolverFailure> {
     }
 }
 
+/// What cvc5 says its version is, which a verdict's basis names.
+pub fn cvc5_version(tools: &Tools) -> Result<String, SolverFailure> {
+    let finished = run_with_input(&tools.cvc5, &["--version".to_string()], "")?;
+    let line = finished.output.lines().next().ok_or(SolverFailure::NoAnswer)?;
+    Ok(line.to_string())
+}
+
 /// What Z3 makes of a question the checker accepted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecondOpinion {
