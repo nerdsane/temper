@@ -4,13 +4,12 @@
 
 pub mod scope;
 
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
+use temper_kernel::{ActorMachine, DueTimer, MachineError, MakesMachine, Row, Txn};
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
-/// A machine as the runtime sees it.
-#[derive(Debug)]
-pub struct Hosted<M>(M);
+/// A machine as the runtime sees it, made by what `M` says.
+pub struct Hosted<M: MakesMachine>(M::Machine);
 
 /// One handler's transaction.
 struct HandlerTxn<'a> {
@@ -57,9 +56,9 @@ impl Txn for HandlerTxn<'_> {
     }
 }
 
-impl<M: ActorMachine + Default + Send + 'static> Actor for Hosted<M> {
+impl<M: MakesMachine> Actor for Hosted<M> {
     async fn activate(ctx: &mut Ctx) -> Result<Self, String> {
-        let mut machine = M::default();
+        let mut machine = M::machine();
         machine.start(&mut HandlerTxn::new(ctx)).map_err(|e| e.0)?;
         Ok(Self(machine))
     }
