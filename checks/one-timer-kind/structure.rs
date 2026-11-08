@@ -6,7 +6,8 @@
 //!   the one that puts a row back at the due time its log holds.
 //! - The runtime's set and cancel: only the host's one mapping of the seam.
 //! - No timer in memory: nothing in these crates sleeps, starts a thread or spawns a task, so nothing can wait for
-//!   a time and then dispatch. The machine's fields are the fixtures' to hold.
+//!   a time and then dispatch. The machine's fields are the fixtures' to hold, and the host keeps nothing but the
+//!   machine, which its one line here says.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check could not
 //! run, as in `reading.rs`.
@@ -51,6 +52,8 @@ const HOST_LINES: [&str; 2] = [
     ".set_timer(name, deadline_ms, payload, retries)",
     "self.ctx.cancel_timer(name).map_err(MachineError)",
 ];
+/// All the host keeps of an actor between runs: the machine.
+const HOSTED_LINE: &str = "pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);";
 /// Where a timer could live: what decides, and what runs it.
 const CRATES: [&str; 3] = ["temper-step", "temper-kernel", "temper-host"];
 
@@ -96,6 +99,12 @@ fn check() -> Result<Vec<String>> {
                 "{at}: only a move's commit arms, cancels or replaces a timer, so put it in the commit's follow-ons"
             ));
         }
+    }
+    let host = fs::read_to_string(workspace.root.join(HOST_FILE)).map_err(|e| format!("{HOST_FILE}: {e}"))?;
+    if !host.lines().any(|line| line.trim() == HOSTED_LINE) {
+        broken.push(format!(
+            "{HOST_FILE} has no `{HOSTED_LINE}`, so the host may keep something of a timer in memory"
+        ));
     }
     for line in MACHINE_LINES.iter().chain(&HOST_LINES) {
         if !heard.contains_key(line) {
