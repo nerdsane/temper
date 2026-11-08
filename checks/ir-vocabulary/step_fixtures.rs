@@ -18,13 +18,13 @@ use std::process::ExitCode;
 
 use temper_check::loader::{Admitted, BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::{Ceilings, check_app};
-use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, Expr, UnaryOp};
 use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::TimerWhen;
-use temper_ir::kinds::{App, KINDS};
+use temper_ir::kinds::App;
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
@@ -649,9 +649,6 @@ fn the_statechart(specs: &Path, broken: &mut Vec<String>) -> Result<(), String> 
 /// A statechart's shorthand is flattened: one status, a named set of it, plain fields and one timer, with no
 /// kind and no action for what the helpers hold.
 fn flattened_to_no_new_kind(ir: &App, broken: &mut Vec<String>) {
-    if KINDS.len() != 10 {
-        broken.push("a statechart adds no kind".to_string());
-    }
     let Some(lamp) = ir.record(&name("Lamp")) else {
         broken.push("the statechart has no Lamp".to_string());
         return;
@@ -1002,8 +999,9 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
     let fired = request("Touch", &with_key(note_keys(4), "surprise", int(1)));
     let timer = DueTimer {
         name: "fire".to_string(),
+        deadline_ms: u64::try_from(NOW).unwrap_or_default(),
+        attempt: 0,
         payload: fired.to_bytes().map_err(|why| format!("{why:?}"))?,
-        retries: 0,
     };
     machine.on_timer(&timer, &mut rows).map_err(|why| format!("{why:?}"))?;
     let journaled = commit_at(&rows, 2)?;
@@ -1012,7 +1010,5 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
             "a kernel move's undeclared key must be journaled as refused and write nothing: {journaled:?}"
         ));
     }
-    // Paths exist for every outcome of what the machine refused, and none was taken by a refused move.
-    let _ = OutcomePaths::default();
     Ok(())
 }

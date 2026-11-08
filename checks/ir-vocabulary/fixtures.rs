@@ -3683,7 +3683,8 @@ fn every_path_of_every_outcome(broken: &mut Vec<String>) {
             let mut app = whole_app();
             close_follows(&mut app, follow_on(one_path(outcome, "Greet")));
             let said = format!("{what} whose {outcome} goes on to another actor's action");
-            expect_refusal(said, &app, Kind::Action, outside_actor(), broken);
+            let problem = Problem::OutsideItsActor(name("Greet"));
+            expect_refusal(said, &app, Kind::Action, problem, broken);
 
             let mut app = whole_app();
             close_follows(&mut app, follow_on(one_path(outcome, "Ghost")));
