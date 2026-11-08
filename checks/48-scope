@@ -1460,16 +1460,20 @@ fn rustc(root: &Path, args: &[&str]) -> Result<std::process::Output> {
 fn against_the_real_crate(root: &Path, built: &Path) -> Result<Vec<String>> {
     let dependency = format!("dependency={}", built.display());
     let ir = built.join("libtemper_ir.rlib").display().to_string();
+    let step = built.join("libtemper_step.rlib").display().to_string();
     let kernel = built.join("libtemper_kernel.rlib").display().to_string();
     let extern_ir = format!("temper_ir={ir}");
+    let extern_step = format!("temper_step={step}");
     let extern_kernel = format!("temper_kernel={kernel}");
+    let kernel_links = [extern_ir.as_str(), extern_step.as_str()];
     for (name, output, source, with) in [
-        ("temper_ir", &ir, "crates/temper-ir/src/lib.rs", None),
-        ("temper_kernel", &kernel, "crates/temper-kernel/src/lib.rs", Some(&extern_ir)),
+        ("temper_ir", &ir, "crates/temper-ir/src/lib.rs", &kernel_links[..0]),
+        ("temper_step", &step, "crates/temper-step/src/lib.rs", &kernel_links[..1]),
+        ("temper_kernel", &kernel, "crates/temper-kernel/src/lib.rs", &kernel_links[..]),
     ] {
         let mut args = vec!["--crate-type", "rlib", "--crate-name", name, "-o", output, source];
-        if let Some(with) = with {
-            args.extend(["--extern", with]);
+        for with in with {
+            args.extend(["--extern", *with]);
         }
         let compiled = rustc(root, &args)?;
         if !compiled.status.success() {
