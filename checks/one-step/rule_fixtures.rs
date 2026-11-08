@@ -12,7 +12,9 @@
 //! thing this program stands in for. A request is answered with the rule's name and writes nothing, and a
 //! kernel move commits a row holding its cause and its typed outcome and changes no record. A move that
 //! commits lands exactly the records `step` returns for it, and moves in a row, from no record at all, read
-//! what the ones before them landed, so a group's rule holds on the machine and not only in the step.
+//! what the ones before them landed, so a group's rule holds on the machine and not only in the step. A move
+//! whose action is on a child, which a parent's intent may name, meets every rule of the child's group. And
+//! a typed view, whatever row it is told, lands on no commit row, so a log's fold never reads one.
 //!
 //! The script builds this file against the real crates and runs it.
 
@@ -30,7 +32,9 @@ use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
+use temper_ir::views::{Shown, View, ViewWriter};
 use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, WrittenRecord};
+use temper_kernel::journal::JournalWriter;
 use temper_kernel::log::log_key;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::interpret::Refusal;
@@ -50,6 +54,8 @@ const NOW: i128 = 5_000;
 const EARLIER: i128 = 1_000;
 /// The action named on the commit row that holds a fixture's records.
 const SEEDED_BY: &str = "SeedRecords";
+/// The id of `acct`'s child named `first`: the count of its parent's id, the parent's id, then its part.
+const FIRST_ENTRY: &str = "4:acctfirst";
 
 // ---- writing an app ----
 
@@ -389,6 +395,15 @@ fn accounts() -> App {
                     value: input("amount"),
                 }],
             ),
+            // A move on the child itself, as a parent's intent may name it.
+            action(
+                "ResizeEntry",
+                "Entry",
+                from("Held"),
+                &[("amount", Type::Int)],
+                Vec::new(),
+                vec![set("amount", input("amount"))],
+            ),
         ],
         vec![
             rule(
@@ -444,6 +459,25 @@ fn accounts() -> App {
                             binary(
                                 BinaryOp::Add,
                                 field_of(get(Expr::Table(name("Account")), "a"), "Account", "balance"),
+                                number(50),
+                            ),
+                        ),
+                    ),
+                },
+            ),
+            rule(
+                "entry_shrinks_by_at_most_fifty",
+                RuleForm::Step {
+                    record: name("Entry"),
+                    holds: for_each_id(
+                        Expr::Table(name("Entry")),
+                        "e",
+                        binary(
+                            BinaryOp::GreaterOrEqual,
+                            field_of(get(Expr::NextTable(name("Entry")), "e"), "Entry", "amount"),
+                            binary(
+                                BinaryOp::Subtract,
+                                field_of(get(Expr::Table(name("Entry")), "e"), "Entry", "amount"),
                                 number(50),
                             ),
                         ),
@@ -922,12 +956,20 @@ fn moves_in_a_row(table: &TransitionTable, cause: Cause, broken: &mut Vec<String
 }
 
 fn with_an_entry() -> Held {
+    with_a_first_entry_of(5)
+}
+
+fn with_a_large_entry() -> Held {
+    with_a_first_entry_of(60)
+}
+
+fn with_a_first_entry_of(amount: i128) -> Held {
     let table = TransitionTable::new(accounts());
     let added = the_move(
         &table,
         "AddEntry",
         "acct",
-        &[("part", Value::Text("first".to_string())), ("amount", int(5))],
+        &[("part", Value::Text("first".to_string())), ("amount", int(amount))],
         Cause::Request,
     );
     let mut held = an_account();
@@ -1056,6 +1098,32 @@ fn each_rule_breach(broken: &mut Vec<String>) {
             breaks: vec![("amount", int(51))],
             keeps: vec![("amount", int(50))],
         },
+        // A move on a child meets its group's rules, a rule on the child and over the group, on the next
+        // records and before and after, as a move on the parent does.
+        Breach {
+            rule: "entries_within_limit",
+            actor: with_an_entry,
+            action: "ResizeEntry",
+            record: FIRST_ENTRY,
+            breaks: vec![("amount", int(101))],
+            keeps: vec![("amount", int(100))],
+        },
+        Breach {
+            rule: "entry_amount_positive",
+            actor: with_an_entry,
+            action: "ResizeEntry",
+            record: FIRST_ENTRY,
+            breaks: vec![("amount", int(0))],
+            keeps: vec![("amount", int(1))],
+        },
+        Breach {
+            rule: "entry_shrinks_by_at_most_fifty",
+            actor: with_a_large_entry,
+            action: "ResizeEntry",
+            record: FIRST_ENTRY,
+            breaks: vec![("amount", int(9))],
+            keeps: vec![("amount", int(10))],
+        },
     ];
     for breach in &breaches {
         run_breach(&table, breach, broken);
@@ -1172,6 +1240,34 @@ fn from_the_ir_and_failing_closed(broken: &mut Vec<String>) {
     }
 }
 
+/// A view told a commit's own key lands beside the log, so the machine's fold reads no view as a commit and
+/// the first move takes the log's first position.
+fn a_view_reaches_no_commit_row(broken: &mut Vec<String>) {
+    let mut rows = Rows::default();
+    let fields = [("count", Shown::Number(1))];
+    let view = View {
+        what: "counted",
+        fields: &fields,
+    };
+    if let Err(why) = JournalWriter::at(&mut rows, &log_key(0)).write(&view) {
+        broken.push(format!("a view could not be written: {why:?}"));
+    }
+    if rows.rows.contains_key(&log_key(0)) || rows.rows.len() != 1 {
+        broken.push(format!("a view told a commit's key left {:?}", rows.rows.keys().collect::<Vec<_>>()));
+    }
+    let open = MoveRequest {
+        action: name("Open"),
+        record: account_id(),
+        input: vec![("limit".to_string(), int(100))],
+        principal: someone(),
+    };
+    let mut machine = MoveMachine::new(TransitionTable::new(accounts()));
+    match deliver(&mut machine, &open, Cause::Request, &mut rows) {
+        Ok(MoveReply::Applied { position: 0 }) => {}
+        other => broken.push(format!("the first move beside a view answered {other:?}")),
+    }
+}
+
 // ---- what a check reads against what its rule reads ----
 
 /// What the rule reads, walked here over the IR, apart from the generator.
@@ -1254,6 +1350,7 @@ fn main() -> ExitCode {
     checks_read_the_next_record(&mut broken);
     what_is_not_a_check(&mut broken);
     from_the_ir_and_failing_closed(&mut broken);
+    a_view_reaches_no_commit_row(&mut broken);
     if broken.is_empty() {
         println!("rules-on-every-move: ok");
         return ExitCode::SUCCESS;

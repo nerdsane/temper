@@ -19,8 +19,15 @@
 //!   `Self` being names, since moving a method to another type or crate changes exactly those.
 //! - Only the checking crate depends on a skin among the kernel crates: one loader calls it.
 //! - The journal's one store write: only `temper-kernel`'s `commit` and `log` modules name a commit row's
-//!   key, its prefix or what makes its value. The compiler resolves the first two. A method's name is all
-//!   this dump holds of a method, so nothing else in the tree may be called `to_row`.
+//!   key, its prefix or what makes its value. In a kernel crate that names the transaction, `MoveMachine::
+//!   run_move` holds the one `put` of a commit's row and `JournalWriter::write` the one `put` of a typed
+//!   view's, which sits under a prefix of its own and can't be a commit's. No other code there calls `put`
+//!   or `delete`, but the host's implementation of them, which only moves the bytes. The compiler resolves
+//!   the key and the prefix. A method's name is all this dump holds of a method call, so nothing else in
+//!   the tree may be called `to_row`, and nothing else in such a crate `put` or `delete`.
+//! - All of those go by fixed paths and names, and moving one would turn its rule off with nothing found,
+//!   even with the old path kept as an alias, which the compiler resolves past. So a run that does not see
+//!   `interpret` name each kind, the step's two functions, the journal's names and its two writes fails.
 //!
 //! `no-waits`:
 //! - `temper-step` depends only on the IR.
@@ -30,13 +37,14 @@
 //!
 //! What this can't see: a second interpreter that names none of those kinds, which can only read them
 //! through their `Debug` text, a block copied with its shape changed, a macro in the IR that writes a
-//! function called what a derive writes, and a second log writer that spells a row out for itself. The
-//! script's fixtures and S-VERIFY-05's differential are what catch a meaning that changed.
+//! function called what a derive writes, and a store write in a crate that doesn't name the transaction,
+//! which has to be handed it through a trait of its own. The script's fixtures and S-VERIFY-05's
+//! differential are what catch a meaning that changed.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check
 //! could not run, as in `reading.rs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -77,6 +85,19 @@ const KERNEL: &str = "temper-kernel";
 const LOG_KEYS: [&str; 2] = ["log::log_key", "log::LOG_PREFIX"];
 /// The line that names `CommitRecord::to_row`, what makes a commit row's value, in a crate's dump.
 const LOG_VALUE: &str = "ident: to_row#";
+/// The step's two functions, as they sit in `temper-step`.
+const STEP_FUNCTIONS: [&str; 2] = ["interpret::transition", "interpret::evaluate"];
+/// The transaction, and where it declares what writes to the store, as they sit in `temper-kernel`.
+const SEAM: &str = "Txn";
+const SEAM_WRITES: [&str; 2] = ["Txn::put", "Txn::delete"];
+/// The lines that name those writes in a crate's dump, a call and a definition alike.
+const PUT: &str = "ident: put#";
+const DELETE: &str = "ident: delete#";
+/// The kernel's two calls of `put`, each by how its function's path starts and ends: a commit's row, and a
+/// typed view's.
+const THE_WRITES: [(&str, &str); 2] = [("commit::{impl#", "}::run_move"), ("journal::{impl#", "}::write")];
+/// The one crate that implements the transaction, which moves the bytes and holds no schema.
+const HOST: &str = "temper-host";
 /// The compiler's codes for what privacy refuses.
 const PRIVACY: [&str; 5] = ["E0451", "E0603", "E0616", "E0624", "E0423"];
 /// How long a block has to be before two of one shape are a copy. Smaller ones are the same few calls
@@ -193,7 +214,9 @@ fn read_target(
             span.clear();
             span.push_str(place);
         }
-        if trimmed.starts_with("hir_id: HirId(DefId(0:") || trimmed.starts_with("owner_id: DefId(0:") {
+        // The dump opens each item with its path, and only then says what the item is called.
+        let opens_an_item = trimmed.starts_with("DefId(0:") && trimmed.ends_with("=> OwnerNodes {");
+        if opens_an_item || trimmed.starts_with("hir_id: HirId(DefId(0:") || trimmed.starts_with("owner_id: DefId(0:") {
             if let Some(found) = local_path(trimmed) {
                 owner.clear();
                 owner.push_str(found);
@@ -238,8 +261,19 @@ fn one_owner(built: &Path) -> Result<Vec<String>> {
     let ws = workspace()?;
     let mut broken = Vec::new();
     let mut functions = 0;
+    let mut seen = Seen::default();
     for krate in read_crates(&ws) {
+        let mut names_the_seam = false;
+        let mut store_writes = Vec::new();
         functions += read_dump(&ws, krate, built, &mut |place| {
+            seen.read(krate, place);
+            names_the_seam |= into_crate(place.line, "temper_kernel").is_some_and(is_of_the_seam);
+            if let Some(why) = second_store_write(krate, place) {
+                let finding = format!("{}: {}: {why}", krate.name, place.owner);
+                if !store_writes.contains(&finding) {
+                    store_writes.push(finding);
+                }
+            }
             let ir = into_crate(place.line, "temper_ir");
             let step = into_crate(place.line, "temper_step");
             let found = ir
@@ -253,10 +287,15 @@ fn one_owner(built: &Path) -> Result<Vec<String>> {
                 }
             }
         })?;
+        // Other things are called `put`, like the step's on a map, and only this crate can reach the store.
+        if names_the_seam || krate.name == KERNEL {
+            broken.extend(store_writes);
+        }
     }
     if functions == 0 {
         return Err("the compiler's dumps hold no function, so this read nothing".to_string());
     }
+    broken.extend(seen.missing());
     broken.extend(what_compiled(&ws, built)?);
     broken.extend(copies(&ws));
     broken.extend(who_calls_the_skin(&ws)?);
@@ -311,7 +350,7 @@ fn only_defines(place: &Place<'_>, path: &str) -> bool {
 /// Why a crate may not name this part of the step, if it may not: taking next records from `transition`,
 /// or a rule's truth from `evaluate`, is a move no rule checked (S-VERIFY-06).
 fn past_the_rules(krate: &Crate, place: &Place<'_>, path: &str) -> Option<&'static str> {
-    let is_the_step = path == "interpret::transition" || path == "interpret::evaluate";
+    let is_the_step = STEP_FUNCTIONS.contains(&path);
     let may = krate.name == STEP || (krate.name == CHECKING && in_module(place, "obligation"));
     (is_the_step && !may).then_some("a move goes through temper_step::step, which checks every rule on it")
 }
@@ -324,6 +363,93 @@ fn second_log_writer<'a>(krate: &Crate, place: &Place<'a>) -> Option<(&'a str, &
         .or_else(|| place.line.starts_with(LOG_VALUE).then_some("to_row"))?;
     let may = krate.name == KERNEL && (in_module(place, "commit") || in_module(place, "log"));
     (!may).then_some((named, "the journal schema has one store write, in temper-kernel's commit and log modules"))
+}
+
+fn is_of_the_seam(path: &str) -> bool {
+    path == SEAM || path.strip_prefix(SEAM).is_some_and(|rest| rest.starts_with("::"))
+}
+
+/// Which of the kernel's two calls of `put` is in this function, if one is.
+fn the_write_in(owner: &str) -> Option<&'static str> {
+    let is_it = |(module, function): &(&str, &str)| owner.starts_with(module) && owner.ends_with(function);
+    THE_WRITES.iter().find(|write| is_it(write)).map(|(module, _)| *module)
+}
+
+/// Why this line is a store write this place may not make, if it is one. Whether the crate can reach the
+/// store at all is for its caller, once it has read the whole crate.
+fn second_store_write(krate: &Crate, place: &Place<'_>) -> Option<&'static str> {
+    let is_put = place.line.starts_with(PUT);
+    if !krate.is_kernel() || !(is_put || place.line.starts_with(DELETE)) {
+        return None;
+    }
+    let may = match krate.name.as_str() {
+        KERNEL => SEAM_WRITES.contains(&place.owner) || (is_put && the_write_in(place.owner).is_some()),
+        HOST => place.owner.ends_with("}::put") || place.owner.ends_with("}::delete"),
+        _ => false,
+    };
+    (!may).then_some("the journal schema has one store write, and this is another call of the transaction's put or delete")
+}
+
+/// What the rules go by, as a run reads it where it must be.
+#[derive(Default)]
+struct Seen {
+    names: BTreeSet<&'static str>,
+    /// How many times each of the kernel's two writes calls `put`.
+    puts: BTreeMap<&'static str, usize>,
+}
+
+impl Seen {
+    fn read(&mut self, krate: &Crate, place: &Place<'_>) {
+        match krate.name.as_str() {
+            STEP => {
+                if let Some(path) = into_crate(place.line, "temper_ir").filter(|_| in_module(place, "interpret")) {
+                    let kinds = OPERATORS.into_iter().chain(MEANINGS);
+                    self.names.extend(kinds.filter(|kind| path.starts_with(kind)));
+                }
+                if let Some(path) = into_crate(place.line, "temper_step") {
+                    self.names.extend(STEP_FUNCTIONS.into_iter().filter(|function| path == *function));
+                }
+            }
+            KERNEL => {
+                if let Some(path) = into_crate(place.line, "temper_kernel") {
+                    let names = LOG_KEYS.into_iter().chain(SEAM_WRITES);
+                    self.names.extend(names.filter(|name| path == *name));
+                }
+                if place.line.starts_with(LOG_VALUE) {
+                    self.names.insert(LOG_VALUE);
+                }
+                if place.line.starts_with(PUT)
+                    && let Some(write) = the_write_in(place.owner)
+                {
+                    *self.puts.entry(write).or_default() += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Each thing a rule goes by that this run did not see where it must be. A rule can't say a thing is
+    /// where it may not be while it looks for it by a path nothing has any more.
+    fn missing(&self) -> Vec<String> {
+        let unseen = |name: &&'static str| !self.names.contains(name);
+        let mut missing = Vec::new();
+        for kind in OPERATORS.into_iter().chain(MEANINGS).filter(unseen) {
+            missing.push(format!("{STEP}'s interpret names no {kind}, and the rules read the IR's kinds by that path"));
+        }
+        for function in STEP_FUNCTIONS.into_iter().filter(unseen) {
+            missing.push(format!("{STEP} holds no {function}, and the rules read the one step by that path"));
+        }
+        for name in LOG_KEYS.into_iter().chain(SEAM_WRITES).chain([LOG_VALUE]).filter(unseen) {
+            missing.push(format!("{KERNEL} names no {name}, and the rules read the journal's store write by that name"));
+        }
+        for (module, function) in THE_WRITES {
+            let puts = self.puts.get(module).copied().unwrap_or_default();
+            if puts != 1 {
+                missing.push(format!("{module}...{function} calls put {puts} times, and the journal schema's write is one"));
+            }
+        }
+        missing
+    }
 }
 
 /// Each program under `must-not-compile/` against the real crate: refused for privacy is a pass, and it
