@@ -29,7 +29,7 @@
 'Translation.Example.runs_make_any_number_of_records' depends on axioms: [propext, Quot.sound]
 'Translation.Example.at_most_one_open_is_false' depends on axioms: [propext]
 'Translation.Example.at_most_one_open_has_an_invalid_question' does not depend on any axioms
-'Translation.Example.a_run_that_stops_with_a_row_queued_does_not_count' depends on axioms: [propext]
+'Translation.Example.a_run_that_stops_with_a_row_queued_does_not_count' depends on axioms: [propext, Quot.sound]
 'Translation.Example.a_first_move_keeps_the_declared_initial_value' depends on axioms: [propext]
 'Translation.Example.a_timer_does_not_fire_before_it_is_due' depends on axioms: [propext]
 'Translation.Example.a_timer_fires_when_due_with_the_input_it_was_armed_with' depends on axioms: [propext]
