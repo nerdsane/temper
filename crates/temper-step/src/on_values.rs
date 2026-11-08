@@ -635,13 +635,9 @@ impl ValueSide for OnValues<'_> {
 
 /// An integer as a list's position, if a list can have it.
 fn position_in_list(position: &Int) -> Option<usize> {
-    const VALUES_OF_A_BYTE: usize = 1 << u8::BITS;
-    if position.is_negative() {
+    if position.is_negative() || position.magnitude().len() > size_of::<usize>() {
         return None;
     }
-    let mut total = 0_usize;
-    for byte in position.magnitude() {
-        total = total.checked_mul(VALUES_OF_A_BYTE)?.checked_add(usize::from(*byte))?;
-    }
-    Some(total)
+    let shifted = |total: usize, byte: &u8| total.wrapping_shl(u8::BITS) | usize::from(*byte);
+    Some(position.magnitude().iter().fold(0, shifted))
 }
