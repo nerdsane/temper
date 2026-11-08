@@ -3,7 +3,7 @@
 //! is the one pure function, compared here exhaustively and against TLC's reading of the same apps.
 
 use temper_check::explorer::bounds::instance_for;
-use temper_check::explorer::report::Ending;
+use temper_check::explorer::report::{BudgetKind, Ending};
 use temper_check::explorer::search::{SearchLimits, Shortcut, search};
 use temper_check::explorer::{Budget, explore_app};
 use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, Count, Levels};
@@ -395,6 +395,24 @@ fn a_send_no_rule_reaches(log: &mut Log) {
             .is_some_and(|(name, _)| name == "the sends of Caller, Seat"),
         format!(
             "calls: that search is under the same budgets, and refused by name: {:?}",
+            report.out_of_budget()
+        ),
+    );
+    let rules = vec![rule_on(unconnected, RuleKind::Safety)];
+    let altered = Altered::with_rules(noted, &["Other"], rules);
+    let spent = explore_app(&altered, &enough()).rules[0].spent();
+    let room = 4;
+    let total = Budget {
+        states_per_app: Count(spent + room),
+        ..enough()
+    };
+    let report = explore_app(&altered, &total);
+    log.check(
+        report.out_of_budget() == Some(("the sends of Caller, Seat", BudgetKind::StatesPerApp))
+            && matches!(&report.sends[..], [send] if send.bounds.max_states == Count(room)),
+        format!(
+            "calls: it has only what the rules left of the app's total, {room} of {}: {:?}",
+            spent + room,
             report.out_of_budget()
         ),
     );

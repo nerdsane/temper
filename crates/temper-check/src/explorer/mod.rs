@@ -44,23 +44,6 @@ pub struct Budget {
     pub bytes_per_state: Bytes,
 }
 
-impl Budget {
-    /// What one search may spend, with this much left of the app's total.
-    fn limits(&self, left: u64) -> SearchLimits {
-        let (max_states, states_budget) = if left < self.states_per_rule.0 {
-            (Count(left), BudgetKind::StatesPerApp)
-        } else {
-            (self.states_per_rule, BudgetKind::StatesPerRule)
-        };
-        SearchLimits {
-            max_depth: self.max_depth,
-            max_states,
-            states_budget,
-            bytes_per_state: self.bytes_per_state,
-        }
-    }
-}
-
 /// One report per rule, in the app's order, one for each set of types that send and that no rule's search
 /// holds, and what no search ever reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,11 +69,24 @@ impl<M> AppReport<M> {
 /// Explores every rule of an app, each with the budget a rule has and with what is left of the app's.
 pub fn explore_app<S: ExploreStep>(step: &S, budget: &Budget) -> AppReport<S::Move> {
     let facts = step.facts();
+    let limits_with = |left: u64| {
+        let (max_states, states_budget) = if left < budget.states_per_rule.0 {
+            (Count(left), BudgetKind::StatesPerApp)
+        } else {
+            (budget.states_per_rule, BudgetKind::StatesPerRule)
+        };
+        SearchLimits {
+            max_depth: budget.max_depth,
+            max_states,
+            states_budget,
+            bytes_per_state: budget.bytes_per_state,
+        }
+    };
     let mut left = budget.states_per_app.0;
     let mut rules = Vec::new();
     for (index, rule) in facts.rules.iter().enumerate() {
         let instance = instance_for(&facts, rule);
-        let limits = budget.limits(left);
+        let limits = limits_with(left);
         let searched = match rule.kind {
             RuleKind::Safety => search(step, &instance, Some(index), Shortcut::Renaming, &limits),
             RuleKind::Liveness => liveness::search_liveness(step, &instance, index, &limits),
@@ -101,7 +97,7 @@ pub fn explore_app<S: ExploreStep>(step: &S, budget: &Budget) -> AppReport<S::Mo
     let mut sends = Vec::new();
     for unreached in sends_no_rule_reaches(&facts) {
         let instance = instance_for(&facts, &unreached);
-        let mut report = search_sends(step, &instance, &budget.limits(left)).report;
+        let mut report = search_sends(step, &instance, &limits_with(left)).report;
         report.rule = Some(unreached.name);
         left = left.saturating_sub(report.spent());
         sends.push(report);
