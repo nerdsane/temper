@@ -62,3 +62,9 @@ scenario=corrupted_disk_keeps_answered_writes seed=1 commit=da6dbc8f978a9ae0cebf
 scenario=timer_runs_with_no_faults_at_all seed=1 commit=da6dbc8f978a9ae0cebff8391d26e61ee194c667 assertion=only {} had a timer's setting answered: nothing tested
 scenario=lost_ownership_is_signalled seed=1 commit=da6dbc8f978a9ae0cebff8391d26e61ee194c667 assertion=the new holder never answered: nothing tested
 scenario=start_hook_can_store_its_first_snapshot seed=1 commit=da6dbc8f978a9ae0cebff8391d26e61ee194c667 assertion=the request was never answered: nothing tested
+
+The first full run of 200 seeds. A run lost node 1 for good under the seed's faults, and the last look at the end still called from node 1, which is not there.
+
+scenario=answered_writes_are_in_every_later_restore seed=119 commit=257e97c6b5794c983a5c18ce390aaa609e7d01b0 assertion=transition 11072: node not booted
+scenario=answered_writes_are_in_every_later_restore seed=163 commit=257e97c6b5794c983a5c18ce390aaa609e7d01b0 assertion=transition 11111: node not booted
+scenario=answered_writes_are_in_every_later_restore seed=170 commit=257e97c6b5794c983a5c18ce390aaa609e7d01b0 assertion=transition 10968: node not booted
