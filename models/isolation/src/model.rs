@@ -1,12 +1,12 @@
-//! Two tenants, each with two apps that declare the same record type, `Order`, with the same ids and the
-//! same unique key values. One commit is one atomic step: the host and the log are other models' work.
+//! Two tenants, each with two apps that declare the same record type, `Order`, with the same ids and the same unique
+//! key values. One commit is one atomic step: the host and the log are other models' work.
 //!
-//! Nothing keeps apps apart by construction. `World` is one flat set of maps, as a process's memory and a
-//! bucket are, and one function builds each key from the scope, so a removed rule makes real keys collide.
-//! `real` runs every step. `alone[x]` runs only app x's own inputs through the same code: S-TENANT-07's
-//! "run it twice, changing only the other's inputs". The properties read it as the truth.
+//! This file is the thing under test. `World` is one flat set of maps, as a process's memory and a bucket are, one
+//! function builds every key from its scope, and one door decides. Nothing here keeps apps apart by construction, so
+//! a removed rule makes real keys collide. `truth.rs` says what should be so, app by app, and `props.rs` compares.
 
 use crate::props;
+use crate::truth::{AppState, Status, Truth};
 use stateright::{Model, Property};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -20,8 +20,13 @@ pub const PEOPLE: [Person; 2] = [ANN, BOB];
 pub const IDS: [Id; 2] = [1, 2];
 pub const CODES: [Code; 2] = [0, 1];
 pub const TENANTS: [u8; 2] = [0, 1];
-const LEVELS: [Level; 4] = [Level::Reader, Level::Writer, Level::RoleCalledOwner, Level::Owner];
+const OFFERED: [Level; 3] = [Level::Reader, Level::RoleCalledOwner, Level::Owner]; // A plain writer acts as the middle one.
 const ANY: u8 = u8::MAX; // What a key holds where a removed rule left its scope out.
+
+/// Where an id sits in an app's two orders or timers.
+pub fn at(id: Id) -> usize {
+    id as usize - 1
+}
 
 /// An app id the kernel made: `n` 0 and 1 from the start, 2 for an app made later.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -34,17 +39,26 @@ impl App {
     pub const fn new(tenant: u8, n: u8) -> App {
         App { tenant, n }
     }
-    pub fn slot(self) -> usize {
-        self.tenant as usize * 3 + self.n as usize
+    pub fn every() -> impl Iterator<Item = App> {
+        TENANTS.into_iter().flat_map(|t| (0..3).map(move |n| App::new(t, n)))
+    }
+    pub fn starting() -> impl Iterator<Item = App> {
+        App::every().filter(|a| a.n < 2)
+    }
+    /// What a call at this app may name: each app of its tenant, and one of another tenant that exists and one not yet.
+    fn nameable(self) -> [App; 5] {
+        let other = 1 - self.tenant;
+        [
+            App::new(self.tenant, 0),
+            App::new(self.tenant, 1),
+            App::new(self.tenant, 2),
+            App::new(other, 0),
+            App::new(other, 2),
+        ]
     }
     /// Ann installed each tenant's app A, and Bob its app B.
     pub fn first_owner(self) -> Person {
         if self.n == 0 { ANN } else { BOB }
-    }
-    /// T0.B lets a sender it names act only for a person who holds a grant in it. Other apps ask nothing
-    /// of the person behind a sender they name.
-    pub fn asks_for_the_person_behind(self) -> bool {
-        self == App::new(0, 1)
     }
 }
 
@@ -60,7 +74,7 @@ pub enum Level {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Who {
     Person { tenant: u8, person: Person },
-    App { app: App, behind: Option<Person> },
+    App { app: App, behind: Person },
     Platform,
 }
 
@@ -73,7 +87,8 @@ impl Who {
     }
 }
 
-/// A message to the same id in the app the sender's alias names, with the person behind its cause.
+/// A message to the same id in another app, with the person behind its cause. A commit holds it, so it stays here
+/// and may be delivered again: the receiver answers a repeat from its decision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Message {
     pub from: App,
@@ -81,7 +96,7 @@ pub struct Message {
     pub seq: u8,
     pub to: App,
     pub published: bool,
-    pub behind: Option<Person>,
+    pub behind: Person,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -90,9 +105,15 @@ pub struct Order {
     pub code: Code,
     pub last_by: Who,
     pub sent: u8,
-    pub foreign: Option<App>,        // The app its stored foreign id came from.
-    pub fired: Option<bool>,         // The last follow-on's outcome.
+    pub foreign: Option<App>, // Where an applied message of it landed: the id it got back (S-WORK-06).
+    pub fired: Option<bool>,  // The last follow-on's outcome.
     pub answer: Option<(App, bool)>, // The last answer journaled: who sent that message, and if it applied.
+}
+
+impl Order {
+    pub fn new(home: App, code: Code, by: Who) -> Order {
+        Order { home, code, last_by: by, sent: 0, foreign: None, fired: None, answer: None }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -108,16 +129,26 @@ pub struct Grant {
     pub revoked: bool,
 }
 
+/// What a version of an app declares: its type and policy, reduced to its one alias and whether it asks for the
+/// person behind a message. T0.B does: it lets a sender it names act only for a person who holds a grant in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Bundle {
+    pub alias: Option<App>,
+    pub asks_for_the_person_behind: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct World {
-    pub orders: BTreeMap<Key, Order>,
-    pub holders: BTreeMap<Key, Id>, // A unique key value's holder (S-COMMIT-04, in one step).
-    pub decided: BTreeMap<(Key, Key, u8), bool>, // For messages: receiver, sender, seq. A refusal is a record.
-    pub grants: BTreeMap<Key, Grant>,
-    pub imports: BTreeMap<Key, App>,                 // Each app's one alias.
+    pub registry: BTreeMap<Key, bool>, // The platform logs: an app made, true once deleted.
+    pub bundles: BTreeMap<Key, Bundle>, // None until its first deploy.
+    pub data_keys: BTreeSet<Key>,      // What an app's data is sealed under.
+    pub grants: BTreeMap<Key, Grant>,  //
+    pub orders: BTreeMap<Key, Order>,  //
+    pub holders: BTreeMap<Key, Id>,    // A unique key value's holder (S-COMMIT-04, in one step).
     pub timers: BTreeMap<Key, (Who, Option<Level>)>, // The stored identity. A level only if a race removes its rule.
-    pub data_keys: BTreeSet<Key>,                    // What an app's data is sealed under.
-    pub counted: BTreeSet<App>,                      // Stays empty unless a race removes its rule.
+    pub decided: BTreeMap<(Key, Key, u8), bool>, // For messages: receiver, sender, seq. A refusal is a record.
+    pub counts: BTreeSet<Key>,         // Whether an app has counted a refusal (S-OBSERVE-07).
+    pub wire: BTreeSet<Message>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,11 +157,22 @@ pub enum Op {
     Create { id: Id, code: Code },
     Update { id: Id },
     Arm { id: Id },
-    Send { id: Id, published: bool },
+    Send { id: Id, published: bool, to: App }, // `to` is what the action asks for. The door holds it to the alias.
     Grant { person: Person, level: Level },
     Revoke { person: Person },
-    Deploy { target: App },
+    Deploy { target: Option<App> }, // A new version whose one import is `target`.
     Delete,
+}
+
+impl Op {
+    /// Before an app's first bundle it has no record types, so only its owners' moves work.
+    pub fn needs_a_bundle(self) -> bool {
+        matches!(self, Op::Read { .. } | Op::Create { .. } | Op::Update { .. } | Op::Arm { .. } | Op::Send { .. })
+    }
+    /// A refusal costs one move to count, so only this one op counts, to keep the search small: see the README.
+    pub fn stands_for_every_refusal(self) -> bool {
+        self == Op::Read { id: 1 }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,120 +186,131 @@ pub enum Answer {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    Call { who: Who, app: App, op: Op },
-    CreateApp { who: Who, tenant: u8 },
+    Call { who: Who, token: Option<App>, app: App, op: Op }, // `token`: a credential bound to one app (S-AUTH-02).
+    CreateApp { who: Who, token: Option<App>, tenant: u8, named_owner: Option<Person> },
     Fire { app: App, id: Id },
-    Deliver(Message), // The receiver's commit, and its answer journaled where the kernel routes it.
+    Deliver(Message), // The receiver's commit, and its answer journaled in the sender.
 }
 
-/// Each rule stays in the code, and a race removes one. The last three are not in SPEC as written: see README.
+/// The maps whose keys carry a scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Order,
+    Grant,
+    Holder,
+    Bundle,
+    Timer,
+    DataKey,
+    Count,
+    Registry,
+}
+
+/// Each rule stays in the code, and a race removes one. See `props::RACES`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
-    OrdersKeyedByApp,
-    OrdersKeyedByTenant,
-    GrantsKeyedByApp,
-    UniqueKeysKeyedByApp,
+    KeyedByApp(Kind),
+    KeyedByTenant(Kind),
     MessageKeysNameTheirActors,
-    ImportsKeyedByApp,
-    TimersKeyedByApp,
     DoorTakesTheTenantFromTheCredential,
+    ATokenStaysOnItsApp,
     ReadsNeedAGrant,
     WritesNeedAGrant,
     PlatformHasNoPermitOnRecords,
     OnlyAnOwnerGrantMakesAnOwner,
     TheLastOwnerStays,
     AnAppIsMadeOnlyForAPerson,
+    TheFirstOwnerIsItsMaker,
     MovesReadTheCurrentGrants,
-    FollowOnIsDecidedWhenItFires,
-    FollowOnKeepsItsStarter,
+    AnUpdateWritesOnlyItsOwnApp,
+    AnImportRevealsNothingOfAnotherTenant,
     AnImportStaysInItsTenant,
     AnAppDoesNotImportItself,
+    AMessageGoesOnlyThroughItsAlias,
+    TheSenderChecksItsTarget,
+    AMessageNamesItsPerson,
+    AMessageLandsInItsReceiver,
     AReceiverDecidesThroughItsOwnDoor,
     AReceiverRefusesWhatItDoesNotPublish,
     AReceiverReadsOnlyItsOwnGrants,
+    AReceiverKeepsItsDecision,
     AMessageActsAsItsSendingApp,
+    ARefusalWritesOnlyItsRecord,
+    AMessageBringsNoGrant,
     AnAnswerGoesToItsSender,
+    FollowOnIsDecidedWhenItFires,
+    FollowOnKeepsItsStarter,
+    ATimerStoresItsStarter,
     ADeleteDestroysItsDataKey,
-    ADeleteDestroysOnlyItsOwnKey,
     ADeletedIdIsNeverReused,
-    AMessageFromADeletedAppIsRefused,
-    AForeignIdKeepsItsApp,
+    NothingWritesIntoADeletedApp,
+    NoAnswerDependsOnAnotherTenantsDelete,
+    ARefusalInsideTheTenantIsCounted,
     AnotherTenantsRefusalIsNotCounted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct State {
     pub moves_left: u8,
-    pub apps: BTreeMap<App, bool>, // The platform logs' app registry, true once deleted. Every run shares it.
-    pub wire: BTreeSet<Message>,
     pub real: World,
-    pub alone: [World; 6],
+    pub truth: Truth,
     pub broken: u32, // Which promises a step broke: see props.rs.
 }
 
 pub struct Isolation {
     pub moves: u8, // The moves callers may commit. Follow-ons and deliveries are free.
     pub removed: Option<Rule>,
-    pub calls: Vec<(Who, App, Op)>,
+    pub calls: Vec<(Who, Option<App>, App, Op)>,
 }
 
 impl Isolation {
+    /// Every caller may try every op at every app, one never made included.
     pub fn new(moves: u8, removed: Option<Rule>) -> Isolation {
-        let every_app: Vec<App> = TENANTS.iter().flat_map(|&t| (0..3).map(move |n| App::new(t, n))).collect();
-        let mut ops = vec![Op::Delete];
-        for id in IDS {
-            ops.extend([Op::Read { id }, Op::Update { id }, Op::Arm { id }]);
-            ops.extend(CODES.map(|code| Op::Create { id, code }));
-            ops.extend([true, false].map(|published| Op::Send { id, published }));
-        }
-        for person in PEOPLE {
-            ops.push(Op::Revoke { person });
-            ops.extend(LEVELS.map(|level| Op::Grant { person, level }));
-        }
-        ops.extend(every_app.iter().map(|&target| Op::Deploy { target }));
         let mut calls = vec![];
-        for who in Self::callers() {
-            for &app in &every_app {
-                calls.extend(ops.iter().map(|&op| (who, app, op)));
+        for (who, token) in Self::callers() {
+            for app in App::every().filter(|&app| token != Some(app)) {
+                let mut ops = vec![Op::Delete, Op::Deploy { target: None }];
+                ops.extend(app.nameable().map(|target| Op::Deploy { target: Some(target) }));
+                for id in IDS {
+                    ops.extend([Op::Read { id }, Op::Update { id }, Op::Arm { id }]);
+                    ops.extend(CODES.map(|code| Op::Create { id, code }));
+                    ops.extend(
+                        app.nameable()
+                            .into_iter()
+                            .flat_map(|to| [true, false].map(|published| Op::Send { id, published, to })),
+                    );
+                }
+                for person in PEOPLE {
+                    ops.push(Op::Revoke { person });
+                    ops.extend(OFFERED.map(|level| Op::Grant { person, level }));
+                }
+                calls.extend(ops.into_iter().map(|op| (who, token, app, op)));
             }
         }
         Isolation { moves, removed, calls }
     }
 
-    /// Ann and Bob of each tenant, and the platform. T0's Ann and T1's Ann are different people.
-    fn callers() -> Vec<Who> {
-        let people = TENANTS.into_iter().flat_map(|tenant| PEOPLE.map(|person| Who::Person { tenant, person }));
-        people.chain([Who::Platform]).collect()
+    /// Ann and Bob of each tenant, Ann again with a token for her tenant's app A alone, and the platform. T0's Ann
+    /// and T1's Ann are different people with the same number. A token at its own app is Ann, so it is not tried there.
+    fn callers() -> Vec<(Who, Option<App>)> {
+        let person = |tenant, person| Who::Person { tenant, person };
+        let people = TENANTS.into_iter().flat_map(|t| PEOPLE.map(|p| (person(t, p), None)));
+        let tokens = TENANTS.into_iter().map(|t| (person(t, ANN), Some(App::new(t, 0))));
+        people.chain(tokens).chain([(Who::Platform, None)]).collect()
     }
 
     pub fn has(&self, rule: Rule) -> bool {
         self.removed != Some(rule)
     }
 
-    // The keys: the one place each is built from its scope.
+    /// The one place a key is built from its scope.
+    pub fn key(&self, kind: Kind, app: App, id: u8) -> Key {
+        Key {
+            tenant: if self.has(Rule::KeyedByTenant(kind)) { app.tenant } else { ANY },
+            app: if self.has(Rule::KeyedByApp(kind)) { app.n } else { ANY },
+            id,
+        }
+    }
 
-    fn key(&self, app: App, id: u8, by_app: Rule) -> Key {
-        Key { tenant: app.tenant, app: if self.has(by_app) { app.n } else { ANY }, id }
-    }
-    pub fn order_key(&self, app: App, id: Id) -> Key {
-        let key = self.key(app, id, Rule::OrdersKeyedByApp);
-        if self.has(Rule::OrdersKeyedByTenant) { key } else { Key { tenant: ANY, ..key } }
-    }
-    pub fn grant_key(&self, app: App, person: Person) -> Key {
-        self.key(app, person, Rule::GrantsKeyedByApp)
-    }
-    pub fn holder_key(&self, app: App, code: Code) -> Key {
-        self.key(app, code, Rule::UniqueKeysKeyedByApp)
-    }
-    pub fn alias_key(&self, app: App) -> Key {
-        self.key(app, 0, Rule::ImportsKeyedByApp)
-    }
-    pub fn timer_key(&self, app: App, id: Id) -> Key {
-        self.key(app, id, Rule::TimersKeyedByApp)
-    }
-    pub fn data_key(&self, app: App) -> Key {
-        self.key(app, 0, Rule::ADeleteDestroysOnlyItsOwnKey)
-    }
     pub fn message_key(&self, m: &Message) -> (Key, Key, u8) {
         let scoped = |a: App| match self.has(Rule::MessageKeysNameTheirActors) {
             true => Key { tenant: a.tenant, app: a.n, id: m.id },
@@ -266,11 +319,29 @@ impl Isolation {
         (scoped(m.to), scoped(m.from), m.seq)
     }
 
-    // The one door.
+    pub fn status(&self, w: &World, x: App) -> Status {
+        let bundle = w.bundles.get(&self.key(Kind::Bundle, x, 0));
+        match (w.registry.get(&self.key(Kind::Registry, x, 0)), bundle) {
+            (None, _) => Status::Absent,
+            (Some(true), _) => Status::Deleted,
+            (Some(false), None) => Status::NoBundle,
+            (Some(false), Some(_)) => Status::Served,
+        }
+    }
+
+    pub fn is_live(&self, w: &World, app: App) -> bool {
+        w.data_keys.contains(&self.key(Kind::DataKey, app, 0))
+    }
+
+    /// Only a race makes this true: a delete in another tenant changes what is decided here.
+    fn another_tenants_delete_shows(&self, w: &World, app: App) -> bool {
+        !self.has(Rule::NoAnswerDependsOnAnotherTenantsDelete)
+            && w.registry.iter().any(|(k, &deleted)| deleted && k.tenant != app.tenant)
+    }
 
     /// The level the door sees: the grant as it is now, with no decision cache (S-POLICY-04).
     pub fn level_of(&self, w: &World, app: App, person: Person) -> Option<Level> {
-        let grant = w.grants.get(&self.grant_key(app, person))?;
+        let grant = w.grants.get(&self.key(Kind::Grant, app, person))?;
         if grant.revoked && self.has(Rule::MovesReadTheCurrentGrants) { None } else { Some(grant.level) }
     }
 
@@ -293,15 +364,18 @@ impl Isolation {
         self.has(Rule::TheLastOwnerStays) && !another_owner && new != Some(Level::Owner)
     }
 
-    /// Everything a call may do is decided here, and nothing is written.
-    pub fn decide(&self, w: &World, apps: &BTreeMap<App, bool>, who: Who, app: App, op: Op) -> Answer {
+    /// The one door. Everything a call may do is decided here, and nothing is written.
+    pub fn decide(&self, w: &World, who: Who, token: Option<App>, app: App, op: Op) -> Answer {
         use Answer::*;
         let refuse_if = |refused: bool| if refused { Refused } else { Done };
         if self.has(Rule::DoorTakesTheTenantFromTheCredential) && who.tenant().is_some_and(|t| t != app.tenant) {
             return Refused;
         }
-        if !w.data_keys.contains(&self.data_key(app)) {
-            return Refused; // Deleted: nothing of it can be opened.
+        if self.has(Rule::ATokenStaysOnItsApp) && token.is_some_and(|only| only != app) {
+            return Refused;
+        }
+        if !self.is_live(w, app) || self.another_tenants_delete_shows(w, app) {
+            return Refused;
         }
         let level = match who.person() {
             Some(person) => self.level_of(w, app, person),
@@ -311,196 +385,270 @@ impl Isolation {
         if !self.permits(who, level, op) {
             return Refused;
         }
-        let order = |id: Id| w.orders.get(&self.order_key(app, id));
+        let bundle = w.bundles.get(&self.key(Kind::Bundle, app, 0));
+        if bundle.is_none() && op.needs_a_bundle() {
+            return Refused;
+        }
+        let order = |id: Id| w.orders.get(&self.key(Kind::Order, app, id));
         match op {
             Op::Read { id } => order(id).map_or(NotFound, |o| Value(*o)),
             Op::Create { id, .. } if order(id).is_some() => Conflict { holder: id },
             Op::Create { code, .. } => {
-                w.holders.get(&self.holder_key(app, code)).map_or(Done, |&holder| Conflict { holder })
+                w.holders.get(&self.key(Kind::Holder, app, code)).map_or(Done, |&holder| Conflict { holder })
             }
             Op::Update { id } => order(id).map_or(NotFound, |_| Done),
-            Op::Arm { id } if w.timers.contains_key(&self.timer_key(app, id)) => Refused,
+            Op::Arm { id } if w.timers.contains_key(&self.key(Kind::Timer, app, id)) => Refused,
             Op::Arm { id } => order(id).map_or(NotFound, |_| Done),
-            Op::Send { id, .. } => {
-                let Some(o) = order(id) else { return NotFound };
-                let Some(to) = w.imports.get(&self.alias_key(app)) else {
-                    return Refused;
-                };
-                refuse_if(self.has(Rule::AForeignIdKeepsItsApp) && o.foreign.is_some_and(|came_from| came_from != *to))
+            Op::Send { id, to, .. } => {
+                if order(id).is_none() {
+                    return NotFound;
+                }
+                let declared =
+                    !self.has(Rule::AMessageGoesOnlyThroughItsAlias) || bundle.is_some_and(|b| b.alias == Some(to));
+                refuse_if(
+                    !declared || (self.has(Rule::TheSenderChecksItsTarget) && self.status(w, to) != Status::Served),
+                )
             }
             Op::Grant { person, level } => refuse_if(self.leaves_no_owner(w, app, person, Some(level))),
             Op::Revoke { person } => {
                 refuse_if(self.level_of(w, app, person).is_none() || self.leaves_no_owner(w, app, person, None))
             }
-            Op::Deploy { target } => refuse_if(
-                (self.has(Rule::AnImportStaysInItsTenant) && target.tenant != app.tenant)
-                    || (self.has(Rule::AnAppDoesNotImportItself) && target == app)
-                    || !apps.contains_key(&target),
-            ),
-            Op::Delete => Done,
+            Op::Deploy { target: Some(t) } => {
+                let elsewhere = t.tenant != app.tenant;
+                if elsewhere
+                    && !self.has(Rule::AnImportRevealsNothingOfAnotherTenant)
+                    && self.status(w, t) == Status::Absent
+                {
+                    return NotFound;
+                }
+                refuse_if(
+                    (elsewhere && self.has(Rule::AnImportStaysInItsTenant))
+                        || (t == app && self.has(Rule::AnAppDoesNotImportItself))
+                        || self.status(w, t) == Status::Absent,
+                )
+            }
+            Op::Deploy { target: None } | Op::Delete => Done,
         }
     }
 
     /// What a call the door let through writes, in one commit.
-    fn apply(&self, w: &mut World, who: Who, app: App, op: Op) -> Option<Message> {
-        let order_key = |id: Id| self.order_key(app, id);
+    fn apply(&self, w: &mut World, who: Who, app: App, op: Op) -> Option<()> {
+        let order_key = |id: Id| self.key(Kind::Order, app, id);
         match op {
             Op::Read { .. } => {}
             Op::Create { id, code } => {
-                let order = Order { home: app, code, last_by: who, sent: 0, foreign: None, fired: None, answer: None };
-                w.orders.insert(order_key(id), order);
-                w.holders.insert(self.holder_key(app, code), id);
+                w.orders.insert(order_key(id), Order::new(app, code, who));
+                w.holders.insert(self.key(Kind::Holder, app, code), id);
             }
-            Op::Update { id } => w.orders.get_mut(&order_key(id))?.last_by = who,
+            Op::Update { id } => {
+                w.orders.get_mut(&order_key(id))?.last_by = who;
+                if !self.has(Rule::AnUpdateWritesOnlyItsOwnApp) {
+                    for other in App::every().filter(|&x| x != app) {
+                        if let Some(order) = w.orders.get_mut(&self.key(Kind::Order, other, id)) {
+                            order.last_by = who;
+                        }
+                    }
+                }
+            }
             Op::Arm { id } => {
                 let session = who.person().and_then(|p| self.level_of(w, app, p));
                 let kept = if self.has(Rule::FollowOnIsDecidedWhenItFires) { None } else { session };
-                w.timers.insert(self.timer_key(app, id), (who, kept));
+                let stored = match who {
+                    Who::Person { tenant, person } if !self.has(Rule::ATimerStoresItsStarter) => {
+                        Who::Person { tenant, person: 1 - person }
+                    }
+                    _ => who,
+                };
+                w.timers.insert(self.key(Kind::Timer, app, id), (stored, kept));
             }
-            Op::Send { id, published } => {
-                let to = *w.imports.get(&self.alias_key(app))?;
+            Op::Send { id, published, to } => {
                 let order = w.orders.get_mut(&order_key(id))?;
-                let message = Message { from: app, id, seq: order.sent, to, published, behind: who.person() };
+                let person = who.person()?;
+                let behind = if self.has(Rule::AMessageNamesItsPerson) { person } else { 1 - person };
+                w.wire.insert(Message { from: app, id, seq: order.sent, to, published, behind });
                 order.sent += 1;
-                order.foreign = Some(to);
-                return Some(message);
             }
             Op::Grant { person, level } => {
-                w.grants.insert(self.grant_key(app, person), Grant { level, revoked: false });
+                w.grants.insert(self.key(Kind::Grant, app, person), Grant { level, revoked: false });
             }
-            Op::Revoke { person } => w.grants.get_mut(&self.grant_key(app, person))?.revoked = true,
+            Op::Revoke { person } => w.grants.get_mut(&self.key(Kind::Grant, app, person))?.revoked = true,
             Op::Deploy { target } => {
-                w.imports.insert(self.alias_key(app), target);
+                let key = self.key(Kind::Bundle, app, 0);
+                let asks = w.bundles.get(&key).is_some_and(|b| b.asks_for_the_person_behind);
+                w.bundles.insert(key, Bundle { alias: target, asks_for_the_person_behind: asks });
             }
-            Op::Delete if self.has(Rule::ADeleteDestroysItsDataKey) => {
-                w.data_keys.remove(&self.data_key(app));
+            Op::Delete => {
+                if self.has(Rule::ADeleteDestroysItsDataKey) {
+                    w.data_keys.remove(&self.key(Kind::DataKey, app, 0));
+                }
+                w.registry.insert(self.key(Kind::Registry, app, 0), true);
             }
-            Op::Delete => {}
         }
-        None
+        Some(())
+    }
+
+    /// A refused request is counted once in its app (S-OBSERVE-07).
+    fn count_refusal(&self, w: &mut World, who: Who, app: App) {
+        let from_inside = who.tenant().is_none_or(|t| t == app.tenant);
+        let counts = if from_inside {
+            self.has(Rule::ARefusalInsideTheTenantIsCounted)
+        } else {
+            !self.has(Rule::AnotherTenantsRefusalIsNotCounted)
+        };
+        if counts && self.is_live(w, app) {
+            w.counts.insert(self.key(Kind::Count, app, 0));
+        }
+    }
+
+    /// A person makes an app, with a fresh id no caller chooses (S-TENANT-09).
+    fn create_app(&self, w: &mut World, who: Who, token: Option<App>, tenant: u8, named_owner: Option<Person>) {
+        let by_the_door =
+            self.has(Rule::DoorTakesTheTenantFromTheCredential) && who.tenant().is_some_and(|t| t != tenant);
+        let by_the_rule = self.has(Rule::AnAppIsMadeOnlyForAPerson) && (who.person().is_none() || token.is_some());
+        let named = self.has(Rule::TheFirstOwnerIsItsMaker) && named_owner.is_some();
+        if by_the_door || by_the_rule || named {
+            return;
+        }
+        let every_id = || (0..3).map(|n| App::new(tenant, n));
+        let deleted = every_id().find(|&a| self.status(w, a) == Status::Deleted);
+        let reused = deleted.filter(|_| !self.has(Rule::ADeletedIdIsNeverReused));
+        let Some(app) = reused.or_else(|| every_id().find(|&a| self.status(w, a) == Status::Absent)) else { return };
+        w.registry.insert(self.key(Kind::Registry, app, 0), false);
+        w.data_keys.insert(self.key(Kind::DataKey, app, 0));
+        let maker = who.person();
+        let owner = if self.has(Rule::TheFirstOwnerIsItsMaker) { maker } else { named_owner.or(maker.map(|p| 1 - p)) };
+        if let Some(person) = owner {
+            w.grants.insert(self.key(Kind::Grant, app, person), Grant { level: Level::Owner, revoked: false });
+        }
     }
 
     /// A due follow-on: it acts as its stored identity with what that identity holds now, or it is refused.
-    fn fire(&self, w: &mut World, app: App, id: Id) -> Option<Who> {
-        let (stored, session) = w.timers.remove(&self.timer_key(app, id))?;
-        if !w.data_keys.contains(&self.data_key(app)) {
-            return None;
+    fn fire(&self, w: &mut World, app: App, id: Id) {
+        if !self.is_live(w, app) {
+            return;
         }
+        let Some((stored, session)) = w.timers.remove(&self.key(Kind::Timer, app, id)) else { return };
         let now = stored.person().and_then(|p| self.level_of(w, app, p));
         let level = if self.has(Rule::FollowOnIsDecidedWhenItFires) { now } else { session };
         let keeps = self.has(Rule::FollowOnKeepsItsStarter);
         let (who, allowed) = if keeps { (stored, level >= Some(Level::Writer)) } else { (Who::Platform, true) };
-        let order = w.orders.get_mut(&self.order_key(app, id))?;
+        let Some(order) = w.orders.get_mut(&self.key(Kind::Order, app, id)) else { return };
         order.fired = Some(allowed);
         if allowed {
             order.last_by = who;
         }
-        allowed.then_some(who)
     }
 
-    /// The receiver's decision on a message it has not decided before (S-WORK-06).
-    pub fn would_apply(&self, w: &World, apps: &BTreeMap<App, bool>, m: &Message) -> bool {
-        let sender_deleted = self.has(Rule::AMessageFromADeletedAppIsRefused) && apps.get(&m.from) == Some(&true);
+    /// The receiver's decision on a message it has not decided before (S-WORK-06). A sender is named by its alias.
+    pub fn would_apply(&self, w: &World, m: &Message) -> bool {
         let private = self.has(Rule::AReceiverRefusesWhatItDoesNotPublish) && !m.published;
-        if sender_deleted || private || !w.data_keys.contains(&self.data_key(m.to)) {
+        let Some(bundle) = w.bundles.get(&self.key(Kind::Bundle, m.to, 0)) else { return false };
+        if private || !self.is_live(w, m.to) || self.another_tenants_delete_shows(w, m.to) {
             return false;
         }
         let grants_read = if self.has(Rule::AReceiverReadsOnlyItsOwnGrants) { m.to } else { m.from };
-        let person_holds = m.behind.is_some_and(|p| self.level_of(w, grants_read, p) >= Some(Level::Writer));
-        let named = w.imports.get(&self.alias_key(m.to)) == Some(&m.from);
+        let person_holds = self.level_of(w, grants_read, m.behind) >= Some(Level::Writer);
+        let named = bundle.alias == Some(m.from);
         let permitted = if !self.has(Rule::AReceiverDecidesThroughItsOwnDoor) {
             true
         } else if !self.has(Rule::AMessageActsAsItsSendingApp) {
             person_holds
         } else {
-            named && (!m.to.asks_for_the_person_behind() || person_holds)
+            named && (!bundle.asks_for_the_person_behind || person_holds)
         };
-        permitted && w.orders.contains_key(&self.order_key(m.to, m.id))
+        permitted && w.orders.contains_key(&self.key(Kind::Order, m.to, m.id))
     }
 
-    /// The receiver's commit. A key already decided is answered from its entry, and a deleted app commits nothing.
-    fn deliver(&self, w: &mut World, apps: &BTreeMap<App, bool>, m: &Message) -> bool {
-        if let Some(&decided) = w.decided.get(&self.message_key(m)) {
-            return decided;
+    /// The receiver's commit, and the answer journaled in the sender. A key already decided is answered from its
+    /// entry, and a deleted app commits nothing.
+    fn deliver(&self, w: &mut World, m: &Message) {
+        let key = self.message_key(m);
+        if self.has(Rule::AReceiverKeepsItsDecision) && w.decided.contains_key(&key) {
+            return;
         }
-        let applied = self.would_apply(w, apps, m);
-        if w.data_keys.contains(&self.data_key(m.to)) {
-            w.decided.insert(self.message_key(m), applied);
+        let applied = self.would_apply(w, m);
+        if self.is_live(w, m.to) {
+            w.decided.insert(key, applied);
         }
-        if applied && let Some(order) = w.orders.get_mut(&self.order_key(m.to, m.id)) {
-            let person = m.behind.map_or(Who::Platform, |person| Who::Person { tenant: m.from.tenant, person });
+        if applied || !self.has(Rule::ARefusalWritesOnlyItsRecord) {
+            let lands =
+                if self.has(Rule::AMessageLandsInItsReceiver) { m.to } else { App::new(1 - m.to.tenant, m.to.n) };
+            let person = Who::Person { tenant: m.from.tenant, person: m.behind };
             let as_app = Who::App { app: m.from, behind: m.behind };
-            order.last_by = if self.has(Rule::AMessageActsAsItsSendingApp) { as_app } else { person };
+            if let Some(order) = w.orders.get_mut(&self.key(Kind::Order, lands, m.id)) {
+                order.last_by = if self.has(Rule::AMessageActsAsItsSendingApp) { as_app } else { person };
+            }
         }
-        applied
+        if applied && !self.has(Rule::AMessageBringsNoGrant) {
+            let grant = Grant { level: Level::Writer, revoked: false };
+            w.grants.insert(self.key(Kind::Grant, m.to, m.behind), grant);
+        }
+        let to = if self.has(Rule::AnAnswerGoesToItsSender) { m.from } else { m.to };
+        if (self.is_live(w, to) || !self.has(Rule::NothingWritesIntoADeletedApp))
+            && let Some(order) = w.orders.get_mut(&self.key(Kind::Order, to, m.id))
+        {
+            order.answer = Some((m.from, applied));
+            if applied {
+                order.foreign = Some(m.to);
+            }
+        }
     }
 
-    /// A move runs on the real world and, if it is one app's input, on that app's run alone.
-    fn call(&self, s: &State, who: Who, app: App, op: Op) -> Option<State> {
-        let answer = self.decide(&s.real, &s.apps, who, app, op);
-        let its_input = who.tenant().is_none_or(|t| t == app.tenant);
-        let alone = if its_input { self.decide(&s.alone[app.slot()], &s.apps, who, app, op) } else { Answer::Refused };
-        let mut broken = s.broken;
-        if answer != Answer::Refused || alone != Answer::Refused {
-            props::audit_call(self, s, who, app, op, answer, alone, &mut broken);
+    /// One app as the flat store shows it, through the same keys the door reads it by, in truth's shape.
+    pub fn view(&self, w: &World, x: App) -> AppState {
+        let bundle = w.bundles.get(&self.key(Kind::Bundle, x, 0));
+        let decided = |m: &Message| w.decided.get(&self.message_key(m)).map(|&v| ((m.from, m.id, m.seq), v));
+        AppState {
+            status: self.status(w, x),
+            data_key: self.is_live(w, x),
+            alias: bundle.and_then(|b| b.alias),
+            asks_for_the_person_behind: bundle.is_some_and(|b| b.asks_for_the_person_behind),
+            grants: PEOPLE.map(|p| w.grants.get(&self.key(Kind::Grant, x, p)).copied()),
+            orders: IDS.map(|id| w.orders.get(&self.key(Kind::Order, x, id)).copied()),
+            holders: CODES.map(|code| w.holders.get(&self.key(Kind::Holder, x, code)).copied()),
+            timers: IDS.map(|id| w.timers.get(&self.key(Kind::Timer, x, id)).map(|t| t.0)),
+            decided: w.wire.iter().filter(|m| m.to == x).filter_map(decided).collect(),
+            refusal_counted: w.counts.contains(&self.key(Kind::Count, x, 0)),
         }
-        let counts = !self.has(Rule::AnotherTenantsRefusalIsNotCounted)
-            && !its_input
-            && answer == Answer::Refused
-            && !s.real.counted.contains(&app);
-        let commits = answer == Answer::Done && s.moves_left > 0;
-        if !commits && !counts && broken == s.broken {
+    }
+
+    /// A call: both answers compared, then its commit, if it has one, on both sides.
+    fn call(&self, s: &State, who: Who, token: Option<App>, app: App, op: Op) -> Option<State> {
+        let real = self.decide(&s.real, who, token, app, op);
+        let truth = s.truth.answer(who, token, app, op);
+        let step = Step::Call { who, token, app, op };
+        let broken = props::audit_answer(self, s, step, real, truth);
+        let refusal_counts = op.stands_for_every_refusal() && (real == Answer::Refused || truth == Answer::Refused);
+        if broken == 0 && (s.moves_left == 0 || !(real == Answer::Done || truth == Answer::Done || refusal_counts)) {
             return None;
         }
         let mut t = s.clone();
-        t.broken = broken;
-        if counts {
-            t.real.counted.insert(app);
+        t.broken |= broken;
+        if s.moves_left > 0 {
+            if real == Answer::Done {
+                self.apply(&mut t.real, who, app, op);
+            } else if real == Answer::Refused && op.stands_for_every_refusal() {
+                self.count_refusal(&mut t.real, who, app);
+            }
+            t.truth.commit(who, app, op, truth);
         }
-        if commits {
-            let sent = self.apply(&mut t.real, who, app, op);
-            if alone == Answer::Done {
-                self.apply(&mut t.alone[app.slot()], who, app, op);
-            }
-            if let Some(message) = sent {
-                props::audit_send(self, s, app, &message, &mut t.broken);
-                t.wire.insert(message);
-            }
-            if op == Op::Delete {
-                t.apps.insert(app, true);
-                let after = t.real.clone();
-                props::audit_delete(self, s, &after, app, &mut t.broken);
-            }
-            if t == *s {
-                return None; // A move that changes nothing costs nothing and is no new state.
-            }
-            t.moves_left -= 1;
-        }
-        Some(t)
+        self.after_a_move(s, t, step)
     }
 
-    /// A create-app move: a fresh id no caller chooses, and the person behind it as first owner (S-TENANT-09).
-    fn create_app(&self, s: &State, who: Who, tenant: u8) -> Option<State> {
-        let another_tenant = who.tenant().is_some_and(|t| t != tenant);
-        let by_the_door = self.has(Rule::DoorTakesTheTenantFromTheCredential) && another_tenant;
-        let by_the_rule = self.has(Rule::AnAppIsMadeOnlyForAPerson) && who.person().is_none();
-        if by_the_door || by_the_rule || s.moves_left == 0 {
+    /// A move that changes nothing costs nothing and is no new state.
+    fn after_a_move(&self, s: &State, mut t: State, step: Step) -> Option<State> {
+        let unchanged = t.real == s.real && t.truth == s.truth;
+        if unchanged && t.broken == s.broken {
             return None;
         }
-        let every_id = || (0..3).map(|n| App::new(tenant, n));
-        let deleted = every_id().find(|a| s.apps.get(a) == Some(&true));
-        let reused = deleted.filter(|_| !self.has(Rule::ADeletedIdIsNeverReused));
-        let app = reused.or_else(|| every_id().find(|a| !s.apps.contains_key(a)))?;
-        let mut t = s.clone();
-        t.moves_left -= 1;
-        t.apps.insert(app, false);
-        for w in [&mut t.real, &mut t.alone[app.slot()]] {
-            w.data_keys.insert(self.data_key(app));
-            if let Some(person) = who.person() {
-                w.grants.insert(self.grant_key(app, person), Grant { level: Level::Owner, revoked: false });
+        if !unchanged {
+            if t.broken == s.broken {
+                t.broken |= props::audit_step(self, s, &t, step); // A wrong answer is reported, and its writes follow from it.
+            }
+            if matches!(step, Step::Call { .. } | Step::CreateApp { .. }) {
+                t.moves_left -= 1;
             }
         }
-        props::audit_create_app(s, who, tenant, app, &mut t.broken);
         Some(t)
     }
 }
@@ -509,75 +657,64 @@ impl Model for Isolation {
     type State = State;
     type Action = Step;
 
-    /// Every app starts with an Order 1 under key value 0, and T0's apps have already imported each other.
+    /// Every app starts with an Order 1 under key value 0.
     fn init_states(&self) -> Vec<State> {
-        let starting: Vec<App> = TENANTS.iter().flat_map(|&t| [App::new(t, 0), App::new(t, 1)]).collect();
-        let world_of = |apps: &[App]| {
-            let mut w = World::default();
-            for &app in apps {
-                let owner = Who::Person { tenant: app.tenant, person: app.first_owner() };
-                w.data_keys.insert(self.data_key(app));
-                w.grants.insert(self.grant_key(app, app.first_owner()), Grant { level: Level::Owner, revoked: false });
-                self.apply(&mut w, owner, app, Op::Create { id: 1, code: 0 });
-                if app.tenant == 0 {
-                    w.imports.insert(self.alias_key(app), App::new(0, 1 - app.n));
-                }
-            }
-            w
-        };
-        let mut alone: [World; 6] = Default::default();
-        for &app in &starting {
-            alone[app.slot()] = world_of(&[app]);
+        let mut w = World::default();
+        for app in App::starting() {
+            let owner = app.first_owner();
+            w.registry.insert(self.key(Kind::Registry, app, 0), false);
+            w.data_keys.insert(self.key(Kind::DataKey, app, 0));
+            w.grants.insert(self.key(Kind::Grant, app, owner), Grant { level: Level::Owner, revoked: false });
+            self.apply(&mut w, Who::Person { tenant: app.tenant, person: owner }, app, Op::Create { id: 1, code: 0 });
+            let alias = (app.tenant == 0).then(|| App::new(0, 1 - app.n));
+            let bundle = Bundle { alias, asks_for_the_person_behind: app == App::new(0, 1) };
+            w.bundles.insert(self.key(Kind::Bundle, app, 0), bundle);
         }
-        let apps = starting.iter().map(|&a| (a, false)).collect();
-        vec![State { moves_left: self.moves, apps, wire: BTreeSet::new(), real: world_of(&starting), alone, broken: 0 }]
+        vec![State { moves_left: self.moves, real: w, truth: Truth::start(), broken: 0 }]
     }
 
+    /// A step that broke a promise ends its run.
     fn actions(&self, s: &State, out: &mut Vec<Step>) {
-        let mut exists = [false; 6];
-        s.apps.keys().for_each(|app| exists[app.slot()] = true);
-        let live = self.calls.iter().filter(|(_, app, _)| exists[app.slot()]);
-        out.extend(live.map(|&(who, app, op)| Step::Call { who, app, op }));
-        for who in Self::callers() {
-            out.extend(TENANTS.map(|tenant| Step::CreateApp { who, tenant }));
+        if s.broken != 0 {
+            return;
         }
-        for &app in s.apps.keys() {
-            let armed = IDS.into_iter().filter(|&id| s.real.timers.contains_key(&self.timer_key(app, id)));
+        out.extend(self.calls.iter().map(|&(who, token, app, op)| Step::Call { who, token, app, op }));
+        for (who, token) in Self::callers() {
+            for tenant in TENANTS {
+                for named_owner in [None, Some(ANN), Some(BOB)] {
+                    out.push(Step::CreateApp { who, token, tenant, named_owner });
+                }
+            }
+        }
+        for app in App::every() {
+            let armed = IDS.into_iter().filter(|&id| s.real.timers.contains_key(&self.key(Kind::Timer, app, id)));
             out.extend(armed.map(|id| Step::Fire { app, id }));
         }
-        out.extend(s.wire.iter().map(|&m| Step::Deliver(m)));
+        out.extend(s.real.wire.iter().map(|&m| Step::Deliver(m)));
     }
 
     fn next_state(&self, s: &State, step: Step) -> Option<State> {
+        if let Step::Call { who, token, app, op } = step {
+            return self.call(s, who, token, app, op);
+        }
+        let mut t = s.clone();
         match step {
-            Step::Call { who, app, op } => self.call(s, who, app, op),
-            Step::CreateApp { who, tenant } => self.create_app(s, who, tenant),
+            Step::Call { .. } => {}
+            Step::CreateApp { .. } if s.moves_left == 0 => return None,
+            Step::CreateApp { who, token, tenant, named_owner } => {
+                self.create_app(&mut t.real, who, token, tenant, named_owner);
+                t.truth.create_app(who, token, tenant, named_owner);
+            }
             Step::Fire { app, id } => {
-                let mut t = s.clone();
-                let did = self.fire(&mut t.real, app, id);
-                let alone = self.fire(&mut t.alone[app.slot()], app, id);
-                props::audit_fire(self, s, app, id, did, alone, &mut t.broken);
-                Some(t)
+                self.fire(&mut t.real, app, id);
+                t.truth.fire(app, id);
             }
             Step::Deliver(m) => {
-                let mut t = s.clone();
-                t.wire.remove(&m);
-                let applied = self.deliver(&mut t.real, &s.apps, &m);
-                let its_input = m.from.tenant == m.to.tenant && m.from != m.to;
-                let alone = its_input.then(|| self.deliver(&mut t.alone[m.to.slot()], &s.apps, &m));
-                let written_by = t.real.orders.get(&self.order_key(m.to, m.id)).map(|o| o.last_by);
-                props::audit_delivery(self, s, written_by, &m, applied, alone, &mut t.broken);
-                let to = if self.has(Rule::AnAnswerGoesToItsSender) { m.from } else { m.to };
-                for w in [&mut t.real, &mut t.alone[to.slot()]] {
-                    if w.data_keys.contains(&self.data_key(to))
-                        && let Some(order) = w.orders.get_mut(&self.order_key(to, m.id))
-                    {
-                        order.answer = Some((m.from, applied));
-                    }
-                }
-                Some(t)
+                self.deliver(&mut t.real, &m);
+                t.truth.deliver(&m);
             }
         }
+        self.after_a_move(s, t, step)
     }
 
     fn properties(&self) -> Vec<Property<Self>> {
@@ -587,7 +724,7 @@ impl Model for Isolation {
 
 impl fmt::Debug for App {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "T{}.{}", self.tenant, ['A', 'B', 'C'][self.n as usize])
+        write!(f, "T{}.{}", self.tenant, ["A", "B", "C"].get(self.n as usize).unwrap_or(&"?"))
     }
 }
 
@@ -596,7 +733,7 @@ impl fmt::Debug for Who {
         let name = |person: Person| ["Ann", "Bob"][person as usize];
         match *self {
             Who::Person { tenant, person } => write!(f, "{} of T{tenant}", name(person)),
-            Who::App { app, behind } => write!(f, "app {app:?} for {:?}", behind.map(name)),
+            Who::App { app, behind } => write!(f, "app {app:?} for {}", name(behind)),
             Who::Platform => write!(f, "the platform"),
         }
     }

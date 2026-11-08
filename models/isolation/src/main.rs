@@ -1,11 +1,12 @@
 //! isolation-model check [MOVES] [THREADS]: searches every state with every rule in place. Each promise must
-//! hold and each witness be reached.
+//! hold and each witness be reached. It then walks one longer run, past that search, step by step.
 //!
 //! isolation-model races [MOVES] [RULE]: removes one rule at a time. Its promise must fail, and the
 //! shortest run that breaks it is printed.
 
 mod model;
 mod props;
+mod truth;
 
 use model::*;
 use stateright::{Checker, Expectation, Model};
@@ -37,7 +38,42 @@ fn check(moves: u8, threads: usize) -> bool {
         started.elapsed().as_secs_f64(),
         if passed { "PASSED" } else { "NOT PASSED" }
     );
-    passed
+    passed && a_stored_foreign_id_follows_its_alias()
+}
+
+/// Six moves, past the exhaustive run, so walked here one step at a time. Each promise is read after each step. T0.B
+/// holds a foreign id from T0.A. Its alias moves to T0.C, and the same id reaches T0.C's same-named Order.
+fn a_stored_foreign_id_follows_its_alias() -> bool {
+    let (a, b, c) = (App::new(0, 0), App::new(0, 1), App::new(0, 2));
+    let bob = Who::Person { tenant: 0, person: BOB };
+    let call = |app, op| Step::Call { who: bob, token: None, app, op };
+    let message = |seq, to| Message { from: b, id: 1, seq, to, published: true, behind: BOB };
+    let run = [
+        call(b, Op::Send { id: 1, published: true, to: a }),
+        Step::Deliver(message(0, a)),
+        Step::CreateApp { who: bob, token: None, tenant: 0, named_owner: None },
+        call(c, Op::Deploy { target: Some(b) }),
+        call(c, Op::Create { id: 1, code: 0 }),
+        call(b, Op::Deploy { target: Some(c) }),
+        call(b, Op::Send { id: 1, published: true, to: c }),
+        Step::Deliver(message(1, c)),
+    ];
+    let m = Isolation::new(6, None);
+    let always = m.properties().into_iter().filter(|p| p.expectation == Expectation::Always).collect::<Vec<_>>();
+    let mut s = m.init_states().remove(0);
+    let (mut passed, mut held_from_a) = (true, false);
+    for (i, step) in run.into_iter().enumerate() {
+        if i == 6 {
+            let order = s.truth.app(b).orders[0];
+            held_from_a = s.truth.app(b).alias == Some(c) && order.is_some_and(|o| o.foreign == Some(a));
+        }
+        s = m.next_state(&s, step).expect("each step of this run commits");
+        passed &= always.iter().all(|p| (p.condition)(&m, &s));
+    }
+    let landed = s.truth.app(c).orders[0].is_some_and(|o| o.last_by == Who::App { app: b, behind: BOB });
+    let word = if passed && held_from_a && landed { "reached" } else { "NOT REACHED" };
+    println!("  {:<70} {word}", "a_stored_foreign_id_reaches_a_same_named_order_in_another_app (walked)");
+    passed && held_from_a && landed
 }
 
 /// A breadth-first search that stops at the first state where the promise fails, so its run is a shortest one.
