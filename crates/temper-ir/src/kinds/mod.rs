@@ -261,13 +261,16 @@ impl App {
 
     pub fn action(&self, name: &Name) -> Option<&Action> /*~ named found ~*/
     /*~ ensures found matches Some(action) ==> self.declares(*name, *action), ~*/ {
-        for action in /*~ it: ~*/ self.actions.iter() {
-            if action.name.same(name) {
+        let mut found: Option<&Action> = None;
+        for action in /*~ it: ~*/ self.actions.iter()
+        /*~ invariant found matches Some(action) ==> self.declares(*name, *action), ~*/
+        {
+            if found.is_none() && action.name.same(name) {
+                found = Some(action);
                 /*~ proof { assert(self.actions@[it.index@ as int] == *action); } ~*/
-                return Some(action);
             }
         }
-        None
+        found
     }
 
     /// The type at the top of a record type's entity group: its furthest owner, or itself. A list that
