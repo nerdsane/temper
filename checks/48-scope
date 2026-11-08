@@ -195,7 +195,7 @@ const KERNEL_FNS: [(&str, &str); 16] = [
             r#"let malformed = InputError :: Malformed { reading : "a runtime actor name" , } ; "#,
             r#"let ( tenant , rest ) = runtime_name . strip_prefix ( 't' ) . and_then ( | name | name . split_once ( '-' ) ) . ok_or ( malformed ) ? ; "#,
             r#"let tenant = TenantScope :: new ( TenantId :: new ( id_bits ( tenant ) . ok_or ( malformed ) ? ) ) ; "#,
-            r#"if rest == PLATFORM_LOG { return Ok ( RunningScope :: PlatformLog ( ScopeHandle { scope : tenant } ) ) ; } "#,
+            r#"if rest = = PLATFORM_LOG { return Ok ( RunningScope :: PlatformLog ( ScopeHandle { scope : tenant } ) ) ; } "#,
             r#"let ( app , actor ) = rest . strip_prefix ( 'a' ) . and_then ( | name | name . split_once ( '-' ) ) . ok_or ( malformed ) ? ; "#,
             r#"let app = AppScope :: new ( tenant , AppId :: new ( id_bits ( app ) . ok_or ( malformed ) ? ) ) ; "#,
             r#"Ok ( RunningScope :: Actor ( ScopeHandle { scope : ActorScope :: new ( app , ActorId :: new ( actor ) ? ) , } ) ) }"#,
@@ -203,7 +203,7 @@ const KERNEL_FNS: [(&str, &str); 16] = [
     ),
     (
         "",
-        r#"pub ( crate ) fn id_bits ( text : & str ) - > Option < u128 > { let bits = u128 :: from_str_radix ( text , 16 ) . ok ( ) ? ; ( format ! ( "{bits:032x}" ) == text ) . then_some ( bits ) }"#,
+        r#"pub ( crate ) fn id_bits ( text : & str ) - > Option < u128 > { let bits = u128 :: from_str_radix ( text , 16 ) . ok ( ) ? ; ( format ! ( "{bits:032x}" ) = = text ) . then_some ( bits ) }"#,
     ),
     // All a `ScopedMap` can do, each through the handle of its scope.
     (
@@ -1183,6 +1183,10 @@ fn handle_rules(source: &Source) -> Vec<String> {
 
     // Read with its literals, so that key text and what the door compares are listed too.
     let with_literals = reading::source::scan(&source.text).tokens;
+    let place = |header: &str| match header {
+        "" => "at the top of the file".to_string(),
+        header => format!("in `impl {header}`"),
+    };
     let mut waiting = KERNEL_FNS.to_vec();
     for function in functions(&with_literals) {
         let listed = |(header, whole): &(&str, &str)| function.header == *header && function.whole == *whole;
@@ -1191,15 +1195,17 @@ fn handle_rules(source: &Source) -> Vec<String> {
                 waiting.remove(at);
             }
             None => broken.push(format!(
-                "fn {} in `impl {}` is not in KERNEL_FNS as written: `{}`. A new or changed fn here could re-point a \
-                 handle, make one from a value, widen the door or write key text with no handle, so the list is \
-                 closed, and changing it needs the same words as loosening any check",
-                function.name, function.header, function.whole
+                "fn {} {} is not in KERNEL_FNS as written: `{}`. A new or changed fn here could re-point a handle, make \
+                 one from a value, widen the door or write key text with no handle, so the list is closed, and \
+                 changing it needs the same words as loosening any check",
+                function.name,
+                place(&function.header),
+                function.whole
             )),
         }
     }
     for (header, whole) in waiting {
-        broken.push(format!("KERNEL_FNS holds this in `impl {header}`, and the file does not: `{whole}`"));
+        broken.push(format!("KERNEL_FNS holds this {}, and the file does not: `{whole}`", place(header)));
     }
     broken
 }
