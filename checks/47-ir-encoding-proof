@@ -119,7 +119,7 @@ const MUST_BE_ENCODED: [(&str, &str); 2] = [("enum", "Value"), ("struct", "App")
 const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Each version's digest of the library, oldest first. A row never changes: the library changes only with a new
 /// `IR_VERSION`, so a bundle's hash holds it, and that version adds its own row and its own theorems below.
-const LIBRARY_BY_VERSION: [(u64, &str); 1] = [(1, "LIBRARY_DIGEST")];
+const LIBRARY_BY_VERSION: [(u64, &str); 1] = [(1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc")];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
 
