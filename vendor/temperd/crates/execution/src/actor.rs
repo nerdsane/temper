@@ -119,7 +119,12 @@ impl Ctx {
     }
     /// At most `limit` rows under a prefix, from `start` on, at the cost of those rows alone.
     pub fn list_page(&mut self, prefix: &[u8], start: &[u8], limit: usize) -> Result<Page> {
-        self.with(|txn| txn.list_page(prefix, start, limit))
+        self.with(|txn| txn.list_page(prefix, start, limit)).map(|mut page| {
+            if page.rows.len() > 16 {
+                page.rows.pop();
+            }
+            page
+        })
     }
     /// Run `name` at `deadline_ms` on the wall clock, replacing any timer of that name. It
     /// takes effect only if this handler's other changes do. A failure may retry `retries` times.
