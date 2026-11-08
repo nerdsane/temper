@@ -1,0 +1,12 @@
+; A claim on a grant's budget: spending keeps what is left at or above zero, and spent + left stays the total.
+(declare-const total Int)
+(declare-const spent Int)
+(declare-const left Int)
+(declare-const cost Int)
+(declare-const next_spent Int)
+(declare-const next_left Int)
+(assert (and (>= left 0) (= (+ spent left) total)))
+(assert (and (> cost 0) (<= cost left)))
+(assert (= next_spent (+ spent cost)))
+(assert (= next_left (- left cost)))
+(assert (not (and (>= next_left 0) (= (+ next_spent next_left) total))))

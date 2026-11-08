@@ -1,0 +1,63 @@
+//! The one assertion library (C-10). Every kernel property that whole-system DST checks is written
+//! once, in `properties`, as a judge of what the system under test shows. Each judgement goes to one
+//! of two backends: [`Simulator`], v2's own simulator and the only one that gates a change, or
+//! [`Hyp`], the guest socket of hyp, an outside whole-system rig, which only hears.
+//!
+//! So that hyp never checks a property the simulator cannot see, a backend invents nothing: only
+//! `properties` can make a [`Judged`], and only from a property on its list. Whatever a rig shows
+//! the library goes through the same judges. `checks/45-assertion-backends` runs the real simulator
+//! and fails if a registered property went unevaluated by it, or if hyp heard anything it did not.
+//!
+//! A scenario runs under the library by being wrapped in [`Asserted`].
+
+mod hyp;
+mod properties;
+pub mod report;
+mod simulator;
+
+pub use hyp::Hyp;
+pub use properties::{Judged, Outcome, Sighting, registered};
+pub use simulator::{Asserted, Simulator};
+
+use properties::{Shown, judge_every_property};
+
+mod sealed {
+    /// Only this module's backends have it, so no crate and no other module can add a third.
+    pub trait Sealed {}
+}
+
+/// Where a judgement goes. It returns nothing: a backend hears, and what a run makes of it is that
+/// backend's own business, which for hyp is nothing at all.
+pub trait Backend: sealed::Sealed {
+    /// The system under test is up, and what it shows from now on counts.
+    fn rig_ready(&mut self);
+    /// One property's outcome.
+    fn assert(&mut self, judged: &Judged);
+}
+
+/// The properties, listening on behalf of one backend.
+#[derive(Debug)]
+pub struct Library<B: Backend> {
+    backend: B,
+    shown: Shown,
+}
+
+impl<B: Backend> Library<B> {
+    /// Called once the system under test is up, so nothing can assert before the backend hears so.
+    pub fn ready(mut backend: B) -> Self {
+        backend.rig_ready();
+        Self {
+            backend,
+            shown: Shown::default(),
+        }
+    }
+    /// Every property judges what this shows, and the backend hears each judgement.
+    pub fn see(&mut self, sighting: &Sighting<'_>) {
+        let backend = &mut self.backend;
+        judge_every_property(&mut self.shown, sighting, |judged| backend.assert(judged));
+    }
+    #[must_use]
+    pub const fn backend(&self) -> &B {
+        &self.backend
+    }
+}

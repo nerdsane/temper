@@ -1,0 +1,3 @@
+(proves @this)
+(assume @each (forall ((x Two)) (exists ((y Two)) (g x y))))
+(step @captured instantiate (@each) ((list (var y Two))))
