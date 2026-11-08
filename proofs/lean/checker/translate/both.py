@@ -353,18 +353,18 @@ def main():
                                     rule_names)
         blocks.append(block)
         table.append(f"refused   by both  {proof}: Rust {verdict[1]} {why}; Lean {note}")
-    for proof, question, lemma_proof, lemma_question in refused_lemma_rows:
+    for proof, question, lemma_proof, lemma_question, why in refused_lemma_rows:
         question_path = CORPUS / "refused" / f"{question}.smt2"
         proof_path = CORPUS / "refused" / f"{proof}.proof"
         lemma_paths = (CORPUS / "refused" / f"{lemma_question}.smt2", CORPUS / "refused" / f"{lemma_proof}.proof")
         verdict = judge(gate, question_path, proof_path, [lemma_paths])
-        if verdict != ("lemma-refused", 0, "Term"):
-            raise SystemExit(f"{lemma_proof}: it must be refused at its question, and the Rust checker said {verdict}")
+        if verdict != ("lemma-refused", 0, why):
+            raise SystemExit(f"{lemma_proof}: it must be refused at its question, as {why}, and the Rust checker said {verdict}")
         try:
             Reader().question(lemma_paths[0].read_text())
             raise SystemExit(f"{lemma_question}: Rust refuses this signature, and the reader read it")
         except Refuse as refuse:
-            table.append(f"refused   by both  {lemma_proof}: Rust 0 Term; Lean reader refuses the question: {refuse.why}")
+            table.append(f"refused   by both  {lemma_proof}: Rust 0 {why}; Lean reader refuses the question: {refuse.why}")
         # With its lemma refused, what is left is a proof citing what nothing holds.
         verdict = judge(gate, question_path, proof_path)
         if verdict[0] != "refused" or verdict[2] != "LemmaNotHeld":
