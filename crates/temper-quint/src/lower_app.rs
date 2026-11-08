@@ -1985,11 +1985,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     name: self.literal_name(index, payload, "name")?,
                     place: self.read_key_place(index, payload)?,
                 }),
-                "DestinationDoor" => Door::Destination(Destination {
-                    name: self.literal_name(index, payload, "name")?,
-                    deadline: Milliseconds(self.literal_millis(index, self.literal_field(index, payload, "deadline")?)?),
-                    reach: self.read_reach(index, self.literal_field(index, payload, "reach")?)?,
-                }),
+                "DestinationDoor" => Door::Destination(self.read_destination(index, payload)?),
                 _ => return self.not_literal(index, item.span, form),
             });
         }
@@ -2011,6 +2007,30 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
+    fn read_destination(&self, index: usize, payload: &'a Expr<'a>) -> Result<Destination, Refusal> {
+        let keeps_keys_for = match self.literal_option(index, payload, "keeps_keys_for")? {
+            Some(inner) => Some(Milliseconds(self.literal_millis(index, inner)?)),
+            None => None,
+        };
+        let status_query = match self.literal_option(index, payload, "status_query")? {
+            Some(inner) => match text_of(inner) {
+                Some(path) => Some(StatusQuery { path: path.to_string() }),
+                None => return self.not_literal(index, inner.span, "status_query"),
+            },
+            None => None,
+        };
+        Ok(Destination {
+            name: self.literal_name(index, payload, "name")?,
+            deadline: Milliseconds(self.literal_millis(index, self.literal_field(index, payload, "deadline")?)?),
+            honours_keys: self.literal_bool(index, payload, "honours_keys")?,
+            may_carry_personal_data: self.literal_bool(index, payload, "may_carry_personal_data")?,
+            keeps_keys_for,
+            status_query,
+            at_most_once: self.literal_bool(index, payload, "at_most_once")?,
+            reach: self.read_reach(index, self.literal_field(index, payload, "reach")?)?,
+        })
+    }
+
     fn read_reach(&self, index: usize, reach: &'a Expr<'a>) -> Result<Reach, Refusal> {
         let Some((form, Some(payload))) = constructor_of(reach) else {
             return self.not_literal(index, reach.span, "reach");
@@ -2030,17 +2050,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let Ok(port) = u16::try_from(port) else {
                     return self.lowering.refuse(index, payload.span, Reason::ValueOutOfRange);
                 };
-                let keeps_keys_for = match self.literal_option(index, payload, "keeps_keys_for")? {
-                    Some(inner) => Some(Milliseconds(self.literal_millis(index, inner)?)),
-                    None => None,
-                };
-                let status_query = match self.literal_option(index, payload, "status_query")? {
-                    Some(inner) => match text_of(inner) {
-                        Some(path) => Some(StatusQuery { path: path.to_string() }),
-                        None => return self.not_literal(index, inner.span, "status_query"),
-                    },
-                    None => None,
-                };
                 let streamed = match self.literal_option(index, payload, "streamed")? {
                     Some(inner) => match constructor_of(inner) {
                         Some(("DeltasInServerSentEvents", None)) => Some(StreamDecoder::TextDeltasInServerSentEvents),
@@ -2054,11 +2063,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                     host: self.literal_text(index, payload, "host")?.to_string(),
                     port,
                     path_prefix: self.literal_text(index, payload, "path_prefix")?.to_string(),
-                    honours_keys: self.literal_bool(index, payload, "honours_keys")?,
-                    may_carry_personal_data: self.literal_bool(index, payload, "may_carry_personal_data")?,
-                    keeps_keys_for,
-                    status_query,
-                    at_most_once: self.literal_bool(index, payload, "at_most_once")?,
                     streamed,
                 }))
             }

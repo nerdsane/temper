@@ -252,16 +252,16 @@ module temper {
   type UrlScheme = PlainHttp | SecureHttp
   type StreamForm = DeltasInServerSentEvents | DeltasInNewlineJson
   type Reach =
-    | ReachEndpoint({
-        scheme: UrlScheme, host: str, port: int, path_prefix: str,
-        honours_keys: bool, may_carry_personal_data: bool, keeps_keys_for: Opt[Millis],
-        status_query: Opt[str], at_most_once: bool, streamed: Opt[StreamForm],
-      })
+    | ReachEndpoint({ scheme: UrlScheme, host: str, port: int, path_prefix: str, streamed: Opt[StreamForm] })
     | ReachService({ service: str, tool: str })
+  type DestinationDecl = {
+    name: str, deadline: Millis, honours_keys: bool, may_carry_personal_data: bool, keeps_keys_for: Opt[Millis],
+    status_query: Opt[str], at_most_once: bool, reach: Reach,
+  }
   type DoorDecl =
     | RouteDoor({ name: str, path: str, verifier: str, key: str, move: str })
     | KeyDoor({ name: str, place: KeyPlace })
-    | DestinationDoor({ name: str, deadline: Millis, reach: Reach })
+    | DestinationDoor(DestinationDecl)
 
   /// `input` and `answer` name types of the app module. A constraint names a pure def of one parameter, the answer.
   type ConstraintDecl = { holds: str, must_never_fail: bool }

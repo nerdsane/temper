@@ -338,7 +338,7 @@ impl Wire for Principal {
         let below = depth.deeper()?;
         let (kind, next) = CallerKind::take(input, at, below.child())?;
         let (id, next) = OpaqueId::take(input, next, below.child())?;
-        let (acting_for, next) = Option::<OpaqueId>::take(input, next, below.child())?;
+        let (acting_for, next) = <Option<OpaqueId> as Wire>::take(input, next, below.child())?;
         Ok((Principal::verified(kind, id, acting_for), next))
     }
 }
@@ -523,12 +523,11 @@ wire_struct!(StatusQuery { path });
 wire_enum!(StreamDecoder, "a stream decoder", {
     0 => TextDeltasInServerSentEvents, 1 => TextDeltasInNewlineDelimitedJson,
 });
-wire_struct!(Endpoint {
-    scheme, host, port, path_prefix, honours_keys, may_carry_personal_data, keeps_keys_for, status_query,
-    at_most_once, streamed,
-});
+wire_struct!(Endpoint { scheme, host, port, path_prefix, streamed });
 wire_enum!(Reach, "what a destination reaches", { 0 => Endpoint(endpoint), 1 => ConnectionService { service, tool } });
-wire_struct!(Destination { name, deadline, reach });
+wire_struct!(Destination {
+    name, deadline, honours_keys, may_carry_personal_data, keeps_keys_for, status_query, at_most_once, reach,
+});
 wire_enum!(Door, "a door", { 0 => Route(route), 1 => KeyHandle(handle), 2 => Destination(destination) });
 wire_enum!(ModuleForm, "a module's form", { 0 => Pure, 1 => Calling { destinations } });
 wire_struct!(Constraint { answer, holds, must_never_fail });
