@@ -24,7 +24,7 @@ use rustc_hir::{Attribute, Expr, ExprKind, HirId, Path};
 use rustc_interface::interface::Config;
 use rustc_lint::{LateContext, LintContext as _, LintId, LintStore};
 use rustc_middle::ty::print::{with_no_trimmed_paths, with_no_visible_paths};
-use rustc_middle::ty::{self, Ty};
+use rustc_middle::ty::{self, GenericArg, Ty};
 use rustc_session::lint::{Level, Lint};
 use rustc_span::{FileName, Span};
 
@@ -143,21 +143,6 @@ static HERE: LazyLock<Option<&'static [Rule]>> = LazyLock::new(|| {
     row.map(|(_, rules)| *rules)
 });
 
-/// Every lint of the group. A function, because rustc tells lints apart by address, and
-/// a list built at compile time may hold copies of them.
-fn lints() -> [&'static Lint; 8] {
-    [
-        test_code::STRUCTURE_TEST_CODE,
-        second_implementation::STRUCTURE_SECOND_IMPLEMENTATION,
-        world_reach::STRUCTURE_WORLD_REACH,
-        harness_reach::STRUCTURE_HARNESS_REACH,
-        suppression::STRUCTURE_SUPPRESSION,
-        kernel_panic::STRUCTURE_KERNEL_PANIC,
-        unlisted_crate::STRUCTURE_UNLISTED_CRATE,
-        target::STRUCTURE_TARGET,
-    ]
-}
-
 /// One rule a crate can be held to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
@@ -249,6 +234,21 @@ impl SetUp for LintStore {
     }
 }
 
+/// Every lint of the group. A function, because rustc tells lints apart by address, and
+/// a list built at compile time may hold copies of them.
+fn lints() -> [&'static Lint; 8] {
+    [
+        test_code::STRUCTURE_TEST_CODE,
+        second_implementation::STRUCTURE_SECOND_IMPLEMENTATION,
+        world_reach::STRUCTURE_WORLD_REACH,
+        harness_reach::STRUCTURE_HARNESS_REACH,
+        suppression::STRUCTURE_SUPPRESSION,
+        kernel_panic::STRUCTURE_KERNEL_PANIC,
+        unlisted_crate::STRUCTURE_UNLISTED_CRATE,
+        target::STRUCTURE_TARGET,
+    ]
+}
+
 /// Whether the package being compiled is held to `rule`.
 fn holds(rule: Rule) -> bool {
     HERE.is_some_and(|rules| rules.contains(&rule))
@@ -332,13 +332,20 @@ fn every_attribute<'tcx>(cx: &LateContext<'tcx>) -> impl Iterator<Item = (HirId,
 
 /// What a value of this type holds and can run, under any generics, whatever path it came by.
 fn definitions_in(held: Ty<'_>) -> impl Iterator<Item = DefId> + '_ {
-    let parts = held.walk().filter_map(|part| part.as_type());
-    parts.filter_map(|part| match *part.kind() {
-        ty::Adt(adt, _) => Some(adt.did()),
-        ty::FnDef(definition, _) | ty::Foreign(definition) => Some(definition),
-        ty::Alias(_, alias) => Some(alias.def_id),
-        ty::Dynamic(bounds, ..) => bounds.principal_def_id(),
-        _ => None,
+    let parts = held.walk().filter_map(GenericArg::as_type);
+    parts.filter_map(|part| {
+        let kind = *part.kind();
+        if let ty::Adt(adt, _) = kind {
+            Some(adt.did())
+        } else if let ty::FnDef(definition, _) | ty::Foreign(definition) = kind {
+            Some(definition)
+        } else if let ty::Alias(_, alias) = kind {
+            Some(alias.def_id)
+        } else if let ty::Dynamic(bounds, ..) = kind {
+            bounds.principal_def_id()
+        } else {
+            None
+        }
     })
 }
 

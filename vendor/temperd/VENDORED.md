@@ -69,6 +69,8 @@ Each is one commit on this repo's history, small enough to offer back.
 | Determinism linter: a code block in a doc comment is a test | `determinism/linter`: `structure_test_code` | `cargo test --doc` compiles and runs it, with no `#[test]` and no `--test` compile for a lint to see |
 | Determinism linter: no implementation of the seam over a type parameter | `determinism/linter`: `structure_second_implementation` | An adapter in a production crate lets a scenario supply the behaviour through a trait of its own, with no `impl` of the seam to see |
 | Determinism linter: a remapped path is a finding | `determinism/linter`: `structure_harness_reach` | A crate's metadata says where it is from, unless `--remap-path-prefix` wrote it |
+| Determinism linter: the structure lints in this tree's own format | `determinism/linter/src/structure*` | `rustfmt` with this tree's settings |
+| Determinism linter: the structure lints pass this tree's clippy | `determinism/linter/src/structure*` | This crate holds every clippy group at warn |
 
 `CRATES` and the lists beside it in `determinism/linter/src/structure.rs` name this project's crates, and the fixtures in `tests/ui/structure` use the same names, with `--remap-path-prefix` standing in for where the real crates are. The rest of the structure lints is generic, so offering them back means replacing those lists.
 

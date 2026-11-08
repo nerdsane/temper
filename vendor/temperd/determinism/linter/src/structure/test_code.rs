@@ -28,22 +28,21 @@ rustc_session::declare_lint! {
 
 rustc_session::declare_lint_pass!(TestCode => [STRUCTURE_TEST_CODE]);
 
-/// Whether a doc comment holds a code block: a fence, or a line indented as one. Either
-/// can sit inside a list or a quote, so it looks anywhere in a line.
-fn holds_a_code_block(doc: &str) -> bool {
-    doc.contains("```") || doc.contains("~~~") || doc.contains("    ") || doc.contains('\t')
-}
-
 impl<'tcx> LateLintPass<'tcx> for TestCode {
     fn check_crate(&mut self, cx: &LateContext<'tcx>) {
         if !holds(Rule::NoTests) {
             return;
         }
         for (hir_id, attribute) in every_attribute(cx) {
-            if attribute
-                .doc_str()
-                .is_some_and(|doc| holds_a_code_block(doc.as_str()))
-            {
+            // A fence, or a line indented as one. Either can sit inside a list or a quote,
+            // so it looks anywhere in a line.
+            let holds_a_code_block = attribute.doc_str().is_some_and(|doc| {
+                let text = doc.as_str();
+                ["```", "~~~", "    ", "\t"]
+                    .iter()
+                    .any(|mark| text.contains(mark))
+            });
+            if holds_a_code_block {
                 let message =
                     "a code block in a doc comment, which `cargo test --doc` runs".to_owned();
                 report(cx, STRUCTURE_TEST_CODE, hir_id, attribute.span(), message);

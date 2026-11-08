@@ -6,6 +6,7 @@ use std::path::Path;
 use rustc_hir::def_id::{CrateNum, DefId, CRATE_DEF_ID};
 use rustc_hir::{Body, Expr, HirId, Path as HirPath, CRATE_HIR_ID};
 use rustc_lint::{LateContext, LateLintPass, LintContext as _};
+use rustc_session::cstore::ExternCrate;
 use rustc_span::{FileName, RemapPathScopeComponents, Span};
 
 use super::{
@@ -36,51 +37,6 @@ rustc_session::declare_lint! {
 }
 
 rustc_session::declare_lint_pass!(HarnessReach => [STRUCTURE_HARNESS_REACH]);
-
-/// Whether the package being compiled needs no list to call `krate`.
-fn open_to_all(cx: &LateContext<'_>, krate: CrateNum) -> bool {
-    let name = cx.tcx.crate_name(krate);
-    let decides_and_stays_in = |rules: &[Rule]| {
-        rules.contains(&Rule::NoPanic) && rules.iter().any(|rule| matches!(rule, Rule::NoWorld(_)))
-    };
-    ANYONE.contains(&name.as_str())
-        || CRATES.iter().any(|(package, rules)| {
-            package.replace('-', "_") == name.as_str() && decides_and_stays_in(rules)
-        })
-}
-
-/// Whether a crate named as the standard library, the runtime or a crate of the list
-/// comes from where those do. Any crate can take any name with `[lib] name`.
-fn from_where_it_says(cx: &LateContext<'_>, krate: CrateNum) -> bool {
-    let name = cx.tcx.crate_name(krate);
-    if ANYONE.contains(&name.as_str()) {
-        let paths = cx.tcx.crate_extern_paths(krate);
-        return paths
-            .iter()
-            .all(|path| path.starts_with(env!("DETERMINISM_SYSROOT")));
-    }
-    let listed = CRATES
-        .iter()
-        .find(|(package, _)| package.replace('-', "_") == name.as_str());
-    let of_the_runtime = name.as_str().starts_with(RUNTIME.0);
-    if listed.is_none() && !of_the_runtime {
-        return true;
-    }
-    let root = cx
-        .sess()
-        .source_map()
-        .span_to_filename(cx.tcx.def_span(krate.as_def_id()));
-    let FileName::Real(root) = root else {
-        return false;
-    };
-    let (_, root) = root.embeddable_name(RemapPathScopeComponents::DIAGNOSTICS);
-    let here = env::current_dir().unwrap_or_default();
-    let root = root.strip_prefix(&here).unwrap_or(root);
-    match listed {
-        Some((package, _)) => root == Path::new(&format!("crates/{package}/src/lib.rs")),
-        None => root.starts_with(RUNTIME.1),
-    }
-}
 
 impl HarnessReach {
     /// Report `definition` if the package being compiled may not call it.
@@ -144,7 +100,7 @@ impl<'tcx> LateLintPass<'tcx> for HarnessReach {
             let direct = cx
                 .tcx
                 .extern_crate(krate)
-                .is_some_and(|linked| linked.is_direct());
+                .is_some_and(ExternCrate::is_direct);
             let named = listed
                 .iter()
                 .any(|path| path.split("::").next() == Some(name.as_str()));
@@ -171,5 +127,51 @@ impl<'tcx> LateLintPass<'tcx> for HarnessReach {
         for definition in named_by_path(cx, path) {
             Self::check(cx, definition, hir_id, path.span);
         }
+    }
+}
+
+/// Whether the package being compiled needs no list to call `krate`.
+fn open_to_all(cx: &LateContext<'_>, krate: CrateNum) -> bool {
+    let name = cx.tcx.crate_name(krate);
+    let decides_and_stays_in = |rules: &[Rule]| {
+        rules.contains(&Rule::NoPanic) && rules.iter().any(|rule| matches!(rule, Rule::NoWorld(_)))
+    };
+    ANYONE.contains(&name.as_str())
+        || CRATES.iter().any(|(package, rules)| {
+            package.replace('-', "_") == name.as_str() && decides_and_stays_in(rules)
+        })
+}
+
+/// Whether a crate named as the standard library, the runtime or a crate of the list
+/// comes from where those do. Any crate can take any name with `[lib] name`.
+#[expect(
+    clippy::single_call_fn,
+    reason = "it answers one question, and the loop asks another"
+)]
+fn from_where_it_says(cx: &LateContext<'_>, krate: CrateNum) -> bool {
+    let name = cx.tcx.crate_name(krate);
+    if ANYONE.contains(&name.as_str()) {
+        let paths = cx.tcx.crate_extern_paths(krate);
+        return paths
+            .iter()
+            .all(|path| path.starts_with(env!("DETERMINISM_SYSROOT")));
+    }
+    let listed = CRATES
+        .iter()
+        .find(|(package, _)| package.replace('-', "_") == name.as_str());
+    let of_the_runtime = name.as_str().starts_with(RUNTIME.0);
+    if listed.is_none() && !of_the_runtime {
+        return true;
+    }
+    let root_span = cx.tcx.def_span(krate.as_def_id());
+    let FileName::Real(file) = cx.sess().source_map().span_to_filename(root_span) else {
+        return false;
+    };
+    let (_, path) = file.embeddable_name(RemapPathScopeComponents::DIAGNOSTICS);
+    let here = env::current_dir().unwrap_or_default();
+    let inside = path.strip_prefix(&here).unwrap_or(path);
+    match listed {
+        Some((package, _)) => inside == Path::new(&format!("crates/{package}/src/lib.rs")),
+        None => inside.starts_with(RUNTIME.1),
     }
 }
