@@ -1006,7 +1006,7 @@ impl Execution {
         let Some(s) = self.actors.get_mut(actor) else {
             return;
         };
-        if s.stage != Stage::Ready || s.log_full(&config) {
+        if s.stage != Stage::Ready || s.run.is_some() || s.log_full(&config) {
             if s.stage == Stage::Ready
                 && s.run.is_none()
                 && s.log_full(&config)
