@@ -20,7 +20,7 @@ use temper_check::explorer::report::{BudgetKind, Ending};
 use temper_check::explorer::{Budget, explore_app};
 use temper_ir::limits::{
     BYTES_PER_EXPLORED_STATE, CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE,
-    CVC5_UNITS_PER_START, CVC5_UNITS_WHOLE_APP, Count, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP,
+    Bytes, CVC5_UNITS_PER_START, CVC5_UNITS_WHOLE_APP, Count, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP,
     Z3_UNITS_PER_RULE, Z3_UNITS_PER_START, Z3_UNITS_WHOLE_APP,
 };
 use temper_ir::verdict_record::THIS_RELEASE;
@@ -798,6 +798,18 @@ fn exploring_past_a_budget_is_refused(log: &mut Log) {
         matches!(report.rules[0].ending, Ending::Exhausted) && matches!(report.rules[2].ending, Ending::Exhausted),
         "the rules beside it finish, so a hard rule starves no other",
     );
+    let narrow = Budget {
+        bytes_per_state: Bytes(100),
+        ..calibrated
+    };
+    let report = explore_app(&Wide, &narrow);
+    log.check(
+        report.out_of_budget().map(|(_, kind)| kind) == Some(BudgetKind::BytesPerState),
+        format!(
+            "states that cost more bytes than its budget are refused, naming it: {:?}",
+            report.out_of_budget()
+        ),
+    );
 }
 
 pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
@@ -831,11 +843,22 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     }
     println!(
         "not yet, so B-04 is not met in full: real corpus apps, since no rule's questions come from an app until the \
-         translation lands and no app reaches the explorer until the skin does, so what is here stands in for them; \
-         the explorer's step and a rule's questions being one app's, and admission's own run of these budgets, which \
-         waits on the loader"
+         translation lands and no app reaches the explorer until the one step drives it, so what is here stands in \
+         for them; the explorer's step and a rule's questions being one app's, and admission's own run of these \
+         budgets, which waits on the gate's step that gives each rule its verdict"
     );
     Ok(())
+}
+
+/// The least of several runs, in milliseconds, since what else a shared machine is doing only ever adds.
+fn least_ms(run: &mut dyn FnMut() -> Result<(), String>) -> Result<f64, String> {
+    let mut least = f64::MAX;
+    for _ in 0..7 {
+        let began = Instant::now();
+        run()?;
+        least = least.min(began.elapsed().as_secs_f64() * 1000.0);
+    }
+    Ok(least)
 }
 
 /// What the numbers in `proofs/budget/calibration.txt` were worked out from: run once, on the reference
@@ -843,16 +866,6 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
 pub fn calibrate(solvers: &str, scratch: &str) -> Result<(), String> {
     let tools = tools_at(solvers, scratch)?;
     let wide = Count(4_000_000_000);
-    // The least of several, since what else a shared machine is doing only ever adds to it.
-    let least_ms = |run: &mut dyn FnMut() -> Result<(), String>| -> Result<f64, String> {
-        let mut least = f64::MAX;
-        for _ in 0..7 {
-            let began = Instant::now();
-            run()?;
-            least = least.min(began.elapsed().as_secs_f64() * 1000.0);
-        }
-        Ok(least)
-    };
     let shown = |failure: temper_admission::solvers::SolverFailure| format!("{failure:?}");
     let trivial = "(assert false)\n";
     let start = least_ms(&mut || ask_cvc5_counted(&tools, trivial, wide).map(|_| ()).map_err(shown))?;
@@ -930,29 +943,31 @@ pub fn calibrate(solvers: &str, scratch: &str) -> Result<(), String> {
             }
         }
     }
-    fn explored<F: ExploreStep>(name: &str, fixture: F, budget: &Budget) {
-        let began = Instant::now();
+    fn explored<F: ExploreStep>(name: &str, fixture: F, budget: &Budget) -> Result<(), String> {
         let report = explore_app(&fixture, budget);
-        let ms = began.elapsed().as_secs_f64() * 1000.0;
+        let ms = least_ms(&mut || {
+            explore_app(&fixture, budget);
+            Ok(())
+        })?;
         let spent: u64 = report.rules.iter().map(|rule| rule.spent()).sum();
         println!(
             "explorer {name}: {spent} explored states, biggest rule {}, {ms:.2} ms, {:.0} a millisecond",
             report.rules.iter().map(|rule| rule.spent()).max().unwrap_or(0),
             spent as f64 / ms.max(0.001)
         );
+        Ok(())
     }
     let open = Budget {
         states_per_rule: Count(u64::MAX),
         states_per_app: Count(u64::MAX),
         ..Budget::CALIBRATED
     };
-    explored("orders", Orders, &open);
-    explored("seats", Seats, &open);
-    explored("wide", Wide, &open);
-    explored("approvals", Approvals, &open);
-    explored("registry", Registry, &open);
-    explored("calls", Calls { journal_only: true }, &open);
-    explored("climb 100", Climb { tops: vec![100] }, &open);
-    explored("climb 500", Climb { tops: vec![500] }, &open);
-    Ok(())
+    explored("orders", Orders, &open)?;
+    explored("seats", Seats, &open)?;
+    explored("wide", Wide, &open)?;
+    explored("approvals", Approvals, &open)?;
+    explored("registry", Registry, &open)?;
+    explored("calls", Calls { journal_only: true }, &open)?;
+    explored("climb 100", Climb { tops: vec![100] }, &open)?;
+    explored("climb 500", Climb { tops: vec![500] }, &open)
 }
