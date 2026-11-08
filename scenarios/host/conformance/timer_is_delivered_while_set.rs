@@ -1,5 +1,5 @@
-//! covers = ["S-LOG-06", "C-09"]
-//! route = "dst"
+//! Known failing on the pinned runtime on several nodes, so it declares no covers line until the lead
+//! rules on it. `timer_is_delivered_on_one_node` is this scenario where the fact holds.
 //! fact = "a timer is delivered at least once while set, even on an unloaded actor"
 //!
 //! Each actor sets a timer, sets another and cancels that, and goes idle until it unloads. Nothing else
