@@ -140,8 +140,8 @@ module temper {
   pure def is_person(c: Ctx): bool = match c.principal { | Person(_) => true | _ => false }
   pure def is_agent(c: Ctx): bool = match c.principal { | AgentFor(_) => true | _ => false }
   pure def is_app(c: Ctx): bool = match c.principal { | FromApp(_) => true | _ => false }
-  pure def is_platform(c: Ctx): bool = c.principal == ThePlatform
-  pure def is_anonymous(c: Ctx): bool = c.principal == Nobody
+  pure def is_platform(c: Ctx): bool = match c.principal { | ThePlatform => true | _ => false }
+  pure def is_anonymous(c: Ctx): bool = match c.principal { | Nobody => true | _ => false }
   pure def by_request(c: Ctx): bool = c.cause == ByRequest
   pure def by_timer(c: Ctx): bool = c.cause == ByTimer
   pure def by_intent(c: Ctx): bool = c.cause == ByIntent

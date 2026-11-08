@@ -114,7 +114,8 @@ wire_number!(u64, "a number"; u16, "a port");
 
 /// The count of a list, or of what a text holds.
 fn put_count(count: usize, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), LimitReached> {
-    u64::try_from(count).unwrap_or(u64::MAX).put(out, depth)
+    let below = depth.deeper()?;
+    u64::try_from(count).unwrap_or(u64::MAX).put(out, below.child())
 }
 
 impl Wire for String {

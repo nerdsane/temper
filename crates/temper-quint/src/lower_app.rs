@@ -753,34 +753,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let status = self.field_wire(index, payload, "status")?;
                 record.status_sentences.insert(status, says);
             }
-            "Superstate" => {
-                let names = self.literal_field(index, payload, "statuses")?;
-                let Some(texts) = texts_of(names) else {
-                    return self.not_literal(index, names.span, form);
-                };
-                let mut statuses = Vec::new();
-                for text in texts {
-                    statuses.push(self.lowering.wire(index, text, span)?);
-                }
-                record.superstates.push(Superstate {
-                    name: self.literal_name(index, payload, "name")?,
-                    statuses,
-                });
-            }
-            "AlternateId" => {
-                let names = self.literal_field(index, payload, "fields")?;
-                let Some(texts) = texts_of(names) else {
-                    return self.not_literal(index, names.span, form);
-                };
-                let mut fields = Vec::new();
-                for text in texts {
-                    fields.push(self.lowering.wire(index, text, span)?);
-                }
-                record.alternate_ids.push(AlternateId {
-                    name: self.literal_name(index, payload, "name")?,
-                    fields,
-                });
-            }
+            "Superstate" => record.superstates.push(Superstate {
+                name: self.literal_name(index, payload, "name")?,
+                statuses: self.literal_wires(index, payload, "statuses")?,
+            }),
+            "AlternateId" => record.alternate_ids.push(AlternateId {
+                name: self.literal_name(index, payload, "name")?,
+                fields: self.literal_wires(index, payload, "fields")?,
+            }),
             "ChildOf" => {
                 let Some(parent) = text_of(payload) else {
                     return self.not_literal(index, span, form);
@@ -793,6 +773,18 @@ impl<'p, 'a> Reading<'p, 'a> {
             _ => return self.not_literal(index, span, form),
         }
         Ok(())
+    }
+
+    /// A literal list of a module's own names, each by its wire name.
+    fn literal_wires(&self, index: usize, payload: &'a Expr<'a>, label: &str) -> Result<Vec<Name>, Refusal> {
+        let names = self.literal_field(index, payload, label)?;
+        let Some(texts) = texts_of(names) else {
+            return self.not_literal(index, names.span, label);
+        };
+        texts
+            .into_iter()
+            .map(|text| self.lowering.wire(index, text, names.span))
+            .collect()
     }
 
     fn field_wire(&self, index: usize, payload: &'a Expr<'a>, label: &str) -> Result<Name, Refusal> {
