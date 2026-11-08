@@ -12,7 +12,7 @@
 //!
 //! This file defines no limit. Each caller brings its own, from `temper_ir::limits`, in [`Bounds`].
 
-use core::net::{IpAddr, SocketAddr};
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::mem;
 
 use temper_io::net::{NetError, Network, OsNetwork, Protection, Stream};
@@ -124,8 +124,9 @@ mod target {
             self.port
         }
 
-        /// What a request's first line says, which holds only what the parse let through.
-        pub(super) fn path_and_query(&self) -> &str {
+        /// What a request's first line says, which holds only what the parse let through. The door's policy
+        /// check reads the path here, so it checks what the connection sends.
+        pub fn path_and_query(&self) -> &str {
             &self.path_and_query
         }
 
@@ -245,13 +246,23 @@ pub struct Reply {
     pub body: Vec<u8>,
 }
 
-/// What one call may cost, each from its caller's own limit (C-04).
+/// What one call may cost, each from its caller's own limit (C-04), and what it may reach.
 #[derive(Clone, Copy, Debug)]
 pub struct Bounds {
     /// All the reply's bytes on the wire, its head included.
     pub reply: Limit<Bytes>,
     /// Each step: connecting, sending, and each wait for more of the reply.
     pub step: Limit<Milliseconds>,
+    pub addresses: Addresses,
+}
+
+/// Which addresses a call may reach, past what `check_address` refuses every call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Addresses {
+    /// An operator's endpoint, which may sit on the cluster's own network (S-DOOR-01).
+    Any,
+    /// An app's destination, which reaches no loopback, link-local or private address (S-DOOR-08).
+    PublicOnly,
 }
 
 /// What the connect check refused.
@@ -264,6 +275,8 @@ pub enum ConnectRefused {
     NotADestination(IpAddr),
     /// The connection reached another address than the one checked.
     ReachedAnother { checked: SocketAddr, reached: SocketAddr },
+    /// A loopback, link-local or private address, for a call that may reach public ones alone.
+    Private(IpAddr),
 }
 
 /// Why a call has no reply. The first three mean nothing left the kernel. The last two mean a request
@@ -339,6 +352,7 @@ impl Client {
         }
         for address in &addresses {
             check_address(address.ip())?;
+            check_reach(address.ip(), bounds.addresses)?;
         }
         let protection = match target.scheme() {
             Scheme::Http => Protection::Plain,
@@ -374,6 +388,48 @@ fn check_address(address: IpAddr) -> Result<(), ConnectRefused> {
         return Err(ConnectRefused::NotADestination(address));
     }
     Ok(())
+}
+
+/// Refuses what this call may not reach. This reads every address a socket could connect to, since `connect`
+/// dials only what passed it and refuses a connection that reached anything else (S-DOOR-08).
+fn check_reach(address: IpAddr, addresses: Addresses) -> Result<(), ConnectRefused> {
+    let public_only = addresses == Addresses::PublicOnly;
+    if public_only && is_private(address) {
+        return Err(ConnectRefused::Private(address));
+    }
+    Ok(())
+}
+
+/// Is this loopback, link-local or private, in any written form? An IPv4 address inside IPv6 is the IPv4 one.
+fn is_private(address: IpAddr) -> bool {
+    let v6 = match address {
+        IpAddr::V4(v4) => return is_private_v4(v4),
+        IpAddr::V6(v6) => v6,
+    };
+    match inside_v6(v6) {
+        Some(v4) => is_private_v4(v4),
+        None => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+    }
+}
+
+/// Loopback, private, link-local, and the two ranges a host treats the same way: this network, and the shared
+/// space of a carrier's or a cloud's own network.
+fn is_private_v4(v4: Ipv4Addr) -> bool {
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || matches!(v4.octets(), [0x00, ..] | [0x64, 0x40..=0x7f, ..])
+}
+
+/// The IPv4 address this one writes: mapped, compatible, NAT64 or 6to4.
+fn inside_v6(v6: Ipv6Addr) -> Option<Ipv4Addr> {
+    match v6.segments() {
+        [0x64, 0xff9b, 0, 0, 0, 0, high, low] | [0x2002, high, low, ..] => {
+            let ([one, two], [three, four]) = (high.to_be_bytes(), low.to_be_bytes());
+            Some(Ipv4Addr::new(one, two, three, four))
+        }
+        _ => v6.to_ipv4(),
+    }
 }
 
 fn is_same_place(one: SocketAddr, other: SocketAddr) -> bool {
