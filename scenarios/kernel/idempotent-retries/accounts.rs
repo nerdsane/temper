@@ -18,7 +18,7 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::KERNEL_KEY;
+use temper_ir::limits::KERNEL_DIGEST;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::MakesMachine;
@@ -48,7 +48,7 @@ const MEMO: &str = "a memo";
 /// A run under a scenario's faults, after its script.
 const STEPS_UNDER_FAULTS: usize = 3_000;
 /// How many times a script sends what got no answer, each after a lease has passed.
-const ASKS: usize = 5;
+const SENDS: usize = 5;
 /// How long a script looks for what a timer's fire should leave, a little at a time, before it says so.
 const WAITS: usize = 120;
 const WAIT_MS: u64 = 1_000;
@@ -386,7 +386,7 @@ pub fn millis(time: &Time) -> i128 {
 
 /// How long a kernel key must be.
 pub fn kernel_key_bytes() -> usize {
-    usize::try_from(KERNEL_KEY.value().0).expect("a key's length is small")
+    usize::try_from(KERNEL_DIGEST.value().0).expect("a key's length is small")
 }
 
 /// One node's committed view of one actor's log and dedup index.
@@ -441,8 +441,9 @@ impl LogView {
         written.into_iter().find_map(|record| record.fields.get(&name(called)))
     }
 
+    /// What a repeat of this key is answered from: its latest commit's entry, as folding the log gives it.
     pub fn entry(&self, key: &CommitKey) -> Option<&DedupEntry> {
-        self.index.iter().find(|entry| entry.key == *key)
+        self.index.iter().rev().find(|entry| entry.key == *key)
     }
 
     /// Inside the window a key is in one commit of a log, however often it was sent.
@@ -527,6 +528,12 @@ impl<R: Rule> Scenario for Views<R> {
     }
 }
 
+/// What a scenario runs on a [`Script`].
+type ScriptOf<R> = fn(&mut Script<'_, R>) -> Result<(), Failure>;
+
+/// A reply, or what a caller was told last.
+type Answer = Result<MoveReply, String>;
+
 /// A scenario's script: a run with no fault drawn, whose moves always get where they are going.
 pub struct Script<'a, R> {
     pub sim: &'a mut Sim<AccountsMachine>,
@@ -577,10 +584,10 @@ impl<R: Rule> Script<'_, R> {
 
     /// The answer to this body, sent from this node, and sent again from others if no answer came, as any caller
     /// would. `Err` holds what it was told last.
-    fn answer(&mut self, from: u64, actor: &str, body: &[u8]) -> Result<Result<MoveReply, String>, Failure> {
+    fn answer(&mut self, from: u64, actor: &str, body: &[u8]) -> Result<Answer, Failure> {
         let mut said = "nothing".to_owned();
         self.checks.asking = body.to_vec();
-        for ask in 0..ASKS {
+        for ask in 0..SENDS {
             self.checks.reply = None;
             self.checks.not_answered = None;
             // A node on its way down answers nothing, so a caller goes on to another.
@@ -666,8 +673,8 @@ impl<R: Rule> Script<'_, R> {
 pub fn script_faults_last_look<R: Rule>(
     seed: u64,
     rule: R,
-    script: fn(&mut Script<'_, R>) -> Result<(), Failure>,
-    last_look: Option<fn(&mut Script<'_, R>) -> Result<(), Failure>>,
+    script: ScriptOf<R>,
+    last_look: Option<ScriptOf<R>>,
 ) -> Ending {
     let options = Options {
         steps: STEPS_UNDER_FAULTS,
@@ -714,11 +721,7 @@ fn ended<M: MakesMachine>(sim: &Sim<M>, failure: Option<Failure>) -> Ending {
 }
 
 /// A seed's script, then the rule under the seed's faults for the rest of the run.
-pub fn script_then_faults<R: Rule>(
-    seed: u64,
-    rule: R,
-    script: fn(&mut Script<'_, R>) -> Result<(), Failure>,
-) -> Ending {
+pub fn script_then_faults<R: Rule>(seed: u64, rule: R, script: ScriptOf<R>) -> Ending {
     script_faults_last_look(seed, rule, script, None)
 }
 

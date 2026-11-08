@@ -15,6 +15,7 @@ use super::accounts::{
     plain, script_faults_last_look,
 };
 use crate::Ending;
+use std::collections::BTreeMap;
 use temper_kernel::commit::{CommitKey, Conditional, MoveReply, MoveRequest, RefusedFor};
 use temper_sim::{Event, Failure, Request, Schedule};
 
@@ -40,9 +41,12 @@ fn pay() -> MoveRequest {
 struct AnsweredFirst {
     writes: Writes,
     receipts: FirstReceipts,
+    /// Each actor's log as last read, so once an answer has come, the log it was answered from.
+    last_read: BTreeMap<String, LogView>,
 }
 impl Rule for AnsweredFirst {
     fn view(&mut self, view: &LogView) -> Result<(), String> {
+        self.last_read.insert(view.actor.clone(), view.clone());
         view.one_commit_per_key()
     }
     fn heard(&mut self, event: &Event) -> Result<(), String> {
@@ -133,20 +137,23 @@ fn last_look(run: &mut Script<'_, AnsweredFirst>) -> Result<(), Failure> {
     })?;
 
     // What the seed's writes left: one the log holds gets its receipt, and one it does not meets the new version.
+    // A longer view read earlier can hold commits nobody confirmed, gone since, so a key is held to the receipt it
+    // got, and one that never got any to the log the answer comes from.
     let writes: Vec<Request> = run.checks.rule.writes.sent.iter().take(LOOKED_AT).cloned().collect();
     for write in writes {
-        let reply = run.ask_if_it_answers(1, &write.actor, &write.body)?;
-        let Some(reply) = reply else { continue };
         let Some(asked) = asked_write(&write.body) else {
             continue;
         };
-        let log = run.log(&write.actor)?;
-        let Some(entry) = log.entry(&CommitKey::Caller(asked.key.clone())) else {
+        let at = (write.actor.clone(), asked.key.clone());
+        let got = run.checks.rule.receipts.first.get(&at).copied();
+        let reply = run.ask_if_it_answers(1, &write.actor, &write.body)?;
+        let Some(reply) = reply else { continue };
+        let answered_from = run.checks.rule.last_read.get(&write.actor);
+        let entry = answered_from.and_then(|log| log.entry(&CommitKey::Caller(asked.key.clone())));
+        let Some(position) = got.or(entry.map(|entry| entry.position)) else {
             continue;
         };
-        let wanted = MoveReply::Replayed {
-            position: entry.position,
-        };
+        let wanted = MoveReply::Replayed { position };
         run.require(reply == wanted, || {
             format!(
                 "a repeat of {:?} across the deploy answered {reply:?}, and must answer {wanted:?}",
