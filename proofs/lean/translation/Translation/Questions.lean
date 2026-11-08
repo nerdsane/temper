@@ -26,6 +26,7 @@ def Expr.toTerm {Slot : Type} (reads : Slot → RowTerms) : {t : ValueType} → 
   | _, .atMost a b => .neg (.lt (b.toTerm reads) (a.toTerm reads))
   | _, .plus a b => .add (a.toTerm reads) (b.toTerm reads)
   | _, .minus a b => .sub (a.toTerm reads) (b.toTerm reads)
+  | _, .minusCount a b => .sub (a.toTerm reads) (b.toTerm reads)
   | _, .and a b => .conj (a.toTerm reads) (b.toTerm reads)
   | _, .or a b => .disj (a.toTerm reads) (b.toTerm reads)
   | _, .not a => .neg (a.toTerm reads)
@@ -66,12 +67,61 @@ def statusIsOneOf : List String → Question
   | status :: rest =>
     .disj (.eq (Term.var .moved statusField) (.const status)) (statusIsOneOf rest)
 
-/-- The action may start and its guard passes. -/
+/-- Whether evaluating an expression stops (`Expr.stops`), as a term. -/
+def Expr.stopsTerm {Slot : Type} (reads : Slot → RowTerms) : {t : ValueType} → Expr Slot t → Question
+  | _, .literal _ => .const false
+  | _, .read _ _ => .const false
+  | _, .equal a b => .disj (a.stopsTerm reads) (b.stopsTerm reads)
+  | _, .lessThan a b => .disj (a.stopsTerm reads) (b.stopsTerm reads)
+  | _, .atMost a b => .disj (a.stopsTerm reads) (b.stopsTerm reads)
+  | _, .plus a b => .disj (a.stopsTerm reads) (b.stopsTerm reads)
+  | _, .minus a b => .disj (a.stopsTerm reads) (b.stopsTerm reads)
+  | _, .minusCount a b =>
+    .disj (.disj (a.stopsTerm reads) (b.stopsTerm reads))
+      (.lt (.sub (a.toTerm reads) (b.toTerm reads)) (.const (0 : Int)))
+  | _, .and a b => .disj (a.stopsTerm reads) (.conj (a.toTerm reads) (b.stopsTerm reads))
+  | _, .or a b => .disj (a.stopsTerm reads) (.conj (.neg (a.toTerm reads)) (b.stopsTerm reads))
+  | _, .not a => a.stopsTerm reads
+  | _, .ifThenElse condition a b =>
+    .disj (condition.stopsTerm reads)
+      (.ite (condition.toTerm reads) (a.stopsTerm reads) (b.stopsTerm reads))
+
+/-- At least one of these holds. -/
+def anyHolds : List Question → Question
+  | [] => .const false
+  | question :: rest => .disj question (anyHolds rest)
+
+/-- Whether evaluating any of these effects stops, as a term. -/
+def effectsStopTerm (effects : List Effect) (reads : MoveSlot → RowTerms) : Question :=
+  anyHolds (effects.map fun effect => effect.value.stopsTerm reads)
+
+/-- Whether fixing a follow-on's values stops, as a term. `after` is what a timer's wait reads. -/
+def FollowOn.stopsTerm (followOn : FollowOn) (record after : RowTerms) : Question :=
+  .disj (effectsStopTerm followOn.input (moveReads record))
+    (match followOn.kind with
+    | .timer _ wait => wait.stopsTerm (moveReads after)
+    | .intent _ => .const false
+    | .message _ to _ => to.stopsTerm (moveReads record)
+    | .call _ => .const false)
+
+/-- Whether anything the move evaluates stops, as a term. -/
+def moveStops (action : Action) : Question :=
+  let record := recordBefore action
+  .disj
+    (.disj (action.guard.stopsTerm (moveReads record)) (effectsStopTerm action.effects (moveReads record)))
+    (anyHolds (action.followOns.map fun followOn =>
+      followOn.stopsTerm record (termsAfter action record)))
+
+/-- The guard passes and nothing the move evaluates stops (`Action.goesThrough`). -/
+def moveGoesThrough (action : Action) : Question :=
+  .conj (action.guard.toTerm (moveReads (recordBefore action))) (.neg (moveStops action))
+
+/-- The action may start and it goes through. So a question that concludes this, as `endingArrives` does,
+asks that the move can't stop, and one that assumes it asks nothing of a move that stops. -/
 def moveAllowed (action : Action) : Question :=
-  let guard := action.guard.toTerm (moveReads (recordBefore action))
   match action.start with
-  | .firstMove _ => guard
-  | .fromStatuses statuses => .conj (statusIsOneOf statuses) guard
+  | .firstMove _ => moveGoesThrough action
+  | .fromStatuses statuses => .conj (statusIsOneOf statuses) (moveGoesThrough action)
 
 /-- A single-record fact about the record these terms stand for. -/
 def factAbout (record : RowTerms) (fact : Expr OneRecord .bool) : Question :=
@@ -205,8 +255,8 @@ def cannotStartWaiting (whenever eventually : Expr OneRecord .bool) (action : Ac
       (moveAllowed action))
     (.neg (waiting whenever eventually (termsAfter action (recordBefore action))))
 
-/-- An action the follow-on's end takes runs on a waiting record whatever the input, is not refused, and
-arrives. Each one is asked (S-VERIFY-03). -/
+/-- An action the follow-on's end takes runs on a waiting record whatever the input, is not refused for its
+status, its guard or a count below zero, and arrives. Each one is asked (S-VERIFY-03). -/
 def endingArrives (eventually whenever : Expr OneRecord .bool) (action : Action) : Question :=
   .implies (waiting whenever eventually movedRecord)
     (.conj (moveAllowed action) (factAbout (termsAfter action movedRecord) eventually))
