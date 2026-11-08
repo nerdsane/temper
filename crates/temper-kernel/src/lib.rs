@@ -61,6 +61,20 @@ pub struct DueTimer {
     pub payload: Vec<u8>,
 }
 
+/// How a host gets the machine of an actor it starts, with nothing to go on, since it may drop an instance and
+/// build another at any time. A machine that needs nothing makes itself by `Default`.
+pub trait MakesMachine: Send + 'static {
+    type Machine: ActorMachine + Send + 'static;
+    fn machine() -> Self::Machine;
+}
+
+impl<M: ActorMachine + Default + Send + 'static> MakesMachine for M {
+    type Machine = M;
+    fn machine() -> M {
+        M::default()
+    }
+}
+
 /// Decide and fold for one actor.
 pub trait ActorMachine {
     /// Runs before this holder serves anything, with what a restore gave it.

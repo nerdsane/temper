@@ -5,29 +5,19 @@ clock, and only structure_second_implementation sees the mock.
 Written by the agent that wired those lints into this check, since this is wiring: Sesh's call.
 
 diff --git a/crates/temper-admission/Cargo.toml b/crates/temper-admission/Cargo.toml
-index c91f1e8..09488da 100644
 --- a/crates/temper-admission/Cargo.toml
 +++ b/crates/temper-admission/Cargo.toml
-@@ -14,6 +14,7 @@ path = "src/bin/temper_admission.rs"
- temper-check = { path = "../temper-check" }
- temper-ir = { path = "../temper-ir" }
+@@ -20,2 +20,3 @@
  temper-io = { path = "../temper-io" }
 +temper-kernel = { path = "../temper-kernel" }
  temper-step = { path = "../temper-step" }
- 
- [lints]
 diff --git a/crates/temper-admission/src/lib.rs b/crates/temper-admission/src/lib.rs
-index c9ebd7e..5cb40a6 100644
 --- a/crates/temper-admission/src/lib.rs
 +++ b/crates/temper-admission/src/lib.rs
-@@ -4,6 +4,7 @@
- //! the one proof language.
- 
+@@ -6,2 +6,3 @@
  pub mod gate;
 +pub mod mock_txn;
  pub mod mutation;
- pub mod solvers;
- pub mod store;
 diff --git a/crates/temper-admission/src/mock_txn.rs b/crates/temper-admission/src/mock_txn.rs
 new file mode 100644
 index 0000000..691c39f

@@ -8,9 +8,11 @@
 //! Every term is well sorted from the moment it exists. The constructors refuse anything else, so a
 //! rule that builds a conclusion can't build one that means nothing.
 //!
-//! Sorts are Bool, Int, sorts a question declares, datatypes it declares, and arrays of those. A type
-//! the language has no sort for has no term, and a proof about it counts for nothing, which is what
-//! S-VERIFY-03 asks of an unsupported type or construct.
+//! Sorts are Bool, Int, sorts a question declares, datatypes it declares, and arrays of those, keyed by
+//! what holds no array. A type the language has no sort for has no term, and a proof about it counts for
+//! nothing, which is what S-VERIFY-03 asks of an unsupported type or construct. Lean's proofs of the
+//! rules speak only of the signatures it can say, so a shape the Rust reads and Lean can't say is a proof
+//! with no theorem behind it: `declare_datatype` and `array_sort` refuse those.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};

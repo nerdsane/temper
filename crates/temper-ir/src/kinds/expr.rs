@@ -3,7 +3,7 @@
 //! The operators here are the starting set the IR's value types need, and they grow only by what the
 //! corpus translation shows is missing. No host-language function can sit in one. Helper definitions
 //! are inlined under the work budget before they reach this (S-TENANT-06). No operator builds text but
-//! the library's format function, which the checker treats as opaque.
+//! the library's format function, which the checker treats as opaque, and its digest, opaque the same way.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -107,6 +107,28 @@ pub enum Expr {
         timer: Name,
         after: Box<Expr>,
     },
+    /// The library's digest of a text, in the kernel's own code and opaque like format.
+    Digest(Box<Expr>),
+    /// One UTC calendar part of a time, in the kernel's own code and opaque like format.
+    Calendar {
+        part: CalendarPart,
+        of: Box<Expr>,
+    },
+}
+
+/// The UTC calendar parts of a time the library can name, each a whole number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalendarPart {
+    Year,
+    /// 1 to 12.
+    Month,
+    /// 1 to 31.
+    Day,
+    Hour,
+    Minute,
+    Second,
+    /// 1 for Monday to 7 for Sunday.
+    Weekday,
 }
 
 /// What the kernel hands every move. Only the kernel builds these, and rules read none of them.
@@ -210,7 +232,11 @@ impl Expr {
             | Expr::Context(_)
             | Expr::CausedBy(_)
             | Expr::CallerIs(_) => Vec::new(),
-            Expr::Field { of, .. } | Expr::Stamp { of, .. } | Expr::CronNext { after: of, .. } => vec![of.as_ref()],
+            Expr::Field { of, .. }
+            | Expr::Stamp { of, .. }
+            | Expr::CronNext { after: of, .. }
+            | Expr::Calendar { of, .. }
+            | Expr::Digest(of) => vec![of.as_ref()],
             Expr::Unary(_, one) => vec![one.as_ref()],
             Expr::Binary(_, one, two) => vec![one.as_ref(), two.as_ref()],
             Expr::Many(_, items) | Expr::Format { values: items, .. } => items.iter().collect(),

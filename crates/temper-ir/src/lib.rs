@@ -6,6 +6,7 @@ extern crate alloc;
 
 pub mod encoding;
 pub mod errors;
+pub mod hash;
 pub mod ids;
 pub mod kinds;
 pub mod limits;

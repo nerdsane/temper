@@ -318,6 +318,14 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             let declared = declared.ok_or_else(|| StepError::NotDeclared(timer.clone()))?;
             cron_next(side, declared, &after)
         }
+        Expr::Digest(text) => {
+            let text = eval(side, text, frame, below.child())?;
+            side.digest(&text)
+        }
+        Expr::Calendar { part, of } => {
+            let time = eval(side, of, frame, below.child())?;
+            side.calendar(*part, &time)
+        }
     }
 }
 
@@ -630,6 +638,21 @@ impl<S: ValueSide> Writes<'_, S> {
     }
 }
 
+/// Is this record's status one of these?
+fn starts_from<S: ValueSide>(side: &mut S, record: &Record, this: &S::Term, from: &[Name]) -> Step<S::Term> {
+    let status = side.field(this, &record.name, &record.status)?;
+    let mut may_start = side.literal(&Value::Bool(false))?;
+    for source in from {
+        let is_this_one = side.is_variant(&status, source)?;
+        may_start = side.choose(
+            &may_start,
+            |side: &mut S| side.literal(&Value::Bool(true)),
+            |_side: &mut S| Ok(is_this_one),
+        )?;
+    }
+    Ok(may_start)
+}
+
 /// The one step of one action on one record. It checks where the action may start and its guard, and
 /// computes the next records and the follow-ons. The rules are `rule_checks`', on what this returns.
 pub fn transition<S: Evaluates>(
@@ -675,16 +698,24 @@ pub fn transition<S: Evaluates>(
                 return stop_short(Refusal::NoSuchRecord);
             }
             let this = side.get(table, &id)?;
-            let status = side.field(&this, &record.name, &record.status)?;
-            let mut may_start = side.literal(&Value::Bool(false))?;
-            for source in from {
-                let is_this_one = side.is_variant(&status, source)?;
-                may_start = side.choose(
-                    &may_start,
-                    |side: &mut S| side.literal(&Value::Bool(true)),
-                    |_side: &mut S| Ok(is_this_one),
-                )?;
+            let may_start = starts_from(side, record, &this, from)?;
+            if !side.may_go_on(&may_start)? {
+                return stop_short(Refusal::WrongStatus);
             }
+            Some(this)
+        }
+        Sources::Opening(from) => {
+            let now = side.now()?;
+            let this = side.choose(
+                &exists,
+                |side: &mut S| side.get(table, &id),
+                |side: &mut S| blank_record(side, record, BTreeMap::new(), &now),
+            )?;
+            let may_start = side.choose(
+                &exists,
+                |side: &mut S| starts_from(side, record, &this, from),
+                |side: &mut S| side.literal(&Value::Bool(true)),
+            )?;
             if !side.may_go_on(&may_start)? {
                 return stop_short(Refusal::WrongStatus);
             }

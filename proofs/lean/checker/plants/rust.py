@@ -4,7 +4,7 @@ stale check of the generated rows, and `translate/both.py`, which stops on a ver
 
 So this holds the cases to account, as `run.py` holds the Lean proofs. A plant is one text edit of the Rust.
 It is caught only if the edit applies once, the gate's program still builds, and what `check.sh` compares
-then differs or stops. The first 101 are the independent check's of these proofs, and the rest the agent's
+then differs or stops. The first 102 are the independent check's of these proofs, and the rest the agent's
 that wrote the fixes, so those want another reader, as AGENTS.md asks. The gate's own plant for S-VERIFY-03
 is under `plants/`.
 

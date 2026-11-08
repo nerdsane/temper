@@ -10,7 +10,7 @@
 //! is under way only once that request has been sent.
 use super::{Event, FaultKind, RollSeen, Scenario, Sim, Step};
 use std::collections::BTreeSet;
-use temper_kernel::ActorMachine;
+use temper_kernel::MakesMachine;
 
 /// One ordinary move in this many is the roll's, if it has one to make.
 const ROLL_MOVE: usize = 25;
@@ -40,7 +40,7 @@ pub(super) struct Roll {
     at: Option<(u64, Stage)>,
 }
 
-impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+impl<M: MakesMachine> Sim<M> {
     /// The seed picks the moment and the order.
     pub(super) fn begin_roll(&mut self) {
         if self.roll.is_some() {

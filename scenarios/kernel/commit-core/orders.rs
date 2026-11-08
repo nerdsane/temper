@@ -15,14 +15,13 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, PlatformPosition, Serving};
+use temper_kernel::MakesMachine;
+use temper_kernel::commit::{CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, PlatformPosition, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::TransitionTable;
 
 use crate::Ending;
-use crate::workload::ending;
 
 /// The hash of the bundle these actors run under.
 pub const BUNDLE: &str = "bundle-of-orders";
@@ -333,29 +332,23 @@ pub fn app() -> App {
     }
 }
 
-/// The real machine as a host makes one: by `Default`, knowing its table and what it serves under.
+/// What the orders' actors serve: this app's table, under this bundle and control position.
 #[derive(Debug)]
-pub struct Orders(MoveMachine);
-impl Default for Orders {
-    fn default() -> Self {
-        let serving = Serving {
+pub struct OrdersApp;
+impl MoveTable for OrdersApp {
+    fn table() -> TransitionTable {
+        TransitionTable::new(app())
+    }
+    fn serving() -> Serving {
+        Serving {
             bundle: BUNDLE.to_owned(),
             control_position: CONTROL_POSITION,
-        };
-        Self(MoveMachine::new(TransitionTable::new(app()), serving))
+        }
     }
 }
-impl ActorMachine for Orders {
-    fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.0.start(txn)
-    }
-    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        self.0.handle(request, txn)
-    }
-    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.0.on_timer(timer, txn)
-    }
-}
+
+/// The real machine serving that app, as a host makes one.
+pub type Orders = MachineFrom<OrdersApp>;
 
 /// An agent acting for a person, as the door would verify one.
 pub fn the_agent() -> Principal {
@@ -617,6 +610,17 @@ pub fn log_on(sim: &Sim<Orders>, seed: u64, node: u64, actor: &str) -> Result<Ve
         .collect()
 }
 
+/// What a run came to, for a machine `MachineFrom` makes, the failure in it if there was one.
+pub fn ended<M: MakesMachine>(sim: &Sim<M>, failure: Option<Failure>) -> Ending {
+    match failure {
+        Some(failure) => Ending::failed(
+            failure.trace,
+            format!("transition {}: {}", failure.transition, failure.message),
+        ),
+        None => Ending::passed(sim.trace_hash()),
+    }
+}
+
 /// A seed's script, then the same rule under the seed's faults for the rest of the run.
 pub fn script_then_faults<R: LogRule>(
     seed: u64,
@@ -630,5 +634,5 @@ pub fn script_then_faults<R: LogRule>(
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };
     let went = script(&mut sim, &mut checks, seed).and_then(|()| sim.run(&mut checks));
-    ending(&sim, went.err(), Ok(()))
+    ended(&sim, went.err())
 }

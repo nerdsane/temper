@@ -43,6 +43,9 @@ pub enum Sources {
     Absent,
     /// A declared list of the record's statuses.
     Statuses(Vec<Name>),
+    /// An action declared opening: on an absent id it runs from the type's blank record as a first move,
+    /// on a present id as a normal move from these statuses (S-COMMIT-04).
+    Opening(Vec<Name>),
 }
 
 /// One link of a guard: the library's `require(condition, sentence)`.
