@@ -7,6 +7,7 @@
 //! of a package is held to it.
 
 pub mod harness_reach;
+pub mod kernel_panic;
 pub mod second_implementation;
 pub mod suppression;
 pub mod test_code;
@@ -25,13 +26,13 @@ use rustc_span::{sym, Span};
 
 use crate::path::DefinitionPath as _;
 use Rule::{
-    ListedCfgs, ListedReach, NoHarness, NoSecondImplementation, NoSuppression, NoTests, NoWorld,
+    ListedCfgs, ListedReach, NoHarness, NoPanic, NoSecondImplementation, NoSuppression, NoTests, NoWorld,
 };
 
 /// A crate that decides, and ships in a node.
-const KERNEL: &[Rule] = &[NoTests, NoWorld, NoHarness, NoSuppression, ListedCfgs];
+const KERNEL: &[Rule] = &[NoTests, NoWorld, NoHarness, NoSuppression, ListedCfgs, NoPanic];
 /// A crate that decides, and alone touches the operating system or the network.
-const KERNEL_WITH_IO: &[Rule] = &[NoTests, NoHarness, NoSuppression, ListedCfgs];
+const KERNEL_WITH_IO: &[Rule] = &[NoTests, NoHarness, NoSuppression, ListedCfgs, NoPanic];
 /// The simulator, and what it may call of the runtime. The runtime holds real clocks
 /// and files as well as the seams of its simulation, and only a list tells them apart.
 const SIMULATOR: &[Rule] = &[
@@ -117,6 +118,8 @@ pub enum Rule {
     ListedReach(&'static [&'static str]),
     /// [`harness_reach`], for a crate that does not.
     NoHarness,
+    /// [`kernel_panic`].
+    NoPanic,
     /// [`second_implementation`].
     NoSecondImplementation,
     /// [`suppression`].
@@ -170,6 +173,7 @@ impl SetUp for LintStore {
             world_reach::STRUCTURE_WORLD_REACH,
             harness_reach::STRUCTURE_HARNESS_REACH,
             suppression::STRUCTURE_SUPPRESSION,
+            kernel_panic::STRUCTURE_KERNEL_PANIC,
         ];
         self.register_lints(lints);
         self.register_group(true, "structure", None, lints.iter().map(|lint| LintId::of(lint)).collect());
@@ -178,6 +182,7 @@ impl SetUp for LintStore {
         self.register_late_pass(|_| Box::new(world_reach::WorldReach));
         self.register_late_pass(|_| Box::new(harness_reach::HarnessReach));
         self.register_late_pass(|_| Box::new(suppression::Suppression));
+        self.register_late_pass(|_| Box::new(kernel_panic::KernelPanic));
     }
 }
 
