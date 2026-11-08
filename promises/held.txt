@@ -1,0 +1,6 @@
+# Rows that can't count yet, whatever their checks say: `ID why`. Nothing compares a row's plants
+# with the defects SPEC's entry names, so a row whose named defects have no plant yet is held here.
+# Protected: a line leaves when the lead says the row can count, with Sesh's words.
+C-06 SPEC names plants for the default issuer in a node binary and for admission calling the Quint tool or TLC, and none exists until those crates do
+C-07 SPEC names a plant for a scenario that already passes without its unit's code, and for a covering check that returns early, and neither is planted yet
+C-17 the core's line coverage is not reported yet, and its route is dst, which no scenario covers yet

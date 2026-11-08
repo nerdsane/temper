@@ -1,0 +1,10 @@
+[package]
+name = "temper-check"
+version = "0.1.0"
+description = "Loader checks, explorer, obligation builder, the small proof checker and the verdict"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,46 @@
+# Every crate in the workspace, and any directory under crates/, is listed here or the
+# crate-graph check fails. A change here is a protected change.
+#
+#   crate <name> <class> [may ...]
+#   uses <name> <outside crate> ...    what a core or kernel crate may depend on from outside
+#
+# class:  core    no_std, no features, depends only on the core, builds with no operating system
+#         kernel  forbids unsafe code, lint suppressions and trust escapes
+#         harness builds and simulates; ships in no node binary, so no core or kernel crate links it
+#         tool    the temper-v2 CLI: std only
+# may:    http    depend on an HTTP client
+#         os      call files, the environment, processes, clocks, threads or sockets
+#         runtime depend on the pinned runtime, vendor/temperd
+#         entry   be a program: read its arguments and set its exit code, and no more of the OS
+#         build   have a build script or a proc macro, which runs code while the tree builds
+
+crate temper-ir core
+crate temper-step core
+crate temper-check core
+crate temper-kernel core
+crate temper-quint core
+
+crate temper-host kernel runtime
+crate temper-api kernel
+crate temper-egress kernel http
+crate temper-wasm kernel
+crate temper-policy kernel
+crate temper-io kernel os
+crate temper-serve kernel
+crate temper-admission kernel
+
+crate temper-sim harness runtime
+crate temper-scenarios harness entry
+
+crate temper-v2 tool
+
+# The outside crates the rules name wherever they are linked. What a core or kernel crate depends on
+# directly is held to its own "uses" line above, so no list has to be complete: a new outside crate
+# on one of them is refused until this file says otherwise. A crate answers for what it links itself
+# and through crates it uses from the workspace. What lies below a crate with the permission, or
+# below a "uses" line, is that crate's own business for "os"; an HTTP client is one at any depth,
+# unless it lies below the door. No solver or runtime rule stops anywhere.
+group http-client attohttpc awc curl h2 hyper hyper-rustls hyper-tls isahc minreq reqwest surf ureq
+group os-crate async-std dirs fs-err fs2 fs4 getrandom home libc mio nix notify rustix signal-hook smol socket2 sysinfo tempfile tokio walkdir which
+group no-serve cranelift-codegen cvc5 cvc5-sys temper-admission verus_builtin vstd wasmtime-cranelift z3 z3-sys
+group gate-only ethos logos stateright
