@@ -4,11 +4,11 @@
 //! A due arming ends in a journaled outcome even if it can never fire. Every delivery of one timer fails, under the
 //! seed's faults, until the runtime has spent its retries and gives up. The actor's log must then hold one
 //! `GiveUp` commit that names the arming, however many deliveries failed, with no request asking for it. It
-//! consumes the arming: once deliveries would reach the machine again and a long time has passed, the timer
-//! has not fired after all.
+//! consumes the arming: once the ticket is mended, so a delivery would commit, and a long time has passed, the
+//! timer has not fired after all.
 use super::tickets::{
-    FIRES_FAIL, FIRES_PASS, IDLE_MS, MINUTE_MS, Tickets, WATCHED_MS, Watching, ask, ask_again, faults_here, is_fire,
-    live_armings, log_when_asked, moved, scripted, settle, stopped, watch,
+    IDLE_MS, MINUTE_MS, Tickets, WATCHED_MS, Watching, ask_again, faults_here, is_fire, live_armings, log_when_asked,
+    move_of, moved, scripted, settle, stopped, watch,
 };
 use crate::Ending;
 use temper_kernel::commit::{CommitCause, KernelCause};
@@ -21,8 +21,7 @@ const STEPS: usize = 3_000;
 const MOST_MINUTES: u64 = 180;
 
 fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<(), Failure> {
-    ask(sim, checks, seed, (1, DOOMED), FIRES_FAIL)?;
-    let armed_at = moved(sim, checks, seed, (1, DOOMED), "Hold")?;
+    let armed_at = moved(sim, checks, seed, (1, DOOMED), "Doom")?;
     sim.run(checks)?;
     settle(sim, checks, seed)?;
     for _ in 0..MOST_MINUTES {
@@ -49,7 +48,8 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
             ),
         ));
     }
-    ask_again(sim, checks, seed, DOOMED, FIRES_PASS)?;
+    let key = checks.next_key();
+    ask_again(sim, checks, seed, DOOMED, &move_of("Mend", DOOMED, &key))?;
     watch(sim, checks, WATCHED_MS)?;
     let log = log_when_asked(sim, checks, seed, DOOMED)?;
     let gave_up = |arming: u64| {

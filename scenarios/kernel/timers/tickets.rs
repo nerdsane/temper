@@ -5,35 +5,37 @@
 //! scenario here holds on every view of every log is that every commit names its actor's next due time, a
 //! fire's and a give-up's included: an unloaded holder reads nothing else to know when to wake.
 //!
-//! [`Tickets`] is the real [`MoveMachine`] as a host makes one, with two requests of its own for what no I/O
-//! fault can bring about on one actor alone. One writes a row into the log that no machine can read, which the
-//! real fold then fails on. The other fails each delivery of a timer, as a panic, a failed commit or a failed
-//! wake-entry write would, for the whole of its retries, since a fault at the disk fails the retry's own
-//! write too and spends none.
+//! [`Tickets`] is the real machine as a host makes one, and nothing here stands in for any part of it. A ticket
+//! made by `Doom` is what no I/O fault can bring about on one actor alone: every delivery of its timer fails, since
+//! the move that timer fires arms another past the year 9999, which the real host refuses inside the real
+//! commit, as a failed commit would, for the whole of its retries. A fault at the disk would not do, since it
+//! fails the retry's own write too and spends none. `Mend` lets a delivery through again.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
-use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::expr::{BinaryOp, Expr};
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_kernel::commit::{CommitCause, CommitRecord, KernelCause, MoveMachine, MoveReply, MoveRequest, Serving};
-use temper_kernel::log::{LOG_PREFIX, log_key};
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
+use temper_kernel::commit::{
+    CommitCause, CommitRecord, KernelCause, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving,
+};
+use temper_kernel::log::LOG_PREFIX;
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::{Planned, TransitionTable};
 
 use crate::Ending;
-use crate::workload::ending;
 
 /// How long after the move that arms it a ticket's `expiry` comes due: well past an idle actor's unload.
 pub const EXPIRY_MS: i128 = 30_000;
 /// How long after the move that arms it a ticket's `reminder` comes due.
 pub const REMINDER_MS: i128 = 12_000;
+/// From any time a run reaches, past the year 9999, where the host refuses to set a timer.
+const PAST_ANY_DEADLINE_MS: i128 = 253_402_300_800_000;
 /// How long a ticket stays loaded with nothing to do.
 pub const IDLE_MS: u64 = 5_000;
 /// Past the longest lease a seed can draw.
@@ -46,15 +48,6 @@ pub const NODES: [u64; 3] = [1, 2, 3];
 const LOOKS: usize = 5;
 /// How many runs with no faults a roll under way may take to finish.
 const SETTLING_RUNS: usize = 5;
-
-/// A request that writes into the log a row no machine can read.
-pub const MAKE_UNREADABLE: &[u8] = b"unreadable row";
-/// A request after which every delivery of a timer to this actor fails.
-pub const FIRES_FAIL: &[u8] = b"fires fail";
-/// A request after which a delivery reaches the machine again.
-pub const FIRES_PASS: &[u8] = b"fires pass";
-/// The row that says [`FIRES_FAIL`] was asked. It is outside the log.
-const FIRES_FAIL_ROW: &[u8] = b"scenario/fires-fail";
 
 pub fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this app is a name")
@@ -104,21 +97,43 @@ fn action(called: &str, sources: Sources, effects: Vec<Effect>, follow_ons: Vec<
     }
 }
 
-fn timer(called: &str, after: i128, fires: &str) -> Timer {
+fn millis(ms: i128) -> Expr {
+    Expr::Literal(Value::Milliseconds(Int::from_i128(ms)))
+}
+
+fn timer(called: &str, after: Expr, fires: &str) -> Timer {
     Timer {
         name: name(called),
         record: name("Ticket"),
-        when: TimerWhen::Wait {
-            after: Expr::Literal(Value::Milliseconds(Int::from_i128(after))),
-        },
+        when: TimerWhen::Wait { after },
         fires: name(fires),
     }
 }
 
+/// How long `beyond` waits: longer than the host will take while the ticket is doomed, and a minute once it is mended.
+fn until_beyond() -> Expr {
+    let its_status = Expr::Field {
+        of: Box::new(Expr::This),
+        record: name("Ticket"),
+        field: name("status"),
+    };
+    Expr::If {
+        condition: Box::new(Expr::Binary(
+            BinaryOp::Equal,
+            Box::new(its_status),
+            Box::new(status("Doomed")),
+        )),
+        then: Box::new(millis(PAST_ANY_DEADLINE_MS)),
+        otherwise: Box::new(millis(i128::from(MINUTE_MS))),
+    }
+}
+
 /// The app: `Hold` makes a ticket straight into a timed status, and `Rehold` moves one back to it. `Note` leaves
-/// its timers alone. `Expire` and `Reminded` are what the timers fire, and no request here asks for either.
+/// its timers alone. `Expire` and `Reminded` are what the timers fire, and no request here asks for either. `Doom`
+/// makes a ticket whose `doom` comes due when an `expiry` would, and `Fall`, which that fires, can't commit
+/// until `Mend` has mended it.
 pub fn app() -> App {
-    const ANY: &[&str] = &["Held", "Released", "Expired"];
+    const ANY: &[&str] = &["Held", "Released", "Expired", "Doomed", "Mended"];
     let sum = Type::Sum(ANY.iter().map(|one| (name(one), None)).collect());
     let status_field = Field {
         name: name("status"),
@@ -146,6 +161,10 @@ pub fn app() -> App {
         action("Note", from(ANY), vec![], vec![]),
         action("Expire", from(&["Held"]), to_status("Expired"), vec![]),
         action("Reminded", from(ANY), vec![], vec![]),
+        action("Doom", Sources::Absent, to_status("Doomed"), vec![arm("doom")]),
+        action("Mend", from(&["Doomed"]), to_status("Mended"), vec![]),
+        action("Fall", from(&["Doomed", "Mended"]), vec![], vec![arm("beyond")]),
+        action("Passed", from(ANY), vec![], vec![]),
     ];
     let everyone = |who: CallerKind| Statement {
         decision: Decision::Permit,
@@ -174,8 +193,10 @@ pub fn app() -> App {
         actions,
         rules: vec![],
         timers: vec![
-            timer("expiry", EXPIRY_MS, "Expire"),
-            timer("reminder", REMINDER_MS, "Reminded"),
+            timer("expiry", millis(EXPIRY_MS), "Expire"),
+            timer("reminder", millis(REMINDER_MS), "Reminded"),
+            timer("doom", millis(EXPIRY_MS), "Fall"),
+            timer("beyond", until_beyond(), "Passed"),
         ],
         imports: vec![],
         doors: vec![],
@@ -185,44 +206,23 @@ pub fn app() -> App {
     }
 }
 
-/// The real machine as a host makes one: by `Default`, knowing its table and what it serves under.
+/// What the tickets' actors serve: this app's table, under this bundle and control position.
 #[derive(Debug)]
-pub struct Tickets(MoveMachine);
-impl Default for Tickets {
-    fn default() -> Self {
-        let serving = Serving {
+pub struct TicketsApp;
+impl MoveTable for TicketsApp {
+    fn table() -> TransitionTable {
+        TransitionTable::new(app())
+    }
+    fn serving() -> Serving {
+        Serving {
             bundle: "bundle-of-tickets".to_owned(),
             control_position: 1,
-        };
-        Self(MoveMachine::new(TransitionTable::new(app()), serving))
+        }
     }
 }
-impl ActorMachine for Tickets {
-    fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.0.start(txn)
-    }
-    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if request == MAKE_UNREADABLE {
-            txn.put(&log_key(u64::MAX), b"no machine reads this")?;
-            return Ok(request.to_vec());
-        }
-        if request == FIRES_FAIL {
-            txn.put(FIRES_FAIL_ROW, request)?;
-            return Ok(request.to_vec());
-        }
-        if request == FIRES_PASS {
-            txn.delete(FIRES_FAIL_ROW)?;
-            return Ok(request.to_vec());
-        }
-        self.0.handle(request, txn)
-    }
-    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        if txn.get(FIRES_FAIL_ROW)?.is_some() {
-            return Err(MachineError("this delivery of a timer fails".to_owned()));
-        }
-        self.0.on_timer(timer, txn)
-    }
-}
+
+/// The real machine serving that app, as a host makes one.
+pub type Tickets = MachineFrom<TicketsApp>;
 
 /// This move on this ticket, under this key.
 pub fn move_of(called: &str, ticket: &str, key: &str) -> Vec<u8> {
@@ -253,6 +253,8 @@ fn timer_fired_by(action: &Name) -> Option<Name> {
     match action.as_str() {
         "Expire" => Some(name("expiry")),
         "Reminded" => Some(name("reminder")),
+        "Fall" => Some(name("doom")),
+        "Passed" => Some(name("beyond")),
         _ => None,
     }
 }
@@ -348,8 +350,6 @@ pub struct Watching {
     pub may_give_up: BTreeSet<String>,
     /// The longest log each ticket's views have held, the latest among equals.
     pub longest: BTreeMap<String, View>,
-    /// Tickets whose logs hold a row no machine reads, so nothing reads them here either.
-    pub unreadable: BTreeSet<String>,
     /// When a view first held a fire of this ticket, in simulated ms since the run began.
     pub first_fire_ms: BTreeMap<String, u64>,
     /// When a view first held a give-up of this ticket.
@@ -460,8 +460,7 @@ impl Scenario for Watching {
                 .map(|(_, actor)| actor.clone())
                 .collect();
             for actor in here {
-                let done = self.unreadable.contains(&actor) || self.read(&node, &actor, elapsed_ms)?;
-                if done {
+                if self.read(&node, &actor, elapsed_ms)? {
                     self.unread.remove(&(node.id(), actor));
                 }
             }
@@ -508,7 +507,7 @@ fn answer_to(
 }
 
 /// A request a script needs answered.
-pub fn ask(
+fn ask(
     sim: &mut Sim<Tickets>,
     checks: &mut Watching,
     seed: u64,
@@ -688,6 +687,17 @@ pub fn faults_here() -> Vec<FaultKind> {
     on.filter(|kind| *kind != FaultKind::DiskFull).collect()
 }
 
+/// What a run came to, the failure in it if there was one.
+fn ended(sim: &Sim<Tickets>, failure: Option<Failure>) -> Ending {
+    match failure {
+        Some(failure) => Ending::failed(
+            failure.trace,
+            format!("transition {}: {}", failure.transition, failure.message),
+        ),
+        None => Ending::passed(sim.trace_hash()),
+    }
+}
+
 /// A seed's script from its first boot.
 pub fn scripted(
     seed: u64,
@@ -700,5 +710,5 @@ pub fn scripted(
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };
     let went = script(&mut sim, &mut checks, seed);
-    ending(&sim, went.err(), Ok(()))
+    ended(&sim, went.err())
 }

@@ -1,6 +1,7 @@
 //! Due timers fire even when nothing else happens (S-WORK-03), on the real machine through the simulator.
 use crate::Entry;
 
+mod actor_that_cannot_run_delays_only_its_own_timers;
 mod armings_end_under_every_fault;
 mod log_with_a_live_arming_has_its_timer;
 mod lost_nodes_timers_fire_with_nothing_asking;
@@ -8,7 +9,6 @@ mod tickets;
 mod timer_fires_on_an_unloaded_actor;
 mod timer_out_of_retries_ends_in_a_journaled_give_up;
 mod timers_fire_after_every_node_restarts;
-mod unreadable_actor_delays_only_its_own_timers;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -36,7 +36,7 @@ pub const SCENARIOS: &[Entry] = &[
         run: timer_out_of_retries_ends_in_a_journaled_give_up::run,
     },
     Entry {
-        name: "unreadable_actor_delays_only_its_own_timers",
-        run: unreadable_actor_delays_only_its_own_timers::run,
+        name: "actor_that_cannot_run_delays_only_its_own_timers",
+        run: actor_that_cannot_run_delays_only_its_own_timers::run,
     },
 ];

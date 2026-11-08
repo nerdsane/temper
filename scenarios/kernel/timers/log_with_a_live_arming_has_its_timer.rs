@@ -5,12 +5,12 @@
 //! every view of every log, on every node, through crashes inside a commit, torn writes and takeovers, a log
 //! that leaves an arming live has a timer set beside it, and each commit's next due time is what its log leaves
 //! live, a fire's commit included. The commit that arms a timer sets it, so what can part the two is a timer's row
-//! going without its arming ending, as v1's did when a fire failed (L2-054). So every delivery to one more ticket
-//! fails: once the host has given up on it and all has settled, it holds to the same rule, an arming left live
-//! with no timer being what no one would ever fire.
+//! going without its arming ending, as v1's did when a fire failed (L2-054). So every delivery to one more ticket,
+//! a doomed one, fails: once the host has given up on it and all has settled, it holds to the same rule, an
+//! arming left live with no timer being what no one would ever fire.
 use super::tickets::{
-    FIRES_FAIL, IDLE_MS, Tickets, WATCHED_MS, Watching, Work, ask, live_armings, log_when_asked, longest_view, moved,
-    scripted, settle, stopped, watch,
+    IDLE_MS, Tickets, WATCHED_MS, Watching, Work, live_armings, log_when_asked, longest_view, moved, scripted, settle,
+    stopped, watch,
 };
 use crate::Ending;
 use temper_sim::{Failure, FaultKind, Options, Sim};
@@ -26,8 +26,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
         moved(sim, checks, seed, (1, ticket), "Hold")?;
     }
     checks.may_give_up.insert(DOOMED.to_owned());
-    ask(sim, checks, seed, (1, DOOMED), FIRES_FAIL)?;
-    moved(sim, checks, seed, (1, DOOMED), "Hold")?;
+    moved(sim, checks, seed, (1, DOOMED), "Doom")?;
     sim.run(checks)?;
     if checks.timers_seen_beside_armings == 0 {
         return Err(stopped(

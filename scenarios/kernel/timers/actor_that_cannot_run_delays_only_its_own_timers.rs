@@ -1,27 +1,26 @@
 //! covers = ["S-WORK-03"]
 //! route = "dst"
 //!
-//! One unreadable actor delays only its own timers (L2-053). A log with a row no machine can read fails the real
-//! fold on every run, a start and every delivery of its timer among them. Beside it, tickets on every node, one
-//! on the same node, are armed for the same time. On some seeds every node restarts first, as v1's boot walk did
-//! before it retried a whole type over one bad record. Each healthy ticket must still fire close to its time.
+//! One actor the machine can't run delays only its own timers (L2-053). Every delivery of its timer fails in the
+//! real commit. Beside it, tickets on every node, one on the same node, are armed for the same time. On some
+//! seeds every node restarts first, as v1's boot walk did before it retried a whole type over one bad record.
+//! Each healthy ticket must still fire close to its time.
+//!
+//! The actor's rows still read: a real machine writes no row it can't read, and nothing else may write one here.
 use super::tickets::{
-    EXPIRY_MS, IDLE_MS, MAKE_UNREADABLE, NODES, Tickets, Watching, ask, fired_once, log_when_asked, moved, scripted,
-    stopped,
+    EXPIRY_MS, IDLE_MS, NODES, Tickets, Watching, fired_once, log_when_asked, moved, scripted, stopped,
 };
 use crate::Ending;
 use temper_sim::{Failure, Options, Schedule, Sim, Step};
 
-const UNREADABLE: &str = "unreadable";
+const BROKEN: &str = "broken";
 const HEALTHY: [(u64, &str); 3] = [(1, "h1"), (2, "h2"), (3, "h3")];
 /// From due to fired for a ticket with no bad neighbour, in the worst case with no fault: a dead
 /// scanner's lease, the scans it missed and a load.
 const MOST_LATE_MS: u64 = 5 * 60_000;
 
 fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<(), Failure> {
-    checks.unreadable.insert(UNREADABLE.to_owned());
-    moved(sim, checks, seed, (1, UNREADABLE), "Hold")?;
-    ask(sim, checks, seed, (1, UNREADABLE), MAKE_UNREADABLE)?;
+    moved(sim, checks, seed, (1, BROKEN), "Doom")?;
     for (node, ticket) in HEALTHY {
         moved(sim, checks, seed, (node, ticket), "Hold")?;
     }
@@ -43,7 +42,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
                 sim,
                 seed,
                 format!(
-                    "{ticket} was due at {due_ms} ms beside an unreadable actor, and at {until_ms} ms had not fired"
+                    "{ticket} was due at {due_ms} ms beside an actor the machine can't run, and at {until_ms} ms had not fired"
                 ),
             ));
         }
