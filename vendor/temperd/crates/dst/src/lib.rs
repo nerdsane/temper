@@ -513,6 +513,8 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     config: temperd_storage::Config,
     /// When each object landed, in steps.
     landed_at: BTreeMap<String, usize>,
+    /// When the bucket took each object, on its own clock, as an object's last-modified time says.
+    landed_ms: BTreeMap<String, u64>,
     /// Uploads whose last attempt reported a failure, and ones that met a conflict.
     failed_puts: BTreeSet<(Process, String)>,
     conflicted: BTreeSet<(Process, String)>,
@@ -629,6 +631,7 @@ impl<A: Actor> Cluster<A> {
             fault: None,
             config: temperd_storage::Config::default(),
             landed_at: BTreeMap::new(),
+            landed_ms: BTreeMap::new(),
             failed_puts: BTreeSet::new(),
             conflicted: BTreeSet::new(),
             built_seq: BTreeMap::new(),
@@ -865,6 +868,16 @@ impl<A: Actor> Cluster<A> {
         prefix: &'a str,
     ) -> impl Iterator<Item = (&'a str, &'a [u8])> {
         self.bucket.under(prefix)
+    }
+    /// The objects under this prefix that the bucket held at this time on its own clock, if it has
+    /// deleted none of them since.
+    pub fn stored_by<'a>(
+        &'a self,
+        prefix: &'a str,
+        at_ms: u64,
+    ) -> impl Iterator<Item = (&'a str, &'a [u8])> {
+        let by_then = move |key: &str| self.landed_ms.get(key).is_some_and(|ms| *ms <= at_ms);
+        self.bucket.under(prefix).filter(move |(key, _)| by_then(key))
     }
     /// What the bucket's change files add up to, read by the replay's own parser.
     pub fn stored_files(&self) -> Result<StoredFiles, String> {
@@ -1707,9 +1720,11 @@ impl<A: Actor> Cluster<A> {
         let response = self.bucket.execute(&f.op);
         if let (Operation::Put { key, .. }, Response::Stored { .. }) = (&f.op, &response) {
             self.landed_at.insert(key.clone(), self.trace.len());
+            self.landed_ms.insert(key.clone(), self.wall);
         }
         if let (Operation::Delete { key }, Response::Deleted) = (&f.op, &response) {
             self.landed_at.remove(key);
+            self.landed_ms.remove(key);
         }
         if self.audit.applied(id, &f.op, &response)? {
             self.coverage.insert("upload landed after a newer claim");

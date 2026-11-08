@@ -89,26 +89,24 @@ pub fn plan_restore(listed: &[Name]) -> Option<Plan> {
     })
 }
 
-/// What a restore would have read at `at_ms`, from an actor's stored files by name and bytes: the
-/// plan over the files stored by then, as each one's own timestamp says, rebuilt to a database.
-/// `None` if none was. A plan needs no file past that time, so a later epoch hides nothing.
+/// What a restore reading these files would have read, from an actor's stored files by name and bytes:
+/// the plan over them, rebuilt to a database. `None` if they hold none. For a point in time, these are
+/// the files the store held then, by the store's own clock: a file's own timestamp is its holder's clock,
+/// and a holder whose clock is ahead would hide what it stored. A plan needs no file past that time, so a
+/// later epoch hides nothing.
 ///
 /// # Errors
 /// A file that does not read, or files that do not rebuild.
-pub fn image_at<'a>(
+pub fn image_of<'a>(
     actor: &str,
     files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
-    at_ms: u64,
 ) -> Result<Option<Vec<u8>>, String> {
     let mut read = BTreeMap::new();
     for (key, bytes) in files {
         let Some(name) = parse_key(actor, key) else {
             continue;
         };
-        let file = ChangeFile::decode(bytes)?;
-        if file.timestamp_ms <= at_ms {
-            read.insert(name, file);
-        }
+        read.insert(name, ChangeFile::decode(bytes)?);
     }
     let listed: Vec<Name> = read.keys().copied().collect();
     let Some(plan) = plan_restore(&listed) else {

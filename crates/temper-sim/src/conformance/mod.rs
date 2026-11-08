@@ -15,7 +15,7 @@ use temperd_execution::engine::Output as EngineOutput;
 use temperd_messaging::router::Output;
 use temperd_ownership::store::Operation;
 use temperd_ownership::{Activation, Effect, adoption_key};
-use temperd_storage::names::{image_at, list_prefix, parse_key, seed_actor};
+use temperd_storage::names::{image_of, list_prefix, parse_key, seed_actor};
 
 pub use temper_host::node::{Barrier, GiveUp, LeaseState, give_up_key, give_ups};
 pub use temperd_storage::db::Page;
@@ -422,10 +422,10 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     ) -> Result<Option<Page>, String> {
         self.cluster.read_page(node, actor, prefix, start, limit)
     }
-    /// The actor's database as its stored files had it at this time on the run's clock, if they do.
+    /// The actor's database as the files the bucket held at this time on the run's clock had it, if they do.
     pub fn read_stored_files_at(&mut self, actor: &str, at_ms: u64) -> Result<Option<DatabaseImage>, String> {
         let prefix = list_prefix(actor);
-        let image = image_at(actor, self.cluster.stored_objects(&prefix), at_ms)?;
+        let image = image_of(actor, self.cluster.stored_by(&prefix, at_ms))?;
         Ok(image.map(DatabaseImage))
     }
     /// Start this actor, new, from this image, held by this node. The image is in the bucket before

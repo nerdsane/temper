@@ -179,6 +179,7 @@ impl<A: Actor> Cluster<A> {
             match self.bucket.execute(op) {
                 Response::Stored { .. } => {
                     self.landed_at.insert(op.key().to_owned(), self.trace.len());
+                    self.landed_ms.insert(op.key().to_owned(), self.wall);
                 }
                 other => return Err(format!("{} from outside: {other:?}", op.key())),
             }
