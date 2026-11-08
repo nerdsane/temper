@@ -5,6 +5,8 @@
 
 use std::process::ExitCode;
 
+#[path = "../../../scenarios/door/declared-destinations/mod.rs"]
+mod door_declared_destinations;
 #[path = "../../../scenarios/host/conformance/mod.rs"]
 mod host_conformance;
 #[path = "../../../scenarios/kernel/commit-core/mod.rs"]
@@ -16,6 +18,8 @@ mod sample;
 mod sim_foundation;
 #[path = "../../../scenarios/sim/trace_check/mod.rs"]
 mod sim_trace_check;
+#[path = "../../../scenarios/tenant/platform-logs-and-apps/mod.rs"]
+mod tenant_platform_logs_and_apps;
 mod trace_check;
 mod workload;
 
@@ -47,6 +51,8 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .iter()
         .chain(host_conformance::SCENARIOS)
         .chain(sim_trace_check::SCENARIOS)
+        .chain(tenant_platform_logs_and_apps::SCENARIOS)
+        .chain(door_declared_destinations::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
         .chain(kernel_confirmed_outcomes::SCENARIOS)
 }

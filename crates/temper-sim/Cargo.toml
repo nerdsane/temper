@@ -7,6 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+temper-io = { path = "../temper-io" }
+temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }
 temper-host = { path = "../temper-host" }
 temper-ir = { path = "../temper-ir" }

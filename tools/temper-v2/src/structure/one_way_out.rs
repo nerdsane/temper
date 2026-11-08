@@ -43,7 +43,8 @@
 //! crate no kernel crate may link, so no real start can do that yet: settling that is not this file's to do.
 //!
 //! What this can't see: a service missing from the list below, code for a service under a name that
-//! says nothing of it, and a URL built from pieces. It holds the parse and the connect check as words, so
+//! says nothing of it, a URL built from pieces, and a program's name not spaced off from the words around
+//! it, as in `$(curl`. It holds the parse and the connect check as words, so
 //! it can't say those words are right, and nothing here has run them: that waits for a scenario of the
 //! door's, which needs a simulated network no scenario has yet. Rules about a crate not built yet start to
 //! bite when it joins the workspace.
@@ -685,15 +686,16 @@ fn hosts_in(text: &str) -> Vec<String> {
 
 fn no_network_program(source: &str) -> Vec<String> {
     let literals = string_literals(source);
-    // A path to a program names it too, as `/usr/bin/curl` does.
-    let named = literals.iter().filter(|literal| {
-        let program = literal.text.trim().rsplit('/').next().unwrap_or_default();
-        NETWORK_PROGRAMS.contains(&program)
-    });
+    // A literal can be a whole command line, as what `sh -c` runs is, so each of its words is read. A path
+    // to a program names it too, as `/usr/bin/curl` does.
+    let names_a_program = |word: &str| NETWORK_PROGRAMS.contains(&word.rsplit('/').next().unwrap_or_default());
+    let named = literals
+        .iter()
+        .filter(|literal| literal.text.split_whitespace().any(names_a_program));
     named
         .map(|literal| {
             format!(
-                "{:?} is a program that opens a connection, around the client",
+                "{:?} names a program that opens a connection, around the client",
                 literal.text
             )
         })

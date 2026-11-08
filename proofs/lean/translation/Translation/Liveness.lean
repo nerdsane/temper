@@ -11,8 +11,12 @@ rule that gets questions.
 
 The outline names one follow-on and the actions whose moves arrive. The proof is UNITY's `ensures`: a
 waiting record stays waiting until it arrives, and a waiting record always has the follow-on armed, each of
-whose ends makes it arrive. The only thing assumed about a run is that everything queued ends
+whose ends makes it arrive. The only thing assumed about a run is that everything queued ends or is replaced
 (`EverythingQueuedEnds`), so nothing here relies on a person or an agent doing anything.
+
+A timer armed again replaces its last arming, which then never fires (S-WORK-02), so a waiting record could
+keep losing its arming. So each move that arms the outline's timer must take a waiting record to arrival
+(`rearmingArrives`), which makes a replacing move one more way the follow-on's row ends in arrival.
 
 Its ends are the follow-on's delivery and every other outcome (S-VERIFY-03: "on each of those paths"). A call
 that declares a path for each outcome can meet that. A timer or an intent can't: they declare no path, so a
@@ -41,10 +45,12 @@ variable {app : App} {recordType : String} {whenever eventually : Expr OneRecord
 def isWaiting (whenever eventually : Expr OneRecord .bool) (row : Row) : Bool :=
   whenever.eval (oneRecordView row) && !eventually.eval (oneRecordView row)
 
-/-- This queued follow-on is one of the outline's, for this record: it was sent by the record and its ends
-arrive. -/
-structure Queued.IsOutlined (queued : Queued) (everyPath : Bool) (outline : LeadsToOutline) (id : Nat) :
-    Prop where
+/-- This queued follow-on is the outline's, for this record: it has the outline's name, it was sent by the
+record and its ends arrive. -/
+structure Queued.IsOutlined (queued : Queued) (everyPath : Bool) (outline : LeadsToOutline)
+    (recordType : String) (id : Nat) : Prop where
+  name : queued.name = outline.followOn
+  senderType : queued.senderType = recordType
   sender : queued.sender = id
   ends : queued.kind.endsIn everyPath outline.arrivals = true
 
@@ -110,6 +116,30 @@ theorem move_keeps_waiting_or_arrives {action : Action}
       isWaiting whenever eventually
         (rowOf (termsAfter action movedRecord) (assignmentFor before blankRow input context))
       from waiting_over_terms _ _, fact_about_means_the_fact, rowAfter] at concluded
+  exact concluded
+
+/-- A move that arms the outline's timer again takes a waiting record to arrival. -/
+theorem move_arrives_when_it_rearms {action : Action}
+    (valid : (rearmingArrives whenever eventually action).Valid)
+    {statuses : List String} (startsHere : action.start = .fromStatuses statuses)
+    {stored : Option Row} {before : Row} (input context : Row)
+    (starts : startingRow action stored = some before)
+    (goes : action.goesThrough (moveView before input context) = true)
+    (waitingBefore : isWaiting whenever eventually before = true) :
+    eventually.eval (oneRecordView
+      (applyEffects action.effects (moveView before input context) before)) = true := by
+  have seen := allowed_move_meets_the_question action stored before blankRow input context starts
+    goes
+  have rowAfter := row_after_through_the_question seen
+  rw [existing_action_starts_from_moved_record startsHere] at rowAfter
+  have waitingOverTerms :
+      (waiting whenever eventually movedRecord).eval
+        (assignmentFor before blankRow input context) = true := by
+    rw [waiting_over_terms, moved_record_reads_the_moved_row]
+    exact waitingBefore
+  have concluded := conclusion_of_implication (valid (assignmentFor before blankRow input context))
+    (both_parts_of_conjunction waitingOverTerms seen.allowed)
+  rw [fact_about_means_the_fact, rowAfter] at concluded
   exact concluded
 
 /-- A move that arms nothing cannot start a record waiting. -/
@@ -217,47 +247,109 @@ theorem follow_on_stays_until_it_ends {world : World} {next : Step} {queued : Qu
   | deliver position answer context => exact taken position context notEnded
   | giveUp position outcome answer context => exact taken position context notEnded
 
-/-- A committed or refused move only ever adds to the queue. -/
-theorem moves_keep_the_queue {world : World} {move : Attempt} {queued : Queued}
-    (isQueued : queued ∈ world.pending) : queued ∈ (tryMove world move).pending := by
-  unfold tryMove
-  split
-  · exact isQueued
-  · exact List.mem_append_left _ isQueued
+/-- A row stays when an arming that does not replace it joins the queue. -/
+theorem enqueue_keeps_the_rest {pending : List Queued} {armed queued : Queued} (isQueued : queued ∈ pending)
+    (notReplaced : armed.replaces queued = false) : queued ∈ enqueue pending armed :=
+  List.mem_append_left _ (List.mem_filter.mpr ⟨isQueued, by simp [notReplaced]⟩)
 
-/-- A step only removes the follow-on it ends. -/
+/-- A row stays when no arming that joins the queue replaces it. -/
+theorem armings_keep_the_rest {rows pending : List Queued} {queued : Queued} (isQueued : queued ∈ pending)
+    (notReplaced : ∀ armed ∈ rows, armed.replaces queued = false) :
+    queued ∈ rows.foldl enqueue pending := by
+  induction rows generalizing pending with
+  | nil => exact isQueued
+  | cons armed rest ih =>
+    exact ih (enqueue_keeps_the_rest isQueued (notReplaced armed (List.mem_cons_self ..)))
+      fun other isOther => notReplaced other (List.mem_cons_of_mem _ isOther)
+
+/-- A step only removes the follow-on it ends and the rows its commit replaces. -/
 theorem steps_keep_what_they_do_not_end {world : World} {next : Step} {queued : Queued}
-    (isQueued : queued ∈ world.pending) (notEnded : ¬ Ends world next queued) :
+    (isQueued : queued ∈ world.pending) (notEnded : ¬ Ends world next queued)
+    (notReplaced : ¬ Replaces app world next queued) :
     queued ∈ (step app world next).pending := by
   have stays := follow_on_stays_until_it_ends isQueued notEnded
   unfold step
   simp only
   split
-  · exact List.mem_append_left _ (moves_keep_the_queue stays)
+  · rename_i move attempted
+    refine List.mem_append_left _ ?_
+    unfold tryMove
+    split
+    · exact stays
+    · rename_i view allowed
+      refine armings_keep_the_rest stays fun armed isArmed => ?_
+      cases isReplaced : armed.replaces queued with
+      | false => rfl
+      | true => exact absurd ⟨move, view, attempted, allowed, armed, isArmed, isReplaced⟩ notReplaced
   · exact stays
 
 /-- A commit keeps what a follow-on's kind says of its ends. -/
-theorem arming_keeps_the_ends (view : MoveSlot → Row) (after : Row) (ownId : Nat) (followOn : FollowOn)
-    (arrivals : List String) :
-    (arm view after ownId followOn).kind.endsIn everyPath arrivals =
+theorem arming_keeps_the_ends (view : MoveSlot → Row) (after : Row) (ownType : String) (ownId : Nat)
+    (followOn : FollowOn) (arrivals : List String) :
+    (arm view after ownType ownId followOn).kind.endsIn everyPath arrivals =
       followOn.kind.endsIn everyPath arrivals := by
   simp only [arm]
   cases followOn.kind <;> rfl
+
+/-- A commit keeps whether a follow-on is a timer. -/
+theorem arming_keeps_what_is_a_timer (view : MoveSlot → Row) (after : Row) (ownType : String) (ownId : Nat)
+    (followOn : FollowOn) :
+    (arm view after ownType ownId followOn).kind.isTimer = followOn.kind.isTimer := by
+  simp only [arm]
+  cases followOn.kind <;> rfl
+
+/-- Of a move's rows that join the queue, a row of the outline's stands once they all have, if every one of
+them by that name is the outline's: a later row by another name leaves it, and a later one by that name is the
+outline's too. -/
+theorem an_outlined_row_stands {rows pending : List Queued} {recordType : String} {id : Nat}
+    (some : ∃ armed ∈ rows, armed.IsOutlined everyPath outline recordType id)
+    (named : ∀ armed ∈ rows, armed.name = outline.followOn →
+      armed.IsOutlined everyPath outline recordType id) :
+    ∃ queued ∈ rows.foldl enqueue pending, queued.IsOutlined everyPath outline recordType id := by
+  induction rows generalizing pending with
+  | nil =>
+    obtain ⟨_, isArmed, _⟩ := some
+    simp at isArmed
+  | cons first rest ih =>
+    by_cases later : ∃ armed ∈ rest, armed.IsOutlined everyPath outline recordType id
+    · exact ih later fun armed isArmed => named armed (List.mem_cons_of_mem _ isArmed)
+    · have outlined : first.IsOutlined everyPath outline recordType id := by
+        obtain ⟨armed, isArmed, isOutlined⟩ := some
+        cases List.mem_cons.mp isArmed with
+        | inl isFirst => exact isFirst ▸ isOutlined
+        | inr inRest => exact absurd ⟨armed, inRest, isOutlined⟩ later
+      have joined : first ∈ enqueue pending first := List.mem_append_right _ (List.mem_singleton.mpr rfl)
+      refine ⟨first, armings_keep_the_rest (rows := rest) joined fun armed isArmed => ?_, outlined⟩
+      cases replaces : armed.replaces first with
+      | false => rfl
+      | true =>
+        simp only [Queued.replaces, Bool.and_eq_true, beq_iff_eq] at replaces
+        exact absurd ⟨armed, isArmed, named armed (List.mem_cons_of_mem _ isArmed)
+          (replaces.1.1.2.trans outlined.name)⟩ later
 
 /-- A move that arms the outline's follow-on queues it for its own record. -/
 theorem arming_queues_the_follow_on {world : World} {move : Attempt} {view : MoveSlot → Row}
     (allowed : allowedView world move = some view)
     (arms : move.action.arms everyPath outline = true) :
-    ∃ queued ∈ (tryMove world move).pending, queued.IsOutlined everyPath outline move.target := by
+    ∃ queued ∈ (tryMove world move).pending,
+      queued.IsOutlined everyPath outline move.action.recordType move.target := by
   unfold Action.arms at arms
-  obtain ⟨followOn, isDeclared, isTheOne⟩ := List.any_eq_true.mp arms
-  simp only [Bool.and_eq_true, beq_iff_eq] at isTheOne
-  let after := applyEffects move.action.effects view (view .record)
-  refine ⟨arm view after move.target followOn, ?_, ⟨rfl, ?_⟩⟩
-  · simp only [tryMove, allowed]
-    exact List.mem_append_right _ (List.mem_map.mpr ⟨followOn, isDeclared, rfl⟩)
+  simp only [Bool.and_eq_true, List.any_eq_true, List.all_eq_true] at arms
+  obtain ⟨⟨followOn, isDeclared, isTheOne⟩, every⟩ := arms
+  simp only [beq_iff_eq] at isTheOne
+  simp only [tryMove, allowed]
+  refine an_outlined_row_stands ⟨_, List.mem_map.mpr ⟨followOn, isDeclared, rfl⟩, ⟨isTheOne.1, rfl, rfl, ?_⟩⟩ ?_
   · rw [arming_keeps_the_ends]
     exact isTheOne.2
+  · intro armed isArmed sameName
+    obtain ⟨other, isOther, isArm⟩ := List.mem_map.mp isArmed
+    subst isArm
+    have endsThere := every other isOther
+    have named : other.name = outline.followOn := sameName
+    simp only [named, bne_self_eq_false, Bool.false_or] at endsThere
+    refine ⟨named, rfl, rfl, ?_⟩
+    rw [arming_keeps_the_ends]
+    exact endsThere
 
 /-! ## What the questions give -/
 
@@ -269,6 +361,8 @@ structure LivenessAnswers (everyPath : Bool) (app : App) (recordType : String)
     (endingArrives eventually whenever action).Valid
   stays : ∀ action ∈ actionsOn app recordType, action.startsOnExisting = true →
     (staysWaitingOrArrives whenever eventually action).Valid
+  rearming : ∀ action ∈ actionsOn app recordType, action.startsOnExisting = true →
+    action.rearms outline = true → (rearmingArrives whenever eventually action).Valid
   cannotStart : ∀ action ∈ actionsOn app recordType, action.arms everyPath outline = false →
     (cannotStartWaiting whenever eventually action).Valid
 
@@ -282,7 +376,7 @@ theorem answers_from_the_questions {questions : List Question}
   · rename_i real
     simp only [Option.some.injEq] at translated
     subst translated
-    refine ⟨?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_⟩
     · intro name isListed
       have isReal := List.all_eq_true.mp real name isListed
       cases named : app.actionNamed name with
@@ -295,6 +389,9 @@ theorem answers_from_the_questions {questions : List Question}
     · intro action isAsked onExisting
       refine valid _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨action, isAsked, ?_⟩))
       simp [livenessQuestionsOf, onExisting]
+    · intro action isAsked onExisting rearms
+      refine valid _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨action, isAsked, ?_⟩))
+      simp [livenessQuestionsOf, onExisting, rearms]
     · intro action isAsked armsNothing
       refine valid _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨action, isAsked, ?_⟩))
       simp [livenessQuestionsOf, armsNothing]
@@ -350,7 +447,7 @@ theorem ending_the_follow_on_arrives
     {world : World} {next : Step} {queued : Queued} {id : Nat} {row : Row}
     (allowedEnd : everyPath = true ∨
       ∀ position outcome answer context, next ≠ .giveUp position outcome answer context)
-    (ended : Ends world next queued) (outlined : queued.IsOutlined everyPath outline id)
+    (ended : Ends world next queued) (outlined : queued.IsOutlined everyPath outline recordType id)
     (stored : world.records recordType id = some row)
     (waitingNow : isWaiting whenever eventually row = true) :
     ∃ later, (step app world next).records recordType id = some later ∧
@@ -396,6 +493,55 @@ theorem ending_the_follow_on_arrives
           some ⟨action, id, answer, context⟩ := by
         simp only [attemptOf, here, due, ite_true, path, named, outlined.sender]
       exact ending_action_writes_arrival attempted onType onExisting arrives stored waitingNow
+
+/-- A move on a waiting record that replaces its row of the outline makes that record arrive. -/
+theorem replacing_the_follow_on_arrives
+    (answers : LivenessAnswers everyPath app recordType whenever eventually outline)
+    {world : World} {next : Step} {queued : Queued} {id : Nat} {row : Row}
+    (replaced : Replaces app world next queued)
+    (outlined : queued.IsOutlined everyPath outline recordType id)
+    (stored : world.records recordType id = some row)
+    (waitingNow : isWaiting whenever eventually row = true) :
+    ∃ later, (step app world next).records recordType id = some later ∧
+      eventually.eval (oneRecordView later) = true := by
+  obtain ⟨move, view, attempted, allowed, armed, isArmed, replaces⟩ := replaced
+  obtain ⟨followOn, isDeclared, isArm⟩ := List.mem_map.mp isArmed
+  subst isArm
+  simp only [Queued.replaces, Bool.and_eq_true, beq_iff_eq] at replaces
+  obtain ⟨⟨⟨⟨timer, _⟩, sameName⟩, sameType⟩, sameSender⟩ := replaces
+  rw [arming_keeps_what_is_a_timer] at timer
+  have onType : move.action.recordType = recordType := sameType.trans outlined.senderType
+  have onTarget : move.target = id := sameSender.trans outlined.sender
+  have rearms : move.action.rearms outline = true := by
+    refine List.any_eq_true.mpr ⟨followOn, isDeclared, ?_⟩
+    simp only [Bool.and_eq_true, beq_iff_eq]
+    exact ⟨timer, sameName.trans outlined.name⟩
+  subst onType
+  subst onTarget
+  have sameRecords := taking_a_follow_on_keeps_the_records world next
+  have allowedHere : allowedView world move = some view := by
+    rw [← allowed_view_reads_only_the_records sameRecords]
+    exact allowed
+  obtain ⟨before, starts, isView, goes⟩ := allowed_view_is_the_moves_view allowedHere
+  subst isView
+  rw [stored] at starts
+  cases startsHere : move.action.start with
+  | firstMove _ =>
+    have := (first_move_needs_no_record startsHere starts).1
+    simp at this
+  | fromStatuses statuses =>
+    have sameRow := starting_on_existing_reads_the_stored_row startsHere starts
+    simp only [Option.some.injEq] at sameRow
+    subst sameRow
+    have onExisting : move.action.startsOnExisting = true := by
+      unfold Action.startsOnExisting
+      rw [startsHere]
+    have reached := move_arrives_when_it_rearms
+      (answers.rearming _ (attempted_action_is_asked_about attempted rfl) onExisting rearms)
+      startsHere move.input move.context starts goes waitingNow
+    refine ⟨_, ?_, reached⟩
+    simp only [step, attempted, tryMove, allowed, sameRecords]
+    exact writing_a_row_reads_back _ _ _ _
 
 /-- A waiting record, one step on: still waiting, or arrived. -/
 theorem waiting_record_one_step_on
@@ -443,22 +589,29 @@ theorem waiting_records_stay_armed
       ∀ position outcome answer context, next ≠ .giveUp position outcome answer context)
     (armed : ∀ id row, world.records recordType id = some row →
       isWaiting whenever eventually row = true →
-      ∃ queued ∈ world.pending, queued.IsOutlined everyPath outline id)
+      ∃ queued ∈ world.pending, queued.IsOutlined everyPath outline recordType id)
     (id : Nat) (row : Row)
     (stored : (step app world next).records recordType id = some row)
     (waitingNow : isWaiting whenever eventually row = true) :
-    ∃ queued ∈ (step app world next).pending, queued.IsOutlined everyPath outline id := by
+    ∃ queued ∈ (step app world next).pending, queued.IsOutlined everyPath outline recordType id := by
   by_cases wasWaiting : ∃ earlier, world.records recordType id = some earlier ∧
       isWaiting whenever eventually earlier = true
   · obtain ⟨earlier, storedEarlier, waitingEarlier⟩ := wasWaiting
     obtain ⟨queued, isQueued, outlined⟩ := armed id earlier storedEarlier waitingEarlier
-    refine ⟨queued, steps_keep_what_they_do_not_end isQueued fun ended => ?_, outlined⟩
-    obtain ⟨later, storedLater, arrived⟩ := ending_the_follow_on_arrives answers allowedEnd ended
-      outlined storedEarlier waitingEarlier
-    rw [stored] at storedLater
-    simp only [Option.some.injEq] at storedLater
-    subst storedLater
-    simp [isWaiting, arrived] at waitingNow
+    have noArrival : ∀ later, (step app world next).records recordType id = some later →
+        eventually.eval (oneRecordView later) = true → False := by
+      intro later storedLater arrived
+      rw [stored] at storedLater
+      simp only [Option.some.injEq] at storedLater
+      subst storedLater
+      simp [isWaiting, arrived] at waitingNow
+    refine ⟨queued, steps_keep_what_they_do_not_end isQueued (fun ended => ?_) (fun replaced => ?_), outlined⟩
+    · obtain ⟨later, storedLater, arrived⟩ := ending_the_follow_on_arrives answers allowedEnd ended
+        outlined storedEarlier waitingEarlier
+      exact noArrival later storedLater arrived
+    · obtain ⟨later, storedLater, arrived⟩ := replacing_the_follow_on_arrives answers replaced
+        outlined storedEarlier waitingEarlier
+      exact noArrival later storedLater arrived
   · rcases step_writes_at_most_one_row app world next with
       same | ⟨move, view, attempted, allowed, written⟩
     · rw [same] at stored
@@ -475,7 +628,7 @@ theorem waiting_records_stay_armed
           have stillAllowed : allowedView (takeFollowOn world next) move = some view := by
             rw [allowed_view_reads_only_the_records sameRecords, allowed]
           obtain ⟨queued, isQueued, outlined⟩ := arming_queues_the_follow_on stillAllowed arms
-          refine ⟨queued, ?_, outlined⟩
+          refine ⟨queued, ?_, sameType ▸ outlined⟩
           simp only [step, attempted]
           exact List.mem_append_left _ isQueued
         | false =>
@@ -503,7 +656,7 @@ theorem waiting_record_has_its_follow_on
     (allowedEnds : everyPath = true ∨ NothingGivesUp run) (n id : Nat) (row : Row)
     (stored : (worldAt app run n).records recordType id = some row)
     (waitingNow : isWaiting whenever eventually row = true) :
-    ∃ queued ∈ (worldAt app run n).pending, queued.IsOutlined everyPath outline id := by
+    ∃ queued ∈ (worldAt app run n).pending, queued.IsOutlined everyPath outline recordType id := by
   induction n generalizing id row with
   | zero => simp [worldAt, World.empty] at stored
   | succ n ih =>
@@ -547,9 +700,13 @@ theorem each_record_arrives
           · exact Or.inl ⟨k + 1, Nat.le.step atLeast, next, storedNext, arrived⟩
     rcases untilItEnds endsAt later with arrivedEarlier | ⟨current, storedCurrent, waitingCurrent⟩
     · exact arrivedEarlier
-    · obtain ⟨reached, storedReached, arrived⟩ := ending_the_follow_on_arrives answers
-        (allowedEnds.imp (fun isEvery => isEvery) fun none => none endsAt) ended outlined storedCurrent waitingCurrent
-      exact ⟨endsAt + 1, by omega, reached, storedReached, arrived⟩
+    · rcases ended with ended | replaced
+      · obtain ⟨reached, storedReached, arrived⟩ := ending_the_follow_on_arrives answers
+          (allowedEnds.imp (fun isEvery => isEvery) fun none => none endsAt) ended outlined storedCurrent waitingCurrent
+        exact ⟨endsAt + 1, by omega, reached, storedReached, arrived⟩
+      · obtain ⟨reached, storedReached, arrived⟩ := replacing_the_follow_on_arrives answers replaced
+          outlined storedCurrent waitingCurrent
+        exact ⟨endsAt + 1, by omega, reached, storedReached, arrived⟩
 
 /-- The rule, from what its questions give: the record that started waiting is the one that arrives. -/
 theorem leads_to_from_the_questions {questions : List Question} {first second : TablesExpr}
