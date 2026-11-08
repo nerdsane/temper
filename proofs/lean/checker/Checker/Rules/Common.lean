@@ -1,0 +1,39 @@
+import Checker.Substitution
+
+/-!
+# What it means for a rule to be sound
+
+A rule is a function from a step's premises and arguments to its conclusion, or `none` if it
+does not apply. It is sound when its conclusion is true wherever its premises are, in every
+model and for any values of the free variables. The checker only ever gives a rule Bool-sorted
+premises and only keeps a Bool-sorted conclusion, so a rule may rely on both.
+-/
+
+namespace Checker
+
+abbrev RuleFn := Signature → List Term → List Term → Option Term
+
+def Sound (rule : RuleFn) : Prop :=
+  ∀ (sig : Signature) (premises args : List Term) (c : Term),
+    rule sig premises args = some c →
+    (∀ p ∈ premises, sortOf sig p = some .bool) →
+    sortOf sig c = some .bool →
+    ∀ (m : Model sig) (env : Env m), env.Sorted →
+      (∀ p ∈ premises, Holds m env p) → Holds m env c
+
+set_option hygiene false in
+/-- Opens a soundness proof: names everything, splits on the rule's cases and drops the ones
+where the rule gives `none`. In each case left the conclusion is in the goal if the rule gave
+it outright, and `h` still says what it gave if the rule has more conditions to check. -/
+macro "open_rule" r:ident : tactic => `(tactic| (
+  intro sig premises args c h hsorted hc m env hEnv hp
+  unfold $r:ident at h
+  split at h <;>
+    (try simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
+      List.mem_singleton] at hp hsorted) <;>
+    first
+    | (exfalso; simp at h; done)
+    | (simp only [Option.some.injEq] at h; subst h)
+    | skip))
+
+end Checker
