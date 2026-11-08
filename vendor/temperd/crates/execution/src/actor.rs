@@ -106,46 +106,16 @@ impl Ctx {
         self.slot.call(self.read_only, f)
     }
     pub fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>> {
-        if self.undurable().iter().any(|hidden| hidden == key) {
-            return Ok(None);
-        }
         self.with(|txn| txn.get(key))
     }
     pub fn put(&mut self, key: &[u8], value: &[u8]) -> Result {
-        let next = self.slot.writer()?.seq() + 1;
-        if let Ok(mut written) = self.slot.written.lock() {
-            written.push((next, key.to_vec()));
-        }
         self.with(|txn| txn.put(key, value))
-    }
-    /// What earlier handlers wrote that is not durable yet.
-    fn undurable(&self) -> Vec<Vec<u8>> {
-        let durable = temperd_storage::core::DURABLE_SEQ.lock().ok().and_then(|durable| {
-            durable.get(&(self.actor.clone(), self.epoch)).copied()
-        });
-        let this = self.slot.writer().map_or(0, |writer| writer.seq() + 1);
-        let written = self.slot.written.lock();
-        written.map_or_else(
-            |_| vec![],
-            |written| {
-                written
-                    .iter()
-                    .filter(|(seq, _)| *seq != this && *seq > durable.unwrap_or(0))
-                    .map(|(_, key)| key.clone())
-                    .collect()
-            },
-        )
     }
     pub fn delete(&mut self, key: &[u8]) -> Result {
         self.with(|txn| txn.delete(key))
     }
     pub fn list(&mut self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
-        let hidden = self.undurable();
-        let rows = self.with(|txn| txn.list(prefix))?;
-        Ok(rows
-            .into_iter()
-            .filter(|(key, _)| !hidden.contains(key))
-            .collect())
+        self.with(|txn| txn.list(prefix))
     }
     /// At most `limit` rows under a prefix, from `start` on, at the cost of those rows alone.
     pub fn list_page(&mut self, prefix: &[u8], start: &[u8], limit: usize) -> Result<Page> {
