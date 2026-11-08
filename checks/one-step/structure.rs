@@ -133,7 +133,7 @@ fn read_dump(ws: &Workspace, krate: &Crate, built: &Path, visit: &mut dyn FnMut(
         if trimmed.starts_with("pat: Pat {") || trimmed.starts_with("Pat {") {
             opened_patterns.push(indent);
         }
-        if let Some(place) = trimmed.strip_prefix("span: ") {
+        if let Some(place) = trimmed.strip_prefix("span: ").map(|place| place.trim_end_matches(',')) {
             span.clear();
             span.push_str(place);
         }
