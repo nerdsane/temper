@@ -14,6 +14,8 @@ use crate::kinds::policy::Grantable;
 use crate::schema::InputSchema;
 use crate::values::Name;
 
+/*~ data { ~*/
+
 /// One row of the transition table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Action {
@@ -118,6 +120,10 @@ pub enum FollowOn {
     Grant(GrantChange),
 }
 
+/*~ } ~*/
+
+/*~ verus! { ~*/
+
 /// The moves a follow-on's typed outcome goes on to, each naming an action of the sender's actor.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OutcomePaths {
@@ -128,6 +134,8 @@ pub struct OutcomePaths {
     pub refused: Option<Name>,
 }
 
+/*~ } ~*/
+
 impl OutcomePaths {
     pub fn named(&self) -> impl Iterator<Item = &Name> {
         [&self.applied, &self.failed, &self.unknown, &self.refused]
@@ -135,6 +143,8 @@ impl OutcomePaths {
             .flatten()
     }
 }
+
+/*~ data { ~*/
 
 /// A message to the app's control actor naming holder, what it grants, scope, expiry and budget, which
 /// ends in a typed outcome (S-IR-04).
@@ -148,3 +158,5 @@ pub struct GrantChange {
     pub budget: Option<Expr>,
     pub paths: OutcomePaths,
 }
+
+/*~ } ~*/
