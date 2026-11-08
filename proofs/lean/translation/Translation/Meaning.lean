@@ -7,8 +7,8 @@ This is the step over values, as a function Lean can run (decision 51 wants it c
 Rust step on sampled moves). Nothing here mentions a logic question.
 
 A run is any sequence of steps from the empty world. Each step is a caller's move, a follow-on
-delivered, a follow-on given up, or nothing. Every record type starts with no records and runs
-may be of any length with any record ids, so there is no bound on the number of records.
+delivered, a follow-on ending in another outcome, or nothing. Every record type starts with no records and
+runs may be of any length with any record ids, so there is no bound on the number of records.
 
 A move is refused here only for its status or its guard. `Translation.lean` lists what else can refuse
 one in the real kernel, and what that means for a liveness rule.
@@ -77,15 +77,14 @@ def applyEffects (effects : List Effect) (view : MoveSlot → Row) (base : Row) 
     | some value => value.eval view
     | none => base field
 
-/-- A follow-on waiting in a commit: its values are fixed when the commit that armed it runs. -/
+/-- A follow-on waiting in a commit: its values are fixed when the commit that armed it runs, a timer's
+`wait` here holding its due time and a message's `to` the record it goes to. `sender` is the record whose
+commit armed it. -/
 structure Queued where
   name : String
-  action : String
-  giveUpAction : Option String
-  target : Nat
-  dueAt : Int
+  kind : FollowOnKind Int Nat
+  sender : Nat
   input : Row
-  answeredOutside : Bool
 
 /-- Everything a run has built: one table of rows per record type, and the follow-ons waiting. -/
 structure World where
@@ -95,12 +94,20 @@ structure World where
 /-- No records and nothing waiting. -/
 def World.empty : World := ⟨fun _ _ => none, []⟩
 
-/-- One step of a run. The kernel, a caller or nothing at all may take it. -/
+/-- How a follow-on ends when it is not delivered: the three outcomes `OutcomePaths` has besides `applied`. -/
+inductive Outcome where
+  | failed
+  | unknown
+  | refused
+
+/-- One step of a run. The kernel, a caller or nothing at all may take it. `giveUp` ends a follow-on with
+one of the outcomes that is not its delivery: a timer's give-up (S-WORK-03), a message past its bound or
+refused for what the model does not read (S-WORK-05, S-WORK-09), a call that failed (S-WORK-07). -/
 inductive Step where
   | idle
   | call (action : String) (target : Nat) (input context : Row)
   | deliver (position : Nat) (answer context : Row)
-  | giveUp (position : Nat) (answer context : Row)
+  | giveUp (position : Nat) (outcome : Outcome) (answer context : Row)
 
 /-- A move about to be decided. -/
 structure Attempt where
@@ -128,18 +135,20 @@ def allowedView (world : World) (move : Attempt) : Option (MoveSlot → Row) :=
     let view := moveView before move.input move.context
     if move.action.guard.eval view then some view else none
 
-/-- The value of one follow-on in the commit that arms it. -/
-def arm (view : MoveSlot → Row) (ownId : Nat) (followOn : FollowOn) : Queued where
+/-- A follow-on's values in the commit that arms it. A guard, an effect and a follow-on's input read the
+records as they were before the move. A timer's wait is the one thing read later, on `after`, the record as
+the move leaves it, since a first move arms a timer on a record that did not exist before it. -/
+def arm (view : MoveSlot → Row) (after : Row) (ownId : Nat) (followOn : FollowOn) : Queued where
   name := followOn.name
-  action := followOn.action
-  giveUpAction := followOn.giveUpAction
-  target :=
-    match followOn.target with
-    | .ownRecord => ownId
-    | .recordAt id => id.eval view
-  dueAt := followOn.dueAt.eval view
+  kind :=
+    match followOn.kind with
+    | .timer fires wait =>
+      .timer fires (view .context nowField + wait.eval (moveView after (view .input) (view .context)))
+    | .intent action => .intent action
+    | .message action to paths => .message action (to.eval view) paths
+    | .call paths => .call paths
+  sender := ownId
   input := applyEffects followOn.input view blankRow
-  answeredOutside := followOn.answeredOutside
 
 /-- One table with one row replaced. -/
 def putRow (records : String → Nat → Option Row) (recordType : String) (id : Nat) (row : Row) :
@@ -152,28 +161,51 @@ def tryMove (world : World) (move : Attempt) : World :=
   match allowedView world move with
   | none => world
   | some view =>
-    { records := putRow world.records move.action.recordType move.target
-        (applyEffects move.action.effects view (view .record))
-      pending := world.pending ++ move.action.followOns.map (arm view move.target) }
+    let after := applyEffects move.action.effects view (view .record)
+    { records := putRow world.records move.action.recordType move.target after
+      pending := world.pending ++ move.action.followOns.map (arm view after move.target) }
 
-/-- Is a follow-on due, by the context's time? -/
+/-- Is a follow-on due, by the context's time? Only a timer waits for one. -/
 def isDue (queued : Queued) (context : Row) : Bool :=
-  decide (queued.dueAt ≤ context nowField)
+  match queued.kind with
+  | .timer _ dueAt => decide (dueAt ≤ context nowField)
+  | .intent _ | .message _ _ _ | .call _ => true
 
 /-- The world with a step's follow-on taken off the queue. A delivered follow-on and a given-up
 follow-on are both over, whether or not the move they lead to is refused. -/
 def takeFollowOn (world : World) : Step → World
-  | .deliver position _ context =>
+  | .deliver position _ context | .giveUp position _ _ context =>
     match world.pending[position]? with
     | some queued =>
       if isDue queued context then { world with pending := world.pending.eraseIdx position }
       else world
     | none => world
-  | .giveUp position _ _ => { world with pending := world.pending.eraseIdx position }
   | _ => world
 
+/-- The path of an outcome. -/
+def OutcomePaths.on (paths : OutcomePaths) : Outcome → Option String
+  | .failed => paths.failed
+  | .unknown => paths.unknown
+  | .refused => paths.refused
+
+/-- The action an end other than delivery runs. A timer and an intent declare no paths, so that end writes
+no record of the app. -/
+def FollowOnKind.pathOn {Wait To : Type} : FollowOnKind Wait To → Outcome → Option String
+  | .timer _ _, _ | .intent _, _ => none
+  | .message _ _ paths, outcome | .call paths, outcome => paths.on outcome
+
+/-- What a follow-on's delivery runs: the action, the record and the input. An outside answer is what came
+back, and a call with no `applied` path moves nothing when it is answered. -/
+def Queued.delivery (queued : Queued) (answer : Row) : Option (String × Nat × Row) :=
+  match queued.kind with
+  | .timer fires _ => some (fires, queued.sender, queued.input)
+  | .intent action => some (action, queued.sender, queued.input)
+  | .message action to _ => some (action, to, queued.input)
+  | .call paths => paths.applied.map fun action => (action, queued.sender, answer)
+
 /-- The move a step tries, if it leads to one. Every kind of step leads to a move on the same
-footing: a follow-on is a separate later move, with no special treatment (S-WORK-12). -/
+footing: a follow-on is a separate later move, with no special treatment (S-WORK-12). An end other than
+delivery takes the path the sender declares, on the sender's record, whichever record it went to. -/
 def attemptOf (app : App) (world : World) : Step → Option Attempt
   | .idle => none
   | .call name target input context =>
@@ -184,29 +216,53 @@ def attemptOf (app : App) (world : World) : Step → Option Attempt
     match world.pending[position]? with
     | some queued =>
       if isDue queued context then
-        match app.actionNamed queued.action with
-        | some action =>
-          some ⟨action, queued.target, if queued.answeredOutside then answer else queued.input,
-            context⟩
+        match queued.delivery answer with
+        | some (name, target, input) =>
+          match app.actionNamed name with
+          | some action => some ⟨action, target, input, context⟩
+          | none => none
         | none => none
       else none
     | none => none
-  | .giveUp position answer context =>
+  | .giveUp position outcome answer context =>
     match world.pending[position]? with
     | some queued =>
-      match queued.giveUpAction with
-      | some name =>
-        match app.actionNamed name with
-        | some action => some ⟨action, queued.target, answer, context⟩
+      if isDue queued context then
+        match queued.kind.pathOn outcome with
+        | some name =>
+          match app.actionNamed name with
+          | some action => some ⟨action, queued.sender, answer, context⟩
+          | none => none
         | none => none
-      | none => none
+      else none
     | none => none
+
+/-- What a delivered message leaves: its typed outcome returns to the sender as a later move on the
+sender's record, by the path declared for it, if any (S-WORK-05). `applied` says whether the receiver took
+it. That delivery itself returns nothing, so it is an intent. -/
+def returnedOutcome (world : World) (next : Step) (applied : Bool) : List Queued :=
+  match next with
+  | .deliver position _ _ =>
+    match world.pending[position]? with
+    | some queued =>
+      match queued.kind with
+      | .message _ _ paths =>
+        match if applied then paths.applied else paths.refused with
+        | some path => [⟨queued.name, .intent path, queued.sender, blankRow⟩]
+        | none => []
+      | _ => []
+    | none => []
+  | _ => []
 
 /-- One step over values. -/
 def step (app : App) (world : World) (next : Step) : World :=
   let afterTaking := takeFollowOn world next
   match attemptOf app world next with
-  | some move => tryMove afterTaking move
+  | some move =>
+    let moved := tryMove afterTaking move
+    { moved with
+      pending := moved.pending ++
+        returnedOutcome world next (allowedView afterTaking move).isSome }
   | none => afterTaking
 
 /-- The world after the first `n` steps of a run. A finite run is one that idles from some point
@@ -215,14 +271,15 @@ def worldAt (app : App) (run : Nat → Step) : Nat → World
   | 0 => World.empty
   | n + 1 => step app (worldAt app run n) (run n)
 
-/-- The step at `position` ends this follow-on: it is delivered once due, or given up. -/
+/-- The step at `position` ends this follow-on: it is delivered once due, or ends in another outcome once
+due, as a timer's give-up does ("valid like a fire", S-WORK-03). -/
 def Ends (world : World) (next : Step) (queued : Queued) : Prop :=
   match next with
-  | .deliver position _ context => world.pending[position]? = some queued ∧ isDue queued context = true
-  | .giveUp position _ _ => world.pending[position]? = some queued
+  | .deliver position _ context | .giveUp position _ _ context =>
+    world.pending[position]? = some queued ∧ isDue queued context = true
   | _ => False
 
-/-- Everything queued ends, by being delivered or by being given up. It says nothing about what a
+/-- Everything queued ends, by being delivered or in another outcome. It says nothing about what a
 person or an agent does.
 
 This is what a liveness rule assumes here, and it is stronger than the one fairness predicate that
@@ -233,6 +290,24 @@ predicate, so a liveness proof here says nothing about it. `Translation.lean` sa
 def EverythingQueuedEnds (app : App) (run : Nat → Step) : Prop :=
   ∀ n queued, queued ∈ (worldAt app run n).pending →
     ∃ m, n ≤ m ∧ Ends (worldAt app run m) (run m) queued
+
+/-- No step of this run is a give-up, so every follow-on on it that ends is delivered. S-VERIFY-03 lets a
+liveness proof assume no such thing. A rule that rests on a timer holds only with it, which is
+`Rule.HoldsWhileNothingGivesUp`. -/
+def NothingGivesUp (run : Nat → Step) : Prop :=
+  ∀ n position outcome answer context, run n ≠ .giveUp position outcome answer context
+
+/-- What a liveness rule's expression says of whole tables. -/
+def TablesExpr.Holds (records : String → Nat → Option Row) : TablesExpr → Prop
+  | .someRecord recordType holds =>
+    ∃ id row, records recordType id = some row ∧ holds.eval (oneRecordView row) = true
+  | .everyRecord recordType holds =>
+    ∀ id row, records recordType id = some row → holds.eval (oneRecordView row) = true
+
+/-- On this run, from any state where `whenever` holds, `eventually` holds at that state or a later one. -/
+def LeadsToOn (app : App) (run : Nat → Step) (whenever eventually : TablesExpr) : Prop :=
+  ∀ n, whenever.Holds (worldAt app run n).records →
+    ∃ m, n ≤ m ∧ eventually.Holds (worldAt app run m).records
 
 /-- What a step rule says of one committed move: `stored` is what the move's record held before it,
 and `after` what the move leaves. -/
@@ -260,11 +335,15 @@ def Rule.HoldsOnEveryRun (app : App) : Rule → Prop
       allowedView (takeFollowOn (worldAt app run n) (run n)) move = some view →
       stepRuleSays holds ofNewRecord ((worldAt app run n).records recordType move.target)
         (applyEffects move.action.effects view (view .record)) = true
-  | .liveness recordType whenever eventually _ =>
-    ∀ run, EverythingQueuedEnds app run → ∀ n id row,
-      (worldAt app run n).records recordType id = some row →
-      whenever.eval (oneRecordView row) = true →
-      ∃ m, n ≤ m ∧ ∃ later, (worldAt app run m).records recordType id = some later ∧
-        eventually.eval (oneRecordView later) = true
+  | .liveness whenever eventually _ =>
+    ∀ run, EverythingQueuedEnds app run → LeadsToOn app run whenever eventually
+
+/-- The weaker claim a rule resting on a timer can get: its leads-to on every run on which everything
+queued ends and nothing gives up. S-VERIFY-03 says a rule must hold on the give-up's path too, so this is
+not `HoldsOnEveryRun`, and no other rule kind has it. -/
+def Rule.HoldsWhileNothingGivesUp (app : App) : Rule → Prop
+  | .liveness whenever eventually _ =>
+    ∀ run, EverythingQueuedEnds app run → NothingGivesUp run → LeadsToOn app run whenever eventually
+  | _ => False
 
 end Translation

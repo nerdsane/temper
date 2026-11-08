@@ -3,11 +3,14 @@
 //! is the one pure function, compared here exhaustively and against TLC's reading of the same apps.
 
 use temper_check::explorer::bounds::instance_for;
-use temper_check::explorer::report::Ending;
-use temper_check::explorer::search::{Shortcut, search};
-use temper_step::explore::{ExploreStep, FollowOn, PendingRow, Taken, may_go_next};
+use temper_check::explorer::report::{BudgetKind, Ending};
+use temper_check::explorer::search::{SearchLimits, Shortcut, search};
+use temper_check::explorer::{Budget, explore_app};
+use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, Count, Levels};
+use temper_step::explore::{ExploreStep, FollowOn, PendingRow, RuleFacts, RuleKind, Taken, may_go_next};
 
 use crate::compare::{Log, claimed_states, compare, no_limits, plain_bytes};
+use crate::fixtures::altered::Altered;
 use crate::fixtures::calls::{Calls, Move as CallMove, REFUSED};
 use crate::fixtures::door::{Door, Doors, Move as DoorMove};
 use crate::fixtures::orders::{Move as OrderMove, Order, Orders, PAID};
@@ -23,6 +26,9 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     a_state_in_between_is_seen(log);
     another_move_lands_first(log);
     a_send_its_receiver_refuses(log);
+    a_send_no_rule_reaches(log);
+    a_send_only_a_liveness_rule_reaches(log);
+    a_false_send_under_a_limit(log);
     println!(
         "not yet, so S-WORK-12 is not met in full: apps through the one step and the proofs over solver terms wait on \
          one-step and quint-skin; the control app's stale-Bring spec and a v1 drop_ok porting to journal-only wait with \
@@ -306,4 +312,180 @@ fn a_send_its_receiver_refuses(log: &mut Log) {
             found.refused_sends.len()
         ),
     );
+}
+
+/// Room for all of it.
+fn enough() -> Budget {
+    Budget {
+        max_depth: Levels(u64::MAX),
+        states_per_rule: Count(u64::MAX),
+        states_per_app: Count(u64::MAX),
+        bytes_per_state: BYTES_PER_EXPLORED_STATE.value(),
+    }
+}
+
+fn rule_on(record_type: usize, kind: RuleKind) -> RuleFacts {
+    RuleFacts {
+        name: "says_nothing_of_the_sends".to_string(),
+        kind,
+        mentions: vec![record_type],
+        compares: vec![],
+    }
+}
+
+/// A send's claim does not wait for a rule to name its types. An app whose rules speak only of a type no
+/// message reaches, or that has no rule at all, still gets the run where a receiver refuses its send.
+fn a_send_no_rule_reaches(log: &mut Log) {
+    let claims = Calls { journal_only: false };
+    let unconnected = 2;
+    for (at, rules) in [
+        (
+            "a rule on an unconnected type",
+            vec![rule_on(unconnected, RuleKind::Safety)],
+        ),
+        ("no rule", Vec::new()),
+    ] {
+        let report = explore_app(&Altered::with_rules(claims, &["Other"], rules), &enough());
+        let found = match &report.sends[..] {
+            [send] => match &send.ending {
+                Ending::SendRefused(run) => ends_refused(&claims, &run.start, &run.moves),
+                _ => false,
+            },
+            _ => false,
+        };
+        log.check(
+            found,
+            format!(
+                "calls, {at}: a false send is returned as false, on a run that replays: {:?}",
+                report.sends.iter().map(|send| send.ending_line()).collect::<Vec<_>>()
+            ),
+        );
+        let printed = report.sends.iter().map(ToString::to_string).collect::<String>();
+        log.check(
+            printed.contains("the sends of Caller, Seat: false")
+                && printed.contains("2 records of Caller")
+                && printed.contains("2 records of Seat"),
+            format!("calls, {at}: the search is named for the types it holds, with its bounds:\n{printed}"),
+        );
+        log.check(
+            report.rules.iter().all(|rule| rule.ending == Ending::Exhausted),
+            format!("calls, {at}: the rule on another type stands on its own"),
+        );
+    }
+
+    let noted = Calls { journal_only: true };
+    let rules = vec![rule_on(unconnected, RuleKind::Safety)];
+    let report = explore_app(&Altered::with_rules(noted, &["Other"], rules), &enough());
+    log.check(
+        matches!(
+            &report.sends[..],
+            [send] if send.ending == Ending::Exhausted && !send.refused_sends.is_empty()
+        ),
+        "calls: a journal-only send no rule reaches makes no claim, and its runs are kept to show",
+    );
+
+    let small = Budget {
+        states_per_rule: Count(10),
+        ..enough()
+    };
+    let report = explore_app(&Altered::with_rules(noted, &["Other"], Vec::new()), &small);
+    log.check(
+        report
+            .out_of_budget()
+            .is_some_and(|(name, _)| name == "the sends of Caller, Seat"),
+        format!(
+            "calls: that search is under the same budgets, and refused by name: {:?}",
+            report.out_of_budget()
+        ),
+    );
+    let rules = vec![rule_on(unconnected, RuleKind::Safety)];
+    let altered = Altered::with_rules(noted, &["Other"], rules);
+    let spent = explore_app(&altered, &enough()).rules[0].spent();
+    let room = 4;
+    let total = Budget {
+        states_per_app: Count(spent + room),
+        ..enough()
+    };
+    let report = explore_app(&altered, &total);
+    log.check(
+        report.out_of_budget() == Some(("the sends of Caller, Seat", BudgetKind::StatesPerApp))
+            && matches!(&report.sends[..], [send] if send.bounds.max_states == Count(room)),
+        format!(
+            "calls: it has only what the rules left of the app's total, {room} of {}: {:?}",
+            spent + room,
+            report.out_of_budget()
+        ),
+    );
+    log.check(
+        explore_app(&claims, &enough()).sends.is_empty(),
+        "calls: where a rule's search holds the types, there is no second search",
+    );
+}
+
+/// A liveness rule's search reads the claims of the sends it holds, as a safety rule's does.
+fn a_send_only_a_liveness_rule_reaches(log: &mut Log) {
+    let claims = Calls { journal_only: false };
+    let rules = vec![rule_on(0, RuleKind::Liveness)];
+    let report = explore_app(&Altered::with_rules(claims, &[], rules), &enough());
+    let found = match &report.rules[..] {
+        [rule] => match &rule.ending {
+            Ending::SendRefused(run) => ends_refused(&claims, &run.start, &run.moves),
+            _ => false,
+        },
+        _ => false,
+    };
+    log.check(
+        found && report.sends.is_empty(),
+        format!(
+            "calls: a liveness rule's search returns a false send as false: {:?}",
+            report.rules.iter().map(|rule| rule.ending_line()).collect::<Vec<_>>()
+        ),
+    );
+}
+
+/// A run is what the search is for, so one found before a limit stops the search is still returned as
+/// false, and a search that stopped before it finds no such thing.
+fn a_false_send_under_a_limit(log: &mut Log) {
+    let claims = Calls { journal_only: false };
+    let facts = claims.facts();
+    let answered_means_called = 2;
+    let instance = instance_for(&facts, &facts.rules[answered_means_called]);
+    for shortcut in [Shortcut::None, Shortcut::Renaming] {
+        let run_with =
+            |limits: &SearchLimits| search(&claims, &instance, Some(answered_means_called), shortcut, limits).report;
+        let at_depth = |depth: u64| {
+            run_with(&SearchLimits {
+                max_depth: Levels(depth),
+                ..no_limits()
+            })
+        };
+        let at = format!("calls ({shortcut:?})");
+        log.check(
+            at_depth(1).ending == Ending::HitDepthBound,
+            format!("{at}: stopped before its receiver is asked, there is nothing to return"),
+        );
+        log.check(
+            matches!(&at_depth(2).ending, Ending::SendRefused(run) if ends_refused(&claims, &run.start, &run.moves)),
+            format!("{at}: stopped by the depth bound after a false send, it is returned as false"),
+        );
+        let moves = run_with(&no_limits()).tried;
+        let (mut cut_before, mut cut_after) = (0, 0);
+        for budget in (2..).map(|power| 1_u64 << power).take_while(|budget| *budget < moves) {
+            let report = run_with(&SearchLimits {
+                max_states: Count(budget),
+                ..no_limits()
+            });
+            match &report.ending {
+                Ending::SendRefused(run) if ends_refused(&claims, &run.start, &run.moves) => cut_after += 1,
+                Ending::RanOutOfBudget(_) if report.refused_sends.is_empty() => cut_before += 1,
+                other => log.check(false, format!("{at}: with a budget of {budget}, it ended {other:?}")),
+            }
+        }
+        log.check(
+            cut_before > 0 && cut_after > 0,
+            format!(
+                "{at}: stopped by its budget, it is false once it has found a false send, {cut_after} times, and not before, {cut_before} times"
+            ),
+        );
+    }
 }

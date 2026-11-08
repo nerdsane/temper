@@ -15,6 +15,8 @@ cross-drops-first-moves                 refutes Witness.CrossDropsFirstMoves
 cross-checks-one-record                 refutes Witness.CrossChecksOneRecord
 liveness-without-outline-counts         refutes Witness.LivenessWithoutOutlineCounts
 liveness-drops-give-up                  refutes Witness.LivenessDropsGiveUp
+liveness-asks-one-path                  refutes Witness.LivenessAsksOnePath
+liveness-reads-every-record-as-one      refutes Witness.LivenessReadsEveryRecordAsOne
 liveness-drops-arming                   refutes Witness.LivenessDropsArming
 step-skips-the-guard                    refutes Witness.StepSkipsTheGuard
 step-skips-source-statuses              refutes Witness.StepSkipsSourceStatuses
@@ -36,6 +38,13 @@ initial-values-ignored-on-both-sides    real-runs
 put-row-ignores-the-type                real-runs
 a-commit-drops-the-queue                real-runs
 give-up-goes-to-record-zero             real-runs
+give-up-runs-on-the-target              real-runs
+give-up-needs-nothing-due               real-runs
+timer-give-up-runs-its-fire             real-runs
+timer-due-is-read-before-the-move       real-runs
+timer-due-loses-the-commit-time         real-runs
+message-outcome-is-dropped              real-runs
+message-outcome-swaps-its-paths         real-runs
 a-fire-loses-its-time                   real-runs
 single-record-claim-only-at-the-start   real-runs
 single-record-claim-only-record-zero    real-runs

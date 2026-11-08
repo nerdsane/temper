@@ -118,7 +118,7 @@ fi
 
 # ---- the real runs ----
 run_code=0
-report="$(cargo run -q --locked -p temper-sim --bin assertion-report 2>&1)" || run_code=$?
+report="$(cargo run -q --locked -p temper-sim --bin temper-sim 2>&1)" || run_code=$?
 case "$run_code" in
     0) ;;
     1)
