@@ -38,6 +38,8 @@ pub struct Slot {
     last_checkpoint_ms: AtomicU64,
     /// This actor has left the node, and what is still running here may not touch it.
     closed: AtomicBool,
+    /// Each key written here, with the commit it went into.
+    pub written: Mutex<Vec<(u64, Vec<u8>)>>,
 }
 
 /// What a commit reports.
@@ -62,6 +64,7 @@ impl Slot {
             capturer: Mutex::new(capturer),
             last_checkpoint_ms: AtomicU64::new(0),
             closed: AtomicBool::new(false),
+            written: Mutex::new(vec![]),
         }
     }
     /// Work still holding this slot may not start anything new on it.
