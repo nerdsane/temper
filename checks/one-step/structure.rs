@@ -28,6 +28,7 @@
 //! could not run, as in `reading.rs`.
 
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
@@ -102,6 +103,8 @@ struct Place<'a> {
 /// Runs the compiler's dump of one crate and walks it, which for a big crate is far too much to hold.
 /// Returns how many functions it saw.
 fn read_dump(ws: &Workspace, krate: &Crate, built: &Path, visit: &mut dyn FnMut(&Place<'_>)) -> Result<usize> {
+    // In a file, since a pipe nobody reads while the dump comes out would stop the dump.
+    let said = built.join("dump-said");
     let mut command = Command::new("cargo");
     command
         .args(["rustc", "-q", "--locked", "--profile", "check", "-p", &krate.name])
@@ -110,7 +113,7 @@ fn read_dump(ws: &Workspace, krate: &Crate, built: &Path, visit: &mut dyn FnMut(
         .env("CARGO_TARGET_DIR", built.join("dump"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::from(File::create(&said).map_err(|e| format!("{}: {e}", said.display()))?));
     if krate.dir.join("src/lib.rs").exists() {
         command.arg("--lib");
     } else {
@@ -153,9 +156,9 @@ fn read_dump(ws: &Workspace, krate: &Crate, built: &Path, visit: &mut dyn FnMut(
             span: &span,
         });
     }
-    let waited = child.wait_with_output().map_err(|e| format!("cargo rustc: {e}"))?;
-    if !waited.status.success() {
-        let stderr = String::from_utf8_lossy(&waited.stderr);
+    let status = child.wait().map_err(|e| format!("cargo rustc: {e}"))?;
+    if !status.success() {
+        let stderr = std::fs::read_to_string(&said).unwrap_or_default();
         return Err(format!("{} did not compile: {stderr}", krate.name));
     }
     Ok(functions)
