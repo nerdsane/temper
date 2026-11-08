@@ -89,16 +89,16 @@ fn hex_of_opaque(opaque: &OpaqueId) -> String {
 
 /// Whether this text is a tenant's key prefix, and whether it is an app's: what [`ScopeHandle`] writes.
 fn is_scope_prefix(text: &str, wants_app: bool) -> bool {
-    let Some((tenant, app)) = text.strip_prefix('t').and_then(|rest| rest.split_once('-')) else {
+    let Some((tenant, after)) = text.strip_prefix('t').and_then(|rest| rest.split_once('-')) else {
         return false;
     };
-    let app_is_well_formed = if wants_app {
-        let bits = app.strip_prefix('a').and_then(|rest| rest.strip_suffix('-'));
+    let after_is_well_formed = if wants_app {
+        let bits = after.strip_prefix('a').and_then(|rest| rest.strip_suffix('-'));
         bits.and_then(id_bits).is_some()
     } else {
-        app.is_empty()
+        after.is_empty()
     };
-    id_bits(tenant).is_some() && app_is_well_formed
+    id_bits(tenant).is_some() && after_is_well_formed
 }
 
 impl KeyId {

@@ -32,7 +32,7 @@ use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Refusal, StepOutcome, TransitionTable, step};
 
-use crate::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, Reader, log_key, put_count, put_text, read_value, write_value};
+use crate::log::{LOG_PREFIX, Reader, log_key, put_count, put_schema_version, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
@@ -297,7 +297,7 @@ impl CommitRecord {
     /// The value of this commit's row.
     pub fn to_row(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
-        LOG_SCHEMA_VERSION.encode(&mut out);
+        put_schema_version(&mut out);
         self.position.encode(&mut out);
         put_text(self.action.as_str(), &mut out);
         out.push(cause_tag(self.cause));
@@ -322,13 +322,11 @@ impl CommitRecord {
     /// Reads a commit from its row's value.
     pub fn from_row(row: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(row);
-        let misread = |reading| MachineError::from(InputError::Malformed { reading });
-        if reader.number()? != LOG_SCHEMA_VERSION {
-            return Err(misread("a commit row's schema version"));
-        }
+        reader.schema_version()?;
         let position = reader.number()?;
         let action = reader.name()?;
         let cause = cause_from_tag(reader.byte()?)?;
+        let misread = |reading| MachineError::from(InputError::Malformed { reading });
         let Value::Principal(principal) = read_value(&mut reader)? else {
             return Err(misread("a commit's principal"));
         };
