@@ -89,7 +89,8 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   soundness proof can catch, so they must break the agreement with the Rust checker instead. The same agent
   wrote these plants and the proofs: no other agent has tried them yet, as AGENTS.md asks. `plants/rust.py`
   plants bugs in the Rust the same way (`plants_rust.out`): the first 102 are the independent check's, and
-  the agent that wrote the cases wrote the rest.
+  the agent that wrote the cases wrote the rest. With `--gate` it holds them to what `checks/43-small-checker`
+  runs, with no Lean (`plants_gate.out`), along with what only the gate reads, from an audit of it.
 
 ## What's assumed
 
@@ -151,8 +152,9 @@ Verus can say there are no others.
   by-hand row is held to the Rust only by the cases: `check.sh` fails if `trans`'s middle-term check is
   deleted from `apply.rs`, because a refused proof and a case both reach it. A change no case reaches goes
   unseen, and `plants/rust.py` only tells which of its plants those are.
-- **The gate doesn't run these.** `check.sh` runs both checkers, by hand. No `covers` line claims C-12, and
-  its row stays not met.
+- **The gate runs these only where it has Lean.** `checks/49-lean-checker` runs `check.sh`, and a machine with
+  no Lean can't pass it. So `checks/43-small-checker` also holds the Rust checker to every case here, with no
+  Lean, though only `check.sh` holds the two to each other.
 - **The two tables are one only where the data is.** `Rows.lean` comes from the Rust table's schema rows,
   and `check.sh` fails if they are stale. The by-hand rows follow the Rust code as read.
 - **Lemmas between questions.** Lean checks a cited lemma's proof again under the citing question's
@@ -173,6 +175,7 @@ aren't on `PATH`.
 LEAN_BIN=... ./check.sh             # builds everything, runs both checkers, writes axioms.out (a minute)
 LEAN_BIN=... plants/run.py          # runs the plants, writes plants.out (several minutes)
 plants/rust.py --workers 4          # plants bugs in the Rust, on a copy of HEAD, writes plants_rust.out
+plants/rust.py --gate --workers 4   # the same, each held to checks/43-small-checker, writes plants_gate.out
 python3 -I translate/both.py <proof-gate>   # writes Replay/ and both.out, with the Rust checker's verdicts
 python3 -I translate/rows_from_table.py <table.rs>   # writes Rows.lean, RuleTable.lean and Axioms.lean
 proof-gate translate <question> --cvc5 <path>   # a question's proof, for stored/
