@@ -7,6 +7,8 @@ use std::process::ExitCode;
 
 #[path = "../../../scenarios/host/conformance/mod.rs"]
 mod host_conformance;
+#[path = "../../../scenarios/kernel/confirmed-outcomes/mod.rs"]
+mod kernel_confirmed_outcomes;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
@@ -43,6 +45,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .iter()
         .chain(host_conformance::SCENARIOS)
         .chain(sim_trace_check::SCENARIOS)
+        .chain(kernel_confirmed_outcomes::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

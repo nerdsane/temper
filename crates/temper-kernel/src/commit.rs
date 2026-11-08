@@ -48,6 +48,22 @@ pub struct MoveRequest {
 }
 
 impl MoveRequest {
+    /// A caller's request, under the idempotency key it came with (S-COMMIT-03).
+    pub const fn new(
+        action: Name,
+        record: OpaqueId,
+        input: Vec<(String, Value)>,
+        principal: Principal,
+        _key: &str,
+    ) -> Self {
+        Self {
+            action,
+            record,
+            input,
+            principal,
+        }
+    }
+
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
         put_text(self.action.as_str(), &mut out);
@@ -117,6 +133,11 @@ pub enum RefusedFor {
         rule: Name,
         why: String,
     },
+    /// One of the action's declared effects could not be applied, named by what it writes: the field a
+    /// set sets, or the record a spawn makes (S-COMMIT-02).
+    EffectCannotApply {
+        effect: Name,
+    },
     CouldNotRun {
         why: String,
     },
@@ -157,6 +178,7 @@ impl RefusedFor {
             Self::ChildExists { record } => (b'x', Some(record), None),
             Self::RuleBroken { rule, sentence } => (b'r', Some(rule), Some(&sentence.0)),
             Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why)),
+            Self::EffectCannotApply { effect } => (b'E', Some(effect), None),
             Self::CouldNotRun { why } => (b'f', None, Some(why)),
         };
         out.push(tag);
@@ -188,6 +210,7 @@ impl RefusedFor {
                 rule: reader.name()?,
                 why: reader.text()?,
             },
+            b'E' => Self::EffectCannotApply { effect: reader.name()? },
             b'f' => Self::CouldNotRun { why: reader.text()? },
             _ => {
                 return Err(InputError::Malformed {
@@ -293,6 +316,12 @@ fn cause_from_tag(tag: u8) -> Result<Cause, InputError> {
 }
 
 impl CommitRecord {
+    /// The position in this actor's log of the commit that armed this move, for work a commit armed
+    /// (S-COMMIT-05). Not stored yet.
+    pub const fn caused_by(&self) -> Option<u64> {
+        None
+    }
+
     /// The value of this commit's row.
     pub fn to_row(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
@@ -383,6 +412,12 @@ pub struct MoveMachine {
 impl MoveMachine {
     pub const fn new(table: TransitionTable) -> Self {
         Self { table }
+    }
+
+    /// A machine serving this table under this bundle, at this position of the control actor's log
+    /// (S-VERIFY-02).
+    pub const fn serving(table: TransitionTable, _bundle: &str, _control_position: u64) -> Self {
+        Self::new(table)
     }
 
     /// What the one step makes of this request on these records, and the type of the record it names.

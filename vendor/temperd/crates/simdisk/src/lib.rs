@@ -78,6 +78,10 @@ struct State {
     refused: u64,
     /// Those that were plain file writes, since the last time someone asked.
     refused_files: u64,
+    /// Reads of a file fail, as a drive's can, until this is switched off.
+    reads_fail: bool,
+    /// Reads that failed so, since the last time someone asked.
+    failed_reads: u64,
 }
 
 /// What a power loss left behind.
@@ -271,6 +275,15 @@ impl SimDisk {
             }
         }
         changed
+    }
+    /// From now on a read of a file fails with an I/O error, until this is switched off. What SQLite
+    /// holds in its own cache it does not read, so only what it has to fetch fails.
+    pub fn fail_reads(&self, on: bool) {
+        self.inner.lock().reads_fail = on;
+    }
+    /// How many reads failed so since the last time someone asked.
+    pub fn take_failed_reads(&self) -> u64 {
+        std::mem::take(&mut self.inner.lock().failed_reads)
     }
     /// The disk is full but for `room` more bytes, or with `None` has all it wants again. Whatever
     /// fills it is not the node's, so what the node frees gives no room back, and it stays so through
@@ -564,6 +577,10 @@ unsafe extern "C" fn x_read(
     let out = unsafe { std::slice::from_raw_parts_mut(buf.cast::<u8>(), amount as usize) };
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
+            if state.reads_fail {
+                state.failed_reads += 1;
+                return ffi::SQLITE_IOERR_READ;
+            }
             let Some(file) = state.files.get(path) else {
                 return ffi::SQLITE_IOERR;
             };

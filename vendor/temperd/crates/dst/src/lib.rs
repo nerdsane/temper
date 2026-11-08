@@ -223,6 +223,8 @@ pub enum Step {
     CorruptDisk(u64, u64),
     /// The last of these bytes changes where they first lie in each file of this node's disk, but its logs.
     CorruptDiskBytes(u64, Vec<u8>),
+    /// From now on reads of this node's disk fail, or they stop failing.
+    FailReads(u64, bool),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -273,6 +275,8 @@ pub enum Harm {
     DiskFull,
     /// A byte of a node's disk changed where it lay.
     DiskCorrupted,
+    /// A read of a node's disk failed.
+    ReadFailed,
 }
 
 /// One piece of harm, at which step of the run, on which node, and whether it hit that node during
@@ -1402,6 +1406,15 @@ impl<A: Actor> Cluster<A> {
             Step::NetSplit(side) => self.net_split(side),
             Step::NetHold(frame, until_ms) => self.net.hold(frame, until_ms),
             Step::NetAnswer(stream) => self.net_answer(stream),
+            Step::FailReads(n, on) => {
+                let disk = self.disks.get(&n).ok_or("node never booted")?.clone();
+                disk.fail_reads(on);
+                if disk.take_failed_reads() > 0 {
+                    self.coverage.insert("a read of a disk failed");
+                    self.harmed(n, Harm::ReadFailed);
+                }
+                Ok(())
+            }
             Step::FillDisk(n, room) => {
                 self.coverage.insert("a disk filled or got its room back");
                 let room = room.map(|room| usize::try_from(room).unwrap_or(usize::MAX));
