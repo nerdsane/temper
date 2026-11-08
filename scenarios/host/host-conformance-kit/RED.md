@@ -1,6 +1,102 @@
 # Red
 
-S-LOG-06's kit. Each failure below is the line `temper-v2 dst` printed on a clean tree at the commit it names, with the seed run twice to one trace. Seeds run under the condition `Condition::of_seed` draws: seed mod 6 gives torn reads and writes (0), crashes mid-append (1), faults through recovery (2), a full disk (3), a slow store (4) and a slow network (5).
+S-LOG-06's kit. Each failure below is the line `temper-v2 dst` printed on a clean tree at the commit it names. Seeds run under the condition `Condition::of_seed` draws: seed mod 6 gives torn reads and writes (0), crashes mid-append (1), faults through recovery (2), a full disk (3), a slow store (4) and a slow network (5).
+
+## The kit as it stands
+
+These are the first failures of the kit as it stands at 9b336fa. Since each commit below, nothing under `scenarios/` or in the scenarios crate has changed but another scenario's own file, and the runs are `temper-v2 dst <names> --seeds 6` on a clean tree, whose results the workspace keeps by commit.
+
+The pinned copy keeps these facts, so a scenario for one passes as soon as it is written. As the entry says, a kit scenario's first failure is against a patch of the pinned copy with that fact removed, which stands in for red and is also its plant. Each patch is on this branch, a later commit takes it back, and together they change nothing. `git show <commit>` gives the patch.
+
+| Commit | The pinned copy without |
+| --- | --- |
+| 2002447 | the seam's node part behind a commit: a give-up unrecorded, a barrier that never settles, a lease state of Unknown, no members, a pin ignored, no lost-ownership signal, no commit heard, a page of the whole prefix, and no database as of a time |
+| 7b9b31c | one handler at a time per actor on a node |
+| 253149c | the ownership check at the reply: a holder it refuses still releases its reply and sends |
+| 4a30143 | all or nothing: a handler or a due timer's run that returned an error still commits what it wrote |
+| 20d162d | a reply from a handler that wrote nothing waiting: it leaves at once, durable and owned or not |
+| 50f0097 | every answered write in every later restore: a reply leaves before its file is in the bucket |
+| 4ee113f | no restore after a later holder's first snapshot holding what a replaced holder wrote: a restore takes the epoch with the most files |
+| 0c15177 | a lost node's actors being taken over: a peer's lease never runs out |
+| f22dcbf | a timer delivered on an unloaded actor, a blocked reply typed unknown, a send that leaves, a list's last row, and drain |
+| 89d0906 | each handler seeing its holder's earlier writes before they are durable: a handler reads only what is durable, a page of rows included |
+| a10869c | every reply passing the ownership check, a handler that wrote nothing included: a fence lets such a reply go, and a holder replaced while unloaded is told at its start hook that it owns the actor (9a283fb, with the trace check (1262b0c) and the harness's audit no longer judging a reply, so the scenario's own assertion is seen) |
+| ab34359 | a restore being a whole prefix with no hole: it carries on past a missing file |
+| 3e6e400 | every answered write in every later restore: a restore takes the newest epoch, whether or not it starts with a snapshot |
+| 8edabef | a late write that lands after the claim and before the listing being in the first snapshot, with no failure: a listing shows only what landed by the claim |
+| 3ca2c99 | a late write that lands after the claim and before the listing being in the first snapshot, with the next holder failing first: past a failed claimant, a listing leaves out what landed after the claim |
+| a765826 | a cached snapshot staying among its own epoch's files: a restore reads the newest snapshot of any epoch, a replaced holder's included |
+| 325e496 | an earlier epoch's files being deleted only behind a later holder's stored first snapshot: they go once a new holder has restored from them |
+| f988782 | a write restored while the fence drops its send still having its message sent, from its commit: a restore drops the timers it brought |
+| 6eb3ecb | a start hook that runs before an actor serves: a node says nothing of it |
+| b22aa43 | a start hook's recheck and its read of the pointer: a holder found replaced is told it owns the actor, and no pointer is read |
+| 654d0ce | a run's conditions being told: a torn read, a full disk, a slow store and a slow network never count as having bitten |
+| f664f02 | the same answers: a page of a large prefix drops its last row |
+| 917b181 | a commit's sends never leaving before it is durable, a due timer's run included: they leave when it commits (0aacc2a, with the trace check no longer judging a send, so each scenario's own assertion is seen) |
+| cb232b9 | the same, with the harness's audit no longer judging when a send leaves (379de88), and the scenario as it stands |
+| d03061e | a write it cannot make ending typed: a reply is released for a write that hit a full disk and never landed (8f7c464, with the harness's audit no longer judging a reply, so the scenario's own assertion is seen) |
+
+scenario=kit_a_run_that_ran_nothing_fails seed=3 commit=654d0ce0aa96850147db667fb55bb62ddfdf8c7b assertion=a run that did run failed the kit's verdict: under FullDisk: no write met a full disk: nothing tested
+scenario=kit_all_or_nothing seed=0 commit=4a301438a14b0a62e81d4c69cc671b95b3c1079c assertion=transition 101: under TornReadsAndWrites: c has a restorable timer at 240 and no stored entry covers it
+scenario=kit_answered_writes_are_in_every_later_restore seed=1 commit=50f00974bffe49f4acbed37ec6c7a6a2f11c6ce6 assertion=transition 255: under CrashesMidAppend: trace check: G-RECHECK is broken: Hold { holder: Holder { node: 2, boot: 1 }, actor: "c", epoch: 1 } let ticket 4 go, in file Some(2), on a read that reached the store before it
+scenario=kit_barrier_tells_adopted_or_cannot_reply seed=1 commit=20024472f5987cdab95cf37386fccd31884b0fb5 assertion=under CrashesMidAppend: node 1 stalled past its lease and the other nodes adopted, and the barrier never settled
+scenario=kit_blocked_reply_is_a_typed_unknown seed=1 commit=f22dcbfe7083b816663b8868af3681dc6909a3d9 assertion=transition 347: under CrashesMidAppend: trace check: G-ACK is broken: node 1 answered message 4, and no check let it go
+scenario=kit_cached_snapshot_stays_in_its_epoch seed=1 commit=a765826d4c5a3d0d43e44512ae8447d6415955b7 assertion=transition 599: under CrashesMidAppend: trace check: G-LOAD is broken: Hold { holder: Holder { node: 3, boot: 2 }, actor: "held-1", epoch: 3 } restored epoch 2 through file 10: it held 2 at the claim, 2 now
+scenario=kit_drain_hands_actors_on seed=1 commit=f22dcbfe7083b816663b8868af3681dc6909a3d9 assertion=under CrashesMidAppend: node 1 was drained and still holds held-1
+scenario=kit_earlier_epochs_outlast_the_next_first_snapshot seed=1 commit=325e4969d0fdecabd66cfd59aee07035d30e0b85 assertion=transition 677: under CrashesMidAppend: trace check: G-LOAD is broken: Hold { holder: Holder { node: 3, boot: 1 }, actor: "held-2", epoch: 3 } began as a new actor, and epoch 1 has a stored first file
+scenario=kit_failed_timer_run_commits_nothing seed=1 commit=4a301438a14b0a62e81d4c69cc671b95b3c1079c assertion=transition 81489: under CrashesMidAppend: failing-timer on node 2 holds what a timer's failed run wrote
+scenario=kit_full_disk_refuses_writes_and_recovers seed=1 commit=d03061e7b7185ca3c2eae2b885835e08010e7022 assertion=transition 127: write 2 was answered with every disk full, so it never landed
+scenario=kit_handler_sees_its_holders_earlier_writes seed=1 commit=89d0906321615160e162792481733e640d1c8391 assertion=under CrashesMidAppend: read 1099511627779 ran after write 1099511627778 on the same holder and saw [1099511627777], without it
+scenario=kit_holder_replaced_while_unloaded_answers_nothing seed=1 commit=a10869c9b56329df1ef149c1676dd94b4100bdbc assertion=transition 693: under CrashesMidAppend: a replaced holder's reply to 1099511627780 reached its caller
+scenario=kit_late_write_is_in_the_first_snapshot seed=1 commit=8edabef6e2de3e5ba055e907762a81d850849e00 assertion=under CrashesMidAppend: Serves: write 1099511627779 landed before node 3 listed held-1, and its restore holds [1099511627777]
+scenario=kit_late_write_is_in_the_first_snapshot seed=1 commit=3ca2c99c3cca1f538f6c15cedbfe673cce1ccffd assertion=transition 787: under CrashesMidAppend: trace check: G-LOAD is broken: Hold { holder: Holder { node: 3, boot: 2 }, actor: "held-2", epoch: 3 } restored epoch 1 through file 2: it held 3 at the claim, 3 now
+scenario=kit_lease_state_and_revocation seed=1 commit=20024472f5987cdab95cf37386fccd31884b0fb5 assertion=under CrashesMidAppend: node 1 says its lease is Unknown
+scenario=kit_list_reads_one_page seed=1 commit=20024472f5987cdab95cf37386fccd31884b0fb5 assertion=under CrashesMidAppend: a page of at most 100 gave 5000 rows
+scenario=kit_lost_node_actors_are_taken_over seed=1 commit=0c15177a73ffd272e42cd48f75d1f155ac27a289 assertion=under CrashesMidAppend: node 1 died and in 11334635 ms nothing took over ["pending-loaded", "pending-idle"]
+scenario=kit_lost_ownership_signal seed=1 commit=20024472f5987cdab95cf37386fccd31884b0fb5 assertion=under CrashesMidAppend: 8 holders stalled past a takeover, and no signal told any of them
+scenario=kit_machine_commits_a_give_ups_outcome seed=1 commit=20024472f5987cdab95cf37386fccd31884b0fb5 assertion=under CrashesMidAppend: a timer out of retries: a record is not there, and the machine's transaction last read Some(" | ")
+scenario=kit_membership_and_placement seed=1 commit=20024472f5987cdab95cf37386fccd31884b0fb5 assertion=under CrashesMidAppend: node 1 counts [] as members, with all of [1, 2, 3] up
+scenario=kit_no_restore_holds_replaced_writes_after_first_snapshot seed=1 commit=4ee113f621000365ecfa28b4a42521c7e42ea877 assertion=transition 437: under CrashesMidAppend: trace check: G-LOAD is broken: Hold { holder: Holder { node: 3, boot: 2 }, actor: "held-1", epoch: 3 } restored from epoch 1, and epoch 2 has a stored first file
+scenario=kit_node_task_gets_its_go_ahead seed=1 commit=50f00974bffe49f4acbed37ec6c7a6a2f11c6ce6 assertion=transition 264: under CrashesMidAppend: trace check: G-RECHECK is broken: Hold { holder: Holder { node: 2, boot: 1 }, actor: "held-1", epoch: 1 } let ticket 4 go, in file Some(3), on a read that reached the store before it
+scenario=kit_one_handler_at_a_time seed=1 commit=7b9b31c7fd44337128e0b043af7f874963129109 assertion=transition 131: under CrashesMidAppend: trace check: Serving is broken: Hold { holder: Holder { node: 1, boot: 1 }, actor: "one-at-a-time", epoch: 1 } started a run with another one open
+scenario=kit_point_in_time_read_and_actor_from_image seed=1 commit=20024472f5987cdab95cf37386fccd31884b0fb5 assertion=under CrashesMidAppend: the stored files gave no database as of 15493 ms
+scenario=kit_read_only_reply_over_a_lost_write seed=1 commit=20d162d395255ece6456dc7c1b543b357ade0590 assertion=transition 252: under CrashesMidAppend: trace check: G-ACK is broken: node 1 answered message 5, and no check let it go
+scenario=kit_read_only_reply_waits seed=1 commit=20d162d395255ece6456dc7c1b543b357ade0590 assertion=transition 252: under CrashesMidAppend: trace check: G-ACK is broken: node 1 answered message 5, and no check let it go
+scenario=kit_reads_keep_their_page_cache seed=1 commit=20024472f5987cdab95cf37386fccd31884b0fb5 assertion=64 reads of a warm actor cost its disk 12992 reads, and one cold read cost 626
+scenario=kit_replaced_holder_keeps_no_reply_or_send seed=1 commit=253149c3dc2d30ce1ac26f466cf869217415fb98 assertion=transition 347: under CrashesMidAppend: trace check: G-RECHECK is broken: Hold { holder: Holder { node: 1, boot: 1 }, actor: "held-1", epoch: 1 } let outcomes go on a read that found Some(EpochRecord { owner: Some(Holder { node: 3, boot: 1 }), epoch: 2 })
+scenario=kit_restore_is_a_whole_prefix seed=1 commit=ab343592d54e8441630b8c2b164faf6c639e148b assertion=under CrashesMidAppend: a restore of held-1 on node 3 holds what filled spot 1500 without what filled spot 10, which came before it
+scenario=kit_restore_starts_from_a_first_snapshot seed=1 commit=3e6e400f0a00a58a0745d3c3f561f087d1f34874 assertion=transition 694: under CrashesMidAppend: trace check: G-LOAD is broken: Hold { holder: Holder { node: 3, boot: 1 }, actor: "held-2", epoch: 3 } began as a new actor, and epoch 1 has a stored first file
+scenario=kit_restored_write_still_sends_its_message seed=1 commit=f9887820f3f51992d8e5c6cbe8ab34bec326fe52 assertion=under CrashesMidAppend: Serves: write 1099511627779 of held-1 was restored while the fence dropped its send, and its message was never sent
+scenario=kit_same_answers_under_every_condition seed=0 commit=f664f0256f35ecc3435dcda10d595100b6dc79e4 assertion=under TornReadsAndWrites: a read answered Some("1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31"), not "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32"
+scenario=kit_send_to_another_apps_actor seed=1 commit=f22dcbfe7083b816663b8868af3681dc6909a3d9 assertion=under CrashesMidAppend: 393 sends were answered, and none committed on the other app's actor
+scenario=kit_send_waits_for_its_commit seed=1 commit=cb232b9d2a84ea263e409365b826f2f8ed5662a7 assertion=under CrashesMidAppend: position 1 of held-1 names two commits at the receiver: ["1099511627778", "1099511627779"], and a takeover lost write 1099511627778
+scenario=kit_start_hook_finds_its_holder_replaced seed=1 commit=b22aa43fb74fdd1cd267f5d03ee724ec21049e66 assertion=under CrashesMidAppend: node 2's start hook found it still owns held-2, with the owner record moved on
+scenario=kit_start_hook_reads_the_pointer_where_it_is_held seed=1 commit=b22aa43fb74fdd1cd267f5d03ee724ec21049e66 assertion=under CrashesMidAppend: once it was set, the hook of an actor away from the control actor's holder read None of the pointer, not 7
+scenario=kit_start_hook_runs_before_an_actor_serves seed=1 commit=6eb3ecbde86e6b96d88ddead9732046140aeb625 assertion=transition 71: under CrashesMidAppend: a handler started for hooked-app/control on node 1 at epoch 1, and no start hook had run
+scenario=kit_task_hears_a_timer_runs_commit seed=1 commit=20024472f5987cdab95cf37386fccd31884b0fb5 assertion=under CrashesMidAppend: a timer of held-1 ran and its commit is durable, and the task heard nothing
+scenario=kit_task_hears_each_confirmed_commit seed=1 commit=20024472f5987cdab95cf37386fccd31884b0fb5 assertion=under CrashesMidAppend: 8 commits were confirmed, and the task heard 0
+scenario=kit_timer_give_up_is_recorded seed=1 commit=20024472f5987cdab95cf37386fccd31884b0fb5 assertion=under CrashesMidAppend: a timer out of retries is gone, and no record of it can be read
+scenario=kit_timer_is_delivered_while_set seed=1 commit=f22dcbfe7083b816663b8868af3681dc6909a3d9 assertion=under CrashesMidAppend: timers set and answered that never ran: ["t1", "t2", "t3"], in 11871561 ms
+scenario=kit_timer_run_waits_behind_the_fence seed=1 commit=917b1813b45e730a3e0f4bed7da06311587755ed assertion=under CrashesMidAppend: write 1099511627778's timer sent its message with what it wrote still held back from the bucket
+scenario=kit_unload_or_pin seed=1 commit=20024472f5987cdab95cf37386fccd31884b0fb5 assertion=under CrashesMidAppend: node 1 pinned held-1 and let it go when it went idle
+
+Where the harness's audit or the trace check sees the defect first, the assertion is theirs: they end the run there, so on those seeds the scenario's own check never got to look.
+
+### Failing with no stand-in
+
+At 9b336fa, with no patch at all, these two still fail. Each is against the trace check, on the kit's own steps, and neither has passed yet on all its seeds as the kit stands: `kit_failed_timer_run_commits_nothing` under torn reads and writes, and `kit_point_in_time_read_and_actor_from_image` on every seed run. On 12 seeds at c80210b, seed 6 also failed `kit_late_write_is_in_the_first_snapshot`, `kit_timer_is_delivered_while_set`, `kit_membership_and_placement` and `kit_send_to_another_apps_actor` on the same S-COMMIT-01 check under torn reads and writes. These are the builder's to find out: the fault may be in the scenario, the trace check or the pinned copy.
+
+scenario=kit_failed_timer_run_commits_nothing seed=0 commit=9b336fa0c49d4cf3b9d86f0f9cc8870d430fe3b9 assertion=transition 3833: under TornReadsAndWrites: trace check: S-COMMIT-01 is broken: Hold { holder: Holder { node: 3, boot: 7 }, actor: "c", epoch: 5 }: the database changed with no commit since the last
+scenario=kit_point_in_time_read_and_actor_from_image seed=1 commit=9b336fa0c49d4cf3b9d86f0f9cc8870d430fe3b9 assertion=transition 419: under CrashesMidAppend: trace check: G-RECHECK is broken: a read of restored-to found Some(EpochRecord { owner: None, epoch: 1 }), and the store holds None
+
+### For the builder
+
+- Green must be seen before main is merged in. Main now changes `crates/temper-scenarios/src/main.rs` and its `Cargo.toml`, and a red and a green with a change to the scenarios crate between them are not the same scenario, so run the seeds on a commit from this line of work and only then pull.
+- These lines cannot count yet for the 41 scenarios that have a clean result already. `red_before` in `tools/temper-v2/src/ledger.rs` takes green as the oldest clean result in history, and a red must come before that green, so a red written after an edit is never seen, though `AGENTS.md` asks for one. That is for the lead to settle.
+
+## Earlier versions of the kit
+
+The sections below are the first failures of earlier versions, each with its seed run twice to one trace. `kit.rs` has changed since, so none of these lines can count. They stay for the seeds they name, which every run of many seeds still tries.
 
 ## The pinned copy with the fact removed
 
