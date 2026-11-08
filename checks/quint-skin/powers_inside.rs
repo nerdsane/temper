@@ -74,7 +74,8 @@ fn check(built: &Path) -> Result<Vec<String>> {
             builds_seen += 1;
             let allowed = MAY_BUILD
                 .iter()
-                .any(|(name, module)| krate.name == *name && owner.starts_with(module));
+                .any(|(name, module)| krate.name == *name && owner.starts_with(module))
+                || (krate.name == "temper-ir" && is_the_types_own(owner, path));
             if !allowed {
                 let finding = format!("{span}: {} builds {path}: it comes only from an admitted bundle", krate.name);
                 if !broken.contains(&finding) {
@@ -108,6 +109,14 @@ fn check(built: &Path) -> Result<Vec<String>> {
         return Err("the dumps show no power built at all, so this read nothing".to_string());
     }
     Ok(broken)
+}
+
+/// The type's own definition and what is derived on it copy what is there, and hold no way to make a new one.
+fn is_the_types_own(owner: &str, path: &str) -> bool {
+    let of_kinds = owner.starts_with("kinds");
+    let derived = owner.ends_with("::clone") || owner.ends_with("::default");
+    let declares = owner == path || path.strip_prefix(owner).is_some_and(|rest| rest.starts_with("::"));
+    of_kinds && (derived || declares)
 }
 
 /// The path into the IR this line names, if it names one: `kinds::door::Route`.
