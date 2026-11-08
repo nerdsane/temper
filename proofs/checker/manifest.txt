@@ -2,7 +2,8 @@
 # verdict once a search has found no run. A question in the directory and not here, or the other way
 # round, stops the run. An agent line names a proof in agent/, and the lemmas it cites, proved above it.
 # A refused line names a proof in refused/, the question it tries to prove and why the checker refuses
-# it. A question there that is read at all has a model, so accepting any of these would be wrong.
+# it. A question there that is read at all has a model, so accepting any of these would be wrong. A
+# found-a-run line is a rule the explorer found a run for, and the verdict that must come of it.
 #
 # question                            cvc5    checker  kind     reach          assumes          verdict
 counter_stays_in_bound                unsat   accepts  safety   one-actor      only-the-kernel  proven
@@ -26,6 +27,7 @@ induction_does_not_go_through         sat     none     safety   one-actor      o
 cross_record_with_no_cover            sat     none     safety   uncovered      only-the-kernel  rejected:needs-coordination
 claim_holder_with_no_proof            sat     none     safety   under-a-claim  only-the-kernel  rejected:not-yet-proven
 descending_forever_says_unknown       unknown none     liveness one-actor      only-the-kernel  rejected:not-yet-proven
+unknown_on_an_uncovered_rule          unknown none     safety   uncovered      only-the-kernel  rejected:needs-coordination
 budget_runs_out                       budget  none     liveness one-actor      only-the-kernel  rejected:not-yet-proven
 uses_a_real_number                    unsat   none     liveness one-actor      only-the-kernel  rejected:not-yet-proven
 budget_with_multiplication            unsat   not-yet  safety   one-actor      only-the-kernel  runtime-enforced
@@ -59,3 +61,39 @@ refused a_term_shared_with_itself                     two_choices         Term
 refused holds_a_skolem_anyway                         holds_a_skolem      Unsupported
 refused declares_a_reserved_word_anyway               declares_a_reserved_word ReservedName
 refused defines_a_function_anyway                     defines_a_function  Unsupported
+refused polynomials_that_differ                       two_choices         SideConditionFails
+refused a_relation_scaled_by_two_signs                two_choices         SideConditionFails
+refused a_relation_scaled_by_zero                     two_choices         SideConditionFails
+refused a_relation_on_differences_nobody_scaled       two_choices         SideConditionFails
+refused a_relation_whose_left_was_not_scaled          two_choices         SideConditionFails
+refused a_relation_whose_right_was_not_scaled         two_choices         SideConditionFails
+refused a_relation_that_turns_into_another            two_choices         SideConditionFails
+refused a_negative_scale_keeps_less_than              two_choices         ConclusionDiffers
+refused a_negative_scale_keeps_at_most                two_choices         ConclusionDiffers
+refused a_negative_scale_keeps_more_than              two_choices         ConclusionDiffers
+refused a_negative_scale_keeps_at_least               two_choices         ConclusionDiffers
+refused a_negative_scale_makes_equal_less_than        two_choices         ConclusionDiffers
+refused adding_what_goes_the_other_way                two_choices         PremisesDoNotFit
+refused an_and_normalised_to_what_it_does_not_hold    two_choices         SideConditionFails
+refused distinct_with_another_meaning                 two_choices         SideConditionFails
+refused a_forall_eliminated_to_another_result         two_choices         SideConditionFails
+refused a_forall_eliminated_on_no_variable_of_its_own two_choices         SideConditionFails
+refused a_forall_eliminated_on_a_value_that_holds_its_variable two_choices SideConditionFails
+refused a_forall_eliminated_with_no_disequality       two_choices         SideConditionFails
+refused a_forall_eliminated_on_what_is_no_equality    two_choices         SideConditionFails
+refused a_forall_split_to_another_result              two_choices         SideConditionFails
+refused an_exists_eliminated_to_another_result        two_choices         SideConditionFails
+refused renaming_a_free_variable                      two_choices         SideConditionFails
+refused renaming_to_a_free_variable                   two_choices         SideConditionFails
+refused renaming_two_variables_to_one                 two_choices         ArgumentsDoNotFit
+refused renaming_a_variable_to_a_value                two_choices         ArgumentsDoNotFit
+refused a_tester_that_builds_nothing                  a_pair_a_door_and_a_slot SideConditionFails
+refused a_selector_picks_the_other_field              a_pair_a_door_and_a_slot SideConditionFails
+refused a_selector_of_another_constructor             a_pair_a_door_and_a_slot SideConditionFails
+refused a_tester_says_both                            a_pair_a_door_and_a_slot SideConditionFails
+refused two_constructors_said_equal_by_their_fields   a_pair_a_door_and_a_slot SideConditionFails
+refused one_constructor_said_unequal                  a_pair_a_door_and_a_slot SideConditionFails
+refused holds_a_free_variable_anyway                  holds_a_free_variable Unsupported
+refused a_datatype_with_no_constructor_anyway         a_datatype_with_no_constructor Term
+found-a-run safety   uncovered only-the-kernel rejected:false
+found-a-run liveness one-actor only-the-kernel rejected:false
