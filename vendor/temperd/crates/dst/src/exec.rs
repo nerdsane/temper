@@ -922,6 +922,7 @@ impl<A: Actor> Cluster<A> {
         };
         self.coverage
             .insert("a disk error failed a capture or a checkpoint");
+        self.harmed(super::Harm::DiskError);
         self.finish_job(node, work, done)
     }
     /// Run a commit, and keep the most writes one has taken.

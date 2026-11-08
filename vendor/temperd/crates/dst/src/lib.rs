@@ -212,6 +212,10 @@ pub enum Step {
     NetHold(u64, u64),
     /// This node's wall clock now reads this far ahead of where it would. Zero puts it back.
     ClockAhead(u64, u64),
+    /// The node dies and its disk goes with it. A node booted after this starts with an empty disk.
+    LoseNode(u64),
+    /// From now on this node's disk refuses writes that need more room, or stops refusing them.
+    DiskFull(u64, bool),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -250,6 +254,14 @@ pub enum Harm {
     FramePassed,
     /// A node whose clock had jumped ahead took an actor from a holder that was serving.
     LiveHolderReplaced,
+    /// A node died and its disk went with it.
+    LostWithDisk,
+    /// A store refused an upload damaged on its way.
+    UploadRefused,
+    /// A capture or a checkpoint got an error from the disk.
+    DiskError,
+    /// A full disk refused a write.
+    DiskFull,
 }
 
 /// One piece of harm, at which step of the run, and whether it came while the cluster was recovering:
@@ -912,6 +924,18 @@ impl<A: Actor> Cluster<A> {
         let slot = h.local.slot(actor)?;
         slot.call(true, |txn| txn.list(prefix)).map(Some)
     }
+    /// The timers this node's database holds, as committed, by name. `None` while a handler has it
+    /// open or the database is not here.
+    pub fn committed_timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String> {
+        let Some(h) = self.nodes.get(&node) else {
+            return Ok(None);
+        };
+        if !h.local.has(actor) || h.local.in_handler(actor) {
+            return Ok(None);
+        }
+        let rows = h.local.slot(actor)?.call(true, |txn| txn.timers())?;
+        Ok(Some(rows.into_iter().map(|row| row.name).collect()))
+    }
     /// Who the bucket's owner record names for this actor now.
     #[must_use]
     pub fn owner_of(&self, actor: &str) -> Option<Owner> {
@@ -1014,6 +1038,10 @@ impl<A: Actor> Cluster<A> {
     /// Run one step, then check every core's own rules on every node.
     fn apply_step(&mut self, s: Step) -> Result<(), String> {
         let ran = self.run_step(s);
+        let refused: u64 = self.disks.values().map(SimDisk::take_refused).sum();
+        if refused > 0 {
+            self.harmed(Harm::DiskFull);
+        }
         self.note_probes();
         ran?;
         self.validate_cores()
@@ -1029,6 +1057,19 @@ impl<A: Actor> Cluster<A> {
                 self.die(n, None)
             }
             Step::PowerLoss(n, seed) => self.die(n, Some(seed)),
+            Step::LoseNode(n) => {
+                self.harmed(Harm::LostWithDisk);
+                self.die(n, None)?;
+                let disk = self.disks.get(&n).ok_or("node never booted")?;
+                disk.remove_all("");
+                disk.lose_syncs(false);
+                disk.fill(false);
+                Ok(())
+            }
+            Step::DiskFull(n, on) => {
+                self.disks.get(&n).ok_or("node never booted")?.fill(on);
+                Ok(())
+            }
             Step::Pause(n) => {
                 let wall = self.wall;
                 let h = self.nodes.get_mut(&n).ok_or("node not booted")?;
@@ -1457,6 +1498,9 @@ impl<A: Actor> Cluster<A> {
         }
         let op = f.op.clone();
         f.result = Some(response.clone());
+        if matches!(op, Operation::Put { .. }) && matches!(response, Response::Failed(_)) {
+            self.harmed(Harm::UploadRefused);
+        }
         self.timers_applied(&op, &response)?;
         self.journal_applied(id, &op, &response);
         Ok(())
