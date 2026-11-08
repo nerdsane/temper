@@ -44,7 +44,7 @@ const KERNEL: &[Rule] = &[
 const KERNEL_WITH_IO: &[Rule] = &[NoTests, ListedReach(&[]), NoSuppression, NoPanic];
 /// A crate that decides, and goes out only through that crate. No other crate may call it
 /// unless its row says so, since through it they would go out too.
-const DOOR: &[Rule] = &[
+const THROUGH_IO: &[Rule] = &[
     NoTests,
     NoWorld(&[]),
     ListedReach(&[IO_CRATE]),
@@ -155,7 +155,8 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-policy", KERNEL),
     ("temper-serve", KERNEL),
     ("temper-admission", ADMISSION),
-    ("temper-egress", DOOR),
+    ("temper-bundle", THROUGH_IO),
+    ("temper-egress", THROUGH_IO),
     ("temper-io", KERNEL_WITH_IO),
     ("temper-sim", SIMULATOR),
     ("temper-scenarios", SCENARIOS),
