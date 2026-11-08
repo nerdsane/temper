@@ -28,7 +28,7 @@ use temper_step::TransitionTable;
 use super::properties::what_breaks_each;
 use super::simulator::{show_event, show_world};
 use super::{Hyp, Library, Sighting, Simulator, registered};
-use crate::{Event, Failure, FaultKind, NodeView, Options, Peek, Plant, Request, Scenario, Schedule, Sim, World};
+use crate::{Event, Failure, FaultKind, NodeView, Options, Plant, Request, Scenario, Schedule, Sim, World};
 
 /// Seeds to run. Every one must boot and keep every property.
 const SEEDS: u64 = 64;
