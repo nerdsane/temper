@@ -9,8 +9,8 @@
 //! pinned runtime is invisible, and that is the design: `temper_sdk`'s `time` and `rand` are real
 //! unless configured, `temperd_ownership::Now::sample` is a real clock read that `temper-host` makes
 //! on purpose, and a value of a hashed type handed back by a dependency that is not linted names
-//! nothing here. Core crates can't reach any of those, since `core-build` refuses outside dependencies.
-//! For the others, C-17 running each seed twice is what shows it.
+//! nothing here. Core crates can't reach any of those, since `core-build` refuses outside dependencies
+//! that no `uses` line names. For the others, C-17 running each seed twice is what shows it.
 
 use std::collections::BTreeSet;
 use std::env;
