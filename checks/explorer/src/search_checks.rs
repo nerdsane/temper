@@ -13,12 +13,14 @@ use temper_step::explore::{
     RuleKind, Taken, run_is_fair,
 };
 
-use crate::budget::{compare_instructions, has_instruction_counter, heap_during};
+use crate::budget::{compare_instructions, has_instruction_counter, heap_during, no_search_stops_at_a_silent_cap};
 use crate::compare::{Log, compare, no_limits};
-use crate::fixtures::approvals::Approvals;
+use crate::fixtures::altered::{Altered, Lie};
+use crate::fixtures::approvals::{Approvals, Move as ApprovalMove};
 use crate::fixtures::calls::Calls;
 use crate::fixtures::door::{Door, Doors, Move as DoorMove};
 use crate::fixtures::orders::Orders;
+use crate::fixtures::quarantine::Quarantine;
 use crate::fixtures::registry::Registry;
 use crate::fixtures::seats::Seats;
 use crate::fixtures::wide::Wide;
@@ -30,17 +32,24 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(Wide, tlc, log)?;
     compare(Approvals, tlc, log)?;
     compare(Calls { journal_only: true }, tlc, log)?;
+    compare(Quarantine, tlc, log)?;
     full_states_are_what_is_stored(log);
     the_bounds_come_from_the_rule(log);
     the_report_prints_every_bound(log);
     a_run_that_does_not_replay_is_a_checker_defect(log);
+    every_reported_run_is_held_to_what_it_claims(log);
     the_one_fairness_predicate(log);
     a_state_costs_what_b04_allows(Orders, log);
     a_state_costs_what_b04_allows(Seats, log);
     a_state_costs_what_b04_allows(Registry, log);
     a_state_costs_what_b04_allows(Wide, log);
+    a_state_costs_what_b04_allows(Doors, log);
+    a_state_costs_what_b04_allows(Calls { journal_only: true }, log);
+    a_state_costs_what_b04_allows(Approvals, log);
+    a_state_costs_what_b04_allows(Quarantine, log);
     each_budget_is_refused_by_name(log);
     an_action_past_its_budget_runs_nothing(log);
+    no_search_stops_at_a_silent_cap(log);
     // B-04 counts this one in executed instructions, since Stateright counts no unit of ours and the two
     // generate the same states, so no count of our own work can stand in for it.
     if has_instruction_counter()? {
@@ -90,6 +99,20 @@ fn full_states_are_what_is_stored(log: &mut Log) {
             "what the budget counts, {} bytes, holds all their bytes",
             store.stored_bytes()
         ),
+    );
+    let stored_of = |bytes_each: usize| {
+        let mut store = StateStore::default();
+        for n in 0..1_000_u64 {
+            let mut bytes = n.to_le_bytes().to_vec();
+            bytes.resize(bytes_each, 0);
+            store.insert(&bytes, None, 0);
+        }
+        store.stored_bytes()
+    };
+    let more = stored_of(1_008) - stored_of(8);
+    log.check(
+        more == 1_000_000,
+        format!("a thousand states of 1,000 more bytes each count {more} more bytes"),
     );
 }
 
@@ -259,6 +282,32 @@ fn the_report_prints_every_bound(log: &mut Log) {
     ] {
         log.check(printed.contains(wanted), format!("the report prints {wanted:?}"));
     }
+    let facts = Seats.facts();
+    let instance = instance_for(&facts, &facts.rules[0]);
+    let limits = SearchLimits {
+        max_depth: Levels(9),
+        max_states: Count(654_321),
+        states_budget: BudgetKind::StatesPerRule,
+        bytes_per_state: Bytes(12_345),
+    };
+    let printed = search(&Seats, &instance, Some(0), Shortcut::Renaming, &limits)
+        .report
+        .to_string();
+    for wanted in [
+        "not renamed: none",
+        "depth at most 9",
+        "explored states at most 654321",
+        "bytes per state under 12345",
+    ] {
+        log.check(printed.contains(wanted), format!("the report prints {wanted:?}"));
+    }
+    let printed = search(&Seats, &instance, Some(0), Shortcut::None, &limits)
+        .report
+        .to_string();
+    log.check(
+        printed.contains("renamed: none; not renamed: Reservation"),
+        "with the shortcut off, the report says which types it did not rename",
+    );
     let facts = Orders.facts();
     let instance = instance_for(&facts, &facts.rules[1]);
     let printed = search(&Orders, &instance, Some(1), Shortcut::Renaming, &no_limits())
@@ -323,6 +372,117 @@ fn a_run_that_does_not_replay_is_a_checker_defect(log: &mut Log) {
             report.ending
         ),
     );
+}
+
+/// The search refuses as a checker defect whatever does not hold up once a run replays from the start,
+/// on all three paths a run can come back by. With nothing changed, each path finds its run.
+fn every_reported_run_is_held_to_what_it_claims(log: &mut Log) {
+    let first_move = Defect::DoesNotReplay { move_number: 0 };
+
+    let facts = Doors.facts();
+    let instance = instance_for(&facts, &facts.rules[0]);
+    let broken = |step: &Altered<Doors>| {
+        search(step, &instance, Some(0), Shortcut::Renaming, &no_limits())
+            .report
+            .ending
+    };
+    log.check(
+        matches!(broken(&Altered::telling_the_truth(Doors)), Ending::Broken(_)),
+        "a safety run: with no lie, the door's first bad run stands",
+    );
+    let lies = [
+        ("the step refuses it", Lie::StepRefuses, first_move),
+        ("no state offers it", Lie::NotOffered, first_move),
+        ("the rule holds at its end", Lie::RuleHolds, Defect::RuleNotBroken),
+    ];
+    for (what, lie, defect) in lies {
+        let ending = broken(&Altered::lying(Doors, lie));
+        log.check(
+            ending == Ending::CheckerDefect(defect),
+            format!("a safety run where {what} is refused as {defect:?}: {ending:?}"),
+        );
+    }
+
+    let approvals = Approvals.facts();
+    let instance = instance_for(&approvals, &approvals.rules[0]);
+    let never =
+        |step: &Altered<Approvals>, rule: usize| search_liveness(step, &instance, rule, &no_limits()).report.ending;
+    let (stops, cycles) = (1, 2);
+    let clean = never(&Altered::telling_the_truth(Approvals), cycles);
+    let Ending::NeverAnswered(lasso) = clean else {
+        log.check(false, format!("a liveness run: with no lie, it stands: {clean:?}"));
+        return;
+    };
+    let lies = [
+        ("the step refuses it", Lie::StepRefuses, stops, first_move),
+        ("the step refuses it", Lie::StepRefuses, cycles, first_move),
+        ("no state offers it", Lie::NotOffered, stops, first_move),
+        ("no state offers it", Lie::NotOffered, cycles, first_move),
+        ("the rule never waits", Lie::RuleHolds, stops, Defect::RuleNotWaiting),
+        (
+            "the rule is answered on the way round",
+            Lie::AnsweredAfter(lasso.to_cycle.len() as u8),
+            cycles,
+            Defect::RuleNotWaiting,
+        ),
+        (
+            "a row is owed when it stops",
+            Lie::Owes(ApprovalMove::Ask(0)),
+            stops,
+            Defect::RunNotFair,
+        ),
+        (
+            "a row is owed all the way round",
+            Lie::Owes(ApprovalMove::Ask(0)),
+            cycles,
+            Defect::RunNotFair,
+        ),
+        (
+            "the cycle does not come back",
+            Lie::Drifts,
+            cycles,
+            Defect::CycleDoesNotClose,
+        ),
+    ];
+    for (what, lie, rule, defect) in lies {
+        let ending = never(&Altered::lying(Approvals, lie), rule);
+        log.check(
+            ending == Ending::CheckerDefect(defect),
+            format!("a liveness run where {what}, on rule {rule}, is refused as {defect:?}: {ending:?}"),
+        );
+    }
+
+    let claims = Calls { journal_only: false };
+    let facts = claims.facts();
+    let answered_means_called = 2;
+    let instance = instance_for(&facts, &facts.rules[answered_means_called]);
+    let refused = |step: &Altered<Calls>| {
+        search(
+            step,
+            &instance,
+            Some(answered_means_called),
+            Shortcut::Renaming,
+            &no_limits(),
+        )
+        .report
+        .ending
+    };
+    log.check(
+        matches!(refused(&Altered::telling_the_truth(claims)), Ending::SendRefused(_)),
+        "a refused send: with no lie, its run stands",
+    );
+    let lies = [
+        ("the step refuses it", Lie::StepRefuses, first_move),
+        ("no state offers it", Lie::NotOffered, first_move),
+        ("the receiver takes it", Lie::SendTaken, Defect::SendNotRefused),
+    ];
+    for (what, lie, defect) in lies {
+        let ending = refused(&Altered::lying(claims, lie));
+        log.check(
+            ending == Ending::CheckerDefect(defect),
+            format!("a refused send where {what} is refused as {defect:?}: {ending:?}"),
+        );
+    }
 }
 
 /// The predicate, on every small cycle of every small set of rows, stated again here: fair exactly when
@@ -396,33 +556,41 @@ fn the_one_fairness_predicate(log: &mut Log) {
     );
 }
 
-/// The real heap, at its highest, per explored state, on every search of an app's rules. Reports can't
-/// understate this: the allocator counts it.
+/// The real heap, at its highest, per explored state, on every search of an app's rules, a liveness walk's
+/// included. Reports can't understate this: the allocator counts it, and what the budget counts lies
+/// between the states' own bytes and that.
 fn a_state_costs_what_b04_allows<F: ExploreStep>(fixture: F, log: &mut Log) {
     let limit = BYTES_PER_EXPLORED_STATE.value().0;
     let facts = fixture.facts();
-    let rule = facts.rules.iter().find(|rule| rule.kind == RuleKind::Safety);
-    let Some(rule) = rule else { return };
-    let instance = instance_for(&facts, rule);
-    let (searched, heap) = heap_during(|| search(&fixture, &instance, None, Shortcut::Renaming, &no_limits()));
-    let states = searched.report.states.max(1);
-    let per_state = heap / states;
-    log.check(
-        per_state < limit,
-        format!(
-            "{} states of {}: {per_state} bytes of heap per explored state, under B-04's {limit}, and {} by the report",
-            searched.report.states,
-            facts.record_types.join(", "),
-            searched.report.bytes_per_state()
-        ),
-    );
-    log.check(
-        searched.report.stored_bytes <= heap,
-        format!(
-            "the budget's own count of {} bytes is no more than the heap's {heap}",
-            searched.report.stored_bytes
-        ),
-    );
+    for (index, rule) in facts.rules.iter().enumerate() {
+        let instance = instance_for(&facts, rule);
+        let (searched, heap) = heap_during(|| match rule.kind {
+            // With no rule to stop at, so that it is the largest this rule's search can be.
+            RuleKind::Safety => search(&fixture, &instance, None, Shortcut::Renaming, &no_limits()),
+            RuleKind::Liveness => search_liveness(&fixture, &instance, index, &no_limits()),
+        });
+        let states = searched.report.states.max(1);
+        let per_state = heap / states;
+        log.check(
+            per_state < limit,
+            format!(
+                "{}, {} states of {}: {per_state} bytes of heap per explored state, under B-04's {limit}, and {} by the report",
+                rule.name,
+                searched.report.states,
+                facts.record_types.join(", "),
+                searched.report.bytes_per_state()
+            ),
+        );
+        let in_states = (0..searched.store.len()).filter_map(|nth| searched.store.state(nth));
+        let in_states: u64 = in_states.map(|bytes| bytes.len() as u64).sum();
+        log.check(
+            in_states <= searched.report.stored_bytes && searched.report.stored_bytes <= heap,
+            format!(
+                "the budget's own count of {} bytes is no less than the states' {in_states}, and no more than the heap's {heap}",
+                searched.report.stored_bytes
+            ),
+        );
+    }
 }
 
 /// B-04's plain cases: a rule past its own budget, an app past its total, and a search past its bytes.
@@ -475,6 +643,23 @@ fn each_budget_is_refused_by_name(log: &mut Log) {
         ),
     );
 
+    let bulky = Altered::padded(Orders, bytes.0 as usize);
+    let report = explore_app(&bulky, &whole(u64::MAX, u64::MAX, bytes));
+    let first_rule = Orders.facts().rules[0].name.clone();
+    log.check(
+        report.out_of_budget() == Some((first_rule.as_str(), BudgetKind::BytesPerState)),
+        format!(
+            "states of {} bytes each are past B-04, and refused by name: {:?}",
+            bytes.0,
+            report.out_of_budget()
+        ),
+    );
+    let report = explore_app(&Altered::padded(Orders, 1_000), &whole(u64::MAX, u64::MAX, bytes));
+    log.check(
+        report.out_of_budget().is_none(),
+        format!("states of 1,000 bytes each fit: {:?}", report.out_of_budget()),
+    );
+
     let bytes_budget = whole(u64::MAX, u64::MAX, Bytes(8));
     let report = explore_app(&Registry, &bytes_budget);
     log.check(
@@ -499,10 +684,20 @@ fn each_budget_is_refused_by_name(log: &mut Log) {
         false_rule.is_some_and(|rule| matches!(rule.ending, Ending::Broken(_))),
         "the false rule comes back with its run",
     );
-    let unreached_is_exact = report.never_taken.iter().all(|name| name == "released_by_another");
     log.check(
-        unreached_is_exact,
-        format!("across the app's rules it never took only {:?}", report.never_taken),
+        report.never_taken == ["released_by_another"] && report.never_enabled.is_empty(),
+        format!(
+            "across the app's rules it never took exactly {:?} and never enabled exactly {:?}",
+            report.never_taken, report.never_enabled
+        ),
+    );
+    let report = explore_app(&Calls { journal_only: true }, &enough);
+    log.check(
+        report.never_enabled == ["wish"] && report.never_taken.is_empty(),
+        format!(
+            "across the app's rules it never enabled exactly {:?} and never took exactly {:?}",
+            report.never_enabled, report.never_taken
+        ),
     );
 
     let report = explore_app(&Approvals, &enough);
