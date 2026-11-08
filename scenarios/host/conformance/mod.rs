@@ -154,7 +154,7 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         scenario: "corrupted_disk_keeps_answered_writes",
         run: corrupted_disk_keeps_answered_writes::run,
         fact: "every answered write is in every later restore, on a disk that returns what no one wrote",
-        seed: 78,
+        seed: 115,
         fails_with: "rows hash to",
         description: "on some seeds: a byte changed on a node's disk goes unnoticed, and what a file rebuilds to differs from what its owner holds",
     },

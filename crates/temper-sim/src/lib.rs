@@ -496,7 +496,7 @@ enum Move {
 const ORDINARY: [(Move, u32); 8] = [
     (Move::Executor, 4_000),
     (Move::Store, 2_400),
-    (Move::Net, 800),
+    (Move::Net, 1_100),
     (Move::Timer, 500),
     (Move::Advance, 200),
     (Move::Request, 400),

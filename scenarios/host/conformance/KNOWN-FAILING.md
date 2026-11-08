@@ -35,9 +35,9 @@ The only hook is activation, whose context refuses writes: "this context is read
 
 ## corrupted_disk_keeps_answered_writes: "every answered write is in every later restore", on a disk that returns what no one wrote
 
-`temper-scenarios --run corrupted_disk_keeps_answered_writes --seed 78`. It fails on some seeds only, and on others no write is answered or no byte changes first.
+`temper-scenarios --run corrupted_disk_keeps_answered_writes --seed 115`. It fails on some seeds only, and on others no write is answered or no byte changes first.
 
-A byte changed in a node's local files goes unnoticed. On seed 78 what a stored file rebuilds to differs from what its owner holds. On others a later restore has lacked a write that was answered. The bucket refuses a damaged upload by its checksum, and that fault is in the ordinary set, but nothing checks what a node reads from its own disk. Because of this, damage to a local disk runs only in this scenario.
+A byte changed in a node's local files goes unnoticed. On seed 115 what a stored file rebuilds to differs from what its owner holds. On others a later restore has lacked a write that was answered. The bucket refuses a damaged upload by its checksum, and that fault is in the ordinary set, but nothing checks what a node reads from its own disk. Because of this, damage to a local disk runs only in this scenario.
 
 ## Not run
 
