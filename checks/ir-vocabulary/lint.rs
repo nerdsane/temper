@@ -28,7 +28,7 @@ const IR_CRATE: &str = "temper-ir";
 const SKIN_CRATE: &str = "temper-quint";
 
 /// Every closed enum, with exactly the variants it may have.
-const CLOSED_ENUMS: [(&str, &[&str]); 25] = [
+const CLOSED_ENUMS: [(&str, &[&str]); 26] = [
     (
         "Kind",
         &[
@@ -127,7 +127,13 @@ const CLOSED_ENUMS: [(&str, &[&str]); 25] = [
             "Fold",
             "Format",
             "CronNext",
+            "Digest",
+            "Calendar",
         ],
+    ),
+    (
+        "CalendarPart",
+        &["Year", "Month", "Day", "Hour", "Minute", "Second", "Weekday"],
     ),
     ("Context", &["Now", "Principal", "ActingFor"]),
     (
@@ -166,7 +172,7 @@ const CLOSED_ENUMS: [(&str, &[&str]); 25] = [
     ),
     ("ManyOp", &["And", "Or", "MakeSet", "MakeList"]),
     ("BindOp", &["ForAll", "Exists", "Filter", "Transform"]),
-    ("Sources", &["Absent", "Statuses"]),
+    ("Sources", &["Absent", "Statuses", "Opening"]),
     ("Effect", &["Set", "Spawn"]),
     ("Target", &["This", "Child"]),
     (
@@ -219,7 +225,7 @@ const CLOSED_ENUMS: [(&str, &[&str]); 25] = [
 
 /// The enums code must read whole, since each is what a tool has to treat case by case. `Value` is
 /// left out: a function of two values refuses a pair it has no meaning for, and the type says which.
-const NO_CATCH_ALL: [&str; 16] = [
+const NO_CATCH_ALL: [&str; 17] = [
     "Kind",
     "ProofMethod",
     "Type",
@@ -228,6 +234,7 @@ const NO_CATCH_ALL: [&str; 16] = [
     "BinaryOp",
     "ManyOp",
     "BindOp",
+    "CalendarPart",
     "Sources",
     "Effect",
     "FollowOn",
