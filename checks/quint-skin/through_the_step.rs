@@ -16,7 +16,7 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_step::{ActorRecords, Move, Refusal, StepOutcome, TransitionTable, step};
+use temper_step::{ActorRecords, Move, Refusal, StepError, StepOutcome, TransitionTable, step};
 
 const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
@@ -235,9 +235,7 @@ fn known_answers(table: &TransitionTable, broken: &mut Vec<String>) {
     }
     for far_off in [1_i128 << 64, -(1_i128 << 60)] {
         match moved(table, &empty, &the_move(table, "visit", "v", Some("abc"), far_off)) {
-            // The move sets every part from one time, and the moves above show each is fine on a time with a date, so
-            // what stops this one is the time. The step refuses by the name of the effect that could not apply (S-COMMIT-02).
-            Err(Refusal::EffectCannotApply { effect }) if PARTS.iter().any(|part| effect == name(part)) => {}
+            Err(Refusal::CouldNotRun(StepError::TimeOffTheCalendar)) => {}
             other => broken.push(format!("a time off the calendar, {far_off}: {other:?}")),
         }
     }
