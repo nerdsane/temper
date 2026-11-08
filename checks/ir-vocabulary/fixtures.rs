@@ -3940,8 +3940,13 @@ fn counting_rules(broken: &mut Vec<String>) {
         holds(&mut app, count.clone());
         expect_refusal(format!("{what}, in a cross-record rule"), &app, Kind::Rule, problem(), broken);
         for (place, nested) in nestings(&count) {
-            // A format's values are refused as format's text before anything else reads them.
-            if matches!(nested, Expr::Format { .. }) {
+            // What one of the library's opaque functions reads is refused as its text before anything else
+            // reads it.
+            if matches!(nested, Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. }) {
+                let mut app = whole_app();
+                holds(&mut app, nested);
+                let what = format!("{what}, in {place}");
+                expect_refusal(what, &app, Kind::Rule, Problem::RuleReadsFormatText, broken);
                 continue;
             }
             let mut app = whole_app();
