@@ -1,0 +1,11 @@
+wrong: a dropped clause: two moves may write one record
+must-break: independent_of_may_try_one_order
+--- a/Explorer/Footprints.lean
++++ b/Explorer/Footprints.lean
+@@ -48,5 +48,5 @@
+   other_writes_not_read : ∀ record, footprint.writes other record → ¬ footprint.reads one record
+   /-- They write no record in common. -/
+-  no_shared_write : ∀ record, footprint.writes one record → ¬ footprint.writes other record
++  no_shared_write : ∀ record, footprint.writes one record → True
+   /-- They don't both write records the rule reads. -/
+   not_both_seen : (∀ record, footprint.writes one record → ¬ ruleReads record) ∨

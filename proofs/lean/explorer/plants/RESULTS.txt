@@ -1,0 +1,29 @@
+caught both-may-write-what-the-rule-reads: one_order_keeps_a_violation
+caught budget-ignored: searchLevels_is_true
+caught canon-not-a-renaming: canonical_form_is_reached canonical_state_is_real canon_is_stable rule_ignores_canon
+caught cap-called-exhausted: searchLevels_is_true
+caught deferring-may-not-end: one_order_keeps_a_violation
+caught depth-off-by-one: searchLevels_is_true
+caught encoding-not-one-to-one: hashTable_is_lawful
+caught initial-state-dropped: first_level
+caught move-dropped: mem_successors
+caught new-state-not-kept: kept_is_new new_is_kept kept_has_no_duplicates
+caught only-first-deferred-independent: one_order_keeps_a_violation
+caught only-first-state-checked: searchLevels_is_true
+caught read-clause-dropped: independent_of_may_try_one_order
+caught real-depth-claimed-under-one-order: one_order_finds_a_violation
+caught refused-move-counted-enabled: never_enabled_is_exact
+caught renamed-step-ends-unrenamed: renamed_reaches canonical_form_is_reached
+caught rule-clause-dropped: independent_of_may_try_one_order
+caught rule-may-tell-records-apart: rule_ignores_canon
+caught shared-write-allowed: independent_of_may_try_one_order
+caught silent-cap: searchLevels_is_true
+caught start-not-canonical: canonical_form_is_reached canonical_state_is_real reaches_canonically_iff
+caught state-not-remembered: contains_after_keepNew kept_has_no_duplicates
+caught step-may-write-anything: unseen_of_writes_elsewhere both_orders_agree independent_of_may_try_one_order
+caught step-not-canonical: step_canonically
+caught swap-may-land-elsewhere: bring_to_front
+caught table-compares-only-the-hash: hashTable_is_lawful
+caught trail-in-wrong-order: Trail.IsReal.extend
+caught tried-may-all-be-stuck: one_order_keeps_a_violation
+28 of 28 plants caught

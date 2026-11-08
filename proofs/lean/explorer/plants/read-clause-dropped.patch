@@ -1,0 +1,11 @@
+wrong: a dropped clause: a move may write what the other reads
+must-break: independent_of_may_try_one_order
+--- a/Explorer/Footprints.lean
++++ b/Explorer/Footprints.lean
+@@ -44,5 +44,5 @@
+     (one other : Move) : Prop where
+   /-- `one` writes nothing `other` reads. -/
+-  one_writes_not_read : ∀ record, footprint.writes one record → ¬ footprint.reads other record
++  one_writes_not_read : ∀ record, footprint.writes one record → True
+   /-- `other` writes nothing `one` reads. -/
+   other_writes_not_read : ∀ record, footprint.writes other record → ¬ footprint.reads one record
