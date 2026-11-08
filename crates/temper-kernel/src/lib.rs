@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+pub mod admitted;
 pub mod commit;
 pub mod journal;
 pub mod log;
