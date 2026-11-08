@@ -14,9 +14,9 @@ theorem: each rests on no more than Lean's three standard axioms, `propext`, `Cl
 `Quot.sound`. A theorem here is about Lean's checker. Nothing proves the Rust checker takes only what
 Lean's takes: the comparison below is what holds it there, as far as it reaches.
 
-- **Every rule as Lean states it is sound.** Of the Rust table's 151 rows, 104 are data there and are
+- **Every rule as Lean states it is sound.** Of the Rust table's 152 rows, 104 are data there and are
   generated into `Checker/Rules/Rows.lean` as that same data, each with a theorem `<row>_valid`.
-  `Row.apply_is_sound` proves matching and building right once, for all of them. 46 are written by hand,
+  `Row.apply_is_sound` proves matching and building right once, for all of them. 47 are written by hand,
   each beside a theorem `<row>_is_sound`, as ports of what `apply.rs` and `arith.rs` do: the polynomial
   normal form with its non-linear products, `evaluate` with `xor`, `(* c d 1)`, and binders over any
   number of variables. `lemma` is a kind of command. `every_rule_is_sound` gathers the table, and a row

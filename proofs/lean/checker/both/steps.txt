@@ -15,6 +15,19 @@ no (suppose @p (not (forall ((u Int)) (> u (var w Int))))) (step @s skolemize (@
 no (suppose @about (> (var u Int) 5)) (step @e refl () ((> (var u Int) 0))) (step @s cong (@e) ((forall ((u Int)) (> u 0))))
 no (step @s arith_sum_ub () ())
 
+; ---- what holds an operator's zero ----
+ok (step @s aci_norm () ((= (or false (and p q)) (and p q))))
+no (step @s aci_norm () ((= (or p (and p q)) (and p q))))
+ok (step @s absorb () ((= (and p false) false)))
+ok (step @s absorb () ((= (and p (and q false)) false)))
+ok (step @s absorb () ((= (or p true) true)))
+ok (step @s absorb () ((= (or p (or q true)) true)))
+no (step @s absorb () ((= (and p q) false)))
+no (step @s absorb () ((= (or p q) true)))
+no (step @s absorb () ((= (and p false) true)))
+no (step @s absorb () ((= (or p true) false)))
+no (step @s absorb () ((= (and p false) p)))
+
 ; ---- clauses ----
 ok (suppose @c (or p q)) (suppose @n (not p)) (step @s resolution (@c @n) (true p) q)
 ok (suppose @c p) (suppose @n (not p)) (step @s resolution (@c @n) (true p) false)
