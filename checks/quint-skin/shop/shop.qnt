@@ -567,8 +567,8 @@ module shop {
     "An order has a total or its customer a nickname.",
   )
   val with_a_proof: bool = rule_proved(
-    every(order_record::order_record_rows, o => o.total >= 0),
-    "A total is never below zero, by a helper fact.",
+    every_pair(order_record::order_record_rows, customer_record::customer_record_rows, (o, k) => o.total >= 0 or k.nick != ""),
+    "An order has a total or its customer a nickname, by a helper fact.",
     [
       HelperFact({ name: "every_total", holds: every(order_record::order_record_rows, o => o.total >= 0) }),
       ProofStep({ claim: every(order_record::order_record_rows, o => o.total >= 0), cites: ["every_total"] }),
@@ -588,7 +588,7 @@ module shop {
   // temper:generated begin
   var now: Time
   action init: bool = all {
-    now' = 0,
+    now' = wrapper_start,
     item_record::item_record_init,
     customer_record::customer_record_init,
     order_record::order_record_init,
