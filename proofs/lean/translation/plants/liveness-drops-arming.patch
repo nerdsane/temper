@@ -1,6 +1,6 @@
 --- a/Translation/Questions.lean
 +++ b/Translation/Questions.lean
-@@ -196,8 +196,7 @@
+@@ -200,8 +200,7 @@
  /-- What one action must answer for a liveness rule. -/
  def livenessQuestionsOf (whenever eventually : Expr OneRecord .bool) (outline : LeadsToOutline)
      (action : Action) : List Question :=

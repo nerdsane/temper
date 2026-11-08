@@ -9,11 +9,14 @@ Rust step on sampled moves). Nothing here mentions a logic question.
 A run is any sequence of steps from the empty world. Each step is a caller's move, a follow-on
 delivered, a follow-on given up, or nothing. Every record type starts with no records and runs
 may be of any length with any record ids, so there is no bound on the number of records.
+
+A move is refused here only for its status or its guard. `Translation.lean` lists what else can refuse
+one in the real kernel, and what that means for a liveness rule.
 -/
 
 namespace Translation
 
-/-- The value of every field of a record that does not exist yet. -/
+/-- The empty value of each type: what an input or a context holds where nothing was given. -/
 def blankValue : (t : ValueType) → t.Value
   | .bool => false
   | .int => 0
@@ -21,7 +24,7 @@ def blankValue : (t : ValueType) → t.Value
   | .status => ""
   | .recordId => 0
 
-/-- The row a first move starts from. -/
+/-- A row of empty values. A first move starts from its action's `initial` row, not from this. -/
 def blankRow : Row := fun field => blankValue field.type
 
 /-- What an expression evaluates to, given a row for each slot it may read. -/
@@ -112,7 +115,7 @@ def App.actionNamed (app : App) (name : String) : Option Action :=
 /-- The row a move starts from, if its action may start on what is stored. -/
 def startingRow (action : Action) (stored : Option Row) : Option Row :=
   match action.start, stored with
-  | .firstMove, none => some blankRow
+  | .firstMove initial, none => some initial
   | .fromStatuses statuses, some row =>
     if statuses.contains (row statusField) then some row else none
   | _, _ => none
@@ -219,14 +222,27 @@ def Ends (world : World) (next : Step) (queued : Queued) : Prop :=
   | .giveUp position _ _ => world.pending[position]? = some queued
   | _ => False
 
-/-- The one fairness predicate (S-VERIFY-03, S-VERIFY-04): everything queued ends, by being
-delivered or by being given up. It says nothing about what a person or an agent does. -/
-def Fair (app : App) (run : Nat → Step) : Prop :=
+/-- Everything queued ends, by being delivered or by being given up. It says nothing about what a
+person or an agent does.
+
+This is what a liveness rule assumes here, and it is stronger than the one fairness predicate that
+landed, `run_is_fair` in `crates/temper-step/src/explore.rs`. That one owes no row that is held and no
+row behind a held one, since a release is a person's move. No row is ever held here, and this asks
+every row to end. A run the explorer calls fair because a row waits for a release is outside this
+predicate, so a liveness proof here says nothing about it. `Translation.lean` says what that leaves. -/
+def EverythingQueuedEnds (app : App) (run : Nat → Step) : Prop :=
   ∀ n queued, queued ∈ (worldAt app run n).pending →
     ∃ m, n ≤ m ∧ Ends (worldAt app run m) (run m) queued
 
+/-- What a step rule says of one committed move: `stored` is what the move's record held before it,
+and `after` what the move leaves. -/
+def stepRuleSays (holds : Expr BeforeAndAfter .bool) (ofNewRecord : Expr OneRecord .bool) :
+    Option Row → Row → Bool
+  | some before, after => holds.eval (beforeAndAfterView before after)
+  | none, after => ofNewRecord.eval (oneRecordView after)
+
 /-- What each rule kind claims. Rules hold on every run, for any number of records. A liveness
-rule is about every fair run. -/
+rule is about every run on which everything queued ends. -/
 def Rule.HoldsOnEveryRun (app : App) : Rule → Prop
   | .singleRecord recordType holds _ =>
     ∀ run n id row, (worldAt app run n).records recordType id = some row →
@@ -237,16 +253,15 @@ def Rule.HoldsOnEveryRun (app : App) : Rule → Prop
       (worldAt app run n).records rightType rightId = some right →
       ¬(leftType = rightType ∧ leftId = rightId) →
       holds.eval (twoRecordsView left right) = true
-  | .stepRule recordType holds =>
+  | .stepRule recordType holds ofNewRecord =>
     ∀ run n move view,
       attemptOf app (worldAt app run n) (run n) = some move →
       move.action.recordType = recordType →
-      (worldAt app run n).records recordType move.target = some (view .record) →
       allowedView (takeFollowOn (worldAt app run n) (run n)) move = some view →
-      holds.eval (beforeAndAfterView (view .record)
-        (applyEffects move.action.effects view (view .record))) = true
+      stepRuleSays holds ofNewRecord ((worldAt app run n).records recordType move.target)
+        (applyEffects move.action.effects view (view .record)) = true
   | .liveness recordType whenever eventually _ =>
-    ∀ run, Fair app run → ∀ n id row,
+    ∀ run, EverythingQueuedEnds app run → ∀ n id row,
       (worldAt app run n).records recordType id = some row →
       whenever.eval (oneRecordView row) = true →
       ∃ m, n ≤ m ∧ ∃ later, (worldAt app run m).records recordType id = some later ∧

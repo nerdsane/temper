@@ -38,13 +38,13 @@ def movedRecord : RowTerms := Term.var .moved
 /-- Any other record: free variables, so a question about it covers every other record. -/
 def otherRecord : RowTerms := Term.var .other
 
-/-- The record a first move starts from. -/
-def blankRecord : RowTerms := fun field => .const (blankRow field)
+/-- The record a first move starts from: its declared initial values, as constants. -/
+def initialRecord (initial : Row) : RowTerms := fun field => .const (initial field)
 
 /-- The record an action starts from. -/
 def recordBefore (action : Action) : RowTerms :=
   match action.start with
-  | .firstMove => blankRecord
+  | .firstMove initial => initialRecord initial
   | .fromStatuses _ => movedRecord
 
 /-- What a guard or an effect reads, as terms. -/
@@ -70,7 +70,7 @@ def statusIsOneOf : List String → Question
 def moveAllowed (action : Action) : Question :=
   let guard := action.guard.toTerm (moveReads (recordBefore action))
   match action.start with
-  | .firstMove => guard
+  | .firstMove _ => guard
   | .fromStatuses statuses => .conj (statusIsOneOf statuses) guard
 
 /-- A single-record fact about the record these terms stand for. -/
@@ -80,13 +80,13 @@ def factAbout (record : RowTerms) (fact : Expr OneRecord .bool) : Question :=
 /-- A move on an existing record may assume what held before it. A first move has no before. -/
 def assumingBefore (action : Action) (heldBefore : Question) : Question :=
   match action.start with
-  | .firstMove => .const true
+  | .firstMove _ => .const true
   | .fromStatuses _ => heldBefore
 
 /-- Does the action start from a record that already exists? -/
 def Action.startsOnExisting (action : Action) : Bool :=
   match action.start with
-  | .firstMove => false
+  | .firstMove _ => false
   | .fromStatuses _ => true
 
 /-- The actions that write records of this type. -/
@@ -149,16 +149,20 @@ def beforeAndAfterReads (before after : RowTerms) : BeforeAndAfter → RowTerms
   | .before => before
   | .after => after
 
-/-- If the move is allowed, the step rule holds of the record before and after it. -/
-def keepsStepRule (holds : Expr BeforeAndAfter .bool) (action : Action) : Question :=
+/-- If the move is allowed, the step rule holds of it: of the record before and after a move on a
+record that exists, and of the record a first move makes. -/
+def keepsStepRule (holds : Expr BeforeAndAfter .bool) (ofNewRecord : Expr OneRecord .bool)
+    (action : Action) : Question :=
   .implies (moveAllowed action)
-    (holds.toTerm (beforeAndAfterReads movedRecord (termsAfter action movedRecord)))
+    (match action.start with
+    | .firstMove _ => factAbout (termsAfter action (recordBefore action)) ofNewRecord
+    | .fromStatuses _ =>
+      holds.toTerm (beforeAndAfterReads movedRecord (termsAfter action movedRecord)))
 
-/-- Step rule: one question per action that moves an existing record. A first move has no record
-before it, so a step rule says nothing about it. -/
+/-- Step rule: one question per action on the type, first moves included (S-IR-04). -/
 def stepRuleQuestions (app : App) (recordType : String)
-    (holds : Expr BeforeAndAfter .bool) : List Question :=
-  ((actionsOn app recordType).filter (·.startsOnExisting)).map (keepsStepRule holds)
+    (holds : Expr BeforeAndAfter .bool) (ofNewRecord : Expr OneRecord .bool) : List Question :=
+  (actionsOn app recordType).map (keepsStepRule holds ofNewRecord)
 
 /-- A record is waiting: the rule's trigger holds and what it leads to does not yet. -/
 def waiting (whenever eventually : Expr OneRecord .bool) (record : RowTerms) : Question :=
@@ -219,8 +223,8 @@ def questionsFor (app : App) : Rule → Option (List Question)
     some (singleRecordQuestions app recordType holds helper)
   | .crossRecord leftType rightType holds leftHelper rightHelper =>
     some (crossRecordQuestions app leftType rightType holds leftHelper rightHelper)
-  | .stepRule recordType holds =>
-    some (stepRuleQuestions app recordType holds)
+  | .stepRule recordType holds ofNewRecord =>
+    some (stepRuleQuestions app recordType holds ofNewRecord)
   | .liveness _ _ _ none => none
   | .liveness recordType whenever eventually (some outline) =>
     livenessQuestions app recordType whenever eventually outline
