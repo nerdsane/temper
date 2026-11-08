@@ -67,6 +67,7 @@ Each is one commit on this repo's history, small enough to offer back.
 | Determinism linter: the lists name what the simulator and the scenarios hold of the runtime | `determinism/linter`: `CRATES` | Reading values showed plain data the lists had not named: `View`, `Message`, `Activation`, `Owner`, `Process`, `RequestId` |
 | Determinism linter: a structure gate leaves determinism to its own | `determinism/linter`: `DETERMINISM_STRUCTURE` | The determinism lints deny by default, so a `--workspace` run stopped at the build's own tool, which holds no such rule |
 | Determinism linter: a code block in a doc comment is a test | `determinism/linter`: `structure_test_code` | `cargo test --doc` compiles and runs it, with no `#[test]` and no `--test` compile for a lint to see |
+| Determinism linter: no implementation of the seam over a type parameter | `determinism/linter`: `structure_second_implementation` | An adapter in a production crate lets a scenario supply the behaviour through a trait of its own, with no `impl` of the seam to see |
 
 `CRATES` and the lists beside it in `determinism/linter/src/structure.rs` name this project's crates, and the fixtures in `tests/ui/structure` use the same names. The rest of the structure lints is generic, so offering them back means replacing those lists.
 

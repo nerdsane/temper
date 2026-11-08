@@ -30,6 +30,7 @@ pub struct Blanket<T>(T);
 
 impl<T> Txn for Blanket<T> {}
 //~^ ERROR: a second implementation of `Txn`
+//~| ERROR: an implementation of `Txn` over a type another crate can supply
 
 macro_rules! whole_impl {
     ($for_type:ty) => {
