@@ -50,6 +50,7 @@ The scenarios also cover the node part. They count in the ledger only at a green
 
 - Only `temper-step` and the obligation builder in `temper-check` may interpret IR kinds, computing a next record or an obligation from them. The loader's checks, the encoder, the API generator, the policy sheet and the check generator only read the IR's typed lists. One loader function in `temper-check` calls the skin.
 - Only `temper-egress` depends on an HTTP client, apart from the pinned runtime's own bucket client and node transport.
+- Only `crates/temper-io/src/net.rs` dials. What takes a connection lives in `crates/temper-io/src/listen.rs`, and what serves calls that and names no socket.
 - Only `temper-io` calls files, the environment or processes.
 - `temper-serve` links no solver, verifier or module compiler.
 - `temper-check` depends on no runtime, store or serving crate.
