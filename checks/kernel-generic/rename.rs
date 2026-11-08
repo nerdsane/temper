@@ -700,7 +700,10 @@ fn show_refusal(reason: &RefusedFor, turn: &dyn Fn(&str) -> String) -> String {
         RefusedFor::ChildExists { record } => format!("child exists {}", turn(record.as_str())),
         RefusedFor::RuleBroken { rule, sentence } => format!("rule {} broken: {:?}", turn(rule.as_str()), sentence.0),
         RefusedFor::RuleUnreadable { rule, why } => format!("rule {} unreadable: {}", turn(rule.as_str()), quoted_words(why, turn)),
+        RefusedFor::EffectCannotApply { effect } => format!("effect {} cannot apply", turn(effect.as_str())),
         RefusedFor::CouldNotRun { why } => format!("could not run: {}", quoted_words(why, turn)),
+        RefusedFor::PolicyRefused => "policy refused".to_string(),
+        RefusedFor::EngineError { why } => format!("engine error: {}", quoted_words(why, turn)),
     }
 }
 
