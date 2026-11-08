@@ -1,0 +1,17 @@
+check: planted_step_fails_the_run
+must-say: failed, by something else
+why: The check goes soft: the rule that a reply's read must find its own holder no longer holds anything.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+index 135b69b..76d674f 100644
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -439,7 +439,7 @@ impl Protocol {
+             epoch: hold.epoch,
+         };
+         when!(
+-            landed.found == Some(own),
++            landed.found == Some(own) || landed.found.is_some(),
+             "G-RECHECK",
+             "{hold:?} let outcomes go on a read that found {:?}",
+             landed.found

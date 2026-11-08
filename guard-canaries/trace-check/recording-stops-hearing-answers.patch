@@ -1,0 +1,20 @@
+check: every_protocol_step_is_judged
+must-say: never judged: ["Answer"]
+why: The check goes soft: the recording no longer hears the answers the program gives, so their rule is about nothing.
+
+diff --git a/crates/temper-sim/src/recording.rs b/crates/temper-sim/src/recording.rs
+index 1f4ec17..05936f3 100644
+--- a/crates/temper-sim/src/recording.rs
++++ b/crates/temper-sim/src/recording.rs
+@@ -151,10 +151,7 @@ impl Recording {
+                 outcome: Outcome::Unknown(_),
+                 ..
+             } => return,
+-            EngineOutput::Reply { message, .. } => ProtocolStep::Answer {
+-                node,
+-                message: *message,
+-            },
++            EngineOutput::Reply { .. } => return,
+             EngineOutput::Deliver { from, .. } => ProtocolStep::SendLeaves {
+                 node,
+                 actor: from.clone(),

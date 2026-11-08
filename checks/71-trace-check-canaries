@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# The program taking a step the protocol forbids must fail the run through the trace check, and the
+# trace check going soft must fail its own scenarios. Each patch in guard-canaries/trace-check/ goes
+# into one throwaway worktree of HEAD, and the scenario its header names must exit 1 with a failure
+# that says what its header says. C-11's route is proven, and this proves nothing, so this cannot meet
+# C-11's row. It shows that the trace check is awake.
+# covers = ["C-11"]
+# route = "structure"
+set -euo pipefail
+
+state="$(git rev-parse --path-format=absolute --git-common-dir)/temper-v2"
+mkdir -p "$state"
+work="$state/trace-canary-worktree-$$"
+git worktree add --quiet --detach "$work" HEAD
+trap 'git worktree remove --force "$work"' EXIT
+export CARGO_TARGET_DIR="$state/plant-target"
+seeds=8
+missed=0
+
+for patch in "$PWD"/guard-canaries/trace-check/*.patch; do
+    name="$(basename "$patch" .patch)"
+    scenario="$(sed -n 's/^check: //p' "$patch" | head -n 1)"
+    must_say="$(sed -n 's/^must-say: //p' "$patch" | head -n 1)"
+    git -C "$work" reset --quiet --hard HEAD
+    git -C "$work" apply --whitespace=nowarn "$patch"
+    code=0
+    said="$(cd "$work" && cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds "$seeds" 2>&1)" || code=$?
+    if [ "$code" -eq 1 ] && grep -qF -- "$must_say" <<<"$said"; then
+        echo "$name: caught by $scenario"
+    else
+        echo "$name: MISSED by $scenario, exit $code, which must exit 1 and say: $must_say"
+        tail -n 5 <<<"$said" | cut -c1-300
+        missed=1
+    fi
+done
+exit "$missed"
