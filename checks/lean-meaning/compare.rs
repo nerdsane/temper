@@ -1027,8 +1027,15 @@ fn run_move(
             Result_::Applied
         }
         StepOutcome::Refused(refused) => {
-            if let Refusal::CouldNotRun(why) = &refused.refusal {
-                writeln!(out, "could not run {}: {why:?}", action.as_str()).expect("writing to a string");
+            // A guard that stops says why, and an effect or a follow-on that stops only which (S-COMMIT-02).
+            match &refused.refusal {
+                Refusal::CouldNotRun(why) => {
+                    writeln!(out, "could not run {}: {why:?}", action.as_str()).expect("writing to a string");
+                }
+                Refusal::EffectCannotApply { .. } => {
+                    writeln!(out, "could not run {}: an effect", action.as_str()).expect("writing to a string");
+                }
+                _ => {}
             }
             Result_::Refused
         }

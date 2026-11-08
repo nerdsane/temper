@@ -62,8 +62,9 @@ def showResult (app : App) (world : World) (next : Step) : String :=
     | some _ => "applied"
     | none => "refused"
 
-/-- The line a move that stops prints, as the Rust side prints `Refusal::CouldNotRun`. The status comes first
-and then the guard, so a move refused for either has not reached what would stop later. -/
+/-- The line a move that stops prints, as the Rust side prints `Refusal::CouldNotRun` for a guard and
+`Refusal::EffectCannotApply` for an effect or a follow-on. The status comes first and then the guard, so a move
+refused for either has not reached what would stop later. -/
 def showStop (app : App) (world : World) (next : Step) : List String :=
   match attemptOf app world next with
   | none => []
@@ -72,8 +73,10 @@ def showStop (app : App) (world : World) (next : Step) : List String :=
     | none => []
     | some before =>
       let view := moveView before move.input move.context
-      if move.action.guard.stops view || (move.action.guard.eval view && move.action.stops view) then
+      if move.action.guard.stops view then
         [s!"could not run {move.action.name}: NegativeMilliseconds"]
+      else if move.action.guard.eval view && move.action.stops view then
+        [s!"could not run {move.action.name}: an effect"]
       else []
 
 def showWorld (types : List String) (ids : List Nat) (fields inputs : List Field) (world : World) :

@@ -8,6 +8,7 @@
 #![no_std]
 
 extern crate alloc;
+/*@ use vstd::prelude::*; @*/
 
 pub mod builtins;
 pub mod closed;

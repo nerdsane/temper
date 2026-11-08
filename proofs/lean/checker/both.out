@@ -111,8 +111,30 @@ refused   by both  a_datatype_named_as_a_builtin_anyway: Rust 0 ReservedName; Le
 refused   by both  a_binder_named_true_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
 refused   by both  holds_a_witness_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
 refused   by both  a_fact_that_is_no_formula_anyway: Rust 0 Term; Lean accepts = false; refused before any command (Lean's check of the question)
+refused   by both  a_binder_quoted_true_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_binder_quoted_as_the_constant_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_fact_inside_a_quoted_name_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_fact_spaced_by_what_no_solver_spaces_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_selector_said_plain_and_quoted_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_selector_in_two_constructors_quoted_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_constructor_said_plain_and_quoted_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_sort_named_bool_quoted_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_constant_declared_twice_anyway: Rust 0 Term; Lean reader refuses the question: Term
+refused   by both  a_datatype_declared_twice_anyway: Rust 0 Term; Lean reader refuses the question: Term
+refused   by both  a_word_that_is_no_symbol_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_name_past_a_number_is_no_symbol_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_numeral_with_a_leading_zero_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_constant_named_let_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
+refused   by both  a_constant_named_as_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
+refused   by both  a_call_of_nothing_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_function_hidden_by_a_binder_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_tester_of_what_a_binder_hides_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_tester_only_the_proof_language_writes_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_sort_a_solver_holds_for_itself_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
 refused   by both  a_helper_repeats_a_selector: Rust 0 Term; Lean reader refuses the question: Term
 refused   by both  a_rule_proven_through_that_helper: Rust 10 LemmaNotHeld; Lean accepts = false; refused at the same command, 10
+refused   by both  a_binder_quoted_true_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_rule_proven_through_a_quoted_binder: Rust 2 LemmaNotHeld; Lean accepts = false; refused at the same command, 2
 ok  line 5: rust=passes
 ok  line 6: rust=passes
 ok  line 7: rust=passes
@@ -460,23 +482,21 @@ whole refused line 6: rust=refused 5 NoRefutation
 whole refused line 7: rust=refused 5 NoRefutation
 whole refused line 8: rust=refused 5 NoRefutation
 whole refused line 9: rust=refused 2 PremisesDoNotFit
-signature Term line 6: Lean's reader refuses it, Term
-signature Term line 7: Lean's reader refuses it, Term
 signature Term line 8: Lean's reader refuses it, Term
 signature Term line 9: Lean's reader refuses it, Term
-signature Term line 10: Lean's isQuestion says false
-signature Term line 11: Lean's isQuestion says false
+signature Term line 10: Lean's reader refuses it, Term
+signature Term line 11: Lean's reader refuses it, Term
 signature Term line 12: Lean's isQuestion says false
-signature Term line 13: Lean's reader refuses it, Term
-signature Term line 14: Lean's reader refuses it, Term
-signature Term line 17: Lean's isQuestion says false
-signature Term line 18: Lean's isQuestion says false
+signature Term line 13: Lean's isQuestion says false
+signature Term line 14: Lean's isQuestion says false
+signature Term line 15: Lean's reader refuses it, Term
+signature Term line 16: Lean's reader refuses it, Term
 signature Term line 19: Lean's isQuestion says false
 signature Term line 20: Lean's isQuestion says false
 signature Term line 21: Lean's isQuestion says false
 signature Term line 22: Lean's isQuestion says false
-signature Term line 27: Lean's isQuestion says false
-signature Term line 28: Lean's isQuestion says false
+signature Term line 23: Lean's isQuestion says false
+signature Term line 24: Lean's isQuestion says false
 signature Term line 29: Lean's isQuestion says false
 signature Term line 30: Lean's isQuestion says false
 signature Term line 31: Lean's isQuestion says false
@@ -484,8 +504,8 @@ signature Term line 32: Lean's isQuestion says false
 signature Term line 33: Lean's isQuestion says false
 signature Term line 34: Lean's isQuestion says false
 signature Term line 35: Lean's isQuestion says false
-signature Term line 38: Lean's reader refuses it, Term
-signature Term line 39: Lean's reader refuses it, Term
+signature Term line 36: Lean's isQuestion says false
+signature Term line 37: Lean's isQuestion says false
 signature Term line 40: Lean's reader refuses it, Term
 signature Term line 41: Lean's reader refuses it, Term
 signature Term line 42: Lean's reader refuses it, Term
@@ -496,8 +516,8 @@ signature Term line 46: Lean's reader refuses it, Term
 signature Term line 47: Lean's reader refuses it, Term
 signature Term line 48: Lean's reader refuses it, Term
 signature Term line 49: Lean's reader refuses it, Term
-signature ReservedName line 52: Lean's reader refuses it, ReservedName
-signature ReservedName line 53: Lean's reader refuses it, ReservedName
+signature Term line 50: Lean's reader refuses it, Term
+signature Term line 51: Lean's reader refuses it, Term
 signature ReservedName line 54: Lean's reader refuses it, ReservedName
 signature ReservedName line 55: Lean's reader refuses it, ReservedName
 signature ReservedName line 56: Lean's reader refuses it, ReservedName
@@ -511,32 +531,141 @@ signature ReservedName line 63: Lean's reader refuses it, ReservedName
 signature ReservedName line 64: Lean's reader refuses it, ReservedName
 signature ReservedName line 65: Lean's reader refuses it, ReservedName
 signature ReservedName line 66: Lean's reader refuses it, ReservedName
-signature Term line 69: Lean's isQuestion says false
-signature Term line 70: Lean's isQuestion says false
-signature Unsupported line 71: Lean's reader refuses it, Unsupported
-signature Unsupported line 72: Lean's isQuestion says false
-signature Unsupported line 73: Lean's reader refuses it, Unsupported
-signature Unsupported line 74: Lean's reader refuses it, Unsupported
-signature Unsupported line 75: Lean's reader refuses it, Unsupported
-signature Unsupported line 76: Lean's reader refuses it, Unsupported
-signature Unsupported line 77: Lean's reader refuses it, Unsupported
-signature reads line 80: Lean's isQuestion says true
-signature reads line 81: Lean's isQuestion says true
-signature reads line 82: Lean's isQuestion says true
-signature reads line 83: Lean's isQuestion says true
-signature reads line 84: Lean's isQuestion says true
-signature reads line 85: Lean's isQuestion says true
-signature reads line 86: Lean's isQuestion says true
-signature reads line 87: Lean's isQuestion says true
-signature reads line 88: Lean's isQuestion says true
-signature reads line 89: Lean's isQuestion says true
-signature reads line 90: Lean's isQuestion says true
-signature reads line 91: Lean's isQuestion says true
-signature reads line 92: Lean's isQuestion says true
-signature reads line 93: Lean's isQuestion says true
-signature reads line 94: Lean's isQuestion says true
-signature reads line 95: Lean's isQuestion says true
-signature reads line 96: Lean's isQuestion says true
-signature reads line 97: Lean's isQuestion says true
-signature reads line 98: Lean's isQuestion says true
-signature reads line 99: Lean's isQuestion says true
+signature ReservedName line 67: Lean's reader refuses it, ReservedName
+signature ReservedName line 68: Lean's reader refuses it, ReservedName
+signature Term line 72: Lean's reader refuses it, Term
+signature Term line 73: Lean's reader refuses it, Term
+signature Term line 74: Lean's reader refuses it, Term
+signature Term line 75: Lean's reader refuses it, Term
+signature Term line 76: Lean's reader refuses it, Term
+signature Unsupported line 82: Lean's reader refuses it, Unsupported
+signature Unsupported line 83: Lean's reader refuses it, Unsupported
+signature Unsupported line 84: Lean's reader refuses it, Unsupported
+signature Unsupported line 85: Lean's reader refuses it, Unsupported
+signature Unsupported line 86: Lean's reader refuses it, Unsupported
+signature Unsupported line 87: Lean's reader refuses it, Unsupported
+signature Unsupported line 88: Lean's reader refuses it, Unsupported
+signature Unsupported line 89: Lean's reader refuses it, Unsupported
+signature Unsupported line 90: Lean's reader refuses it, Unsupported
+signature Malformed line 91: Lean's reader refuses it, Malformed
+signature Unsupported line 96: Lean's reader refuses it, Unsupported
+signature Unsupported line 97: Lean's reader refuses it, Unsupported
+signature Unsupported line 98: Lean's reader refuses it, Unsupported
+signature Unsupported line 99: Lean's reader refuses it, Unsupported
+signature Unsupported line 100: Lean's reader refuses it, Unsupported
+signature Unsupported line 101: Lean's reader refuses it, Unsupported
+signature Unsupported line 102: Lean's reader refuses it, Unsupported
+signature Unsupported line 103: Lean's reader refuses it, Unsupported
+signature Unsupported line 107: Lean's reader refuses it, Unsupported
+signature Unsupported line 108: Lean's reader refuses it, Unsupported
+signature Unsupported line 109: Lean's reader refuses it, Unsupported
+signature Unsupported line 110: Lean's reader refuses it, Unsupported
+signature Unsupported line 111: Lean's reader refuses it, Unsupported
+signature Unsupported line 112: Lean's reader refuses it, Unsupported
+signature Unsupported line 113: Lean's reader refuses it, Unsupported
+signature Unsupported line 114: Lean's reader refuses it, Unsupported
+signature Unsupported line 115: Lean's reader refuses it, Unsupported
+signature Unsupported line 116: Lean's reader refuses it, Unsupported
+signature Unsupported line 117: Lean's reader refuses it, Unsupported
+signature Unsupported line 118: Lean's reader refuses it, Unsupported
+signature Unsupported line 119: Lean's reader refuses it, Unsupported
+signature Unsupported line 120: Lean's reader refuses it, Unsupported
+signature Unsupported line 121: Lean's reader refuses it, Unsupported
+signature Unsupported line 122: Lean's reader refuses it, Unsupported
+signature Unsupported line 123: Lean's reader refuses it, Unsupported
+signature ReservedName line 128: Lean's reader refuses it, ReservedName
+signature ReservedName line 129: Lean's reader refuses it, ReservedName
+signature ReservedName line 130: Lean's reader refuses it, ReservedName
+signature ReservedName line 131: Lean's reader refuses it, ReservedName
+signature ReservedName line 132: Lean's reader refuses it, ReservedName
+signature ReservedName line 133: Lean's reader refuses it, ReservedName
+signature ReservedName line 134: Lean's reader refuses it, ReservedName
+signature ReservedName line 135: Lean's reader refuses it, ReservedName
+signature ReservedName line 136: Lean's reader refuses it, ReservedName
+signature ReservedName line 137: Lean's reader refuses it, ReservedName
+signature ReservedName line 138: Lean's reader refuses it, ReservedName
+signature ReservedName line 139: Lean's reader refuses it, ReservedName
+signature ReservedName line 140: Lean's reader refuses it, ReservedName
+signature ReservedName line 141: Lean's reader refuses it, ReservedName
+signature ReservedName line 142: Lean's reader refuses it, ReservedName
+signature ReservedName line 143: Lean's reader refuses it, ReservedName
+signature ReservedName line 144: Lean's reader refuses it, ReservedName
+signature ReservedName line 145: Lean's reader refuses it, ReservedName
+signature ReservedName line 146: Lean's reader refuses it, ReservedName
+signature ReservedName line 147: Lean's reader refuses it, ReservedName
+signature ReservedName line 148: Lean's reader refuses it, ReservedName
+signature ReservedName line 149: Lean's reader refuses it, ReservedName
+signature ReservedName line 150: Lean's reader refuses it, ReservedName
+signature ReservedName line 151: Lean's reader refuses it, ReservedName
+signature ReservedName line 152: Lean's reader refuses it, ReservedName
+signature ReservedName line 153: Lean's reader refuses it, ReservedName
+signature ReservedName line 154: Lean's reader refuses it, ReservedName
+signature ReservedName line 155: Lean's reader refuses it, ReservedName
+signature ReservedName line 156: Lean's reader refuses it, ReservedName
+signature ReservedName line 157: Lean's reader refuses it, ReservedName
+signature ReservedName line 160: Lean's reader refuses it, ReservedName
+signature ReservedName line 161: Lean's reader refuses it, ReservedName
+signature ReservedName line 162: Lean's reader refuses it, ReservedName
+signature ReservedName line 163: Lean's reader refuses it, ReservedName
+signature ReservedName line 164: Lean's reader refuses it, ReservedName
+signature ReservedName line 165: Lean's reader refuses it, ReservedName
+signature ReservedName line 166: Lean's reader refuses it, ReservedName
+signature ReservedName line 167: Lean's reader refuses it, ReservedName
+signature ReservedName line 168: Lean's reader refuses it, ReservedName
+signature ReservedName line 169: Lean's reader refuses it, ReservedName
+signature ReservedName line 170: Lean's reader refuses it, ReservedName
+signature ReservedName line 171: Lean's reader refuses it, ReservedName
+signature ReservedName line 172: Lean's reader refuses it, ReservedName
+signature ReservedName line 173: Lean's reader refuses it, ReservedName
+signature ReservedName line 174: Lean's reader refuses it, ReservedName
+signature Unsupported line 177: Lean's reader refuses it, Unsupported
+signature Unsupported line 178: Lean's reader refuses it, Unsupported
+signature Unsupported line 179: Lean's reader refuses it, Unsupported
+signature Unsupported line 180: Lean's reader refuses it, Unsupported
+signature Unsupported line 181: Lean's reader refuses it, Unsupported
+signature Unsupported line 182: Lean's reader refuses it, Unsupported
+signature Unsupported line 183: Lean's reader refuses it, Unsupported
+signature Unsupported line 184: Lean's reader refuses it, Unsupported
+signature Term line 187: Lean's isQuestion says false
+signature Term line 188: Lean's isQuestion says false
+signature Unsupported line 189: Lean's reader refuses it, Unsupported
+signature Unsupported line 190: Lean's isQuestion says false
+signature Unsupported line 191: Lean's reader refuses it, Unsupported
+signature Unsupported line 192: Lean's reader refuses it, Unsupported
+signature Unsupported line 193: Lean's reader refuses it, Unsupported
+signature Unsupported line 194: Lean's reader refuses it, Unsupported
+signature Unsupported line 195: Lean's reader refuses it, Unsupported
+signature reads line 198: Lean's isQuestion says true
+signature reads line 199: Lean's isQuestion says true
+signature reads line 200: Lean's isQuestion says true
+signature reads line 201: Lean's isQuestion says true
+signature reads line 202: Lean's isQuestion says true
+signature reads line 203: Lean's isQuestion says true
+signature reads line 204: Lean's isQuestion says true
+signature reads line 205: Lean's isQuestion says true
+signature reads line 206: Lean's isQuestion says true
+signature reads line 207: Lean's isQuestion says true
+signature reads line 208: Lean's isQuestion says true
+signature reads line 209: Lean's isQuestion says true
+signature reads line 210: Lean's isQuestion says true
+signature reads line 211: Lean's isQuestion says true
+signature reads line 212: Lean's isQuestion says true
+signature reads line 213: Lean's isQuestion says true
+signature reads line 214: Lean's isQuestion says true
+signature reads line 215: Lean's isQuestion says true
+signature reads line 216: Lean's isQuestion says true
+signature reads line 217: Lean's isQuestion says true
+signature reads line 218: Lean's isQuestion says true
+signature reads line 219: Lean's isQuestion says true
+signature reads line 220: Lean's isQuestion says true
+signature reads line 221: Lean's isQuestion says true
+signature reads line 222: Lean's isQuestion says true
+signature reads line 223: Lean's isQuestion says true
+signature reads line 224: Lean's isQuestion says true
+signature reads line 225: Lean's isQuestion says true
+signature reads line 226: Lean's isQuestion says true
+signature reads line 227: Lean's isQuestion says true
+signature reads line 228: Lean's isQuestion says true
+signature reads line 229: Lean's isQuestion says true
+signature reads line 230: Lean's isQuestion says true
+signature reads line 231: Lean's isQuestion says true

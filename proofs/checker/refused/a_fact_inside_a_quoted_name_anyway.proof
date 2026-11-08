@@ -1,0 +1,2 @@
+(proves @this)
+(assume @f false)
