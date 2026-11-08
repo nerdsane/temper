@@ -610,6 +610,21 @@ module line_record {
   pure val record: RecordDecl = { name: "Line", status: "status" }
   pure val moves: List[MoveDecl[Status]] = []
   pure val marks: List[Mark] = [ChildOf("Cart")]
+  // temper:generated begin
+  type Do =
+    | NoMoveDeclared
+  var line_record_rows: LineId -> Row
+  var line_record_out: List[Follow[Do, Msg, Ask]]
+  action line_record_init: bool = all {
+    line_record_rows' = Map(),
+    line_record_out' = [],
+  }
+  action line_record_keep: bool = all {
+    line_record_rows' = line_record_rows,
+    line_record_out' = [],
+  }
+  action line_record_step(c: Ctx): bool = line_record_keep
+  // temper:generated end
 }
 
 module cart_record {
@@ -636,6 +651,63 @@ module cart_record {
     },
     follow: [],
   }
+  // temper:generated begin
+  type Do =
+    | DoAdd_line(AddIn)
+  type View = {
+    id: CartId,
+    self: Row,
+    line_record_rows: line_record::LineId -> line_record::Row,
+  }
+  var cart_record_rows: CartId -> Row
+  var cart_record_out: List[Follow[Do, Msg, Ask]]
+  action cart_record_init: bool = all {
+    cart_record_rows' = Map(),
+    cart_record_out' = [],
+  }
+  action cart_record_keep: bool = all {
+    cart_record_rows' = cart_record_rows,
+    cart_record_out' = [],
+  }
+  action do_add_line(id: CartId, i: AddIn, c: Ctx): bool = {
+    val v: View = {
+      id: id,
+      self: cart_record_rows.get(id),
+      line_record_rows: children_of(line_record::line_record_rows, id),
+    }
+    all {
+      cart_record_rows.keys().contains(id),
+      Set(Filling).contains(v.self.status),
+      add_line_guard(v, i, c),
+      cart_record_rows' = cart_record_rows.put(id, add_line_apply(v, i, c).next.self),
+      cart_record_out' = add_line_apply(v, i, c).follow,
+      line_record::line_record_rows' = written_over(line_record::line_record_rows, add_line_apply(v, i, c).next.line_record_rows),
+      line_record::line_record_out' = [],
+    }
+  }
+  action do_add_line_first(id: CartId, i: AddIn, c: Ctx): bool = {
+    val v: View = {
+      id: id,
+      self: initial,
+      line_record_rows: children_of(line_record::line_record_rows, id),
+    }
+    all {
+      not(cart_record_rows.keys().contains(id)),
+      add_line_guard(v, i, c),
+      cart_record_rows' = cart_record_rows.put(id, add_line_apply(v, i, c).next.self),
+      cart_record_out' = add_line_apply(v, i, c).follow,
+      line_record::line_record_rows' = written_over(line_record::line_record_rows, add_line_apply(v, i, c).next.line_record_rows),
+      line_record::line_record_out' = [],
+    }
+  }
+  action cart_record_step(c: Ctx): bool = {
+    nondet id = oneOf(wrapper_ids)
+    any {
+      { nondet k_part = oneOf(Set("a", "b")) do_add_line(id, { part: k_part, }, c) },
+      { nondet k_part = oneOf(Set("a", "b")) do_add_line_first(id, { part: k_part, }, c) },
+    }
+  }
+  // temper:generated end
 }
 
 module shop {
@@ -746,6 +818,8 @@ module shop {
     customer_record::customer_record_init,
     order_record::order_record_init,
     visit_record::visit_record_init,
+    line_record::line_record_init,
+    cart_record::cart_record_init,
   }
   action step: bool = {
     nondet principal = oneOf(wrapper_people)
@@ -758,23 +832,46 @@ module shop {
           customer_record::customer_record_keep,
           order_record::order_record_keep,
           visit_record::visit_record_keep,
+          line_record::line_record_keep,
+          cart_record::cart_record_keep,
         },
         all {
           customer_record::customer_record_step(c),
           item_record::item_record_keep,
           order_record::order_record_keep,
           visit_record::visit_record_keep,
+          line_record::line_record_keep,
+          cart_record::cart_record_keep,
         },
         all {
           order_record::order_record_step(c),
           customer_record::customer_record_keep,
           visit_record::visit_record_keep,
+          line_record::line_record_keep,
+          cart_record::cart_record_keep,
         },
         all {
           visit_record::visit_record_step(c),
           item_record::item_record_keep,
           customer_record::customer_record_keep,
           order_record::order_record_keep,
+          line_record::line_record_keep,
+          cart_record::cart_record_keep,
+        },
+        all {
+          line_record::line_record_step(c),
+          item_record::item_record_keep,
+          customer_record::customer_record_keep,
+          order_record::order_record_keep,
+          visit_record::visit_record_keep,
+          cart_record::cart_record_keep,
+        },
+        all {
+          cart_record::cart_record_step(c),
+          item_record::item_record_keep,
+          customer_record::customer_record_keep,
+          order_record::order_record_keep,
+          visit_record::visit_record_keep,
         },
       },
     }
