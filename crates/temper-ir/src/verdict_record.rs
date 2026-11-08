@@ -9,7 +9,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::limits::CALIBRATION_VERSION;
+use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION};
 
 /// The versions a verdict is keyed by, beside the bundle's hash. A pinned solver is not one: a solver only
 /// proposes and a stored proof still stands, so the solver set goes in the basis (S-EVOLVE-12).
@@ -29,7 +29,7 @@ pub struct Versions {
 pub const THIS_RELEASE: Versions = Versions {
     kernel: 1,
     verifier: 1,
-    proof_checker: 1,
+    proof_checker: PROOF_CHECKER_VERSION.value().0,
     reviewer: 0,
     calibration: CALIBRATION_VERSION.value().0,
 };

@@ -8,12 +8,16 @@ use alloc::string::String;
 use crate::limits::Milliseconds;
 use crate::values::Name;
 
+/*~ data { ~*/
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Door {
     Route(Route),
     KeyHandle(KeyHandle),
     Destination(Destination),
 }
+
+/*~ } ~*/
 
 impl Door {
     pub fn name(&self) -> &Name {
@@ -24,6 +28,8 @@ impl Door {
         }
     }
 }
+
+/*~ data { ~*/
 
 /// An inbound route, which runs one declared action for a caller its verifier accepts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +82,8 @@ pub struct Destination {
     pub reach: Reach,
 }
 
+/*~ } ~*/
+
 impl Destination {
     /// The "may repeat" label: an effect here may run twice, since the target does not honour its key
     /// (S-DOOR-12). It is read from the mark and never kept beside it, so the two can't differ.
@@ -83,6 +91,8 @@ impl Destination {
         !self.honours_keys
     }
 }
+
+/*~ data { ~*/
 
 /// What a destination reaches.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,3 +135,5 @@ pub enum StreamDecoder {
     TextDeltasInServerSentEvents,
     TextDeltasInNewlineDelimitedJson,
 }
+
+/*~ } ~*/
