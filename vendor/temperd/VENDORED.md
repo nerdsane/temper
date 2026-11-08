@@ -57,5 +57,6 @@ Each is one commit on this repo's history, small enough to offer back.
 | Vendored simulated disk: what a full disk refused, by kind, and whether it is full | `crates/simdisk`, `crates/dst`: `take_file_refusals`, `disk_is_filled` | A check on the plain-file half of a full disk, and on a disk staying full through a crash |
 | Vendored harness: a node's probes can be read from outside | `crates/dst/src/lib.rs`: `probes_of` | Which code ran behind a partition, one process at a time, where coverage only says it ran some time in the run |
 | Vendored harness: who runs the scanner can be read from outside | `crates/dst/src/lib.rs`: `is_scanner` | A schedule that brings a scan forward gives it to the node elected to run it |
+| Vendored harness: what the latest power loss did can be read from outside | `crates/dst/src/lib.rs`: `last_power_loss` | Coverage says a power loss tore a file some time in the run, and a window needs to know this one did |
 
 `rustfmt.toml` here is empty and new, so this tree keeps its own format inside a repo that sets its own.

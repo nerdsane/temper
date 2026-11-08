@@ -394,6 +394,8 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     built_seq: BTreeMap<(String, u64), u64>,
     /// Nodes whose disk has lost power since their last restore.
     lost_power: BTreeSet<u64>,
+    /// Whether the latest power loss tore a file, and whether it took what a sync had promised.
+    last_power_loss: (bool, bool),
     /// When each listing in progress sent its first page, by process and prefix.
     listing_began: BTreeMap<(Process, String), usize>,
     peers_look_dead: bool,
@@ -493,6 +495,7 @@ impl<A: Actor> Cluster<A> {
             conflicted: BTreeSet::new(),
             built_seq: BTreeMap::new(),
             lost_power: BTreeSet::new(),
+            last_power_loss: (false, false),
             listing_began: BTreeMap::new(),
             peers_look_dead: false,
             disk_seed: None,
@@ -1175,6 +1178,11 @@ impl<A: Actor> Cluster<A> {
     pub fn disk_is_filled(&self, node: u64) -> bool {
         self.disks.get(&node).is_some_and(SimDisk::is_filled)
     }
+    /// Whether the latest power loss tore a file, and whether it took what a sync had promised.
+    #[must_use]
+    pub const fn last_power_loss(&self) -> (bool, bool) {
+        self.last_power_loss
+    }
     /// This node holds the scanner's election now, so a scan of the wake entries is its to run.
     #[must_use]
     pub fn is_scanner(&self, node: u64) -> bool {
@@ -1214,6 +1222,7 @@ impl<A: Actor> Cluster<A> {
         match power_loss {
             Some(seed) => {
                 let loss = disk.power_loss(seed);
+                self.last_power_loss = (loss.torn_files > 0, loss.lost_syncs > 0);
                 if loss.torn_files > 0 {
                     self.coverage.insert("a power loss tore a file");
                 }
