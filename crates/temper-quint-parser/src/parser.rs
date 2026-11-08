@@ -20,9 +20,8 @@
 //! The first needs only one such definition, whose type ends in `T [b]`, in a file that parses either way
 //! at that bracket. Quint takes the bracket as the opening of the body, and this takes it as the type's. So
 //! `val x = val y: T [a, b] [c]` is `y: T` with body `[a, b][c]` in Quint and `y: T[a, b]` with body `[c]`
-//! here, and `val x = def f(a: int): T [b] [c]` and `val x = val y: T -> U [a] [b]` part the same way. A
-//! second definition after the first can bring it about too, as in `val x = val y: T [b] val z = val w: T
-//! [b] c`, where the body `[b]` would otherwise have nothing left to go on with.
+//! here. `val x = def f(a: int): T [b] [c]`, `val x = val y: T -> U [a] [b]`, `val x = val y: T [a] - c` and
+//! `val x = val y: T [b] val z = val w: T [b] c`, at its first `[b]`, all part the same way.
 //!
 //! The second needs a definition in front of an expression and a second one after it that can also be read
 //! as owing a body. In `val x = val y = a (b) val z = val w = a (b) and c`, Quint also weighs `and` as a
