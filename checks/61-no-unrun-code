@@ -84,7 +84,6 @@ cargo build -q --locked --workspace --all-features || cannot_tell "the tree did 
 # A crate no program links, and a function no program holds, are only in the libraries, and llvm-cov
 # reads no rlib, so their objects are taken out.
 harness="$(awk '$1 == "crate" && ($3 == "harness" || $3 == "tool") { print $2 }' checks/crates.txt | paste -sd'|' -)"
-kernel_file="^crates/"
 for dir in crates/*/; do
     name="$(basename "$dir")"
     if [[ "$name" =~ ^($harness)$ ]]; then
@@ -126,7 +125,7 @@ awk '
         if (part[1] > 0) ran[key] = 1
     }
     END { for (key in seen) print (key in ran ? "ran" : "unrun"), key }
-' "$work/lcov" | sed "s| $root/| |" | grep -E "^[a-z]+ $kernel_file" |
+' "$work/lcov" | sed "s| $root/| |" | grep -E '^[a-z]+ crates/' |
     awk -v out="^crates/($harness)/" '$2 !~ out' >"$work/functions"
 
 ran="$(grep -c '^ran ' "$work/functions")"
