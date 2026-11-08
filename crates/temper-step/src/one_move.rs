@@ -75,10 +75,10 @@ impl ActorRecords {
         let Value::Map(rows) = self.tables.get(record)? else {
             return None;
         };
-        match rows.get(&id_value(record, id))? {
-            Value::Record(fields) => Some(fields),
-            _ => None,
-        }
+        let Value::Record(fields) = rows.get(&id_value(record, id))? else {
+            return None;
+        };
+        Some(fields)
     }
 
     /// These tables with an empty one for each type of this entity group that has no record yet.
