@@ -164,8 +164,9 @@ A rule resting on a timer alone can't be proven under SPEC as written, and that 
 SPEC and not a limit of it. S-VERIFY-03 says a liveness rule must hold on each kernel path, a timer's give-up
 among them. SPEC's default for S-WORK-03 and `prep/SETTLED.md:436` say a give-up writes no record of the app,
 and `Timer` declares no path. So on the run where the runtime gives up, the record is still waiting and
-nothing is owed. Yet the corpus's `LeadsTo` rules mostly name deadline timers as what carries them, and
-S-VERIFY-03's planted defect treats an expiry timer as the difference from a person acting. S-WORK-03's status
+nothing is owed. Yet of the corpus's 42 `LeadsTo` rules, 8 name a call's or a module's end and most of the rest
+name timers as what carries them, and S-VERIFY-03's planted defect treats an expiry timer as the difference
+from a person acting. S-WORK-03's status
 leaves how a give-up closes with Sesh. Giving a timer a give-up action in the IR, or counting these rules as
 proven by the weaker theorem, would each change what SPEC promises, so neither is done here. If Sesh decides
 a rule may rest on a timer with the give-up named in its basis, the theorem for that is already here.
@@ -174,16 +175,18 @@ The corpus's `LeadsTo` says a record whose status is in `from` reaches one in `t
 `RuleForm::Liveness` is per state and names no record. Its nearest form, "there is a record such that" on both
 sides, says less, and nothing lowers one to the other yet.
 
-The explorer has no edge for a give-up: `offered_moves` offers a row's delivery and nothing else. This model
-has the step `.giveUp`. They stay that way, because a proof must hold on that path and a search gives no
-verdict (S-VERIFY-03), so only the proof needs it. Every run the explorer reports is then a run here. A
-timer's give-up writes no record, so it reaches no records the explorer doesn't, and a safety result is not
-missing a state for it. An intent's can, by letting a later row of its lane go without it, and there the proof
-covers what the search misses. A liveness rule false only on a give-up gets no run from the search, so it is
-refused as true but not yet proven and not as false with a run. That is the wrong one of S-VERIFY-03's three
-reasons and never a false proven. Giving it the right reason would take a second move on `PendingRow`, a
-place for it in the coverage report and more states for every timer. The reachable-state comparison that
-`core-proofs` asks for has to compare the explorer with this model's runs under `NothingGivesUp`.
+The explorer has no edge for a timer's or an intent's give-up: `offered_moves` offers a row's delivery and
+nothing else. This model has the step `.giveUp`. They stay that way, because a proof must hold on that path and
+a search gives no verdict (S-VERIFY-03), so only the proof needs it. Every run the explorer reports is then a
+run here. A timer's give-up writes no record, so it reaches no records the explorer doesn't, and a safety
+result is not missing a state for it. An intent's can, by letting a later row of its lane go without it, and
+there the proof covers what the search misses. A liveness rule false only on a give-up gets no run from the
+search, so it is refused as true but not yet proven and not as false with a run. That is the wrong one of
+S-VERIFY-03's three reasons and never a false proven. Giving it the right reason would take a second move on
+`PendingRow`, a place for it in the coverage report and more states for every timer. An end that takes a
+declared path is another matter: that is a move of the step, and when a real step implements `ExploreStep` it
+must offer one, as `Taken::refuse_send` already does for a refused send. The reachable-state comparison that
+`core-proofs` asks for has to compare the explorer with this model's runs with no timer or intent given up.
 
 S-IR-04's default says a step rule is checked on every move, with one obligation per move kind, on the
 records before and after. It does not say what "before" is on a first move. This model follows what

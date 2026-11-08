@@ -1,0 +1,4 @@
+(proves @this)
+(assume @nothing (forall ((v D)) false))
+(step @unused quant-unused-vars () ((= (forall ((v D)) false) false)))
+(step @false eq_resolve (@nothing @unused) ())
