@@ -131,7 +131,7 @@ theorem allowed_move_meets_the_question (action : Action) (stored : Option Row)
     funext field
     unfold startingRow at starts
     unfold recordBefore
-    split at starts <;> simp_all [rowOf, blankRecord, movedRecord, Term.eval, assignmentFor]
+    split at starts <;> simp_all [rowOf, initialRecord, movedRecord, Term.eval, assignmentFor]
     all_goals (try split at starts)
     all_goals (simp_all [rowOf, movedRecord, Term.eval, assignmentFor])
   have guardOverTerms :

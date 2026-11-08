@@ -1,6 +1,6 @@
 --- a/Translation/Questions.lean
 +++ b/Translation/Questions.lean
-@@ -207,7 +207,7 @@
+@@ -211,7 +211,7 @@
    | some fire, some giveUp =>
      if fire.recordType == recordType && giveUp.recordType == recordType &&
          fire.startsOnExisting && giveUp.startsOnExisting then
