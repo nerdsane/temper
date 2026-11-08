@@ -251,6 +251,11 @@ impl<A: Actor> Cluster<A> {
                     }
                     self.engine_outputs(node, vec![output], &mut gone)?;
                 }
+                // Its body names no client, so Execution's name stands for itself.
+                Output::Received(message) if self.audit.opaque => {
+                    let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
+                    h.exec.names.insert(message.id, message.id);
+                }
                 Output::Received(message) => {
                     let (id, program) = exec::read_body(&message.body)?;
                     let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
@@ -360,7 +365,9 @@ impl<A: Actor> Cluster<A> {
                 mut message,
             }) => {
                 message.id = name(message.id)?;
-                self.started_after_never_ran(message.id)?;
+                if !self.audit.opaque {
+                    self.started_after_never_ran(message.id)?;
+                }
                 EngineOutput::Work(Work::Start {
                     work,
                     activation,
@@ -385,6 +392,9 @@ impl<A: Actor> Cluster<A> {
         from: Process,
         envelope: &temperd_messaging::wire::Envelope,
     ) -> Result<(), String> {
+        if self.audit.opaque {
+            return Ok(());
+        }
         let wire = WireId {
             sender: from,
             sequence: envelope.sequence,
@@ -427,6 +437,10 @@ impl<A: Actor> Cluster<A> {
         let Some(sent) = self.sends.sent.get_mut(&id) else {
             return Err(format!("message {id} ended with no send"));
         };
+        if self.audit.opaque {
+            sent.result = Some(result);
+            return Ok(());
+        }
         if sent.result.is_some() {
             return self
                 .audit
