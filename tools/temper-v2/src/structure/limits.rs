@@ -1,0 +1,578 @@
+//! `checks/46-limits` (C-04): every limit in kernel code is one typed value, defined once in
+//! `crates/temper-ir/src/limits.rs` with its unit and its reason, and read from there by every layer.
+//!
+//! Outside that file a number in a kernel crate counts as a limit until its shape says otherwise. What
+//! stands is 0 and 1, a tuple's field, a shift or a bit pattern, a multiplier of something that is not
+//! a number, a match arm's exact value or range of hex values, an enum's discriminant, what a call such
+//! as `rotate_left` takes, and a table of hex values with its length. Anything else moves to that file
+//! with a reason, or goes away. A decimal range in a match arm is a limit like any other: `0..=8 =>`.
+//!
+//! Two entries are one resource when, in one unit, what one says it is holds nothing the other doesn't,
+//! by its resource or by its name. Words differ, so this can't see two names for one thing, and whether
+//! a value read at run time is a setting that stands in for a limit is for a reader to see.
+//!
+//! In the other layers (the simulator, the scenarios and the models) this holds only a limit's name: a
+//! model's own search sizes are not limits, so a copy there is what shares a name with one.
+//!
+//! The script builds this file alone, as a program (see `reading.rs`).
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::ops::Range;
+use std::process::ExitCode;
+
+#[allow(dead_code)]
+mod reading;
+
+use reading::source::{scan, source_files};
+use reading::{Item, Result, constant_items, finish, number, scans, string_literals, workspace};
+
+const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
+/// The types of a value that is only a number.
+const NUMBER_TYPES: [&str; 15] = [
+    "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "Duration",
+];
+/// Calls whose argument is a clock, whatever its value.
+const CLOCK_CALLS: [&str; 6] = [
+    "from_secs",
+    "from_millis",
+    "from_micros",
+    "from_nanos",
+    "from_mins",
+    "from_hours",
+];
+/// Calls whose argument is arithmetic, a base or a width, and no cut on anything.
+const ARITHMETIC_CALLS: [&str; 23] = [
+    "checked_div",
+    "checked_mul",
+    "checked_pow",
+    "checked_rem",
+    "checked_shl",
+    "checked_shr",
+    "from_digit",
+    "from_str_radix",
+    "is_digit",
+    "overflowing_mul",
+    "pow",
+    "rotate_left",
+    "rotate_right",
+    "saturating_div",
+    "saturating_mul",
+    "saturating_pow",
+    "to_digit",
+    "wrapping_div",
+    "wrapping_mul",
+    "wrapping_pow",
+    "wrapping_rem",
+    "wrapping_shl",
+    "wrapping_shr",
+];
+/// Words of a resource's name that say where it sits, how it is held or how it is measured, and not
+/// what it is: "the module's secret buffer" and "the vault's secret value" are one resource, a secret.
+const NOT_THE_RESOURCE: [&str; 33] = [
+    "a", "an", "app", "budget", "buffer", "bound", "byte", "cap", "ceiling", "count", "door", "each", "for", "host",
+    "in", "kernel", "length", "limit", "max", "maximum", "module", "most", "number", "of", "on", "per", "size", "the",
+    "to", "total", "value", "vault", "with",
+];
+/// A reason needs this many words to say anything.
+const FEWEST_WORDS: usize = 3;
+/// Words that say a number has no reason.
+const NO_REASON: [&str; 7] = [
+    "arbitrary",
+    "guess",
+    "invented",
+    "placeholder",
+    "reasonable",
+    "tbd",
+    "todo",
+];
+/// The files a model can hold a constant in.
+const MODEL_FILES: [&str; 4] = ["rs", "qnt", "tla", "cfg"];
+
+fn main() -> ExitCode {
+    finish("limits", check())
+}
+
+fn check() -> Result<Vec<String>> {
+    let workspace = workspace()?;
+    let root = &workspace.root;
+    let text = fs::read_to_string(root.join(LIMITS_FILE)).map_err(|e| format!("{LIMITS_FILE}: {e}"))?;
+    let ids = fs::read_to_string(root.join("promises/ids.txt")).map_err(|e| format!("promises/ids.txt: {e}"))?;
+    let ids: BTreeSet<&str> = ids.lines().map(str::trim).collect();
+
+    let tokens = scan(&text).tokens;
+    let (entries, mut broken) = read_entries(&text, &tokens);
+    broken.extend(judge_entries(&entries, &ids));
+
+    let mut in_an_entry = vec![false; tokens.len()];
+    for entry in &entries {
+        in_an_entry[entry.span.clone()].fill(true);
+    }
+    for line in bare_numbers(&tokens, &in_an_entry) {
+        broken.push(format!("{LIMITS_FILE}: {line}, outside any limit"));
+    }
+    let outside_entries: Vec<String> = tokens
+        .iter()
+        .zip(&in_an_entry)
+        .map(|(token, in_an_entry)| if *in_an_entry { String::new() } else { token.clone() })
+        .collect();
+    for line in made_here(&outside_entries) {
+        broken.push(format!(
+            "{LIMITS_FILE}: {line}, as an entry of its own and not from a call"
+        ));
+    }
+
+    let names: BTreeSet<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+    for member in workspace.crates.iter().filter(|member| member.is_kernel()) {
+        for (file, scanned) in scans(root, &member.dir) {
+            if file == LIMITS_FILE {
+                continue;
+            }
+            let tokens = &scanned.tokens;
+            let found = bare_constants(tokens, &names)
+                .into_iter()
+                .chain(bare_numbers(tokens, &vec![false; tokens.len()]))
+                .chain(made_here(tokens));
+            broken.extend(found.map(|line| format!("{file}: {line}")));
+        }
+    }
+
+    // Every other layer: what the simulator, the scenarios and the models hold under a limit's name.
+    for member in workspace
+        .crates
+        .iter()
+        .filter(|member| !member.is_kernel() && !member.is_tool())
+    {
+        for (file, scanned) in scans(root, &member.dir) {
+            broken.extend(
+                copies(&scanned.tokens, &names)
+                    .into_iter()
+                    .map(|line| format!("{file}: {line}")),
+            );
+        }
+    }
+    for dir in ["models", "scenarios"] {
+        for path in source_files(&root.join(dir), root) {
+            let kind = path.extension().and_then(|kind| kind.to_str());
+            if !kind.is_some_and(|kind| MODEL_FILES.contains(&kind)) {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else { continue };
+            let shown = path.strip_prefix(root).unwrap_or(&path).display().to_string();
+            let tokens = scan(&String::from_utf8_lossy(&bytes)).tokens;
+            broken.extend(
+                copies(&tokens, &names)
+                    .into_iter()
+                    .map(|line| format!("{shown}: {line}")),
+            );
+        }
+    }
+    Ok(broken)
+}
+
+// ---- the definitions ----
+
+/// One limit as `limits.rs` writes it.
+struct Entry {
+    name: String,
+    unit: String,
+    resource: String,
+    value: Vec<String>,
+    reason_kind: String,
+    reason: String,
+    span: Range<usize>,
+}
+
+/// Every constant at the top of the file must be a limit, in the one form a reader can check.
+fn read_entries(text: &str, tokens: &[String]) -> (Vec<Entry>, Vec<String>) {
+    let literals = string_literals(text);
+    let at: Vec<(usize, &str)> = literals
+        .iter()
+        .map(|literal| (literal.tokens_before(text), literal.text.as_str()))
+        .collect();
+    let mut entries = Vec::new();
+    let mut broken = Vec::new();
+    let is_entry = |item: &&Item| item.depth == 0 && item.name != "_";
+    for item in constant_items(tokens).iter().filter(is_entry) {
+        match read_entry(item, tokens, &at) {
+            Ok(entry) => entries.push(entry),
+            Err(why) => broken.push(format!("{LIMITS_FILE}: {}: {why}", item.name)),
+        }
+    }
+    if entries.is_empty() {
+        broken.push(format!("{LIMITS_FILE} defines no limit"));
+    }
+    (entries, broken)
+}
+
+fn read_entry(item: &Item, tokens: &[String], literals: &[(usize, &str)]) -> std::result::Result<Entry, String> {
+    let words = |range: &Range<usize>| -> Vec<&str> { tokens[range.clone()].iter().map(String::as_str).collect() };
+    let ty = words(&item.ty);
+    let ["Limit", "<", unit, ">"] = ty[..] else {
+        return Err("every constant in this file is a Limit with its unit".to_string());
+    };
+    let init = words(&item.init);
+    let form = "write Limit::new(\"resource\", value, Reason::Kind(\"reason\"))";
+    let ["Limit", "::", "new", "(", ",", args @ ..] = &init[..] else {
+        return Err(form.to_string());
+    };
+    let (value, reason) = split_at_comma(args).ok_or(form)?;
+    let (["Reason", "::", kind, "(", ")", ")"] | ["Reason", "::", kind, "(", ")", ",", ")"]) = reason[..] else {
+        return Err(form.to_string());
+    };
+    let inside = |literal: &&(usize, &str)| item.init.contains(&literal.0);
+    let found: Vec<&(usize, &str)> = literals.iter().filter(inside).collect();
+    let [(resource_at, resource), (reason_at, text)] = found[..] else {
+        return Err(form.to_string());
+    };
+    let resource_is_first = *resource_at == item.init.start + 4;
+    let reason_is_last = *reason_at == item.init.start + 5 + value.len() + 1 + 4;
+    if !resource_is_first || !reason_is_last {
+        return Err(form.to_string());
+    }
+    Ok(Entry {
+        name: item.name.clone(),
+        unit: unit.to_string(),
+        resource: resource.to_string(),
+        value: value.iter().map(|word| word.to_string()).collect(),
+        reason_kind: kind.to_string(),
+        reason: text.to_string(),
+        span: item.keyword..item.end,
+    })
+}
+
+/// What comes before the first comma outside any bracket, and what comes after it.
+fn split_at_comma<'a, 'b>(words: &'a [&'b str]) -> Option<(&'a [&'b str], &'a [&'b str])> {
+    let mut depth = 0;
+    for (i, word) in words.iter().enumerate() {
+        match *word {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            "," if depth == 0 => return Some((&words[..i], &words[i + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn judge_entries(entries: &[Entry], ids: &BTreeSet<&str>) -> Vec<String> {
+    let mut broken = Vec::new();
+    for entry in entries {
+        let at = format!("{LIMITS_FILE}: {}", entry.name);
+        if let Err(why) = judge_reason(&entry.reason_kind, &entry.reason, ids) {
+            broken.push(format!("{at}: {why}"));
+        }
+        if resource_words(&entry.resource).is_empty() {
+            broken.push(format!("{at}: it names no resource: {:?}", entry.resource));
+        }
+    }
+    for (i, entry) in entries.iter().enumerate() {
+        for other in &entries[i + 1..] {
+            let one_resource = one_thing(&resource_words(&entry.resource), &resource_words(&other.resource))
+                || one_thing(&resource_words(&entry.name), &resource_words(&other.name));
+            if entry.unit == other.unit && one_resource {
+                broken.push(format!(
+                    "{LIMITS_FILE}: {} and {} are two values for one resource, {:?} and {:?}: keep one, or say in each what differs",
+                    entry.name, other.name, entry.resource, other.resource
+                ));
+            }
+            if entry.unit == other.unit && entry.value == other.value && entry.reason == other.reason {
+                broken.push(format!(
+                    "{LIMITS_FILE}: {} and {} are one number with one reason, defined twice",
+                    entry.name, other.name
+                ));
+            }
+        }
+    }
+    broken
+}
+
+/// A provider or resource limit and a named attack are said in words. A SPEC entry is named by an ID
+/// that exists.
+fn judge_reason(kind: &str, reason: &str, ids: &BTreeSet<&str>) -> std::result::Result<(), String> {
+    if kind == "Spec" {
+        let is_part = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-';
+        let named: Vec<&str> = reason
+            .split(|c: char| !is_part(c))
+            .filter(|word| word.contains('-') && word.ends_with(|c: char| c.is_ascii_digit()))
+            .collect();
+        if named.is_empty() {
+            return Err(format!("its reason names no SPEC entry: {reason:?}"));
+        }
+        if let Some(unknown) = named.iter().find(|id| !ids.contains(**id)) {
+            return Err(format!("its reason names {unknown}, which SPEC does not have"));
+        }
+        return Ok(());
+    }
+    if reason.split_whitespace().count() < FEWEST_WORDS {
+        return Err(format!("its reason says too little: {reason:?}"));
+    }
+    let lower = reason.to_lowercase();
+    let says_none = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .find(|word| NO_REASON.contains(word));
+    if let Some(word) = says_none {
+        return Err(format!("{word:?} is no reason: {reason:?}"));
+    }
+    Ok(())
+}
+
+/// The words that say what a resource is, each in the singular. A constant's name counts as words too.
+fn resource_words(resource: &str) -> BTreeSet<String> {
+    let lower = resource.to_lowercase();
+    let words = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty());
+    let singular = words.map(|word| match word.strip_suffix('s') {
+        Some(stem) if !stem.ends_with('s') && !stem.is_empty() => stem,
+        _ => word,
+    });
+    let words = singular.filter(|word| !NOT_THE_RESOURCE.contains(word));
+    words.map(str::to_string).collect()
+}
+
+/// Does one of these hold nothing the other doesn't? A name with no words of its own says nothing.
+fn one_thing(one: &BTreeSet<String>, other: &BTreeSet<String>) -> bool {
+    !one.is_empty() && !other.is_empty() && (one.is_subset(other) || other.is_subset(one))
+}
+
+// ---- constants and numbers elsewhere ----
+
+/// A constant that is only a number, whatever its value and however it is written. One that reads a
+/// limit may stand.
+fn bare_constants(tokens: &[String], names: &BTreeSet<&str>) -> Vec<String> {
+    let mut found = Vec::new();
+    for item in constant_items(tokens) {
+        let ty_ends_in_number = tokens[item.ty.clone()].last().is_some_and(|last| {
+            let last = last.as_str();
+            NUMBER_TYPES.contains(&last) || last.starts_with("NonZero")
+        });
+        let init = &tokens[item.init.clone()];
+        let starts_with_number = init.first().is_some_and(|first| number(first).is_some());
+        let reads_a_limit = init
+            .iter()
+            .any(|word| word == "limits" || names.contains(word.as_str()));
+        if (ty_ends_in_number || starts_with_number) && !reads_a_limit {
+            found.push(format!(
+                "the constant {} is a bare number: define it in {LIMITS_FILE} with its unit and reason, or remove it",
+                item.name
+            ));
+        }
+    }
+    found
+}
+
+fn is_hex_or_bits(token: &str) -> bool {
+    matches!(token.get(..2), Some("0x" | "0o" | "0b"))
+}
+
+/// Which tokens sit inside an attribute, or inside an `enum`'s body: `(attributes, enums)`.
+fn marked_spans(tokens: &[String]) -> (Vec<bool>, Vec<bool>) {
+    let mut attributes = vec![false; tokens.len()];
+    let mut enums = vec![false; tokens.len()];
+    for i in 0..tokens.len() {
+        let next = tokens.get(i + 1).map_or("", String::as_str);
+        if tokens[i] == "#" && (next == "[" || next == "!") {
+            let open = if next == "!" { i + 2 } else { i + 1 };
+            if let Some(close) = closer(tokens, open) {
+                attributes[i..=close].fill(true);
+            }
+        }
+        if tokens[i] == "enum" {
+            let open = (i..tokens.len()).find(|&j| tokens[j] == "{");
+            if let Some((open, close)) = open.and_then(|open| Some((open, closer(tokens, open)?))) {
+                enums[open..=close].fill(true);
+            }
+        }
+    }
+    (attributes, enums)
+}
+
+/// The bracket that closes the one at `open`.
+fn closer(tokens: &[String], open: usize) -> Option<usize> {
+    let mut depth = 0;
+    for (i, token) in tokens.iter().enumerate().skip(open) {
+        match token.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The bracket that holds token `i`.
+fn opener(tokens: &[String], i: usize) -> Option<usize> {
+    let mut depth = 0;
+    for j in (0..i).rev() {
+        match tokens[j].as_str() {
+            ")" | "]" | "}" => depth += 1,
+            "(" | "[" | "{" => {
+                if depth == 0 {
+                    return Some(j);
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Which tokens are the length in the type of a constant whose value lists its items, so that the
+/// compiler holds the two equal.
+fn table_lengths(tokens: &[String]) -> Vec<bool> {
+    let mut lengths = vec![false; tokens.len()];
+    for item in constant_items(tokens) {
+        let lists_its_items = tokens
+            .get(item.init.start)
+            .is_some_and(|first| first == "[" || first == "&")
+            && !tokens[item.init.clone()].iter().any(|token| token == ";");
+        if lists_its_items {
+            lengths[item.ty.clone()].fill(true);
+        }
+    }
+    lengths
+}
+
+/// Every number that may be a limit, unless `skip` marks it.
+fn bare_numbers(tokens: &[String], skip: &[bool]) -> Vec<String> {
+    let (attributes, enums) = marked_spans(tokens);
+    let tables = table_lengths(tokens);
+    let mut found = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        let Some(value) = number(token) else { continue };
+        if skip[i] || attributes[i] || tables[i] {
+            continue;
+        }
+        let call = opener(tokens, i)
+            .filter(|&open| tokens[open] == "(" && open > 0)
+            .map_or("", |open| tokens[open - 1].as_str());
+        let is_clock = CLOCK_CALLS.contains(&call);
+        if !is_clock && (value <= 1 || ARITHMETIC_CALLS.contains(&call) || stands(tokens, i, enums[i])) {
+            continue;
+        }
+        let from = i.saturating_sub(3);
+        let shown = tokens[from..tokens.len().min(i + 3)].join(" ");
+        found.push(format!(
+            "the bare number {token}, in `{shown}`: define it in {LIMITS_FILE} with its unit and reason, or remove it"
+        ));
+    }
+    found
+}
+
+/// Does this number's shape say it is not a limit?
+fn stands(tokens: &[String], i: usize, in_enum: bool) -> bool {
+    let before = |n: usize| i.checked_sub(n).map_or("", |j| tokens[j].as_str());
+    let after = |n: usize| tokens.get(i + n).map_or("", String::as_str);
+    let is_number = |word: &str| number(word).is_some();
+    let is_operand =
+        |word: &str| matches!(word, ")" | "]") || word.starts_with(|c: char| c.is_alphabetic() || c == '_');
+
+    // A tuple's field, or a float's fraction.
+    if before(1) == "." && before(2) != "." {
+        return true;
+    }
+    if in_enum && before(1) == "=" {
+        return true;
+    }
+    // A table of hex values.
+    let in_list = matches!(before(1), "[" | ",") && matches!(after(1), "]" | ",");
+    if is_hex_or_bits(&tokens[i]) && in_list && opener(tokens, i).is_some_and(|open| tokens[open] == "[") {
+        return true;
+    }
+    if is_arm_pattern(tokens, i) {
+        return true;
+    }
+    // A shift, or a compound assignment that is not a sum.
+    let shift_at = |n: usize| matches!((before(n), before(n + 1)), ("<", "<") | (">", ">"));
+    if shift_at(1) && !is_number(before(3)) {
+        return true;
+    }
+    if before(1) == "=" && (shift_at(2) || matches!(before(2), "*" | "/" | "%" | "&" | "|" | "^")) {
+        return true;
+    }
+    // A bit pattern. Doubled, these are `&&` and `||`, and a lone `&` after no operand is a reference.
+    let doubled_before = before(1) == before(2);
+    if matches!(before(1), "&" | "|" | "^") && !doubled_before && is_operand(before(2)) {
+        return true;
+    }
+    if matches!(after(1), "&" | "|" | "^") && after(1) != after(2) {
+        return true;
+    }
+    // A multiplier of something that is not a number.
+    if matches!(before(1), "*" | "/" | "%") && is_operand(before(2)) {
+        return true;
+    }
+    matches!(after(1), "*" | "/" | "%") && !is_number(after(2))
+}
+
+/// `8 =>`, `2 | 3 =>` and `0x80..=0xbf =>`, but not the guard in `n if n > 8 =>` or the limit in
+/// `0..=8 =>`.
+fn is_arm_pattern(tokens: &[String], i: usize) -> bool {
+    let word = |j: usize| tokens.get(j).map_or("", String::as_str);
+    let before = i.checked_sub(1).map_or("", |j| tokens[j].as_str());
+    let before_that = i.checked_sub(2).map_or("", |j| tokens[j].as_str());
+    if matches!(before, "<" | ">") || (before == "=" && before_that != ".") {
+        return false;
+    }
+    let in_a_range = before == "." || before == "=" || word(i + 1) == ".";
+    if in_a_range && !is_hex_or_bits(&tokens[i]) {
+        return false;
+    }
+    let mut j = i + 1;
+    loop {
+        let in_range_or_list = matches!(word(j), "." | "|") || number(word(j)).is_some();
+        if in_range_or_list || (word(j) == "=" && number(word(j + 1)).is_some()) {
+            j += 1;
+        } else {
+            return word(j) == "=" && word(j + 1) == ">";
+        }
+    }
+}
+
+/// `Limit::new` and `Limit { .. }` belong to one file, however its privacy may change.
+fn made_here(tokens: &[String]) -> Vec<String> {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut found = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if token == "Limit" && (word(i + 1) == "{" || (word(i + 1) == "::" && word(i + 2) == "new")) {
+            found.push(format!("a limit is made only in {LIMITS_FILE}"));
+        }
+    }
+    found
+}
+
+/// What defines a limit's name again in another layer, rather than reading it.
+fn copies(tokens: &[String], names: &BTreeSet<&str>) -> Vec<String> {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let reads = |item: &Item| tokens[item.init.clone()].iter().any(|t| t == "limits");
+    let is_read: Vec<usize> = constant_items(tokens)
+        .iter()
+        .filter(|item| reads(item))
+        .map(|item| item.keyword)
+        .collect();
+    let mut found = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if !names.contains(token.as_str()) {
+            continue;
+        }
+        let before = i.checked_sub(1).map_or("", |j| tokens[j].as_str());
+        let defines = matches!(before, "const" | "static" | "val" | "def" | "var" | "let" | "mut");
+        // `NAME = 8` in a model's settings, `NAME == 8` in TLA+.
+        let after_equals = if word(i + 2) == "=" { i + 3 } else { i + 2 };
+        let sets_a_number = word(i + 1) == "=" && number(word(after_equals)).is_some();
+        let keyword = i.saturating_sub(if before == "mut" { 2 } else { 1 });
+        if (defines || sets_a_number) && !is_read.contains(&keyword) {
+            found.push(format!(
+                "{token} is a second copy of a limit: read it from {LIMITS_FILE}"
+            ));
+        }
+    }
+    found
+}
