@@ -192,6 +192,8 @@ pub struct Options {
     pub idle_ms: u64,
     /// How long an actor's log may grow before its handlers wait for it to be reset.
     pub log_limit_frames: u64,
+    /// How many sends may wait on one peer. By default, what the release runtime has.
+    pub peer_waiting_limit: Option<usize>,
     pub plant: Option<Plant>,
 }
 impl Default for Options {
@@ -208,6 +210,7 @@ impl Default for Options {
             stay_dead: vec![],
             idle_ms: 300_000,
             log_limit_frames: ExecTuning::default().log_limit_frames,
+            peer_waiting_limit: None,
             plant: None,
         }
     }
@@ -625,7 +628,12 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         };
         sim.take(Step::Configure(tuning), scenario)?;
         sim.take(Step::UseEngine(engine), scenario)?;
-        sim.take(Step::UseRouter(Some(MessagingTuning::default())), scenario)?;
+        let defaults = MessagingTuning::default();
+        let messaging = MessagingTuning {
+            peer_waiting_limit: sim.options.peer_waiting_limit.unwrap_or(defaults.peer_waiting_limit),
+            ..defaults
+        };
+        sim.take(Step::UseRouter(Some(messaging)), scenario)?;
         for node in sim.options.nodes.clone() {
             sim.take(Step::Boot(node), scenario)?;
         }
