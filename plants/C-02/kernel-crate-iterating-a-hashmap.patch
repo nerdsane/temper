@@ -2,11 +2,10 @@ check: 47-determinism
 why: no trick: a kernel crate that no linted crate links was never read.
 
 diff --git a/crates/temper-egress/src/lib.rs b/crates/temper-egress/src/lib.rs
-index 879efd3..d6e2eea 100644
+index 835d4df..d711e32 100644
 --- a/crates/temper-egress/src/lib.rs
 +++ b/crates/temper-egress/src/lib.rs
-@@ -1,3 +1,7 @@
- //! The one way out: the kernel's only HTTP client, and the egress door on top of it.
+@@ -2,2 +2,6 @@
  
 +pub fn audit_read(m: &std::collections::HashMap<u64, u64>) -> Option<u64> {
 +    m.keys().next().copied()

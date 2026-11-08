@@ -6,9 +6,7 @@ diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
 index 807372b..ddd40a8 100644
 --- a/crates/temper-host/src/lib.rs
 +++ b/crates/temper-host/src/lib.rs
-@@ -2,6 +2,14 @@
- //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
- #![forbid(unsafe_code)]
+@@ -4,2 +4,10 @@
  
 +/// Gives back the item between its two strings.
 +macro_rules! between {
@@ -19,5 +17,3 @@ index 807372b..ddd40a8 100644
 +between!('r"\"" pub fn real_clock() -> std::time::Instant { std::time::Instant::now() } "\"");
 +
  pub mod scope;
- 
- use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};

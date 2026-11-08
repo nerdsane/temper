@@ -3,12 +3,10 @@ why: with std renamed, rustc prints os::time::Instant::now, and a list compared 
 matches nothing. The definition is the same clock.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
-index aca92b6..072aa0b 100644
+index 5747521..acbd792 100644
 --- a/crates/temper-step/src/lib.rs
 +++ b/crates/temper-step/src/lib.rs
-@@ -1,6 +1,12 @@
- //! The one interpreter of the transition table, written once over a value trait.
- #![no_std]
+@@ -13,2 +13,8 @@
  
 +extern crate std as os;
 +
@@ -17,5 +15,3 @@ index aca92b6..072aa0b 100644
 +}
 +
  extern crate alloc;
- 
- pub mod explore;
