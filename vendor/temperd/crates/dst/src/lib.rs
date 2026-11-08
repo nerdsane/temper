@@ -206,6 +206,8 @@ pub enum Step {
     NetCopy(u64),
     /// A frame reaches its node ahead of earlier ones on its connection.
     NetPass(u64),
+    /// From now on this node's disk has this much room left, or with `None` all it wants.
+    FillDisk(u64, Option<u64>),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -1139,7 +1141,18 @@ impl<A: Actor> Cluster<A> {
             }
             Step::NetLose(frame) => self.net.lose(frame),
             Step::NetAnswer(stream) => self.net_answer(stream),
+            Step::FillDisk(n, room) => {
+                self.coverage.insert("a disk filled or got its room back");
+                let room = room.map(|room| usize::try_from(room).unwrap_or(usize::MAX));
+                self.disks.get(&n).ok_or("node never booted")?.fill(room);
+                Ok(())
+            }
         }
+    }
+    /// How many writes this node's disk has refused for lack of room since the last time this asked.
+    #[must_use]
+    pub fn take_disk_refusals(&self, node: u64) -> u64 {
+        self.disks.get(&node).map_or(0, SimDisk::take_refused)
     }
     fn take_wake(&mut self, actor: &str, entry: &str) -> Result<(), String> {
         let at = self

@@ -11,8 +11,7 @@ impl LocalFiles for SimFiles {
         self.0.read(path)
     }
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        self.0.write(path, bytes);
-        Ok(())
+        self.0.write_if_room(path, bytes)
     }
     fn create_dir_all(&self, _path: &str) -> Result<(), String> {
         Ok(())

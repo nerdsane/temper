@@ -68,6 +68,10 @@ struct State {
     lost_syncs: u64,
     /// The disk fails after this many more writes.
     writes_left: Option<u32>,
+    /// How many more bytes fit, on a disk that has filled.
+    room: Option<usize>,
+    /// Writes it has refused for lack of room, since the last time someone asked.
+    refused: u64,
 }
 
 /// What a power loss left behind.
@@ -196,6 +200,39 @@ impl SimDisk {
     /// The disk fails after this many more writes, with every open handle, as at a crash.
     pub fn fail_after_writes(&self, writes: u32) {
         self.inner.lock().writes_left = Some(writes);
+    }
+    /// The disk is full but for `room` more bytes, or with `None` has all it wants again. Whatever
+    /// fills it is not the node's, so what the node frees gives no room back, and it stays so through
+    /// crashes and power losses. A write that does not fit keeps what fits and fails, as a write on a
+    /// full file system does, and SQLite hears `SQLITE_FULL`.
+    pub fn fill(&self, room: Option<usize>) {
+        self.inner.lock().room = room;
+    }
+    /// How many writes this disk has refused for lack of room since the last time someone asked.
+    pub fn take_refused(&self) -> u64 {
+        std::mem::take(&mut self.inner.lock().refused)
+    }
+    /// Replace a file, durably, as `std::fs::write` would: if it does not all fit, what fits stays
+    /// and this fails with what the OS says.
+    pub fn write_if_room(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let mut state = self.inner.lock();
+        let held = state.files.get(path).map_or(0, |f| f.current.len());
+        let fits = state.room.map_or(bytes.len(), |room| room + held);
+        let kept = &bytes[..bytes.len().min(fits)];
+        let grew = kept.len().saturating_sub(held);
+        state.room = state.room.map(|room| room - grew);
+        state.files.insert(
+            path.to_owned(),
+            File {
+                current: kept.to_vec(),
+                synced: kept.to_vec(),
+            },
+        );
+        if kept.len() < bytes.len() {
+            state.refused += 1;
+            return Err("No space left on device (os error 28)".to_owned());
+        }
+        Ok(())
     }
     /// A file's current image. Empty if it does not exist.
     #[must_use]
@@ -459,14 +496,26 @@ unsafe extern "C" fn x_write(
                 }
                 state.writes_left = Some(left - 1);
             }
+            let room = state.room;
             let Some(file) = state.files.get_mut(path) else {
                 return ffi::SQLITE_IOERR;
             };
-            let end = offset as usize + src.len();
-            if file.current.len() < end {
-                file.current.resize(end, 0);
+            let start = offset as usize;
+            let held = file.current.len();
+            let wanted = start + src.len();
+            let end = room.map_or(wanted, |room| wanted.min(held + room));
+            if end > start {
+                if held < end {
+                    file.current.resize(end, 0);
+                }
+                file.current[start..end].copy_from_slice(&src[..end - start]);
             }
-            file.current[offset as usize..end].copy_from_slice(src);
+            let grew = file.current.len() - held;
+            state.room = room.map(|room| room - grew);
+            if end < wanted {
+                state.refused += 1;
+                return ffi::SQLITE_FULL;
+            }
             ffi::SQLITE_OK
         })
     }
