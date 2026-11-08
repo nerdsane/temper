@@ -192,6 +192,8 @@ pub enum Step {
     NetBreak(u64, u64),
     /// A peer stops answering pings. The connection counts as broken once keepalive runs out.
     NetStall(u64, u64),
+    /// A peer that stopped answering pings answers them again, before keepalive has run out.
+    NetAnswersAgain(u64, u64),
     /// A frame reaches its node.
     NetCarry(u64),
     /// A frame on a broken connection never arrives.
@@ -1122,6 +1124,10 @@ impl<A: Actor> Cluster<A> {
             Step::NetRefuseOpen(from, to) => self.net_refuse_open(from, to),
             Step::NetBreak(from, to) => self.net_break(from, to),
             Step::NetStall(from, to) => self.net_stall(from, to),
+            Step::NetAnswersAgain(from, to) => {
+                self.net.answers_again((from, to));
+                Ok(())
+            }
             Step::NetCarry(frame) => self.net_carry(frame, false),
             Step::NetPass(frame) => self.net_carry(frame, true),
             Step::NetCopy(frame) => self.net.duplicate(frame),
