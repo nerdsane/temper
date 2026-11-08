@@ -186,8 +186,8 @@ impl VerdictRecord {
         rejected.map(|rule| rule.rule.clone()).collect()
     }
 
-    /// The record this text is, or nothing if it is any less: a record cut short, or one that names less
-    /// than its whole key.
+    /// The record this text is, or nothing if it is any less: a record cut short, one that names less than its
+    /// whole key, or one whose basis names no pinned tool, since each verdict carries the solver set it rests on.
     pub fn read(text: &str) -> Option<VerdictRecord> {
         let mut lines = text.lines();
         if lines.next()? != "temper-verdict" {
@@ -245,6 +245,6 @@ impl VerdictRecord {
                 _ => return None,
             }
         }
-        whole.then_some(record)
+        (whole && !record.basis.pinned_tools.is_empty()).then_some(record)
     }
 }

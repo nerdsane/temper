@@ -147,6 +147,16 @@ pub const MOVE_WORK: Limit<Count> = Limit::new(
 
 /*~ verus! { ~*/
 
+/// How many tokens the Quint parser may read again, past the file's one pass, while it looks for the reading
+/// Quint's own parser takes. A file of any size that people write takes far less, since a dead end lies near
+/// the token that caused it. A file built so that each of its readings dies at its end takes the square of
+/// its length or worse, and this bounds that (S-TENANT-06).
+pub const QUINT_TOKENS_READ_AGAIN: Limit<Count> = Limit::new(
+    "tokens the Quint parser reads again",
+    Count(4_194_304),
+    Reason::Attack("a Quint file built so that every reading of it dies at its end"),
+);
+
 /// How many more levels a recursive function may go. Every recursive function in kernel code takes one
 /// and spends it, so that no input can take it past its limit (C-03). It can't be copied or kept after
 /// spending it, so the only levels a recursive call can go on with are those spending it gave.
@@ -396,12 +406,22 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
     Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
 );
 
-/// Which proof checker a verdict was worked out by, which a verdict's key names, as `this_checker` says it
-/// in its own version. It holds nothing back, and it is here since C-04 lets no other kernel file hold a 2.
+/// Which proof checker this release's verdicts are made by, which a verdict's key names. It holds nothing back,
+/// and it is here since C-04 lets no other kernel file hold a number past 1. It moves with what the checker
+/// accepts, and `small-checker-` with this number is what the checker calls itself.
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
     Count(2),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
+);
+
+/// Which version of the IR's encoding this is, which every hash over its bytes holds, and which also versions the
+/// Temper library for Quint. It holds nothing back, and it is here since C-04 lets no other kernel file hold a
+/// number past 1. It moves with what the encoding writes and with what that library says.
+pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
+    "version of the IR encoding",
+    Count(2),
+    Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
 /// How much work Z3 may spend on a second opinion, in its own deterministic resource count.

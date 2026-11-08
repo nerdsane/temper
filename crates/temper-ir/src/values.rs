@@ -68,6 +68,11 @@ impl Name {
         Ok(Self(String::from(text)))
     }
 
+    /// A name the library gives, written where it is called, so never one an app chose.
+    pub(crate) fn of_the_library(text: &str) -> Self {
+        Self(String::from(text))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
