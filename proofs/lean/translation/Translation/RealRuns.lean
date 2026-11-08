@@ -11,7 +11,8 @@ theorem or on any proof about rules, so a bug of that kind can't hide behind a p
 The second half pins `Meaning` on small runs. A proof about rules can't notice a meaning that is wrong
 in a way the translation shares or that only makes a claim smaller, since the claim is then about that
 meaning. Each theorem there has a planted bug that breaks it. These are one author's reading of SPEC on
-a few runs. They are not the comparison with the Rust step that C-12 asks for.
+a few runs. They are not the comparison with the Rust step that C-12 asks for, which is
+`checks/49-lean-meaning`.
 -/
 
 namespace Translation.Example

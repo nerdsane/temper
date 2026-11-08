@@ -2,6 +2,7 @@ import Translation.Ir
 import Translation.Meaning
 import Translation.Logic
 import Translation.Questions
+import Translation.Trace
 import Translation.TermsMatchValues
 import Translation.Moves
 import Translation.SingleRecord
@@ -64,6 +65,13 @@ have had no independent round of their own.
 keeps the `#print axioms` output of every main theorem. `checks/49-lean-translation` runs `check.sh` on
 every gate run.
 
+`checks/49-lean-meaning` is decision 51's comparison. Apps in this model's part of the IR, which the real
+loader admits, and steps on them go through the real Rust step and through `Meaning`, and after every step
+the two must print the same records and the same queued follow-ons. Five bugs planted in `Meaning` must each
+make them differ. It compares one move at a time. No Rust delivers a follow-on yet, so which move a row's end
+leads to is the sample program's reading of SPEC, written once more, and that half compares two readings.
+It says nothing of what this model leaves out, and it samples: a difference no sample reaches stays unseen.
+
 ## What is assumed
 
 - Lean's kernel and its three standard axioms: `propext`, `Classical.choice` and `Quot.sound`.
@@ -71,7 +79,7 @@ every gate run.
   of the IR's meaning in the trusted base. `RealRuns` pins `Meaning` on a few runs, by one author's
   reading of SPEC. The plant `same-mistake-on-both-sides` reads `or` as `and` in both the step over
   values and the translation, and everything here still builds. What catches that is comparing
-  `Meaning` with the Rust step and Quint, which does not exist yet.
+  `Meaning` with the Rust step, `checks/49-lean-meaning`, which does. Nothing compares it with Quint yet.
 - An accepted proof means `Question.Valid`. S-VERIFY-03 makes the small checker the only judge, and no
   theorem here links `accepted_proof_means_the_claim_holds` (`proofs/lean/checker`) to `Question.Valid`,
   so the main theorem's hypothesis is not yet what admission would establish. Nothing prints a question
@@ -114,13 +122,11 @@ proof here counts on a move going through that a real run could refuse.
 
 ## What is not done
 
-- Anything Rust. `temper-step` now has the one step over values (`one_move.rs`, `interpret.rs`), its
-  run-time rule checks, solver terms (`terms.rs`) and `run_is_fair`. It has no value side over solver
-  terms and `temper-check` has no obligation builder, so there is nothing yet for Verus to prove builds
-  these questions. The gate's comparison of `Meaning` with the step on sampled moves can be built now and
-  has not been, so nothing notices if `Meaning` and the step drift apart. `Meaning` can run, which
-  `the_invoice_opens_and_expires` shows, but nothing calls it from outside, and
-  `checks/49-lean-translation` reads no Rust.
+- Verus. `temper-step` now has the one step over values (`one_move.rs`, `interpret.rs`), its run-time rule
+  checks, solver terms (`terms.rs`) and `run_is_fair`. It has no value side over solver terms and
+  `temper-check` has no obligation builder, so there is nothing yet for Verus to prove builds these questions.
+- The reachable-state comparison `core-proofs` asks for, of small instances with the explorer. No real step
+  implements `ExploreStep` yet, so there is nothing to compare with.
 - The link from an accepted proof to `Question.Valid`, with statuses over a closed type: see above.
 - Held rows, and the refusal of a move a path names: see above. These are the next slice for liveness.
 - The IR as `temper-ir` has it, which is far richer than `Ir`. The differences that matter most:
