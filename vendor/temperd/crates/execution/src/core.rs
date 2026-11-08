@@ -1205,6 +1205,13 @@ impl Execution {
             return;
         };
         let (reply, sends) = run.returned.unwrap_or_default();
+        for message in sends {
+            self.out.push(Effect::Deliver {
+                from: actor.clone(),
+                message,
+            });
+        }
+        let sends = vec![];
         let message = run.message;
         if log_frames != s.log_frames {
             s.log_resettable = false;
