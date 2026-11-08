@@ -32,7 +32,8 @@ use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Refusal, StepOutcome, TransitionTable, step};
 
-use crate::log::{LOG_PREFIX, Reader, log_key, put_count, put_text, read_value, write_value};
+use crate::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, Reader, log_key, put_count, put_text, read_value, write_value};
+use crate::outside::OutsideChange;
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// What a caller asks of an actor: one move on one of its records.
@@ -296,6 +297,7 @@ impl CommitRecord {
     /// The value of this commit's row.
     pub fn to_row(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
+        LOG_SCHEMA_VERSION.encode(&mut out);
         self.position.encode(&mut out);
         put_text(self.action.as_str(), &mut out);
         out.push(cause_tag(self.cause));
@@ -320,10 +322,13 @@ impl CommitRecord {
     /// Reads a commit from its row's value.
     pub fn from_row(row: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(row);
+        let misread = |reading| MachineError::from(InputError::Malformed { reading });
+        if reader.number()? != LOG_SCHEMA_VERSION {
+            return Err(misread("a commit row's schema version"));
+        }
         let position = reader.number()?;
         let action = reader.name()?;
         let cause = cause_from_tag(reader.byte()?)?;
-        let misread = |reading| MachineError::from(InputError::Malformed { reading });
         let Value::Principal(principal) = read_value(&mut reader)? else {
             return Err(misread("a commit's principal"));
         };
@@ -465,6 +470,32 @@ impl MoveMachine {
         };
         txn.put(&log_key(position), &commit.to_row()?)?;
         Ok(reply)
+    }
+
+    /// One journaled move that changes stores outside every actor (S-LOG-04): a commit that names each
+    /// change and holds no value or bytes of it. Its [`outside_changes`](CommitRecord::outside_changes) are
+    /// what those stores' writers ask for.
+    pub fn journal_outside(
+        &self,
+        action: Name,
+        cause: Cause,
+        principal: Principal,
+        changes: &[OutsideChange],
+        txn: &mut impl Txn,
+    ) -> Result<CommitRecord, MachineError> {
+        let (_, position) = fold_log(txn)?;
+        let written: Result<Vec<_>, InputError> = changes.iter().map(OutsideChange::to_written).collect();
+        let commit = CommitRecord {
+            position,
+            action,
+            cause,
+            principal,
+            commit_time: Time(Int::from_i128(i128::from(txn.now()))),
+            written: written?,
+            refused: None,
+        };
+        txn.put(&log_key(position), &commit.to_row()?)?;
+        Ok(commit)
     }
 }
 

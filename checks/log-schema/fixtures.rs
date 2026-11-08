@@ -1,0 +1,794 @@
+//! `checks/49-one-log-schema` (S-LOG-04): the real step, the real machine and the real key table, on an app the
+//! real loader admits, with no mock. What this program stands in for is what a shell does: the rows behind a
+//! transaction, the store's objects, and for one test a KMS plugin.
+//!
+//! - After real moves, a request's, a refused one's and a kernel move's, each of an actor's rows is a commit in
+//!   the one schema, at its own position, in its one form, or is what folding the log says it is. So a journal
+//!   written beside the commit, in any format and by any path these moves take, is found here.
+//! - A row of another schema version, or of none, is refused.
+//! - A move that changes the key table, the vault or the blob bytes is one commit that names the key or the hash:
+//!   it reads back, holds no key and no wrapped key, leaves no row beside it, sends nothing and leaves later moves
+//!   as they were. A record of that type holding anything else reads as no change, and no app may declare it.
+//! - The table: one object per key under the cluster's prefix, one text per id, whatever an id holds. An object
+//!   holds the key only wrapped, opens only under its root key and for its own id, and destroying a key lists its
+//!   id and then deletes its object, so a crash between them is finished by running the steps again.
+//! - Sealing keeps to RFC 8439's own vectors.
+//!
+//! The script builds this file against the real crates and runs it. Exit 1 is a broken rule.
+
+use std::collections::BTreeMap;
+use std::process::ExitCode;
+
+use temper_check::loader_checks::{Ceilings, Problem, check_app};
+use temper_ir::encoding::Canonical;
+use temper_ir::errors::InputError;
+use temper_ir::kinds::App;
+use temper_ir::kinds::action::{Action, Effect, Sources, Target};
+use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::policy::Policy;
+use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::kinds::record::{Field, OUTSIDE_CHANGE_RECORD, Record};
+use temper_ir::limits::{Bytes, Milliseconds};
+use temper_ir::schema::InputSchema;
+use temper_ir::scope::{AppId, TenantId};
+use temper_ir::values::{Blob, Name, OpaqueId, Type, Value};
+use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor};
+use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, RootKey, TenantKey};
+use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
+use temper_kernel::outside::{Journaled, OutsideChange};
+use temper_kernel::read_models;
+use temper_kernel::seal::{KeyMaterial, Nonce, open, seal};
+use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
+use temper_step::TransitionTable;
+
+const NOW: u64 = 5_000;
+const ROOT: [u8; 32] = [0x11; 32];
+const ANOTHER_ROOT: [u8; 32] = [0x22; 32];
+const PLAIN: [u8; 32] = [0x5a; 32];
+const NONCE: Nonce = Nonce([0x07; 12]);
+const CLUSTER: &str = "cluster-one";
+/// What must never show in a row: this long a run of a key's or an object's bytes is no accident.
+const RUN: usize = 8;
+
+fn name(text: &str) -> Name {
+    Name::parse(text).expect("a fixture's name is a name")
+}
+
+fn opaque(text: &str) -> OpaqueId {
+    OpaqueId::new(text.to_string())
+}
+
+fn someone() -> Principal {
+    Principal::verified(CallerKind::Person, opaque("someone"), None)
+}
+
+// ---- what a shell does ----
+
+/// One actor's rows behind the transaction, and what left with them.
+#[derive(Default)]
+struct Rows {
+    rows: BTreeMap<Vec<u8>, Vec<u8>>,
+    left: usize,
+}
+
+impl Txn for Rows {
+    fn now(&self) -> u64 {
+        NOW
+    }
+
+    fn epoch(&self) -> u64 {
+        1
+    }
+
+    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        Ok(self.rows.get(key).cloned())
+    }
+
+    fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
+        self.rows.insert(key.to_vec(), value.to_vec());
+        Ok(())
+    }
+
+    fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
+        self.rows.remove(key);
+        Ok(())
+    }
+
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        let under = self.rows.iter().filter(|(key, _)| key.starts_with(prefix) && key.as_slice() >= start);
+        Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
+    }
+
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {
+        self.left += 1;
+    }
+
+    fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
+        self.left += 1;
+        Ok(())
+    }
+
+    fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
+        self.left += 1;
+        Ok(())
+    }
+}
+
+/// The store that holds the table's objects.
+#[derive(Clone, Default, PartialEq, Debug)]
+struct Objects(BTreeMap<String, Vec<u8>>);
+
+impl Objects {
+    fn run(&mut self, step: &ObjectStep) {
+        match step {
+            ObjectStep::Write { object, bytes } => {
+                self.0.insert(object.clone(), bytes.clone());
+            }
+            ObjectStep::Delete { object } => {
+                self.0.remove(object);
+            }
+        }
+    }
+}
+
+// ---- an app ----
+
+fn status_type() -> Type {
+    Type::Sum([(name("Open"), None), (name("Shipped"), None)].into())
+}
+
+fn order_record(called: &str) -> Record {
+    Record {
+        name: name(called),
+        fields: vec![Field {
+            name: name("status"),
+            ty: status_type(),
+            index: false,
+            server_derived: false,
+            personal_to: None,
+            initial: Some(Value::Sum {
+                variant: name("Open"),
+                payload: None,
+            }),
+            elements_owned_by: None,
+            third_party: None,
+            short_lived: None,
+            sentence: None,
+        }],
+        status: name("status"),
+        superstates: Vec::new(),
+        alternate_ids: Vec::new(),
+        parent: None,
+        status_sentences: BTreeMap::new(),
+    }
+}
+
+fn order_action(called: &str, sources: Sources, effects: Vec<Effect>) -> Action {
+    Action {
+        name: name(called),
+        record: name("Order"),
+        sources,
+        input: InputSchema { keys: Vec::new() },
+        guard: Vec::new(),
+        effects,
+        follow_ons: Vec::new(),
+        published: false,
+        sentence: None,
+    }
+}
+
+fn app_of(record: Record, actions: Vec<Action>) -> App {
+    App {
+        records: vec![record],
+        actions,
+        rules: Vec::new(),
+        timers: Vec::new(),
+        imports: Vec::new(),
+        doors: Vec::new(),
+        module_contracts: Vec::new(),
+        converters: Vec::new(),
+        policy: Policy::default(),
+        limits: Vec::new(),
+    }
+}
+
+fn orders() -> App {
+    let shipped = Effect::Set {
+        on: Target::This,
+        field: name("status"),
+        value: Expr::Literal(Value::Sum {
+            variant: name("Shipped"),
+            payload: None,
+        }),
+    };
+    app_of(
+        order_record("Order"),
+        vec![
+            order_action("Open", Sources::Absent, Vec::new()),
+            order_action("Ship", Sources::Statuses(vec![name("Open")]), vec![shipped]),
+        ],
+    )
+}
+
+const CEILINGS: Ceilings = Ceilings {
+    destination_deadline: Milliseconds(1),
+};
+
+fn request(action: &str, record: &str) -> MoveRequest {
+    MoveRequest {
+        action: name(action),
+        record: opaque(record),
+        input: Vec::new(),
+        principal: someone(),
+    }
+}
+
+/// Runs a request through the seam, as a host does.
+fn asked(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Result<MoveReply, MachineError> {
+    MoveReply::from_bytes(&machine.handle(&one.to_bytes()?, rows)?)
+}
+
+/// Fires a timer through the seam, as a host does.
+fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Result<(), MachineError> {
+    let timer = DueTimer {
+        name: "fire".to_string(),
+        deadline_ms: 0,
+        attempt: 0,
+        payload: one.to_bytes()?,
+    };
+    machine.on_timer(&timer, rows)
+}
+
+// ---- the log's one schema ----
+
+fn version_bytes(version: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    version.encode(&mut bytes);
+    bytes
+}
+
+/// Every row is a commit in the one schema or what folding the log says it is, and the commits are the log.
+fn every_row_is_the_log_or_folds_from_it(rows: &Rows, broken: &mut Vec<String>) -> Vec<CommitRecord> {
+    let mut commits = Vec::new();
+    let mut folded = BTreeMap::new();
+    for (key, row) in rows.rows.iter().filter(|(key, _)| key.starts_with(LOG_PREFIX)) {
+        let shown = String::from_utf8_lossy(key).into_owned();
+        if !row.starts_with(&version_bytes(LOG_SCHEMA_VERSION)) {
+            broken.push(format!("the commit row {shown} does not start with the schema's version"));
+        }
+        let commit = match CommitRecord::from_row(row) {
+            Ok(commit) => commit,
+            Err(why) => {
+                broken.push(format!("the row {shown} is not in the log's schema: {why:?}"));
+                continue;
+            }
+        };
+        if commit.to_row().as_ref() != Ok(row) {
+            broken.push(format!("the row {shown} has more than one form"));
+        }
+        if log_key(commit.position) != *key || commit.position != u64::try_from(commits.len()).expect("few commits") {
+            broken.push(format!("the row {shown} holds the commit at position {}", commit.position));
+        }
+        folded.extend(read_models::rows_of(&commit));
+        commits.push(commit);
+    }
+    let beyond: BTreeMap<_, _> = rows.rows.iter().filter(|(key, _)| !key.starts_with(LOG_PREFIX)).collect();
+    for (key, row) in &beyond {
+        if folded.get(*key) != Some(*row) {
+            let shown = String::from_utf8_lossy(key);
+            broken.push(format!(
+                "the row {shown} is no commit, and folding the log does not give it: a second journal beside the log"
+            ));
+        }
+    }
+    if folded.len() != beyond.len() {
+        broken.push("folding the log gives rows the actor's store does not hold".to_string());
+    }
+    commits
+}
+
+fn moves_leave_only_the_log(broken: &mut Vec<String>) -> Result<Rows, MachineError> {
+    let app = orders();
+    if let Err(why) = check_app(&app, &CEILINGS) {
+        broken.push(format!("the loader refused the fixture app: {why:?}"));
+    }
+    let mut machine = MoveMachine::new(TransitionTable::new(app));
+    let mut rows = Rows::default();
+    let wanted = |position| MoveReply::Applied { position };
+    for (one, reply) in [
+        (request("Open", "first"), wanted(0)),
+        (request("Ship", "first"), wanted(1)),
+        (request("Open", "second"), wanted(2)),
+    ] {
+        let said = asked(&mut machine, &one, &mut rows)?;
+        if said != reply {
+            broken.push(format!("{} answered {said:?}", one.action.as_str()));
+        }
+    }
+    every_row_is_the_log_or_folds_from_it(&rows, broken);
+    // A refused request writes nothing, and a refused kernel move journals its outcome, in the log.
+    let before = rows.rows.clone();
+    let again = request("Ship", "first");
+    let said = asked(&mut machine, &again, &mut rows)?;
+    if !matches!(said, MoveReply::Refused { reason: RefusedFor::WrongStatus }) {
+        broken.push(format!("a repeat of Ship answered {said:?}"));
+    }
+    if rows.rows != before {
+        broken.push("a refused request wrote something".to_string());
+    }
+    fired(&mut machine, &again, &mut rows)?;
+    let commits = every_row_is_the_log_or_folds_from_it(&rows, broken);
+    match commits.last() {
+        Some(last) if last.refused == Some(RefusedFor::WrongStatus) && last.cause == Cause::TimerFire => {}
+        last => broken.push(format!("a refused kernel move journaled {last:?}")),
+    }
+    if rows.left != 0 {
+        broken.push(format!("these moves left {} things through the seam", rows.left));
+    }
+    Ok(rows)
+}
+
+fn the_schema_is_versioned(rows: &Rows, broken: &mut Vec<String>) {
+    let Some(row) = rows.rows.get(&log_key(0)) else {
+        broken.push("no commit at the log's first position".to_string());
+        return;
+    };
+    let ours = version_bytes(LOG_SCHEMA_VERSION);
+    let Some(rest) = row.strip_prefix(ours.as_slice()) else {
+        return;
+    };
+    let later = [version_bytes(LOG_SCHEMA_VERSION + 1), rest.to_vec()].concat();
+    if CommitRecord::from_row(&later).is_ok() {
+        broken.push("a commit row of a later schema version was read as this one".to_string());
+    }
+    if CommitRecord::from_row(rest).is_ok() {
+        broken.push("a commit row with no schema version was read".to_string());
+    }
+    if CommitRecord::from_row(row).is_err() {
+        broken.push("a commit row of this schema version was refused".to_string());
+    }
+}
+
+// ---- journaled moves on the stores outside ----
+
+fn every_id() -> Vec<KeyId> {
+    let (tenant, app) = (TenantId::new(7), AppId::new(u128::MAX));
+    let mut ids = vec![
+        KeyId::Tenant {
+            tenant,
+            key: TenantKey::Data,
+        },
+        KeyId::Tenant {
+            tenant,
+            key: TenantKey::Identity,
+        },
+        KeyId::App { tenant, app },
+    ];
+    // What an id holds is a caller's, so these are what would climb out of a prefix or make two ids one text.
+    for held in ["ada", "../../other-cluster/keys", "a/b", "a", "", "\u{e9}t\u{e9}"] {
+        ids.push(KeyId::User {
+            tenant,
+            user: opaque(held),
+        });
+        ids.push(KeyId::PerRecord {
+            tenant,
+            app,
+            record: name("Order"),
+            of: opaque(held),
+        });
+        ids.push(KeyId::ShortLived {
+            tenant,
+            app,
+            record: name("Order"),
+            of: opaque(held),
+            field: name("code"),
+        });
+    }
+    ids
+}
+
+fn key_id() -> KeyId {
+    KeyId::User {
+        tenant: TenantId::new(7),
+        user: opaque("ada"),
+    }
+}
+
+fn every_change() -> Vec<OutsideChange> {
+    let blob = Blob {
+        hash: vec![0xab; 32],
+        size: Bytes(1_024),
+    };
+    vec![
+        OutsideChange::KeyMade { key: key_id() },
+        OutsideChange::KeyDestroyed { key: key_id() },
+        OutsideChange::VaultSealed { handle: name("stripe") },
+        OutsideChange::VaultRemoved { handle: name("stripe") },
+        OutsideChange::BlobStored { blob: blob.clone() },
+        OutsideChange::BlobRemoved { blob },
+    ]
+}
+
+fn root_table(root: [u8; 32]) -> KeyTable<RootKey> {
+    let wrapper = RootKey::from_configuration(KeyMaterial::from_bytes(root));
+    KeyTable::new(CLUSTER, wrapper).expect("a fixture's cluster is one segment")
+}
+
+/// The commit that names these changes, read back from its row as a store's writer would.
+fn journaled(rows: &mut Rows, changes: &[OutsideChange]) -> Result<CommitRecord, MachineError> {
+    let machine = MoveMachine::new(TransitionTable::new(orders()));
+    let commit = machine.journal_outside(name("KernelChange"), Cause::Request, someone(), changes, rows)?;
+    let row = rows.rows.get(&log_key(commit.position));
+    CommitRecord::from_row(row.ok_or_else(|| MachineError("no row for that commit".to_string()))?)
+}
+
+fn only_change(commit: &CommitRecord) -> Result<Journaled, MachineError> {
+    let changes = commit.outside_changes()?;
+    changes
+        .into_iter()
+        .next()
+        .ok_or_else(|| MachineError("a commit named no change".to_string()))
+}
+
+fn holds_a_run_of(row: &[u8], secret: &[u8]) -> bool {
+    secret.windows(RUN).any(|run| row.windows(RUN).any(|at| at == run))
+}
+
+fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>) -> Result<(), MachineError> {
+    // Each of them alone, and all of them in one commit.
+    let mut asks: Vec<Vec<OutsideChange>> = every_change().into_iter().map(|change| vec![change]).collect();
+    asks.push(every_change());
+    for changes in asks {
+        let (rows_before, left_before) = (rows.rows.len(), rows.left);
+        let commit = journaled(&mut rows, &changes)?;
+        if rows.rows.len() != rows_before + 1 || rows.left != left_before {
+            broken.push(format!("journaling {changes:?} did more than append one commit"));
+        }
+        let read: Vec<OutsideChange> = commit.outside_changes()?.iter().map(|one| one.change().clone()).collect();
+        if read != changes {
+            broken.push(format!("a commit naming {changes:?} reads back as {read:?}"));
+        }
+        if commit.outside_changes()?.iter().any(|one| one.position() != commit.position) {
+            broken.push("a journaled change names another position than its commit's".to_string());
+        }
+    }
+    every_row_is_the_log_or_folds_from_it(&rows, broken);
+
+    // No key, plain or wrapped, in the log.
+    let made = journaled(&mut rows, &[OutsideChange::KeyMade { key: key_id() }])?;
+    let table = root_table(ROOT);
+    let plain = KeyMaterial::from_bytes(PLAIN);
+    let ObjectStep::Write { bytes, .. } = table
+        .make(&only_change(&made)?, &plain, &NONCE)
+        .map_err(|why| MachineError(format!("{why:?}")))?
+    else {
+        broken.push("making a key is not a write".to_string());
+        return Ok(());
+    };
+    for (key, row) in &rows.rows {
+        if holds_a_run_of(row, &PLAIN) || holds_a_run_of(row, &bytes) || holds_a_run_of(key, &PLAIN) {
+            broken.push(format!("the row {} holds a key's bytes", String::from_utf8_lossy(key)));
+        }
+    }
+
+    // A later move decides as it would have, and lands after them.
+    let mut machine = MoveMachine::new(TransitionTable::new(orders()));
+    let next = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX);
+    let said = asked(&mut machine, &request("Open", "third"), &mut rows)?;
+    if said != (MoveReply::Applied { position: next }) {
+        broken.push(format!("a move after a journaled change answered {said:?}"));
+    }
+    let said = asked(&mut machine, &request("Ship", "first"), &mut rows)?;
+    if !matches!(said, MoveReply::Refused { .. }) {
+        broken.push(format!("a journaled change moved a record: Ship answered {said:?}"));
+    }
+
+    // A record of that type that holds anything more, or is not what its id says, is no change.
+    let mut commit = journaled(&mut rows, &[OutsideChange::KeyMade { key: key_id() }])?;
+    let Some(written) = commit.written.first_mut() else {
+        broken.push("a journaled change wrote no record".to_string());
+        return Ok(());
+    };
+    written.fields.insert(name("value"), Value::Text("the key itself".to_string()));
+    if commit.outside_changes().is_ok() {
+        broken.push("a change carrying a value read as a change".to_string());
+    }
+    let mut commit = journaled(&mut rows, &[every_change().remove(4)])?;
+    if let Some(written) = commit.written.first_mut() {
+        written.id = opaque("cd");
+    }
+    if commit.outside_changes().is_ok() {
+        broken.push("a blob's change under another hash read as a change".to_string());
+    }
+    Ok(())
+}
+
+fn no_app_declares_that_record(broken: &mut Vec<String>) {
+    let app = app_of(order_record(OUTSIDE_CHANGE_RECORD), Vec::new());
+    match check_app(&app, &CEILINGS) {
+        Err(refused) if matches!(refused.problem, Problem::RecordTakesKernelName(_)) => {}
+        outcome => broken.push(format!("an app declaring {OUTSIDE_CHANGE_RECORD} was answered {outcome:?}")),
+    }
+}
+
+// ---- the key table ----
+
+fn each_id_has_one_object_and_one_text(broken: &mut Vec<String>) {
+    let table = root_table(ROOT);
+    let keys_under = format!("{CLUSTER}/keys/");
+    let mut objects = BTreeMap::new();
+    for id in every_id() {
+        let text = id.text();
+        if KeyId::parse(&text).as_ref() != Ok(&id) {
+            broken.push(format!("{id:?} does not read back from {text}"));
+        }
+        let object = table.object_of(&id);
+        let tail = object.strip_prefix(&keys_under).unwrap_or_default();
+        if tail != text || tail.split('/').any(|part| part == "..") {
+            broken.push(format!("{id:?}'s object is {object}, not under {keys_under}"));
+        }
+        if let Some(other) = objects.insert(object, id.clone()) {
+            broken.push(format!("{id:?} and {other:?} share an object"));
+        }
+    }
+    let hex32 = format!("{:032x}", 7);
+    for bad in [
+        String::new(),
+        "tenant".to_string(),
+        format!("tenant/{hex32}"),
+        format!("tenant/{hex32}/other"),
+        format!("tenant/{hex32}/data/more"),
+        format!("tenant/{}/data", hex32.replace('0', "O")),
+        "tenant/7/data".to_string(),
+        format!("user/{hex32}/ADA"),
+        format!("user/{hex32}/abc"),
+        format!("nobody/{hex32}/data"),
+    ] {
+        if KeyId::parse(&bad).is_ok() {
+            broken.push(format!("{bad:?} read as a key's id"));
+        }
+    }
+    for cluster in ["", "a/b", "..", "a b"] {
+        let wrapper = RootKey::from_configuration(KeyMaterial::from_bytes(ROOT));
+        if KeyTable::new(cluster, wrapper).is_ok() {
+            broken.push(format!("{cluster:?} made a cluster's prefix"));
+        }
+    }
+}
+
+/// Whether two keys are one key, by what each seals, since a key gives out nothing else.
+fn same_key(one: &KeyMaterial, other: &KeyMaterial) -> bool {
+    let probe = |key: &KeyMaterial| seal(key, &NONCE, b"", b"which key is this");
+    probe(one) == probe(other)
+}
+
+fn opened_or_nothing<W: KeyWrapper>(table: &KeyTable<W>, id: &KeyId, object: &[u8]) -> Option<KeyMaterial> {
+    match table.open(id, object) {
+        Ok(key) => Some(key),
+        Err(KeyTableError::DoesNotOpen) => None,
+        Err(_) => None,
+    }
+}
+
+fn a_key_is_wrapped_and_opens_only_as_itself(rows: &mut Rows, broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let table = root_table(ROOT);
+    let id = key_id();
+    let plain = KeyMaterial::from_bytes(PLAIN);
+    let made = journaled(rows, &[OutsideChange::KeyMade { key: id.clone() }])?;
+    let step = table
+        .make(&only_change(&made)?, &plain, &NONCE)
+        .map_err(|why| MachineError(format!("{why:?}")))?;
+    let mut store = Objects::default();
+    store.run(&step);
+    if store.0.len() != 1 {
+        broken.push(format!("making one key wrote {} objects", store.0.len()));
+    }
+    let Some(object) = store.0.get(&table.object_of(&id)).cloned() else {
+        broken.push("a key is not in the object its id names".to_string());
+        return Ok(());
+    };
+    if holds_a_run_of(&object, &PLAIN) {
+        broken.push("a key's object holds the key unwrapped".to_string());
+    }
+    match opened_or_nothing(&table, &id, &object) {
+        Some(opened) if same_key(&opened, &plain) => {}
+        Some(_) => broken.push("a key's object opens as another key".to_string()),
+        None => broken.push("a key's object does not open".to_string()),
+    }
+    if opened_or_nothing(&root_table(ANOTHER_ROOT), &id, &object).is_some() {
+        broken.push("a key's object opens under another root key".to_string());
+    }
+    let other = KeyId::User {
+        tenant: TenantId::new(7),
+        user: opaque("grace"),
+    };
+    if opened_or_nothing(&table, &other, &object).is_some() {
+        broken.push("a key's object opens as another id's".to_string());
+    }
+    let mut changed = object.clone();
+    if let Some(last) = changed.last_mut() {
+        *last ^= 1;
+    }
+    if opened_or_nothing(&table, &id, &changed).is_some() {
+        broken.push("a changed object opens".to_string());
+    }
+    for cut in [0, 4, object.len() - 1] {
+        if opened_or_nothing(&table, &id, &object[..cut]).is_some() {
+            broken.push(format!("an object cut to {cut} bytes opens"));
+        }
+    }
+    let wrong = journaled(rows, &[OutsideChange::KeyDestroyed { key: id.clone() }])?;
+    if table.make(&only_change(&wrong)?, &plain, &NONCE) != Err(KeyTableError::NotWhatWasJournaled) {
+        broken.push("a commit that destroys a key made one".to_string());
+    }
+    if table.destroy(&only_change(&made)?).err() != Some(KeyTableError::NotWhatWasJournaled) {
+        broken.push("a commit that makes a key destroyed one".to_string());
+    }
+    Ok(())
+}
+
+fn destroying_lists_the_id_and_deletes_the_object(rows: &mut Rows, broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let table = root_table(ROOT);
+    let id = key_id();
+    let plain = KeyMaterial::from_bytes(PLAIN);
+    let misread = |why: KeyTableError| MachineError(format!("{why:?}"));
+    let made = journaled(rows, &[OutsideChange::KeyMade { key: id.clone() }])?;
+    let mut store = Objects::default();
+    store.run(&table.make(&only_change(&made)?, &plain, &NONCE).map_err(misread)?);
+    let destroyed = journaled(rows, &[OutsideChange::KeyDestroyed { key: id.clone() }])?;
+    let steps = table.destroy(&only_change(&destroyed)?).map_err(misread)?;
+    let [first, second] = &steps;
+    let listed_at = match first {
+        ObjectStep::Write { object, bytes } if bytes.is_empty() => object.clone(),
+        other => {
+            broken.push(format!("destroying a key starts with {other:?}, not its id going on the list"));
+            return Ok(());
+        }
+    };
+    if *second
+        != (ObjectStep::Delete {
+            object: table.object_of(&id),
+        })
+    {
+        broken.push(format!("destroying a key ends with {second:?}, not its object going"));
+    }
+    if table.destroyed_key(&listed_at) != Ok(id.clone()) {
+        broken.push(format!("{listed_at} on the destroyed-key list does not name the key"));
+    }
+    if !listed_at.starts_with(&table.destroyed_prefix()) {
+        broken.push(format!("{listed_at} is outside the destroyed-key list"));
+    }
+    // A crash between the two leaves the key listed, and the steps run again finish it.
+    let mut crashed = store.clone();
+    crashed.run(first);
+    if !crashed.0.contains_key(&listed_at) {
+        broken.push("a key's id is not on the list after its first step".to_string());
+    }
+    for step in &steps {
+        crashed.run(step);
+    }
+    let mut whole = store;
+    for step in &steps {
+        whole.run(step);
+    }
+    if crashed != whole {
+        broken.push("destroying a key again after a crash ends elsewhere".to_string());
+    }
+    if whole.0.contains_key(&table.object_of(&id)) {
+        broken.push("a destroyed key's object is still there".to_string());
+    }
+    if whole.0.keys().map(String::as_str).ne([listed_at.as_str()]) {
+        broken.push(format!("a destroyed key leaves {:?}", whole.0.keys()));
+    }
+    let misnamed = format!("{CLUSTER}/keys/{}", id.text());
+    if table.destroyed_key(&misnamed).is_ok() {
+        broken.push(format!("{misnamed} read as an entry of the destroyed-key list"));
+    }
+    if !matches!(
+        table.destroyed_key(&format!("{}nothing", table.destroyed_prefix())),
+        Err(InputError::Malformed { .. })
+    ) {
+        broken.push("an entry naming no key read as one".to_string());
+    }
+    Ok(())
+}
+
+/// A KMS plugin, which the table can't tell from the root key. This one keeps a key's bytes turned over, which
+/// is enough to see that what it gives is what goes in the object, and what it says goes back to the caller.
+struct Plugin;
+
+impl KeyWrapper for Plugin {
+    fn wrap(&self, _id: &KeyId, plain: &KeyMaterial, nonce: &Nonce) -> Result<Vec<u8>, KeyTableError> {
+        Ok(seal(plain, nonce, b"plugin", b""))
+    }
+
+    fn unwrap(&self, _id: &KeyId, _object: &[u8]) -> Result<KeyMaterial, KeyTableError> {
+        Err(KeyTableError::WrapperFailed)
+    }
+}
+
+fn a_plugin_wraps_as_the_root_key_does(rows: &mut Rows, broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let table = KeyTable::new(CLUSTER, Plugin).map_err(|why| MachineError(format!("{why:?}")))?;
+    let plain = KeyMaterial::from_bytes(PLAIN);
+    let made = journaled(rows, &[OutsideChange::KeyMade { key: key_id() }])?;
+    let step = table.make(&only_change(&made)?, &plain, &NONCE);
+    let wanted = ObjectStep::Write {
+        object: table.object_of(&key_id()),
+        bytes: seal(&plain, &NONCE, b"plugin", b""),
+    };
+    if step != Ok(wanted) {
+        broken.push(format!("a plugin's wrapping did not become the object: {step:?}"));
+    }
+    if !matches!(table.open(&key_id(), b""), Err(KeyTableError::WrapperFailed)) {
+        broken.push("a plugin's failure did not reach its caller".to_string());
+    }
+    Ok(())
+}
+
+// ---- sealing ----
+
+/// RFC 8439, section 2.8.2.
+const RFC_KEY: [u8; 32] = [
+    0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x8f, 0x90, 0x91, 0x92, 0x93,
+    0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f,
+];
+const RFC_NONCE: [u8; 12] = [0x07, 0x00, 0x00, 0x00, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47];
+const RFC_BOUND: [u8; 12] = [0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7];
+const RFC_PLAIN: &[u8] = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+const RFC_SEALED: [u8; 130] = [
+    0xd3, 0x1a, 0x8d, 0x34, 0x64, 0x8e, 0x60, 0xdb, 0x7b, 0x86, 0xaf, 0xbc, 0x53, 0xef, 0x7e, 0xc2, 0xa4, 0xad, 0xed, 0x51,
+    0x29, 0x6e, 0x08, 0xfe, 0xa9, 0xe2, 0xb5, 0xa7, 0x36, 0xee, 0x62, 0xd6, 0x3d, 0xbe, 0xa4, 0x5e, 0x8c, 0xa9, 0x67, 0x12,
+    0x82, 0xfa, 0xfb, 0x69, 0xda, 0x92, 0x72, 0x8b, 0x1a, 0x71, 0xde, 0x0a, 0x9e, 0x06, 0x0b, 0x29, 0x05, 0xd6, 0xa5, 0xb6,
+    0x7e, 0xcd, 0x3b, 0x36, 0x92, 0xdd, 0xbd, 0x7f, 0x2d, 0x77, 0x8b, 0x8c, 0x98, 0x03, 0xae, 0xe3, 0x28, 0x09, 0x1b, 0x58,
+    0xfa, 0xb3, 0x24, 0xe4, 0xfa, 0xd6, 0x75, 0x94, 0x55, 0x85, 0x80, 0x8b, 0x48, 0x31, 0xd7, 0xbc, 0x3f, 0xf4, 0xde, 0xf0,
+    0x8e, 0x4b, 0x7a, 0x9d, 0xe5, 0x76, 0xd2, 0x65, 0x86, 0xce, 0xc6, 0x4b, 0x61, 0x16, 0x1a, 0xe1, 0x0b, 0x59, 0x4f, 0x09,
+    0xe2, 0x6a, 0x7e, 0x90, 0x2e, 0xcb, 0xd0, 0x60, 0x06, 0x91,
+];
+
+fn sealing_keeps_to_the_rfc(broken: &mut Vec<String>) {
+    let key = KeyMaterial::from_bytes(RFC_KEY);
+    let nonce = Nonce(RFC_NONCE);
+    if seal(&key, &nonce, &RFC_BOUND, RFC_PLAIN) != RFC_SEALED {
+        broken.push("sealing does not give RFC 8439's vector".to_string());
+    }
+    if open(&key, &nonce, &RFC_BOUND, &RFC_SEALED).as_deref() != Some(RFC_PLAIN) {
+        broken.push("opening does not give RFC 8439's plaintext".to_string());
+    }
+    if open(&key, &nonce, b"something else", &RFC_SEALED).is_some() {
+        broken.push("a sealing opens with another bound value".to_string());
+    }
+    if open(&key, &nonce, &RFC_BOUND, &RFC_SEALED[..8]).is_some() {
+        broken.push("a sealing shorter than a tag opens".to_string());
+    }
+    // Every length around a block, so an edge of the stream or of the padding shows.
+    for length in [0, 1, 15, 16, 17, 63, 64, 65, 127, 128, 129] {
+        let plain = vec![0x42; length];
+        let sealed = seal(&key, &nonce, &plain, &plain);
+        if open(&key, &nonce, &plain, &sealed).as_deref() != Some(plain.as_slice()) {
+            broken.push(format!("{length} bytes do not come back from sealing"));
+        }
+    }
+}
+
+fn run(broken: &mut Vec<String>) -> Result<(), MachineError> {
+    sealing_keeps_to_the_rfc(broken);
+    let mut rows = moves_leave_only_the_log(broken)?;
+    the_schema_is_versioned(&rows, broken);
+    no_app_declares_that_record(broken);
+    each_id_has_one_object_and_one_text(broken);
+    a_key_is_wrapped_and_opens_only_as_itself(&mut rows, broken)?;
+    destroying_lists_the_id_and_deletes_the_object(&mut rows, broken)?;
+    a_plugin_wraps_as_the_root_key_does(&mut rows, broken)?;
+    a_change_is_one_commit_that_names_it(rows, broken)
+}
+
+fn main() -> ExitCode {
+    let mut broken = Vec::new();
+    if let Err(why) = run(&mut broken) {
+        broken.push(format!("the real machine could not go on: {why:?}"));
+    }
+    for line in &broken {
+        println!("one-log-schema: {line}");
+    }
+    if broken.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
