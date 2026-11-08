@@ -11,6 +11,8 @@ pub const PAGE_KEYS: usize = 3;
 #[derive(Debug, Default)]
 pub struct MemoryBucket {
     objects: BTreeMap<String, (String, Vec<u8>)>,
+    /// How many times an object landed or went.
+    changes: u64,
     /// Negative control: ignore If-None-Match.
     pub ignore_absent: bool,
     /// Negative control: ignore If-Match.
@@ -18,6 +20,11 @@ pub struct MemoryBucket {
 }
 
 impl MemoryBucket {
+    /// How many times an object has landed or gone, so a reader can tell nothing did.
+    #[must_use]
+    pub const fn changes(&self) -> u64 {
+        self.changes
+    }
     /// Every object under a prefix, in key order. For the harness, not the protocol.
     pub fn under<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = (&'a str, &'a [u8])> {
         self.objects
@@ -55,12 +62,14 @@ impl MemoryBucket {
                     return Response::Conflict;
                 }
                 let etag = etag(bytes);
+                self.changes += 1;
                 self.objects
                     .insert(key.clone(), (etag.clone(), bytes.clone()));
                 Response::Stored { etag }
             }
             Operation::List { prefix, token } => self.list_hiding(prefix, token.as_deref(), &[]),
             Operation::Delete { key } => {
+                self.changes += 1;
                 self.objects.remove(key);
                 Response::Deleted
             }
