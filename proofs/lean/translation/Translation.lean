@@ -5,3 +5,5 @@ import Translation.Questions
 import Translation.TermsMatchValues
 import Translation.Moves
 import Translation.SingleRecord
+import Translation.StepRule
+import Translation.CrossRecord
