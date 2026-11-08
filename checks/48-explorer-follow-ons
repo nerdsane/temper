@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Follow-ons as the runtime delivers them, an exhaustive model check on small step functions of its own
+# (checks/explorer): every timer fire, intent and message is a separate later move that any other allowed
+# move may precede, and the explorer, Stateright and TLC reach one state set on each. A rule that holds
+# only when follow-ons land first must be found false, a state in between must be stored, and
+# may_go_next must say what it should on every small list of rows. Apps through the real step wait on
+# one-step and quint-skin, and it prints them as not yet.
+# covers = ["S-WORK-12"]
+# route = "proven"
+set -uo pipefail
+# Exit 1 means a promise is broken, so whatever can't even start has to say something else.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+cargo build -q --release --locked --offline --manifest-path checks/explorer/Cargo.toml || exit 2
+scratch="$(mktemp -d)" || exit 2
+trap 'rm -rf "$scratch"' EXIT
+"$CARGO_TARGET_DIR/release/explorer-check" follow-ons "$scratch"

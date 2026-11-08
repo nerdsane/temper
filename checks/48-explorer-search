@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The explorer's search, on small step functions of its own (checks/explorer), each read three ways on
+# one instance: the explorer, Stateright driving the same step, and TLC on a module of its own. They
+# must reach one state set, with and without the renaming shortcut, and agree on each rule and its first
+# bad run. The report's bounds, coverage and depth must be exactly true however the search was cut short,
+# a run that does not replay must refuse as a checker defect, and fairness must read as TLC reads it.
+# Its budgets are refused by name, and it must stay under B-04's numbers: bytes per explored state on the
+# real heap, and instructions per generated state beside Stateright's. What waits on admission and on
+# real apps, it prints as not yet.
+# covers = ["S-VERIFY-04"]
+# route = "budget"
+set -uo pipefail
+# Exit 1 means a promise is broken, so whatever can't even start has to say something else.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+cargo build -q --release --locked --offline --manifest-path checks/explorer/Cargo.toml || exit 2
+scratch="$(mktemp -d)" || exit 2
+trap 'rm -rf "$scratch"' EXIT
+"$CARGO_TARGET_DIR/release/explorer-check" search "$scratch"
