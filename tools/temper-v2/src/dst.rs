@@ -22,14 +22,21 @@ use std::thread;
 
 use crate::ledger::{Tree, decls, red_seeds};
 use crate::source::is_plain_name;
-use crate::{Result, STOP_AT_RED, cargo, git, now, repo_root, run_in_box, state_dir, structure, tree_is_commit};
+use crate::{
+    IN_PLANT, Result, STOP_AT_RED, cargo, git, now, plant, repo_root, run_in_box, state_dir, structure, tree_is_commit,
+};
 
 const BINARY: &str = "temper-scenarios";
 
-/// One run of many seeds shares one list of work, on every core there is: each seed is one process on
-/// one thread.
+/// One run of many seeds shares one list of work, on every core there is, and each seed is one
+/// process on one thread. A plant's run, stopping at its first red, shares them with the plants beside it.
 fn workers() -> usize {
-    thread::available_parallelism().map_or(4, |n| n.get())
+    let cores = thread::available_parallelism().map_or(4, |n| n.get());
+    if env::var_os(IN_PLANT).is_some() && env::var_os(STOP_AT_RED).is_some() {
+        (cores / plant::slots()).max(1)
+    } else {
+        cores
+    }
 }
 
 /// One scenario's finished run at one commit. A stopped run writes nothing, so it is no result.
