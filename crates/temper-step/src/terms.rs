@@ -223,6 +223,12 @@ pub enum TermError {
     WitnessOfOpenFormula,
     /// A quantifier over no variables, or over one variable twice.
     BadBinder,
+    /// A datatype that says one name twice among its constructors and selectors, or has no finite value.
+    /// cvc5 and Z3 refuse each, and no model has one: Lean's `Signature` holds a field by its position,
+    /// so it can't say that one selector reads two fields.
+    BadDatatype,
+    /// A map keyed by a map, or by a datatype holding one. Lean's values can't hold a function from maps.
+    KeyHoldsAMap,
     /// Went past a limit, a depth limit included.
     Limit(LimitReached),
 }
@@ -368,6 +374,7 @@ impl Terms {
         if constructors.is_empty() {
             return Err(TermError::IllSorted);
         }
+        self.refuse_bad_shape(datatype, constructors)?;
         let mut names = Vec::new();
         for constructor in constructors {
             let constructor_name = self.name(&constructor.name);
@@ -403,6 +410,69 @@ impl Terms {
         }
         self.constructors.insert(datatype, names);
         Ok(())
+    }
+
+    /// Refuses a datatype that says one name twice, or that has no finite value. A declaration equal to
+    /// one already held comes through here too, so what a lemma's question declares is held to this.
+    fn refuse_bad_shape(&self, datatype: SortId, constructors: &[ConstructorDeclaration]) -> Result<(), TermError> {
+        let mut names = BTreeSet::new();
+        let mut has_a_value = false;
+        for constructor in constructors {
+            if !names.insert(constructor.name.as_str()) {
+                return Err(TermError::BadDatatype);
+            }
+            let mut fields_have_values = true;
+            for field in &constructor.fields {
+                if !names.insert(field.selector.as_str()) {
+                    return Err(TermError::BadDatatype);
+                }
+                fields_have_values &= self.has_a_value_without(datatype, field.sort)?;
+            }
+            has_a_value |= fields_have_values;
+        }
+        if has_a_value {
+            Ok(())
+        } else {
+            Err(TermError::BadDatatype)
+        }
+    }
+
+    /// Whether a sort has a value that doesn't first need one of this datatype. Every datatype already
+    /// declared has a finite value, and a map has a value if its elements do.
+    fn has_a_value_without(&self, datatype: SortId, sort: SortId) -> Result<bool, TermError> {
+        let mut sort = sort;
+        loop {
+            match self.sort_node(sort)? {
+                SortNode::Array { element, .. } => sort = *element,
+                SortNode::Datatype(_) => return Ok(sort != datatype && self.constructors.contains_key(&sort)),
+                SortNode::Bool | SortNode::Int | SortNode::Declared(_) => return Ok(true),
+            }
+        }
+    }
+
+    /// The sort of a map, if its keys can hold no map, however deep. A datatype still being declared
+    /// counts as holding one: it names this map among its own fields.
+    pub fn array_sort(&mut self, index: SortId, element: SortId) -> Result<SortId, TermError> {
+        let mut seen = BTreeSet::new();
+        let mut waiting = alloc::vec![index];
+        while let Some(sort) = waiting.pop() {
+            if !seen.insert(sort) {
+                continue;
+            }
+            match self.sort_node(sort)? {
+                SortNode::Array { .. } => return Err(TermError::KeyHoldsAMap),
+                SortNode::Datatype(_) => {
+                    let held = self.constructors.get(&sort).ok_or(TermError::KeyHoldsAMap)?;
+                    for name in held {
+                        if let Some(Symbol::Constructor { fields, .. }) = self.symbols.get(name) {
+                            waiting.extend(fields.iter().copied());
+                        }
+                    }
+                }
+                SortNode::Bool | SortNode::Int | SortNode::Declared(_) => {}
+            }
+        }
+        Ok(self.sort(SortNode::Array { index, element }))
     }
 
     /// The sort of a datatype, before its constructors are declared.

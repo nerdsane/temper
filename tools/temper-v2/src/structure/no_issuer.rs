@@ -12,14 +12,23 @@
 //!   says it mints hands back only text or bytes, as a credential is, unless it is a link value;
 //! - no function whose name says a credential or a token hands back owned text or bytes, whatever its
 //!   verb, unless its name says it reads: `subject_of_jwt` and `principal_from_credential` say what they
-//!   read it for; none hands back or makes a bare `Token`, outside a lexer or a parser;
+//!   read it for; none hands back or makes a bare `Token`, outside a lexer or a parser; and none that
+//!   says it logs in or makes a session hands back text or bytes, which is what its caller presents next;
+//! - no function named only for making is inside what says a credential or a token, or hands back text
+//!   or bytes inside an issuer, unless that is a record of one: `impl TokenService { fn create() }` and
+//!   `impl Issuer { fn encode() -> String }`, where `impl IssuerBinding { fn encode() -> Vec<u8> }` holds
+//!   what the kernel verifies against;
 //! - no function signs with an HMAC, outside the door, unless its name says it reads: checking a webhook
-//!   needs one, and making a value with a secret the kernel holds is issuing with no signing library;
+//!   needs one, and making a value with a secret the kernel holds is issuing with no signing library. A
+//!   digest that is no credential, as a principal id is (S-AUTH-01), takes a keyed hash: an HMAC fails
+//!   here whatever it is for, and `blake3::keyed_hash` does not;
 //! - no function that runs at boot, or that one of those calls by name in any file of the kernel's
-//!   crates, however many calls away, directly or through a path, names a credential or makes a new key,
-//!   since a start never mints either (S-CLUSTER-02). Boot is the runtime's `activate`, the seam's
-//!   `start` and what is named for it, and not `main`, which reaches what serves requests. A new key is
-//!   also a name for a key or secret, bound or passed by `&mut`, in a statement that names randomness;
+//!   crates, however many calls away, directly, through a path or on a value, names a credential or
+//!   makes a new key, since a start never mints either (S-CLUSTER-02). A call on a value can be any
+//!   type's, so it counts when one kernel function alone has that name. Boot is the runtime's `activate`,
+//!   the seam's `start` and what is named for it. `main` also reaches what serves requests, so what it
+//!   calls itself counts and the walk goes no further. A new key is also a name for a key or secret,
+//!   bound or passed by `&mut`, in a statement that names randomness;
 //! - no file in a kernel crate holds a private key, no constant named for a key or a credential holds
 //!   the bytes of one, however its name says they are written out, and no constant, binding or function
 //!   whose name can only mean a credential holds any literal at all;
@@ -244,6 +253,10 @@ const LIKE_CREDENTIALS: [&str; 26] = [
     "vouchers",
 ];
 const ISSUER_WORDS: [&str; 2] = ["issuer", "issuers"];
+/// What the kernel keeps about an issuer it verifies against, whose own text or bytes are no credential.
+const ISSUER_RECORDS: [&str; 5] = ["binding", "bindings", "config", "record", "records"];
+/// Words for what a person is given to present next, which count beside making or by themselves.
+const SIGNED_IN: [&str; 4] = ["login", "logins", "session", "sessions"];
 /// What a type's name says before `Issuer` when it is the kernel's own issuer, the words for a
 /// credential aside. `PlatformIssuer` and `TenantIssuer` name what the kernel verifies against.
 const OWN_ISSUER: [&str; 5] = ["builtin", "default", "embedded", "internal", "local"];
@@ -1036,8 +1049,15 @@ fn holds_key_bytes(tokens: &[String], at: usize) -> bool {
     numbers >= FEWEST_KEY_BYTES || (any_literal && numbers_listed)
 }
 
-/// Every call made on the way from what starts at boot, however many calls away.
+/// Every call made on the way from what starts at boot, however many calls away, and those `main` makes
+/// itself. One on a value counts when one kernel function alone has that name, a declaration with no
+/// body being no second one: `self.platform.prepare(txn)` may be any type's where `prepare` is common.
 fn calls_at_boot(functions: &[Function]) -> Vec<&Call> {
+    let mut named: HashMap<&str, usize> = HashMap::new();
+    for function in functions.iter().filter(|function| !function.tokens.is_empty()) {
+        *named.entry(function.name.as_str()).or_default() += 1;
+    }
+    let can_be_followed = |call: &&Call| !call.on_value || named.get(call.name.as_str()) == Some(&1);
     let mut reached: Vec<bool> = functions.iter().map(Function::starts_at_boot).collect();
     loop {
         let calls: Vec<&Call> = functions
@@ -1045,6 +1065,7 @@ fn calls_at_boot(functions: &[Function]) -> Vec<&Call> {
             .zip(&reached)
             .filter(|(_, reached)| **reached)
             .flat_map(|(function, _)| &function.calls)
+            .filter(&can_be_followed)
             .collect();
         let mut more = false;
         for (function, reached) in functions.iter().zip(&mut reached) {
@@ -1054,7 +1075,12 @@ fn calls_at_boot(functions: &[Function]) -> Vec<&Call> {
             }
         }
         if !more {
-            return calls;
+            let of_main = functions
+                .iter()
+                .filter(|function| function.name == "main")
+                .flat_map(|function| &function.calls)
+                .filter(&can_be_followed);
+            return calls.into_iter().chain(of_main).collect();
         }
     }
 }
@@ -1114,6 +1140,8 @@ struct Call {
     /// The type a path calls it on: `String::new()` is not this crate's `fn new`, and
     /// `crate::access::prepare()` or `prepare()` is whichever `prepare` a `use` brought in.
     on_type: Option<String>,
+    /// Which type it is on takes more than a name to tell: `id.process()`, `Vec::<u8>::new()`.
+    on_value: bool,
 }
 
 /// A function, with what its name leaves to the rest of its signature and to where it is defined.
@@ -1127,7 +1155,7 @@ struct Function {
     body: Vec<String>,
     /// Its body's tokens, which a declaration does not have.
     tokens: Vec<String>,
-    /// What it calls on nothing, on itself or through a path.
+    /// What it calls.
     calls: Vec<Call>,
 }
 
@@ -1141,8 +1169,9 @@ impl Function {
     }
 
     /// Does what this calls, in any file of the kernel's crates and however many calls away, run at boot?
-    /// `main` also reaches what serves requests, and a `start` off the seam can be any type's, so what
-    /// they call does not count by that. The seam's `start` runs before its holder serves anything.
+    /// `main` also reaches what serves requests, so only what it calls itself counts (`calls_at_boot`),
+    /// and a `start` off the seam can be any type's. The seam's `start` runs before its holder serves
+    /// anything.
     fn starts_at_boot(&self) -> bool {
         let by_itself = match self.name.as_str() {
             "main" => false,
@@ -1194,7 +1223,12 @@ impl Function {
             .returns
             .iter()
             .any(|returned| OWNED_TEXT.contains(&returned.as_str()));
-        if (says_a_credential(said_of_what_is_back) || says_a_token(said_of_what_is_back))
+        // `create_session() -> String` and `login() -> Result<String, _>`: `login_name` says something else.
+        let starts_a_session = any_of(said_of_what_is_back, &SIGNED_IN)
+            && (said_of_what_is_back.len() == 1
+                || any_of(said_of_what_is_back, &MAKING)
+                || any_of(said_of_what_is_back, &LOOSELY_MAKING));
+        if (says_a_credential(said_of_what_is_back) || says_a_token(said_of_what_is_back) || starts_a_session)
             && !is_about_a_link_value(said_of_what_is_back)
             && hands_back_text
             && !only_reads
@@ -1224,7 +1258,10 @@ impl Function {
         // `fn session_value(..) { Hmac::new_from_slice(secret) }`: only a name that reads may make one.
         let names_hmac = |body_name: &String| !is_literal(body_name) && says_hmac(&words(body_name));
         if !in_door && !only_reads && (says_hmac(&name) || self.body.iter().any(names_hmac)) {
-            return Some("signs with an HMAC, and the kernel can only verify");
+            return Some(
+                "signs with an HMAC, and the kernel can only verify: a digest that is no credential, as a \
+                 principal id is (S-AUTH-01), takes a keyed hash such as blake3::keyed_hash",
+            );
         }
         // `fn default_secret() -> &'static str { "changeme" }` and `let secret = "changeme"`.
         let can_only_hold_one = |said: &[String]| {
@@ -1247,10 +1284,16 @@ impl Function {
         if hands_one_back && any_of(&self.within, &ISSUER_WORDS) && !only_reads {
             return Some("makes a credential");
         }
-        // `mod credentials { fn make() }`: what is made is said by where it is.
+        // `mod credentials { fn make() }` and `impl TokenService { fn create() }`: what is made is said by
+        // where it is. An issuer's name alone says only what the kernel verifies against, so there it takes
+        // text or bytes: `impl Issuer { fn encode() -> String }`, and not `impl IssuerBuilder { fn build() ->
+        // IssuerBinding }` or `impl IssuerBinding { fn encode() -> Vec<u8> }`.
         let only_says_making = name.iter().all(|word| MAKING.contains(&word.as_str()));
         let within_reads = self.within.iter().any(|word| reads(word));
-        if only_says_making && says_a_credential(&self.within) && !within_reads {
+        let within_an_issuer = any_of(&self.within, &ISSUER_WORDS) && !any_of(&self.within, &ISSUER_RECORDS);
+        let where_says_what =
+            says_a_credential(&self.within) || says_a_token(&self.within) || (hands_back_text && within_an_issuer);
+        if only_says_making && where_says_what && !within_reads {
             return Some("makes a credential");
         }
         // `fn on_boot() { let credential = .. }` and `fn generate_key_at_boot()`: nothing at boot has a
@@ -1400,9 +1443,9 @@ fn body_of(tokens: &[String], start: usize) -> &[String] {
     &[]
 }
 
-/// Each name in a function's body, and each it calls on nothing, on itself or through a path:
-/// `prepare()`, `self.prepare()` and `crate::access::prepare()`, where `id.process()` may be any type's
-/// and `Vec::<u8>::new()` is on what a `<` opened.
+/// Each name in a function's body, and each it calls: `prepare()`, `self.prepare()` and
+/// `crate::access::prepare()`, and on a value, `id.process()`, or on what a `<` opened,
+/// `Vec::<u8>::new()`, which may be any type's.
 fn body_names(body: &[String]) -> (Vec<String>, Vec<Call>) {
     let mut found = Vec::new();
     let mut calls = Vec::new();
@@ -1416,17 +1459,18 @@ fn body_names(body: &[String]) -> (Vec<String>, Vec<Call>) {
         }
         if body.get(i + 1).is_some_and(|next| next == "(") {
             let on = before(i, 2);
-            let call = |on_type| Call {
+            let call = |on_type, on_value| Call {
                 name: name.to_string(),
                 on_type,
+                on_value,
             };
             match before(i, 1) {
-                "." if on != "self" => {}
-                "::" if on == ">" => {}
+                "." if on != "self" => calls.push(call(None, true)),
+                "::" if on == ">" => calls.push(call(None, true)),
                 "::" if on.starts_with(char::is_uppercase) && on != "Self" => {
-                    calls.push(call(Some(on.to_string())));
+                    calls.push(call(Some(on.to_string()), false));
                 }
-                _ => calls.push(call(None)),
+                _ => calls.push(call(None, false)),
             }
         }
     }

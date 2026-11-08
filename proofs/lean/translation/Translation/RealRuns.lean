@@ -11,7 +11,8 @@ theorem or on any proof about rules, so a bug of that kind can't hide behind a p
 The second half pins `Meaning` on small runs. A proof about rules can't notice a meaning that is wrong
 in a way the translation shares or that only makes a claim smaller, since the claim is then about that
 meaning. Each theorem there has a planted bug that breaks it. These are one author's reading of SPEC on
-a few runs. They are not the comparison with the Rust step that C-12 asks for.
+a few runs. They are not the comparison with the Rust step that C-12 asks for, which is
+`checks/49-lean-meaning`.
 -/
 
 namespace Translation.Example
@@ -30,6 +31,11 @@ theorem the_invoice_opens_and_expires :
     (worldAt billing openThenExpire 2).pending.length = 0 := by
   decide
 
+/-- The expiry timer as the commit that opens invoice 0 for 5 at time 0 arms it. -/
+def openedAtZero : Queued :=
+  let view := moveView blankRow (rowWith amount (5 : Int)) (rowWith nowField (0 : Int))
+  arm view (applyEffects openInvoice.effects view blankRow) 0 expiryTimer
+
 /-- On this run everything queued ends, so the liveness theorem's assumption can be met and that
 theorem is not empty. -/
 theorem a_run_where_everything_ends_exists : EverythingQueuedEnds billing openThenExpire := by
@@ -37,9 +43,7 @@ theorem a_run_where_everything_ends_exists : EverythingQueuedEnds billing openTh
     intro later atLeast
     match later, atLeast with
     | n + 2, _ => rfl
-  refine everything_ends_if_the_one_follow_on_ends idles (queued := arm
-    (moveView blankRow (rowWith amount (5 : Int)) (rowWith nowField (0 : Int))) 0 expiryTimer)
-    rfl ⟨rfl, ?_⟩ rfl
+  refine everything_ends_if_the_one_follow_on_ends idles (queued := openedAtZero) rfl ⟨rfl, ?_⟩ rfl
   decide
 
 /-- A move on a new id commits, so a run can always make one more invoice. -/
@@ -97,8 +101,7 @@ calls such a run fair when that row is held, so here is the difference between t
 theorem a_run_that_stops_with_a_row_queued_does_not_count :
     ¬ EverythingQueuedEnds billing openThenNothing := by
   intro everythingEnds
-  have isQueued : arm (moveView blankRow (rowWith amount (5 : Int)) (rowWith nowField (0 : Int))) 0
-      expiryTimer ∈ (worldAt billing openThenNothing 1).pending := by
+  have isQueued : openedAtZero ∈ (worldAt billing openThenNothing 1).pending := by
     show _ ∈ [_]
     exact List.mem_singleton.mpr rfl
   obtain ⟨m, atLeast, ended⟩ := everythingEnds 1 _ isQueued
@@ -111,22 +114,22 @@ theorem a_run_that_stops_with_a_row_queued_does_not_count :
 
 abbrev note : Field := ⟨"note", .int⟩
 
-/-- A timer due at time 10, armed with `note = 7`, for this record. -/
-def reminder : FollowOn where
-  name := "remind"
-  action := "land"
-  giveUpAction := some "abandon"
-  target := .ownRecord
-  dueAt := .literal (10 : Int)
-  input := [⟨note, .literal (7 : Int)⟩]
-  answeredOutside := false
+def armedWithSeven : List Effect := [⟨note, .literal (7 : Int)⟩]
 
-/-- An outside call, for this record. Its armed input is 7, and its answer is whatever comes back. -/
-def outsideCall : FollowOn :=
-  { reminder with name := "ask", dueAt := .literal (0 : Int), answeredOutside := true }
+/-- A timer due 10 after its commit, armed with `note = 7`. -/
+def reminder : FollowOn := ⟨"remind", .timer "land" (.literal (10 : Int)), armedWithSeven⟩
 
-/-- The same timer for record 5. -/
-def reminderForFive : FollowOn := { reminder with target := .recordAt (.literal (5 : Nat)) }
+/-- A timer whose wait is the note its record holds. -/
+def waitsForItsNote : FollowOn := ⟨"late", .timer "land" (.read .record note), armedWithSeven⟩
+
+/-- An answer takes `land`, and any other outcome `abandon`. -/
+def bothPaths : OutcomePaths := ⟨some "land", some "abandon", some "abandon", some "abandon"⟩
+
+/-- An outside call. Its armed input is 7, and its answer is whatever comes back. -/
+def outsideCall : FollowOn := ⟨"ask", .call bothPaths, armedWithSeven⟩
+
+/-- A message that runs `land` on record 5, with its outcome paths on the record that sent it. -/
+def messageToFive : FollowOn := ⟨"send", .message "land" (.literal (5 : Nat)) bothPaths, armedWithSeven⟩
 
 /-- A record type whose `note` declares the initial value 3. -/
 def noteStartsAtThree : Row := rowWith note (3 : Int)
@@ -164,10 +167,14 @@ def neverAllowed : Action where
   effects := [⟨note, .literal (100 : Int)⟩]
   followOns := [reminder]
 
+/-- A first move that sets `note` to 100, and arms a timer that waits that long. -/
+def startLate : Action := { firstMoveWith "startLate" [waitsForItsNote] with
+  effects := [⟨statusField, .literal "On"⟩, ⟨note, .literal (100 : Int)⟩] }
+
 def jobs : App := ⟨[firstMoveWith "start" [reminder], firstMoveWith "ask" [outsideCall],
-  firstMoveWith "startFive" [reminderForFive],
-  firstMoveWith "startStamp" [{ reminder with name := "stampLater", action := "stamp" }],
-  firstMoveWith "quiet" [], land, abandon, stamp, neverAllowed]⟩
+  firstMoveWith "startFive" [messageToFive],
+  firstMoveWith "startStamp" [{ reminder with kind := .timer "stamp" (.literal (10 : Int)) }],
+  firstMoveWith "quiet" [], startLate, land, abandon, stamp, neverAllowed]⟩
 
 /-- The time as a context. -/
 def atTime (now : Int) : Row := rowWith nowField now
@@ -208,23 +215,60 @@ theorem an_outside_answer_is_what_came_back :
       (some 2, some "Landed", 0) := by
   decide
 
-/-- A give-up takes its declared action, which reads the answer it is given, due or not. -/
-theorem a_give_up_reads_the_answer_it_is_given :
-    afterSteps [callJob "start", .giveUp 0 (rowWith note (1 : Int)) (atTime 0)] =
+/-- An outcome other than an answer takes its declared path, which reads what it is given. -/
+theorem a_path_reads_the_answer_it_is_given :
+    afterSteps [callJob "ask", .giveUp 0 .unknown (rowWith note (1 : Int)) (atTime 0)] =
       (some 1, some "Abandoned", 0) ∧
-    afterSteps [callJob "start", .giveUp 0 (rowWith note (2 : Int)) (atTime 0)] =
+    afterSteps [callJob "ask", .giveUp 0 .failed (rowWith note (2 : Int)) (atTime 0)] =
       (some 2, some "Abandoned", 0) := by
   decide
 
-/-- A follow-on moves the record it names, not the one that armed it, and so does its give-up. -/
-theorem a_follow_on_moves_the_record_it_names :
+/-- A timer declares no path, so its give-up ends it and writes no record: S-WORK-03's default, and what
+makes a rule resting on a timer alone false on that run. -/
+theorem a_timer_give_up_writes_no_record :
+    afterSteps [callJob "start", .giveUp 0 .unknown (rowWith note (1 : Int)) (atTime 10)] =
+      (some 3, some "On", 0) := by
+  decide
+
+/-- A give-up is valid like a fire, so a timer not yet due can't give up. -/
+theorem a_timer_does_not_give_up_before_it_is_due :
+    afterSteps [callJob "start", .giveUp 0 .unknown blankRow (atTime 9)] =
+      (some 3, some "On", 1) := by
+  decide
+
+/-- A timer's wait is read on the record as the move leaves it, and it comes due that long after the commit.
+`startLate` starts from a note of 3 and leaves 100, and the fire comes at 150 and not at 53. -/
+theorem a_timer_comes_due_by_the_record_its_move_leaves :
+    afterSteps [.call "startLate" 0 blankRow (atTime 50), .deliver 0 blankRow (atTime 149)] =
+      (some 100, some "On", 1) ∧
+    afterSteps [.call "startLate" 0 blankRow (atTime 50), .deliver 0 blankRow (atTime 150)] =
+      (some 7, some "Landed", 0) := by
+  decide
+
+/-- A message moves the record it names, and its end by another outcome takes the path on the record that
+sent it, not on the record it went to (S-WORK-05). -/
+theorem a_message_moves_the_record_it_names_and_ends_on_its_sender :
     let armed := [.call "startFive" 0 blankRow (atTime 0), .call "startFive" 5 blankRow (atTime 0)]
-    let delivered := worldAt jobs (runOf (armed ++ [.deliver 0 blankRow (atTime 10)])) 3
-    let gaveUp := worldAt jobs (runOf (armed ++ [.giveUp 0 blankRow (atTime 0)])) 3
+    let delivered := worldAt jobs (runOf (armed ++ [.deliver 0 blankRow (atTime 0)])) 3
+    let gaveUp := worldAt jobs (runOf (armed ++ [.giveUp 0 .refused blankRow (atTime 0)])) 3
+    let otherGaveUp := worldAt jobs (runOf (armed ++ [.giveUp 1 .refused blankRow (atTime 0)])) 3
     (delivered.records "Job" 0).map (· statusField) = some "On" ∧
       (delivered.records "Job" 5).map (· statusField) = some "Landed" ∧
-      (gaveUp.records "Job" 0).map (· statusField) = some "On" ∧
-      (gaveUp.records "Job" 5).map (· statusField) = some "Abandoned" := by
+      (gaveUp.records "Job" 0).map (· statusField) = some "Abandoned" ∧
+      (gaveUp.records "Job" 5).map (· statusField) = some "On" ∧
+      (otherGaveUp.records "Job" 0).map (· statusField) = some "On" ∧
+      (otherGaveUp.records "Job" 5).map (· statusField) = some "Abandoned" := by
+  decide
+
+/-- A message's outcome comes back to the sender as a later move, by the path declared for it: a message its
+receiver takes on the applied path, and one it refuses, here for having no record 5, on the rejection path. -/
+theorem a_delivered_message_returns_to_its_sender_on_its_path :
+    let armed := [.call "startFive" 0 blankRow (atTime 0), .call "startFive" 5 blankRow (atTime 0)]
+    afterSteps [callJob "startFive", .deliver 0 blankRow (atTime 0)] = (some 3, some "On", 1) ∧
+    afterSteps [callJob "startFive", .deliver 0 blankRow (atTime 0), .deliver 0 blankRow (atTime 0)] =
+      (some 0, some "Abandoned", 0) ∧
+    afterSteps (armed ++ [.deliver 0 blankRow (atTime 0), .deliver 1 blankRow (atTime 0)]) =
+      (some 0, some "Landed", 1) := by
   decide
 
 /-- A fire's move reads the time of the step that delivers it. -/
@@ -303,8 +347,9 @@ theorem starting_quietly_then_idles (later : Nat) (atLeast : 1 ≤ later) :
 
 /-- Nothing is queued, so everything queued ends, and the record never lands. -/
 theorem a_liveness_rule_can_be_false :
-    ¬ (Rule.liveness "Job" (.equal (.read .record statusField) (.literal "On"))
-        (.equal (.read .record statusField) (.literal "Landed")) none).HoldsOnEveryRun jobs := by
+    ¬ (Rule.liveness (.someRecord "Job" (.equal (.read .record statusField) (.literal "On")))
+        (.someRecord "Job" (.equal (.read .record statusField) (.literal "Landed"))) none).HoldsOnEveryRun
+        jobs := by
   intro holds
   have nothingQueued : EverythingQueuedEnds jobs startQuietly := by
     refine everything_ends_if_nothing_is_ever_queued fun n => ?_
@@ -313,13 +358,64 @@ theorem a_liveness_rule_can_be_false :
     | n + 1 =>
       rw [idling_changes_nothing starting_quietly_then_idles (n + 1) (by omega)]
       rfl
-  obtain ⟨m, atLeast, later, stored, arrived⟩ := holds startQuietly nothingQueued 1 0 _ rfl (by decide)
+  obtain ⟨m, atLeast, id, later, stored, arrived⟩ :=
+    holds startQuietly nothingQueued 1 ⟨0, _, rfl, by decide⟩
   rw [idling_changes_nothing starting_quietly_then_idles m atLeast] at stored
-  have sameRow : some (applyEffects (firstMoveWith "quiet" []).effects
-      (moveView noteStartsAtThree blankRow (atTime 0)) noteStartsAtThree) = some later := stored
-  cases sameRow
-  revert arrived
-  decide
+  by_cases isZero : id = 0
+  · subst isZero
+    have sameRow : some (applyEffects (firstMoveWith "quiet" []).effects
+        (moveView noteStartsAtThree blankRow (atTime 0)) noteStartsAtThree) = some later := stored
+    cases sameRow
+    revert arrived
+    decide
+  · rw [one_call_makes_one_record "Job" rfl isZero] at stored
+    simp at stored
+
+/-! ## A timer's give-up on a real run -/
+
+def invoiceStillOpen : Expr OneRecord .bool := .equal (.read .record statusField) (.literal "Open")
+
+/-- Open invoice 0 at time 0, and the runtime gives up on its timer when it is due. -/
+def openThenTimerGivesUp : Nat → Step :=
+  runOf [.call "open" 0 (rowWith amount (5 : Int)) (rowWith nowField (0 : Int)),
+    .giveUp 0 .unknown blankRow (rowWith nowField (86400000 : Int))]
+
+theorem the_give_up_ends_the_run (later : Nat) (atLeast : 2 ≤ later) :
+    openThenTimerGivesUp later = .idle :=
+  run_of_steps_idles_after_them _ later atLeast
+
+/-- "An open invoice settles", leaning on the expiry timer, is false on the run where the runtime gives up
+on it, since everything queued ended and the invoice is still open. S-VERIFY-03 says the rule must hold on
+that path, which is why a timer alone proves it only on runs where nothing gives up. -/
+theorem a_timer_that_gives_up_leaves_the_rule_false :
+    ¬ (Rule.liveness (.someRecord "Invoice" invoiceStillOpen)
+        (.someRecord "Invoice" (.not invoiceStillOpen)) (some ⟨"expiry", ["expire"]⟩)).HoldsOnEveryRun
+        billing := by
+  intro holds
+  have ends : EverythingQueuedEnds billing openThenTimerGivesUp :=
+    everything_ends_if_the_one_follow_on_ends the_give_up_ends_the_run (queued := openedAtZero) rfl
+      ⟨rfl, by decide⟩ rfl
+  obtain ⟨m, atLeast, id, later, stored, arrived⟩ := holds openThenTimerGivesUp ends 1 ⟨0, _, rfl, by decide⟩
+  have onlyOpen : ∀ row, some row = some (applyEffects openInvoice.effects
+      (moveView blankRow (rowWith amount (5 : Int)) (rowWith nowField (0 : Int))) blankRow) →
+      (Expr.not invoiceStillOpen).eval (oneRecordView row) = false := by
+    intro row same
+    cases same
+    decide
+  have atOneOrAfter : (worldAt billing openThenTimerGivesUp m).records =
+      (worldAt billing openThenTimerGivesUp 1).records := by
+    match m, atLeast with
+    | 1, _ => rfl
+    | n + 2, _ =>
+      rw [idling_changes_nothing the_give_up_ends_the_run (n + 2) (by omega)]
+      rfl
+  rw [atOneOrAfter] at stored
+  by_cases isZero : id = 0
+  · subst isZero
+    rw [onlyOpen later stored.symm] at arrived
+    simp at arrived
+  · rw [one_call_makes_one_record "Invoice" rfl isZero] at stored
+    simp at stored
 
 /-! ## A step rule can be false, on a later move and on a first move -/
 
