@@ -2,7 +2,9 @@
 //!
 //! In kernel code only `temper_egress::client` names this module, and `checks/43-one-way-out` holds
 //! that, so a request can't leave the kernel without passing that client's checks. The simulator stands
-//! in its own [`Network`] here, and the code above this file is the same in both.
+//! in its own [`Network`] here, and the code above this file is the same in both. So no scenario runs
+//! [`OsNetwork`], and that check holds its `open` and the start of `open_socket` word for word. What
+//! takes a connection is not here: `listen.rs` in this crate is where that goes.
 //!
 //! The steps return futures so that a simulated network can leave one pending and let the seeded
 //! scheduler run other work while a call is in flight.
