@@ -155,7 +155,7 @@ const SCOPE_FIELDS: [(&str, &str); 3] = [
 ];
 /// Every fn in the kernel's scope file, whole and with its literals: the `impl` it sits in, and the fn. So one
 /// more can't re-point a handle or write key text from a plain scope, and none of these can change what it does.
-const KERNEL_FNS: [(&str, &str); 16] = [
+const KERNEL_FNS: [(&str, &str); 18] = [
     ("< S : Scope > ScopeHandle < S >", "pub const fn scope ( & self ) - > & S { & self . scope }"),
     // How key text is written, so that an app's sits under its tenant's and an actor's under its app's.
     (
@@ -204,6 +204,15 @@ const KERNEL_FNS: [(&str, &str); 16] = [
     (
         "",
         r#"pub ( crate ) fn id_bits ( text : & str ) - > Option < u128 > { let bits = u128 :: from_str_radix ( text , 16 ) . ok ( ) ? ; ( format ! ( "{bits:032x}" ) = = text ) . then_some ( bits ) }"#,
+    ),
+    // What a create move names just after it draws the id: a tenant, and an app under its tenant's handle.
+    (
+        "",
+        "pub ( crate ) fn mint_drawn_tenant ( tenant : TenantId ) - > ScopeHandle < TenantScope > { ScopeHandle { scope : TenantScope :: new ( tenant ) , } }",
+    ),
+    (
+        "",
+        "pub ( crate ) fn mint_drawn_app ( tenant : & ScopeHandle < TenantScope > , app : AppId ) - > ScopeHandle < AppScope > { ScopeHandle { scope : AppScope :: new ( tenant . scope , app ) , } }",
     ),
     // All a `ScopedMap` can do, each through the handle of its scope.
     (

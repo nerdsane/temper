@@ -11,10 +11,12 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
+use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::schema::CheckedInput;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
+use crate::calendar::part_of;
 use crate::interpret::{Decided, Planned, Refusal, Tables, transition};
 use crate::on_values::{MoveFacts, OnValues};
 use crate::rule_checks::{GeneratedCheck, generate_checks};
@@ -182,6 +184,10 @@ pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOu
     let moved = match transition(&mut side, app, action, &before, &id) {
         Ok(Decided::Applied(moved)) => moved,
         Ok(Decided::Refused(refusal)) => return refused(refusal),
+        // A time the calendar can't say is the move's and no effect's.
+        Err(StepError::EffectCannotApply { .. }) if part_of(CalendarPart::Year, &one.now.0).is_err() => {
+            return refused(Refusal::CouldNotRun(StepError::TimeOffTheCalendar));
+        }
         Err(StepError::EffectCannotApply { effect }) => return refused(Refusal::EffectCannotApply { effect }),
         Err(why) => return refused(Refusal::CouldNotRun(why)),
     };

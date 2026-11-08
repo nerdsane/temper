@@ -4,9 +4,22 @@
 
 pub mod scope;
 
+use temper_kernel::outcome::CallEnded;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temperd_execution::actor::{Actor, Ctx, Timer};
+use temperd_messaging::SendError;
 use temperd_ownership::Now;
+
+/// How a call to an actor ended, in the terms the kernel reads: what the runtime says of it, without its words
+/// (S-COMMIT-02).
+pub fn call_ended<'a>(ended: Result<&'a [u8], &SendError>) -> CallEnded<'a> {
+    match ended {
+        Ok(reply) => CallEnded::Replied(reply),
+        Err(SendError::Handler(_)) => CallEnded::HandlerFailed,
+        Err(SendError::NeverRan(_)) => CallEnded::NeverRan,
+        Err(SendError::Unknown(_)) => CallEnded::MayHaveRun,
+    }
+}
 
 /// A machine as the runtime sees it, made by what `M` says.
 pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);

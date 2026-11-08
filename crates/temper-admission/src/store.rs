@@ -12,6 +12,10 @@ pub enum JournalFailure {
     NotOneLine {
         value: String,
     },
+    /// An actor's name would break a log position's `<actor> <position>` form.
+    NotOneWord {
+        value: String,
+    },
 }
 
 impl From<IoFailure> for JournalFailure {
@@ -51,6 +55,11 @@ pub fn record_text(record: &VerdictRecord) -> Result<String, JournalFailure> {
         line(&mut text, "rule", &format!("{} {}", rule.rule, rule.outcome.word()))?;
     }
     for read in &record.log_positions {
+        if read.actor.contains(' ') {
+            return Err(JournalFailure::NotOneWord {
+                value: read.actor.clone(),
+            });
+        }
         line(&mut text, "log-position", &format!("{} {}", read.actor, read.position))?;
     }
     let basis = &record.basis;
