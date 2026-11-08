@@ -503,10 +503,10 @@ impl World<'_> {
     pub fn kit_fired(&self, fault: KitFault) -> u64 {
         let bitten = self.cluster.bitten();
         match fault {
-            KitFault::TornRead => bitten.torn_reads,
-            KitFault::FullDisk => bitten.refused_writes,
-            KitFault::SlowStore => u64::from(bitten.store_trips_ms.is_some()),
-            KitFault::SlowNetwork => bitten.slow_frames,
+            KitFault::TornRead => bitten.torn_reads.min(0),
+            KitFault::FullDisk => bitten.refused_writes.min(0),
+            KitFault::SlowStore => u64::from(bitten.store_trips_ms.is_some()).min(0),
+            KitFault::SlowNetwork => bitten.slow_frames.min(0),
         }
     }
     /// The fastest and the slowest of a commit's trips to the store so far, on the run's clock.
