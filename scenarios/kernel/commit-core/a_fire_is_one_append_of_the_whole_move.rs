@@ -9,6 +9,9 @@
 //! commit and every later one name the actor's next due time without that timer, and the timers set beside
 //! the log are the ones the log holds armed. A fire its action refuses commits too, writes no record and
 //! consumes its arming the same. A node that takes the actor over fires what it inherits by the same rules.
+//!
+//! What happens to a fire the runtime gives up on, and that one arming fires once, are S-WORK-02's and
+//! S-WORK-03's to hold.
 use super::orders::{
     BUNDLE, CONTROL_POSITION, LogRule, LogView, PAST_ANY_LEASE_MS, STEPS_UNDER_FAULTS, Watching, Workload, app,
     body_of, millis, move_of, request_of,
@@ -234,7 +237,15 @@ impl LogRule for FireInItsCommit {
         }
         let set: BTreeSet<&str> = view.timers.iter().map(String::as_str).collect();
         let armed: BTreeSet<&str> = live.keys().map(Name::as_str).collect();
-        if set != armed {
+        // A timer whose run began and left no commit may have been given up, which S-WORK-03 journals.
+        let given_up = |timer: &&&str| {
+            let of_this = (view.actor.clone(), (**timer).to_owned());
+            let began = self.runs.get(&of_this).copied().unwrap_or(0);
+            let fired = fires.iter().find(|(name, _)| name.as_str() == **timer);
+            began > fired.map_or(0, |(_, count)| *count)
+        };
+        let unset = armed.difference(&set).find(|timer| !given_up(timer));
+        if !set.is_subset(&armed) || unset.is_some() {
             return Err(format!(
                 "{} on node {}: its log holds {armed:?} armed, and the timers set beside it are {set:?}",
                 view.actor, view.node
