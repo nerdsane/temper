@@ -2,7 +2,7 @@
 //! real loader admits, with no mock. What this program stands in for is what a shell does: the rows behind a
 //! transaction, the store's objects, and for one test a KMS plugin.
 //!
-//! - After real moves, a request's, a refused one's and a kernel move's, each of an actor's rows is a commit in
+//! - After real moves, a request's, a refused fire's and a kernel move's, each of an actor's rows is a commit in
 //!   the one schema, at its own position, in its one form, or is what folding the log says it is. So a journal
 //!   written beside the commit, in any format and by any path these moves take, is found here.
 //! - A row of another schema version, or of none, is refused.
@@ -32,7 +32,9 @@ use temper_ir::limits::{Bytes, Milliseconds};
 use temper_ir::schema::InputSchema;
 use temper_ir::scope::{AppScope, TenantScope};
 use temper_ir::values::{Blob, Name, OpaqueId, Type, Value};
-use temper_kernel::commit::{CommitCause, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving};
+use temper_kernel::commit::{
+    CommitCause, CommitRecord, KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving,
+};
 use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, RootKey, TenantKey};
 use temper_kernel::scope::{RunningScope, ScopeHandle, mint_running};
 use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
@@ -317,7 +319,7 @@ fn moves_leave_only_the_log(broken: &mut Vec<String>) -> Result<Rows, MachineErr
         }
     }
     every_row_is_the_log_or_folds_from_it(&rows, broken);
-    // A refused request writes nothing, and a refused kernel move journals its outcome, in the log.
+    // A refused request writes nothing, and a refused fire journals its outcome, in the log.
     let before = rows.rows.clone();
     let again = request("Ship", "first");
     let said = asked(&mut machine, &again, &mut rows)?;
@@ -331,7 +333,15 @@ fn moves_leave_only_the_log(broken: &mut Vec<String>) -> Result<Rows, MachineErr
     let commits = every_row_is_the_log_or_folds_from_it(&rows, broken);
     match commits.last() {
         Some(last) if last.refused == Some(RefusedFor::WrongStatus) && last.cause == CommitCause::Move(Cause::TimerFire) => {}
-        last => broken.push(format!("a refused kernel move journaled {last:?}")),
+        last => broken.push(format!("a refused fire journaled {last:?}")),
+    }
+    // A commit the kernel makes on its own goes by the same append, and leaves as little beside it.
+    let cause = KernelCause::Move { position: 0 };
+    machine.handle(&KernelMove { cause }.to_bytes(), &mut rows)?;
+    let commits = every_row_is_the_log_or_folds_from_it(&rows, broken);
+    match commits.last() {
+        Some(last) if last.cause == CommitCause::Kernel(cause) => {}
+        last => broken.push(format!("a kernel move journaled {last:?}")),
     }
     if rows.left != 0 {
         broken.push(format!("these moves left {} things through the seam", rows.left));
