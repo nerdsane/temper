@@ -5,6 +5,7 @@ mod commit_holds_the_whole_move;
 mod commit_time_never_goes_back;
 mod every_move_is_checked_at_the_position_it_fills;
 mod kernel_commit_is_one_append_as_the_platform;
+#[allow(clippy::type_complexity)]
 mod orders;
 mod spawned_children_land_in_their_parents_commit;
 mod timer_lands_in_the_commit_that_arms_it;

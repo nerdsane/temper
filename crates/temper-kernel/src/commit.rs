@@ -80,14 +80,14 @@ pub struct MoveRequest {
     pub platform_positions: Vec<PlatformPosition>,
 }
 
-/// The first byte of a [`MoveRequest`]'s form.
-const MOVE_REQUEST: u8 = b'm';
-/// The first byte of a [`KernelMove`]'s form.
-const KERNEL_MOVE: u8 = b'k';
+/// What a [`MoveRequest`]'s form starts with.
+const MOVE_REQUEST: &[u8] = b"m";
+/// What a [`KernelMove`]'s form starts with.
+const KERNEL_MOVE: &[u8] = b"k";
 
 impl MoveRequest {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
-        let mut out = alloc::vec![MOVE_REQUEST];
+        let mut out = MOVE_REQUEST.to_vec();
         put_text(self.action.as_str(), &mut out);
         put_text(self.record.as_str(), &mut out);
         put_count(self.input.len(), &mut out);
@@ -103,13 +103,13 @@ impl MoveRequest {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
-        let mut reader = Reader::over(bytes);
-        if reader.byte()? != MOVE_REQUEST {
+        let Some(form) = bytes.strip_prefix(MOVE_REQUEST) else {
             return Err(InputError::Malformed {
                 reading: "a move request's kind",
             }
             .into());
-        }
+        };
+        let mut reader = Reader::over(form);
         let action = reader.name()?;
         let record = reader.id()?;
         let mut input = Vec::new();
@@ -186,19 +186,19 @@ pub struct KernelMove {
 
 impl KernelMove {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = alloc::vec![KERNEL_MOVE];
+        let mut out = KERNEL_MOVE.to_vec();
         self.cause.put(&mut out);
         out
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
-        let mut reader = Reader::over(bytes);
-        if reader.byte()? != KERNEL_MOVE {
+        let Some(form) = bytes.strip_prefix(KERNEL_MOVE) else {
             return Err(InputError::Malformed {
                 reading: "a kernel move",
             }
             .into());
-        }
+        };
+        let mut reader = Reader::over(form);
         let cause = KernelCause::read(&mut reader)?;
         reader.finished()?;
         Ok(Self { cause })
@@ -725,7 +725,7 @@ const PLATFORM: &str = "platform";
 
 impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if request.first() == Some(&KERNEL_MOVE) {
+        if request.starts_with(KERNEL_MOVE) {
             return self.run_kernel_move(KernelMove::from_bytes(request)?, txn);
         }
         self.run_request(MoveRequest::from_bytes(request)?, txn)
