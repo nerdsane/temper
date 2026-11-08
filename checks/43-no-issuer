@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# The kernel holds no code or key that issues credentials: no kernel crate is an issuer or links one,
+# or links a library made to issue; every issuer is a separate program; no name in a kernel crate says
+# it makes a credential, signs, or holds a key to sign with; no file in one holds a private key. Read
+# from the resolved crate graph and every file of every kernel crate.
+# covers = ["S-AUTH-09"]
+# route = "structure"
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/no-issuer" tools/temper-v2/src/structure/no_issuer.rs || exit 2
+"$built/no-issuer"
