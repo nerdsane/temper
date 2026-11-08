@@ -68,7 +68,7 @@ impl Operation {
     pub fn delete(key: impl Into<String>) -> Self {
         Self::Delete { key: key.into() }
     }
-    pub(crate) fn json<T: Serialize>(key: String, condition: Condition, value: &T) -> Self {
+    pub fn json<T: Serialize>(key: String, condition: Condition, value: &T) -> Self {
         Self::put(
             key,
             condition,

@@ -38,6 +38,9 @@ use std::{
 
 type Result<T = ()> = std::result::Result<T, String>;
 const RESERVED: &str = "_temperd_";
+/// Where the runtime keeps each timer's give-up, among the actor's own rows, so that the machine
+/// can read one with its ordinary `list` and delete it in the commit that journals its outcome.
+pub const GIVE_UP_PREFIX: &[u8] = b"_temperd/give-up/";
 const SCHEMA: &str = "BEGIN;
     CREATE TABLE IF NOT EXISTS _temperd_kv(key BLOB PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS _temperd_meta(id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL);
@@ -668,6 +671,37 @@ pub fn open_image(mut image: Vec<u8>) -> Result<Connection> {
     Ok(c)
 }
 
+/// A timer that ran out of retries, as the runtime recorded it in the commit that deleted its row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GiveUp {
+    pub timer: String,
+    /// How many runs of the timer failed.
+    pub attempts: u32,
+    /// The commit that recorded it, so a reader can tell whether that is durable yet.
+    pub seq: u64,
+}
+
+impl GiveUp {
+    /// Read one row under [`GIVE_UP_PREFIX`].
+    #[must_use]
+    pub fn parse(key: &[u8], value: &[u8]) -> Option<Self> {
+        let timer = std::str::from_utf8(key.strip_prefix(GIVE_UP_PREFIX)?).ok()?;
+        let (attempts, seq) = std::str::from_utf8(value).ok()?.split_once(' ')?;
+        Some(Self {
+            timer: timer.to_owned(),
+            attempts: attempts.parse().ok()?,
+            seq: seq.parse().ok()?,
+        })
+    }
+}
+
+/// One page of a list: its rows, and how many rows the read went through to give them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Page {
+    pub rows: Vec<(Vec<u8>, Vec<u8>)>,
+    pub rows_read: u64,
+}
+
 /// One timer, as its row holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimerRow {
@@ -848,6 +882,35 @@ impl Txn<'_> {
         kv_list(&self.db.connection, prefix)
     }
 
+    /// At most `limit` rows under a prefix, from `start` on. A page costs what it returns, however
+    /// many rows the prefix holds, and says what it cost.
+    pub fn list_page(&mut self, prefix: &[u8], start: &[u8], limit: usize) -> Result<Page> {
+        self.usable()?;
+        let mut page = Page::default();
+        if limit == 0 {
+            return Ok(page);
+        }
+        let mut query = self
+            .db
+            .connection
+            .prepare_cached("SELECT key, value FROM _temperd_kv WHERE key >= ?1 ORDER BY key")
+            .map_err(text)?;
+        let from = start.max(prefix);
+        let mut rows = query.query([from]).map_err(text)?;
+        while let Some(row) = rows.next().map_err(text)? {
+            page.rows_read += 1;
+            let key: Vec<u8> = row.get(0).map_err(text)?;
+            if !key.starts_with(prefix) {
+                break;
+            }
+            page.rows.push((key, row.get(1).map_err(text)?));
+            if page.rows.len() == limit {
+                break;
+            }
+        }
+        Ok(page)
+    }
+
     // ---- Timers. Every write here sets the flag a commit reads, so a file carries it. ----
 
     /// Set a timer, replacing any row of this name. It joins this handler's transaction.
@@ -938,6 +1001,15 @@ impl Txn<'_> {
             )
             .map(drop)
             .map_err(text)
+    }
+    /// A timer ran out of retries. Its row goes, and in the same commit a row under
+    /// [`GIVE_UP_PREFIX`] says so, where the machine can read it and commit its outcome.
+    pub fn timer_gave_up(&mut self, row: &TimerRow) -> Result {
+        self.timer_fired(&row.name, row.generation)?;
+        let key = [GIVE_UP_PREFIX, row.name.as_bytes()].concat();
+        let attempts = u64::from(row.attempt) + 1;
+        let seq = self.db.seq() + 1;
+        self.put(&key, format!("{attempts} {seq}").as_bytes())
     }
     /// Spend one retry and move the deadline, for this setting. Returns whether a row changed.
     pub fn timer_retry(&mut self, name: &str, generation: u64, deadline_ms: u64) -> Result<bool> {

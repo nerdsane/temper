@@ -147,6 +147,8 @@ struct Actor {
     committed_seq: u64,
     durable_txid: u64,
     durable_seq: Option<u64>,
+    /// The commit the database stood at when this activation got it, which earlier files hold.
+    restored_seq: u64,
     /// Built, not yet confirmed. The front one is the one being uploaded.
     files: VecDeque<Built>,
     /// The commit each unconfirmed file brings the database up to, and the newest
@@ -171,6 +173,8 @@ pub struct Status {
     pub committed_seq: u64,
     pub durable_txid: u64,
     pub durable_seq: u64,
+    /// The commit the database stood at when this activation got it.
+    pub restored_seq: u64,
     /// The file being uploaded or waiting to be retried. Zero when none.
     pub sending: u64,
     pub retry_due: bool,
@@ -233,6 +237,7 @@ impl Storage {
             committed_seq: a.committed_seq,
             durable_txid: a.durable_txid,
             durable_seq: a.durable_seq.unwrap_or(0),
+            restored_seq: a.restored_seq,
             sending: a.files.front().map_or(0, |f| f.txid),
             retry_due: a.backoff.is_some(),
         }
@@ -302,6 +307,7 @@ impl Storage {
             Event::Installed { activation, file } => {
                 if let Some(s) = self.held_mut(&activation) {
                     s.stage = Stage::Active;
+                    s.restored_seq = file.seq;
                     self.out.push(Effect::Restored {
                         activation: activation.clone(),
                         txid: file.txid,
@@ -391,6 +397,7 @@ impl Storage {
                 committed_seq: 0,
                 durable_txid: 0,
                 durable_seq: None,
+                restored_seq: 0,
                 files: VecDeque::new(),
                 covers: BTreeMap::new(),
                 unbound: VecDeque::new(),

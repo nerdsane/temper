@@ -3,7 +3,10 @@
 //! `actors/account-42/e7/13` is a change file. `actors/account-42/e7/13.snapshot`
 //! is a snapshot. Both forms share one TXID sequence, so a listing alone tells a
 //! restore which object to start from without downloading anything.
-use temperd_ownership::actor_prefix;
+use crate::ltx::{ChangeFile, checksum, rebuild};
+use std::collections::BTreeMap;
+use temperd_ownership::store::{Condition, Operation};
+use temperd_ownership::{Owner, actor_prefix, owner_key};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Name {
@@ -85,6 +88,63 @@ pub fn plan_restore(listed: &[Name]) -> Option<Plan> {
         objects: run.get(start..).unwrap_or(&[]).to_vec(),
     })
 }
+
+/// What a restore would have read at `at_ms`, from an actor's stored files by name and bytes: the
+/// plan over the files stored by then, as each one's own timestamp says, rebuilt to a database.
+/// `None` if none was. A plan needs no file past that time, so a later epoch hides nothing.
+///
+/// # Errors
+/// A file that does not read, or files that do not rebuild.
+pub fn image_at<'a>(
+    actor: &str,
+    files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+    at_ms: u64,
+) -> Result<Option<Vec<u8>>, String> {
+    let mut read = BTreeMap::new();
+    for (key, bytes) in files {
+        let Some(name) = parse_key(actor, key) else {
+            continue;
+        };
+        let file = ChangeFile::decode(bytes)?;
+        if file.timestamp_ms <= at_ms {
+            read.insert(name, file);
+        }
+    }
+    let listed: Vec<Name> = read.keys().copied().collect();
+    let Some(plan) = plan_restore(&listed) else {
+        return Ok(None);
+    };
+    let mut files = vec![];
+    for name in &plan.objects {
+        files.extend(read.remove(name));
+    }
+    rebuild(&files).map(Some)
+}
+
+/// What starts an actor, new, from a database image: its first snapshot, and an owner record that
+/// names nobody, so that the next claim takes the next epoch and restores from that snapshot. Each
+/// write fails if the actor exists. Nothing but these objects is needed, so any process that can
+/// reach the bucket can run them, in this order.
+#[must_use]
+pub fn seed_actor(actor: &str, image: &[u8], timestamp_ms: u64) -> Vec<Operation> {
+    let name = Name {
+        epoch: SEED_EPOCH,
+        txid: 1,
+        snapshot: true,
+    };
+    let owner = Owner {
+        holder: None,
+        epoch: SEED_EPOCH,
+    };
+    let bytes = ChangeFile::of_image(image, timestamp_ms).encode();
+    let sum = checksum(&bytes);
+    vec![
+        Operation::put_checked(object_key(actor, name), Condition::Absent, bytes, sum),
+        Operation::json(owner_key(actor), Condition::Absent, &owner),
+    ]
+}
+/// The epoch an actor created from an image starts its history under.
+const SEED_EPOCH: u64 = 1;
 
 #[cfg(test)]
 mod tests {
