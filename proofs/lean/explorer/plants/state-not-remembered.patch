@@ -1,8 +1,8 @@
 wrong: a new state is explored but never remembered
-must-break: contains_after_keepNew kept_is_new kept_has_no_duplicates
+must-break: contains_after_keepNew kept_is_new kept_has_no_duplicates keepNew_holds
 --- a/Explorer/Search.lean
 +++ b/Explorer/Search.lean
-@@ -54,5 +54,5 @@
+@@ -66,5 +66,5 @@
        keepNew store seen rest
      else
 -      let kept := keepNew store (store.insert trail.last seen) rest

@@ -1,0 +1,21 @@
+'Translation.valid_questions_mean_the_rule_holds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Translation.a_liveness_rule_with_no_outline_gets_no_questions' depends on axioms: [propext]
+'Translation.single_record_rule_holds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Translation.cross_record_rule_holds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Translation.step_rule_holds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Translation.liveness_rule_holds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Translation.left_side_questions_are_enough' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Translation.term_of_expression_means_the_expression' depends on axioms: [propext]
+'Translation.terms_after_mean_the_row_after' depends on axioms: [propext, Quot.sound]
+'Translation.Example.paid_is_never_negative' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Translation.Example.without_its_helper_the_rule_has_an_invalid_question' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Translation.Example.amount_never_changes' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Translation.Example.every_amount_is_within_every_ceiling' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Translation.Example.every_open_invoice_settles' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Translation.Example.the_invoice_opens_and_expires' depends on axioms: [propext]
+'Translation.Example.a_fair_run_exists' depends on axioms: [propext, Quot.sound]
+'Translation.Example.runs_make_any_number_of_records' depends on axioms: [propext, Quot.sound]
+'Translation.Example.at_most_one_open_is_false' depends on axioms: [propext]
+'Translation.Example.at_most_one_open_has_an_invalid_question' does not depend on any axioms

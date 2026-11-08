@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# The explorer's search, on small step functions of its own (checks/explorer), each read three ways on
+# one instance: the explorer, Stateright driving the same step, and TLC on a module of its own. They
+# must reach one state set, with and without the renaming shortcut, and agree on each rule and its first
+# bad run. The report's bounds, coverage and depth must be exactly true however the search was cut short,
+# a run that does not replay must refuse as a checker defect, and fairness must read as TLC reads it.
+# Its budgets are refused by name, and it must stay under B-04's numbers: bytes per explored state on the
+# real heap, and instructions per generated state beside Stateright's. What waits on admission and on
+# real apps, it prints as not yet.
+# covers = ["S-VERIFY-04"]
+# route = "budget"
+set -uo pipefail
+# Exit 1 means a promise is broken, so whatever can't even start has to say something else.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+scratch="$(mktemp -d)" || exit 2
+trap 'rm -rf "$scratch"' EXIT
+# Built from a copy, starting from its pinned lock file. So a crate of ours gaining a dependency neither
+# stops this program from building nor changes the tree.
+program="$scratch/program"
+mkdir -p "$program" || exit 2
+cp -r checks/explorer/Cargo.lock checks/explorer/src "$program" || exit 2
+sed "s|\.\./\.\./crates|$PWD/crates|" checks/explorer/Cargo.toml >"$program/Cargo.toml" || exit 2
+cargo build -q --release --offline --manifest-path "$program/Cargo.toml" || exit 2
+"$CARGO_TARGET_DIR/release/explorer-check" search "$scratch"
