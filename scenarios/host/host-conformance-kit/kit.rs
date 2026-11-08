@@ -187,7 +187,13 @@ impl Condition {
         match self {
             Self::TornReadsAndWrites => vec![FaultKind::TornWrite, FaultKind::LostFsync, FaultKind::CrashRestart],
             Self::CrashesMidAppend => vec![FaultKind::CrashInCommit, FaultKind::CrashRestart],
-            Self::FaultsThroughRecovery => Options::default().faults,
+            // A node lost with its disk stays gone, and a run down to too few nodes can't set up what
+            // it came for, so that loss has scenarios of its own.
+            Self::FaultsThroughRecovery => {
+                let mut faults = Options::default().faults;
+                faults.retain(|kind| *kind != FaultKind::NodeLost);
+                faults
+            }
             Self::FullDisk | Self::SlowStore | Self::SlowNetwork => vec![FaultKind::CrashRestart],
         }
     }
