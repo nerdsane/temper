@@ -63,7 +63,7 @@ pub struct PlatformPosition {
 /*@ } @*/
 
 impl PlatformPosition {
-    fn put(positions: &[Self], out: &mut Vec<u8>) {
+    pub(crate) fn put(positions: &[Self], out: &mut Vec<u8>) {
         put_count(positions.len(), out);
         for one in positions {
             put_text(&one.log, out);
@@ -71,7 +71,7 @@ impl PlatformPosition {
         }
     }
 
-    fn read(reader: &mut Reader<'_>) -> Result<Vec<Self>, InputError> {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Vec<Self>, InputError> {
         let mut positions = Vec::new();
         for _ in 0..reader.number()? {
             positions.push(Self {
@@ -849,6 +849,15 @@ fn under_this_bundle(app: &App, written: &WrittenRecord) -> BTreeMap<Name, Value
     fields
 }
 
+/// A commit's time: the later of the holder's clock and the actor's last commit time.
+pub(crate) fn commit_time_after(last: Option<&Time>, clock_ms: u64) -> Time {
+    let clock = Time(Int::from_i128(i128::from(clock_ms)));
+    match last {
+        Some(last) if *last > clock => last.clone(),
+        Some(_) | None => clock,
+    }
+}
+
 impl LogSoFar {
     /// Every row, in order, folded in this transaction. Nothing of an earlier run is read, so what comes
     /// back is the state at the position the next commit fills. A row that does not read stops it, and nothing
@@ -900,13 +909,7 @@ impl LogSoFar {
     /// The next commit's time: the later of the holder's clock and the actor's last commit time, since the
     /// seam's `now` can go back across a takeover or a clock step.
     fn commit_time(&self, clock_ms: u64) -> Time {
-        let clock = Time(Int::from_i128(i128::from(clock_ms)));
-        if let Some(last) = &self.last_time
-            && *last > clock
-        {
-            return last.clone();
-        }
-        clock
+        commit_time_after(self.last_time.as_ref(), clock_ms)
     }
 
     /// When the actor's soonest timer is due.
@@ -1209,7 +1212,14 @@ impl MoveMachine {
                 stored.holding_move(moved, written, log.next_due());
             }
         }
-        let reply = self.append_commit(request, CommitCause::Move(cause), log.next_position, stored, txn)?;
+        let reply = Self::append_commit(
+            &self.serving,
+            request,
+            CommitCause::Move(cause),
+            log.next_position,
+            stored,
+            txn,
+        )?;
         Ok((reply, decided_on))
     }
 
@@ -1231,7 +1241,7 @@ impl MoveMachine {
     /// Appends one commit at the position after the log's last, every kind of commit by this one line, and
     /// says what its caller hears.
     fn append_commit(
-        &self,
+        serving: &Serving,
         request: &MoveRequest,
         cause: CommitCause,
         position: u64,
@@ -1243,8 +1253,8 @@ impl MoveMachine {
             action: request.action.clone(),
             principal: request.principal.clone(),
             key: request.commit_key(cause),
-            bundle: self.serving.bundle.clone(),
-            control_position: self.serving.control_position,
+            bundle: serving.bundle.clone(),
+            control_position: serving.control_position,
             platform_positions: request.platform_positions.clone(),
             trace_context: request.trace_context.clone(),
         };
@@ -1267,7 +1277,8 @@ impl MoveMachine {
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
         };
-        self.append_commit(
+        Self::append_commit(
+            &self.serving,
             &request,
             CommitCause::Kernel(asked.cause),
             log.next_position,
@@ -1293,9 +1304,42 @@ impl MoveMachine {
             .map(OutsideChange::to_written)
             .collect::<Result<Vec<_>, InputError>>()?;
         let journaled = journaled_in(log.next_position, &stored.written)?;
-        self.append_commit(request, CommitCause::Move(cause), log.next_position, stored, txn)?;
+        Self::append_commit(
+            &self.serving,
+            request,
+            CommitCause::Move(cause),
+            log.next_position,
+            stored,
+            txn,
+        )?;
         Ok(journaled)
     }
+}
+
+/// One move of a platform log (S-LOG-11), a caller's request, by the one line every commit is appended by. A
+/// platform log runs under no bundle and no control actor, so its commits name neither.
+pub(crate) fn append_platform_move(
+    request: &MoveRequest,
+    position: u64,
+    commit_time: Time,
+    written: Vec<WrittenRecord>,
+    txn: &mut impl Txn,
+) -> Result<(), MachineError> {
+    let serving = Serving {
+        bundle: String::new(),
+        control_position: 0,
+    };
+    let mut stored = Stored::at(commit_time, None);
+    stored.written = written;
+    MoveMachine::append_commit(
+        &serving,
+        request,
+        CommitCause::Move(Cause::Request),
+        position,
+        stored,
+        txn,
+    )?;
+    Ok(())
 }
 
 /// The id of the platform principal a kernel commit acts as.
