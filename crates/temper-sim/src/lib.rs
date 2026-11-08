@@ -569,7 +569,10 @@ impl NodeView<'_> {
     /// Some run holds this actor's handler slot here.
     #[must_use]
     pub fn run_open(&self, actor: &str) -> bool {
-        let view = self.cluster.engine(self.id).and_then(|e| e.execution().view(&runtime_name(actor)));
+        let view = self
+            .cluster
+            .engine(self.id)
+            .and_then(|e| e.execution().view(&runtime_name(actor)));
         view.is_some_and(|v| v.run_open)
     }
     /// This node's holder of the actor has finished its restore.
