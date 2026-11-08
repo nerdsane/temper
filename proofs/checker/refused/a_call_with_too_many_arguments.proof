@@ -1,0 +1,2 @@
+(proves @this)
+(step @nonsense refl () ((f 1 2)))

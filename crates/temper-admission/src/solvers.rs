@@ -139,7 +139,9 @@ pub enum SecondOpinion {
     Counterexample,
 }
 
-/// Puts a question to Z3 (S-VERIFY-03), under its own resource count.
+/// Puts a question to Z3 (S-VERIFY-03), under its own resource count. Z3 prints `(error ...)` for what it
+/// can't read and then answers on what it kept, so anything but its one answer means the question went
+/// unasked: that is no opinion, and no run of the gate, as in `judge_claims`.
 pub fn second_opinion(tools: &Tools, question: &str) -> Result<SecondOpinion, SolverFailure> {
     second_opinion_counted(tools, question, Z3_WORK.value()).map(|(opinion, _)| opinion)
 }
@@ -155,10 +157,15 @@ pub fn second_opinion_counted(
     let input = limit + &solver_input(question, "(get-info :rlimit)\n");
     let finished = run_with_input(&tools.z3, &args, &input)?;
     let used = number_after(&finished.output, "(:rlimit ").ok_or(SolverFailure::NoAnswer)?;
-    let opinion = match first_word(&finished.output) {
+    let mut lines = finished.output.trim().lines();
+    let (Some(answer), Some(_), None) = (lines.next(), lines.next(), lines.next()) else {
+        return Err(SolverFailure::NoAnswer);
+    };
+    let opinion = match answer.trim() {
         "unsat" => SecondOpinion::Agrees,
         "sat" => SecondOpinion::Counterexample,
-        _ => SecondOpinion::NoAnswer,
+        "unknown" => SecondOpinion::NoAnswer,
+        _ => return Err(SolverFailure::NoAnswer),
     };
     Ok((opinion, used))
 }

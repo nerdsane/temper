@@ -47,8 +47,8 @@ theorem: each rests on no more than Lean's three standard axioms, `propext`, `Cl
 - **Stored proofs have gone through both checkers** (`translate/both.py`, results in `both.out`). The
   gate's translator wrote cvc5's proofs into the one proof language, kept in `stored/`, and Lean's kernel
   runs Lean's checker on them, on the very text the Rust checker reads:
-  - 17 solver proofs and 3 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
-  - 61 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
+  - 17 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
+  - 73 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists.
   - 309 cases in `both/steps.txt` hold each row's edges: every shape the review of these proofs found the
     two treat differently, and for each computed row what it takes and refuses. Each is marked and goes
