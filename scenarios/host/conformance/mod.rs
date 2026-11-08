@@ -23,6 +23,7 @@ mod scripted;
 mod start_hook_can_store_its_first_snapshot;
 mod timer_give_up_is_recorded;
 mod timer_is_delivered_while_set;
+mod timer_runs_with_no_faults_at_all;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -114,9 +115,9 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         scenario: "timer_is_delivered_while_set",
         run: timer_is_delivered_while_set::run,
         fact: "a timer is delivered at least once while set, even on an unloaded actor",
-        seed: 36,
+        seed: 163,
         fails_with: "never ran",
-        description: "on some seeds: a wake loops back to the scanner's node and a route from a refused load reaches nobody, so a timer of an actor whose owner record names another live node never runs",
+        description: "on some seeds only, since faults move ownership about: the same as timer_runs_with_no_faults_at_all",
     },
     KnownFailing {
         scenario: "corrupted_disk_keeps_answered_writes",
@@ -125,6 +126,14 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         seed: 35,
         fails_with: "without write",
         description: "on some seeds: a byte changed on a node's disk goes unnoticed, and a later restore lacks a write that was answered",
+    },
+    KnownFailing {
+        scenario: "timer_runs_with_no_faults_at_all",
+        run: timer_runs_with_no_faults_at_all::run,
+        fact: "a timer is delivered at least once while set, even on an unloaded actor",
+        seed: 0,
+        fails_with: "with no fault at all",
+        description: "on every seed tried, with no fault: a wake goes back to the scanner's node and a route from a refused load reaches nobody, so a timer on an unloaded actor runs only if the scanner's node owns it",
     },
     KnownFailing {
         scenario: "lost_ownership_is_signalled",

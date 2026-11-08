@@ -4,11 +4,13 @@ These facts from the seam do not hold on the pinned runtime. `temper-scenarios -
 
 `known_failing_facts_still_fail`, which `--list` does name, runs each on its seed and fails if it passes or fails another way, so a change to any of them is noticed.
 
-## timer_is_delivered_while_set: "a timer is delivered at least once while set, even on an unloaded actor"
+## timer_runs_with_no_faults_at_all and timer_is_delivered_while_set: "a timer is delivered at least once while set, even on an unloaded actor"
 
-`temper-scenarios --run timer_is_delivered_while_set --seed 36`. It fails on 5 of seeds 0 to 299: 36, 91, 93, 217, 288.
+`temper-scenarios --run timer_runs_with_no_faults_at_all --seed 0`. It fails on every seed tried, with no fault of any kind: of three actors on three nodes, each idle and unloaded, only the one on the scanner's node runs its timer, in 45 simulated minutes.
 
-A scan on one node finds a timer's wake entry and hands the wake to its own node, as the release runtime does. If the actor's owner record names another live node, the load is refused, the route ownership gives reaches nobody, and the entry stays for a later scan to do the same. The node the record names never hears, so the timer does not run while that holds. Seed 36 ran 3 simulated hours past the deadline with 46 refused wakes.
+A scan on one node finds a timer's wake entry and hands the wake to its own node, as the release runtime does. If the actor's owner record names another live node, the load is refused, the route ownership gives reaches nobody, and the entry stays for a later scan to do the same. The node the record names never hears. On one node the wake and the record agree, so this needs more than one.
+
+`temper-scenarios --run timer_is_delivered_while_set --seed 163` is the same fact under faults, which move ownership about and so hide it: it fails on 1 of seeds 0 to 299. An earlier version of this simulator hid it fully, by sending a wake to the holder, which the release runtime does not do.
 
 The vendored docs call this a known limit (`vendor/temperd/docs/timers.md`, "Limits"). Whether to patch the runtime or keep this as it stands is the lead's call.
 
