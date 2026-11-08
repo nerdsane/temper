@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 temper-kernel = { path = "../temper-kernel" }
 temper-host = { path = "../temper-host" }
+temper-ir = { path = "../temper-ir" }
+temper-step = { path = "../temper-step" }
 temperd-dst = { path = "../../vendor/temperd/crates/dst" }
 temperd-execution = { path = "../../vendor/temperd/crates/execution" }
 temperd-messaging = { path = "../../vendor/temperd/crates/messaging" }

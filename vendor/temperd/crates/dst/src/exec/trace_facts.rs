@@ -62,6 +62,26 @@ impl<A: Actor> Cluster<A> {
         let slot = h.local.slot(actor).ok()?;
         slot.call(true, |txn| txn.timers()).ok()
     }
+    /// The rows under a prefix that this node's database shows now, through its own connection, so an
+    /// open run's writes count. `None` when the database is not here or has been closed.
+    #[must_use]
+    pub fn rows_now(&self, node: u64, actor: &str, prefix: &[u8]) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
+        let h = self.nodes.get(&node)?;
+        if !h.local.has(actor) {
+            return None;
+        }
+        let slot = h.local.slot(actor).ok()?;
+        slot.call(true, |txn| txn.list(prefix)).ok()
+    }
+    /// Every row a commit that has not run yet will leave, read through its own slot, which is where it
+    /// lands even after a fence has closed that slot to anything else.
+    #[must_use]
+    pub fn rows_of_commit_on_its_way(&self, node: u64, work: u64) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
+        match self.nodes.get(&node)?.exec.jobs.get(&work)? {
+            Job::Commit { slot, .. } => slot.writer().ok()?.reader().list(b"").ok(),
+            _ => None,
+        }
+    }
     /// A digest of every row and timer this node's database shows now, through its own connection,
     /// so an open run's writes count. `None` when the database is not here or has been closed.
     #[must_use]

@@ -3,22 +3,42 @@
 //!
 //! Both backends hear one run through the library. Hyp's end of the socket is a buffer here, so what
 //! it heard can be read back and held against what the simulator evaluated.
+//!
+//! A run that keeps every property proves nothing of how a run becomes a sighting, so each property
+//! must also break on a real run. For most, a machine here does what breaks it, the kernel's own
+//! `MoveMachine` among them. What no machine can do, since the pinned runtime keeps it, shows by a plant
+//! in the simulator or by hyp's library hearing the real run's events with one changed or held back.
 use std::collections::{BTreeMap, BTreeSet};
+use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use temper_ir::kinds::App;
+use temper_ir::kinds::action::{Action, Sources};
+use temper_ir::kinds::policy::Policy;
+use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::kinds::record::{Field, Record};
+use temper_ir::schema::InputSchema;
+use temper_ir::values::{Name, OpaqueId, Type, Value};
+use temper_kernel::commit::{MoveMachine, MoveRequest};
+use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
+use temper_step::TransitionTable;
 
 use super::properties::what_breaks_each;
 use super::simulator::{show_event, show_world};
 use super::{Hyp, Library, Sighting, Simulator, registered};
-use crate::{Event, Failure, FaultKind, Options, Request, Scenario, Schedule, Sim, World};
+use crate::{Event, Failure, FaultKind, Options, Plant, Request, Scenario, Schedule, Sim, World};
 
 /// Seeds to run. Every one must boot and keep every property.
 const SEEDS: u64 = 64;
+/// Seeds of the kernel's own machine.
+const KERNEL_SEEDS: u64 = 16;
 /// The actors the seeds write to.
 const ACTORS: [&str; 3] = ["a", "b", "c"];
 /// How long after its run a request's timer comes due.
 const TIMER_DUE_IN_MS: u64 = 1_000;
+/// What a scenario says that must come second to the library.
+const SCENARIO_SAYS: &str = "the scenario spoke first";
 
 /// Every fault a run takes unless it asks for fewer: damage to a disk has scenarios of its own.
 fn every_fault_of_a_run() -> impl Iterator<Item = FaultKind> {
@@ -44,17 +64,318 @@ impl ActorMachine for WritesAndTimers {
     }
 }
 
+/// An actor that only sets timers, so what its commits leave shows in no row.
+#[derive(Debug, Default)]
+struct TimersOnly;
+impl ActorMachine for TimersOnly {
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let id = String::from_utf8_lossy(request);
+        txn.set_timer(&id, txn.now() + TIMER_DUE_IN_MS, b"", 0)?;
+        Ok(Vec::new())
+    }
+    fn on_timer(&mut self, _: &DueTimer, _: &mut impl Txn) -> Result<(), MachineError> {
+        Ok(())
+    }
+}
+
+/// An actor whose every request writes its pair of rows and sends another actor a message that does too.
+#[derive(Debug, Default)]
+struct Relays;
+impl ActorMachine for Relays {
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let id = String::from_utf8_lossy(request);
+        txn.put(format!("row/{id}").as_bytes(), b"1")?;
+        txn.put(format!("pair/{id}").as_bytes(), b"1")?;
+        if let Ok(number) = id.parse::<u64>() {
+            let to = ACTORS[usize::try_from(number).unwrap_or(0) % ACTORS.len()];
+            txn.send(to, number, format!("message {id}").into_bytes());
+        }
+        Ok(Vec::new())
+    }
+    fn on_timer(&mut self, _: &DueTimer, _: &mut impl Txn) -> Result<(), MachineError> {
+        Ok(())
+    }
+}
+
+/// The kernel's own machine, on an app of one record and one action that makes it.
+#[derive(Debug)]
+struct KernelMoves(MoveMachine);
+impl Default for KernelMoves {
+    fn default() -> Self {
+        Self(MoveMachine::new(TransitionTable::new(an_app_of_one_note())))
+    }
+}
+impl ActorMachine for KernelMoves {
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        self.0.handle(request, txn)
+    }
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        self.0.on_timer(timer, txn)
+    }
+}
+
+fn name(text: &str) -> Name {
+    Name::parse(text).unwrap_or_else(|why| panic!("{text} is a name: {why:?}"))
+}
+
+fn an_app_of_one_note() -> App {
+    let live = name("Live");
+    App {
+        records: vec![Record {
+            name: name("Note"),
+            fields: vec![Field {
+                name: name("status"),
+                ty: Type::Sum(vec![(live.clone(), None)]),
+                index: false,
+                server_derived: false,
+                personal_to: None,
+                initial: Some(Value::Sum {
+                    variant: live,
+                    payload: None,
+                }),
+                elements_owned_by: None,
+                third_party: None,
+                short_lived: None,
+                sentence: None,
+            }],
+            status: name("status"),
+            superstates: Vec::new(),
+            alternate_ids: Vec::new(),
+            parent: None,
+            status_sentences: BTreeMap::new(),
+        }],
+        actions: vec![Action {
+            name: name("Write"),
+            record: name("Note"),
+            sources: Sources::Absent,
+            input: InputSchema { keys: Vec::new() },
+            guard: Vec::new(),
+            effects: Vec::new(),
+            follow_ons: Vec::new(),
+            published: false,
+            sentence: None,
+        }],
+        rules: Vec::new(),
+        timers: Vec::new(),
+        imports: Vec::new(),
+        doors: Vec::new(),
+        module_contracts: Vec::new(),
+        converters: Vec::new(),
+        policy: Policy::default(),
+        limits: Vec::new(),
+    }
+}
+
+/// A move that makes a note of its own.
+fn a_move(number: u64) -> Vec<u8> {
+    let request = MoveRequest {
+        action: name("Write"),
+        record: OpaqueId::new(format!("note-{number}")),
+        input: Vec::new(),
+        principal: Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_owned()), None),
+    };
+    request.to_bytes().unwrap_or_default()
+}
+
+/// What a machine does wrong once its request has run as it should.
+trait WrongTurn {
+    fn after(request: &[u8], txn: &mut impl Txn) -> Result<(), MachineError>;
+}
+
+#[derive(Debug, Default)]
+struct Then<M, T>(M, PhantomData<T>);
+impl<M: ActorMachine, T: WrongTurn> ActorMachine for Then<M, T> {
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let reply = self.0.handle(request, txn)?;
+        T::after(request, txn)?;
+        Ok(reply)
+    }
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        self.0.on_timer(timer, txn)
+    }
+}
+
+/// The keys under a prefix.
+fn keys_under(prefix: &[u8], txn: &mut impl Txn) -> Result<Vec<Vec<u8>>, MachineError> {
+    let rows = txn.list(prefix, b"", usize::MAX)?;
+    Ok(rows.into_iter().map(|(key, _)| key).collect())
+}
+
+/// One request in ten writes a row and loses its pair.
+#[derive(Debug, Default)]
+struct LosesAPair;
+impl WrongTurn for LosesAPair {
+    fn after(request: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
+        if request.ends_with(b"5") {
+            txn.delete(format!("pair/{}", String::from_utf8_lossy(request)).as_bytes())?;
+        }
+        Ok(())
+    }
+}
+
+/// One request in ten deletes the writes before it, row and pair.
+#[derive(Debug, Default)]
+struct ForgetsWrites;
+impl WrongTurn for ForgetsWrites {
+    fn after(request: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
+        if request.ends_with(b"7") {
+            let id = String::from_utf8_lossy(request);
+            let (own_row, own_pair) = (format!("row/{id}"), format!("pair/{id}"));
+            let mut keys = keys_under(b"row/", txn)?;
+            keys.extend(keys_under(b"pair/", txn)?);
+            for key in keys.iter().filter(|key| **key != own_row.as_bytes() && **key != own_pair.as_bytes()) {
+                txn.delete(key)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Every move leaves its commit row half written.
+#[derive(Debug, Default)]
+struct TearsItsCommit;
+impl WrongTurn for TearsItsCommit {
+    fn after(_: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
+        if let Some(last) = keys_under(LOG_PREFIX, txn)?.last() {
+            txn.put(last, b"half")?;
+        }
+        Ok(())
+    }
+}
+
+/// Every move deletes the commit rows before its own.
+#[derive(Debug, Default)]
+struct ForgetsItsLog;
+impl WrongTurn for ForgetsItsLog {
+    fn after(_: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
+        let keys = keys_under(LOG_PREFIX, txn)?;
+        for key in keys.iter().rev().skip(1) {
+            txn.delete(key)?;
+        }
+        Ok(())
+    }
+}
+
+/// How an event of a real run reaches hyp's library.
+type Doctor = fn(&Event) -> Vec<Event>;
+
+fn as_it_was(event: &Event) -> Vec<Event> {
+    vec![event.clone()]
+}
+
+/// Beside a holder's work, the same work on another node.
+fn on_a_second_node(event: &Event) -> Vec<Event> {
+    let mut shown = as_it_was(event);
+    if let Event::Started {
+        node,
+        actor,
+        epoch,
+        body,
+    } = event
+    {
+        shown.push(Event::Started {
+            node: node + 1,
+            actor: actor.clone(),
+            epoch: *epoch,
+            body: body.clone(),
+        });
+    }
+    shown
+}
+
+/// Beside a holder's work, the same work under the next epoch, which the real owner record has not named.
+fn under_the_next_epoch(event: &Event) -> Vec<Event> {
+    let mut shown = as_it_was(event);
+    if let Event::Started {
+        node,
+        actor,
+        epoch,
+        body,
+    } = event
+    {
+        shown.push(Event::Started {
+            node: *node,
+            actor: actor.clone(),
+            epoch: epoch + 1,
+            body: body.clone(),
+        });
+    }
+    shown
+}
+
+/// After a run only a replaced holder finished, the reply the fence kept back.
+fn answered_though_replaced(event: &Event) -> Vec<Event> {
+    let mut shown = as_it_was(event);
+    if let Event::Finished {
+        actor,
+        body: Some(body),
+        replaced: true,
+        ..
+    } = event
+    {
+        shown.push(Event::Answered {
+            call: 0,
+            actor: actor.clone(),
+            body: body.clone(),
+            reply: Vec::new(),
+        });
+    }
+    shown
+}
+
+/// Every commit but what it made goes unheard.
+fn no_commit_heard(event: &Event) -> Vec<Event> {
+    if matches!(event, Event::Committing { .. }) {
+        Vec::new()
+    } else {
+        as_it_was(event)
+    }
+}
+
+/// No run's end is heard, so no sender of a message reads as current.
+fn no_run_finished(event: &Event) -> Vec<Event> {
+    if matches!(event, Event::Finished { .. }) {
+        Vec::new()
+    } else {
+        as_it_was(event)
+    }
+}
+
 /// A seed's writes, with hyp's backend listening to the same run.
 struct GuestListening {
     requests: u64,
+    body: fn(u64) -> Vec<u8>,
+    doctor: Doctor,
+    /// Says its own failure on every rollback it hears of.
+    says_at_a_rollback: bool,
     hyp: Library<Hyp<Vec<u8>>>,
 }
 impl GuestListening {
     fn new() -> Self {
         Self {
             requests: 0,
+            body: |number| number.to_string().into_bytes(),
+            doctor: as_it_was,
+            says_at_a_rollback: false,
             hyp: Library::ready(Hyp::over(Vec::new())),
         }
+    }
+    fn with_moves() -> Self {
+        Self {
+            body: a_move,
+            ..Self::new()
+        }
+    }
+    fn hearing(doctor: Doctor) -> Self {
+        Self { doctor, ..Self::new() }
+    }
+    /// Told of an owner record no run can reach, so the real records go back from it.
+    fn told_of_the_records_ahead() -> Self {
+        let mut guest = Self::new();
+        for sighting in &records_ahead() {
+            guest.hyp.see(sighting);
+        }
+        guest
     }
 }
 impl Scenario for GuestListening {
@@ -62,17 +383,26 @@ impl Scenario for GuestListening {
         self.requests += 1;
         Some(Request {
             actor: ACTORS[rng.choose(ACTORS.len())].to_owned(),
-            body: self.requests.to_string().into_bytes(),
+            body: (self.body)(self.requests),
         })
     }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
-        show_event(&mut self.hyp, event, world);
+        for shown in (self.doctor)(event) {
+            show_event(&mut self.hyp, &shown, world);
+        }
+        if self.says_at_a_rollback && matches!(event, Event::RolledBack { .. }) {
+            return Err(SCENARIO_SAYS.to_owned());
+        }
         Ok(())
     }
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
         show_world(&mut self.hyp, world);
         Ok(())
     }
+}
+
+fn records_ahead() -> [Sighting<'static>; ACTORS.len()] {
+    ACTORS.map(|actor| Sighting::OwnerRecord { actor, epoch: u64::MAX })
 }
 
 /// What the runs showed. `broken` empty means the two backends agree and the library is whole.
@@ -125,7 +455,7 @@ pub fn run() -> Report {
     let mut landed: BTreeMap<FaultKind, u64> = BTreeMap::new();
     for seed in 0..SEEDS {
         let mut guest = GuestListening::new();
-        match run_seed(seed, &[], &mut guest) {
+        match run_seed::<WritesAndTimers>(seed, Options::default(), &[], &mut guest) {
             Ok(sim) => {
                 for (property, count) in sim.assertions.backend().evaluated() {
                     *evaluated.entry((*property).to_owned()).or_default() += count;
@@ -150,12 +480,20 @@ pub fn run() -> Report {
     the_runs_met_every_fault(&landed, &mut report);
     every_property_can_say_broken(&mut report);
     a_broken_property_fails_a_run_only_in_the_simulator(&mut report);
+    the_kernels_machine_keeps_and_shows_every_write(&mut report);
+    every_property_breaks_on_a_real_run(&mut report);
+    the_library_decides_before_a_scenario(&mut report);
     report
 }
 
 /// One seed's whole run, from boot on, with the simulator's library told this once the nodes are up.
-fn run_seed(seed: u64, told: &[Sighting<'_>], scenario: &mut impl Scenario) -> Result<Sim<WritesAndTimers>, Failure> {
-    let mut sim = Sim::start(seed, Options::default(), scenario)?;
+fn run_seed<M: ActorMachine + Default + Send + 'static>(
+    seed: u64,
+    options: Options,
+    told: &[Sighting<'_>],
+    scenario: &mut impl Scenario,
+) -> Result<Sim<M>, Failure> {
+    let mut sim = Sim::start(seed, options, scenario)?;
     for sighting in told {
         sim.assertions.see(sighting);
     }
@@ -177,8 +515,7 @@ fn the_runs_met_every_fault(landed: &BTreeMap<FaultKind, u64>, report: &mut Repo
     }
 }
 
-/// A property no run can reach still has to be able to fail: each is shown what it must call broken,
-/// through each backend. The simulator's run ends on that property and no other, and hyp hears it.
+/// Each property is shown what it must call broken, in plain sightings, through each backend. The simulator's run ends on that property and no other, and hyp hears it.
 fn every_property_can_say_broken(report: &mut Report) {
     for (property, sightings) in what_breaks_each() {
         let mut simulator = Library::ready(Simulator::default());
@@ -213,19 +550,15 @@ fn every_property_can_say_broken(report: &mut Report) {
 /// could end a run, and that counts as ending it. With the simulator told too, the run must end on
 /// what is broken.
 fn a_broken_property_fails_a_run_only_in_the_simulator(report: &mut Report) {
-    let ahead = ACTORS.map(|actor| Sighting::OwnerRecord { actor, epoch: u64::MAX });
-    let told_of_the_records_ahead = || {
-        let mut guest = GuestListening::new();
-        for sighting in &ahead {
-            guest.hyp.see(sighting);
-        }
-        guest
-    };
-
-    let mut alone = told_of_the_records_ahead();
+    let mut alone = GuestListening::told_of_the_records_ahead();
     // One simulator at a time, so this run's is gone before the next.
     let went_to_its_end = matches!(
-        catch_unwind(AssertUnwindSafe(|| run_seed(0, &[], &mut alone))),
+        catch_unwind(AssertUnwindSafe(|| run_seed::<WritesAndTimers>(
+            0,
+            Options::default(),
+            &[],
+            &mut alone
+        ))),
         Ok(Ok(_))
     );
     if !went_to_its_end {
@@ -241,8 +574,8 @@ fn a_broken_property_fails_a_run_only_in_the_simulator(report: &mut Report) {
             .push("hyp alone did not hear a broken property".to_owned());
     }
 
-    let mut both = told_of_the_records_ahead();
-    match run_seed(0, &ahead, &mut both) {
+    let mut both = GuestListening::told_of_the_records_ahead();
+    match run_seed::<WritesAndTimers>(0, Options::default(), &records_ahead(), &mut both) {
         Err(failure) if failure.message.contains("owner_epoch_never_goes_back") => {}
         Err(failure) => report.broken.push(format!(
             "a run with a broken property failed on something else: {}",
@@ -259,6 +592,124 @@ fn a_broken_property_fails_a_run_only_in_the_simulator(report: &mut Report) {
 
 fn heard_a_broken_property(guest: &GuestListening) -> bool {
     String::from_utf8_lossy(guest.hyp.backend().socket()).contains(" broken ")
+}
+
+/// The kernel's own machine under every fault keeps every property, and what it commits reaches the two
+/// properties that judge a write, or a machine of ours would keep them by saying nothing.
+fn the_kernels_machine_keeps_and_shows_every_write(report: &mut Report) {
+    let mut heard = Counts::new();
+    for seed in 0..KERNEL_SEEDS {
+        let mut guest = GuestListening::with_moves();
+        if let Err(failure) = run_seed::<KernelMoves>(seed, Options::default(), &[], &mut guest) {
+            let at = failure.transition;
+            report.broken.push(format!(
+                "the kernel's machine, seed {seed} transition {at}: {}",
+                failure.message
+            ));
+        }
+        let frames = read_frames(guest.hyp.backend().socket(), &mut report.broken);
+        for (property, count) in frames.heard {
+            *heard.entry(property).or_default() += count;
+        }
+    }
+    for property in ["a_commit_is_all_or_nothing", "a_restore_holds_every_answered_write"] {
+        let count = heard.get(property).copied().unwrap_or(0);
+        report.lines.push(format!("kernel {property} heard={count}"));
+        if count == 0 {
+            report
+                .broken
+                .push(format!("{property} said nothing of the kernel's own machine"));
+        }
+    }
+}
+
+/// Whether hyp's library heard this property broken on some seed's real run.
+fn breaks<M: ActorMachine + Default + Send + 'static>(
+    property: &str,
+    options: &Options,
+    guest: impl Fn() -> GuestListening,
+) -> bool {
+    (0..SEEDS).any(|seed| {
+        let mut guest = guest();
+        // The run may end there, on the simulator's own library, or go on to its end.
+        drop(run_seed::<M>(seed, options.clone(), &[], &mut guest));
+        read_frames(guest.hyp.backend().socket(), &mut Vec::new())
+            .broken
+            .contains(property)
+    })
+}
+
+/// Every property on the list breaks on a real run, by the route every run takes from the runtime to a
+/// sighting. A judge that only ever saw hand-written sightings says nothing of that route.
+fn every_property_breaks_on_a_real_run(report: &mut Report) {
+    let new = GuestListening::new;
+    let with_moves = GuestListening::with_moves;
+    let hearing = GuestListening::hearing;
+    let plain = Options::default();
+    let plant = Options {
+        plant: Some(Plant::RunsTakenAsFailed),
+        ..Options::default()
+    };
+    let cases: [(&str, &str, bool); 12] = {
+        let p = "each_epoch_of_an_actor_has_one_holder";
+        let c0 = (p, "real holders with another node beside them", breaks::<WritesAndTimers>(p, &plain, || hearing(on_a_second_node)));
+        let p = "owner_epoch_never_goes_back";
+        let c1 = (p, "real owner records after one no run can reach", breaks::<WritesAndTimers>(p, &plain, GuestListening::told_of_the_records_ahead));
+        let p = "no_holder_runs_ahead_of_the_owner_record";
+        let c2 = (p, "real work under an epoch past the real record", breaks::<WritesAndTimers>(p, &plain, || hearing(under_the_next_epoch)));
+        let p = "a_reply_comes_only_from_a_current_holder";
+        let c3 = (p, "a reply to a run a real replaced holder finished", breaks::<WritesAndTimers>(p, &plain, || hearing(answered_though_replaced)));
+        let p = "a_commit_is_all_or_nothing";
+        let c4 = (p, "a machine that loses a pair", breaks::<Then<WritesAndTimers, LosesAPair>>(p, &plain, new));
+        let c5 = (p, "the kernel's machine with its commit row torn", breaks::<Then<KernelMoves, TearsItsCommit>>(p, &plain, with_moves));
+        let p = "a_restore_holds_every_answered_write";
+        let c6 = (p, "a machine that deletes answered writes", breaks::<Then<WritesAndTimers, ForgetsWrites>>(p, &plain, new));
+        let c7 = (p, "the kernel's machine deleting its answered commits", breaks::<Then<KernelMoves, ForgetsItsLog>>(p, &plain, with_moves));
+        let p = "a_restore_holds_only_what_a_commit_made";
+        let c8 = (p, "a real restore with its commits unheard", breaks::<WritesAndTimers>(p, &plain, || hearing(no_commit_heard)));
+        let p = "a_failed_run_leaves_nothing";
+        let c9 = (p, "every commit's rows read as a rollback left them", breaks::<WritesAndTimers>(p, &plant, new));
+        let p = "a_message_comes_only_from_a_current_holder";
+        let c10 = (p, "a real message with its sender's end unheard", breaks::<Relays>(p, &plain, || hearing(no_run_finished)));
+        let p = "a_timer_runs_only_if_a_commit_set_it";
+        let c11 = (p, "every commit's timers read as a rollback left them", breaks::<TimersOnly>(p, &plant, new));
+        [c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11]
+    };
+    let mut broke = BTreeSet::new();
+    for (property, how, did) in cases {
+        if did {
+            broke.insert(property);
+            report.lines.push(format!("broke {property} {how}"));
+        } else {
+            report.broken.push(format!("{property} never broke on a real run: {how}"));
+        }
+    }
+    for property in registered().filter(|property| !broke.contains(property)) {
+        report.broken.push(format!("{property} has no real run that breaks it"));
+    }
+}
+
+/// What a scenario says of a transition comes second to what the library says of it, so a scenario's own
+/// copy of a property can't decide. A rollback is one event for both, with nothing before it to judge.
+fn the_library_decides_before_a_scenario(report: &mut Report) {
+    let options = Options {
+        plant: Some(Plant::RunsTakenAsFailed),
+        ..Options::default()
+    };
+    let mut guest = GuestListening {
+        says_at_a_rollback: true,
+        ..GuestListening::new()
+    };
+    match run_seed::<WritesAndTimers>(0, options, &[], &mut guest) {
+        Err(failure) if failure.message.starts_with("a_failed_run_leaves_nothing ") => {}
+        Err(failure) => report.broken.push(format!(
+            "the library did not decide before a scenario, and the run said: {}",
+            failure.message
+        )),
+        Ok(_) => report
+            .broken
+            .push("a run of commits read as rollbacks went to its end".to_owned()),
+    }
 }
 
 /// Every property on the list is evaluated by the simulator, once each is written, and hyp hears

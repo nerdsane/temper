@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One assertion library with two backends. Real runs of the simulator with every fault landing evaluate
 # every registered property with no scenario asking, each property can say broken through each backend,
+# each breaks on a real run, the kernel's own machine among them, the library decides before a scenario,
 # and hyp hears nothing the simulator did not. In the source, every way to the guest socket starts from
 # the one loop over the one list of properties, the simulator shows every kind of sighting, and there
 # is no third backend. Nothing that gates a change and no core crate names hyp, and no file in the tree
@@ -140,6 +141,11 @@ if [ "$registered" = 0 ]; then
 fi
 exactly "$registered" "$library/properties\.rs" "properties written, one for each registered" \
     '\bProperty[[:space:]]*\{' <<<"$literals"
+while read -r _ property _; do
+    if ! grep -q "^broke $property " <<<"$report"; then
+        rule_broken "$property never broke on a real run"
+    fi
+done < <(grep '^property ' <<<"$report")
 
 if [ "$broken" = 0 ]; then
     echo "assertion-backends: ok ($registered properties)"

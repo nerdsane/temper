@@ -892,7 +892,9 @@ name = "temper-sim"
 version = "0.1.0"
 dependencies = [
  "temper-host",
+ "temper-ir",
  "temper-kernel",
+ "temper-step",
  "temperd-dst",
  "temperd-execution",
  "temperd-messaging",

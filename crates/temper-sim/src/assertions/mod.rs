@@ -9,7 +9,9 @@
 //! and fails if a registered property went unevaluated by it, can't say broken, or if hyp heard
 //! anything it did not.
 //!
-//! Every run of the simulator evaluates the whole list on every transition, whatever its scenario.
+//! Every run of the simulator evaluates the whole list on every transition, whatever its scenario, and
+//! the library decides before the scenario does. So each property is held to break on a real run too: the
+//! simulator's own route from a run to a sighting is part of what it promises.
 
 mod hyp;
 mod properties;

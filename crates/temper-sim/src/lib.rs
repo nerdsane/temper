@@ -18,6 +18,7 @@ pub mod protocol;
 pub mod protocol_log;
 mod recording;
 mod roll;
+mod runs;
 mod sustained;
 mod watch;
 
@@ -26,6 +27,7 @@ use std::fmt::{self, Debug, Write};
 
 use protocol::{Protocol, ProtocolStep};
 use recording::Recording;
+use runs::Runs;
 pub use temper_host::Hosted;
 use temper_kernel::{ActorMachine, Row};
 pub use temperd_dst::exec::JobKind;
@@ -198,6 +200,9 @@ pub enum Plant {
     CrashesReturnedAsErrors(fn()),
     /// While a node is down no partition or full disk is on, so none meets a restart.
     LastingFaultsOffWhileANodeIsDown,
+    /// Every commit is read as the rollback of a failed run, so what it wrote and the timers it set read
+    /// as what a failed run left, which the assertion library must call broken.
+    RunsTakenAsFailed,
 }
 
 /// How often a kind of fault did harm, and how often that hit a node during its own recovery.
@@ -364,12 +369,30 @@ pub enum Event {
         epoch: u64,
         body: Vec<u8>,
     },
-    /// A run of this timer began on this node, and `set` says if the actor's rows held the timer then.
+    /// A run of this timer began on this node. `set` is false if a failed run left this setting of it
+    /// behind its rollback, which only a commit may set.
     TimerStarted {
         node: u64,
         actor: String,
         timer: String,
         set: bool,
+    },
+    /// A run's transaction is about to commit on this node. `keys` is every row it will leave, `made`
+    /// those it wrote, `request` a message's body if a message started it, and `sends` what it sends and to whom.
+    Committing {
+        node: u64,
+        actor: String,
+        request: Option<Vec<u8>>,
+        keys: Vec<Vec<u8>>,
+        made: Vec<Vec<u8>>,
+        sends: Vec<(String, Vec<u8>)>,
+    },
+    /// A failed run's transaction rolled back on this node, and these keys show now that did not, or held
+    /// something else, when it began.
+    RolledBack {
+        node: u64,
+        actor: String,
+        left: Vec<String>,
     },
     /// A run's transaction ended on this holder, and its outcome waits behind the ownership check.
     /// A message's run has its body.
@@ -722,6 +745,7 @@ pub struct Sim<M: ActorMachine + Default + Send + 'static> {
     news: Vec<Event>,
     /// The assertion library (C-10): every property judges every transition, whatever the scenario.
     assertions: assertions::Library<assertions::Simulator>,
+    runs: Runs,
     /// The trace check (C-11): every step of the run goes through it, whatever the scenario.
     protocol: Protocol,
     recording: Recording,
@@ -804,6 +828,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             woke_late: BTreeMap::new(),
             news: vec![],
             assertions: assertions::Library::ready(assertions::Simulator::default()),
+            runs: Runs::default(),
             protocol: Protocol::default(),
             recording: Recording::default(),
             plant_fired: false,
@@ -1715,6 +1740,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         let up = self.options.nodes.iter().copied().filter(|n| self.cluster.booted(*n));
         let up: Vec<u64> = up.collect();
         let before = recording::before_step(&step, &self.cluster);
+        let taken_as_failed = matches!(self.options.plant, Some(Plant::RunsTakenAsFailed));
+        let transactions = self.runs.before_step(&step, &self.cluster, taken_as_failed);
         let ran = self.cluster.step(step);
         for node in up.into_iter().filter(|n| !self.cluster.booted(*n)) {
             self.deaths += 1;
@@ -1726,6 +1753,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         for output in &outputs {
             self.trace.absorb(output);
         }
+        self.runs.after_step(&outputs, &self.cluster);
         // The trace check speaks first: whatever else this step broke, what it did is judged.
         self.check_trace(&seen, before, &outputs)
             .map_err(|message| self.failure(message))?;
@@ -1737,10 +1765,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         }
         self.note_landed();
         self.advance_roll();
-        let mut events: Vec<Event> = outputs
-            .into_iter()
-            .flat_map(|(node, output)| self.event(node, output))
-            .collect();
+        let mut events = transactions;
+        events.extend(outputs.into_iter().flat_map(|(node, output)| self.event(node, output)));
         events.extend(self.callers_gone());
         self.note_overdue();
         events.append(&mut self.news);
@@ -1815,20 +1841,30 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         // The pinned runtime does not keep its facts once a disk has been damaged, and the known-failing
         // list holds how such a run fails.
         let judged = !self.fired.contains_key(&FaultKind::DiskCorrupted);
+        // The library decides first, and a scenario still hears what the library judged: a backend it
+        // holds must hear the same run, and what the scenario says of it comes second.
         for event in events {
-            scenario.heard(event, &world)?;
-            if judged {
-                self.assertions.hear_event(event, &world)?;
-            }
+            let verdict = if judged {
+                self.assertions.hear_event(event, &world)
+            } else {
+                Ok(())
+            };
+            let said = scenario.heard(event, &world);
+            verdict?;
+            said?;
         }
-        for node in world.nodes() {
-            scenario.in_node(&node)?;
-        }
-        scenario.across_nodes(&world)?;
-        if judged {
-            self.assertions.hear_world(&world)?;
-        }
-        Ok(())
+        let verdict = if judged {
+            self.assertions.hear_world(&world)
+        } else {
+            Ok(())
+        };
+        let said = world
+            .nodes()
+            .iter()
+            .try_for_each(|node| scenario.in_node(node))
+            .and_then(|()| scenario.across_nodes(&world));
+        verdict?;
+        said
     }
     /// A caller on a node that died hears nothing. The message may still have run.
     fn callers_gone(&mut self) -> Vec<Event> {
@@ -1898,10 +1934,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             }
             Output::Engine(EngineOutput::Work(Work::StartTimer { work, activation, .. })) => {
                 let firing = self.cluster.firing_of(node, work)?;
-                let rows = self.cluster.timers_now(node, &activation.actor).unwrap_or_default();
-                let set = rows
-                    .iter()
-                    .any(|row| row.name == firing.name && row.generation == firing.generation);
+                let set = !self.runs.a_failed_run_left(&activation.actor, firing);
                 Some(Event::TimerStarted {
                     node,
                     actor: activation.actor,
