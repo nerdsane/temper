@@ -32,8 +32,10 @@ const ORDERS: [&str; 3] = ["f0", "f1", "f2"];
 const ACTIONS: [&str; 7] = ["Wait", "Open", "Hold", "Release", "Remind", "Quiet", "Touch"];
 /// How soon after the move that arms it each timer of these orders comes due.
 const DUE_IN_MS: i128 = 2_000;
-/// Long enough for every timer armed before it to come due and fire.
-const ALL_DUE_MS: u64 = 5_000;
+/// Long enough for every timer armed before it to come due and fire, and for a lease to be taken or lost.
+const FIRES_WITHIN_MS: u64 = 2 * PAST_ANY_LEASE_MS;
+/// How much time passes before looking again.
+const LOOK_EVERY_MS: u64 = 1_000;
 
 /// The orders' app, with its timers due soon enough to fire in a run.
 fn app_due_soon() -> App {
@@ -287,7 +289,7 @@ fn commits(
     Ok(())
 }
 
-/// Time passes on these nodes until every timer armed by now has fired, and by then this many have.
+/// Time passes on these nodes until this many fires are in the log, every timer armed by now among them.
 fn all_due_fire(
     sim: &mut Sim<FiringOrders>,
     checks: &mut Checks,
@@ -295,7 +297,11 @@ fn all_due_fire(
     nodes: &[u64],
     wanted: usize,
 ) -> Result<(), Failure> {
-    sim.pass(ALL_DUE_MS, nodes, checks)?;
+    let mut waited = 0;
+    while checks.rule.fires_read.len() < wanted && waited < FIRES_WITHIN_MS {
+        sim.pass(LOOK_EVERY_MS, nodes, checks)?;
+        waited += LOOK_EVERY_MS;
+    }
     let read = checks.rule.fires_read.len();
     if read < wanted {
         return Err(stopped(
