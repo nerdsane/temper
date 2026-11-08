@@ -18,3 +18,12 @@ scenario=corrupted_upload_never_lands seed=1 commit=1b25a7e5e1c1d71babc46989eab8
 scenario=node_lost_with_its_disk_restores_from_the_bucket seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=no node was lost with its disk
 scenario=faults_stay_on_through_an_install_and_a_roll seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=no install began
 scenario=plant_sustained_faults_off_before_restart_is_caught seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=the plant never ran: Partition fired {CrashRestart: 37, Takeover: 81, MessageDelayed: 234}
+
+What the audit of the fault list found. Each scenario ran at the commit below, where `temper-sim` kept a record for each partition, full disk, roll, install and lost machine and nothing filled them, and nothing looked at a step for itself: the scheduler alone said what a fault had done. Each failed on its own assertion.
+
+scenario=partition_holds_through_a_restart seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=no Peers partition outlasted a lease
+scenario=full_disk_stays_full_through_a_restart seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=no plain file write met a full disk
+scenario=node_lost_with_its_disk_restores_from_the_bucket seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=no node was lost while it held an actor with answered writes
+scenario=faults_stay_on_through_an_install_and_a_roll seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=no install's request reached a handler
+scenario=plant_sustained_faults_off_before_restart_is_caught seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=the plant went unnoticed for Partition
+scenario=fence_holds_under_the_fault_list seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=no handler finished on a holder the bucket had replaced
