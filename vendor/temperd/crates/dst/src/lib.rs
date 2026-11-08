@@ -227,7 +227,7 @@ pub type Row = (Vec<u8>, Vec<u8>);
 /// none of these, whatever step asked for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Harm {
-    /// A crash killed a node that was serving.
+    /// A crash killed a node that was serving or on its way there.
     Killed,
     /// A node died during its own recovery: not serving yet, or restoring an actor.
     KilledRecovering,
@@ -268,12 +268,14 @@ pub enum Harm {
     DiskCorrupted,
 }
 
-/// One piece of harm, at which step of the run, and whether it came while the cluster was recovering:
-/// a node that has run was down or not serving, or some node was restoring an actor.
+/// One piece of harm, at which step of the run, on which node, and whether it hit that node during
+/// its own recovery: on its way up, or restoring an actor. A fault on a healthy node beside a recovering
+/// one is not a fault in recovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Landed {
     pub harm: Harm,
     pub at_step: usize,
+    pub node: u64,
     pub recovering: bool,
 }
 
@@ -616,17 +618,19 @@ impl<A: Actor> Cluster<A> {
                         .any(|a| !h.node.status(&a.actor).active)
             })
     }
-    pub(crate) fn harmed(&mut self, harm: Harm) {
-        let recovering = self.recovering();
+    pub(crate) fn harmed(&mut self, node: u64, harm: Harm) {
+        let recovering = self.node_recovering(node);
         let at_step = self.trace.len();
         self.landed.push(Landed {
             harm,
             at_step,
+            node,
             recovering,
         });
     }
     /// This node is on its way up, not stopped, or is restoring an actor.
-    fn node_recovering(&self, node: u64) -> bool {
+    #[must_use]
+    pub fn node_recovering(&self, node: u64) -> bool {
         self.nodes.get(&node).is_some_and(|h| {
             (!h.node.ownership().is_live() && !self.stopped(node))
                 || h.node
@@ -1042,9 +1046,14 @@ impl<A: Actor> Cluster<A> {
     /// Run one step, then check every core's own rules on every node.
     fn apply_step(&mut self, s: Step) -> Result<(), String> {
         let ran = self.run_step(s);
-        let refused: u64 = self.disks.values().map(SimDisk::take_refused).sum();
-        if refused > 0 {
-            self.harmed(Harm::DiskFull);
+        let refused: Vec<u64> = self
+            .disks
+            .iter()
+            .filter(|(_, disk)| disk.take_refused() > 0)
+            .map(|(node, _)| *node)
+            .collect();
+        for node in refused {
+            self.harmed(node, Harm::DiskFull);
         }
         self.note_probes();
         ran?;
@@ -1055,14 +1064,14 @@ impl<A: Actor> Cluster<A> {
         match s {
             Step::Boot(node) => self.boot(node),
             Step::Crash(n) => {
-                if self.live(n) {
-                    self.harmed(Harm::Killed);
+                if self.live(n) || self.node_recovering(n) {
+                    self.harmed(n, Harm::Killed);
                 }
                 self.die(n, None)
             }
             Step::PowerLoss(n, seed) => self.die(n, Some(seed)),
             Step::LoseNode(n) => {
-                self.harmed(Harm::LostWithDisk);
+                self.harmed(n, Harm::LostWithDisk);
                 self.die(n, None)?;
                 let disk = self.disks.get(&n).ok_or("node never booted")?;
                 disk.remove_all("");
@@ -1076,7 +1085,7 @@ impl<A: Actor> Cluster<A> {
             }
             Step::CorruptDisk(n, seed) => {
                 if self.disks.get(&n).ok_or("node never booted")?.corrupt(seed) {
-                    self.harmed(Harm::DiskCorrupted);
+                    self.harmed(n, Harm::DiskCorrupted);
                 }
                 Ok(())
             }
@@ -1092,7 +1101,7 @@ impl<A: Actor> Cluster<A> {
                 h.paused = false;
                 let holds = h.node.storage().actors().next().is_some();
                 if holds && self.wall > h.paused_at_ms {
-                    self.harmed(Harm::HolderStalled);
+                    self.harmed(n, Harm::HolderStalled);
                 }
                 Ok(())
             }
@@ -1114,7 +1123,7 @@ impl<A: Actor> Cluster<A> {
                     .wall_ms
                     .store(wall.saturating_add_signed(delta), Ordering::Relaxed);
                 if delta != 0 {
-                    self.harmed(Harm::Skewed);
+                    self.harmed(n, Harm::Skewed);
                 }
                 Ok(())
             }
@@ -1323,13 +1332,16 @@ impl<A: Actor> Cluster<A> {
                         node: n,
                         writes_landed: disk.writes() - before,
                     });
-                    self.harmed(Harm::DiedInCommit);
+                    self.harmed(n, Harm::DiedInCommit);
                 }
                 self.die(n, None)
             }
             Step::NetLose(frame) => {
+                let to = self.net.frames.get(&frame).map(|f| f.to.node);
                 self.net.lose(frame)?;
-                self.harmed(Harm::FrameLost);
+                if let Some(to) = to {
+                    self.harmed(to, Harm::FrameLost);
+                }
                 Ok(())
             }
             Step::NetSplit(side) => self.net_split(side),
@@ -1358,7 +1370,7 @@ impl<A: Actor> Cluster<A> {
     /// The process dies, or the machine loses power.
     fn die(&mut self, n: u64, power_loss: Option<u64>) -> Result<(), String> {
         if self.node_recovering(n) {
-            self.harmed(Harm::KilledRecovering);
+            self.harmed(n, Harm::KilledRecovering);
         }
         // In this order: a closing connection must not reach the disk.
         let disk = self.disks.get(&n).ok_or("node never booted")?;
@@ -1367,12 +1379,12 @@ impl<A: Actor> Cluster<A> {
                 let loss = disk.power_loss(seed);
                 if loss.torn_files > 0 {
                     self.coverage.insert("a power loss tore a file");
-                    self.harmed(Harm::Torn);
+                    self.harmed(n, Harm::Torn);
                 }
                 if loss.lost_syncs > 0 {
                     self.coverage
                         .insert("a power loss took what a sync had promised");
-                    self.harmed(Harm::SyncLost);
+                    self.harmed(n, Harm::SyncLost);
                 }
                 self.lost_power.insert(n);
             }
@@ -1509,7 +1521,7 @@ impl<A: Actor> Cluster<A> {
         let op = f.op.clone();
         f.result = Some(response.clone());
         if matches!(op, Operation::Put { .. }) && matches!(response, Response::Failed(_)) {
-            self.harmed(Harm::UploadRefused);
+            self.harmed(id.process().node, Harm::UploadRefused);
         }
         self.timers_applied(&op, &response)?;
         self.journal_applied(id, &op, &response);
@@ -1744,14 +1756,19 @@ impl<A: Actor> Cluster<A> {
         let effect = self.inject_release_fault(effect);
         if let Effect::Restore(a) = &effect {
             let ahead = self.nodes.get(&node).is_some_and(|h| h.ahead_ms > 0);
-            let holder_serving = self.nodes.iter().any(|(n, h)| {
-                *n != node
-                    && !h.paused
-                    && h.node.ownership().is_live()
-                    && h.node.activation(&a.actor).is_some()
-            });
-            if ahead && holder_serving {
-                self.harmed(Harm::LiveHolderReplaced);
+            let replaced: Vec<u64> = self
+                .nodes
+                .iter()
+                .filter(|(n, h)| {
+                    **n != node
+                        && !h.paused
+                        && h.node.ownership().is_live()
+                        && h.node.activation(&a.actor).is_some()
+                })
+                .map(|(n, _)| *n)
+                .collect();
+            for holder in replaced.into_iter().filter(|_| ahead) {
+                self.harmed(holder, Harm::LiveHolderReplaced);
             }
         }
         self.notices.push((node, effect.clone()));
@@ -1933,7 +1950,7 @@ impl<A: Actor> Cluster<A> {
             .get(&process.node)
             .is_some_and(|h| h.node.process() == process);
         if waiting && matches!(outcome, Outcome::Lost) {
-            self.harmed(Harm::ReplyLost);
+            self.harmed(process.node, Harm::ReplyLost);
         }
         let current = self
             .nodes

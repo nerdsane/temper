@@ -555,13 +555,15 @@ impl<A: Actor> Cluster<A> {
     // ---- Network steps ----
 
     pub(super) fn net_split(&mut self, side: Vec<u64>) -> Result<(), String> {
-        let waited = self
+        let waited: BTreeSet<u64> = self
             .net
             .frames
             .values()
-            .any(|f| self.net.is_split(f.from.node, f.to.node));
-        if waited {
-            self.harmed(Harm::SplitApart);
+            .filter(|f| self.net.is_split(f.from.node, f.to.node))
+            .map(|f| f.to.node)
+            .collect();
+        for node in waited {
+            self.harmed(node, Harm::SplitApart);
         }
         let nodes = &self.nodes;
         self.net.set_split(side, |node| {
@@ -591,7 +593,7 @@ impl<A: Actor> Cluster<A> {
         let opener = self.net.open_failed((from, to))?;
         self.coverage.insert("a connection failed to open");
         if self.net.is_split(from, to) {
-            self.harmed(Harm::SplitApart);
+            self.harmed(from, Harm::SplitApart);
         }
         self.tell(opener, Input::OpenFailed { peer: to })
     }
@@ -604,7 +606,7 @@ impl<A: Actor> Cluster<A> {
         let (opener, lost) = self.net.broke((from, to))?;
         self.coverage.insert("a connection broke");
         if split && stall_ended {
-            self.harmed(Harm::SplitApart);
+            self.harmed(from, Harm::SplitApart);
         }
         if lost {
             self.coverage
@@ -669,7 +671,7 @@ impl<A: Actor> Cluster<A> {
                     (f.copy, Harm::FrameTwice),
                 ] {
                     if happened {
-                        self.harmed(harm);
+                        self.harmed(node, harm);
                     }
                 }
                 self.router_step(
