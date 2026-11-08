@@ -1,9 +1,10 @@
 //! Schedules and storms for durable timers, on the real engine with real SQLite on the
 //! simulated disk.
 use super::exec::{ExecTuning, HookMode, JobKind, Op};
+use super::messaging::MessagingTuning;
 use super::scenarios::{
     Swarm, TimerKind, block_steps, damage_steps, disk_error_steps, executor_steps, hiding_steps,
-    node_steps, revive_steps, skew_steps, timer_steps, tuning_for,
+    messaging_tuning_for, node_steps, revive_steps, skew_steps, timer_steps, tuning_for,
 };
 use super::{Cluster, IoId, Operation, Schedule, Step, Tuning, stream_seed};
 use temperd_execution::core::Stage;
@@ -31,12 +32,13 @@ pub fn start_with(c: &mut Cluster, nodes: &[u64], tuning: ExecTuning) -> Result 
     Ok(())
 }
 
-/// Every step that moves work along on the nodes that are up.
+/// Every step that moves work along on the nodes that are up. Only nodes with a router have a network.
 fn moving_steps(c: &Cluster) -> Vec<Step> {
     let mut steps = c.io_steps();
     for node in c.nodes.keys().copied().collect::<Vec<_>>() {
         steps.extend(c.executor_steps(node));
     }
+    steps.extend(c.net_steps());
     steps
 }
 fn admits(c: &Cluster, node: u64) -> bool {
@@ -426,10 +428,52 @@ fn up_nodes(c: &Cluster) -> Vec<u64> {
 /// Every fault on, with handlers, timers, wakes and scans all in a seeded order.
 pub fn storm(c: &mut Cluster, seed: u64, steps: usize) -> Result<StormResult> {
     let swarm = Swarm::timers(seed);
-    storm_part(c, seed, steps, &swarm)?;
+    storm_part(c, seed, steps, &swarm, None)?;
     recover(c, seed, &swarm)
 }
-fn storm_part(c: &mut Cluster, seed: u64, steps: usize, swarm: &Swarm<TimerKind>) -> Result {
+/// As `storm`, on nodes that run Messaging, so that a wake takes the path it takes in production and
+/// no step stands in for it.
+pub fn storm_over_messaging(c: &mut Cluster, seed: u64, steps: usize) -> Result<StormResult> {
+    let mut swarm = Swarm::timers(seed);
+    // With every fault on, few wakes live long enough to reach a route that has gone out of date. So
+    // one storm in two turns off what kills a node, as `Swarm::messaging` does.
+    if seed % 2 == 1 {
+        swarm.pauses = false;
+        swarm.crashes = false;
+        swarm.power_loss = false;
+    }
+    storm_part(c, seed, steps, &swarm, Some(messaging_tuning_for(seed)))?;
+    recover(c, seed, &swarm)
+}
+/// On a node with a router, a message goes through it.
+fn over_messaging(step: Step) -> Step {
+    match step {
+        Step::Receive {
+            node,
+            actor,
+            id,
+            program,
+            limit_ms,
+        } => Step::Send {
+            node,
+            actor,
+            id,
+            program,
+            limit_ms,
+            wait_ms: None,
+            has_caller: true,
+            retry_ms: None,
+        },
+        step => step,
+    }
+}
+fn storm_part(
+    c: &mut Cluster,
+    seed: u64,
+    steps: usize,
+    swarm: &Swarm<TimerKind>,
+    messaging: Option<MessagingTuning>,
+) -> Result {
     let mut class = Schedule::stream(seed, "class");
     let mut pick = Schedule::stream(seed, "pick");
     let mut work = Schedule::stream(seed, "work");
@@ -441,6 +485,11 @@ fn storm_part(c: &mut Cluster, seed: u64, steps: usize, swarm: &Swarm<TimerKind>
         ..tuning_for(seed)
     }))?;
     c.step(Step::UseEngine(tuning(seed)))?;
+    if messaging.is_some() {
+        c.step(Step::UseRouter(messaging))?;
+        // A wake needs a third node to meet a route that has gone out of date.
+        c.step(Step::Boot(3))?;
+    }
     c.step(Step::Boot(1))?;
     c.step(Step::Boot(2))?;
     c.drain(&mut pick)?;
@@ -455,12 +504,27 @@ fn storm_part(c: &mut Cluster, seed: u64, steps: usize, swarm: &Swarm<TimerKind>
     for _ in 0..steps {
         let options = match swarm.kind(&mut class) {
             TimerKind::Executor => executor_steps(c),
+            TimerKind::Io if messaging.is_some() => {
+                let mut steps = c.io_steps();
+                steps.extend(c.net_steps());
+                steps
+            }
             TimerKind::Io => c.io_steps(),
+            TimerKind::Loss if messaging.is_some() => {
+                let mut steps = c.loss_steps();
+                steps.extend(c.net_fault_steps());
+                steps
+            }
             TimerKind::Loss => c.loss_steps(),
             TimerKind::Damage => damage_steps(c),
             TimerKind::Hiding => hiding_steps(c, &mut work),
+            TimerKind::Receive if messaging.is_some() => {
+                let steps = client.receive(c, &mut work);
+                steps.into_iter().map(over_messaging).collect()
+            }
             TimerKind::Receive => client.receive(c, &mut work),
             TimerKind::Timer => timer_steps(c),
+            TimerKind::Wake if messaging.is_some() => c.net_steps(),
             TimerKind::Wake => wake_steps(c, &mut work),
             TimerKind::Scan => up_nodes(c).into_iter().map(Step::Scan).collect(),
             TimerKind::Advance => vec![Step::Advance(50 + fault.choose(2_000) as u64)],
@@ -511,7 +575,10 @@ fn recover(c: &mut Cluster, seed: u64, swarm: &Swarm<TimerKind>) -> Result<Storm
             options.push(step);
         }
         if options.is_empty() {
-            if !still_owed_healthy(c) && c.audit.unfinished().is_empty() {
+            if !still_owed_healthy(c)
+                && c.audit.unfinished().is_empty()
+                && c.sends.unfinished().is_empty()
+            {
                 break;
             }
             // A node that shut down has finished, so its process ends.

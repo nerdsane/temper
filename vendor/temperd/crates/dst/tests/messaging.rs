@@ -1254,3 +1254,75 @@ fn a_crash_between_the_write_and_the_refusal_leaves_a_free_record() {
         );
     }
 }
+
+// ---- Timers ----
+
+/// An actor with a timer, and an entry that comes due only after a schedule has set it up.
+fn timer_on(run: &mut Run, node: u64) {
+    let deadline_ms = 3 * 60_000;
+    let set = Op::SetTimer {
+        name: "t".into(),
+        deadline_ms,
+        retries: 0,
+        setting: 1,
+        fail: 0,
+        then: vec![],
+    };
+    run.send(node, ACTOR, 1, vec![set]);
+    run.settle();
+    assert!(run.reply_of(1).is_some(), "{:?}", run.c.sends.sent[&1]);
+}
+fn scanning() -> ExecTuning {
+    ExecTuning {
+        scanner: true,
+        idle_ms: 1_000,
+        ..ExecTuning::default()
+    }
+}
+
+#[test]
+fn a_scan_on_one_node_runs_a_timer_on_the_node_that_owns_its_actor() {
+    let mut run = Run::tuned(&[1, 2, 3], scanning(), MessagingTuning::default());
+    timer_on(&mut run, 2);
+    let epoch = |run: &Run| run.c.owner_of(ACTOR).map(|owner| owner.epoch);
+    run.time_passes(5_000);
+    assert!(run.c.activation(2, ACTOR).is_none(), "it has not unloaded");
+    let unloaded = epoch(&run);
+    for _ in 0..16 {
+        run.time_passes(30_000);
+        if run.c.timers_fired() > 0 {
+            break;
+        }
+    }
+    assert_eq!(run.c.timers_fired(), 1, "the timer never ran");
+    assert!(run.c.activation(1, ACTOR).is_none());
+    assert!(run.c.activation(3, ACTOR).is_none());
+    assert_eq!(run.c.owner_of(ACTOR).unwrap().holder.unwrap().node, 2);
+    assert!(epoch(&run) > unloaded, "it never loaded again");
+}
+
+#[test]
+fn a_scan_finds_the_new_owner_after_a_takeover() {
+    let mut run = Run::tuned(&[1, 2, 3], scanning(), MessagingTuning::default());
+    timer_on(&mut run, 2);
+    run.time_passes(5_000);
+    assert!(run.c.activation(2, ACTOR).is_none());
+    // Node 2 dies, node 3 takes the actor over, and node 2 comes back owning nothing.
+    run.step(Step::Crash(2));
+    run.nodes.retain(|n| *n != 2);
+    run.time_passes(LEASE_MS + RENEW_MS);
+    run.send(3, ACTOR, 2, vec![]);
+    run.settle();
+    assert_eq!(run.c.owner_of(ACTOR).unwrap().holder.unwrap().node, 3);
+    run.step(Step::Boot(2));
+    run.nodes.push(2);
+    run.settle();
+    for _ in 0..16 {
+        run.time_passes(30_000);
+        if run.c.timers_fired() > 0 {
+            break;
+        }
+    }
+    assert_eq!(run.c.timers_fired(), 1, "the timer never ran");
+    assert_eq!(run.c.owner_of(ACTOR).unwrap().holder.unwrap().node, 3);
+}
