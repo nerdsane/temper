@@ -15,7 +15,8 @@ use crate::Ending;
 use temper_sim::{FaultKind, Options, Window};
 
 const SEEDS: u64 = 16;
-const ACTORS_EACH: usize = 4;
+/// Few, so that the one actor every install writes to often comes up for a restore after it.
+const ACTORS_EACH: usize = 1;
 /// A lasting fault has to stay on for this long inside a window to count as staying on through it, so
 /// that one transition with a partition on is not taken for that.
 const LASTS_MS: u64 = 3_000;
@@ -30,7 +31,11 @@ const LASTING: [(Window, FaultKind); 6] = [
 
 pub fn run(seed: u64) -> Ending {
     let options = Options {
-        rates: vec![(FaultKind::RollingUpgrade, 20), (FaultKind::MessageLost, 300)],
+        rates: vec![
+            (FaultKind::RollingUpgrade, 40),
+            (FaultKind::MessageLost, 300),
+            (FaultKind::Takeover, 100),
+        ],
         steps: 3_000,
         scan_every: 20,
         ..Options::default()

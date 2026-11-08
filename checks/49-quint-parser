@@ -1,13 +1,27 @@
 #!/usr/bin/env bash
 # Our own Quint parser reads what the pinned Quint's parser reads: the same accept or refuse and the
-# same tree on every Quint file in the private corpus, on hand-written cases and on mutants of the
-# corpus, and no input panics it or runs it out of a 2 MiB stack. A missing corpus or Quint fails this.
+# same tree on every Quint file it is given, on hand-written cases and on mutants of both, and no input
+# panics it or runs it out of a 2 MiB stack. A missing corpus or Quint fails this.
+# The gate gives it the Quint files in this repo: the kernel's models, the pinned runtime's, and
+# checks/quint-parser/samples. Private apps stay off the gate's machines, so the private corpus is held on
+# the laptop, by an hourly `checks/49-quint-parser <corpus>` that writes its result to run/corpus-latest.
 # covers = ["S-IR-01"]
 # route = "structure"
 set -euo pipefail
-corpus="$HOME/dd/temper-v2-records/work/corpus"
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
+corpus="${1:-}"
+if [ -z "$corpus" ]; then
+    corpus="$built/corpus"
+    mkdir -p "$corpus/ports"
+    ln -s "$PWD/checks/quint-parser/samples" "$PWD/models/kernel/quint" "$PWD/vendor/temperd/models" "$corpus/ports"
+    # A corpus that shrank would be a promise kept by testing less of it.
+    files="$(find -L "$corpus" -name '*.qnt' | wc -l)"
+    if [ "$files" -lt 50 ]; then
+        echo "only $files Quint files, and this repo holds 50"
+        exit 1
+    fi
+fi
 quint_tool="$(command -v quint)" || { echo "no quint on PATH"; exit 1; }
 quint_package="$(dirname "$(readlink -f "$quint_tool")")/../.."
 case "$(node -p "require('$quint_package/package.json').version")" in

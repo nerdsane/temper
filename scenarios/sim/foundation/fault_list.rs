@@ -68,7 +68,8 @@ pub struct Rules {
     finished_current: BTreeSet<(String, Vec<u8>)>,
     /// Writes each actor's restores have held, which may send what a replaced holder could not.
     restored_rows: BTreeSet<(String, u64)>,
-    /// Which actor each relay came from, and its body, by its write.
+    /// Which actor ran each relay, and its body, by its write. Read from the run, because the simulator
+    /// can send a request to another actor than the one it was drawn for.
     relays: BTreeMap<u64, (String, Vec<u8>)>,
     /// Requests that always fail. Nothing they wrote may ever show.
     failing: BTreeSet<u64>,
@@ -193,13 +194,11 @@ impl Rules {
         Ok(())
     }
     /// A body the workload drew, recording what checks must know of it.
-    fn drawn(&mut self, actor: &str, id: u64, rng: &mut Schedule) -> Vec<u8> {
+    fn drawn(&mut self, id: u64, rng: &mut Schedule) -> Vec<u8> {
         match rng.choose(KINDS_OF_WRITE) {
             0 | 1 => {
                 let to = format!("{}{}", ["a", "b", "c"][rng.choose(3)], rng.choose(self.actors_each));
-                let body = format!("relay {id} {to}").into_bytes();
-                self.relays.insert(id, (actor.to_owned(), body.clone()));
-                body
+                format!("relay {id} {to}").into_bytes()
             }
             2 | 3 => {
                 let name = format!("t{id}");
@@ -253,7 +252,7 @@ impl Scenario for Rules {
         let request = self.writes.next(rng)?;
         let actor = format!("{}{}", request.actor, rng.choose(self.actors_each));
         let body = match request_id(&request.body) {
-            Some(id) if request.body.starts_with(b"add") => self.drawn(&actor, id, rng),
+            Some(id) if request.body.starts_with(b"add") => self.drawn(id, rng),
             _ => request.body,
         };
         Some(Request { actor, body })
@@ -271,6 +270,10 @@ impl Scenario for Rules {
                     return Err("a message from a failed handler reached its target".to_owned());
                 }
                 self.started.extend(request_id(body).map(|id| (actor.clone(), id)));
+                if body.starts_with(b"relay") {
+                    self.relays
+                        .extend(request_id(body).map(|id| (id, (actor.clone(), body.clone()))));
+                }
                 let relay = request_id(body).and_then(|id| self.relays.get(&id).map(|r| (id, r.clone())));
                 if body.starts_with(b"add")
                     && let Some((id, (from, relay))) = relay

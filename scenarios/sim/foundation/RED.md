@@ -58,3 +58,7 @@ scenario=node_lost_with_its_disk_restores_from_the_bucket seed=1 commit=60f4c7eb
 scenario=faults_stay_on_through_an_install_and_a_roll seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=no install's request reached a handler
 scenario=plant_sustained_faults_off_before_restart_is_caught seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=the plant went unnoticed for Partition
 scenario=fence_holds_under_the_fault_list seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=no handler finished on a holder the bucket had replaced
+
+The same scenario, asking for the same things with one actor each, more rolls and more takeovers, so that its 16 seeds reach them. It ran at the commit below, where the harness's audit kept only the last run to send each message, and took a released send for one still waiting when a frame had arrived twice and run a relay twice.
+
+scenario=faults_stay_on_through_an_install_and_a_roll seed=53 commit=12a1b097f8c509e480e82b73b77eb3ffd760745b assertion=seed 59 transition 2994: message 170 left before its run's reply was released

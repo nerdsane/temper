@@ -4,8 +4,9 @@ pub mod log;
 pub mod net;
 
 use std::env;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
 
@@ -17,6 +18,13 @@ pub use std::process::ExitCode;
 pub struct IoFailure {
     pub doing: &'static str,
     pub kind: ErrorKind,
+}
+
+impl IoFailure {
+    /// Whether what it was asked for is not there, which for some readers is an answer and no failure.
+    pub fn is_not_found(&self) -> bool {
+        self.kind == ErrorKind::NotFound
+    }
 }
 
 fn failed(doing: &'static str) -> impl Fn(io::Error) -> IoFailure {
@@ -39,6 +47,39 @@ pub fn read_text(path: &str) -> Result<String, IoFailure> {
 /// Writes a whole file.
 pub fn write_text(path: &str, text: &str) -> Result<(), IoFailure> {
     fs::write(path, text).map_err(failed("writing a file"))
+}
+
+/// A whole file as bytes.
+pub fn read_bytes(path: &str) -> Result<Vec<u8>, IoFailure> {
+    fs::read(path).map_err(failed("reading a file"))
+}
+
+/// A directory, and those above it, if they are not there yet.
+pub fn make_directories(path: &str) -> Result<(), IoFailure> {
+    fs::create_dir_all(path).map_err(failed("making a directory"))
+}
+
+/// Writes a whole file so that a reader finds all of it or none of it, and a crash after this keeps it.
+pub fn write_durably(path: &str, text: &str) -> Result<(), IoFailure> {
+    let doing = "writing a file durably";
+    let beside = format!("{path}.partial");
+    let mut file = File::create(&beside).map_err(failed(doing))?;
+    file.write_all(text.as_bytes()).map_err(failed(doing))?;
+    file.sync_all().map_err(failed(doing))?;
+    fs::rename(&beside, path).map_err(failed(doing))?;
+    let directory = Path::new(path).parent().unwrap_or(Path::new("."));
+    File::open(directory)
+        .and_then(|directory| directory.sync_all())
+        .map_err(failed(doing))
+}
+
+/// Where the search path finds a program, as a shell would look for it. The search path is the one
+/// variable admission reads, and only so that what it finds can be compared with the lock (S-VERIFY-07).
+pub fn find_on_path(program: &str) -> Option<String> {
+    let path = env::var_os("PATH")?;
+    let found = env::split_paths(&path).map(|directory| directory.join(program));
+    let mut found = found.filter(|file| file.is_file());
+    found.next().map(|file| file.to_string_lossy().into_owned())
 }
 
 /// The paths of the files in a directory, sorted, so that a listing means one order.

@@ -78,3 +78,4 @@ Each is one commit on this repo's history, small enough to offer back.
 | Merge of the two harness branches | `crates/dst`: `Step::LoseNode` takes the disk away whole and `Step::LoseDisk` goes; `Step::FillDisk` replaces `Step::DiskFull`; `Cluster::harmed` is public, so a schedule can report what a cut held back; the harness keeps a count of what full disks refused | The same faults had been written twice, one name each is what stays |
 
 `rustfmt.toml` here is empty and new, so this tree keeps its own format inside a repo that sets its own.
+| Vendored harness: each run of a message answers for its own send | `crates/dst`: `sent_by` keeps every run that sent a message, and `delivered_opaque` spends one that was released | A frame that arrives twice runs its message twice, on one process, and each run sends its own copy. Keeping only the last run took a released send for one still waiting, and let one run's copy leave any number of times |
