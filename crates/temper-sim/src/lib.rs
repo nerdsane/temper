@@ -1883,6 +1883,9 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         let world = World {
             cluster: &self.cluster,
             nodes: &self.options.nodes,
+            fired: &self.fired,
+            fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
+            seam: self.options.seam,
         };
         // The pinned runtime does not keep its facts once a disk has been damaged, and the known-failing
         // list holds how such a run fails.
