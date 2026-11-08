@@ -18,7 +18,7 @@ use crate::kinds::principal::Principal;
 use crate::limits::{DepthLeft, RECURSION};
 use crate::values::{Blob, Name, Time, Type, Value};
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// The keys one action's input may hold, and no others.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,7 +59,7 @@ pub enum ServerSource {
     StoredBytes,
 }
 
-/*@ } @*/
+/*~ } ~*/
 
 impl ServerSource {
     /// The type this source's value has, or for the spec's value, the one its key must declare.
@@ -86,7 +86,7 @@ impl ServerSource {
     }
 }
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// What the kernel hands in beside a request, none of it from the request's body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,7 +104,7 @@ pub struct CheckedInput {
     values: BTreeMap<Name, Value>,
 }
 
-/*@ } @*/
+/*~ } ~*/
 
 impl CheckedInput {
     pub fn get(&self, key: &Name) -> Option<&Value> {
@@ -116,7 +116,7 @@ impl CheckedInput {
     }
 }
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// A request refused by its schema, naming the key. The key is the caller's own text, so this shows it
 /// back to that caller and nothing reads it as code.
@@ -144,7 +144,7 @@ pub enum InputRefusalReason {
     Limit(LimitReached),
 }
 
-/*@ } @*/
+/*~ } ~*/
 
 fn refuse<T>(key: &str, reason: InputRefusalReason) -> Result<T, InputRefusal> {
     Err(InputRefusal {

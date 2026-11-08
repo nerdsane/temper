@@ -8,7 +8,7 @@ use alloc::string::String;
 use crate::limits::Milliseconds;
 use crate::values::Name;
 
-/*@ data { @*/
+/*~ data { ~*/
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Door {
@@ -17,7 +17,7 @@ pub enum Door {
     Destination(Destination),
 }
 
-/*@ } @*/
+/*~ } ~*/
 
 impl Door {
     pub fn name(&self) -> &Name {
@@ -29,7 +29,7 @@ impl Door {
     }
 }
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// An inbound route, which runs one declared action for a caller its verifier accepts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,7 +82,7 @@ pub struct Destination {
     pub reach: Reach,
 }
 
-/*@ } @*/
+/*~ } ~*/
 
 impl Destination {
     /// The "may repeat" label: an effect here may run twice, since the target does not honour its key
@@ -92,7 +92,7 @@ impl Destination {
     }
 }
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// What a destination reaches.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,4 +136,4 @@ pub enum StreamDecoder {
     TextDeltasInNewlineDelimitedJson,
 }
 
-/*@ } @*/
+/*~ } ~*/

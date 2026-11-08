@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use crate::kinds::expr::Expr;
 use crate::values::Name;
 
-/*@ data { @*/
+/*~ data { ~*/
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Converter {
@@ -21,4 +21,4 @@ pub struct Converter {
     pub fields: BTreeMap<Name, Expr>,
 }
 
-/*@ } @*/
+/*~ } ~*/

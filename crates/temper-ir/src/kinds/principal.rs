@@ -5,7 +5,7 @@
 
 use crate::values::OpaqueId;
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// The caller kinds, by section 0's names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -26,7 +26,7 @@ pub struct Principal {
     acting_for: Option<OpaqueId>,
 }
 
-/*@ } @*/
+/*~ } ~*/
 
 impl Principal {
     /// The kernel builds this once it has verified who is calling.
@@ -48,7 +48,7 @@ impl Principal {
     }
 }
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// Why a move runs: a request, or the follow-on that started it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,7 +61,7 @@ pub enum Cause {
     EffectAnswer,
 }
 
-/*@ } @*/
+/*~ } ~*/
 
 /// The cause a library condition names: a skin reads a cause by its word and can write none (S-IR-04).
 pub fn cause_named(word: &str) -> Option<Cause> {

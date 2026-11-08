@@ -38,7 +38,7 @@ use record::Record;
 use rule::Rule;
 use timer::Timer;
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// The closed set of kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,7 +55,7 @@ pub enum Kind {
     PrincipalAndCause,
 }
 
-/*@ } @*/
+/*~ } ~*/
 
 /// Every kind, in the order the loader reads them: what an action names, a record's check has settled.
 pub const KINDS: [Kind; 10] = [
@@ -71,7 +71,7 @@ pub const KINDS: [Kind; 10] = [
     Kind::PrincipalAndCause,
 ];
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// How a kind is proved, and what is checked of it at proof time. There is no method that passes a
 /// kind unchecked.
@@ -108,7 +108,7 @@ pub enum ProofMethod {
     StepTypesOnlyTheKernelBuilds,
 }
 
-/*@ } @*/
+/*~ } ~*/
 
 impl Kind {
     pub const fn proof_method(self) -> ProofMethod {
@@ -127,13 +127,13 @@ impl Kind {
     }
 }
 
-/*@ verus! { @*/
+/*~ verus! { ~*/
 
 /// The sentence a guard or a rule is written with, which the policy sheet shows (S-POLICY-08).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sentence(pub String);
 
-/*@ } @*/
+/*~ } ~*/
 
 impl Sentence {
     pub fn is_blank(&self) -> bool {
@@ -141,7 +141,7 @@ impl Sentence {
     }
 }
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// One app's IR: a typed list per kind that has declarations, plus its own limits, which add no kind.
 /// Principal and cause have no list, since no app declares one.
@@ -170,9 +170,9 @@ pub enum BundleLimit {
     BlobSize { record: Name, field: Name, size: Bytes },
 }
 
-/*@ } @*/
+/*~ } ~*/
 
-/*@ verus! { @*/
+/*~ verus! { ~*/
 
 impl App {
     pub fn record(&self, name: &Name) -> Option<&Record> {
@@ -196,7 +196,7 @@ impl App {
     }
 }
 
-/*@ } @*/
+/*~ } ~*/
 
 impl App {
     pub fn action(&self, name: &Name) -> Option<&Action> {

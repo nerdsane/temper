@@ -8,7 +8,7 @@ use crate::kinds::action::OutcomePaths;
 use crate::kinds::expr::Expr;
 use crate::values::{Name, OpaqueId, Type};
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// A declared import. An address and a contract, not code, and inside the bundle hash.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,4 +49,4 @@ pub struct AppMessage {
     pub paths: OutcomePaths,
 }
 
-/*@ } @*/
+/*~ } ~*/

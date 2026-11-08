@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use crate::kinds::expr::Expr;
 use crate::values::{Name, Type};
 
-/*@ data { @*/
+/*~ data { ~*/
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleContract {
@@ -38,4 +38,4 @@ pub struct Constraint {
     pub must_never_fail: bool,
 }
 
-/*@ } @*/
+/*~ } ~*/

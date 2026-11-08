@@ -2,7 +2,7 @@
 #![no_std]
 
 extern crate alloc;
-/*@ use vstd::prelude::*; @*/
+/*~ use vstd::prelude::*; ~*/
 
 pub mod encoding;
 pub mod errors;

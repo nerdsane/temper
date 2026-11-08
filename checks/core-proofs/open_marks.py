@@ -2,7 +2,9 @@
 """What Verus reads of a core crate's file. rustc reads the file as it stands, with its proofs in comments.
 
 A core crate depends on nothing outside the core, Verus's own library included, so its proofs live in comments
-that open with `/*@` and close with `@*/`. Taking those two marks away gives what Verus reads:
+that open with `/*@` and close with `@*/`, or under `crates/temper-ir/src` with `/*~` and `~*/`, since
+checks/47-ir-encoding-proof holds `/*@` there to the marks of its own proof. Taking those two marks away gives
+what Verus reads:
 
     /*@ verus! { @*/ ... /*@ } @*/    code Verus proves, as it stands
     /*@ data { @*/ ... /*@ } @*/      types Verus reads the shape of, and whose Clone it does not read
@@ -71,9 +73,13 @@ def open_data_blocks(text):
     return "".join(out)
 
 
-def open_file(path):
+def read_marked(path):
     with open(path, encoding="utf-8") as file:
-        text = file.read()
+        return file.read().replace("/*~", "/*@").replace("~*/", "@*/")
+
+
+def open_file(path):
+    text = read_marked(path)
     if "/*@" not in text:
         return
     for mark in MARK.findall(text):
@@ -92,8 +98,7 @@ def open_file(path):
 
 
 def promises(path):
-    with open(path, encoding="utf-8") as file:
-        text = file.read()
+    text = read_marked(path)
     for mark in MARK.findall(text):
         if not NOT_A_PROMISE.match(mark):
             print(" ".join(mark.split()))

@@ -18,7 +18,7 @@ use crate::errors::{InputError, LimitReached};
 use crate::kinds::principal::Principal;
 use crate::limits::{Bytes, DepthLeft};
 
-/*@ verus! { @*/
+/*~ verus! { ~*/
 
 /// A bare name an app declares, parsed once where it enters v2 (S-IR-05). The kernel qualifies it with
 /// its tenant and app (S-TENANT-02). Names compare exactly, case included.
@@ -26,21 +26,21 @@ use crate::limits::{Bytes, DepthLeft};
 pub struct Name(String);
 
 impl Clone for Name {
-    fn clone(&self) -> Self /*@ named copy @*/
-    /*@ ensures copy@ == self@, @*/ {
+    fn clone(&self) -> Self /*~ named copy ~*/
+    /*~ ensures copy@ == self@, ~*/ {
         Self(self.0.clone())
     }
 }
 
 impl Name {
     /// Are these one name? The same as `==`, said so a proof can read it.
-    pub fn same(&self, other: &Self) -> bool /*@ named same @*/
-    /*@ ensures same == (self@ == other@), @*/ {
+    pub fn same(&self, other: &Self) -> bool /*~ named same ~*/
+    /*~ ensures same == (self@ == other@), ~*/ {
         self.0.eq(&other.0)
     }
 }
 
-/*@
+/*~
 impl View for Name {
     type V = Seq<char>;
 
@@ -48,9 +48,9 @@ impl View for Name {
         self.0@
     }
 }
-@*/
+~*/
 
-/*@ } @*/
+/*~ } ~*/
 
 impl Name {
     /// A name is a letter or an underscore, then letters, digits and underscores. A skin's own form of
@@ -80,13 +80,13 @@ impl PartialEq<str> for Name {
     }
 }
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// An id no code reads into: it can be stored, compared for equality and sent, and nothing else.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OpaqueId(String);
 
-/*@ } @*/
+/*~ } ~*/
 
 impl OpaqueId {
     pub fn new(id: String) -> Self {
@@ -98,7 +98,7 @@ impl OpaqueId {
     }
 }
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// An unbounded integer, as sign and magnitude. The magnitude's bytes run most significant first with
 /// no leading zero byte, and zero has no bytes and is not negative, so each number has one form.
@@ -108,7 +108,7 @@ pub struct Int {
     magnitude: Vec<u8>,
 }
 
-/*@ } @*/
+/*~ } ~*/
 
 impl Int {
     pub fn from_i128(value: i128) -> Self {
@@ -188,7 +188,7 @@ impl PartialOrd for Int {
     }
 }
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// A moment, as milliseconds since the Unix epoch. The commit's time is "now" for guards and effects.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -227,7 +227,7 @@ pub enum Type {
     Principal,
 }
 
-/*@ } @*/
+/*~ } ~*/
 
 impl Type {
     /// The types directly inside this one.
@@ -294,7 +294,7 @@ impl Type {
     }
 }
 
-/*@ data { @*/
+/*~ data { ~*/
 
 /// A value of one of the closed types.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -316,7 +316,7 @@ pub enum Value {
     Principal(Principal),
 }
 
-/*@ } @*/
+/*~ } ~*/
 
 impl Value {
     /// The values directly inside this one.

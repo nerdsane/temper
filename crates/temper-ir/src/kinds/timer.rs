@@ -6,7 +6,7 @@ use alloc::string::String;
 use crate::kinds::expr::Expr;
 use crate::values::Name;
 
-/*@ data { @*/
+/*~ data { ~*/
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Timer {
@@ -26,4 +26,4 @@ pub enum TimerWhen {
     Cron { schedule: String, zone: String },
 }
 
-/*@ } @*/
+/*~ } ~*/

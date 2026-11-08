@@ -8,7 +8,9 @@
 # route = "proven"
 set -uo pipefail
 
-lean="$HOME/dd/temper-v2-records/work/scratch/checker-design/proof-approach-1107/tools/lean/lean-4.34.0-linux/bin"
+# A workspace keeps Lean under ~/opt, beside its other tools, and the laptop where it first landed.
+lean="$HOME/opt/lean-4.34.0-linux/bin"
+[ -x "$lean/lean" ] || lean="$HOME/dd/temper-v2-records/work/scratch/checker-design/proof-approach-1107/tools/lean/lean-4.34.0-linux/bin"
 if [ ! -x "$lean/lean" ]; then
     echo "lean-link: no Lean at $lean" >&2
     exit 2

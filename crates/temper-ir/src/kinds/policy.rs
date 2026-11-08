@@ -10,7 +10,7 @@ use crate::kinds::expr::Expr;
 use crate::kinds::principal::CallerKind;
 use crate::values::Name;
 
-/*@ data { @*/
+/*~ data { ~*/
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Policy {
@@ -66,9 +66,9 @@ pub struct RecordRef(pub Name);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActionRef(pub Name);
 
-/*@ } @*/
+/*~ } ~*/
 
-/*@ verus! { @*/
+/*~ verus! { ~*/
 
 /// A typed reference to a declared group.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,4 +93,4 @@ pub enum Grantable {
     Approver,
 }
 
-/*@ } @*/
+/*~ } ~*/
