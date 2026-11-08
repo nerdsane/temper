@@ -1,0 +1,220 @@
+//! What admission journals and a serving node reads (C-15). They are two programs built from this one crate,
+//! so across them "this bundle was admitted" is a record. This file reads one, and only `temper-admission`
+//! holds the code that writes one.
+//!
+//! A record is lines of text: one word and its value. Its last line says it is whole, and nothing in it
+//! depends on when or where it was made, so one set of inputs gives one set of bytes (S-VERIFY-07).
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+/// The versions a verdict is keyed by, beside the bundle's hash. A pinned solver is not one: a solver only
+/// proposes and a stored proof still stands, so the solver set goes in the basis (S-EVOLVE-12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Versions {
+    pub kernel: u64,
+    pub verifier: u64,
+    pub proof_checker: u64,
+    pub reviewer: u64,
+    /// The version of B-04's budget, which is calibrated once.
+    pub calibration: u64,
+}
+
+/// This release's versions. A serving node links no verifier, so it reads here what admission is keyed by.
+/// Moving any of them but the reviewer's re-admits every app in the background (S-EVOLVE-12). The
+/// reviewer's is 0 until module review lands, and until then a bundle naming modules is refused.
+pub const THIS_RELEASE: Versions = Versions {
+    kernel: 1,
+    verifier: 1,
+    proof_checker: 1,
+    reviewer: 0,
+    calibration: 1,
+};
+
+/// The hash of this release's rule table. Admission won't run unless it is its checker's, so a table that
+/// changes can't keep the old key: move `proof_checker` with this.
+pub const PROOF_CHECKER_TABLE: &str = "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674";
+
+/// What a verdict is held under.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerdictKey {
+    /// The bundle's content hash, in hex.
+    pub bundle: String,
+    pub versions: Versions,
+}
+
+impl VerdictKey {
+    /// The name of its file in the store, under the directory named for its bundle.
+    pub fn file_name(&self) -> String {
+        let Versions {
+            kernel,
+            verifier,
+            proof_checker,
+            reviewer,
+            calibration,
+        } = self.versions;
+        format!("{kernel}-{verifier}-{proof_checker}-{reviewer}-{calibration}.verdict")
+    }
+}
+
+/// One rule's verdict (S-VERIFY-03).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleOutcome {
+    Proven,
+    RuntimeEnforced,
+    RejectedFalse,
+    RejectedNeedsCoordination,
+    RejectedNotYetProven,
+}
+
+impl RuleOutcome {
+    /// How a record says it.
+    pub fn word(self) -> &'static str {
+        match self {
+            RuleOutcome::Proven => "proven",
+            RuleOutcome::RuntimeEnforced => "runtime-enforced",
+            RuleOutcome::RejectedFalse => "rejected-false",
+            RuleOutcome::RejectedNeedsCoordination => "rejected-needs-coordination",
+            RuleOutcome::RejectedNotYetProven => "rejected-not-yet-proven",
+        }
+    }
+
+    fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "proven" => Some(RuleOutcome::Proven),
+            "runtime-enforced" => Some(RuleOutcome::RuntimeEnforced),
+            "rejected-false" => Some(RuleOutcome::RejectedFalse),
+            "rejected-needs-coordination" => Some(RuleOutcome::RejectedNeedsCoordination),
+            "rejected-not-yet-proven" => Some(RuleOutcome::RejectedNotYetProven),
+            _ => None,
+        }
+    }
+
+    pub fn is_rejected(self) -> bool {
+        match self {
+            RuleOutcome::Proven | RuleOutcome::RuntimeEnforced => false,
+            RuleOutcome::RejectedFalse | RuleOutcome::RejectedNeedsCoordination | RuleOutcome::RejectedNotYetProven => {
+                true
+            }
+        }
+    }
+}
+
+/// A rule and its verdict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleVerdict {
+    pub rule: String,
+    pub outcome: RuleOutcome,
+}
+
+/// A tool the verdict was made with: the pinned solver set and toolchain (S-VERIFY-07).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinnedTool {
+    pub name: String,
+    pub version: String,
+    pub sha256: String,
+}
+
+/// What a verdict rests on (S-VERIFY-03, S-VERIFY-01).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Basis {
+    pub pinned_tools: Vec<PinnedTool>,
+    pub trusted_base: Vec<String>,
+    pub not_yet_proven: Vec<String>,
+    pub kernel_facts: Vec<String>,
+    pub bounds: Vec<String>,
+    pub steps_not_run: Vec<String>,
+}
+
+/// One journaled verdict on a whole bundle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerdictRecord {
+    pub key: VerdictKey,
+    /// The gate step that refused the bundle, if one did, and why.
+    pub refused_at: Option<String>,
+    pub rules: Vec<RuleVerdict>,
+    pub basis: Basis,
+}
+
+/// `value` from `<word> <value>`.
+fn value_of<'a>(line: Option<&'a str>, word: &str) -> Option<&'a str> {
+    line?.strip_prefix(word)?.strip_prefix(' ')
+}
+
+fn version_of(line: Option<&str>, word: &str) -> Option<u64> {
+    value_of(line, word)?.parse().ok()
+}
+
+impl VerdictRecord {
+    /// Whether this verdict lets a bundle be served: no gate step refused it and no rule is rejected.
+    pub fn is_admitting(&self) -> bool {
+        self.refused_at.is_none() && !self.rules.iter().any(|rule| rule.outcome.is_rejected())
+    }
+
+    /// The rules this verdict rejected.
+    pub fn rejected_rules(&self) -> Vec<String> {
+        let rejected = self.rules.iter().filter(|rule| rule.outcome.is_rejected());
+        rejected.map(|rule| rule.rule.clone()).collect()
+    }
+
+    /// The record this text is, or nothing if it is any less: a record cut short, or one that names less
+    /// than its whole key.
+    pub fn read(text: &str) -> Option<VerdictRecord> {
+        let mut lines = text.lines();
+        if lines.next()? != "temper-verdict" {
+            return None;
+        }
+        let bundle = value_of(lines.next(), "bundle")?.to_string();
+        let versions = Versions {
+            kernel: version_of(lines.next(), "kernel")?,
+            verifier: version_of(lines.next(), "verifier")?,
+            proof_checker: version_of(lines.next(), "proof-checker")?,
+            reviewer: version_of(lines.next(), "reviewer")?,
+            calibration: version_of(lines.next(), "budget")?,
+        };
+        let mut record = VerdictRecord {
+            key: VerdictKey { bundle, versions },
+            refused_at: None,
+            rules: Vec::new(),
+            basis: Basis::default(),
+        };
+        let mut whole = false;
+        for line in lines {
+            if whole {
+                return None;
+            }
+            if line == "end" {
+                whole = true;
+                continue;
+            }
+            let (word, value) = line.split_once(' ')?;
+            let basis = &mut record.basis;
+            match word {
+                "refused-at" => record.refused_at = Some(value.to_string()),
+                "rule" => {
+                    let (rule, outcome) = value.split_once(' ')?;
+                    record.rules.push(RuleVerdict {
+                        rule: rule.to_string(),
+                        outcome: RuleOutcome::from_word(outcome)?,
+                    });
+                }
+                "tool" => {
+                    let mut parts = value.split(' ');
+                    basis.pinned_tools.push(PinnedTool {
+                        name: parts.next()?.to_string(),
+                        version: parts.next()?.to_string(),
+                        sha256: parts.next()?.to_string(),
+                    });
+                }
+                "trusted-base" => basis.trusted_base.push(value.to_string()),
+                "not-yet-proven" => basis.not_yet_proven.push(value.to_string()),
+                "kernel-fact" => basis.kernel_facts.push(value.to_string()),
+                "bound" => basis.bounds.push(value.to_string()),
+                "step-not-run" => basis.steps_not_run.push(value.to_string()),
+                _ => return None,
+            }
+        }
+        whole.then_some(record)
+    }
+}
