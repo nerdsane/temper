@@ -41,6 +41,9 @@ def wreck : Action := laterMove "wreck" ["On"] [setX 0]
 /-- The two together. -/
 def tinyApp : App := ⟨[make, wreck]⟩
 
+/-- What a call sends when nothing rests on it. -/
+def noRequest : RequestExpr := ⟨.text, .literal "ask"⟩
+
 /-- A step that calls an action on record 0. -/
 def call (action : String) : Step := .call action 0 blankRow blankRow
 

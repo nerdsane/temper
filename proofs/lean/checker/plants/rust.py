@@ -207,6 +207,7 @@ PLANTS = [
      '[Sexp::Word("is"), Sexp::Word(constructor), of] => {'),
 ]
 
+GATE = "crates/temper-admission/src/bin/proof_gate.rs"
 SOLVERS = "crates/temper-admission/src/solvers.rs"
 BASIS = "crates/temper-check/src/checker/basis.rs"
 # What only the gate holds, each from an audit of it: `check.sh` has no reason to see these.
@@ -228,6 +229,11 @@ GATE_PLANTS = [
      '"add helper facts or proof steps in the proof language; the checker checks everything",'),
     ("a-lemmas-facts-are-the-questions", M, "        self.lemma_facts.insert(hash.to_string(), read.facts);",
      "        self.facts.extend(read.facts.iter().copied());\n        self.lemma_facts.insert(hash.to_string(), read.facts);"),
+    ("the-translate-command-prints-no-proof", GATE, "say(translated.trim_end());",
+     'let _ = translated;\n    say("");'),
+    ("the-judge-command-accepts-whatever-it-reads", GATE,
+     'Err(refusal) => say(&format!("refused {} {}", refusal.command, reason_word(refusal.why))),',
+     'Err(_) => say("accepted"),'),
     ("token-for-any-checker", M, "(self.obligation == obligation && self.checker == this_checker()).then_some(self.token)",
      "(self.obligation == obligation).then_some(self.token)"),
 ]
