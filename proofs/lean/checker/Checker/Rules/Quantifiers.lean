@@ -3,110 +3,175 @@ import Checker.Rules.Clauses
 /-!
 # Quantifiers
 
-A binder here takes one variable. A binder over several, as the Rust terms have, is nested here. A
-skolem constant, which the Rust terms call a witness, is the term `choose x. ¬ G`, which says what it
-stands for, so `skolemize` is an ordinary rule that needs nothing fresh.
+A quantifier here takes a list of variables and a skolem is a `witness` of a closed `forall`, as in the
+Rust terms, so each rule says what its row in `apply.rs` says, over any number of variables.
 -/
 
 namespace Checker
 
+open Classical
+
 section Lemmas
 
-variable {sig : Signature} {m : Model sig} {env : Env m}
+variable {sig : Signature} {m : Model sig}
 
-/-- A witness of `¬ G` is what `choose x. ¬ G` picks. -/
-theorem holds_choose_witness {x : Var} {g : Term}
-    (h : ∃ a, HasSort sig a x.ty ∧ ¬ Holds m (env.set x a) g) :
-    ¬ Holds m (env.set x (eval m (.bind .choose x (.not g)) env)) g := by
-  have hw : ∃ a, HasSort sig a x.ty ∧ (eval m (.not g) (env.set x a)).asBool = true := by
-    obtain ⟨a, ha, hn⟩ := h
-    exact ⟨a, ha, by simpa [Holds] using hn⟩
-  simp only [eval_bind, binderMeaning, dite_eq_left_of_eq_true (eq_true hw)]
-  have := (Classical.choose_spec hw).2
-  simpa [Holds] using this
+/-- Giving each variable the value a function gives it. -/
+theorem Env.setAll_map (env : Env m) (g : Var → Value m.carrier) {x : Var} :
+    ∀ {vs : List Var}, x ∈ vs → env.setAll vs (vs.map g) x = g x
+  | [], h => by simp at h
+  | v :: vs, h => by
+      simp only [List.map_cons, Env.setAll]
+      by_cases hx : x = v
+      · subst hx; simp
+      · rw [Env.set_other _ _ hx]
+        simp only [List.mem_cons, hx, false_or] at h
+        exact Env.setAll_map env g h
+
+/-- Values of a sorted environment have their variables' sorts. -/
+theorem allSorted_map {env : Env m} (hEnv : env.Sorted) {vs : List Var}
+    (hd : ∀ v ∈ vs, sig.declared v.ty = true) : m.AllSorted (vs.map env) (vs.map (·.ty)) := by
+  induction vs with
+  | nil => exact .nil
+  | cons v vs ih =>
+      simp only [List.mem_cons, forall_eq_or_imp] at hd
+      exact .cons (hEnv v hd.1) (ih hd.2)
+
+theorem declared_of_bindsWell' {vs : List Var} (h : bindsWell sig vs = true) :
+    ∀ v ∈ vs, sig.declared v.ty = true := by
+  simp only [bindsWell, Bool.and_eq_true, List.all_eq_true] at h
+  exact h.2
 
 end Lemmas
 
-/-- Puts the terms in for the variables of nested `forall`s, one at a time. -/
-def instantiateAll (sig : Signature) : List Term → Term → Option Term
-  | [], f => some f
-  | t :: ts, f =>
-      match f with
-      | .forall_ x body =>
-          if sortOf sig t = some x.ty then
-            (Term.subst x t body).bind (instantiateAll sig ts)
-          else none
-      | _ => none
+/-! ## `instantiate` -/
 
-theorem holds_instantiateAll {sig : Signature} {m : Model sig} {env : Env m} (hEnv : env.Sorted) :
-    ∀ {ts : List Term} {f c : Term}, instantiateAll sig ts f = some c →
-      Holds m env f → Holds m env c
-  | [], f, c, h, hf => by
-      simp only [instantiateAll, Option.some.injEq] at h; subst h; exact hf
-  | t :: ts, f, c, h, hf => by
-      simp only [instantiateAll] at h
-      split at h
-      · rename_i x body
-        split at h
-        · rename_i hsort
-          simp only [Option.bind_eq_some_iff] at h
-          obtain ⟨b, hb, hrest⟩ := h
-          rw [holds_forall] at hf
-          have hval := hf _ (eval_sorted m hEnv t hsort)
-          refine holds_instantiateAll hEnv hrest ?_
-          simp only [Holds] at hval ⊢
-          rw [eval_subst x t body b env hb]
-          exact hval
-        · simp at h
-      · simp at h
+/-- Every term has its variable's sort. -/
+def fitsVars (sig : Signature) : List Var → List Term → Bool
+  | [], [] => true
+  | v :: vs, t :: ts => sortOf sig t == some v.ty && fitsVars sig vs ts
+  | _, _ => false
 
-/-- `∀ x. P x` gives `P t`, for terms `t` of the variables' sorts. -/
+theorem allSorted_of_fitsVars {sig : Signature} {m : Model sig} {env : Env m} (hEnv : env.Sorted) :
+    ∀ {vs : List Var} {ts : List Term}, fitsVars sig vs ts = true →
+      m.AllSorted (ts.map (eval m · env)) (vs.map (·.ty))
+  | [], [], _ => .nil
+  | [], _ :: _, h | _ :: _, [], h => by simp [fitsVars] at h
+  | _ :: _, t :: _, h => by
+      simp only [fitsVars, Bool.and_eq_true, beq_iff_eq] at h
+      exact .cons (eval_sorted m hEnv t h.1) (allSorted_of_fitsVars hEnv h.2)
+
+/-- `∀ xs. P xs` gives `P ts`, for terms `ts` of the variables' sorts. -/
 def instantiate : RuleFn
-  | sig, [f], [.list ts] => instantiateAll sig ts f
+  | sig, [.forall_ vs body], [.list ts] =>
+      if fitsVars sig vs ts then Term.subst (vs.zip ts) body else none
   | _, _, _ => none
 
 theorem instantiate_is_sound : Sound instantiate := by
   intro sig premises args c h hs hc m env hEnv hp
   unfold instantiate at h
   split at h
-  · simp only [List.mem_singleton, forall_eq] at hp
-    exact holds_instantiateAll hEnv h hp
+  · rename_i vs body ts
+    split at h
+    · rename_i hfit
+      simp only [List.mem_singleton, forall_eq, holds_forall] at hp
+      have hval := hp _ (allSorted_of_fitsVars hEnv hfit)
+      simp only [Holds] at hval ⊢
+      rw [eval_subst _ body c env h, valuesOf_zip]
+      exact hval
+    · simp at h
   · simp at h
 
-/-- `¬ ∀ x. G x` gives `¬ G k`, where `k` is `choose x. ¬ G x`. -/
+/-! ## `skolemize` -/
+
+/-- The witnesses of a `forall`, one per variable. -/
+def witnessesOf (q : Term) (vs : List Var) : List Term :=
+  (List.range vs.length).map (.witness q ·)
+
+section Skolem
+
+variable {sig : Signature} {m : Model sig}
+
+/-- A formula's truth at values for its variables, when all its free variables are among them. -/
+theorem eval_of_closed {vs : List Var} {body : Term}
+    (hclosed : (Term.freeVars (.forall_ vs body)).isEmpty = true) (e₁ e₂ : Env m)
+    {as : List (Value m.carrier)} (has : as.length = vs.length) :
+    eval m body (e₁.setAll vs as) = eval m body (e₂.setAll vs as) := by
+  apply eval_congr
+  intro x hx
+  have hxv : x ∈ vs := by
+    apply Classical.byContradiction
+    intro hn
+    simp only [Term.freeVars, List.isEmpty_iff, List.filter_eq_nil_iff] at hclosed
+    have := hclosed x hx
+    simp [hn] at this
+  exact Env.setAll_mem _ _ has hxv
+
+/-- Each witness of a false `forall` is its place in one list of values that makes the body false. -/
+theorem witnesses_value {vs : List Var} {body : Term} (env : Env m)
+    (hclosed : (Term.freeVars (.forall_ vs body)).isEmpty = true)
+    (hfalse : ¬ ∀ as, m.AllSorted as (vs.map (·.ty)) → Holds m (env.setAll vs as) body) :
+    ∃ as, m.AllSorted as (vs.map (·.ty)) ∧ ¬ Holds m (env.setAll vs as) body ∧
+      (witnessesOf (.forall_ vs body) vs).map (eval m · env) = as := by
+  have hexists : ∃ as, m.AllSorted as (vs.map (·.ty)) ∧
+      (eval m body (m.someEnv.setAll vs as)).asBool = false := by
+    simp only [Classical.not_forall] at hfalse
+    obtain ⟨as, has, hn⟩ := hfalse
+    refine ⟨as, has, ?_⟩
+    rw [eval_of_closed hclosed m.someEnv env (AllSorted.length_eq has)]
+    simpa [Holds] using hn
+  refine ⟨Classical.choose hexists, (Classical.choose_spec hexists).1, ?_, ?_⟩
+  · have hspec := Classical.choose_spec hexists
+    rw [Holds, eval_of_closed hclosed env m.someEnv (AllSorted.length_eq hspec.1), hspec.2]
+    simp
+  · have hlen := AllSorted.length_eq (Classical.choose_spec hexists).1
+    apply List.ext_getElem?
+    intro i
+    by_cases hi : i < vs.length
+    · have hi' : i < (Classical.choose hexists).length := by omega
+      simp [witnessesOf, hi, hi', eval, witnessMeaning, hexists]
+    · have hi' : ¬ i < (Classical.choose hexists).length := by omega
+      simp [witnessesOf, hi, List.getElem?_eq_none (Nat.le_of_not_lt hi')]
+
+end Skolem
+
+/-- `¬ ∀ xs. G xs` gives `¬ G ks`, where each `k` is a witness of that closed `forall`. -/
 def skolemize : RuleFn
-  | _, [.not (.forall_ x g)], [] =>
-      (Term.subst x (.bind .choose x (.not g)) g).map .not
+  | _, [.not (.forall_ vs g)], _ =>
+      if (Term.freeVars (.forall_ vs g)).isEmpty then
+        Term.subst (vs.zip (witnessesOf (.forall_ vs g) vs)) (.not g)
+      else none
   | _, _, _ => none
 
 theorem skolemize_is_sound : Sound skolemize := by
   intro sig premises args c h hs hc m env hEnv hp
   unfold skolemize at h
   split at h
-  · rename_i x g
-    simp only [Option.map_eq_some_iff] at h
-    obtain ⟨g', hg', rfl⟩ := h
-    simp only [List.mem_singleton, forall_eq, holds_not, holds_forall, Classical.not_forall,
-      exists_prop] at hp
-    rw [holds_not]
-    simp only [Holds]
-    rw [eval_subst x _ g g' env hg']
-    exact holds_choose_witness hp
+  · rename_i vs g
+    split at h
+    · rename_i hclosed
+      simp only [List.mem_singleton, forall_eq, holds_not, holds_forall] at hp
+      obtain ⟨as, _, hn, hvalues⟩ := witnesses_value env hclosed hp
+      simp only [Holds]
+      rw [eval_subst _ _ c env h, valuesOf_zip, hvalues]
+      simpa [Holds] using hn
+    · simp at h
   · simp at h
+
+/-! ## Rules that give an equation they are handed -/
 
 /-- `purify t = t` -/
 def skolemIntro : RuleFn
-  | _, [], [.purify t] => some (.eq (.purify t) t)
+  | _, _, [.purify t] => some (.eq (.purify t) t)
   | _, _, _ => none
 
 theorem skolemIntro_is_sound : Sound skolemIntro := by
   open_rule skolemIntro
   simp
 
-/-- `(∃ x. F) = ¬ ∀ x. ¬ F` -/
+/-- `(∃ xs. F) = ¬ ∀ xs. ¬ F` -/
 def existsElim : RuleFn
-  | _, [], [.eq (.exists_ x f) r] =>
-      if r = .not (.forall_ x (.not f)) then some (.eq (.exists_ x f) r) else none
+  | _, _, [.eq (.exists_ vs f) r] =>
+      if r = .not (.forall_ vs (.not f)) then some (.eq (.exists_ vs f) r) else none
   | _, _, _ => none
 
 theorem existsElim_is_sound : Sound existsElim := by
@@ -118,10 +183,10 @@ theorem existsElim_is_sound : Sound existsElim := by
     simp [holds_exists, holds_forall]
   · simp at h
 
-/-- `(∀ x. f₁ ∧ … ∧ fₙ) = (∀ x. f₁) ∧ … ∧ (∀ x. fₙ)` -/
+/-- `(∀ xs. f₁ ∧ … ∧ fₙ) = (∀ xs. f₁) ∧ … ∧ (∀ xs. fₙ)` -/
 def quantMiniscopeAnd : RuleFn
-  | _, [], [.eq (.forall_ x (.and fs)) r] =>
-      if r = .and (fs.map (.forall_ x)) then some (.eq (.forall_ x (.and fs)) r) else none
+  | _, _, [.eq (.forall_ vs (.and fs)) r] =>
+      if r = .and (fs.map (.forall_ vs)) then some (.eq (.forall_ vs (.and fs)) r) else none
   | _, _, _ => none
 
 theorem quantMiniscopeAnd_is_sound : Sound quantMiniscopeAnd := by
@@ -135,27 +200,42 @@ theorem quantMiniscopeAnd_is_sound : Sound quantMiniscopeAnd := by
     exact ⟨fun h f hf a ha => h a ha f hf, fun h a ha f hf => h f hf a ha⟩
   · simp at h
 
-/-- A quantifier body's first literal, if it is `x ≠ t`, and what is left of the body. -/
-def splitDisequality : Term → Option (Term × Term)
-  | .not (.eq (.var y) t) => some (.not (.eq (.var y) t), .false_)
-  | .or (.not (.eq (.var y) t) :: rest) => some (.not (.eq (.var y) t), clauseOf rest)
-  | _ => none
+/-! ## `quant-var-elim-eq` -/
+
+/-- A quantifier body's first literal, and what is left of the body. -/
+def firstLiteral : Term → Term × Term
+  | .or (first :: rest) => (first, clauseOf rest)
+  | body => (body, .false_)
+
+theorem holds_firstLiteral {sig : Signature} {m : Model sig} {env : Env m} (body : Term) :
+    Holds m env body ↔ Holds m env (firstLiteral body).1 ∨ Holds m env (firstLiteral body).2 := by
+  unfold firstLiteral
+  split
+  · simp [holds_clauseOf]
+  · simp
 
 /-- `(∀ x. x ≠ t ∨ F x) = F t` when `x` is not free in `t`: only `x = t` has anything to say. -/
 def quantVarElimEq : RuleFn
-  | sig, [], [.eq (.forall_ x body) r] =>
-      match body with
-      | .not (.eq (.var y) t) =>
-          if y = x ∧ Term.hasFree x t = false ∧ sortOf sig t = some x.ty ∧ r = .false_ then
-            some (.eq (.forall_ x body) r)
-          else none
-      | .or (.not (.eq (.var y) t) :: rest) =>
+  | sig, _, [.eq (.forall_ [x] body) r] =>
+      match firstLiteral body with
+      | (.not (.eq (.var y) t), remaining) =>
           if y = x ∧ Term.hasFree x t = false ∧ sortOf sig t = some x.ty ∧
-              Term.subst x t (clauseOf rest) = some r then
-            some (.eq (.forall_ x body) r)
+              Term.subst [(x, t)] remaining = some r then
+            some (.eq (.forall_ [x] body) r)
           else none
       | _ => none
   | _, _, _ => none
+
+theorem holds_forall_one {sig : Signature} {m : Model sig} {env : Env m} (x : Var) (b : Term) :
+    Holds m env (.forall_ [x] b) ↔ ∀ a, m.Sorted a x.ty → Holds m (env.set x a) b := by
+  rw [holds_forall]
+  constructor
+  · exact fun h a ha => h [a] (.cons ha .nil)
+  · intro h as has
+    cases has with
+    | cons ha hnil =>
+        cases hnil
+        exact h _ ha
 
 theorem quantVarElimEq_is_sound : Sound quantVarElimEq := by
   intro sig premises args c h hs hc m env hEnv hp
@@ -163,140 +243,437 @@ theorem quantVarElimEq_is_sound : Sound quantVarElimEq := by
   split at h
   · rename_i x body r
     split at h
-    · rename_i y t
-      split at h
-      · simp only [Option.some.injEq] at h; subst h
-        rename_i hcond
-        obtain ⟨rfl, hfree, hsort, rfl⟩ := hcond
-        apply holds_eq_of_iff rfl rfl
-        simp only [holds_forall, holds_bool, Bool.false_eq_true, iff_false, Classical.not_forall,
-          holds_not, holds_eq, eval_var, Env.set_same, Classical.not_not, exists_prop]
-        exact ⟨eval m t env, eval_sorted m hEnv t hsort, by
-          rw [eval_set_not_free y _ t env hfree]⟩
-      · simp at h
-    · rename_i y t rest
+    · rename_i y t remaining hfirst
       split at h
       · simp only [Option.some.injEq] at h; subst h
         rename_i hcond
         obtain ⟨rfl, hfree, hsort, hr⟩ := hcond
         obtain ⟨ty, hl, hrs⟩ := sortOf_eq_inv hc
-        obtain rfl := sortOf_forall_inv hl
+        obtain ⟨rfl, -, -⟩ := sortOf_quant_inv hl
         rw [holds_eq]
         apply value_eq_of_holds_iff m hEnv hl hrs
-        have hval : Holds m env r ↔ Holds m (env.set y (eval m t env)) (clauseOf rest) := by
-          simp only [Holds]; rw [eval_subst y t _ r env hr]
-        rw [hval, holds_clauseOf, holds_forall]
+        have hval : Holds m env r ↔ Holds m (env.set y (eval m t env)) remaining := by
+          simp only [Holds]
+          rw [eval_subst [(y, t)] remaining r env hr]
+          have := valuesOf_zip (m := m) env [y] [t]
+          simp only [List.zip_cons_cons, List.zip_nil_right, List.map_cons, List.map_nil,
+            Env.setAll] at this
+          rw [this]
+        rw [hval, holds_forall_one]
+        have hbody (a : Value m.carrier) : Holds m (env.set y a) body ↔
+            a ≠ eval m t env ∨ Holds m (env.set y a) remaining := by
+          rw [holds_firstLiteral body, hfirst]
+          simp only [holds_not, holds_eq, eval_var, Env.set_same, eval_set_not_free y _ t env hfree]
         constructor
         · intro hall
-          have := hall _ (eval_sorted m hEnv t hsort)
-          simp only [holds_or, List.mem_cons, exists_eq_or_imp, holds_not, holds_eq, eval_var,
-            Env.set_same, eval_set_not_free y _ t env hfree, not_true_eq_false, false_or] at this
-          exact this
-        · rintro ⟨f, hf, hft⟩ a ha
-          simp only [holds_or, List.mem_cons, exists_eq_or_imp, holds_not, holds_eq, eval_var,
-            Env.set_same, eval_set_not_free y _ t env hfree]
+          have := (hbody _).1 (hall _ (eval_sorted m hEnv t hsort))
+          simpa using this
+        · intro hrem a _
+          rw [hbody]
           by_cases hae : a = eval m t env
-          · subst hae; exact .inr ⟨f, hf, hft⟩
+          · subst hae; exact .inr hrem
           · exact .inl hae
       · simp at h
     · simp at h
   · simp at h
 
-/-- A binder's meaning depends on its variable only through the variable's sort. -/
-theorem binderMeaning_sort {sig : Signature} {m : Model sig} (q : Binder) {x y : Var}
-    (h : y.ty = x.ty) (f : Value m.carrier → Value m.carrier) :
-    binderMeaning m q x f = binderMeaning m q y f := by
-  cases x; cases y; simp only at h; subst h; cases q <;> rfl
+/-! ## `alpha_equiv` -/
 
-/-- Renaming a bound variable: `(Q x. B x) = (Q y. B y)`, for `y` of `x`'s sort and not free in `B`.
-This is `alpha_equiv` on the outermost binder, which is as far as this one reads. -/
+/-- What renaming makes of a variable. -/
+def renameVar (ρ : List (Var × Var)) (v : Var) : Var := (ρ.lookup v).getD v
+
+mutual
+  /-- A term with each occurrence of the variables in `ρ` renamed, their binders too. Renaming to a
+  variable bound anywhere in the term is refused, so nothing can be captured. -/
+  def renamed (ρ : List (Var × Var)) : Term → Option Term
+    | .var v => some (.var (renameVar ρ v))
+    | .bool b => some (.bool b)
+    | .int n => some (.int n)
+    | .witness f i => some (.witness f i)
+    | .app h args => (renamedList ρ args).map (.app h)
+    | .quant q vs body =>
+        if vs.any fun v => ρ.any (·.2 == v) then none
+        else (renamed ρ body).map (.quant q (vs.map (renameVar ρ)))
+
+  def renamedList (ρ : List (Var × Var)) : List Term → Option (List Term)
+    | [] => some []
+    | t :: ts =>
+        match renamed ρ t, renamedList ρ ts with
+        | some t', some ts' => some (t' :: ts')
+        | _, _ => none
+end
+
+/-- The variables a list of terms is, if it is only variables. -/
+def varsOf : List Term → Option (List Var)
+  | [] => some []
+  | .var v :: ts => (varsOf ts).map (v :: ·)
+  | _ :: _ => none
+
+/-- A renaming of distinct variables to distinct variables of their sorts. -/
+structure GoodRenaming (ρ : List (Var × Var)) : Prop where
+  sameSort : ∀ p ∈ ρ, p.2.ty = p.1.ty
+  oneToOne : ∀ p ∈ ρ, ∀ q ∈ ρ, p.2 = q.2 → p.1 = q.1
+  functional : ∀ p ∈ ρ, ρ.lookup p.1 = some p.2
+
+section Renaming
+
+variable {sig : Signature} {m : Model sig} {ρ : List (Var × Var)}
+
+theorem renameVar_of_mem (h : GoodRenaming ρ) {p : Var × Var} (hp : p ∈ ρ) :
+    renameVar ρ p.1 = p.2 := by
+  simp [renameVar, h.functional p hp]
+
+theorem renameVar_of_lookup_none {v : Var} (hn : ρ.lookup v = none) : renameVar ρ v = v := by
+  simp [renameVar, hn]
+
+theorem renameVar_ty (h : GoodRenaming ρ) (v : Var) : (renameVar ρ v).ty = v.ty := by
+  cases hl : ρ.lookup v with
+  | none => rw [renameVar_of_lookup_none hl]
+  | some w =>
+      have hmem := mem_of_lookup hl
+      have := renameVar_of_mem h hmem
+      simp only at this
+      rw [this]
+      exact h.sameSort _ hmem
+
+/-- Two variables with one new name are one variable, if neither of the two is a new name itself, or
+each is renamed. -/
+theorem renameVar_inj (h : GoodRenaming ρ) {u v : Var} (hu : ∀ p ∈ ρ, p.2 ≠ u)
+    (hv : ∀ p ∈ ρ, p.2 ≠ v) (he : renameVar ρ u = renameVar ρ v) : u = v := by
+  cases hlu : ρ.lookup u with
+  | none =>
+      cases hlv : ρ.lookup v with
+      | none =>
+          rw [renameVar_of_lookup_none hlu, renameVar_of_lookup_none hlv] at he
+          exact he
+      | some w =>
+          have hmem := mem_of_lookup hlv
+          rw [renameVar_of_lookup_none hlu, renameVar_of_mem h hmem] at he
+          exact (hu _ hmem he.symm).elim
+  | some w =>
+      have hmem := mem_of_lookup hlu
+      cases hlv : ρ.lookup v with
+      | none =>
+          rw [renameVar_of_mem h hmem, renameVar_of_lookup_none hlv] at he
+          exact (hv _ hmem he).elim
+      | some w' =>
+          have hmem' := mem_of_lookup hlv
+          rw [renameVar_of_mem h hmem, renameVar_of_mem h hmem'] at he
+          exact h.oneToOne _ hmem _ hmem' he
+
+/-- Giving the new names their values is giving the old names theirs. -/
+theorem setAll_renamed (h : GoodRenaming ρ) (e₁ e₂ : Env m) {x : Var} :
+    ∀ {vs : List Var} {as : List (Value m.carrier)}, as.length = vs.length →
+      (∀ v ∈ vs, ∀ p ∈ ρ, p.2 ≠ v) → x ∈ vs →
+      e₂.setAll (vs.map (renameVar ρ)) as (renameVar ρ x) = e₁.setAll vs as x
+  | [], _, _, _, hx => by simp at hx
+  | _ :: _, [], hl, _, _ => by simp at hl
+  | v :: vs, a :: as, hl, hno, hx => by
+      simp only [List.map_cons, Env.setAll]
+      by_cases hxv : x = v
+      · subst hxv; simp
+      · have hxin : x ∈ vs := by simpa [hxv] using hx
+        have hne : renameVar ρ x ≠ renameVar ρ v := fun he =>
+          hxv (renameVar_inj h (hno x (by simp [hxin])) (hno v (by simp)) he)
+        rw [Env.set_other _ _ hne, Env.set_other _ _ hxv]
+        simp only [List.length_cons, Nat.add_right_cancel_iff] at hl
+        exact setAll_renamed h e₁ e₂ hl (fun w hw => hno w (by simp [hw])) hxin
+
+mutual
+  /-- A renamed term has the term's value, when the new environment gives each new name what the old
+  one gave the old name. -/
+  theorem eval_renamed (h : GoodRenaming ρ) : ∀ (t t' : Term) (e₁ e₂ : Env m), renamed ρ t = some t' →
+      (∀ y ∈ Term.freeVars t, ∀ p ∈ ρ, p.2 ≠ y) →
+      (∀ x ∈ Term.freeVars t, e₁ x = e₂ (renameVar ρ x)) → eval m t e₁ = eval m t' e₂
+    | .var v, t', e₁, e₂, hr, _, hx => by
+        simp only [renamed, Option.some.injEq] at hr; subst hr
+        simpa using hx v (by simp [Term.freeVars])
+    | .bool _, t', _, _, hr, _, _ | .int _, t', _, _, hr, _, _ => by
+        simp only [renamed, Option.some.injEq] at hr; subst hr; simp
+    | .witness _ _, t', _, _, hr, _, _ => by
+        simp only [renamed, Option.some.injEq] at hr; subst hr
+        exact eval_witness _ _ _ _
+    | .app f args, t', e₁, e₂, hr, hno, hx => by
+        simp only [renamed, Option.map_eq_some_iff] at hr
+        obtain ⟨args', hargs, rfl⟩ := hr
+        simp only [Term.freeVars] at hno hx
+        simp only [eval, evalList_renamed h args args' e₁ e₂ hargs hno hx]
+    | .quant q vs body, t', e₁, e₂, hr, hno, hx => by
+        simp only [renamed] at hr
+        split at hr
+        · simp at hr
+        · rename_i hbound
+          simp only [Option.map_eq_some_iff] at hr
+          obtain ⟨body', hbody, rfl⟩ := hr
+          have hvs : ∀ v ∈ vs, ∀ p ∈ ρ, p.2 ≠ v := by
+            intro v hv p hp he
+            apply hbound
+            simp only [List.any_eq_true, beq_iff_eq]
+            exact ⟨v, hv, p, hp, he⟩
+          have hsorts : (vs.map (renameVar ρ)).map (·.ty) = vs.map (·.ty) := by
+            simp [Function.comp_def, renameVar_ty h]
+          simp only [eval]
+          have hsameq : ∀ f : List (Value m.carrier) → Value m.carrier,
+              quantMeaning m q vs f = quantMeaning m q (vs.map (renameVar ρ)) f := by
+            intro f
+            cases q <;> simp only [quantMeaning, hsorts]
+          rw [hsameq]
+          apply quantMeaning_congr
+          intro as has
+          rw [hsorts] at has
+          have hlen := AllSorted.length_eq has
+          apply eval_renamed h body body' _ _ hbody
+          · intro y hy p hp he
+            by_cases hyv : y ∈ vs
+            · exact hvs y hyv p hp he
+            · exact hno y (by simp [Term.freeVars, hy, hyv]) p hp he
+          · intro x hxb
+            by_cases hxv : x ∈ vs
+            · exact (setAll_renamed h e₁ e₂ hlen hvs hxv).symm
+            · have hfree : x ∈ Term.freeVars (.quant q vs body) := by
+                simp [Term.freeVars, hxb, hxv]
+              rw [Env.setAll_not_mem _ hxv, Env.setAll_not_mem]
+              · exact hx x hfree
+              · intro hin
+                simp only [List.mem_map] at hin
+                obtain ⟨v, hv, hev⟩ := hin
+                exact hxv ((renameVar_inj h (hvs v hv) (hno x hfree) hev) ▸ hv)
+
+  theorem evalList_renamed (h : GoodRenaming ρ) : ∀ (ts ts' : List Term) (e₁ e₂ : Env m),
+      renamedList ρ ts = some ts' →
+      (∀ y ∈ Term.freeVarsList ts, ∀ p ∈ ρ, p.2 ≠ y) →
+      (∀ x ∈ Term.freeVarsList ts, e₁ x = e₂ (renameVar ρ x)) →
+      evalList m ts e₁ = evalList m ts' e₂
+    | [], ts', _, _, hr, _, _ => by
+        simp only [renamedList, Option.some.injEq] at hr; subst hr; simp [evalList]
+    | t :: ts, ts', e₁, e₂, hr, hno, hx => by
+        simp only [renamedList] at hr
+        split at hr
+        · rename_i t1 ts1 h1 h2
+          simp only [Option.some.injEq] at hr; subst hr
+          simp only [Term.freeVarsList, List.mem_append, or_imp, forall_and] at hno hx
+          simp only [evalList, eval_renamed h t t1 e₁ e₂ h1 hno.1 hx.1,
+            evalList_renamed h ts ts1 e₁ e₂ h2 hno.2 hx.2]
+        · simp at hr
+end
+
+end Renaming
+
+/-- Whether the variables pair up as a renaming may. -/
+def renames (froms tos : List Var) (t : Term) : Bool :=
+  froms.map (·.ty) == tos.map (·.ty) && distinctVars froms && distinctVars tos &&
+    froms.all (!Term.hasFree · t) && tos.all (!Term.hasFree · t)
+
+theorem mem_of_mem_zip_fst {α β : Type} {as : List α} {bs : List β} {p : α × β}
+    (h : p ∈ as.zip bs) : p.1 ∈ as := (List.of_mem_zip h).1
+
+theorem mem_of_mem_zip_snd {α β : Type} {as : List α} {bs : List β} {p : α × β}
+    (h : p ∈ as.zip bs) : p.2 ∈ bs := (List.of_mem_zip h).2
+
+/-- Distinct variables paired with distinct variables of their sorts are a good renaming. -/
+theorem goodRenaming_zip : ∀ {froms tos : List Var}, froms.map (·.ty) = tos.map (·.ty) →
+    distinctVars froms = true → distinctVars tos = true → GoodRenaming (froms.zip tos)
+  | [], tos, _, _, _ => ⟨by simp, by simp, by simp⟩
+  | _ :: _, [], hsorts, _, _ => by simp at hsorts
+  | f :: froms, g :: tos, hsorts, hf, hg => by
+      simp only [List.map_cons, List.cons.injEq] at hsorts
+      simp only [distinctVars, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem,
+        decide_eq_false_iff_not] at hf hg
+      have ih := goodRenaming_zip hsorts.2 hf.2 hg.2
+      simp only [List.zip_cons_cons]
+      refine ⟨?_, ?_, ?_⟩
+      · intro p hp
+        simp only [List.mem_cons] at hp
+        rcases hp with rfl | hp
+        · exact hsorts.1.symm
+        · exact ih.sameSort p hp
+      · intro p hp q hq he
+        simp only [List.mem_cons] at hp hq
+        rcases hp with rfl | hp <;> rcases hq with rfl | hq
+        · rfl
+        · have hin := mem_of_mem_zip_snd hq
+          simp only at he
+          rw [← he] at hin
+          exact (hg.1 hin).elim
+        · have hin := mem_of_mem_zip_snd hp
+          simp only at he
+          rw [he] at hin
+          exact (hg.1 hin).elim
+        · exact ih.oneToOne p hp q hq he
+      · intro p hp
+        simp only [List.mem_cons] at hp
+        rcases hp with rfl | hp
+        · simp
+        · have hne : p.1 ≠ f := fun he => hf.1 (he ▸ mem_of_mem_zip_fst hp)
+          have : (p.1 == f) = false := by simp [hne]
+          simp only [List.lookup, this]
+          exact ih.functional p hp
+
+/-- Renaming bound variables: `t = t'`, where `t'` is `t` with the variables `froms`, none free in `t`,
+renamed to the variables `tos`, none free in `t`. -/
 def alphaEquiv : RuleFn
-  | _, [], [.bind q x body, .list [.var x'], .list [.var y]] =>
-      if x' = x ∧ y.ty = x.ty ∧ Term.hasFree y body = false then
-        (Term.subst x (.var y) body).map fun b => .eq (.bind q x body) (.bind q y b)
-      else none
+  | _, _, [t, .list froms, .list tos] =>
+      match varsOf froms, varsOf tos with
+      | some fs, some gs =>
+          if renames fs gs t then (renamed (fs.zip gs) t).map (.eq t) else none
+      | _, _ => none
   | _, _, _ => none
 
 theorem alphaEquiv_is_sound : Sound alphaEquiv := by
   intro sig premises args c h hs hc m env hEnv hp
   unfold alphaEquiv at h
   split at h
-  · rename_i q x body x' y
+  · rename_i t froms tos
     split at h
-    · simp only [Option.map_eq_some_iff] at h
-      obtain ⟨b, hb, rfl⟩ := h
-      rename_i hcond
-      obtain ⟨_, hty, hfree⟩ := hcond
-      simp only [holds_eq, eval_bind]
-      have hbody : (fun a => eval m body (env.set x a)) = fun a => eval m b (env.set y a) := by
-        funext a
-        rw [eval_subst x (.var y) body b _ hb]
-        simp only [eval_var, Env.set_same]
-        by_cases hxy : x = y
-        · subst hxy; rw [Env.set_twice]
-        · rw [Env.set_comm env (Ne.symm hxy)]
-          exact (eval_set_not_free y a body _ hfree).symm
-      rw [hbody]
-      exact binderMeaning_sort q hty _
+    · rename_i fs gs _ _
+      split at h
+      · rename_i hren
+        simp only [renames, Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
+          Bool.not_eq_true'] at hren
+        obtain ⟨⟨⟨⟨hsorts, hdf⟩, hdg⟩, hff⟩, hfg⟩ := hren
+        simp only [Option.map_eq_some_iff] at h
+        obtain ⟨t', ht', rfl⟩ := h
+        rw [holds_eq]
+        have hgood := goodRenaming_zip hsorts hdf hdg
+        apply eval_renamed hgood t t' env env ht'
+        · intro y hy p hp he
+          have := hfg _ (mem_of_mem_zip_snd hp)
+          rw [he] at this
+          simp [Term.hasFree, hy] at this
+        · intro x hx
+          have hn : (fs.zip gs).lookup x = none := by
+            cases hl : (fs.zip gs).lookup x with
+            | none => rfl
+            | some w =>
+                have := hff _ (mem_of_mem_zip_fst (mem_of_lookup hl))
+                simp [Term.hasFree, hx] at this
+          rw [renameVar_of_lookup_none hn]
+      · simp at h
     · simp at h
   · simp at h
 
-/-- Dropping a variable a body doesn't use: `(Q x. F) = F`. A sort always has a value, so `Q` makes
-no difference. A variable the body does use stays, and the two sides are one term. -/
+/-! ## `quant-unused-vars` -/
+
+/-- A quantifier over the variables its body uses, or the body if it uses none. -/
+def withoutUnused (q : Quantifier) (vs : List Var) (f : Term) : Term :=
+  let used := vs.filter (Term.hasFree · f)
+  if used.isEmpty then f else .quant q used f
+
+/-- Dropping variables a body doesn't use: `(Q xs. F) = (Q ys. F)` with `ys` those of `xs` that `F`
+uses, or `= F` if it uses none. A sort always has a value, so a variable with no use makes no
+difference. -/
 def quantUnusedVars : RuleFn
-  | sig, [], [.eq (.bind q x f) r] =>
-      match q with
-      | .choose => none
-      | _ =>
-          if Term.hasFree x f then
-            if r = .bind q x f then some (.eq (.bind q x f) r) else none
-          else if r = f ∧ sig.declared x.ty ∧ sortOf sig f = some .bool then
-            some (.eq (.bind q x f) r)
-          else none
+  | _, _, [.eq (.quant q vs f) r] =>
+      if r = withoutUnused q vs f then some (.eq (.quant q vs f) r) else none
   | _, _, _ => none
+
+section Unused
+
+variable {sig : Signature} {m : Model sig} {env : Env m}
+
+/-- Going from values for all the variables to values for those a body uses. -/
+theorem unused_forward {vs : List Var} {f : Term} (hEnv : env.Sorted)
+    (hd : ∀ v ∈ vs, sig.declared v.ty = true) {as : List (Value m.carrier)}
+    (has : m.AllSorted as (vs.map (·.ty))) :
+    let used := vs.filter (Term.hasFree · f)
+    ∃ bs, m.AllSorted bs (used.map (·.ty)) ∧
+      eval m f (env.setAll used bs) = eval m f (env.setAll vs as) := by
+  intro used
+  have hsorted := hEnv.setAll has
+  refine ⟨used.map (env.setAll vs as), allSorted_map hsorted fun v hv => hd v (List.mem_filter.1 hv).1, ?_⟩
+  apply eval_congr
+  intro x hx
+  by_cases hxv : x ∈ vs
+  · have hxu : x ∈ used := List.mem_filter.2 ⟨hxv, by simp [Term.hasFree, hx]⟩
+    exact Env.setAll_map env _ hxu
+  · have hxu : x ∉ used := fun hin => hxv (List.mem_filter.1 hin).1
+    rw [Env.setAll_not_mem _ hxu, Env.setAll_not_mem _ hxv]
+
+/-- Going from values for the variables a body uses to values for all of them. -/
+theorem unused_backward {vs : List Var} {f : Term} (hEnv : env.Sorted)
+    (hd : ∀ v ∈ vs, sig.declared v.ty = true) {bs : List (Value m.carrier)}
+    (hbs : m.AllSorted bs ((vs.filter (Term.hasFree · f)).map (·.ty))) :
+    ∃ as, m.AllSorted as (vs.map (·.ty)) ∧
+      eval m f (env.setAll vs as) = eval m f (env.setAll (vs.filter (Term.hasFree · f)) bs) := by
+  have hsorted := hEnv.setAll hbs
+  refine ⟨vs.map (env.setAll (vs.filter (Term.hasFree · f)) bs), allSorted_map hsorted hd, ?_⟩
+  apply eval_congr
+  intro x hx
+  by_cases hxv : x ∈ vs
+  · exact Env.setAll_map env _ hxv
+  · have hxu : x ∉ vs.filter (Term.hasFree · f) := fun hin => hxv (List.mem_filter.1 hin).1
+    rw [Env.setAll_not_mem _ hxv, Env.setAll_not_mem _ hxu]
+
+theorem holds_quant_unused (q : Quantifier) {vs : List Var} {f : Term} (hEnv : env.Sorted)
+    (hd : ∀ v ∈ vs, sig.declared v.ty = true) :
+    Holds m env (.quant q vs f) ↔
+      Holds m env (.quant q (vs.filter (Term.hasFree · f)) f) := by
+  cases q with
+  | forall_ =>
+      rw [show Term.quant .forall_ vs f = Term.forall_ vs f from rfl,
+        show Term.quant .forall_ (vs.filter (Term.hasFree · f)) f =
+          Term.forall_ (vs.filter (Term.hasFree · f)) f from rfl, holds_forall, holds_forall]
+      constructor
+      · intro hall bs hbs
+        obtain ⟨as, has, he⟩ := unused_backward hEnv hd hbs
+        have := hall as has
+        simpa only [Holds, he] using this
+      · intro hall as has
+        obtain ⟨bs, hbs, he⟩ := unused_forward hEnv hd has
+        have := hall bs hbs
+        simpa only [Holds, he] using this
+  | exists_ =>
+      rw [show Term.quant .exists_ vs f = Term.exists_ vs f from rfl,
+        show Term.quant .exists_ (vs.filter (Term.hasFree · f)) f =
+          Term.exists_ (vs.filter (Term.hasFree · f)) f from rfl, holds_exists, holds_exists]
+      constructor
+      · rintro ⟨as, has, hh⟩
+        obtain ⟨bs, hbs, he⟩ := unused_forward hEnv hd has
+        exact ⟨bs, hbs, by simpa only [Holds, he] using hh⟩
+      · rintro ⟨bs, hbs, hh⟩
+        obtain ⟨as, has, he⟩ := unused_backward hEnv hd hbs
+        exact ⟨as, has, by simpa only [Holds, he] using hh⟩
+
+/-- A quantifier over no variables says what its body says. -/
+theorem holds_quant_nil (q : Quantifier) (f : Term) :
+    Holds m env (.quant q [] f) ↔ Holds m env f := by
+  cases q with
+  | forall_ =>
+      rw [show Term.quant .forall_ [] f = Term.forall_ [] f from rfl, holds_forall]
+      constructor
+      · exact fun h => h [] .nil
+      · intro h as has
+        cases has
+        exact h
+  | exists_ =>
+      rw [show Term.quant .exists_ [] f = Term.exists_ [] f from rfl, holds_exists]
+      constructor
+      · rintro ⟨as, has, h⟩
+        cases has
+        exact h
+      · exact fun h => ⟨[], .nil, h⟩
+
+end Unused
 
 theorem quantUnusedVars_is_sound : Sound quantUnusedVars := by
   intro sig premises args c h hs hc m env hEnv hp
   unfold quantUnusedVars at h
   split at h
-  · rename_i q x f r
+  · rename_i q vs f r
     split at h
+    · simp only [Option.some.injEq] at h; subst h
+      rename_i hr
+      obtain ⟨ty, hl, hrs⟩ := sortOf_eq_inv hc
+      obtain ⟨rfl, hbinds, hf⟩ := sortOf_quant_inv hl
+      have hd := declared_of_bindsWell' hbinds
+      rw [holds_eq]
+      apply value_eq_of_holds_iff m hEnv hl hrs
+      rw [holds_quant_unused q hEnv hd, hr, withoutUnused]
+      split
+      · rename_i hempty
+        rw [List.isEmpty_iff.1 hempty, holds_quant_nil]
+      · exact Iff.rfl
     · simp at h
-    · split at h
-      · split at h
-        · simp only [Option.some.injEq] at h; subst h
-          rename_i hr; subst hr
-          simp
-        · simp at h
-      · rename_i hfree
-        split at h
-        · simp only [Option.some.injEq] at h; subst h
-          rename_i hcond
-          obtain ⟨rfl, hdecl, hsort⟩ := hcond
-          have hnf : Term.hasFree x r = false := by simpa using hfree
-          have hsomeSorted := m.someValue_sorted _ hdecl
-          have hsame (a : Value m.carrier) : Holds m (env.set x a) r ↔ Holds m env r := by
-            simp only [Holds]; rw [eval_set_not_free x a r env hnf]
-          rw [holds_eq, eval_bool_of_sort m hEnv hsort]
-          cases q with
-          | forall_ =>
-              simp only [eval_bind, binderMeaning]
-              have : (∀ a, HasSort sig a x.ty → (eval m r (env.set x a)).asBool = true) ↔
-                  (eval m r env).asBool = true := by
-                constructor
-                · exact fun hall => (hsame _).1 (hall _ hsomeSorted)
-                · exact fun hr a _ => (hsame a).2 hr
-              cases hb : (eval m r env).asBool <;> simp_all
-          | exists_ =>
-              simp only [eval_bind, binderMeaning]
-              have : (∃ a, HasSort sig a x.ty ∧ (eval m r (env.set x a)).asBool = true) ↔
-                  (eval m r env).asBool = true := by
-                constructor
-                · exact fun ⟨a, _, hr⟩ => (hsame a).1 hr
-                · exact fun hr => ⟨_, hsomeSorted, (hsame _).2 hr⟩
-              cases hb : (eval m r env).asBool <;> simp_all
-          | choose => contradiction
-        · simp at h
   · simp at h
 
 end Checker

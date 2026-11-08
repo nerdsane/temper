@@ -3,10 +3,18 @@ import Checker.Syntax
 /-!
 # What a term means
 
-A model gives each declared sort a set of elements and each declared symbol a function.
-`eval` gives a term its value in a model, and `Holds` says a formula is true there. Every
-soundness theorem in this directory is a statement about `Holds`, so this file is what
-"the claim holds" means, and a reader should check it against SMT-LIB's meaning.
+A model gives each declared sort a set of elements, each declared symbol a function, and each map sort
+the functions that are arrays of it. `eval` gives a term its value in a model, and `Holds` says a
+formula is true there. Every soundness theorem in this directory is a statement about `Holds`, so this
+file is what "the claim holds" means, and a reader should check it against SMT-LIB's meaning. The models
+here are meant to be SMT-LIB's, no fewer and no more:
+
+- a map sort is any set of functions from its keys to its values that is closed under `store`, as
+  ArraysEx says, and two maps that read alike at every key are one map, so `=` on maps is extensional;
+- a read of a field on the wrong constructor is any value of the field's sort, chosen per value read;
+- a datatype's values are its constructors over values of their fields' sorts, a map included, built
+  finitely;
+- every declared sort has a value.
 
 Evaluation is total: an ill-sorted term gets a meaningless value rather than an error. The
 checker sort-checks every formula it accepts (`Sorts.lean`), so a formula it accepts never
@@ -17,90 +25,168 @@ namespace Checker
 
 open Classical
 
-/-- A value holding no map. `elem` is an element of a declared sort. -/
-inductive Scalar (C : Name → Type) where
+/-- A value holding no map, which is what can key a map. `elem` is an element of a declared sort. -/
+inductive Key (C : Name → Type) where
   | bool (b : Bool)
   | int (n : Int)
   | elem (sort : Name) (x : C sort)
-  | data (ctor : Name) (fields : List (Scalar C))
+  | data (ctor : Name) (fields : List (Key C))
 
-/-- A value: a scalar, or a map from scalars to values, which is a total function as an SMT
-array is. -/
+/-- A value: `data` is a constructor over its fields' values, and `map` is a function from keys. -/
 inductive Value (C : Name → Type) where
-  | scalar (s : Scalar C)
-  | map (entries : Scalar C → Value C)
+  | bool (b : Bool)
+  | int (n : Int)
+  | elem (sort : Name) (x : C sort)
+  | data (ctor : Name) (fields : List (Value C))
+  | map (entries : Key C → Value C)
 
 namespace Value
 
 variable {C : Name → Type}
 
-abbrev ofBool (b : Bool) : Value C := .scalar (.bool b)
-abbrev ofInt (n : Int) : Value C := .scalar (.int n)
+abbrev ofBool (b : Bool) : Value C := .bool b
+abbrev ofInt (n : Int) : Value C := .int n
+
+/-- What a map holds at a key not of its key sort, one value so that it can't tell two maps apart. -/
+abbrev unread : Value C := .bool false
 
 def asBool : Value C → Bool
-  | .scalar (.bool b) => b
+  | .bool b => b
   | _ => false
 
 def asInt : Value C → Int
-  | .scalar (.int n) => n
+  | .int n => n
   | _ => 0
 
-def asScalar : Value C → Scalar C
-  | .scalar s => s
-  | .map _ => .bool false
-
-def read : Value C → Scalar C → Value C
+def read : Value C → Key C → Value C
   | .map entries, k => entries k
-  | .scalar _, _ => ofBool false
+  | _, _ => unread
+
+mutual
+  /-- A value as a key. A value holding a map is no key, and the sort check keeps it out. -/
+  def asKey : Value C → Key C
+    | .bool b => .bool b
+    | .int n => .int n
+    | .elem s x => .elem s x
+    | .data c fs => .data c (asKeys fs)
+    | .map _ => .bool false
+
+  def asKeys : List (Value C) → List (Key C)
+    | [] => []
+    | v :: vs => asKey v :: asKeys vs
+end
 
 @[simp] theorem asBool_ofBool (b : Bool) : (ofBool b : Value C).asBool = b := rfl
 @[simp] theorem asInt_ofInt (n : Int) : (ofInt n : Value C).asInt = n := rfl
-@[simp] theorem asScalar_scalar (s : Scalar C) : (Value.scalar s).asScalar = s := rfl
-@[simp] theorem read_map (f : Scalar C → Value C) (k : Scalar C) : (Value.map f).read k = f k := rfl
+@[simp] theorem read_map (f : Key C → Value C) (k : Key C) : (Value.map f).read k = f k := rfl
 
 end Value
+
+namespace Key
+
+variable {C : Name → Type}
+
+mutual
+  /-- A key as the value it is. -/
+  def toValue : Key C → Value C
+    | .bool b => .bool b
+    | .int n => .int n
+    | .elem s x => .elem s x
+    | .data c fs => .data c (toValues fs)
+
+  def toValues : List (Key C) → List (Value C)
+    | [] => []
+    | k :: ks => toValue k :: toValues ks
+end
+
+mutual
+  @[simp] theorem asKey_toValue : ∀ k : Key C, (toValue k).asKey = k
+    | .bool _ | .int _ | .elem _ _ => rfl
+    | .data c fs => by simp [toValue, Value.asKey, asKeys_toValues fs]
+
+  @[simp] theorem asKeys_toValues : ∀ ks : List (Key C), Value.asKeys (toValues ks) = ks
+    | [] => rfl
+    | k :: ks => by simp [toValues, Value.asKeys, asKey_toValue k, asKeys_toValues ks]
+end
+
+end Key
 
 /-! ## Which values have which sorts -/
 
 mutual
-  inductive ScalarHasSort (sig : Signature) {C : Name → Type} : Scalar C → Ty → Prop
-    | bool (b : Bool) : ScalarHasSort sig (.bool b) .bool
-    | int (n : Int) : ScalarHasSort sig (.int n) .int
+  /-- A key's sort. No key has a map sort, or the sort of a datatype every constructor of which holds
+  a map, which is why the sort check won't key a map by one. -/
+  inductive KeyHasSort (sig : Signature) {C : Name → Type} : Key C → Ty → Prop
+    | bool (b : Bool) : KeyHasSort sig (.bool b) .bool
+    | int (n : Int) : KeyHasSort sig (.int n) .int
     | elem (s : Name) (x : C s) : sig.sorts.contains s = true →
-        ScalarHasSort sig (.elem s x) (.sort s)
-    | data {d c : Name} {fs : List (Scalar C)} {tys : List Ty} :
-        sig.fieldsOf d c = some tys → ScalarsHaveSorts sig fs tys →
-        ScalarHasSort sig (.data c fs) (.data d)
-  inductive ScalarsHaveSorts (sig : Signature) {C : Name → Type} :
-      List (Scalar C) → List Ty → Prop
-    | nil : ScalarsHaveSorts sig [] []
-    | cons {s ss t ts} : ScalarHasSort sig s t → ScalarsHaveSorts sig ss ts →
-        ScalarsHaveSorts sig (s :: ss) (t :: ts)
+        KeyHasSort sig (.elem s x) (.sort s)
+    | data {d c : Name} {fs : List (Key C)} {tys : List Ty} :
+        sig.fieldsOf d c = some tys → KeysHaveSorts sig fs tys →
+        KeyHasSort sig (.data c fs) (.data d)
+
+  inductive KeysHaveSorts (sig : Signature) {C : Name → Type} : List (Key C) → List Ty → Prop
+    | nil : KeysHaveSorts sig [] []
+    | cons {k ks t ts} : KeyHasSort sig k t → KeysHaveSorts sig ks ts →
+        KeysHaveSorts sig (k :: ks) (t :: ts)
 end
 
-inductive HasSort (sig : Signature) {C : Name → Type} : Value C → Ty → Prop
-  | scalar {s t} : ScalarHasSort sig s t → HasSort sig (.scalar s) t
-  | map {entries key val} : (∀ k, ScalarHasSort sig k key → HasSort sig (entries k) val) →
-      HasSort sig (.map entries) (.map key val)
+/-- Which functions from keys to values a model takes as the arrays of a key sort and a value sort. -/
+abbrev Arrays (C : Name → Type) := Ty → Ty → (Key C → Value C) → Prop
 
-inductive AllHaveSorts (sig : Signature) {C : Name → Type} : List (Value C) → List Ty → Prop
-  | nil : AllHaveSorts sig [] []
-  | cons {v vs t ts} : HasSort sig v t → AllHaveSorts sig vs ts →
-      AllHaveSorts sig (v :: vs) (t :: ts)
+mutual
+  /-- A value's sort. A map holds a value of its value sort at each key of its key sort and `unread`
+  at any other, so two maps that read alike at every key of their sort are the same map. -/
+  inductive HasSort (sig : Signature) {C : Name → Type} (arrays : Arrays C) : Value C → Ty → Prop
+    | bool (b : Bool) : HasSort sig arrays (.bool b) .bool
+    | int (n : Int) : HasSort sig arrays (.int n) .int
+    | elem (s : Name) (x : C s) : sig.sorts.contains s = true →
+        HasSort sig arrays (.elem s x) (.sort s)
+    | data {d c : Name} {vs : List (Value C)} {tys : List Ty} :
+        sig.fieldsOf d c = some tys → AllHaveSorts sig arrays vs tys →
+        HasSort sig arrays (.data c vs) (.data d)
+    | map {entries : Key C → Value C} {key val : Ty} : arrays key val entries →
+        (∀ k, KeyHasSort sig k key → HasSort sig arrays (entries k) val) →
+        (∀ k, ¬ KeyHasSort sig k key → entries k = .unread) →
+        HasSort sig arrays (.map entries) (.map key val)
+
+  inductive AllHaveSorts (sig : Signature) {C : Name → Type} (arrays : Arrays C) :
+      List (Value C) → List Ty → Prop
+    | nil : AllHaveSorts sig arrays [] []
+    | cons {v vs t ts} : HasSort sig arrays v t → AllHaveSorts sig arrays vs ts →
+        AllHaveSorts sig arrays (v :: vs) (t :: ts)
+end
 
 /-! ## Models -/
 
-/-- A model of a signature. It gives each declared sort its elements and each symbol a
-function that respects its declared sorts. `someValue` is the value a `choose` with no
-witness, or a field read on the wrong constructor, gets. SMT-LIB's sorts are all non-empty,
-so every sort has one. -/
+/-- A model of a signature. It gives each declared sort its elements, each map sort its arrays and
+each symbol a function that respects its declared sorts. `wrongField` is what a field read on a value
+built by another constructor gets, per value, as SMT-LIB leaves it open. `someValue` is what a witness
+of a `forall` that holds gets. SMT-LIB's sorts are all non-empty, so every sort has one. -/
 structure Model (sig : Signature) where
   carrier : Name → Type
+  arrays : Arrays carrier
+  store_is_array : ∀ key val entries (k : Key carrier) (e : Value carrier),
+    arrays key val entries → KeyHasSort sig k key → HasSort sig arrays e val →
+    arrays key val (fun x => if x = k then e else entries x)
   interp : Name → List (Value carrier) → Value carrier
-  someValue : Ty → Value carrier
-  someValue_sorted : ∀ t, sig.declared t = true → HasSort sig (someValue t) t
   interp_sorted : ∀ f tys r args, sig.symbolOf f = some (tys, r) →
-    AllHaveSorts sig args tys → HasSort sig (interp f args) r
+    AllHaveSorts sig arrays args tys → HasSort sig arrays (interp f args) r
+  someValue : Ty → Value carrier
+  someValue_sorted : ∀ t, sig.declared t = true → HasSort sig arrays (someValue t) t
+  wrongField : Name → Name → Nat → Value carrier → Value carrier
+  wrongField_sorted : ∀ d c i v t, HasSort sig arrays v (.data d) →
+    (sig.fieldsOf d c).bind (·[i]?) = some t → sig.declared t = true →
+    HasSort sig arrays (wrongField d c i v) t
+
+/-- A value of this sort, in this model. -/
+abbrev Model.Sorted {sig : Signature} (m : Model sig) (v : Value m.carrier) (t : Ty) : Prop :=
+  HasSort sig m.arrays v t
+
+/-- A list of values of these sorts, in this model. -/
+abbrev Model.AllSorted {sig : Signature} (m : Model sig) (vs : List (Value m.carrier))
+    (ts : List Ty) : Prop :=
+  AllHaveSorts sig m.arrays vs ts
 
 /-- The values a term's free variables stand for. -/
 abbrev Env {sig : Signature} (m : Model sig) := Var → Value m.carrier
@@ -108,9 +194,15 @@ abbrev Env {sig : Signature} (m : Model sig) := Var → Value m.carrier
 def Env.set {sig : Signature} {m : Model sig} (env : Env m) (x : Var) (a : Value m.carrier) :
     Env m := fun v => if v = x then a else env v
 
+/-- Gives each variable the value at its place. -/
+def Env.setAll {sig : Signature} {m : Model sig} (env : Env m) :
+    List Var → List (Value m.carrier) → Env m
+  | v :: vs, a :: as => (Env.setAll env vs as).set v a
+  | _, _ => env
+
 /-- Every variable of a declared sort stands for a value of that sort. -/
 def Env.Sorted {sig : Signature} {m : Model sig} (env : Env m) : Prop :=
-  ∀ v, sig.declared v.ty = true → HasSort sig (env v) v.ty
+  ∀ v, sig.declared v.ty = true → m.Sorted (env v) v.ty
 
 /-- An environment giving every variable some value of its sort. -/
 def Model.someEnv {sig : Signature} (m : Model sig) : Env m := fun v => m.someValue v.ty
@@ -124,10 +216,6 @@ variable {sig : Signature} (m : Model sig)
 
 def sumOf (vs : List (Value m.carrier)) : Int := vs.foldr (fun v acc => v.asInt + acc) 0
 def productOf (vs : List (Value m.carrier)) : Int := vs.foldr (fun v acc => v.asInt * acc) 1
-
-/-- The sort of a field, for the value a read on the wrong constructor gets. -/
-def fieldSort (sig : Signature) (d c : Name) (i : Nat) : Ty :=
-  ((sig.fieldsOf d c).bind (·[i]?)).getD .bool
 
 open Classical in
 /-- Whether all these values differ from each other. -/
@@ -154,36 +242,47 @@ noncomputable def meaning : Head → List (Value m.carrier) → Value m.carrier
   | .le, [a, b] => .ofBool (decide (a.asInt ≤ b.asInt))
   | .gt, [a, b] => .ofBool (decide (a.asInt > b.asInt))
   | .ge, [a, b] => .ofBool (decide (a.asInt ≥ b.asInt))
-  | .select, [a, i] => a.read i.asScalar
-  | .store, [a, i, e] => .map fun k => if k = i.asScalar then e else a.read k
+  | .select, [a, i] => a.read i.asKey
+  | .store, [a, i, e] => .map fun k => if k = i.asKey then e else a.read k
   | .symbol f, vs => m.interp f vs
-  | .ctor _ c, vs => .scalar (.data c (vs.map (·.asScalar)))
-  | .isCtor _ c, [.scalar (.data c' _)] => .ofBool (decide (c' = c))
-  | .field d c i, [.scalar (.data c' fs)] =>
-      match decide (c' = c), fs[i]? with
-      | true, some s => .scalar s
-      | _, _ => m.someValue (fieldSort sig d c i)
+  | .ctor _ c, vs => .data c vs
+  | .isCtor _ c, [.data k _] => .ofBool (decide (k = c))
+  | .field d c i, [.data k fs] =>
+      if k = c then (fs[i]?).getD (m.wrongField d c i (.data k fs))
+      else m.wrongField d c i (.data k fs)
   | _, _ => .ofBool false
 
 end Head
 
-/-- What a binder does with its body's value at each value of its variable. -/
-noncomputable def binderMeaning {sig : Signature} (m : Model sig) :
-    Binder → Var → (Value m.carrier → Value m.carrier) → Value m.carrier
-  | .forall_, v, f => .ofBool (decide (∀ x, HasSort sig x v.ty → (f x).asBool = true))
-  | .exists_, v, f => .ofBool (decide (∃ x, HasSort sig x v.ty ∧ (f x).asBool = true))
-  | .choose, v, f =>
-      if h : ∃ x, HasSort sig x v.ty ∧ (f x).asBool = true then Classical.choose h
-      else m.someValue v.ty
+/-- What a quantifier does with its body's value at each list of values for its variables. -/
+noncomputable def quantMeaning {sig : Signature} (m : Model sig) :
+    Quantifier → List Var → (List (Value m.carrier) → Value m.carrier) → Value m.carrier
+  | .forall_, vs, f =>
+      .ofBool (decide (∀ as, m.AllSorted as (vs.map (·.ty)) → (f as).asBool = true))
+  | .exists_, vs, f =>
+      .ofBool (decide (∃ as, m.AllSorted as (vs.map (·.ty)) ∧ (f as).asBool = true))
+
+/-- What the `i`th witness of `∀ vs. f` stands for: its place in one list of values that makes `f`
+false, if there is one, and otherwise some value of its sort. -/
+noncomputable def witnessMeaning {sig : Signature} (m : Model sig) (vs : List Var)
+    (f : List (Value m.carrier) → Value m.carrier) (i : Nat) : Value m.carrier :=
+  let otherwise := m.someValue ((vs[i]?.map (·.ty)).getD .bool)
+  if h : ∃ as, m.AllSorted as (vs.map (·.ty)) ∧ (f as).asBool = false then
+    (Classical.choose h)[i]?.getD otherwise
+  else otherwise
 
 mutual
-  /-- The value of a term in a model, given the values of its free variables. -/
+  /-- The value of a term in a model, given the values of its free variables. A witness is of a closed
+  formula, so what the variables hold can't change it. -/
   noncomputable def eval {sig : Signature} (m : Model sig) : Term → Env m → Value m.carrier
     | .var v, env => env v
     | .bool b, _ => .ofBool b
     | .int n, _ => .ofInt n
     | .app h args, env => Head.meaning m h (evalList m args env)
-    | .bind q v body, env => binderMeaning m q v fun x => eval m body (env.set v x)
+    | .quant q vs body, env => quantMeaning m q vs fun as => eval m body (env.setAll vs as)
+    | .witness (.quant .forall_ vs body) i, _ =>
+        witnessMeaning m vs (fun as => eval m body (m.someEnv.setAll vs as)) i
+    | .witness _ _, _ => .ofBool false
 
   noncomputable def evalList {sig : Signature} (m : Model sig) :
       List Term → Env m → List (Value m.carrier)
@@ -248,10 +347,10 @@ theorem evalList_eq_map (ts : List Term) : evalList m ts env = ts.map (eval m ·
     eval m (.app .neg [a]) env = .ofInt (-(eval m a env).asInt) := by
   simp [eval, evalList, Head.meaning]
 @[simp] theorem eval_select (a i : Term) : eval m (.app .select [a, i]) env =
-    (eval m a env).read (eval m i env).asScalar := by
+    (eval m a env).read (eval m i env).asKey := by
   simp [eval, evalList, Head.meaning]
 @[simp] theorem eval_store (a i e : Term) : eval m (.app .store [a, i, e]) env =
-    .map fun k => if k = (eval m i env).asScalar then eval m e env else (eval m a env).read k := by
+    .map fun k => if k = (eval m i env).asKey then eval m e env else (eval m a env).read k := by
   simp [eval, evalList, Head.meaning]
 @[simp] theorem eval_and (fs : List Term) :
     eval m (.and fs) env = .ofBool ((fs.map (eval m · env)).all (·.asBool)) := by
@@ -302,12 +401,12 @@ theorem holds_ite (c a b : Term) : Holds m env (.ite c a b) ↔
     Holds m env (.gt a b) ↔ (eval m a env).asInt > (eval m b env).asInt := by simp [Holds]
 @[simp] theorem holds_ge (a b : Term) :
     Holds m env (.ge a b) ↔ (eval m a env).asInt ≥ (eval m b env).asInt := by simp [Holds]
-theorem holds_forall (v : Var) (body : Term) : Holds m env (.forall_ v body) ↔
-    ∀ x, HasSort sig x v.ty → Holds m (env.set v x) body := by
-  simp [Holds, eval, binderMeaning]
-theorem holds_exists (v : Var) (body : Term) : Holds m env (.exists_ v body) ↔
-    ∃ x, HasSort sig x v.ty ∧ Holds m (env.set v x) body := by
-  simp [Holds, eval, binderMeaning]
+theorem holds_forall (vs : List Var) (body : Term) : Holds m env (.forall_ vs body) ↔
+    ∀ as, m.AllSorted as (vs.map (·.ty)) → Holds m (env.setAll vs as) body := by
+  simp [Holds, eval, quantMeaning]
+theorem holds_exists (vs : List Var) (body : Term) : Holds m env (.exists_ vs body) ↔
+    ∃ as, m.AllSorted as (vs.map (·.ty)) ∧ Holds m (env.setAll vs as) body := by
+  simp [Holds, eval, quantMeaning]
 
 /-! ## Formulas that are always Booleans -/
 
@@ -316,18 +415,20 @@ def alwaysBool : Term → Bool
   | .bool _ => true
   | .app .not _ | .app .and _ | .app .or _ | .app .implies _ | .app .xor _ | .app .eq _
   | .app .distinct _ | .app .lt _ | .app .le _ | .app .gt _ | .app .ge _ => true
-  | .bind .forall_ _ _ | .bind .exists_ _ _ => true
+  | .quant _ _ _ => true
   | _ => false
 
 theorem eval_alwaysBool {t : Term} (h : alwaysBool t = true) :
     eval m t env = .ofBool (eval m t env).asBool := by
-  unfold alwaysBool at h
-  split at h <;> first | (simp at h; done) | skip
-  all_goals simp only [eval, binderMeaning, Value.asBool_ofBool]
-  all_goals
-    rename_i args
-    generalize evalList m args env = vs
-    rcases vs with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp [Head.meaning]
+  cases t with
+  | var | int | witness => simp [alwaysBool] at h
+  | bool b => simp
+  | quant q vs body => cases q <;> simp [eval, quantMeaning]
+  | app f args =>
+      simp only [eval]
+      generalize evalList m args env = vs
+      cases f <;> simp [alwaysBool] at h <;>
+        rcases vs with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp [Head.meaning]
 
 /-- Two always-Boolean formulas are equal when they hold together. -/
 theorem holds_eq_of_iff {a b : Term} (ha : alwaysBool a = true) (hb : alwaysBool b = true)

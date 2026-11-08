@@ -6,9 +6,10 @@
 //! So that hyp never checks a property the simulator cannot see, a backend invents nothing: only
 //! `properties` can make a [`Judged`], and only from a property on its list. Whatever a rig shows
 //! the library goes through the same judges. `checks/45-assertion-backends` runs the real simulator
-//! and fails if a registered property went unevaluated by it, or if hyp heard anything it did not.
+//! and fails if a registered property went unevaluated by it, can't say broken, or if hyp heard
+//! anything it did not.
 //!
-//! A scenario runs under the library by being wrapped in [`Asserted`].
+//! Every run of the simulator evaluates the whole list on every transition, whatever its scenario.
 
 mod hyp;
 mod properties;
@@ -17,7 +18,7 @@ mod simulator;
 
 pub use hyp::Hyp;
 pub use properties::{Judged, Outcome, Sighting, registered};
-pub use simulator::{Asserted, Simulator};
+pub use simulator::Simulator;
 
 use properties::{Shown, judge_every_property};
 
