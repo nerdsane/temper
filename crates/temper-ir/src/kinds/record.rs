@@ -8,6 +8,8 @@ use crate::kinds::Sentence;
 use crate::limits::Milliseconds;
 use crate::values::{Name, Type, Value};
 
+/*@ data { @*/
+
 /// One record type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
@@ -88,6 +90,8 @@ pub enum Stamp {
     Created,
     Updated,
 }
+
+/*@ } @*/
 
 /// The names of the times a record exposes.
 pub const STAMP_NAMES: [&str; 2] = ["created", "updated"];

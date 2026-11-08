@@ -23,6 +23,8 @@ use temper_ir::values::{Name, Value};
 
 use crate::value_side::{Step, StepError, ValueSide};
 
+/*@ verus! { @*/
+
 /// One actor's records: per record type, a map from each id to its record.
 pub type Tables<T> = BTreeMap<Name, T>;
 
@@ -72,7 +74,22 @@ impl<'a, T> Frame<'a, T> {
             ..self
         }
     }
+}
 
+/// What an action's expressions are read with: `evaluate`, below, for whatever a step runs over.
+pub trait Evaluates: ValueSide {
+    fn evaluated(&mut self, expr: &Expr, frame: &Frame<'_, Self::Term>) -> Step<Self::Term>;
+}
+
+/*@ } @*/
+
+impl<S: ValueSide> Evaluates for S {
+    fn evaluated(&mut self, expr: &Expr, frame: &Frame<'_, Self::Term>) -> Step<Self::Term> {
+        evaluate(self, expr, frame)
+    }
+}
+
+impl<'a, T> Frame<'a, T> {
     fn holding<'b>(&'b self, binding: &'b Binding<'b, T>) -> Frame<'b, T>
     where
         'a: 'b,
@@ -315,9 +332,16 @@ fn bound_value<T: Clone>(frame: &Frame<'_, T>, name: &Name) -> Step<T> {
     Err(StepError::Unbound(name.clone()))
 }
 
+/*@ verus! { @*/
+
 fn table_of<'t, T>(tables: &'t Tables<T>, record: &Name) -> Step<&'t T> {
-    tables.get(record).ok_or_else(|| StepError::NoSuchTable(record.clone()))
+    match tables.get(record) {
+        Some(table) => Ok(table),
+        None => Err(StepError::NoSuchTable(record.clone())),
+    }
 }
+
+/*@ } @*/
 
 fn unary<S: ValueSide>(side: &mut S, op: UnaryOp, one: &S::Term) -> Step<S::Term> {
     match op {
@@ -373,6 +397,8 @@ fn cron_next<S: ValueSide>(side: &mut S, timer: &Timer, after: &S::Term) -> Step
 }
 
 // ---- one action ----
+
+/*@ data { @*/
 
 /// Why a move is refused. A refused move changes nothing, and each of these says why in the app's terms.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -467,7 +493,58 @@ pub enum Decided<T> {
     Refused(Refusal),
 }
 
-fn stop_short<T>(refusal: Refusal) -> Step<Decided<T>> {
+/*@ } @*/
+
+/*@ verus! { @*/
+
+/*@
+/// The planned follow-on this declared one asks for: its own kind, and what the declaration names.
+pub open spec fn plans<T>(declared: FollowOn, planned: Planned<T>) -> bool {
+    match (declared, planned) {
+        (FollowOn::Intent { action, .. }, Planned::Intent { action: named, .. }) => action@ == named@,
+        (FollowOn::Message { action, .. }, Planned::Message { action: named, .. }) => action@ == named@,
+        (FollowOn::ToOtherApp(message), Planned::ToOtherApp { alias, action, .. }) => {
+            message.alias@ == alias@ && message.action@ == action@
+        },
+        (FollowOn::ArmTimer { timer, .. }, Planned::ArmTimer { timer: named, .. }) => timer@ == named@,
+        (FollowOn::CancelTimer { timer }, Planned::CancelTimer { timer: named }) => timer@ == named@,
+        (FollowOn::OutsideCall { destination, .. }, Planned::OutsideCall { destination: named, .. }) => {
+            destination@ == named@
+        },
+        (FollowOn::ModuleCall { module, .. }, Planned::ModuleCall { module: named, .. }) => module@ == named@,
+        (FollowOn::Grant(change), Planned::Grant { gives, .. }) => change.gives == gives,
+        _ => false,
+    }
+}
+
+/// The record type an effect writes.
+pub open spec fn writes_to(effect: Effect, own: Name) -> Name {
+    match effect {
+        Effect::Set { on: Target::This, .. } => own,
+        Effect::Set { on: Target::Child { record, .. }, .. } => record,
+        Effect::Spawn { record, .. } => record,
+    }
+}
+
+pub open spec fn has_written<T>(written: Seq<(Name, T)>, record: Name) -> bool {
+    exists|at: int| 0 <= at < written.len() && (#[trigger] written[at]).0@ == record@
+}
+
+/// Nothing a move has written goes missing from its list as it goes on.
+pub open spec fn keeps_what_it_wrote<T>(before: Seq<(Name, T)>, after: Seq<(Name, T)>) -> bool {
+    forall|other: Name| has_written(before, other) ==> has_written(after, other)
+}
+
+/// BTreeMap's walk in order needs its key's order to be a lawful one. A name's is the derived order of
+/// its text, which is rustc's and in C-12's trusted base.
+pub open spec fn names_are_ordered() -> bool {
+    vstd::std_specs::btree::key_obeys_cmp_spec::<Name>()
+}
+@*/
+
+fn stop_short<T>(refusal: Refusal) -> Step<Decided<T>> /*@ named stopped @*/
+/*@ ensures stopped matches Ok(Decided::Refused(_)), @*/
+{
     Ok(Decided::Refused(refusal))
 }
 
@@ -479,13 +556,15 @@ fn blank_record<S: ValueSide>(
     given: BTreeMap<Name, S::Term>,
     now: &S::Term,
 ) -> Step<S::Term> {
-    let mut fields = BTreeMap::new();
+    let mut fields = given;
     for field in &record.fields {
         if let Some(initial) = &field.initial {
-            fields.insert(field.name.clone(), side.literal(initial)?);
+            let initial = side.literal(initial)?;
+            if !fields.contains_key(&field.name) {
+                fields.insert(field.name.clone(), initial);
+            }
         }
     }
-    fields.extend(given);
     let made = side.make_record(fields)?;
     let made = side.stamped(&made, Stamp::Created, now)?;
     side.stamped(&made, Stamp::Updated, now)
@@ -498,19 +577,54 @@ struct Writes<'a, S: ValueSide> {
     now: &'a S::Term,
 }
 
+fn is_written<T: PartialEq>(written: &Vec<(Name, T)>, record: &Name, id: &T) -> bool /*@ named found @*/
+/*@ ensures found ==> has_written(written@, *record), @*/
+{
+    for entry in /*@ it: @*/ written.iter() {
+        if entry.0.same(record) && entry.1.eq(id) {
+            /*@ proof { assert((written@[it.index@ as int]).0@ == record@); } @*/
+            return true;
+        }
+    }
+    false
+}
+
 impl<S: ValueSide> Writes<'_, S> {
-    fn put_row(&mut self, side: &mut S, record: &Name, id: &S::Term, row: S::Term) -> Step<()> {
-        let table = self.next.remove(record);
-        let table = table.ok_or_else(|| StepError::NoSuchTable(record.clone()))?;
+    fn put_row(&mut self, side: &mut S, record: &Name, id: &S::Term, row: S::Term) -> Step<()> /*@ named put @*/
+    /*@
+        ensures
+            put is Ok ==> keeps_what_it_wrote(old(self).written@, final(self).written@),
+            put is Ok ==> has_written(final(self).written@, *record),
+    @*/
+    {
+        let Some(table) = self.next.remove(record) else {
+            return Err(StepError::NoSuchTable(record.clone()));
+        };
         self.next.insert(record.clone(), side.put(table, id, row)?);
-        let entry = (record.clone(), id.clone());
-        if !self.written.contains(&entry) {
-            self.written.push(entry);
+        /*@ let ghost before = self.written@; @*/
+        if !is_written(&self.written, record, id) {
+            let name = record.clone();
+            self.written.push((name, id.clone()));
+            /*@
+            proof {
+                assert(self.written@[before.len() as int].0@ == record@);
+                assert forall|other: Name| has_written(before, other) implies has_written(self.written@, other) by {
+                    let at = choose|at: int| 0 <= at < before.len() && (#[trigger] before[at]).0@ == other@;
+                    assert(self.written@[at] == before[at]);
+                }
+            }
+            @*/
         }
         Ok(())
     }
 
-    fn set_field(&mut self, side: &mut S, record: &Name, id: &S::Term, field: &Name, value: &S::Term) -> Step<()> {
+    fn set_field(&mut self, side: &mut S, record: &Name, id: &S::Term, field: &Name, value: &S::Term) -> Step<()> /*@ named set @*/
+    /*@
+        ensures
+            set is Ok ==> keeps_what_it_wrote(old(self).written@, final(self).written@),
+            set is Ok ==> has_written(final(self).written@, *record),
+    @*/
+    {
         let row = side.get(table_of(&self.next, record)?, id)?;
         let row = side.with(&row, field, value)?;
         let row = side.stamped(&row, Stamp::Updated, self.now)?;
@@ -520,16 +634,33 @@ impl<S: ValueSide> Writes<'_, S> {
 
 /// The one step of one action on one record. It checks where the action may start and its guard, and
 /// computes the next records and the follow-ons. The rules are `rule_checks`', on what this returns.
-pub fn transition<S: ValueSide>(
+pub fn transition<S: Evaluates>(
     side: &mut S,
     app: &App,
     action: &Action,
     before: &Tables<S::Term>,
     id: &S::Term,
-) -> Step<Decided<S::Term>> {
-    let record = app
-        .record(&action.record)
-        .ok_or_else(|| StepError::NotDeclared(action.record.clone()))?;
+) -> Step<Decided<S::Term>> /*@ named decided @*/
+/*@
+    requires
+        names_are_ordered(),
+    ensures
+        decided matches Ok(Decided::Applied(moved)) ==> {
+            // Whatever the move leaves for after its commit is what its action declares: each one, in
+            // order, and no other (S-COMMIT-01, S-WORK-08). So no timer of a move is lost here.
+            &&& moved.follow_ons@.len() == action.follow_ons@.len()
+            &&& forall|at: int| 0 <= at < action.follow_ons@.len()
+                ==> plans(action.follow_ons@[at], #[trigger] moved.follow_ons@[at])
+            // And every record it wrote is known: its own, and what each effect names.
+            &&& has_written(moved.written@, action.record)
+            &&& forall|at: int| 0 <= at < action.effects@.len()
+                ==> has_written(moved.written@, writes_to(#[trigger] action.effects@[at], action.record))
+        },
+@*/
+{
+    let Some(record) = app.record(&action.record) else {
+        return Err(StepError::NotDeclared(action.record.clone()));
+    };
     let table = table_of(before, &action.record)?;
     let id = side.id_of(&action.record, id)?;
     let exists = side.has_key(table, &id)?;
@@ -550,7 +681,7 @@ pub fn transition<S: ValueSide>(
             let mut may_start = side.literal(&Value::Bool(false))?;
             for source in from {
                 let is_this_one = side.is_variant(&status, source)?;
-                may_start = side.choose(&may_start, |side| side.literal(&Value::Bool(true)), |_| Ok(is_this_one))?;
+                may_start = side.choose(&may_start, |side: &mut S| side.literal(&Value::Bool(true)), |_side: &mut S| Ok(is_this_one))?;
             }
             if !side.may_go_on(&may_start)? {
                 return stop_short(Refusal::WrongStatus);
@@ -563,7 +694,7 @@ pub fn transition<S: ValueSide>(
         None => Frame::over(app, before),
     };
     for require in &action.guard {
-        let holds = evaluate(side, &require.condition, &frame)?;
+        let holds = side.evaluated(&require.condition, &frame)?;
         if !side.may_go_on(&holds)? {
             return stop_short(Refusal::Guard {
                 sentence: require.sentence.clone(),
@@ -582,13 +713,36 @@ pub fn transition<S: ValueSide>(
         None => blank_record(side, record, BTreeMap::new(), &now)?,
     };
     writes.put_row(side, &action.record, &id, own)?;
-    for effect in &action.effects {
+    for effect in /*@ it: @*/ action.effects.iter()
+    /*@
+        invariant
+            names_are_ordered(),
+            has_written(writes.written@, action.record),
+            forall|at: int| 0 <= at < it.index@
+                ==> has_written(writes.written@, writes_to(#[trigger] action.effects@[at], action.record)),
+    @*/
+    {
+        /*@ let ghost before = writes.written@; @*/
         if let Some(refusal) = apply_effect(side, app, action, effect, &id, &frame, &mut writes)? {
             return stop_short(refusal);
         }
+        /*@
+        proof {
+            let at = it.index@ as int;
+            assert(action.effects@[at] == *effect);
+        }
+        @*/
     }
     let mut follow_ons = Vec::new();
-    for follow_on in &action.follow_ons {
+    for follow_on in /*@ it: @*/ action.follow_ons.iter()
+    /*@
+        invariant
+            names_are_ordered(),
+            follow_ons@.len() == it.index@,
+            forall|at: int| 0 <= at < it.index@
+                ==> plans(action.follow_ons@[at], #[trigger] follow_ons@[at]),
+    @*/
+    {
         follow_ons.push(plan(side, app, action, follow_on, &id, &frame, &writes.next)?);
     }
     Ok(Decided::Applied(Transition {
@@ -598,7 +752,7 @@ pub fn transition<S: ValueSide>(
     }))
 }
 
-fn apply_effect<S: ValueSide>(
+fn apply_effect<S: Evaluates>(
     side: &mut S,
     app: &App,
     action: &Action,
@@ -606,14 +760,22 @@ fn apply_effect<S: ValueSide>(
     id: &S::Term,
     frame: &Frame<'_, S::Term>,
     writes: &mut Writes<'_, S>,
-) -> Step<Option<Refusal>> {
+) -> Step<Option<Refusal>> /*@ named applied @*/
+/*@
+    requires
+        names_are_ordered(),
+    ensures
+        applied is Ok ==> keeps_what_it_wrote(old(writes).written@, final(writes).written@),
+        applied matches Ok(None) ==> has_written(final(writes).written@, writes_to(*effect, action.record)),
+@*/
+{
     match effect {
         Effect::Set {
             on: Target::This,
             field,
             value,
         } => {
-            let value = evaluate(side, value, frame)?;
+            let value = side.evaluated(value, frame)?;
             writes.set_field(side, &action.record, id, field, &value)?;
         }
         Effect::Set {
@@ -621,13 +783,13 @@ fn apply_effect<S: ValueSide>(
             field,
             value,
         } => {
-            let child = evaluate(side, child, frame)?;
+            let child = side.evaluated(child, frame)?;
             let child = side.id_of(record, &child)?;
             let exists = side.has_key(table_of(&writes.next, record)?, &child)?;
             if !side.may_go_on(&exists)? {
                 return Ok(Some(Refusal::NoSuchChild { record: record.clone() }));
             }
-            let value = evaluate(side, value, frame)?;
+            let value = side.evaluated(value, frame)?;
             writes.set_field(side, record, &child, field, &value)?;
         }
         Effect::Spawn {
@@ -635,20 +797,17 @@ fn apply_effect<S: ValueSide>(
             id: child,
             fields,
         } => {
-            let declared = app
-                .record(record)
-                .ok_or_else(|| StepError::NotDeclared(record.clone()))?;
-            let child = evaluate(side, child, frame)?;
+            let Some(declared) = app.record(record) else {
+                return Err(StepError::NotDeclared(record.clone()));
+            };
+            let child = side.evaluated(child, frame)?;
             let child = side.id_of(record, &child)?;
             let exists = side.has_key(table_of(&writes.next, record)?, &child)?;
             let absent = side.not(&exists)?;
             if !side.may_go_on(&absent)? {
                 return Ok(Some(Refusal::ChildExists { record: record.clone() }));
             }
-            let mut given = BTreeMap::new();
-            for (name, value) in fields {
-                given.insert(name.clone(), evaluate(side, value, frame)?);
-            }
+            let given = inputs(side, fields, frame)?;
             let row = blank_record(side, declared, given, writes.now)?;
             writes.put_row(side, record, &child, row)?;
         }
@@ -656,24 +815,29 @@ fn apply_effect<S: ValueSide>(
     Ok(None)
 }
 
-fn inputs<S: ValueSide>(
+fn inputs<S: Evaluates>(
     side: &mut S,
     input: &BTreeMap<Name, Expr>,
     frame: &Frame<'_, S::Term>,
-) -> Step<BTreeMap<Name, S::Term>> {
+) -> Step<BTreeMap<Name, S::Term>>
+/*@ requires names_are_ordered(), @*/
+{
     let mut made = BTreeMap::new();
-    for (key, value) in input {
-        made.insert(key.clone(), evaluate(side, value, frame)?);
+    for (key, value) in input.iter() {
+        made.insert(key.clone(), side.evaluated(value, frame)?);
     }
     Ok(made)
 }
 
-fn optional<S: ValueSide>(side: &mut S, expr: Option<&Expr>, frame: &Frame<'_, S::Term>) -> Step<Option<S::Term>> {
-    expr.map(|expr| evaluate(side, expr, frame)).transpose()
+fn optional<S: Evaluates>(side: &mut S, expr: Option<&Expr>, frame: &Frame<'_, S::Term>) -> Step<Option<S::Term>> {
+    match expr {
+        Some(expr) => Ok(Some(side.evaluated(expr, frame)?)),
+        None => Ok(None),
+    }
 }
 
 /// A follow-on as data, with its expressions read on the records before the move.
-fn plan<S: ValueSide>(
+fn plan<S: Evaluates>(
     side: &mut S,
     app: &App,
     action: &Action,
@@ -681,7 +845,14 @@ fn plan<S: ValueSide>(
     id: &S::Term,
     frame: &Frame<'_, S::Term>,
     next: &Tables<S::Term>,
-) -> Step<Planned<S::Term>> {
+) -> Step<Planned<S::Term>> /*@ named planned @*/
+/*@
+    requires
+        names_are_ordered(),
+    ensures
+        planned matches Ok(planned) ==> plans(*follow_on, planned),
+@*/
+{
     Ok(match follow_on {
         FollowOn::Intent {
             action: target,
@@ -691,7 +862,7 @@ fn plan<S: ValueSide>(
             let on = match on {
                 Target::This => None,
                 Target::Child { record, id: child } => {
-                    let child = evaluate(side, child, frame)?;
+                    let child = side.evaluated(child, frame)?;
                     Some((record.clone(), side.id_of(record, &child)?))
                 }
             };
@@ -708,7 +879,7 @@ fn plan<S: ValueSide>(
             paths,
         } => Planned::Message {
             action: target.clone(),
-            to: evaluate(side, to, frame)?,
+            to: side.evaluated(to, frame)?,
             input: inputs(side, input, frame)?,
             paths: paths.clone(),
         },
@@ -720,7 +891,9 @@ fn plan<S: ValueSide>(
             paths: message.paths.clone(),
         },
         FollowOn::ArmTimer { timer, input } => {
-            let declared = app.timer(timer).ok_or_else(|| StepError::NotDeclared(timer.clone()))?;
+            let Some(declared) = app.timer(timer) else {
+                return Err(StepError::NotDeclared(timer.clone()));
+            };
             Planned::ArmTimer {
                 timer: timer.clone(),
                 at: timer_due(side, app, action, declared, id, next)?,
@@ -734,17 +907,17 @@ fn plan<S: ValueSide>(
             paths,
         } => Planned::OutsideCall {
             destination: destination.clone(),
-            request: evaluate(side, request, frame)?,
+            request: side.evaluated(request, frame)?,
             paths: paths.clone(),
         },
         FollowOn::ModuleCall { module, input, paths } => Planned::ModuleCall {
             module: module.clone(),
-            input: evaluate(side, input, frame)?,
+            input: side.evaluated(input, frame)?,
             paths: paths.clone(),
         },
         FollowOn::Grant(change) => Planned::Grant {
             gives: change.gives,
-            holder: evaluate(side, &change.holder, frame)?,
+            holder: side.evaluated(&change.holder, frame)?,
             what: change.what.clone(),
             scope: optional(side, change.scope.as_ref(), frame)?,
             expiry: optional(side, change.expiry.as_ref(), frame)?,
@@ -755,7 +928,7 @@ fn plan<S: ValueSide>(
 }
 
 /// When a timer armed by this move comes due, from the commit's time.
-fn timer_due<S: ValueSide>(
+fn timer_due<S: Evaluates>(
     side: &mut S,
     app: &App,
     action: &Action,
@@ -766,7 +939,7 @@ fn timer_due<S: ValueSide>(
     let now = side.now()?;
     match &timer.when {
         TimerWhen::Wait { after } => {
-            let own = if timer.record == action.record {
+            let own = if timer.record.eq(&action.record) {
                 Some(side.get(table_of(next, &action.record)?, id)?)
             } else {
                 None
@@ -775,9 +948,11 @@ fn timer_due<S: ValueSide>(
                 Some(own) => Frame::over(app, next).reading_this(own, id),
                 None => Frame::over(app, next),
             };
-            let after = evaluate(side, after, &frame)?;
+            let after = side.evaluated(after, &frame)?;
             side.time_plus(&now, &after)
         }
-        TimerWhen::Cron { schedule, zone } => side.cron_next(schedule, zone, &now),
+        TimerWhen::Cron { schedule, zone } => side.cron_next(schedule.as_str(), zone.as_str(), &now),
     }
 }
+
+/*@ } @*/

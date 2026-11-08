@@ -23,6 +23,8 @@ use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::Stamp;
 use temper_ir::values::{Name, Value};
 
+/*@ data { @*/
+
 /// Why evaluating part of a move could not go on. The move is refused for it, and a rule that could not
 /// be read counts as broken, never as passed. Nothing here holds text from a value (C-03).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +68,10 @@ pub enum StepError {
     /// refused until it does.
     NoCronFunction,
 }
+
+/*@ } @*/
+
+/*@ verus! { @*/
 
 pub type Step<T> = Result<T, StepError>;
 
@@ -176,3 +182,5 @@ pub trait ValueSide {
     fn format(&mut self, template: &str, values: Vec<Self::Term>) -> Step<Self::Term>;
     fn cron_next(&mut self, schedule: &str, zone: &str, after: &Self::Term) -> Step<Self::Term>;
 }
+
+/*@ } @*/

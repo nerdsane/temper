@@ -6,6 +6,8 @@
 
 use crate::limits::{Reason, Unit};
 
+/*@ verus! { @*/
+
 /// An amount past its limit, with the reason written for that limit (C-04).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LimitReached {
@@ -25,6 +27,8 @@ pub enum InputError {
     /// was being read.
     Malformed { reading: &'static str },
 }
+
+/*@ } @*/
 
 impl From<LimitReached> for InputError {
     fn from(reached: LimitReached) -> Self {

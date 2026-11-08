@@ -38,6 +38,8 @@ use record::Record;
 use rule::Rule;
 use timer::Timer;
 
+/*@ data { @*/
+
 /// The closed set of kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -53,6 +55,8 @@ pub enum Kind {
     PrincipalAndCause,
 }
 
+/*@ } @*/
+
 /// Every kind, in the order the loader reads them: what an action names, a record's check has settled.
 pub const KINDS: [Kind; 10] = [
     Kind::Record,
@@ -66,6 +70,8 @@ pub const KINDS: [Kind; 10] = [
     Kind::Policy,
     Kind::PrincipalAndCause,
 ];
+
+/*@ data { @*/
 
 /// How a kind is proved, and what is checked of it at proof time. There is no method that passes a
 /// kind unchecked.
@@ -102,6 +108,8 @@ pub enum ProofMethod {
     StepTypesOnlyTheKernelBuilds,
 }
 
+/*@ } @*/
+
 impl Kind {
     pub const fn proof_method(self) -> ProofMethod {
         match self {
@@ -119,15 +127,21 @@ impl Kind {
     }
 }
 
+/*@ verus! { @*/
+
 /// The sentence a guard or a rule is written with, which the policy sheet shows (S-POLICY-08).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sentence(pub String);
+
+/*@ } @*/
 
 impl Sentence {
     pub fn is_blank(&self) -> bool {
         self.0.trim().is_empty()
     }
 }
+
+/*@ data { @*/
 
 /// One app's IR: a typed list per kind that has declarations, plus its own limits, which add no kind.
 /// Principal and cause have no list, since no app declares one.
@@ -156,17 +170,35 @@ pub enum BundleLimit {
     BlobSize { record: Name, field: Name, size: Bytes },
 }
 
+/*@ } @*/
+
+/*@ verus! { @*/
+
 impl App {
     pub fn record(&self, name: &Name) -> Option<&Record> {
-        self.records.iter().find(|record| record.name == *name)
-    }
-
-    pub fn action(&self, name: &Name) -> Option<&Action> {
-        self.actions.iter().find(|action| action.name == *name)
+        for record in &self.records {
+            if record.name.same(name) {
+                return Some(record);
+            }
+        }
+        None
     }
 
     pub fn timer(&self, name: &Name) -> Option<&Timer> {
-        self.timers.iter().find(|timer| timer.name == *name)
+        for timer in &self.timers {
+            if timer.name.same(name) {
+                return Some(timer);
+            }
+        }
+        None
+    }
+}
+
+/*@ } @*/
+
+impl App {
+    pub fn action(&self, name: &Name) -> Option<&Action> {
+        self.actions.iter().find(|action| action.name == *name)
     }
 
     pub fn import(&self, alias: &Name) -> Option<&Import> {

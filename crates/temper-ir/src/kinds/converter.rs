@@ -7,6 +7,8 @@ use alloc::vec::Vec;
 use crate::kinds::expr::Expr;
 use crate::values::Name;
 
+/*@ data { @*/
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Converter {
     /// The record type, in this version.
@@ -18,3 +20,5 @@ pub struct Converter {
     /// is what checks them.
     pub fields: BTreeMap<Name, Expr>,
 }
+
+/*@ } @*/
