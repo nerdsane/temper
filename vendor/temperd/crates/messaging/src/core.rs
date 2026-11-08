@@ -400,6 +400,11 @@ impl Messaging {
     pub fn probes(&self) -> impl Iterator<Item = Probe> + '_ {
         self.reached.iter()
     }
+    /// The probes taken, one bit each.
+    #[must_use]
+    pub const fn probe_bits(&self) -> u64 {
+        self.reached.bits()
+    }
     #[must_use]
     pub const fn counts(&self) -> Counts {
         self.counts
