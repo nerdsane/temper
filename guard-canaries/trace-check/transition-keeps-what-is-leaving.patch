@@ -1,0 +1,16 @@
+check: planted_step_fails_the_run
+must-say: an answer leaves a transition after its check: seed 0 went uncaught
+why: An answer or a message that passed a check may leave on any later transition.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -415,7 +415,7 @@ impl Protocol {
+     pub fn take_step(&mut self, step: &ProtocolStep) -> Result<(), Illegal> {
+         self.seq += 1;
+         match step {
+-            ProtocolStep::Transition => self.leaving = Leaving::default(),
++            ProtocolStep::Transition => {}
+             ProtocolStep::Crash { node, .. } => self.crash(*node),
+             ProtocolStep::EpochWritten { actor, record } => self.epoch_written(actor, *record)?,
+             ProtocolStep::Acquire { hold } => self.acquire(hold)?,

@@ -13,6 +13,9 @@
 //! them to their terms without asking them, and keeps a record of what each really did.
 #![forbid(unsafe_code)]
 
+pub mod protocol;
+pub mod protocol_log;
+mod recording;
 mod roll;
 mod sustained;
 mod watch;
@@ -20,6 +23,8 @@ mod watch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Write};
 
+use protocol::{Protocol, ProtocolStep};
+use recording::Recording;
 pub use temper_host::Hosted;
 use temper_kernel::{ActorMachine, Row};
 pub use temperd_dst::exec::JobKind;
@@ -286,6 +291,11 @@ pub struct Options {
     /// One ordinary move in this many is the elected scanner's next scan, as if its time had come, so a
     /// run of a few simulated minutes sees wakes. None by default.
     pub scan_every: usize,
+    /// A planted defect: the first real step of a run this answers for is followed in the run's
+    /// recording by the steps it answers with, as if the program had taken them.
+    pub plant_illegal_steps: Option<PlantedSteps>,
+    /// Keep the run's steps as the lines a log would hold.
+    pub keep_log: bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -305,9 +315,18 @@ impl Default for Options {
             rates: vec![],
             cut_shapes: CutShape::ALL.to_vec(),
             scan_every: 0,
+            plant_illegal_steps: None,
+            keep_log: false,
         }
     }
 }
+
+/// What a plant adds to a run's recording after a real step. Nothing, until the step it waits for.
+pub type PlantedSteps = fn(&ProtocolStep) -> Vec<ProtocolStep>;
+/// How a run says a plant's last step, and no other, was what the trace check refused.
+pub const LAST_PLANTED_STEP: &str = "the last planted step";
+/// How a run says every step of a plant was allowed.
+pub const PLANTED_STEPS_WENT_THROUGH: &str = "the planted steps all went through";
 
 /// A message a workload wants sent.
 #[derive(Clone, Debug)]
@@ -693,6 +712,11 @@ pub struct Sim<M: ActorMachine + Default + Send + 'static> {
     woke_late: BTreeMap<u64, usize>,
     /// What scenarios hear at the end of this transition.
     news: Vec<Event>,
+    /// The trace check (C-11): every step of the run goes through it, whatever the scenario.
+    protocol: Protocol,
+    recording: Recording,
+    plant_fired: bool,
+    log: Vec<String>,
 }
 
 /// The ordinary moves, against which a fault's weight counts.
@@ -769,6 +793,10 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             to_load: vec![],
             woke_late: BTreeMap::new(),
             news: vec![],
+            protocol: Protocol::default(),
+            recording: Recording::default(),
+            plant_fired: false,
+            log: vec![],
         };
         sim.cluster.record_outputs();
         let lease_ms = [3_000, 10_000, 10_000, 20_000][Schedule::stream(seed, "lease").choose(4)];
@@ -1016,6 +1044,21 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     #[must_use]
     pub fn nodes_that_ran(&self) -> usize {
         self.nodes_that_ran.len()
+    }
+    /// How many steps of each kind the trace check has judged in this run.
+    #[must_use]
+    pub fn protocol_steps(&self) -> BTreeMap<&'static str, u64> {
+        self.protocol.taken()
+    }
+    /// The run's steps as lines, if its options kept them.
+    #[must_use]
+    pub fn protocol_log(&self) -> &[String] {
+        &self.log
+    }
+    /// A plant put its steps in this run's recording.
+    #[must_use]
+    pub const fn plant_fired(&self) -> bool {
+        self.plant_fired
     }
     /// The world as it stands.
     #[must_use]
@@ -1657,6 +1700,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         self.transitions += 1;
         let up = self.options.nodes.iter().copied().filter(|n| self.cluster.booted(*n));
         let up: Vec<u64> = up.collect();
+        let before = recording::before_step(&step, &self.cluster);
         let ran = self.cluster.step(step);
         for node in up.into_iter().filter(|n| !self.cluster.booted(*n)) {
             self.deaths += 1;
@@ -1668,6 +1712,9 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         for output in &outputs {
             self.trace.absorb(output);
         }
+        // The trace check speaks first: whatever else this step broke, what it did is judged.
+        self.check_trace(&seen, before, &outputs)
+            .map_err(|message| self.failure(message))?;
         ran.map_err(|message| self.failure(message))?;
         self.note_damage(&seen).map_err(|message| self.failure(message))?;
         self.note_refusals();
@@ -1701,6 +1748,50 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         let still_going = scenario.installing(&self.world());
         self.watch_install_ended(still_going);
         Ok(())
+    }
+    /// The trace check (C-11): this step of the run, replayed through the copy of the protocol.
+    fn check_trace(&mut self, taken: &Step, before: recording::Before, said: &[(u64, Output)]) -> Result<(), String> {
+        let cluster = &self.cluster;
+        let nodes_up = self
+            .options
+            .nodes
+            .iter()
+            .copied()
+            .filter(|n| cluster.booted(*n))
+            .collect();
+        let steps = self.recording.steps_of(taken, before, said, nodes_up, cluster);
+        for step in &steps {
+            if self.options.keep_log {
+                self.log.push(protocol_log::line_of(step));
+            }
+            self.protocol.take_step(step).map_err(|illegal| illegal.to_string())?;
+            self.plant_after(step)?;
+        }
+        Ok(())
+    }
+    /// A plant's steps after a real one. Only its last step may be refused, by the rule the plant is
+    /// about: the steps before it are what make it illegal, and must all be legal themselves. A plant
+    /// that all went through ends the run there, so nothing later can pass for catching it.
+    fn plant_after(&mut self, step: &ProtocolStep) -> Result<(), String> {
+        let planted = match self.options.plant_illegal_steps {
+            Some(plant) if !self.plant_fired => plant(step),
+            _ => vec![],
+        };
+        if planted.is_empty() {
+            return Ok(());
+        }
+        self.plant_fired = true;
+        let last = planted.len() - 1;
+        for (at, illegal) in planted.iter().enumerate() {
+            self.protocol.take_step(illegal).map_err(|refused| {
+                if at == last {
+                    format!("{LAST_PLANTED_STEP}: {refused}")
+                } else {
+                    format!("planted step {at} of {last}, before the last: {refused}")
+                }
+            })?;
+        }
+        Err(PLANTED_STEPS_WENT_THROUGH.to_owned())
     }
     fn check(&self, events: &[Event], scenario: &mut impl Scenario) -> Result<(), String> {
         let world = self.world();

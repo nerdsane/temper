@@ -25,6 +25,8 @@ use temperd_storage::local::Slot;
 use temperd_storage::names::Plan;
 use temperd_storage::node::{Notice, Output as NodeOutput};
 
+mod trace_facts;
+
 /// What a handler of the test actor does, in order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Op {

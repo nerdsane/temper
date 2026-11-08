@@ -1,0 +1,24 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-ACK
+why: Storage says a file is in the bucket when it is built.
+
+diff --git a/vendor/temperd/crates/storage/src/core.rs b/vendor/temperd/crates/storage/src/core.rs
+--- a/vendor/temperd/crates/storage/src/core.rs
++++ b/vendor/temperd/crates/storage/src/core.rs
+@@ -497,8 +497,16 @@ impl Storage {
+         s.built_seq = s.built_seq.max(file.seq);
+         s.committed_seq = s.committed_seq.max(file.seq);
+         s.covers.insert(file.txid, file.seq);
++        let early = file.txid;
++        s.durable_txid = s.durable_txid.max(early);
+         s.files.push_back(file);
+         let idle = !s.in_flight && s.backoff.is_none();
++        self.out.push(Effect::Durable {
++            activation: a.clone(),
++            txid: early,
++        });
++        let Some(s) = self.held_mut(a) else { return };
++        let idle = idle && !s.in_flight;
+         self.bind(a);
+         if idle {
+             self.upload(now, a);

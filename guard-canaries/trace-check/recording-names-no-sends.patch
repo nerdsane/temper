@@ -1,0 +1,16 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-CONFIRMED
+why: A record is recorded as sending nothing, so no real send can be tied to it.
+
+diff --git a/crates/temper-sim/src/recording.rs b/crates/temper-sim/src/recording.rs
+--- a/crates/temper-sim/src/recording.rs
++++ b/crates/temper-sim/src/recording.rs
+@@ -428,7 +428,7 @@ impl Recording {
+                     message: *message,
+                     commit,
+                     database: cluster.commit_now(node, &activation.actor),
+-                    sends,
++                    sends: { let _ = sends; vec![] },
+                 }
+             }
+             EngineOutput::Notice(Notice::Bound {

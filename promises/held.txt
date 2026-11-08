@@ -3,4 +3,5 @@
 # Protected: a line leaves when the lead says the row can count, with Sesh's words.
 C-06 SPEC names plants for the default issuer in a node binary and for admission calling the Quint tool or TLC, and none exists until those crates do
 C-07 SPEC names a plant for a scenario that already passes without its unit's code, and for a covering check that returns early, and neither is planted yet
+C-11 The trace check's plants run and its check passes, but that is the part of the route that ties the program to the design. The models' own checks on the host, the proof over the host's facts and their plants (the ownership check dropped from the model's reply step, a fence bug past a small bound, a barrier that counts only the nodes that replied) are kernel-models-on-host's, which takes this line out.
 C-17 the core's line coverage is not reported yet, and its route is dst, which no scenario covers yet
