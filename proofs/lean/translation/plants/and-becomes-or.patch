@@ -1,9 +1,9 @@
 --- a/Translation/Questions.lean
 +++ b/Translation/Questions.lean
-@@ -26,7 +26,7 @@
-   | _, .atMost a b => .neg (.lt (b.toTerm reads) (a.toTerm reads))
+@@ -27,7 +27,7 @@
    | _, .plus a b => .add (a.toTerm reads) (b.toTerm reads)
    | _, .minus a b => .sub (a.toTerm reads) (b.toTerm reads)
+   | _, .minusCount a b => .sub (a.toTerm reads) (b.toTerm reads)
 -  | _, .and a b => .conj (a.toTerm reads) (b.toTerm reads)
 +  | _, .and a b => .disj (a.toTerm reads) (b.toTerm reads)
    | _, .or a b => .disj (a.toTerm reads) (b.toTerm reads)

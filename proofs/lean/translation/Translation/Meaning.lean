@@ -10,8 +10,9 @@ A run is any sequence of steps from the empty world. Each step is a caller's mov
 delivered, a follow-on ending in another outcome, or nothing. Every record type starts with no records and
 runs may be of any length with any record ids, so there is no bound on the number of records.
 
-A move is refused here only for its status or its guard. `Translation.lean` lists what else can refuse
-one in the real kernel, and what that means for a liveness rule.
+A move is refused here for its status, for its guard, or because evaluating it stops on a count of
+milliseconds below zero. `Translation.lean` lists what else can refuse one in the real kernel, and what that
+means for a liveness rule.
 -/
 
 namespace Translation
@@ -36,11 +37,32 @@ def Expr.eval {Slot : Type} (view : Slot → Row) : {t : ValueType} → Expr Slo
   | _, .atMost a b => decide ((a.eval view : Int) ≤ b.eval view)
   | _, .plus a b => (a.eval view : Int) + b.eval view
   | _, .minus a b => (a.eval view : Int) - b.eval view
+  | _, .minusCount a b => (a.eval view : Int) - b.eval view
   | _, .and a b => (a.eval view : Bool) && b.eval view
   | _, .or a b => (a.eval view : Bool) || b.eval view
   | _, .not a => !(a.eval view : Bool)
   | _, .ifThenElse condition a b =>
     if (condition.eval view : Bool) then a.eval view else b.eval view
+
+/-- Does evaluating this expression stop? It does on a count of milliseconds below zero, as
+`StepError::NegativeMilliseconds` does, and the move is then refused (`Refusal::CouldNotRun`). Only what Rust
+runs can stop: `and` and `or` skip what their first side settles, and `if` runs only the branch it picks. -/
+def Expr.stops {Slot : Type} (view : Slot → Row) : {t : ValueType} → Expr Slot t → Bool
+  | _, .literal _ => false
+  | _, .read _ _ => false
+  | _, .equal a b => a.stops view || b.stops view
+  | _, .lessThan a b => a.stops view || b.stops view
+  | _, .atMost a b => a.stops view || b.stops view
+  | _, .plus a b => a.stops view || b.stops view
+  | _, .minus a b => a.stops view || b.stops view
+  | _, .minusCount a b =>
+    a.stops view || b.stops view || decide ((a.eval view : Int) - b.eval view < 0)
+  | _, .and a b => a.stops view || ((a.eval view : Bool) && b.stops view)
+  | _, .or a b => a.stops view || (!(a.eval view : Bool) && b.stops view)
+  | _, .not a => a.stops view
+  | _, .ifThenElse condition a b =>
+    condition.stops view ||
+      if (condition.eval view : Bool) then a.stops view else b.stops view
 
 /-- What a guard or an effect sees. -/
 def moveView (record input context : Row) : MoveSlot → Row
@@ -76,6 +98,30 @@ def applyEffects (effects : List Effect) (view : MoveSlot → Row) (base : Row) 
     match effectOn effects field with
     | some value => value.eval view
     | none => base field
+
+/-- Does evaluating any of these effects stop? -/
+def effectsStop (effects : List Effect) (view : MoveSlot → Row) : Bool :=
+  effects.any fun effect => effect.value.stops view
+
+/-- Does fixing this follow-on's values stop? `after` is the record as the move leaves it, which a timer's
+wait reads (`arm`). -/
+def FollowOn.stops (followOn : FollowOn) (view : MoveSlot → Row) (after : Row) : Bool :=
+  effectsStop followOn.input view ||
+    match followOn.kind with
+    | .timer _ wait => wait.stops (moveView after (view .input) (view .context))
+    | .intent _ => false
+    | .message _ to _ => to.stops view
+    | .call _ => false
+
+/-- Does anything this move evaluates stop: its guard, an effect, or a follow-on's values? -/
+def Action.stops (action : Action) (view : MoveSlot → Row) : Bool :=
+  action.guard.stops view || effectsStop action.effects view ||
+    action.followOns.any fun followOn =>
+      followOn.stops view (applyEffects action.effects view (view .record))
+
+/-- Does a move that may start here go through? Its guard passes, and nothing it evaluates stops. -/
+def Action.goesThrough (action : Action) (view : MoveSlot → Row) : Bool :=
+  action.guard.eval view && !action.stops view
 
 /-- A follow-on waiting in a commit: its values are fixed when the commit that armed it runs, a timer's
 `wait` here holding its due time and a message's `to` the record it goes to. `sender` is the record whose
@@ -127,13 +173,13 @@ def startingRow (action : Action) (stored : Option Row) : Option Row :=
     if statuses.contains (row statusField) then some row else none
   | _, _ => none
 
-/-- What the move sees if it is allowed: it starts and its guard passes. Otherwise it is refused. -/
+/-- What the move sees if it is allowed: it starts and it goes through. Otherwise it is refused. -/
 def allowedView (world : World) (move : Attempt) : Option (MoveSlot → Row) :=
   match startingRow move.action (world.records move.action.recordType move.target) with
   | none => none
   | some before =>
     let view := moveView before move.input move.context
-    if move.action.guard.eval view then some view else none
+    if move.action.goesThrough view then some view else none
 
 /-- A follow-on's values in the commit that arms it. A guard, an effect and a follow-on's input read the
 records as they were before the move. A timer's wait is the one thing read later, on `after`, the record as

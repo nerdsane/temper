@@ -5,10 +5,16 @@
 //! source. It runs the steps through the real `temper_step::step` and prints what happens, and writes a Lean
 //! file that prints the same through `Meaning`. The script compares the two.
 //!
-//! The Rust step runs one move. No Rust delivers a follow-on yet, so `deliver` and `give_up` here stand in
-//! for the kernel: which move a row's end leads to is this file's reading of S-WORK-05, S-WORK-07 and
-//! S-WORK-09, written once more to match `Meaning`, and the comparison says nothing about whether the
-//! kernel will do that. What a row holds comes from the real step, and so does each move it leads to.
+//! The Rust step runs one move. Of the follow-ons, only a timer's fire reaches a Rust move so far, so `deliver`
+//! and `give_up` here stand in for the kernel: which move a row's end leads to is this file's reading of
+//! S-WORK-05, S-WORK-07 and S-WORK-09, written once more to match `Meaning`, and the comparison says nothing
+//! about whether the kernel will do that. What a row holds comes from the real step, and so does each move it
+//! leads to.
+//!
+//! A message's outcome carries no values, and the real input check has no lenient mode (S-IR-06). So what a
+//! message's paths name is an action with no input keys, the `heard` moves. A path whose action needs keys is
+//! outside this sample: the loader admits one, the real check refuses its move as `Missing`, and Lean's model
+//! has no input schema to say so with. `Translation.lean` lists that.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -132,6 +138,8 @@ enum E {
     Now,
     Plus(Box<E>, Box<E>),
     Minus(Box<E>, Box<E>),
+    /// One count of milliseconds less another, which can stop the move.
+    MinusCount(Box<E>, Box<E>),
     Equal(Box<E>, Box<E>),
     Less(Box<E>, Box<E>),
     AtMost(Box<E>, Box<E>),
@@ -168,7 +176,7 @@ impl E {
             E::Input(key) => Expr::Input(name(key)),
             E::Now => Expr::Context(Context::Now),
             E::Plus(one, other) => two(BinaryOp::Add, one, other),
-            E::Minus(one, other) => two(BinaryOp::Subtract, one, other),
+            E::Minus(one, other) | E::MinusCount(one, other) => two(BinaryOp::Subtract, one, other),
             E::Equal(one, other) => two(BinaryOp::Equal, one, other),
             E::Less(one, other) => two(BinaryOp::Less, one, other),
             E::AtMost(one, other) => two(BinaryOp::LessOrEqual, one, other),
@@ -195,6 +203,7 @@ impl E {
             E::Now => "(.read .context nowField)".to_string(),
             E::Plus(one, other) => format!("(.plus {} {})", one.lean(), other.lean()),
             E::Minus(one, other) => format!("(.minus {} {})", one.lean(), other.lean()),
+            E::MinusCount(one, other) => format!("(.minusCount {} {})", one.lean(), other.lean()),
             E::Equal(one, other) => format!("(.equal {} {})", one.lean(), other.lean()),
             E::Less(one, other) => format!("(.lessThan {} {})", one.lean(), other.lean()),
             E::AtMost(one, other) => format!("(.atMost {} {})", one.lean(), other.lean()),
@@ -238,7 +247,7 @@ fn int_expr(rng: &mut Rng, depth: usize, reads: Reads) -> E {
 }
 
 fn bool_expr(rng: &mut Rng, depth: usize, reads: Reads) -> E {
-    let choice = if depth == 0 { rng.below(7) } else { rng.below(14) };
+    let choice = if depth == 0 { rng.below(7) } else { rng.below(15) };
     let below = depth.saturating_sub(1);
     match choice {
         0 => E::Bool(rng.chance(70)),
@@ -251,20 +260,31 @@ fn bool_expr(rng: &mut Rng, depth: usize, reads: Reads) -> E {
         7 => E::Equal(boxed(int_expr(rng, below, reads)), boxed(int_expr(rng, below, reads))),
         8 => E::Less(boxed(int_expr(rng, below, reads)), boxed(int_expr(rng, below, reads))),
         9 => E::AtMost(boxed(int_expr(rng, below, reads)), boxed(int_expr(rng, below, reads))),
-        10 => E::And(boxed(bool_expr(rng, below, reads)), boxed(bool_expr(rng, below, reads))),
-        11 => E::Or(boxed(bool_expr(rng, below, reads)), boxed(bool_expr(rng, below, reads))),
+        10 => E::And(boxed(bool_expr(rng, below, reads)), boxed(second_side(rng, below, reads))),
+        11 => E::Or(boxed(bool_expr(rng, below, reads)), boxed(second_side(rng, below, reads))),
         12 => E::Not(boxed(bool_expr(rng, below, reads))),
         13 => E::If(
             boxed(bool_expr(rng, below, reads)),
             boxed(bool_expr(rng, below, reads)),
             boxed(bool_expr(rng, below, reads)),
         ),
+        14 => E::Less(boxed(millis_expr(rng, reads)), boxed(millis_expr(rng, reads))),
         _ => E::Bool(rng.chance(70)),
     }
 }
 
+/// The second side of an `and` or an `or`: often one that would stop, to show whether it ran.
+fn second_side(rng: &mut Rng, depth: usize, reads: Reads) -> E {
+    if rng.chance(40) {
+        let less = E::MinusCount(boxed(millis_expr(rng, reads)), boxed(E::Millis(rng.natural())));
+        E::Less(boxed(less), boxed(E::Millis(rng.natural())))
+    } else {
+        bool_expr(rng, depth, reads)
+    }
+}
+
 fn millis_expr(rng: &mut Rng, reads: Reads) -> E {
-    match rng.below(4) {
+    match rng.below(6) {
         0 if reads.record => E::Field("wait"),
         1 if reads.input => E::Input("ms"),
         2 => E::If(
@@ -272,6 +292,8 @@ fn millis_expr(rng: &mut Rng, reads: Reads) -> E {
             boxed(E::Millis(rng.natural())),
             boxed(millis_expr(rng, reads)),
         ),
+        3 => E::MinusCount(boxed(millis_expr(rng, reads)), boxed(E::Millis(rng.natural()))),
+        4 => E::Plus(boxed(millis_expr(rng, reads)), boxed(E::Millis(rng.natural()))),
         _ => E::Millis(rng.natural()),
     }
 }
@@ -372,6 +394,8 @@ struct Act {
     record: &'static str,
     /// `None` for a first move.
     sources: Option<Vec<&'static str>>,
+    /// Whether it declares the input keys, or none.
+    takes_input: bool,
     guard: E,
     effects: Vec<(&'static str, E)>,
     plans: Vec<Plan>,
@@ -385,8 +409,12 @@ fn first_moves(record: &str) -> Vec<String> {
     (0..2).map(|number| format!("{record}_make{number}")).collect()
 }
 
-fn random_paths(rng: &mut Rng, record: &str) -> Paths {
-    let moves = later_moves(record);
+/// What a message's paths name: later moves with no input keys.
+fn heard_moves(record: &str) -> Vec<String> {
+    (0..2).map(|number| format!("{record}_heard{number}")).collect()
+}
+
+fn random_paths(rng: &mut Rng, moves: &[String]) -> Paths {
     let mut path = |percent| {
         rng.chance(percent)
             .then(|| moves[(rng.next() % moves.len() as u64) as usize].clone())
@@ -403,13 +431,18 @@ fn random_plan(rng: &mut Rng, record: &str, reads: Reads, counter: &mut usize) -
             Kind::Timer {
                 name: format!("{record}_timer{counter}"),
                 fires: moves[rng.below(moves.len())].clone(),
-                wait: millis_expr(
-                    rng,
-                    Reads {
-                        record: true,
-                        input: false,
-                    },
-                ),
+                // Often the field itself, so a move that changes it shows which record the wait reads.
+                wait: if rng.chance(50) {
+                    E::Field("wait")
+                } else {
+                    millis_expr(
+                        rng,
+                        Reads {
+                            record: true,
+                            input: false,
+                        },
+                    )
+                },
             }
         }
         1 => Kind::Intent {
@@ -420,11 +453,11 @@ fn random_plan(rng: &mut Rng, record: &str, reads: Reads, counter: &mut usize) -
             Kind::Message {
                 action: receivers[rng.below(receivers.len())].clone(),
                 to: id_expr(rng, reads),
-                paths: random_paths(rng, record),
+                paths: random_paths(rng, &heard_moves(record)),
             }
         }
         _ => Kind::Call {
-            paths: random_paths(rng, record),
+            paths: random_paths(rng, &moves),
         },
     };
     Plan { kind, input }
@@ -455,15 +488,17 @@ fn random_app(rng: &mut Rng) -> Vec<Act> {
                 name: action,
                 record,
                 sources: None,
+                takes_input: true,
                 guard: if rng.chance(50) { E::Bool(true) } else { bool_expr(rng, 1, reads) },
                 effects,
                 plans,
             });
         }
-        for action in later_moves(record) {
+        let later = later_moves(record).into_iter().map(|action| (action, true));
+        for (action, takes_input) in later.chain(heard_moves(record).into_iter().map(|action| (action, false))) {
             let reads = Reads {
                 record: true,
-                input: true,
+                input: takes_input,
             };
             let mut sources: Vec<&'static str> = STATUSES.iter().copied().filter(|_| rng.chance(60)).collect();
             if sources.is_empty() {
@@ -482,6 +517,7 @@ fn random_app(rng: &mut Rng) -> Vec<Act> {
                 name: action,
                 record,
                 sources: Some(sources),
+                takes_input,
                 guard: if rng.chance(30) { E::Bool(true) } else { bool_expr(rng, 2, reads) },
                 effects,
                 plans,
@@ -601,7 +637,7 @@ fn ir_app(acts: &[Act]) -> App {
                     None => Sources::Absent,
                     Some(from) => Sources::Statuses(from.iter().map(|one| name(one)).collect()),
                 },
-                input: input_schema(),
+                input: if act.takes_input { input_schema() } else { InputSchema { keys: Vec::new() } },
                 guard: vec![Require {
                     condition: act.guard.ir(act.record),
                     sentence: Sentence("a sampled guard".to_string()),
@@ -868,9 +904,23 @@ fn show_paths(paths: &OutcomePaths) -> String {
     .join("/")
 }
 
+/// What Lean prints for a message's outcome, which holds no input: a row there gives every key a value, and
+/// its blank row is the value it gives where nothing was given. This only prints: no move reads these.
+fn blank_input() -> BTreeMap<Name, Value> {
+    GivenInput {
+        b: false,
+        i: 0,
+        ms: 0,
+        who: 0,
+    }
+    .values()
+}
+
 fn show_row(row: &Row) -> String {
     let sender = format!("sender={}", row.sender);
-    let input = show_values(INPUTS.iter().map(|entry| entry.0), &row.input);
+    let blank = blank_input();
+    let holds = if row.input.is_empty() { &blank } else { &row.input };
+    let input = show_values(INPUTS.iter().map(|entry| entry.0), holds);
     match &row.kind {
         RowKind::Timer { fires, due } => format!("timer fires={} due={due} {sender} {input}", fires.as_str()),
         RowKind::Intent { action } => format!("intent action={} {sender} {input}", action.as_str()),
@@ -993,22 +1043,23 @@ fn path_of(paths: &OutcomePaths, ended: Ended) -> Option<&Name> {
     }
 }
 
-/// S-WORK-05's blank delivery of a message's outcome: it carries nothing, and Lean's blank row says the same.
-fn blank_input() -> BTreeMap<Name, Value> {
-    GivenInput {
-        b: false,
-        i: 0,
-        ms: 0,
-        who: 0,
+/// What a move that was given these values takes: an action with no input keys takes none (S-IR-06).
+fn input_for(table: &TransitionTable, action: &Name, given: &GivenInput) -> BTreeMap<Name, Value> {
+    let declared = table.app().action(action);
+    if declared.is_some_and(|action| action.input.keys.is_empty()) {
+        BTreeMap::new()
+    } else {
+        given.values()
     }
-    .values()
 }
 
 fn take_step(table: &TransitionTable, world: &mut World, sampled: &Sampled, out: &mut String) -> Result_ {
     match sampled {
         Sampled::Idle => Result_::Nothing,
         Sampled::Call { action, id, input, now } => {
-            run_move(table, world, &name(action), &id.to_string(), &input.values(), *now, out)
+            let action = name(action);
+            let input = input_for(table, &action, input);
+            run_move(table, world, &action, &id.to_string(), &input, *now, out)
         }
         Sampled::Deliver { position, answer, now } => {
             let Some(row) = world.pending.get(*position).cloned() else {
@@ -1030,13 +1081,16 @@ fn take_step(table: &TransitionTable, world: &mut World, sampled: &Sampled, out:
                         world.pending.push(Row {
                             kind: RowKind::Intent { action: path.clone() },
                             sender: row.sender.clone(),
-                            input: blank_input(),
+                            input: BTreeMap::new(),
                         });
                     }
                     result
                 }
                 RowKind::Call { paths } => match &paths.applied {
-                    Some(path) => run_move(table, world, path, &row.sender, &answer.values(), *now, out),
+                    Some(path) => {
+                        let input = input_for(table, path, answer);
+                        run_move(table, world, path, &row.sender, &input, *now, out)
+                    }
                     None => Result_::Nothing,
                 },
             }
@@ -1061,7 +1115,10 @@ fn take_step(table: &TransitionTable, world: &mut World, sampled: &Sampled, out:
                 RowKind::Message { paths, .. } | RowKind::Call { paths } => path_of(paths, *ended),
             };
             match path {
-                Some(path) => run_move(table, world, path, &row.sender, &answer.values(), *now, out),
+                Some(path) => {
+                    let input = input_for(table, path, answer);
+                    run_move(table, world, path, &row.sender, &input, *now, out)
+                }
                 None => Result_::Nothing,
             }
         }
@@ -1112,7 +1169,7 @@ fn main() -> ExitCode {
     let ceilings = Ceilings {
         destination_deadline: Milliseconds(1),
     };
-    let (mut applied, mut refused, mut nothing) = (0, 0, 0);
+    let (mut applied, mut refused, mut nothing, mut stopped) = (0, 0, 0, 0);
     let mut shown_rows = [0_usize; 4];
     for sample in 0..samples {
         let acts = random_app(&mut rng);
@@ -1135,6 +1192,7 @@ fn main() -> ExitCode {
                 Result_::Nothing => nothing += 1,
             }
             trace.push_str(&out);
+            stopped += out.lines().count();
             let shown = match result {
                 Result_::Applied => "applied",
                 Result_::Refused => "refused",
@@ -1166,12 +1224,17 @@ fn main() -> ExitCode {
     }
     write!(lean, "def main : IO Unit := do\n{}", main_lines.concat()).expect("writing to a string");
     // A comparison that exercised nothing proves nothing.
-    if applied == 0 || refused == 0 || shown_rows.contains(&0) {
-        eprintln!("the sample exercised too little: {applied} applied, {refused} refused, rows {shown_rows:?}");
+    if applied == 0 || refused == 0 || stopped == 0 || shown_rows.contains(&0) {
+        eprintln!(
+            "the sample exercised too little: {applied} applied, {refused} refused, {stopped} stopped, rows {shown_rows:?}"
+        );
         return ExitCode::from(2);
     }
     std::fs::write(format!("{out_dir}/Sample.lean"), lean).expect("writing the Lean file");
     std::fs::write(format!("{out_dir}/rust.trace"), trace).expect("writing the Rust side's trace");
-    println!("{samples} apps, {} steps: {applied} moves applied, {refused} refused, {nothing} with no move", samples * steps);
+    println!(
+        "{samples} apps, {} steps: {applied} moves applied, {refused} refused of which {stopped} stopped, {nothing} with no move",
+        samples * steps
+    );
     ExitCode::SUCCESS
 }

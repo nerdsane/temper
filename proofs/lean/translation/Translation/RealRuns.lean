@@ -171,10 +171,52 @@ def neverAllowed : Action where
 def startLate : Action := { firstMoveWith "startLate" [waitsForItsNote] with
   effects := [⟨statusField, .literal "On"⟩, ⟨note, .literal (100 : Int)⟩] }
 
+/-- `note` less 100, as a count of milliseconds. A record starts with a note of 3, so this stops. -/
+def noteLessAHundred : Expr MoveSlot .int := .minusCount (.read .record note) (.literal (100 : Int))
+
+/-- Marks the record, and writes this into `note`. -/
+def writesNote (name : String) (value : Expr MoveSlot .int) : Action :=
+  { land with name := name, effects := [⟨statusField, .literal "Spent"⟩, ⟨note, value⟩] }
+
+/-- A move whose effect stops. -/
+def spendTooMuch : Action := writesNote "spendTooMuch" noteLessAHundred
+
+/-- The same subtraction, leaving exactly zero, so it does not stop. -/
+def spendAll : Action := writesNote "spendAll" (.minusCount (.read .record note) (.literal (3 : Int)))
+
+/-- A plain integer may go below zero: the same numbers, by `minus`. -/
+def goBelowZero : Action := writesNote "goBelowZero" (.minus (.read .record note) (.literal (100 : Int)))
+
+/-- Only the branch an `if` picks can stop. -/
+def stopsOnlyIfPicked (name : String) (picked : Bool) : Action :=
+  writesNote name (.ifThenElse (.literal picked) noteLessAHundred (.literal (1 : Int)))
+
+/-- A guard that would stop reading its second side. -/
+def stopping : Expr MoveSlot .bool := .lessThan noteLessAHundred (.literal (0 : Int))
+
+/-- A guard whose stop an `and` or an `or` settles before it runs, or does not. -/
+def withGuard (name : String) (guard : Expr MoveSlot .bool) : Action :=
+  { writesNote name (.literal (1 : Int)) with guard := guard }
+
+/-- A move that would stop only in the value of a follow-on it arms: a timer's wait, read as the move leaves
+the record, or an input. -/
+def stopsArming (name : String) (followOn : FollowOn) : Action :=
+  { writesNote name (.literal (1 : Int)) with followOns := [followOn] }
+
 def jobs : App := ⟨[firstMoveWith "start" [reminder], firstMoveWith "ask" [outsideCall],
   firstMoveWith "startFive" [messageToFive],
   firstMoveWith "startStamp" [{ reminder with kind := .timer "stamp" (.literal (10 : Int)) }],
-  firstMoveWith "quiet" [], startLate, land, abandon, stamp, neverAllowed]⟩
+  firstMoveWith "quiet" [], startLate, land, abandon, stamp, neverAllowed,
+  spendTooMuch, spendAll, goBelowZero, stopsOnlyIfPicked "ifPicked" true,
+  stopsOnlyIfPicked "ifNotPicked" false, withGuard "stopInGuard" stopping,
+  writesNote "andSettles" (.ifThenElse (.and (.literal false) stopping) (.literal (1 : Int)) (.literal (2 : Int))),
+  withGuard "orSettles" (.or (.literal true) stopping),
+  withGuard "andRuns" (.and (.literal true) stopping),
+  withGuard "orRuns" (.or (.literal false) stopping),
+  stopsArming "waitStops" ⟨"w", .timer "land" (.minusCount (.read .record note) (.literal (2 : Int))), []⟩,
+  stopsArming "inputStops" ⟨"i", .intent "land", [⟨note, noteLessAHundred⟩]⟩,
+  stopsArming "toStops" ⟨"t", .message "land" (.ifThenElse stopping (.literal (0 : Nat)) (.literal (0 : Nat)))
+    ⟨none, none, none, none⟩, []⟩]⟩
 
 /-- The time as a context. -/
 def atTime (now : Int) : Row := rowWith nowField now
@@ -298,6 +340,45 @@ theorem a_second_first_move_is_refused :
 theorem a_refused_follow_on_is_over :
     afterSteps [callJob "start", callJob "land", .deliver 0 blankRow (atTime 10)] =
       (some 0, some "Landed", 0) := by
+  decide
+
+/-! ## A count of milliseconds never goes below zero -/
+
+/-- A count that would go below zero refuses the move, so the record stays as it was, the note is not
+written and nothing is armed (`StepError::NegativeMilliseconds`, `Refusal::CouldNotRun`). -/
+theorem a_count_below_zero_refuses_the_move :
+    afterSteps [callJob "quiet", callJob "spendTooMuch"] = (some 3, some "On", 0) := by
+  decide
+
+/-- A count may reach zero, and a plain integer may go below it. -/
+theorem a_count_may_reach_zero_and_an_integer_may_pass_it :
+    afterSteps [callJob "quiet", callJob "spendAll"] = (some 0, some "Spent", 0) ∧
+    afterSteps [callJob "quiet", callJob "goBelowZero"] = (some (-97), some "Spent", 0) := by
+  decide
+
+/-- Only what runs can stop: `if` runs the branch it picks. -/
+theorem only_the_branch_an_if_picks_can_stop :
+    afterSteps [callJob "quiet", callJob "ifPicked"] = (some 3, some "On", 0) ∧
+    afterSteps [callJob "quiet", callJob "ifNotPicked"] = (some 1, some "Spent", 0) := by
+  decide
+
+/-- A guard can stop too, unless `and` or `or` settles it first. A stop is not a guard that is false: a guard
+reading `not (note - 100 < 0)` would stop just the same. -/
+theorem what_and_and_or_settle_does_not_run :
+    afterSteps [callJob "quiet", callJob "stopInGuard"] = (some 3, some "On", 0) ∧
+    afterSteps [callJob "quiet", callJob "orSettles"] = (some 1, some "Spent", 0) ∧
+    afterSteps [callJob "quiet", callJob "andSettles"] = (some 2, some "Spent", 0) ∧
+    afterSteps [callJob "quiet", callJob "andRuns"] = (some 3, some "On", 0) ∧
+    afterSteps [callJob "quiet", callJob "orRuns"] = (some 3, some "On", 0) := by
+  decide
+
+/-- Fixing a follow-on's values can stop the move as well: an input or a message's address, read on the record
+before the move, and a timer's wait, read on the record it leaves. That move leaves a note of 1, and its wait
+takes 2 from it, where the record before the move held 3. -/
+theorem a_follow_on_that_stops_refuses_the_move :
+    afterSteps [callJob "quiet", callJob "waitStops"] = (some 3, some "On", 0) ∧
+    afterSteps [callJob "quiet", callJob "inputStops"] = (some 3, some "On", 0) ∧
+    afterSteps [callJob "quiet", callJob "toStops"] = (some 3, some "On", 0) := by
   decide
 
 /-! ## Two record types keep their own tables -/
