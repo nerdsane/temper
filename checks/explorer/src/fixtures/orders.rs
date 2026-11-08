@@ -45,6 +45,8 @@ impl ExploreStep for Orders {
         };
         AppFacts {
             record_types: names(&["Order"]),
+            messages: Vec::new(),
+            action_inputs: Vec::new(),
             actions: names(&["pay", "cancel", "refund", "ship"]),
             branches: names(&[
                 "pay",
@@ -83,6 +85,7 @@ impl ExploreStep for Orders {
                 follow_on: FollowOn::Queued { from: actor, to: actor },
                 position: 0,
                 held: false,
+                journal_only: None,
                 delivers: Move::Ship(slot),
             });
         }

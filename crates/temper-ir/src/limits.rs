@@ -194,6 +194,13 @@ pub const RECORDS_A_RULE_COMPARES: Limit<Count> = Limit::new(
     Reason::Spec("S-VERIFY-04: 3 when the rule compares records of one type"),
 );
 
+/// How many records of a type one search holds, when only messages connect it to what the rule names.
+pub const RECORDS_MESSAGES_CONNECT: Limit<Count> = Limit::new(
+    "records of a type connected by messages to what a rule names, in one search",
+    Count(1),
+    Reason::Spec("S-VERIFY-04: 1 record of every other type connected by messages"),
+);
+
 /// What one explored state may cost. A search that reaches this per state has run out of its budget.
 pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
     "bytes per explored state",
