@@ -1,0 +1,11 @@
+[package]
+name = "temper-scenarios"
+version = "0.1.0"
+description = "The deterministic simulation scenarios"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+temper-kernel = { path = "../crates/temper-kernel" }
+temper-sim = { path = "../crates/temper-sim" }

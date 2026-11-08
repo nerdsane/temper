@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["tools/temper-v2"]
+members = [
+    "tools/temper-v2",
+    "crates/temper-kernel",
+    "crates/temper-host",
+    "crates/temper-sim",
+    "scenarios",
+]
 # The pinned runtime keeps its own workspace. Crates here depend on its crates by path.
 exclude = ["vendor/temperd"]
 
@@ -8,3 +14,7 @@ exclude = ["vendor/temperd"]
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
+
+# The simulator runs SQLite under every step. Debug assertions and overflow checks stay on.
+[profile.dev]
+opt-level = 1

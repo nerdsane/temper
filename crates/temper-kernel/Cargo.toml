@@ -1,0 +1,9 @@
+[package]
+name = "temper-kernel"
+version = "0.1.0"
+description = "The actor machine: what decides, over a small transaction interface"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
