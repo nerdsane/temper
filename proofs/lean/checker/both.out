@@ -131,6 +131,18 @@ refused   by both  a_function_hidden_by_a_binder_anyway: Rust 0 Unsupported; Lea
 refused   by both  a_tester_of_what_a_binder_hides_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
 refused   by both  a_tester_only_the_proof_language_writes_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
 refused   by both  a_sort_a_solver_holds_for_itself_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
+refused   by both  a_sum_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  a_product_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  a_negation_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  a_difference_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  an_evaluated_sum_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  an_evaluated_difference_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  an_evaluated_negation_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  an_inner_binder_read_as_the_outer: Rust 8 PremisesDoNotFit; Lean accepts = false; refused at the same command, 8
+refused   by both  a_clash_that_says_the_values_are_equal: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_clash_of_one_value_with_itself: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  adding_at_least_as_at_most: Rust 3 PremisesDoNotFit; Lean accepts = false; refused at the same command, 3
+refused   by both  true_elim_of_an_equality_with_another: Rust 3 PremisesDoNotFit; Lean accepts = false; refused at the same command, 3
 refused   by both  a_helper_repeats_a_selector: Rust 0 Term; Lean reader refuses the question: Term
 refused   by both  a_rule_proven_through_that_helper: Rust 10 LemmaNotHeld; Lean accepts = false; refused at the same command, 10
 refused   by both  a_binder_quoted_true_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
@@ -477,6 +489,9 @@ no  line 360: rust=refused 1 Term
 ok  line 361: rust=passes
 ok  line 362: rust=passes
 ok  line 363: rust=passes
+no  line 366: rust=refused 4 SideConditionFails
+ok  line 367: rust=passes
+ok  line 368: rust=passes
 whole accepted line 2: rust=accepted
 whole accepted line 3: rust=accepted
 whole accepted line 4: rust=accepted

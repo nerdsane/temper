@@ -9,7 +9,9 @@
 # acceptance, its own or this one, or its own held as another checker would hold it. A real acceptance must
 # still count for nothing here. A lemma-refused line names a proof in refused/, the question it tries to prove,
 # a lemma's proof and question that the checker must refuse, and why: a question it can't read must count for
-# nothing as a lemma either, and the proof can't then hold it.
+# nothing as a lemma either, and the proof can't then hold it. A lemma-held line names a proof in refused/ and the
+# question it tries to prove, the agent's proof above whose acceptance it cites and holds, and why it is refused
+# all the same: a lemma gives its negation, and nothing it read becomes a fact of this question.
 #
 # question                            cvc5    checker  kind     reach          assumes          verdict
 counter_stays_in_bound                unsat   accepts  safety   one-actor      only-the-kernel  proven
@@ -161,3 +163,16 @@ refused a_tester_of_what_a_binder_hides_anyway        a_tester_of_what_a_binder_
 refused a_tester_only_the_proof_language_writes_anyway a_tester_only_the_proof_language_writes Unsupported
 refused a_sort_a_solver_holds_for_itself_anyway       a_sort_a_solver_holds_for_itself ReservedName
 lemma-refused a_rule_proven_through_a_quoted_binder a_rule_with_a_model a_binder_quoted_true_anyway a_binder_quoted_true Unsupported
+refused a_sum_past_what_a_number_holds                a_sum_past_what_a_number_holds NumberTooLarge
+refused a_product_past_what_a_number_holds            a_product_past_what_a_number_holds NumberTooLarge
+refused a_negation_past_what_a_number_holds           a_negation_past_what_a_number_holds NumberTooLarge
+refused a_difference_past_what_a_number_holds         a_difference_past_what_a_number_holds NumberTooLarge
+refused an_evaluated_sum_past_what_a_number_holds     an_evaluated_sum_past_what_a_number_holds NumberTooLarge
+refused an_evaluated_difference_past_what_a_number_holds an_evaluated_difference_past_what_a_number_holds NumberTooLarge
+refused an_evaluated_negation_past_what_a_number_holds an_evaluated_negation_past_what_a_number_holds NumberTooLarge
+refused an_inner_binder_read_as_the_outer             an_inner_binder_of_a_replaced_name PremisesDoNotFit
+refused a_clash_that_says_the_values_are_equal        two_choices         SideConditionFails
+refused a_clash_of_one_value_with_itself              two_choices         SideConditionFails
+refused adding_at_least_as_at_most                    adding_at_least_as_at_most PremisesDoNotFit
+refused true_elim_of_an_equality_with_another         true_elim_of_an_equality_with_another PremisesDoNotFit
+lemma-held a_lemmas_fact_assumed at_least_one no_number_is_both AssumptionNotInQuestion
