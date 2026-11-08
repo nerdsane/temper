@@ -161,7 +161,6 @@ pub type Rows = Result<Option<Vec<Row>>, String>;
 /// What checks may read of a cluster, whichever actor it runs.
 trait Peek {
     fn booted(&self, node: u64) -> bool;
-    fn paused(&self, node: u64) -> bool;
     fn engine(&self, node: u64) -> Option<&Engine>;
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
@@ -170,9 +169,6 @@ trait Peek {
 impl<A: Actor> Peek for Cluster<A> {
     fn booted(&self, node: u64) -> bool {
         Self::booted(self, node)
-    }
-    fn paused(&self, node: u64) -> bool {
-        Self::paused(self, node)
     }
     fn engine(&self, node: u64) -> Option<&Engine> {
         Self::engine(self, node)
@@ -197,10 +193,6 @@ impl NodeView<'_> {
     #[must_use]
     pub const fn id(&self) -> u64 {
         self.id
-    }
-    #[must_use]
-    pub fn paused(&self) -> bool {
-        self.cluster.paused(self.id)
     }
     /// The actors this node has a place for.
     #[must_use]
@@ -306,25 +298,17 @@ impl Trace {
     }
 }
 
-/// The node a step happens on, if it happens on one.
+/// The node a step that moves work along happens on, if it happens on one.
 #[must_use]
-pub fn node_of(step: &Step) -> Option<u64> {
+pub const fn node_of(step: &Step) -> Option<u64> {
     match step {
-        Step::Apply(id) | Step::Deliver(id) | Step::Lose(id) | Step::Drop(id) | Step::Timeout(id) => {
-            Some(id.process().node)
-        }
+        Step::Apply(id) | Step::Deliver(id) => Some(id.process().node),
         Step::Poll(n, _)
         | Step::Wake(n, _)
-        | Step::Block(n, _)
-        | Step::Unblock(n, _)
         | Step::Work(n, _)
         | Step::Report(n, _)
-        | Step::FailDisk(n, _)
-        | Step::Timer(n)
         | Step::NetOpen(n, _)
-        | Step::NetRefuseOpen(n, _)
-        | Step::NetBreak(n, _)
-        | Step::NetStall(n, _) => Some(*n),
+        | Step::NetBreak(n, _) => Some(*n),
         Step::DeliverWake { node, .. } => Some(*node),
         _ => None,
     }
