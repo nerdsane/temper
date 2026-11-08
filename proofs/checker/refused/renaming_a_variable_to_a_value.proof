@@ -1,0 +1,3 @@
+; `alpha_equiv`: it renames variables, and instantiating has its own rule.
+(proves @this)
+(step @e alpha_equiv () ((forall ((x Int)) (= x 1)) (list (var x Int)) (list 1)))
