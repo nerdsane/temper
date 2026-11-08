@@ -107,9 +107,7 @@ pub fn run(seed: u64) -> Ending {
         faults: vec![],
         ..Options::default()
     };
-    let paths: [(&str, fn(&mut Run<Caller>) -> Result<(), Failure>); 2] = [
-        ("an I/O error", an_io_error),
-        ("a refused read", a_refused_read),
-    ];
+    let paths: [(&str, fn(&mut Run<Caller>) -> Result<(), Failure>); 2] =
+        [("an I/O error", an_io_error), ("a refused read", a_refused_read)];
     each_path(seed, &options, &paths)
 }

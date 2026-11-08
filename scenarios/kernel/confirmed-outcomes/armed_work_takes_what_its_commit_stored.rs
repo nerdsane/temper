@@ -7,9 +7,9 @@
 //! say otherwise, and the holder crashes before the timer is due. On the new holder the fire commits as the
 //! agent, for the person, with the stored argument, under a cause of its own that names the commit that armed
 //! it. `Expired` is guarded so that only a timer's fire can run it, so a cause copied from its parent is refused.
+use super::shipping::name_of;
 use super::truth::{Caller, Run, a_person, number_of, read, scripted, the_agent, until_it_fires, write, write_as};
 use crate::Ending;
-use super::shipping::name_of;
 use temper_sim::{Failure, Options, Step};
 
 const ORDER: &str = "armed";

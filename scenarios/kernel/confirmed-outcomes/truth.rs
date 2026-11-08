@@ -11,8 +11,8 @@ use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{ReadOutcome, ReadRequest, Receipt, Reflects, WriteOutcome};
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 
-use crate::Ending;
 use super::shipping::{Shipping, name_of};
+use crate::Ending;
 use crate::workload::folded;
 
 /// The orders a workload moves and reads.

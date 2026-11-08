@@ -5,9 +5,9 @@
 //! served a credential already revoked (L2-073), so a read is failed, never what the rows before it say and
 //! never absent, a move is failed and never committed, and that stands after a takeover, on the node that
 //! restored the row.
+use super::shipping::DAMAGE;
 use super::truth::{Caller, Run, read, said_of_read, scripted, write};
 use crate::Ending;
-use super::shipping::DAMAGE;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_sim::{Failure, Options, Step};
 

@@ -5,9 +5,9 @@
 //! receipt the position its move filled, a refusal and a read the last position they were decided on, and an
 //! answer about an actor with no commit no position at all. A child's answer names its group's actor. Absent is
 //! said only of what the log does not hold. The run then goes on under the seed's faults, under the same rules.
+use super::shipping::name_of;
 use super::truth::{Run, Truth, note, read, read_of, said_of_read, script_then_faults, write};
 use crate::Ending;
-use super::shipping::name_of;
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::outcome::{ReadOutcome, Receipt, Reflects, WriteOutcome};
 use temper_sim::Failure;

@@ -7,9 +7,9 @@
 //! now apply, and a rule is false of a shipped order. Then the actor is rebuilt by the second bundle's machine,
 //! on a new holder after a crash, and on another after a node is lost with its disk. Each time the records read
 //! as they were stored, the log is what it was, row for row, and no label has appeared.
+use super::shipping::{DEPLOY, name_of};
 use super::truth::{Caller, Run, note, number_of, read, read_of, scripted, status_is, until_it_fires, write};
 use crate::Ending;
-use super::shipping::{DEPLOY, name_of};
 use temper_kernel::commit::{CommitRecord, RefusedFor};
 use temper_sim::{Failure, Options, Step};
 

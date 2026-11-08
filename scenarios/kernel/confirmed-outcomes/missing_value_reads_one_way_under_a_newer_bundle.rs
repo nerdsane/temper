@@ -6,9 +6,9 @@
 //! way was once read three ways (L2-089), and here it reads one: a read finds the declared value, a guard
 //! compares against it, an effect copies it, and an order made under the second bundle has the same. It reads so
 //! on a new holder too, and the stored rows have not been rewritten to say it.
+use super::shipping::{DEPLOY, PRIORITY, name_of};
 use super::truth::{Caller, Run, number_of, read, scripted, write};
 use crate::Ending;
-use super::shipping::{DEPLOY, PRIORITY, name_of};
 use temper_sim::{Failure, Options, Step};
 
 const STORED: &str = "stored";
