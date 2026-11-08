@@ -25,10 +25,8 @@ use std::process::ExitCode;
 #[allow(dead_code)]
 mod reading;
 
-use reading::source::source_files;
-use reading::{Item, Result, constant_items, finish, number, scan, scans, string_literals, workspace};
-use reading::source::{scan, source_files};
-use reading::{Item, Result, closer, constant_items, finish, number, scans, string_literals, workspace};
+use reading::source::all_files;
+use reading::{Item, Result, closer, constant_items, finish, number, scan, scans, string_literals, workspace};
 
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The types of a value that is only a number.
@@ -155,16 +153,25 @@ fn check() -> Result<Vec<String>> {
         }
     }
     for dir in ["models", "scenarios"] {
-        for path in source_files(&root.join(dir), root) {
-            let kind = path.extension().and_then(|kind| kind.to_str());
-            if !kind.is_some_and(|kind| MODEL_FILES.contains(&kind)) {
+        for path in all_files(&root.join(dir), root) {
+            let kind = path.extension().and_then(|kind| kind.to_str()).unwrap_or_default();
+            if !MODEL_FILES.contains(&kind) {
                 continue;
             }
-            let Ok(bytes) = fs::read(&path) else { continue };
             let shown = path.strip_prefix(root).unwrap_or(&path).display().to_string();
-            let tokens = scan(&String::from_utf8_lossy(&bytes)).tokens;
+            let bytes = fs::read(&path).map_err(|e| format!("{shown}: {e}"))?;
+            let text = String::from_utf8_lossy(&bytes);
+            // In a model's own language a quote primes a name, and opens nothing as it would in Rust.
+            let scanned = if kind == "rs" {
+                scan(&text)
+            } else {
+                scan(&text.replace('\'', " "))
+            };
+            if scanned.unterminated {
+                return Err(format!("{shown}: reading it lost its place, so the rest of it went unread"));
+            }
             broken.extend(
-                copies(&tokens, &entries)
+                copies(&scanned.tokens, &entries)
                     .into_iter()
                     .map(|line| format!("{shown}: {line}")),
             );

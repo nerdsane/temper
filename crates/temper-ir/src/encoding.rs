@@ -108,10 +108,20 @@ pub(crate) fn read_byte(input: &[u8], at: usize) -> /*@ (result: @*/ Result<(u8,
 //@     result matches Ok((byte, next)) ==> at < input@.len() && byte == input@[at as int] && next == at + 1,
 //@     at < input@.len() ==> result is Ok,
 {
-    match input.get(at) {
-        Some(byte) => Ok((*byte, at + 1)),
-        None => Err(InputError::Malformed { reading: "a byte" }),
+    match (input.get(at), at.checked_add(1)) {
+        (Some(byte), Some(next)) => Ok((*byte, next)),
+        _ => Err(InputError::Malformed { reading: "a byte" }),
     }
+}
+
+/// A value's lowest byte, which is how the form of a `u64` is cut up.
+#[rustfmt::skip] // rustfmt would drop the comment that names the result.
+fn lowest_byte(value: u64) -> /*@ (result: @*/ u8 /*@ ) @*/
+//@ ensures result == value as u8,
+{
+    //@ assert(value & 0xffu64 <= 0xffu64 && (value & 0xffu64) as u8 == value as u8) by (bit_vector);
+    let Ok(byte) = u8::try_from(value & 0xff) else { return 0 };
+    byte
 }
 
 impl Canonical for u8 {
@@ -144,14 +154,14 @@ impl Canonical for u64 {
 
     fn encode(&self, out: &mut Vec<u8>) {
         let value = *self;
-        out.push((value >> 56) as u8);
-        out.push((value >> 48) as u8);
-        out.push((value >> 40) as u8);
-        out.push((value >> 32) as u8);
-        out.push((value >> 24) as u8);
-        out.push((value >> 16) as u8);
-        out.push((value >> 8) as u8);
-        out.push(value as u8);
+        out.push(lowest_byte(value >> 56));
+        out.push(lowest_byte(value >> 48));
+        out.push(lowest_byte(value >> 40));
+        out.push(lowest_byte(value >> 32));
+        out.push(lowest_byte(value >> 24));
+        out.push(lowest_byte(value >> 16));
+        out.push(lowest_byte(value >> 8));
+        out.push(lowest_byte(value));
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
     }
 
@@ -164,14 +174,14 @@ impl Canonical for u64 {
         let (b5, next) = read_byte(input, next)?;
         let (b6, next) = read_byte(input, next)?;
         let (b7, next) = read_byte(input, next)?;
-        let value = ((b0 as u64) << 56)
-            | ((b1 as u64) << 48)
-            | ((b2 as u64) << 40)
-            | ((b3 as u64) << 32)
-            | ((b4 as u64) << 24)
-            | ((b5 as u64) << 16)
-            | ((b6 as u64) << 8)
-            | (b7 as u64);
+        let value = (u64::from(b0) << 56)
+            | (u64::from(b1) << 48)
+            | (u64::from(b2) << 40)
+            | (u64::from(b3) << 32)
+            | (u64::from(b4) << 24)
+            | (u64::from(b5) << 16)
+            | (u64::from(b6) << 8)
+            | u64::from(b7);
         //@ proof {
         //@     assert(highest_first(value) =~= seq![b0, b1, b2, b3, b4, b5, b6, b7]) by {
         //@         assert((value >> 56u64) as u8 == b0 && (value >> 48u64) as u8 == b1
@@ -208,7 +218,9 @@ impl Canonical for Vec<u8> {
     //@ open spec fn same(&self, other: &Self) -> bool { self@ == other@ }
 
     fn encode(&self, out: &mut Vec<u8>) {
-        (self.len() as u64).encode(out);
+        // A `usize` is at most 64 bits on every target Rust has, so this `else` never runs: the proof says so.
+        let Ok(count) = u64::try_from(self.len()) else { return };
+        count.encode(out);
         out.extend_from_slice(self.as_slice());
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
     }
@@ -243,7 +255,7 @@ impl Canonical for Vec<u8> {
             //@     =~= input@.subrange(start as int, next as int).push(byte));
             bytes.push(byte);
             next = after;
-            done += 1;
+            done = done.saturating_add(1);
         }
         //@ proof {
         //@     lemma_subrange_join(input@, at as int, start as int, next as int);

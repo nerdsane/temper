@@ -9,12 +9,15 @@
 //! second copy of the pinned runtime and a later `cargo build` has nothing to do again. The pinned
 //! toolchain fixes that text's form, and a run that finds no function is an error.
 //!
+//! The rest is clippy's, at forbid level in the root manifest, which this holds there and whose refusals
+//! it reports as its own: `as`, arithmetic that can overflow, `let _ =` over a result and a wildcard arm
+//! over an enum. The release build keeps overflow checks on, so it and the simulator's agree.
+//!
 //! What this can't see: a call through a function pointer kept in data, recursion through another
-//! crate, recursion in code the compiler writes, such as `drop` and derived traits, a panic inside a
-//! call to `std` that has no checked form, and arithmetic that overflows, which panics under the
-//! overflow checks the simulator's build keeps on. C-03's simulator run with bad bundles, corrupt rows
-//! and deep inputs is what catches those, and that run needs a kernel that reads them, which comes
-//! later.
+//! crate, recursion in code the compiler writes, such as `drop` and derived traits, and a panic inside
+//! a call to `std` that has no checked form, such as `Vec::remove` or `chunks(0)`. C-03's simulator run
+//! with bad bundles, corrupt rows and deep inputs is what catches those. That run needs a kernel that
+//! reads them, so `promises/held.txt` holds C-03 until it lands.
 //!
 //! The script builds this file alone, as a program (see `reading.rs`).
 
@@ -30,7 +33,7 @@ mod reading;
 use reading::json::Json;
 use reading::source::{Scan, std_uses};
 use reading::{
-    Crate, Result, build_time_checks, closer, constant_items, finish, number, real_path, scans, string_literals,
+    Crate, Result, build_time_checks, closer, constant_items, finish, number, real_path, scans, string_literals, toml,
     workspace,
 };
 
@@ -122,6 +125,20 @@ const POLICY_AND_ODATA_TEXT: [&str; 4] = ["principal ==", "resource ==", "action
 const DEPTH: &str = "DepthLeft";
 /// What builds a workspace crate with its MIR.
 const WITH_MIR: &str = "tools/temper-v2/src/structure/rustc-with-mir";
+/// The clippy lints C-03 holds at forbid level in the root manifest, past those of C-16.
+const FORBIDDEN_LINTS: [&str; 5] = [
+    "arithmetic_side_effects",
+    "as_conversions",
+    "let_underscore_must_use",
+    "match_wildcard_for_single_variants",
+    "wildcard_enum_match_arm",
+];
+/// What the compiler can print of a type from outside this crate that holds nothing of it. Any other
+/// name may be a type parameter or one of the crate's own types.
+const OUTSIDE_TYPES: [&str; 27] = [
+    "BTreeMap", "BTreeSet", "Box", "Option", "Ordering", "Result", "String", "Vec", "VecDeque", "bool", "char", "f32",
+    "f64", "i128", "i16", "i32", "i64", "i8", "isize", "mut", "str", "u128", "u16", "u32", "u64", "u8", "usize",
+];
 /// How the names of the pinned runtime's crates start.
 const RUNTIME_CRATES: &str = "temperd";
 
@@ -141,7 +158,8 @@ fn check() -> Result<Vec<String>> {
         .iter()
         .flat_map(|(_, _, scanned, source)| query_constants(source, &scanned.tokens))
         .collect();
-    let mut broken = Vec::new();
+    let mut broken = manifest_rules(root)?;
+    broken.extend(clippy_refusals(root, &kernel)?);
     for (member, file, scanned, source) in &sources {
         let mut found = crashes(scanned);
         // A crate on the pinned runtime answers its traits, which say `Result<_, String>`, and nothing
@@ -186,6 +204,71 @@ fn read_sources<'a>(root: &Path, kernel: &[&'a Crate]) -> Result<Vec<(&'a Crate,
         }
     }
     Ok(sources)
+}
+
+// ---- from the manifest and clippy ----
+
+/// The lints C-03 names, at forbid level, and overflow checks in the release build.
+fn manifest_rules(root: &Path) -> Result<Vec<String>> {
+    let path = root.join("Cargo.toml");
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let entries = toml::entries(&text).map_err(|e| format!("Cargo.toml: {e}"))?;
+    let is_set = |key: &str, value: &str| entries.iter().any(|(k, v)| k == key && v == value);
+    let mut broken = Vec::new();
+    for lint in FORBIDDEN_LINTS {
+        let key = format!("workspace.lints.clippy.{lint}");
+        if !is_set(&key, "forbid") && !is_set(&format!("{key}.level"), "forbid") {
+            broken.push(format!("Cargo.toml: clippy's {lint} is not at forbid level"));
+        }
+    }
+    if !is_set("profile.release.overflow-checks", "true") {
+        broken.push(
+            "Cargo.toml: the release profile does not set overflow-checks = true, so an overflow would wrap there and panic in the simulator".to_string(),
+        );
+    }
+    Ok(broken)
+}
+
+/// What clippy refuses in the kernel crates, once each, since a crate's tests build it again. A failure
+/// with no lint behind it is a build that did not run, which is not a broken rule.
+fn clippy_refusals(root: &Path, kernel: &[&Crate]) -> Result<Vec<String>> {
+    let mut clippy = Command::new("cargo");
+    clippy.args([
+        "clippy",
+        "--locked",
+        "--all-targets",
+        "--keep-going",
+        "--message-format=json",
+    ]);
+    for member in kernel {
+        clippy.args(["-p", &member.name]);
+    }
+    let out = clippy
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cargo clippy: {e}"))?;
+    let mut found = BTreeSet::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let Ok(message) = Json::parse(line) else { continue };
+        let said = message.get("message");
+        let is_error = message.get("reason").str() == Some("compiler-message") && said.get("level").str() == Some("error");
+        let Some(code) = said.get("code").get("code").str().filter(|_| is_error) else {
+            continue;
+        };
+        let rendered = said.get("rendered").str().unwrap_or_default();
+        if !code.starts_with("clippy::") && code != "unsafe_code" {
+            return Err(format!("the kernel crates do not build for clippy: {rendered}"));
+        }
+        let place = rendered.lines().find_map(|line| line.trim_start().strip_prefix("--> "));
+        let text = said.get("message").str().unwrap_or_default();
+        found.insert(format!("{}: {code}: {text}", place.unwrap_or_default()));
+    }
+    if found.is_empty() && !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("cargo clippy: {}", stderr.trim()));
+    }
+    Ok(found.into_iter().collect())
 }
 
 // ---- from the tokens ----
@@ -583,6 +666,8 @@ struct Identity {
     implements: Option<(String, String)>,
     /// Inside an impl a macro wrote, whose type's name only the macro knows.
     any_type: bool,
+    /// A trait's impl for a type its own generics decide, which a type from anywhere can be.
+    over_a_parameter: bool,
 }
 
 /// One function as the compiler wrote it, with its closures folded in.
@@ -606,6 +691,8 @@ enum Callee {
     /// `<Expr as Walk>::walk`.
     Through {
         type_name: String,
+        /// The whole type, with its generics.
+        type_text: String,
         trait_name: String,
         method: String,
     },
@@ -661,6 +748,7 @@ fn identify(root: &Path, name: &str) -> Result<Option<Identity>> {
             path: split_path(name),
             implements: None,
             any_type: false,
+            over_a_parameter: false,
         }));
     };
     let module: Vec<String> = split_path(name[..start].trim_end_matches("::"));
@@ -672,14 +760,17 @@ fn identify(root: &Path, name: &str) -> Result<Option<Identity>> {
         return Ok(None);
     };
     let after_generics = skip_generics(after_keyword.trim_start());
+    let generics = &after_keyword.trim_start()[..after_keyword.trim_start().len() - after_generics.len()];
     let header = after_generics.split(" where ").next().unwrap_or_default().trim();
     if let Some(at) = top_level_for(header) {
         let trait_name = last_segment(&header[..at]);
-        let type_name = last_segment(&header[at + " for ".len()..]);
+        let type_text = &header[at + " for ".len()..];
+        let over_a_parameter = type_words(type_text).any(|word| type_words(generics).any(|generic| generic == word));
         return Ok(Some(Identity {
             path: vec![trait_name.clone(), method.to_string()],
-            implements: Some((trait_name, type_name)),
+            implements: Some((trait_name, last_segment(type_text))),
             any_type: false,
+            over_a_parameter,
         }));
     }
     let type_name = last_segment(header);
@@ -690,6 +781,7 @@ fn identify(root: &Path, name: &str) -> Result<Option<Identity>> {
         path,
         implements: None,
         any_type,
+        over_a_parameter: false,
     }))
 }
 
@@ -795,6 +887,7 @@ fn parse_callee(name: &str) -> Callee {
         let inner = &name[1..close];
         return Callee::Through {
             type_name: last_segment(&inner[..at]),
+            type_text: inner[..at].to_string(),
             trait_name: last_segment(&inner[at + " as ".len()..]),
             method: split_path(&name[close + 1..]).pop().unwrap_or_default(),
         };
@@ -993,8 +1086,17 @@ fn reached_from(edges: &[Vec<usize>], start: usize) -> Vec<bool> {
     seen
 }
 
+/// The names in a type as the compiler or the source writes it, past its lifetimes and array lengths.
+fn type_words(text: &str) -> impl Iterator<Item = &str> {
+    let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'');
+    let words = text.split(move |c: char| !is_part(c));
+    words.filter(|word| word.starts_with(|c: char| c.is_alphabetic() || c == '_'))
+}
+
 /// The functions of this crate a call can reach. A call through a trait on a type no impl here names,
-/// such as a type parameter, can reach any of that trait's methods of that name.
+/// such as a type parameter, can reach any of that trait's methods of that name. On a type that holds
+/// nothing of this crate, such as `usize` or `[u8]`, it can reach only a default body or an impl over a
+/// type parameter: the orphan rule leaves nothing else that a type from outside could be.
 fn targets(functions: &[Function], callee: &Callee) -> Vec<usize> {
     let indexed = functions.iter().enumerate();
     match callee {
@@ -1004,6 +1106,7 @@ fn targets(functions: &[Function], callee: &Callee) -> Vec<usize> {
             .collect(),
         Callee::Through {
             type_name,
+            type_text,
             trait_name,
             method,
         } => {
@@ -1022,11 +1125,12 @@ fn targets(functions: &[Function], callee: &Callee) -> Vec<usize> {
                 implements.is_some_and(|(_, name)| name == type_name)
             };
             let exact: Vec<usize> = of_trait.iter().filter(|(_, f)| of_type(f)).map(|(i, _)| *i).collect();
-            if exact.is_empty() {
-                of_trait.iter().map(|(i, _)| *i).collect()
-            } else {
-                exact
+            if !exact.is_empty() {
+                return exact;
             }
+            let is_outside = type_words(type_text).all(|word| OUTSIDE_TYPES.contains(&word));
+            let could_be = |f: &Function| !is_outside || f.identity.implements.is_none() || f.identity.over_a_parameter;
+            of_trait.iter().filter(|(_, f)| could_be(f)).map(|(i, _)| *i).collect()
         }
     }
 }

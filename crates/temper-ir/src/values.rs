@@ -87,10 +87,8 @@ impl Int {
     /// The one store encoding (S-IR-04): a sign byte, 0 for zero and above and 1 below zero, then the
     /// magnitude's bytes.
     pub fn to_store_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(self.magnitude.len().saturating_add(1));
-        bytes.push(u8::from(self.negative));
-        bytes.extend_from_slice(&self.magnitude);
-        bytes
+        let sign = core::iter::once(u8::from(self.negative));
+        sign.chain(self.magnitude.iter().copied()).collect()
     }
 
     /// Reads the store encoding back. Bytes that are not the one form of the number they spell are
@@ -200,7 +198,7 @@ impl Type {
         let mut next = 0;
         while let Some(current) = found.get(next).copied() {
             found.extend(current.parts());
-            next += 1;
+            next = next.saturating_add(1);
         }
         found
     }
