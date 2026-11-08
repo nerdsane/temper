@@ -439,6 +439,11 @@ fn run_checks(tree: &Path, stop_at_red: bool) -> Result<Vec<CheckRun>> {
         println!("{} ({secs:.1}s)", if ok { "ok" } else { "FAIL" });
         if !ok {
             println!("{tail}");
+        } else {
+            // A check that passes says nothing here, but for what it left another machine to judge.
+            for line in lines.iter().filter(|line| line.starts_with("judged elsewhere: ")) {
+                println!("{line}");
+            }
         }
         runs.push(CheckRun {
             name,
