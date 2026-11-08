@@ -15,8 +15,9 @@
 # route = "structure"
 set -uo pipefail
 
-# The scripts that run kernel code themselves. A scenario needs no line here.
-run_kernel_code=(43-small-checker 48-explorer-follow-ons 48-explorer-search 48-typed-ids 49-ir-vocabulary)
+# The scripts that run kernel code themselves, each of which must pass where this runs. A scenario needs
+# no line here. 48-explorer-search runs some too, but it reads a hardware counter not every host has.
+run_kernel_code=(43-small-checker 48-explorer-follow-ons 48-typed-ids 49-ir-vocabulary)
 seeds="1 2 3"
 list=checks/no-unrun-code/not-yet-run.txt
 
