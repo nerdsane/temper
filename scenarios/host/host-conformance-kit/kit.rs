@@ -187,11 +187,18 @@ impl Condition {
         match self {
             Self::TornReadsAndWrites => vec![FaultKind::TornWrite, FaultKind::LostFsync, FaultKind::CrashRestart],
             Self::CrashesMidAppend => vec![FaultKind::CrashInCommit, FaultKind::CrashRestart],
-            // A node lost with its disk stays gone, and a run down to too few nodes can't set up what
-            // it came for, so that loss has scenarios of its own.
+            // A node lost with its disk stays gone and a run down to too few nodes can't set up what it came
+            // for, a roll is no fault and takes nodes from under a script, and a split lasts through the quiet
+            // a script holds still in. Each has scenarios of its own.
             Self::FaultsThroughRecovery => {
                 let mut faults = Options::default().faults;
-                faults.retain(|kind| *kind != FaultKind::NodeLost);
+                let apart = |kind: &FaultKind| {
+                    matches!(
+                        kind,
+                        FaultKind::NodeLost | FaultKind::RollingUpgrade | FaultKind::Partition
+                    )
+                };
+                faults.retain(|kind| !apart(kind));
                 faults
             }
             Self::FullDisk | Self::SlowStore | Self::SlowNetwork => vec![FaultKind::CrashRestart],
@@ -851,6 +858,28 @@ where
         checks.quiet = true;
         if let Some((actor, holder, _)) = take_a_new_actor(sim, checks)? {
             return Ok(Some((actor, holder)));
+        }
+        checks.quiet = false;
+        wait_between_tries(sim, checks)?;
+    }
+    Ok(None)
+}
+
+/// A new actor, its holder and another node up, for a scenario to put questions to.
+pub fn new_actor_holder_and_another<M>(
+    sim: &mut Sim<M>,
+    checks: &mut Stale,
+) -> Result<Option<(String, u64, u64)>, Failure>
+where
+    M: ActorMachine + Default + Send + 'static,
+{
+    for _ in 0..ATTEMPTS {
+        let Some((actor, holder)) = new_actor_and_holder(sim, checks)? else {
+            return Ok(None);
+        };
+        let other = up_nodes(&sim.world()).into_iter().find(|node| *node != holder);
+        if let Some(other) = other {
+            return Ok(Some((actor, holder, other)));
         }
         checks.quiet = false;
         wait_between_tries(sim, checks)?;

@@ -5,7 +5,7 @@
 //! Each node up can say it holds its lease. A holder's lease is revoked, and it says so. From then on it
 //! can answer nothing for the actor it held: a write it takes ends typed, and another node takes the
 //! actor over without waiting for the lease to run out.
-use super::kit::{Condition, KitActor, Stale, new_actor_and_holder, settle, soak, start, up_nodes, verdict};
+use super::kit::{Condition, KitActor, Stale, new_actor_holder_and_another, settle, soak, start, up_nodes, verdict};
 use crate::Ending;
 use crate::sample::request;
 use temper_sim::conformance::LeaseState;
@@ -13,8 +13,10 @@ use temper_sim::{Failure, Sim};
 
 fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> Result<Result<(), String>, Failure> {
     soak(sim, condition, checks)?;
-    let Some((actor, holder)) = new_actor_and_holder(sim, checks)? else {
-        return Ok(Err("no node took a new actor: nothing tested".to_owned()));
+    let Some((actor, holder, other)) = new_actor_holder_and_another(sim, checks)? else {
+        return Ok(Err(
+            "no node took a new actor with another node up: nothing tested".to_owned()
+        ));
     };
     let up = up_nodes(&sim.world());
     for node in sim.world().nodes() {
@@ -44,9 +46,6 @@ fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> 
             "node {holder} answered a write after its lease was revoked"
         )));
     }
-    let Some(other) = up.iter().copied().find(|node| *node != holder) else {
-        return Ok(Err("no other node was up: nothing tested".to_owned()));
-    };
     let elsewhere = checks.id();
     sim.send(other, &actor, &request("add", elsewhere), checks)?;
     settle(sim, &up, checks, |checks| checks.answered.contains(&elsewhere))?;

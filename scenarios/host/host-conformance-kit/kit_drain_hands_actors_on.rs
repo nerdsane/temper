@@ -5,7 +5,7 @@
 //! A holder is drained, by the runtime's own planned handoff. It lets go of its actors and takes no new
 //! ones. Another node serves the actor it held, with everything that was answered there, and a new actor
 //! lands elsewhere.
-use super::kit::{Condition, KitActor, Stale, new_actor_and_holder, settle, soak, start, up_nodes, verdict};
+use super::kit::{Condition, KitActor, Stale, new_actor_holder_and_another, settle, soak, start, up_nodes, verdict};
 use crate::Ending;
 use crate::sample::request;
 use temper_sim::{Failure, Sim, Step, World};
@@ -22,15 +22,14 @@ fn holds(world: &World<'_>, node: u64, actor: &str) -> bool {
 fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> Result<Result<(), String>, Failure> {
     soak(sim, condition, checks)?;
     let answered_before = checks.answered.clone();
-    let Some((actor, holder)) = new_actor_and_holder(sim, checks)? else {
-        return Ok(Err("no node took a new actor: nothing tested".to_owned()));
+    let Some((actor, holder, other)) = new_actor_holder_and_another(sim, checks)? else {
+        return Ok(Err(
+            "no node took a new actor with another node up: nothing tested".to_owned()
+        ));
     };
     let written: Vec<u64> = checks.answered.difference(&answered_before).copied().collect();
     let up = up_nodes(&sim.world());
     let others: Vec<u64> = up.iter().copied().filter(|node| *node != holder).collect();
-    let Some(other) = others.first().copied() else {
-        return Ok(Err("no other node was up: nothing tested".to_owned()));
-    };
     sim.apply(Step::Shutdown(holder), checks)?;
     for _ in 0..DRAIN_TICKS {
         if !holds(&sim.world(), holder, &actor) {
