@@ -7,6 +7,8 @@ use std::process::ExitCode;
 
 #[path = "../../../scenarios/host/conformance/mod.rs"]
 mod host_conformance;
+#[path = "../../../scenarios/host/host-conformance-kit/mod.rs"]
+mod host_conformance_kit;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
@@ -36,7 +38,10 @@ pub struct Entry {
 }
 
 fn every_scenario() -> impl Iterator<Item = &'static Entry> {
-    sim_foundation::SCENARIOS.iter().chain(host_conformance::SCENARIOS)
+    sim_foundation::SCENARIOS
+        .iter()
+        .chain(host_conformance::SCENARIOS)
+        .chain(host_conformance_kit::SCENARIOS)
 }
 
 fn known_failing(name: &str) -> Option<&'static host_conformance::KnownFailing> {
