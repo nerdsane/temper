@@ -38,9 +38,9 @@
 //! the runtime's bucket client, since the bytes it keeps in a bucket are door traffic; no kernel file but
 //! the boundary dials a `TcpStream`, however the way in hands that on, and finding the boundary's own dial
 //! shows the rule still resolves to something; and the module host never calls the client. This reads the
-//! bucket client's source too, so a new way to call it can't go unnamed. A node's start must build a `Bucket`, and `Bucket::new` takes the SDK's own config, whose
-//! name no kernel crate may say and whose crate no kernel crate may link, so no real start can do that
-//! yet: settling that is not this file's to do.
+//! bucket client's source too, so a new way to call it can't go unnamed. A node's start must build a
+//! `Bucket`, and `Bucket::new` takes the SDK's own config, whose name no kernel crate may say and whose
+//! crate no kernel crate may link, so no real start can do that yet: settling that is not this file's to do.
 //!
 //! What this can't see: a service missing from the list below, code for a service under a name that
 //! says nothing of it, and a URL built from pieces. The rules on the client hold its shape, word for
