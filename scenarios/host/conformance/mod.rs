@@ -22,6 +22,7 @@ mod restore_after_first_snapshot_excludes_replaced_work;
 mod scripted;
 mod start_hook_can_store_its_first_snapshot;
 mod timer_give_up_is_recorded;
+mod timer_is_delivered_on_one_node;
 mod timer_is_delivered_while_set;
 mod timer_runs_with_no_faults_at_all;
 
@@ -49,6 +50,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "restore_after_first_snapshot_excludes_replaced_work",
         run: restore_after_first_snapshot_excludes_replaced_work::run,
+    },
+    Entry {
+        name: "timer_is_delivered_on_one_node",
+        run: timer_is_delivered_on_one_node::run,
     },
     Entry {
         name: "lost_node_actors_are_taken_over",
