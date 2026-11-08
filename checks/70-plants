@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Every planted bug, on every gate run: each one's check must fail on an assertion.
+# covers = ["C-07"]
+# route = "structure"
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- plant all

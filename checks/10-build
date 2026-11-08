@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
 # Everything compiles, with the locked dependency set.
+# covers = ["C-06"]
+# route = "structure"
 set -euo pipefail
 cargo build --workspace --all-targets --locked

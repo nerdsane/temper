@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Kernel crates hold no lint suppressions, expect attributes, escape comments, Verus trust escapes
+# or mutation-skip markers, their lints stay at forbid level, and no build setting in the tree can
+# lower them.
+# covers = ["C-16"]
+# route = "structure"
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- no-escapes

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The ID lists match SPEC; covers lines, plants and RED.md files name only what exists; every check
+# names an ID and a route; no unit test lands.
+# covers = ["C-07"]
+# route = "structure"
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- ledger-check
