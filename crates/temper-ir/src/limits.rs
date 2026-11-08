@@ -409,7 +409,5 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
 pub const FIRE_RETRIES: Limit<Count> = Limit::new(
     "retries of a timer's fire",
     Count(8),
-    Reason::Spec(
-        "S-WORK-03: a passing fault ends in a later fire, and only an actor that truly can't run in a give-up",
-    ),
+    Reason::Spec("S-WORK-03: a passing fault ends in a later fire, and only an actor that can't run gives up"),
 );

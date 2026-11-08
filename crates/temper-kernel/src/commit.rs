@@ -1190,6 +1190,18 @@ impl ActorMachine for MoveMachine {
         let request = MoveRequest::from_bytes(&timer.payload)?;
         let fired = Name::parse(&timer.name)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
+        if log.ever_armed.contains(&fired) {
+            let Some(armed) = log.live_arming(&fired, &request) else {
+                return Ok(());
+            };
+            // Commit time is what the due check reads, and this clock may have stepped back since the host
+            // read it, so the row goes back to its due time and nothing fires yet.
+            if log.commit_time(txn.now()) < armed.due {
+                let deadline_ms = seam_ms(&armed.due)
+                    .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
+                return txn.set_timer(&timer.name, deadline_ms, &timer.payload, fire_retries());
+            }
+        }
         self.commit_move(log, &request, Cause::TimerFire, Some(&fired), txn)?;
         Ok(())
     }
