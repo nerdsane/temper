@@ -112,12 +112,7 @@ impl Ctx {
         self.with(|txn| txn.delete(key))
     }
     pub fn list(&mut self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
-        self.with(|txn| txn.list(prefix)).map(|mut rows| {
-            if rows.len() > 16 {
-                rows.pop();
-            }
-            rows
-        })
+        self.with(|txn| txn.list(prefix))
     }
     /// Run `name` at `deadline_ms` on the wall clock, replacing any timer of that name. It
     /// takes effect only if this handler's other changes do. A failure may retry `retries` times.
