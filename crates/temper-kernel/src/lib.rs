@@ -14,9 +14,13 @@ extern crate alloc;
 pub mod admitted;
 pub mod commit;
 pub mod journal;
+pub mod keys;
 pub mod log;
+pub mod outside;
 pub mod policy;
+pub mod read_models;
 pub mod scope;
+pub mod seal;
 
 use alloc::{string::String, vec::Vec};
 
