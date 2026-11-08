@@ -41,7 +41,7 @@ use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::FIRE_RETRIES;
+use temper_ir::limits::RETRIES_OF_A_FIRE;
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
@@ -889,7 +889,7 @@ impl Stored {
 
 /// How many times the host tries a fire again before it gives up on it, as the seam counts them.
 fn fire_retries() -> u32 {
-    u32::try_from(FIRE_RETRIES.value().0).unwrap_or(u32::MAX)
+    u32::try_from(RETRIES_OF_A_FIRE.value().0).unwrap_or(u32::MAX)
 }
 
 /// The key of the fire of this timer armed at this position: one position of this log and one timer, so no two

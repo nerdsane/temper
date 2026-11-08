@@ -406,7 +406,7 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
 
 /// How many times a timer's fire that could not run is tried again before the host gives up on it. With the host's
 /// backoff, 2 s doubling to 2 minutes, that is about six minutes of failing.
-pub const FIRE_RETRIES: Limit<Count> = Limit::new(
+pub const RETRIES_OF_A_FIRE: Limit<Count> = Limit::new(
     "retries of a timer's fire",
     Count(8),
     Reason::Spec("S-WORK-03: a passing fault ends in a later fire, and only an actor that can't run gives up"),
