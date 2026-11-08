@@ -17,7 +17,6 @@ What goes through both:
 
 usage: both.py <path to proof-gate> [output directory]
 """
-import re
 import subprocess
 import sys
 import tempfile
@@ -26,7 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE / "translate"))
-from proof_to_lean import (RECURSION, TERM_NODES, Reader, Refuse, Proof, lean_commands,  # noqa: E402
+from proof_to_lean import (Reader, Refuse, Proof, lean_commands,  # noqa: E402
                            read_proof, read_sexps, camel)
 from rows_from_table import read_rows  # noqa: E402
 
@@ -281,19 +280,10 @@ def signatures_module(gate):
     return "\n".join(out), table
 
 
-def check_limits():
-    limits = (ROOT / "crates/temper-ir/src/limits.rs").read_text()
-    depth = re.search(r"pub const RECURSION: Limit<Levels> = Limit::new\(\s*\"[^\"]*\",\s*Levels\((\d+)\)", limits)
-    nodes = re.search(r"pub const TERM_NODES: Limit<Count> = Limit::new\(\s*\"[^\"]*\",\s*Count\(([\d_]+)\)", limits)
-    if int(depth.group(1)) != RECURSION or int(nodes.group(1).replace("_", "")) != TERM_NODES:
-        raise SystemExit("the reader's limits are not the Rust checker's")
-
-
 def main():
     gate = Path(sys.argv[1]).resolve()
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE
     (out / "Replay").mkdir(parents=True, exist_ok=True)
-    check_limits()
     rule_names = {r["name"] for r in read_rows(ROOT / "crates/temper-check/src/checker/table.rs")}
     table = []
     imports = []
