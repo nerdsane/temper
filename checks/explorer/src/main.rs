@@ -6,14 +6,16 @@
 //! <scratch>` holds B-04, and `calibrate <solvers> <scratch>` prints what B-04's numbers were worked out
 //! from, by the clock, which is for its one calibration and turns nothing red. `instructions <scratch>` is
 //! B-04's comparison alone, for a machine with a hardware counter to judge what `search` and `proof-budget`
-//! can't where there is none. Each exits 1 when a promise fails and 2 when it can't tell, such as when TLC
-//! does not finish or there is no counter.
+//! can't where there is none. `lean-agreement <scratch>` is what `search` asks of the explorer against Lean,
+//! alone. Each exits 1 when a promise fails and 2 when it can't tell, such as when TLC does not finish or
+//! there is no counter.
 
 mod b04;
 mod budget;
 mod compare;
 mod fixtures;
 mod follow_ons;
+mod lean_agreement;
 mod reference;
 mod search_checks;
 mod tlc;
@@ -41,7 +43,8 @@ fn main() -> ExitCode {
         ["instructions", _] => budget::compare_instructions(&mut log),
         ["proof-budget", solvers, scratch] => b04::run(solvers, scratch, &mut log),
         ["calibrate", solvers, scratch] => b04::calibrate(solvers, scratch),
-        _ => Err("usage: explorer-check <search|follow-ons|instructions> <scratch> | \
+        ["lean-agreement", _] => lean_agreement::run(&mut log),
+        _ => Err("usage: explorer-check <search|follow-ons|instructions|lean-agreement> <scratch> | \
              <proof-budget|calibrate> <solvers> <scratch>"
             .to_string()),
     };

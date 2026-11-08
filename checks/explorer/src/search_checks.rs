@@ -24,6 +24,7 @@ use crate::fixtures::quarantine::Quarantine;
 use crate::fixtures::registry::Registry;
 use crate::fixtures::seats::Seats;
 use crate::fixtures::wide::Wide;
+use crate::lean_agreement;
 use crate::tlc::Tlc;
 
 pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
@@ -34,6 +35,7 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(Calls { journal_only: true }, tlc, log)?;
     compare(Quarantine, tlc, log)?;
     full_states_are_what_is_stored(log);
+    lean_agreement::run(log)?;
     the_bounds_come_from_the_rule(log);
     the_report_prints_every_bound(log);
     a_run_that_does_not_replay_is_a_checker_defect(log);

@@ -110,7 +110,9 @@ structure Report (State Move : Type) where
   ending : Ending State Move
   /-- The deepest level the search finished. -/
   depthReached : Nat
-  /-- Every state in the levels it finished, once each, with a real run to it. -/
+  /-- Every state in the levels it finished, once each, with the trail stored for it. That trail is a
+  real run of the system searched. For `explore` that is the canonical system, so it may not replay through
+  the real one: `Examples.stored_trail_does_not_replay`. -/
   visited : List (Trail State Move)
 
 /-- How far a search may go. Work counts in B-04's units, explored states and bytes per explored
@@ -136,8 +138,10 @@ def nextLevel (sys : System State Move) (store : Store State Seen) (seen : Seen)
 /-- Which budget the next level goes over, if any, with `storedSoFar` states stored before it.
 
 States count only when new, so a level with nothing new can't go over `maxStates`, even if the
-initial states alone already have. The Rust stops at the first new state over the budget and this
-counts the whole level, which gives the same answer. Bytes are read once the level is complete. -/
+initial states alone already have. Over states alone, the Rust stops at the first new state over the
+budget and this counts the whole level, which gives the same answer. The Rust also counts each move tried
+against `maxStates`, and this doesn't, so the Rust can stop sooner: see the README. Bytes are read once the
+level is complete. -/
 def budgetRunOut (store : Store State Seen) (bounds : Bounds) (storedSoFar : Nat)
     (next : Seen × List (Trail State Move)) : Option BudgetKind :=
   if !next.2.isEmpty && decide (bounds.maxStates < storedSoFar + next.2.length) then
