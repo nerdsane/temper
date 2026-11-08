@@ -1,0 +1,13 @@
+check: 45-app-input
+why: C-03: a key is built from a number made from the caller's text, which is still that text, however a number is read.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index ab81f5b..7f862be 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -465,3 +465,4 @@ impl MoveMachine {
+         };
+-        txn.put(&log_key(position), &commit.to_row()?)?;
++        let number = u64::try_from(request.record.as_str().len()).unwrap_or(position);
++        txn.put(&log_key(number), &commit.to_row()?)?;
+         Ok(reply)
