@@ -91,8 +91,6 @@ pub struct Group {
     pub close: Option<usize>,
     /// The commas directly inside it, those in brackets further in not counted.
     pub commas: usize,
-    /// Is the last thing inside it a comma?
-    pub trailing_comma: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -319,7 +317,6 @@ fn line_length(rest: &str, ends: &mut Ends) -> Option<usize> {
 /// the parser refuses the file at that bracket on its own.
 fn match_brackets(tokens: &mut [Token]) {
     let mut open: Vec<usize> = Vec::new();
-    let mut before = None;
     for index in 0..tokens.len() {
         let kind = tokens.get(index).map_or(TokenKind::End, |token| token.kind);
         if matches!(
@@ -344,9 +341,7 @@ fn match_brackets(tokens: &mut [Token]) {
             );
             if closes {
                 opener.group.close = Some(index);
-                opener.group.trailing_comma = before == Some(TokenKind::Comma);
             }
         }
-        before = Some(kind);
     }
 }
