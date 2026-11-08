@@ -1,8 +1,10 @@
 //! The program behind `checks/48-explorer-search` and `checks/48-explorer-follow-ons`.
 //!
 //! `search <scratch>` holds S-VERIFY-04 and `follow-ons <scratch>` holds S-WORK-12, each on small step
-//! functions of its own, checked against Stateright and TLC on the same instance. Each exits 1 when a
-//! promise fails and 2 when it can't tell, such as when TLC does not finish.
+//! functions of its own, checked against Stateright and TLC on the same instance. `instructions <scratch>`
+//! is B-04's comparison alone, for a machine with a hardware counter to judge what `search` can't where
+//! there is none. Each exits 1 when a promise fails and 2 when it can't tell, such as when TLC does not
+//! finish or there is no counter.
 
 mod budget;
 mod compare;
@@ -32,7 +34,8 @@ fn main() -> ExitCode {
     let outcome = match args[..] {
         ["search", scratch] => search_checks::run(&tools(scratch), &mut log),
         ["follow-ons", scratch] => follow_ons::run(&tools(scratch), &mut log),
-        _ => Err("usage: explorer-check <search|follow-ons> <scratch>".to_string()),
+        ["instructions", _] => budget::compare_instructions(&mut log),
+        _ => Err("usage: explorer-check <search|follow-ons|instructions> <scratch>".to_string()),
     };
     match outcome {
         Err(why) => {
