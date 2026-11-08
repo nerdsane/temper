@@ -1,19 +1,22 @@
 //! `checks/49-quint-parser` (S-IR-01): our parser reads what Quint's own parser reads.
 //!
-//! Every `.qnt` file in the corpus, the hand-written `cases.txt` and mutants of the corpus's declarations
-//! go through both parsers: `temper_quint_parser::parse` here and Quint's phase 1 in `quint_tree.js`. They must
-//! agree to accept or refuse, and on an accept they must build the same tree. Quint's tree is desugared, so
-//! this prints ours in its shape, ids aside; nothing here is used by anything but this check.
+//! Every `.qnt` file in the corpus, the hand-written `cases.txt`, and mutants of both, the corpus's cut into
+//! declarations, go through both parsers: `temper_quint_parser::parse` here and Quint's phase 1 in
+//! `quint_tree.js`. They must agree to accept or refuse, and on an accept they must build the same tree.
+//! Quint's tree is desugared, so this prints ours in its shape, ids aside; nothing here is used by anything
+//! but this check.
 //!
 //! On a mutant two differences are allowed, and counted: ours may refuse for nesting past its limit, which
 //! Quint has none of, and ours may accept where Quint's only complaint is a reserved word used as a name, in
 //! the narrow case the top of the parser describes. A file of the corpus or a case gets neither.
 //!
 //! No input may panic the parser or run it out of a 2 MiB stack: the same inputs, more mutants, arbitrary
-//! bytes and very deep nesting all run on a thread that size. A panic or a disagreement exits 1.
+//! bytes and very deep nesting all run on a thread that size. Comment openers that never close must also
+//! read in time in proportion to their length. A panic, a disagreement or such a slow read exits 1.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 use std::{env, fs, panic, thread};
 
 use temper_quint_parser::*;
@@ -22,6 +25,11 @@ use temper_quint_parser::*;
 const SMALL_STACK: usize = 2 * 1024 * 1024;
 /// This program's own walks follow an `if` chain however long it is.
 const BIG_STACK: usize = 1024 * 1024 * 1024;
+/// Openers that never close, none of them closing another. Reading these takes well under a second in a
+/// debug build, and minutes if each opener searches the rest of the file again.
+const UNENDED_OPENERS: &[&str] = &["/* ", "//", "/* //"];
+const UNENDED_BYTES: usize = 512 * 1024;
+const UNENDED_LIMIT: Duration = Duration::from_secs(10);
 
 // ---- Quint's shape ----
 
@@ -906,9 +914,9 @@ fn first_difference(ours: &str, quints: &str) -> String {
 
 struct Counts {
     seed: u64,
-    /// Compared with Quint: mutants of `cases.txt`, which stay the same from run to run.
+    /// Compared with Quint: mutants of `cases.txt`.
     case_mutants: usize,
-    /// Compared with Quint: mutants of the corpus, which changes under the gate. For looking by hand.
+    /// Compared with Quint: mutants of the corpus's declarations.
     corpus_mutants: usize,
     /// Only for panics: mutants of both.
     panic_mutants: usize,
@@ -1075,6 +1083,24 @@ fn run(
         "{} hostile inputs, {deep_count} of them deep, none panicked or overflowed its stack",
         hostile.len()
     );
+
+    // Parsing is bounded, and an opener with no end must not make it search the file over and over.
+    for opener in UNENDED_OPENERS {
+        let text = opener.repeat(UNENDED_BYTES / opener.len());
+        let started = Instant::now();
+        let finished = parse_small(&text, |_| ()).is_some();
+        let took = started.elapsed();
+        println!("{} bytes of {opener:?}: {took:?}", text.len());
+        if !finished {
+            report(&mut failures, "unended", format!("the parser panicked on {opener:?}"));
+        } else if took > UNENDED_LIMIT {
+            report(
+                &mut failures,
+                "unended",
+                format!("{} bytes of {opener:?} took {took:?}", text.len()),
+            );
+        }
+    }
     Ok(failures)
 }
 
