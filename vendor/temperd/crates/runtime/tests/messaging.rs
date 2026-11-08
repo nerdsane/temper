@@ -1197,3 +1197,88 @@ fn a_scan_in_one_process_runs_a_timer_in_another() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A node's way to the bucket goes through a proxy a test can stall, and its peers' does not. Its lease
+/// runs out with every gRPC connection healthy, and it stops with its process up. A wake on the route to
+/// it has to hear that, or every later scan takes the same route and the timer never runs.
+#[test]
+fn a_stopped_owner_still_up_refuses_a_wake_and_another_node_runs_its_timer() {
+    let mut w = World::new("stopped-owner");
+    quick_timers(&mut w.execution);
+    let bucket_address = w.bucket.endpoint.trim_start_matches("http://");
+    let to_the_bucket = Proxy::start(w.proxies.handle(), bucket_address.parse().unwrap());
+    for node in [1, 3] {
+        let tls = w.authority.node();
+        w.start(node, tls, false);
+    }
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let options = Options {
+        process: Process { node: 2, boot: 1 },
+        address: address.clone(),
+        root: w.dir.join("node-2").to_str().unwrap().to_owned(),
+        execution: w.execution,
+        storage: temperd_storage::Config::default(),
+        threads: Threads::default(),
+        record: false,
+    };
+    let mut runtime = Runtime::start_with_messaging(
+        options,
+        client(&format!("http://{}", to_the_bucket.address)),
+        MessagingOptions::new(listener, w.authority.node()),
+    )
+    .unwrap();
+    let events = runtime.take_events().unwrap();
+    w.nodes.insert(
+        2,
+        Node {
+            runtime: Some(runtime),
+            events,
+            ended: BTreeMap::new(),
+            next_call: 1 << 40,
+            proxy: None,
+            address,
+        },
+    );
+    for node in 1..=3 {
+        w.node(node).must(&format!("here/{node}"), &Ask::Table);
+    }
+    let actor = timed(2);
+    // It comes due once the lease has run out and the node has stopped.
+    let id = 7;
+    let ask = Ask::SetTimer {
+        after_ms: LEASE_MS + 15_000,
+        id,
+    };
+    w.node(2).must(&actor, &ask);
+    // Whichever of the others scans has a route to it.
+    w.node(1).must(&actor, &Ask::Table);
+    w.node(3).must(&actor, &Ask::Table);
+    assert_eq!(w.holder_of(&actor), Some(2));
+    // The bucket goes away from node 2 alone, and comes back once it has stopped. It stays stopped.
+    to_the_bucket.stall_up(true);
+    to_the_bucket.stall_down(true);
+    to_the_bucket.cut();
+    let began = time::monotonic();
+    loop {
+        assert!(
+            time::monotonic() - began < Duration::from_millis(LEASE_MS + 30_000),
+            "node 2 never stopped"
+        );
+        let heard = w.node(2).events.recv_timeout(Duration::from_millis(100));
+        if matches!(heard, Ok(Event::Stopped(_))) {
+            break;
+        }
+    }
+    to_the_bucket.stall_up(false);
+    to_the_bucket.stall_down(false);
+    until("the timer ran, with its owner stopped and up", || {
+        fired(id) > 0
+    });
+    assert_ne!(w.holder_of(&actor), Some(2));
+    let refused: u64 = [1, 3]
+        .iter()
+        .map(|n| w.node(*n).runtime().messaging_counts().unwrap().wakes_ended)
+        .sum();
+    assert!(refused > 0, "no wake went to the stopped owner");
+}
