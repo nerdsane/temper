@@ -4,7 +4,7 @@
 //! An app's readable name is unique per the owner who installed it, so two people's "tracker" do not collide
 //! in one tenant, and its owner may change it while its id stays. A rename moves no old reference: the id
 //! goes on reaching the same app, and a later app under the old name has an id of its own.
-use super::load::Shown;
+use super::load::{LOOK_STEPS, Shown};
 use super::script::{
     Script, Stop, TenantMade, agent_for, get, input, person, scripted_then_under_faults, text, the_platform, user,
 };
@@ -105,7 +105,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
 
 fn options() -> Options {
     Options {
-        steps: 3_000,
+        steps: LOOK_STEPS,
         ..Options::default()
     }
 }

@@ -5,7 +5,7 @@
 //! A delete that only removes a registry entry, so a new tenant can come back to the old state, is L2-010.
 //! After it no reader returns what the tenant held, its log takes nothing more, across every change of
 //! holder, and a new tenant has a new id and none of the old credentials, grants, secrets or records.
-use super::load::Shown;
+use super::load::{LOOK_STEPS, Shown};
 use super::script::{
     Script, Stop, TenantMade, agent_for, an_app, anonymous, holds, input, keys_destroyed, keys_made, pair_input,
     person, rotate_input, scripted_then_under_faults, text, the_platform, user,
@@ -135,7 +135,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
 
 fn options() -> Options {
     Options {
-        steps: 3_000,
+        steps: LOOK_STEPS,
         rates: vec![(FaultKind::CrashRestart, 40), (FaultKind::Takeover, 40)],
         ..Options::default()
     }

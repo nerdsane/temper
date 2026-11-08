@@ -5,7 +5,7 @@
 //! person or by an agent for a person under a binding that manages apps, and that person is its first owner.
 //! No input names an owner, so a credential acting for one person can't make another the owner, and a platform
 //! credential can't make an app for someone by naming them. Whatever is refused makes no id and no row.
-use super::load::Shown;
+use super::load::{LOOK_STEPS, Shown};
 use super::script::{
     Caller, Script, Stop, TenantMade, agent_for, agent_for_nobody, an_app, anonymous, get, input, keys_made, person,
     scripted_then_under_faults, text, the_platform, user,
@@ -78,7 +78,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
 
 fn options() -> Options {
     Options {
-        steps: 3_000,
+        steps: LOOK_STEPS,
         rates: vec![(FaultKind::CrashRestart, 40), (FaultKind::Takeover, 40)],
         ..Options::default()
     }
