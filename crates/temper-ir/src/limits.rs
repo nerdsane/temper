@@ -406,12 +406,22 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
     Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
 );
 
-/// Which proof checker a verdict was worked out by, which a verdict's key names, as `this_checker` says it
-/// in its own version. It holds nothing back, and it is here since C-04 lets no other kernel file hold a 2.
+/// Which proof checker this release's verdicts are made by, which a verdict's key names. It holds nothing back,
+/// and it is here since C-04 lets no other kernel file hold a number past 1. It moves with what the checker
+/// accepts, and `small-checker-` with this number is what the checker calls itself.
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
     Count(2),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
+);
+
+/// Which version of the IR's encoding this is, which every hash over its bytes holds, and which also versions the
+/// Temper library for Quint. It holds nothing back, and it is here since C-04 lets no other kernel file hold a
+/// number past 1. It moves with what the encoding writes and with what that library says.
+pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
+    "version of the IR encoding",
+    Count(2),
+    Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
 /// How much work Z3 may spend on a second opinion, in its own deterministic resource count.

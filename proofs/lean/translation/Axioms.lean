@@ -51,6 +51,17 @@ anything beyond Lean's three standard axioms. -/
 #print axioms Translation.Example.what_and_and_or_settle_does_not_run
 #print axioms Translation.Example.a_follow_on_that_stops_refuses_the_move
 #print axioms Translation.Example.an_arriving_move_that_can_stop_has_an_invalid_question
+#print axioms Translation.Example.an_arriving_move_whose_request_can_stop_has_an_invalid_question
+#print axioms Translation.Example.a_move_that_arms_the_timer_again_has_an_invalid_question
+#print axioms Translation.Example.a_move_that_arrives_may_arm_the_timer_again
+#print axioms Translation.Example.a_call_whose_request_stops_refuses_the_move
+#print axioms Translation.Example.a_timer_armed_again_replaces_its_arming
+#print axioms Translation.Example.a_refused_move_leaves_the_arming_as_it_was
+#print axioms Translation.Example.only_the_same_timer_on_the_same_record_is_replaced
+#print axioms Translation.Example.of_two_armings_in_one_move_the_later_stands
+#print axioms Translation.Example.a_fire_may_arm_its_own_timer_again
+#print axioms Translation.Example.a_replaced_arming_owes_nothing
+#print axioms Translation.Example.a_timer_armed_again_for_ever_leaves_the_rule_false
 #print axioms Translation.Example.a_move_that_goes_through_keeps_its_count
 #print axioms Translation.Example.each_record_type_keeps_its_own_table
 #print axioms Translation.Example.a_single_record_rule_can_be_false
