@@ -6,11 +6,10 @@
 
 use std::collections::BTreeSet;
 
-use temper_check::loader::{BundleFile, load};
+use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_io::{ExitCode, arguments, files_in, read_text, say, write_text};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
-use temper_quint::write_generated;
 
 fn main() -> ExitCode {
     let args = arguments();
@@ -32,7 +31,7 @@ fn generate(file: &str) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match write_generated(&text) {
+    match generate_marked_part(&text) {
         Ok(written) => match write_text(file, &written) {
             Ok(()) => ExitCode::SUCCESS,
             Err(failure) => {

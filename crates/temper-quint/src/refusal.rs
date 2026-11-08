@@ -146,6 +146,8 @@ pub enum Reason {
     ModeMismatch,
     /// A form the typechecker does not read, and so refuses.
     FormNotTyped,
+    /// This definition reads one that was refused.
+    DependsOnARefusedDefinition,
     /// A depth or work limit.
     Limit(LimitReached),
 

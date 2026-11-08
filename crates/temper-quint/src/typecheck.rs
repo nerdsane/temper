@@ -35,8 +35,8 @@ pub struct Known {
 pub enum Verdict {
     Typed(Known),
     Refused(Refusal),
-    /// A definition it reads was refused, so it can't be known.
-    Blocked,
+    /// A definition it reads was refused, so it can't be known. This stands where it read that.
+    Blocked(Refusal),
 }
 
 /// Every definition of every module, in the order they were read.
@@ -50,24 +50,31 @@ impl Typed<'_> {
     /// The first refusal in the file, by where it stands, of the modules this says.
     pub fn first_refusal(&self, of: impl Fn(usize) -> bool) -> Option<Refusal> {
         let mut first: Option<Refusal> = None;
+        let mut blocked: Option<Refusal> = None;
         for (module, _, verdict) in &self.definitions {
-            if let (Verdict::Refused(refusal), true) = (verdict, of(*module)) {
-                let is_earlier = first.as_ref().is_none_or(|known| {
-                    (refusal.location.line, refusal.location.column) < (known.location.line, known.location.column)
-                });
-                if is_earlier {
-                    first = Some(refusal.clone());
-                }
+            if !of(*module) {
+                continue;
+            }
+            let (Verdict::Refused(refusal) | Verdict::Blocked(refusal)) = verdict else {
+                continue;
+            };
+            let slot = if matches!(verdict, Verdict::Refused(_)) { &mut first } else { &mut blocked };
+            let is_earlier = slot.as_ref().is_none_or(|known| {
+                (refusal.location.line, refusal.location.column) < (known.location.line, known.location.column)
+            });
+            if is_earlier {
+                *slot = Some(refusal.clone());
             }
         }
-        first
+        // What is only blocked is blocked by what was refused, unless that is outside these modules.
+        first.or(blocked)
     }
 
     /// One definition's type, in the form Quint's side prints, if it was typed.
     pub fn shown(&self, verdict: &Verdict) -> Option<String> {
         match verdict {
             Verdict::Typed(known) => show(&known.ty, &self.plain, DepthLeft::of(RECURSION)).ok(),
-            Verdict::Refused(_) | Verdict::Blocked => None,
+            Verdict::Refused(_) | Verdict::Blocked(_) => None,
         }
     }
 }
@@ -451,11 +458,17 @@ impl<'p, 'a> Checker<'p, 'a> {
         self.reads = BTreeSet::new();
         self.updates = BTreeSet::new();
         let span = definition.span;
-        let checked = self.definition_type(module, definition, Vec::new(), DepthLeft::of(RECURSION));
+        // Under the library's own types, the library's bodies stand in for the kernel's: its signatures are what
+        // an app meets, and its bodies are held to Quint's reading with no type of its own.
+        let checked = if self.nominal && self.program.is_from_library(module) {
+            self.signature_type(module, definition, DepthLeft::of(RECURSION))
+        } else {
+            self.definition_type(module, definition, Vec::new(), DepthLeft::of(RECURSION))
+        };
         let ty = match checked {
             Ok(ty) => ty,
-            Err(refusal) if refusal.reason == Reason::FormNotTyped && refusal.naming.is_none() => {
-                return Verdict::Blocked;
+            Err(refusal) if refusal.reason == Reason::DependsOnARefusedDefinition => {
+                return Verdict::Blocked(refusal);
             }
             Err(refusal) => return Verdict::Refused(refusal),
         };
@@ -488,6 +501,28 @@ impl<'p, 'a> Checker<'p, 'a> {
             return self.refuse_named(module, span, Reason::ModeMismatch, definition.name.last().text);
         }
         Ok(())
+    }
+
+    /// What a fully typed definition's signature says, with no look at its body.
+    fn signature_type(&mut self, module: usize, definition: &'a OperatorDefinition<'a>, depth: DepthLeft) -> Types<Ty> {
+        let below = self.deeper(module, definition.span, depth)?;
+        let mut held = BTreeMap::new();
+        match &definition.signature {
+            Signature::Annotated { parameters, result } => {
+                let mut types = Vec::new();
+                for parameter in parameters {
+                    types.push(self.annotation(module, &parameter.annotation, &mut held, below.child())?);
+                }
+                let result = self.annotation(module, result, &mut held, below.child())?;
+                Ok(if types.is_empty() { result } else { Ty::Oper(types, Box::new(result)) })
+            }
+            Signature::Plain { annotation: Some(annotation), .. } => {
+                self.annotation(module, annotation, &mut held, below.child())
+            }
+            Signature::Plain { annotation: None, .. } => {
+                self.refuse_named(module, definition.span, Reason::NotFullyTyped, definition.name.last().text)
+            }
+        }
     }
 
     /// A definition's type, top-level or inside an expression, with `env` around it. Its body must fit it.
@@ -790,10 +825,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         below: &Below,
     ) -> Types<Ty> {
         let scheme = if behind == self.builtins {
-            let saved = (core::mem::take(&mut self.reads), core::mem::take(&mut self.updates));
-            let made = self.definition_type(behind, definition, Vec::new(), below.child());
-            (self.reads, self.updates) = saved;
-            made?
+            self.signature_type(behind, definition, below.child())?
         } else {
             match self.known.get(&(behind, name)) {
                 Some(Verdict::Typed(known)) => {
@@ -804,12 +836,8 @@ impl<'p, 'a> Checker<'p, 'a> {
                     self.updates.extend(updates);
                     scheme
                 }
-                Some(Verdict::Refused(_) | Verdict::Blocked) | None => {
-                    return Err(Refusal {
-                        location: temper_quint_parser::Location::of(self.text_of(module), span.start),
-                        reason: Reason::FormNotTyped,
-                        naming: None,
-                    });
+                Some(Verdict::Refused(_) | Verdict::Blocked(_)) | None => {
+                    return self.refuse_named(module, span, Reason::DependsOnARefusedDefinition, name);
                 }
             }
         };

@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use temper_ir::bundle::{BundleContent, BundleHash};
 use temper_ir::errors::LimitReached;
 use temper_ir::hash::sha256;
-use temper_quint::{Refusal, TemplateUse, read_spec};
+use temper_quint::{Refusal, TemplateUse, read_spec, write_generated};
 
 use crate::loader_checks::{Ceilings, LoaderRefusal, check_app};
 
@@ -109,4 +109,9 @@ pub fn load(
         hash,
         templates: read.templates,
     })
+}
+
+/// A spec file with its marked part written, what an authoring tool runs before it proposes a bundle.
+pub fn generate_marked_part(text: &str) -> Result<String, Refusal> {
+    write_generated(text)
 }
