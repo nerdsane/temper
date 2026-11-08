@@ -42,7 +42,7 @@ struct Compiled {
 
 impl Compiled {
     fn of(app: &App) -> Result<Self, String> {
-        let types = Types::new().map_err(|_| "the door's own types did not read".to_owned())?;
+        let types = Types::new().ok_or_else(|| "the door's own types did not read".to_owned())?;
         let mut set = cedar::PolicySet::new();
         let mut weights = Vec::new();
         for (at, statement) in app.policy.statements.iter().enumerate() {

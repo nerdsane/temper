@@ -7,7 +7,6 @@
 use std::sync::Arc;
 
 use cedar_policy_core::ast as cedar;
-use cedar_policy_core::parser::err::ParseErrors;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::expr::{BinaryOp, Context, Expr, ManyOp, UnaryOp};
@@ -61,9 +60,9 @@ pub struct Types {
 
 impl Types {
     /// These fixed names are all Cedar is ever asked to read, since it can make a type's name no other way.
-    pub fn new() -> Result<Self, ParseErrors> {
-        let of = |name: &str| name.parse::<cedar::EntityType>();
-        Ok(Self {
+    pub fn new() -> Option<Self> {
+        let of = |name: &str| name.parse::<cedar::EntityType>().ok();
+        Some(Self {
             person: of("Platform::Person")?,
             agent_for_person: of("Platform::AgentForPerson")?,
             app: of("Platform::App")?,
