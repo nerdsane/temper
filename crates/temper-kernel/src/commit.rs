@@ -1181,7 +1181,7 @@ impl MoveMachine {
         let caused_by = log.spend_arming(fired);
         let mut stored = Stored::at(log.commit_time(txn.now()), log.next_due());
         stored.fired = fired.cloned();
-        stored.caused_by = caused_by;
+        drop(caused_by);
         match self.decide(request, cause, &stored.commit_time, &log.records) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
@@ -1302,7 +1302,7 @@ const PLATFORM: &str = "platform";
 impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
-            Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
+            Some(b'r') => Err(MachineError(format!("this machine reads no ReadRequest here"))),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))
