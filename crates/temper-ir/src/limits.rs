@@ -133,6 +133,29 @@ pub const MOVE_WORK: Limit<Count> = Limit::new(
     Reason::Attack("a spec whose fold doubles a value until the node runs out of memory"),
 );
 
+/// How deep a value in one policy request may nest. What goes deeper never reaches the evaluator, and ends
+/// the move with an engine error (S-AUTH-11).
+pub const POLICY_REQUEST_DEPTH: Limit<Levels> = Limit::new(
+    "nesting of one policy request",
+    Levels(32),
+    Reason::Attack("a nested input that once aborted the process every tenant shared"),
+);
+
+/// How many values one policy request may hold. What holds more never reaches the evaluator, and ends the
+/// move with an engine error (S-AUTH-11).
+pub const POLICY_REQUEST_VALUES: Limit<Count> = Limit::new(
+    "values in one policy request",
+    Count(65_536),
+    Reason::Attack("a request or a record so large that reading it for policy holds a node up"),
+);
+
+/// The most one policy evaluation may spend, whatever an app's budget says (S-AUTH-11).
+pub const POLICY_WORK: Limit<Count> = Limit::new(
+    "work of one policy evaluation",
+    Count(16_777_216),
+    Reason::Attack("a request built to hold a node in policy evaluation"),
+);
+
 /// How many more levels a recursive function may go. Every recursive function in kernel code takes one
 /// and spends it, so that no input can take it past its limit (C-03). It can't be copied or kept after
 /// spending it, so the only levels a recursive call can go on with are those spending it gave.

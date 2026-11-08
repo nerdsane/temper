@@ -19,6 +19,7 @@
 //! - A commit holds nothing else the entry lists yet: no dedup record, bundle hash, control or platform
 //!   log position, claim, stored outcome, next due time or trace context.
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
@@ -27,12 +28,14 @@ use alloc::vec::Vec;
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::Sentence;
+use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::log::{LOG_PREFIX, Reader, log_key, put_count, put_text, read_value, write_value};
+use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// What a caller asks of an actor: one move on one of its records.
@@ -48,6 +51,16 @@ pub struct MoveRequest {
 }
 
 impl MoveRequest {
+    /// A caller's request, which asks one move and carries nothing else of its own.
+    pub const fn new(action: Name, record: OpaqueId, input: Vec<(String, Value)>, principal: Principal) -> Self {
+        Self {
+            action,
+            record,
+            input,
+            principal,
+        }
+    }
+
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
         put_text(self.action.as_str(), &mut out);
@@ -120,6 +133,13 @@ pub enum RefusedFor {
     CouldNotRun {
         why: String,
     },
+    /// The app's policy decided, and it did not permit (S-POLICY-02).
+    PolicyRefused,
+    /// The app's policy could not decide: an evaluation error or an exhausted budget. It is distinct from a
+    /// refusal, and never a permit (S-AUTH-11).
+    EngineError {
+        why: String,
+    },
 }
 
 impl From<Refusal> for RefusedFor {
@@ -158,6 +178,8 @@ impl RefusedFor {
             Self::RuleBroken { rule, sentence } => (b'r', Some(rule), Some(&sentence.0)),
             Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why)),
             Self::CouldNotRun { why } => (b'f', None, Some(why)),
+            Self::PolicyRefused => (b'p', None, None),
+            Self::EngineError { why } => (b'E', None, Some(why)),
         };
         out.push(tag);
         if let Some(name) = name {
@@ -189,6 +211,8 @@ impl RefusedFor {
                 why: reader.text()?,
             },
             b'f' => Self::CouldNotRun { why: reader.text()? },
+            b'p' => Self::PolicyRefused,
+            b'E' => Self::EngineError { why: reader.text()? },
             _ => {
                 return Err(InputError::Malformed {
                     reading: "why a move was refused",
@@ -378,11 +402,39 @@ fn fold_log(txn: &mut impl Txn) -> Result<(ActorRecords, u64), MachineError> {
 #[derive(Debug)]
 pub struct MoveMachine {
     table: TransitionTable,
+    policy: Option<UnderPolicy>,
+}
+
+/// The door a machine's moves pass through, and the grants it reads.
+#[derive(Debug)]
+struct UnderPolicy {
+    door: Box<dyn PolicyDoor>,
+    authority: Authority,
 }
 
 impl MoveMachine {
     pub const fn new(table: TransitionTable) -> Self {
-        Self { table }
+        Self { table, policy: None }
+    }
+
+    /// Every move of this machine goes through this door, under these grants.
+    #[must_use]
+    pub fn under_policy(mut self, door: Box<dyn PolicyDoor>, authority: Authority) -> Self {
+        self.policy = Some(UnderPolicy { door, authority });
+        self
+    }
+
+    /// Does the app's policy let this move go on?
+    fn ask_policy(&self, one: &Move, action: &Action, records: &ActorRecords, moved: &Moved) -> Result<(), RefusedFor> {
+        let Some(policy) = &self.policy else {
+            return Ok(());
+        };
+        let request = PolicyRequest::for_move(one, action, records, moved, &policy.authority);
+        match policy.door.decide(&request) {
+            PolicyAnswer::Permit => Ok(()),
+            PolicyAnswer::Refuse => Err(RefusedFor::PolicyRefused),
+            PolicyAnswer::EngineError { why } => Err(RefusedFor::EngineError { why }),
+        }
     }
 
     /// What the one step makes of this request on these records, and the type of the record it names.
@@ -417,7 +469,10 @@ impl MoveMachine {
         };
         match step(&self.table, records, &one) {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
-            StepOutcome::Applied(moved) => Ok((moved, declared.record.clone())),
+            StepOutcome::Applied(moved) => {
+                self.ask_policy(&one, declared, records, &moved)?;
+                Ok((moved, declared.record.clone()))
+            }
         }
     }
 

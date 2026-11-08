@@ -875,6 +875,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "temper-policy"
+version = "0.1.0"
+dependencies = [
+ "temper-ir",
+ "temper-kernel",
+ "temper-step",
+]
+
+[[package]]
 name = "temper-quint"
 version = "0.1.0"
 dependencies = [
@@ -893,7 +902,9 @@ dependencies = [
 name = "temper-scenarios"
 version = "0.1.0"
 dependencies = [
+ "temper-ir",
  "temper-kernel",
+ "temper-policy",
  "temper-sim",
 ]
 

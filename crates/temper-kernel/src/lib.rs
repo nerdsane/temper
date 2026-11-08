@@ -15,6 +15,7 @@ pub mod admitted;
 pub mod commit;
 pub mod journal;
 pub mod log;
+pub mod policy;
 pub mod scope;
 
 use alloc::{string::String, vec::Vec};
