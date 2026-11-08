@@ -8,6 +8,7 @@ extern crate rustc_errors;
 extern crate rustc_hir;
 extern crate rustc_infer;
 extern crate rustc_interface;
+extern crate rustc_lexer;
 extern crate rustc_lint;
 extern crate rustc_middle;
 extern crate rustc_session;
@@ -63,7 +64,10 @@ impl Callbacks for DeterminismCallbacks {
             // Target-specific Cargo rustflags can override build.rustflags,
             // including the frontend's mode cfg. Track the mode as well so
             // those configurations cannot reuse diagnostics of the other mode.
-            for mode in ["DETERMINISM_FIX", structure::GATE] {
+            // Cargo reuses a crate's diagnostics until something it tracks changes,
+            // and the wrapper that made them is not among those. A caller can name
+            // this driver here, so another driver's diagnostics are not replayed.
+            for mode in ["DETERMINISM_FIX", structure::GATE, "DETERMINISM_DRIVER"] {
                 sess.psess.env_depinfo.lock().insert((
                     Symbol::intern(mode),
                     env::var(mode).ok().map(|value| Symbol::intern(&value)),
@@ -71,6 +75,8 @@ impl Callbacks for DeterminismCallbacks {
             }
             let all = &*lints::ALL_LINTS;
             store.register_lints(all);
+            let strict = &*lints::STRICT_LINTS;
+            store.register_lints(strict);
 
             // Let callers enable every rule as `determinism`.
             store.register_group(
@@ -78,6 +84,12 @@ impl Callbacks for DeterminismCallbacks {
                 "determinism",
                 None,
                 all.iter().map(|lint| LintId::of(lint)).collect(),
+            );
+            store.register_group(
+                true,
+                "determinism_strict",
+                None,
+                strict.iter().map(|lint| LintId::of(lint)).collect(),
             );
 
             store.register_late_pass(|_| Box::new(lints::Determinism::default()));

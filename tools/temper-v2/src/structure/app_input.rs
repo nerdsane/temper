@@ -15,11 +15,11 @@
 //!
 //! What this can't see: a call through a function pointer kept in data, recursion through another
 //! crate, recursion in code the compiler writes, such as `drop` and derived traits, a depth or text kept
-//! in a struct's field and read back through another function, text made in another crate, keys joined
-//! from bytes that were never text, and a panic inside a call to `std` that has no checked form, such
-//! as `Vec::remove` or `chunks(0)`. C-03's simulator run with bad bundles, corrupt rows and deep inputs
-//! is what catches those. That run needs a kernel that reads them, so `promises/held.txt` holds C-03
-//! until it lands.
+//! in a struct's field and read back through another function, a number a function made from text it read
+//! for itself and returned, text made in another crate, keys joined from bytes that were never text, and
+//! a panic inside a call to `std` that has no checked form, such as `Vec::remove` or `chunks(0)`. C-03's
+//! simulator run with bad bundles, corrupt rows and deep inputs is what catches those. That run needs a
+//! kernel that reads them, so `promises/held.txt` holds C-03 until it lands.
 //!
 //! The script builds this file alone, as a program (see `reading.rs`).
 
@@ -153,6 +153,8 @@ const OUTSIDE_TYPES: [&str; 27] = [
 ];
 /// How the names of the pinned runtime's crates start.
 const RUNTIME_CRATES: &str = "temperd";
+/// The integer types, past the two that a byte of text can be read as.
+const NUMBERS: [&str; 10] = ["i16", "i32", "i64", "i128", "isize", "u16", "u32", "u64", "u128", "usize"];
 
 fn main() -> ExitCode {
     finish("app-input", check())
@@ -1203,11 +1205,6 @@ fn flows(
     through_buffers: bool,
     stops: &dyn Fn(&Statement) -> bool,
 ) -> BTreeSet<usize> {
-    let is_buffer = |local: &usize| {
-        body.types
-            .get(local)
-            .is_some_and(|kind| kind.starts_with("&mut ") && (kind.contains("Vec<") || kind.contains(TEXT_TYPE)))
-    };
     let mut held = starts;
     loop {
         let before = held.len();
@@ -1219,7 +1216,7 @@ fn flows(
             if reads.clone().any(|local| held.contains(local)) {
                 held.insert(statement.target);
                 if through_buffers && statement.call.is_some() {
-                    held.extend(reads.clone().filter(|local| is_buffer(local)));
+                    held.extend(reads.clone().filter(|local| is_buffer(body, **local)));
                 }
             }
             if through_buffers && statement.value.starts_with("&mut ") && held.contains(&statement.target) {
@@ -1230,6 +1227,13 @@ fn flows(
             return held;
         }
     }
+}
+
+/// A `&mut` to a buffer, which text handed to a call can end up in.
+fn is_buffer(body: &Body, local: usize) -> bool {
+    body.types
+        .get(&local)
+        .is_some_and(|kind| kind.starts_with("&mut ") && (kind.contains("Vec<") || kind.contains(TEXT_TYPE)))
 }
 
 /// A call in a function's own cycle handed the depth it took, on a path that has not spent it. A long
@@ -1270,26 +1274,60 @@ fn depth_handed_on(functions: &[Function], edges: &[Vec<usize>], index: usize) -
     found
 }
 
+/// What a door's argument is for. `put`'s second past the transaction is the row's value, and all the
+/// others say which rows.
+#[derive(Clone, Copy, PartialEq)]
+enum DoorPart {
+    Key,
+    Value,
+}
+
+impl DoorPart {
+    fn of(door: &str, at: usize) -> Self {
+        if door == "put" && at == 2 { Self::Value } else { Self::Key }
+    }
+}
+
+/// The door of the store this statement calls.
+fn door_called(statement: &Statement) -> Option<&str> {
+    match &statement.call {
+        Some(Callee::Through { trait_name, method, .. })
+            if trait_name == STORE_TRAIT && STORE_DOORS.contains(&method.as_str()) =>
+        {
+            Some(method)
+        }
+        _ => None,
+    }
+}
+
 /// Text built from data, on its way to the store. Two rows can't be told apart once a record `a/b` with
-/// a field `c` and a record `a` with a field `b/c` make one key. Text gets there from a local that holds
-/// it, from a function of this crate that returns it, and through one that hands its parameter on.
+/// a field `c` and a record `a` with a field `b/c` make one key, so no key holds text in any form. A
+/// row's value carries its records' text by right, but only as a typed value: in the form `Canonical`
+/// writes, which says where each piece ends. Any other text in a value runs together the same way.
 fn text_to_the_store(functions: &[Function]) -> Vec<String> {
-    let is_door = |statement: &Statement| {
-        matches!(&statement.call, Some(Callee::Through { trait_name, method, .. })
-            if trait_name == STORE_TRAIT && STORE_DOORS.contains(&method.as_str()))
-    };
-    let reach_a_door = functions.iter().any(|f| f.bodies.iter().any(|b| b.statements.iter().any(is_door)));
+    let reach_a_door = functions
+        .iter()
+        .any(|f| f.bodies.iter().any(|b| b.statements.iter().any(|s| door_called(s).is_some())));
     if !reach_a_door {
         return Vec::new();
     }
-    let stops_nothing = |_: &Statement| false;
+    let mut found = text_at_a_door(functions, DoorPart::Key);
+    found.extend(text_at_a_door(functions, DoorPart::Value));
+    found
+}
+
+/// Text at this part of a door. It gets there from a local that holds it, from a function of this crate
+/// that returns it, and through one that hands its parameter on.
+fn text_at_a_door(functions: &[Function], part: DoorPart) -> Vec<String> {
     let mut returns_text = vec![false; functions.len()];
+    let mut lets_text_out = vec![false; functions.len()];
     let mut door_parameters: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); functions.len()];
     // A door's first argument is the transaction.
     let into_a_door = |statement: &Statement, door_parameters: &[BTreeSet<usize>], held: &BTreeSet<usize>| {
         let holds = |reads: &[usize]| reads.iter().any(|local| held.contains(local));
-        if is_door(statement) {
-            return statement.reads.iter().skip(1).any(|reads| holds(reads));
+        if let Some(door) = door_called(statement) {
+            let mut judged = statement.reads.iter().enumerate().skip(1);
+            return judged.any(|(at, reads)| DoorPart::of(door, at) == part && holds(reads));
         }
         let Some(call) = &statement.call else { return false };
         targets(functions, call).into_iter().any(|target| {
@@ -1298,28 +1336,44 @@ fn text_to_the_store(functions: &[Function]) -> Vec<String> {
                 .any(|at| statement.reads.get(*at).is_some_and(|reads| holds(reads)))
         })
     };
-    let text_in = |body: &Body, returns_text: &[bool]| {
+    let typed = |statement: &Statement, lets_text_out: &[bool]| {
+        part == DoorPart::Value && writes_typed_form(functions, statement, lets_text_out)
+    };
+    // What a function returned stays text, past a number read out of it. Text this body holds or was
+    // handed stays text even there, since it may be what the number was made from.
+    let text_in = |body: &Body, handed: BTreeSet<usize>, returns_text: &[bool], lets_text_out: &[bool]| {
         let mut starts = text_locals(body);
-        for statement in &body.statements {
-            let returned = statement.call.as_ref().is_some_and(|call| {
-                targets(functions, call).into_iter().any(|target| returns_text[target])
-            });
-            if returned {
-                starts.insert(statement.target);
-            }
-        }
-        flows(body, starts, true, &stops_nothing)
+        starts.extend(handed);
+        let mut held = flows(body, starts, true, &|s| typed(s, lets_text_out));
+        let is_returned = |s: &&Statement| {
+            let reached = s.call.as_ref().map(|call| targets(functions, call)).unwrap_or_default();
+            reached.into_iter().any(|target| returns_text[target])
+        };
+        let returned = body.statements.iter().filter(is_returned).map(|s| s.target).collect();
+        held.extend(flows(body, returned, true, &|s| typed(s, lets_text_out) || is_number_field(s)));
+        held
     };
     loop {
         let mut changed = false;
         for (index, function) in functions.iter().enumerate() {
             for body in function.bodies.iter().filter(|body| !body.is_closure) {
-                if !returns_text[index] && text_in(body, &returns_text).contains(&0) {
+                let held = text_in(body, BTreeSet::new(), &returns_text, &lets_text_out);
+                if !returns_text[index] && held.contains(&0) {
                     returns_text[index] = true;
                     changed = true;
                 }
+                // Bytes it was handed, or read out of what it was handed, may be text, which only its
+                // caller can tell.
+                let handed = body.parameters.iter().copied().filter(|p| holds_bytes(body, *p));
+                let read = body.statements.iter().filter(|s| reads_bytes_field(s)).map(|s| s.target);
+                let through = text_in(body, handed.chain(read).collect(), &returns_text, &lets_text_out);
+                let in_a_buffer = body.parameters.iter().any(|p| is_buffer(body, *p) && through.contains(p));
+                if !lets_text_out[index] && (through.contains(&0) || in_a_buffer) {
+                    lets_text_out[index] = true;
+                    changed = true;
+                }
                 for (at, parameter) in body.parameters.iter().enumerate() {
-                    let held = flows(body, BTreeSet::from([*parameter]), true, &stops_nothing);
+                    let held = flows(body, BTreeSet::from([*parameter]), true, &|s| typed(s, &lets_text_out));
                     let reaches = body
                         .statements
                         .iter()
@@ -1337,20 +1391,62 @@ fn text_to_the_store(functions: &[Function]) -> Vec<String> {
     let mut found = BTreeSet::new();
     for function in functions {
         for body in &function.bodies {
-            let held = text_in(body, &returns_text);
+            let held = text_in(body, BTreeSet::new(), &returns_text, &lets_text_out);
             if body.statements.iter().any(|s| into_a_door(s, &door_parameters, &held)) {
-                found.insert(format!(
-                    "{} hands text to the store, where two values can make one row: build the key from typed values",
-                    function.name
-                ));
+                found.insert(match part {
+                    DoorPart::Key => format!(
+                        "{} hands text to the store, where two values can make one row: build the key from typed values",
+                        function.name
+                    ),
+                    DoorPart::Value => format!(
+                        "{} hands text to the store in a row's value, where two values can read as one: write it with Canonical",
+                        function.name
+                    ),
+                });
             }
         }
     }
     found.into_iter().collect()
 }
 
+/// `_4 = copy (_3.1: u64)`: a number read out of a field, which is a number whatever sat beside it, as in
+/// `let (records, position) = fold_log(txn)?`, whose error can hold text.
+fn is_number_field(statement: &Statement) -> bool {
+    let value = statement.value.trim_end_matches(';');
+    let place = value.strip_prefix("copy ").or_else(|| value.strip_prefix("move "));
+    let inside = place.and_then(|place| place.strip_prefix('(')?.strip_suffix(')'));
+    let kind = inside.and_then(|inside| Some(inside.rsplit_once(": ")?.1));
+    kind.is_some_and(|kind| NUMBERS.contains(&kind))
+}
+
+/// A call that leaves text in no form but a typed one: `Canonical::encode`, whose form `temper-ir` proves,
+/// or a function of this crate that lets none out any other way, as its own body says.
+fn writes_typed_form(functions: &[Function], statement: &Statement, lets_text_out: &[bool]) -> bool {
+    let Some(call) = &statement.call else { return false };
+    let reached = targets(functions, call);
+    if reached.is_empty() {
+        return matches!(call, Callee::Through { trait_name, method, .. } if trait_name == "Canonical" && method == "encode");
+    }
+    reached.iter().all(|target| !lets_text_out[*target])
+}
+
+fn is_bytes(kind: &str) -> bool {
+    kind.contains("[u8]") || kind.contains("Vec<u8>")
+}
+
+/// A parameter that hands bytes in, not a buffer it was given to write to.
+fn holds_bytes(body: &Body, local: usize) -> bool {
+    body.types.get(&local).is_some_and(|kind| is_bytes(kind)) && !is_buffer(body, local)
+}
+
+/// `_4 = &((*_1).2: Vec<u8>)`: bytes read out of a field.
+fn reads_bytes_field(statement: &Statement) -> bool {
+    let field = statement.value.rsplit_once(": ").map(|(_, kind)| kind);
+    statement.call.is_none() && field.is_some_and(|kind| kind.ends_with(");") && is_bytes(kind))
+}
+
 /// The locals of a body that hold text: any that a `String` is in, and any with a `str` in them that is
-/// more than a literal.
+/// more than a literal or a number's own form.
 fn text_locals(body: &Body) -> BTreeSet<usize> {
     let names = |kind: &str, name: &str| type_words(kind).any(|word| word == name);
     let only_literals = |local: usize| {
@@ -1358,9 +1454,49 @@ fn text_locals(body: &Body) -> BTreeSet<usize> {
         writes.peek().is_some() && writes.all(|s| s.value.starts_with("const "))
     };
     let text = body.types.iter().filter(|(local, kind)| {
-        names(kind, TEXT_TYPE) || (names(kind, TEXT_SLICE) && !only_literals(**local))
+        (names(kind, TEXT_TYPE) || (names(kind, TEXT_SLICE) && !only_literals(**local)))
+            && !formats_one_number(body, **local)
     });
     text.map(|(local, _)| *local).collect()
+}
+
+/// Is all this local holds what `format!` makes of one number and the literals around it? That is the
+/// number's own form, and whether the number came from text is `flows` to say, which follows it through
+/// the format. Two numbers can run together, as `1` and `23` do with `12` and `3`, so they stay text. Any
+/// other call on the way may be what made it, so it stays text then too.
+fn formats_one_number(body: &Body, local: usize) -> bool {
+    let mut pending = vec![local];
+    let mut seen = BTreeSet::new();
+    let mut numbers = 0;
+    while let Some(at) = pending.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        for statement in body.statements.iter().filter(|s| s.target == at) {
+            let path: &[String] = match &statement.call {
+                Some(Callee::Path(path)) => path,
+                Some(Callee::Through { .. }) => return false,
+                None => &[],
+            };
+            let last_two = path.get(path.len().saturating_sub(2)..).unwrap_or_default();
+            let last_two: Vec<&str> = last_two.iter().map(String::as_str).collect();
+            match last_two[..] {
+                ["Argument", new] if new.starts_with("new_") => {
+                    let name = statement.value.split('(').next().unwrap_or_default();
+                    let kind = name.rsplit_once("::<").map(|(_, kind)| kind.trim_end_matches('>'));
+                    if !kind.is_some_and(|kind| NUMBERS.contains(&kind)) {
+                        return false;
+                    }
+                    numbers += 1;
+                }
+                [] | ["Arguments", "new"] | ["fmt", "format"] | ["must_use"] => {
+                    pending.extend(statement.reads.iter().flatten());
+                }
+                _ => return false,
+            }
+        }
+    }
+    numbers == 1
 }
 
 /// Does this function call this method of the type that limits recursion?
