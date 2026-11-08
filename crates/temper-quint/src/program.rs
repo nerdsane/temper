@@ -373,7 +373,7 @@ where
         naming: None,
     })?;
     visit(At { expr, binders })?;
-    let mut all = |items: &'a [Expr<'a>], binders: &mut Vec<&'a str>, visit: &mut F| -> Result<(), Refusal> {
+    let all = |items: &'a [Expr<'a>], binders: &mut Vec<&'a str>, visit: &mut F| -> Result<(), Refusal> {
         for item in items {
             walk(item, binders, below.child(), visit)?;
         }

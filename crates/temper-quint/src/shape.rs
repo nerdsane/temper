@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_quint_parser::{
-    BinaryOperator, Binder, Declaration, DeclarationKind, Definition, Expr, ExprKind, OperatorDefinition, Pattern,
+    BinaryOperator, Binder, Declaration, DeclarationKind, Definition, ExprKind, OperatorDefinition, Pattern,
     QualifiedName, Qualifier, Selection, Signature, Span,
 };
 

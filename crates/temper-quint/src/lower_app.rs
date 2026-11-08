@@ -196,16 +196,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    fn optional_name(&self, module: usize, expr: &'a Expr<'a>, label: &str) -> Result<Option<Name>, Refusal> {
-        match self.literal_option(module, expr, label)? {
-            None => Ok(None),
-            Some(inner) => match text_of(inner) {
-                Some(text) => self.lowering.name_of(module, text, inner.span).map(Some),
-                None => self.not_literal(module, inner.span, label),
-            },
-        }
-    }
-
     fn literal_names(&self, module: usize, expr: &'a Expr<'a>) -> Result<Vec<Name>, Refusal> {
         let Some(texts) = texts_of(expr) else {
             return self.not_literal(module, expr.span, "names");
@@ -1484,7 +1474,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let holder = self.literal_field(module, payload, "holder")?;
         let holder = self.lowering.lower_value(module, holder, env, below.child())?.expr;
         let what = self.read_grantable(module, self.literal_field(module, payload, "what")?)?;
-        let mut optional = |reading: &mut Self, label: &str| -> Result<Option<Ir>, Refusal> {
+        let optional = |reading: &mut Self, label: &str| -> Result<Option<Ir>, Refusal> {
             match reading.literal_option(module, payload, label)? {
                 Some(inner) => Ok(Some(reading.lowering.lower_value(module, inner, env, below.child())?.expr)),
                 None => Ok(None),

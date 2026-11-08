@@ -13,6 +13,7 @@ path = "src/bin/proof_gate.rs"
 [dependencies]
 temper-check = { path = "../temper-check" }
 temper-ir = { path = "../temper-ir" }
+temper-quint = { path = "../temper-quint" }
 temper-io = { path = "../temper-io" }
 temper-step = { path = "../temper-step" }
 

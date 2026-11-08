@@ -817,6 +817,7 @@ dependencies = [
  "temper-check",
  "temper-io",
  "temper-ir",
+ "temper-quint",
  "temper-step",
 ]
 
