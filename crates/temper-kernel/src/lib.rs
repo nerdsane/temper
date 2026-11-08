@@ -13,6 +13,7 @@ extern crate alloc;
 
 pub mod admitted;
 pub mod commit;
+pub mod dedup;
 pub mod journal;
 pub mod log;
 pub mod scope;

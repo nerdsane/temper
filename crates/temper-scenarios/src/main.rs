@@ -9,6 +9,8 @@ use std::process::ExitCode;
 mod host_conformance;
 #[path = "../../../scenarios/kernel/commit-core/mod.rs"]
 mod kernel_commit_core;
+#[path = "../../../scenarios/kernel/idempotent-retries/mod.rs"]
+mod kernel_idempotent_retries;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
@@ -46,6 +48,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(host_conformance::SCENARIOS)
         .chain(sim_trace_check::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
+        .chain(kernel_idempotent_retries::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

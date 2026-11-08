@@ -14,7 +14,8 @@
 //! whoever delivers them reads them there. A machine is made with the app's transition table, so a host that
 //! makes machines by `Default` wraps this in a type that knows its table.
 //!
-//! What other units build on this: a key dedups nothing yet (S-COMMIT-03), a commit holds no claim yet
+//! What other units build on this: a key dedups nothing yet, and neither a kernel key nor a follow-on's is
+//! made yet (S-COMMIT-03, see [`dedup`](crate::dedup)), a commit holds no claim yet
 //! (S-COMMIT-04), nothing delivers a follow-on yet (S-WORK-05), of the causes only a timer's fire reaches
 //! [`MoveMachine::run_move`] from the host, and a refused kernel move takes no declared path, is charged no
 //! budget and keeps no count (S-WORK-09).
@@ -88,6 +89,8 @@ pub struct MoveRequest {
 const MOVE_REQUEST: &[u8] = b"m";
 /// What a [`KernelMove`]'s form starts with.
 const KERNEL_MOVE: &[u8] = b"k";
+/// What a [`Conditional`]'s form starts with.
+const CONDITIONAL: &[u8] = b"c";
 
 impl MoveRequest {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
@@ -139,6 +142,64 @@ impl MoveRequest {
             key,
             trace_context,
             platform_positions,
+        })
+    }
+}
+
+/// A write with what a caller may make it depend on (S-READ-03). A repeat of a committed move's key gets its
+/// first receipt before either is read (S-COMMIT-03).
+///
+/// Not read yet: the machine runs the request as if neither were there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conditional {
+    pub request: MoveRequest,
+    /// If-Match: the position of the record's log the caller saw, past which the write is a typed conflict.
+    pub if_match: Option<u64>,
+    /// The hash of the bundle the request was built for.
+    pub pinned: Option<String>,
+}
+
+impl Conditional {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+        let mut out = CONDITIONAL.to_vec();
+        match self.if_match {
+            Some(position) => {
+                out.push(1);
+                position.encode(&mut out);
+            }
+            None => out.push(0),
+        }
+        match &self.pinned {
+            Some(bundle) => {
+                out.push(1);
+                put_text(bundle, &mut out);
+            }
+            None => out.push(0),
+        }
+        put_bytes(&self.request.to_bytes()?, &mut out);
+        Ok(out)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let Some(form) = bytes.strip_prefix(CONDITIONAL) else {
+            return Err(InputError::Malformed {
+                reading: "a conditional write's kind",
+            }
+            .into());
+        };
+        let mut reader = Reader::over(form);
+        let if_match = if reader.present()? {
+            Some(reader.number()?)
+        } else {
+            None
+        };
+        let pinned = if reader.present()? { Some(reader.text()?) } else { None };
+        let request = MoveRequest::from_bytes(&reader.bytes()?)?;
+        reader.finished()?;
+        Ok(Self {
+            request,
+            if_match,
+            pinned,
         })
     }
 }
@@ -243,6 +304,13 @@ pub enum RefusedFor {
     CouldNotRun {
         why: String,
     },
+    /// It came with no idempotency key, or with one past the limit, which counts as none (S-COMMIT-03).
+    NoKey,
+    /// Its key already names another write on this actor: another action, other params or another principal
+    /// (S-COMMIT-03). It says no more, since the first write may not be this caller's to read.
+    KeyConflict,
+    /// Its record has moved past the position its If-Match names (S-READ-03).
+    RecordMoved,
 }
 
 impl From<Refusal> for RefusedFor {
@@ -281,6 +349,9 @@ impl RefusedFor {
             Self::RuleBroken { rule, sentence } => (b'r', Some(rule), Some(&sentence.0)),
             Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why)),
             Self::CouldNotRun { why } => (b'f', None, Some(why)),
+            Self::NoKey => (b'K', None, None),
+            Self::KeyConflict => (b'C', None, None),
+            Self::RecordMoved => (b'M', None, None),
         };
         out.push(tag);
         if let Some(name) = name {
@@ -312,6 +383,9 @@ impl RefusedFor {
                 why: reader.text()?,
             },
             b'f' => Self::CouldNotRun { why: reader.text()? },
+            b'K' => Self::NoKey,
+            b'C' => Self::KeyConflict,
+            b'M' => Self::RecordMoved,
             _ => {
                 return Err(InputError::Malformed {
                     reading: "why a move was refused",
@@ -326,6 +400,9 @@ impl RefusedFor {
 pub enum MoveReply {
     /// It committed, at this position of the actor's log.
     Applied { position: u64 },
+    /// A repeat of the write that committed at this position: its first receipt, marked as replayed
+    /// (S-COMMIT-03).
+    Replayed { position: u64 },
     /// It did not happen, and no record changed.
     Refused { reason: RefusedFor },
 }
@@ -342,6 +419,10 @@ impl MoveReply {
                 out.push(b'a');
                 position.encode(&mut out);
             }
+            Self::Replayed { position } => {
+                out.push(b'p');
+                position.encode(&mut out);
+            }
         }
         out
     }
@@ -353,6 +434,9 @@ impl MoveReply {
                 reason: RefusedFor::read(&mut reader)?,
             },
             b'a' => Self::Applied {
+                position: reader.number()?,
+            },
+            b'p' => Self::Replayed {
                 position: reader.number()?,
             },
             _ => {
@@ -442,6 +526,9 @@ pub struct CommitRecord {
     pub written: Vec<WrittenRecord>,
     /// The key that dedups this commit (S-COMMIT-03).
     pub key: CommitKey,
+    /// A digest of the params it resolved, which a repeat is compared with beside its action and principal
+    /// (S-COMMIT-03). Empty until the machine makes one.
+    pub params_digest: Vec<u8>,
     /// The hash of the bundle it ran under.
     pub bundle: String,
     /// The position of the app's control actor's log it ran under (S-VERIFY-02).
@@ -450,6 +537,9 @@ pub struct CommitRecord {
     pub platform_positions: Vec<PlatformPosition>,
     /// Its timers, intents and messages, each as the step left it for after the commit.
     pub follow_ons: Vec<Planned<Value>>,
+    /// Each follow-on's own key, at its step: where every retry and restage of it reads the key, and never
+    /// derives it again (S-COMMIT-03). Empty until the machine makes them.
+    pub follow_on_keys: Vec<CommitKey>,
     /// The actor's next due time after this move.
     pub next_due: Option<Time>,
     /// The trace context of the request behind it, if one is.
@@ -522,12 +612,17 @@ impl CommitRecord {
             write_value(&Value::Record(written.fields.clone()), &mut out)?;
         }
         self.key.put(&mut out);
+        put_bytes(&self.params_digest, &mut out);
         put_text(&self.bundle, &mut out);
         self.control_position.encode(&mut out);
         PlatformPosition::put(&self.platform_positions, &mut out);
         put_count(self.follow_ons.len(), &mut out);
         for follow_on in &self.follow_ons {
             write_follow_on(follow_on, &mut out)?;
+        }
+        put_count(self.follow_on_keys.len(), &mut out);
+        for key in &self.follow_on_keys {
+            key.put(&mut out);
         }
         write_optional(self.next_due.clone().map(Value::Time).as_ref(), &mut out)?;
         put_bytes(&self.trace_context, &mut out);
@@ -564,12 +659,17 @@ impl CommitRecord {
             written.push(WrittenRecord { record, id, fields });
         }
         let key = CommitKey::read(&mut reader)?;
+        let params_digest = reader.bytes()?;
         let bundle = reader.text()?;
         let control_position = reader.number()?;
         let platform_positions = PlatformPosition::read(&mut reader)?;
         let mut follow_ons = Vec::new();
         for _ in 0..reader.number()? {
             follow_ons.push(read_follow_on(&mut reader)?);
+        }
+        let mut follow_on_keys = Vec::new();
+        for _ in 0..reader.number()? {
+            follow_on_keys.push(CommitKey::read(&mut reader)?);
         }
         let next_due = match read_optional(&mut reader)? {
             None => None,
@@ -591,10 +691,12 @@ impl CommitRecord {
             commit_time,
             written,
             key,
+            params_digest,
             bundle,
             control_position,
             platform_positions,
             follow_ons,
+            follow_on_keys,
             next_due,
             trace_context,
             refused,
@@ -842,10 +944,12 @@ impl MoveMachine {
             commit_time: commit_time.clone(),
             written: Vec::new(),
             key: CommitKey::Caller(request.key.clone()),
+            params_digest: Vec::new(),
             bundle: self.serving.bundle.clone(),
             control_position: self.serving.control_position,
             platform_positions: request.platform_positions.clone(),
             follow_ons: Vec::new(),
+            follow_on_keys: Vec::new(),
             next_due: log.next_due(),
             trace_context: request.trace_context.clone(),
             refused: None,
@@ -899,10 +1003,12 @@ impl MoveMachine {
             commit_time: log.commit_time(txn.now()),
             written: Vec::new(),
             key: CommitKey::Kernel(asked.to_bytes()),
+            params_digest: Vec::new(),
             bundle: self.serving.bundle.clone(),
             control_position: self.serving.control_position,
             platform_positions: Vec::new(),
             follow_ons: Vec::new(),
+            follow_on_keys: Vec::new(),
             next_due: log.next_due(),
             trace_context: Vec::new(),
             refused: None,
@@ -921,6 +1027,8 @@ impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let reply = if request.starts_with(KERNEL_MOVE) {
             self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?
+        } else if request.starts_with(CONDITIONAL) {
+            self.run_move(&Conditional::from_bytes(request)?.request, Cause::Request, txn)?
         } else {
             self.run_move(&MoveRequest::from_bytes(request)?, Cause::Request, txn)?
         };
