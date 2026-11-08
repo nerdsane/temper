@@ -405,13 +405,20 @@ impl Timers {
             self.send_entry(now, put);
         }
         if self.elect_at.is_some_and(|t| t <= now.mono_ms) && !self.electing {
-            self.electing = true;
             self.elect_at = Some(now.mono_ms.saturating_add(self.config.scanner_renew_ms));
-            self.send(
-                now,
-                Operation::get(names::SCANNER_KEY),
-                Pending::ScannerRead,
-            );
+            // A write that has not come back yet may still win, and a second would race it.
+            let writing = self
+                .pending
+                .values()
+                .any(|(_, p)| matches!(p, Pending::ScannerWrite(_)));
+            if !writing {
+                self.electing = true;
+                self.send(
+                    now,
+                    Operation::get(names::SCANNER_KEY),
+                    Pending::ScannerRead,
+                );
+            }
         }
         if self.is_scanner(now) && self.scan.next_at <= now.mono_ms && !self.scan.listing {
             self.start_listing(now);
