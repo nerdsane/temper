@@ -18,6 +18,7 @@
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use temper_check::loader_checks::{Ceilings, Problem, check_app};
 use temper_ir::encoding::Canonical;
@@ -217,13 +218,16 @@ const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(1),
 };
 
+/// Each move a fixture makes is a write of its own, so it comes under a key of its own (S-COMMIT-03).
+static NEXT_KEY: AtomicU64 = AtomicU64::new(0);
+
 fn request(action: &str, record: &str) -> MoveRequest {
     MoveRequest {
         action: name(action),
         record: opaque(record),
         input: Vec::new(),
         principal: someone(),
-        key: "a fixture's key".to_string(),
+        key: format!("a fixture's key {}", NEXT_KEY.fetch_add(1, Ordering::Relaxed)),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
     }

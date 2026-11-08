@@ -469,7 +469,7 @@ fn walk_over(app: &App) -> Result<Vec<Step>, String> {
                 record: OpaqueId::new(format!("r{}", walker.below(3))),
                 input,
                 principal: principal(&mut walker),
-                key: "a walk's key".to_string(),
+                key: format!("a walk's key {}", steps.len()),
                 trace_context: Vec::new(),
                 platform_positions: Vec::new(),
             },
