@@ -1,0 +1,7 @@
+; Written by hand, in the language itself.
+(proves d46a911ab357f4ae4c03b7178231523c277694be79c69736f7c0f9a276961031)
+(assume @at_least_one (>= n 1))
+(assume @below_one (< n 1))
+(step @as_a_negation arith-elim-lt () (n 1))
+(step @not_at_least_one eq_resolve (@below_one @as_a_negation) ())
+(step @done contra (@at_least_one @not_at_least_one) () false)

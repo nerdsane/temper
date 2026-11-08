@@ -200,3 +200,20 @@ pub const RENAMINGS_PER_STATE: Limit<Count> = Limit::new(
     Count(216),
     Reason::Attack("a rule naming many record types, to make its renamings the product of their factorials"),
 );
+
+/// How many terms a polynomial may have while the checker normalizes one. Each product of sums multiplies
+/// what it holds, so without this a short proof text could ask for more terms than the machine has room.
+pub const POLYNOMIAL_TERMS: Limit<Count> = Limit::new(
+    "terms of one polynomial in a proof step",
+    Count(4096),
+    Reason::Attack("a proof whose products of sums grow a polynomial exponentially"),
+);
+
+/// How many nodes one term of a proof may have, written out in full. The arena shares what repeats, so a
+/// few lines of `let` can name a term whose full form has more nodes than there are atoms, and a walk over
+/// a term costs its full form.
+pub const TERM_NODES: Limit<Count> = Limit::new(
+    "nodes of one term in a proof, written out in full",
+    Count(1_048_576),
+    Reason::Attack("a proof that shares a term with itself until walking it would never end"),
+);

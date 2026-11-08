@@ -1,0 +1,11 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -207,7 +207,7 @@
+   | some fire, some giveUp =>
+     if fire.recordType == recordType && giveUp.recordType == recordType &&
+         fire.startsOnExisting && giveUp.startsOnExisting then
+-      some (endingArrives eventually whenever fire :: endingArrives eventually whenever giveUp ::
++      some (endingArrives eventually whenever fire ::
+         (actionsOn app recordType).flatMap (livenessQuestionsOf whenever eventually outline))
+     else none
+   | _, _ => none

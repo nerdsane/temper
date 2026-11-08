@@ -1,0 +1,2 @@
+(proves @this)
+(step @renamed alpha_equiv () ((forall ((x Int)) (forall ((y Int)) (> x y))) (list (var x Int)) (list (var y Int))))

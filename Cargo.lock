@@ -811,6 +811,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "temper-admission"
+version = "0.1.0"
+dependencies = [
+ "temper-check",
+ "temper-io",
+ "temper-ir",
+ "temper-step",
+]
+
+[[package]]
 name = "temper-check"
 version = "0.1.0"
 dependencies = [
@@ -885,6 +895,9 @@ dependencies = [
 [[package]]
 name = "temper-step"
 version = "0.1.0"
+dependencies = [
+ "temper-ir",
+]
 
 [[package]]
 name = "temper-v2"
