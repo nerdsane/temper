@@ -253,15 +253,15 @@ pub const CVC5_UNITS_PER_RULE: Limit<Count> = Limit::new(
 );
 
 /// What all of an app's proofs may cost in cvc5's own resource count.
-pub const CVC5_UNITS_PER_APP: Limit<Count> = Limit::new(
-    "cvc5 resource units per app",
+pub const CVC5_UNITS_WHOLE_APP: Limit<Count> = Limit::new(
+    "cvc5 resource units over a whole app",
     Count(90_000),
     Reason::Spec("B-04: a budget per app, which does not scale with its rules"),
 );
 
 /// What each start of cvc5 is charged, since its start takes time that it does not count.
 pub const CVC5_UNITS_PER_START: Limit<Count> = Limit::new(
-    "cvc5 resource units charged for each start",
+    "cvc5 resource units charged for a start",
     Count(6_000),
     Reason::Spec("B-04: an app of many small questions stays inside the second its budget stands for"),
 );
@@ -274,15 +274,15 @@ pub const Z3_UNITS_PER_RULE: Limit<Count> = Limit::new(
 );
 
 /// What all of an app's second opinions may cost in Z3's own resource count.
-pub const Z3_UNITS_PER_APP: Limit<Count> = Limit::new(
-    "z3 resource units per app",
+pub const Z3_UNITS_WHOLE_APP: Limit<Count> = Limit::new(
+    "z3 resource units over a whole app",
     Count(100_000),
     Reason::Spec("B-04: a budget per app, in each named solver's units"),
 );
 
 /// What each start of Z3 is charged, since its start takes time that it does not count.
 pub const Z3_UNITS_PER_START: Limit<Count> = Limit::new(
-    "z3 resource units charged for each start",
+    "z3 resource units charged for a start",
     Count(8_500),
     Reason::Spec("B-04: the same charge for starting the other named solver"),
 );
@@ -295,8 +295,8 @@ pub const CHECKER_STEPS_PER_RULE: Limit<Count> = Limit::new(
 );
 
 /// How many commands of proofs the small checker may run for one app.
-pub const CHECKER_STEPS_PER_APP: Limit<Count> = Limit::new(
-    "proof-checker steps per app",
+pub const CHECKER_STEPS_WHOLE_APP: Limit<Count> = Limit::new(
+    "proof-checker steps over a whole app",
     Count(15_000),
     Reason::Spec("B-04: proof-checker steps, per app"),
 );
@@ -309,8 +309,8 @@ pub const EXPLORED_STATES_PER_RULE: Limit<Count> = Limit::new(
 );
 
 /// How many states all of an app's searches may explore.
-pub const EXPLORED_STATES_PER_APP: Limit<Count> = Limit::new(
-    "explored states per app",
+pub const EXPLORED_STATES_WHOLE_APP: Limit<Count> = Limit::new(
+    "explored states over a whole app",
     Count(60_000),
     Reason::Spec("B-04: explored states, per app"),
 );

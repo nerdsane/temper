@@ -19,9 +19,9 @@ use temper_check::checker::{Trace, check_within};
 use temper_check::explorer::report::{BudgetKind, Ending};
 use temper_check::explorer::{Budget, explore_app};
 use temper_ir::limits::{
-    BYTES_PER_EXPLORED_STATE, CHECKER_STEPS_PER_APP, CHECKER_STEPS_PER_RULE, CVC5_UNITS_PER_APP, CVC5_UNITS_PER_RULE,
-    CVC5_UNITS_PER_START, Count, EXPLORED_STATES_PER_APP, EXPLORED_STATES_PER_RULE, Z3_UNITS_PER_APP,
-    Z3_UNITS_PER_RULE, Z3_UNITS_PER_START,
+    BYTES_PER_EXPLORED_STATE, CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE,
+    CVC5_UNITS_PER_START, CVC5_UNITS_WHOLE_APP, Count, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP,
+    Z3_UNITS_PER_RULE, Z3_UNITS_PER_START, Z3_UNITS_WHOLE_APP,
 };
 use temper_ir::verdict_record::THIS_RELEASE;
 use temper_step::explore::ExploreStep;
@@ -232,25 +232,25 @@ fn the_numbers_stand_for_under_a_second(log: &mut Log) -> Result<(), String> {
     let units: [(&str, u64, u64, u64); 4] = [
         (
             "cvc5",
-            CVC5_UNITS_PER_APP.value().0,
+            CVC5_UNITS_WHOLE_APP.value().0,
             CVC5_UNITS_PER_RULE.value().0,
             CVC5_UNITS_PER_START.value().0,
         ),
         (
             "z3",
-            Z3_UNITS_PER_APP.value().0,
+            Z3_UNITS_WHOLE_APP.value().0,
             Z3_UNITS_PER_RULE.value().0,
             Z3_UNITS_PER_START.value().0,
         ),
         (
             "checker",
-            CHECKER_STEPS_PER_APP.value().0,
+            CHECKER_STEPS_WHOLE_APP.value().0,
             CHECKER_STEPS_PER_RULE.value().0,
             0,
         ),
         (
             "explorer",
-            EXPLORED_STATES_PER_APP.value().0,
+            EXPLORED_STATES_WHOLE_APP.value().0,
             EXPLORED_STATES_PER_RULE.value().0,
             0,
         ),

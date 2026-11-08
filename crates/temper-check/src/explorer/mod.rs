@@ -27,7 +27,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use temper_ir::limits::{
-    BYTES_PER_EXPLORED_STATE, Bytes, Count, EXPLORED_STATES_PER_APP, EXPLORED_STATES_PER_RULE, Levels,
+    BYTES_PER_EXPLORED_STATE, Bytes, Count, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP, Levels,
 };
 use temper_step::explore::{ExploreStep, RuleKind};
 
@@ -50,7 +50,7 @@ impl Budget {
     pub const CALIBRATED: Budget = Budget {
         max_depth: Levels(u64::MAX),
         states_per_rule: EXPLORED_STATES_PER_RULE.value(),
-        states_per_app: EXPLORED_STATES_PER_APP.value(),
+        states_per_app: EXPLORED_STATES_WHOLE_APP.value(),
         bytes_per_state: BYTES_PER_EXPLORED_STATE.value(),
     };
 }

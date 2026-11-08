@@ -20,8 +20,8 @@ use temper_check::checker::verdict::ProofOutcome;
 use temper_check::checker::{Acceptance, Refusal, Trace, Why, check_within};
 use temper_io::{IoFailure, make_directories, read_text, write_durably};
 use temper_ir::limits::{
-    CHECKER_STEPS_PER_APP, CHECKER_STEPS_PER_RULE, CVC5_UNITS_PER_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START,
-    Count, Z3_UNITS_PER_APP, Z3_UNITS_PER_RULE, Z3_UNITS_PER_START,
+    CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START, CVC5_UNITS_WHOLE_APP,
+    Count, Z3_UNITS_PER_RULE, Z3_UNITS_PER_START, Z3_UNITS_WHOLE_APP,
 };
 use temper_step::terms::Terms;
 
@@ -44,11 +44,11 @@ impl ProofBudget {
     /// What every app gets. The per-app total does not scale with the number of rules.
     pub const CALIBRATED: ProofBudget = ProofBudget {
         cvc5_per_rule: CVC5_UNITS_PER_RULE.value(),
-        cvc5_per_app: CVC5_UNITS_PER_APP.value(),
+        cvc5_per_app: CVC5_UNITS_WHOLE_APP.value(),
         z3_per_rule: Z3_UNITS_PER_RULE.value(),
-        z3_per_app: Z3_UNITS_PER_APP.value(),
+        z3_per_app: Z3_UNITS_WHOLE_APP.value(),
         steps_per_rule: CHECKER_STEPS_PER_RULE.value(),
-        steps_per_app: CHECKER_STEPS_PER_APP.value(),
+        steps_per_app: CHECKER_STEPS_WHOLE_APP.value(),
     };
 }
 
