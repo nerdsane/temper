@@ -43,7 +43,7 @@ pub fn record_text(record: &VerdictRecord) -> Result<String, JournalFailure> {
     line(&mut text, "verifier", &versions.verifier.to_string())?;
     line(&mut text, "proof-checker", &versions.proof_checker.to_string())?;
     line(&mut text, "reviewer", &versions.reviewer.to_string())?;
-    line(&mut text, "budget", &versions.budget_version.to_string())?;
+    line(&mut text, "budget", &versions.calibration.to_string())?;
     if let Some(step) = &record.refused_at {
         line(&mut text, "refused-at", step)?;
     }

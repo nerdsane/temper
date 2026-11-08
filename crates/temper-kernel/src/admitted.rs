@@ -36,7 +36,7 @@ fn is_own_version(verdict: &Versions, own: &Versions) -> bool {
     verdict.kernel == own.kernel
         && verdict.verifier == own.verifier
         && verdict.proof_checker == own.proof_checker
-        && verdict.budget_version == own.budget_version
+        && verdict.calibration == own.calibration
         && verdict.reviewer <= own.reviewer
 }
 
@@ -45,7 +45,7 @@ fn is_earlier(verdict: &Versions, own: &Versions) -> bool {
     verdict.kernel <= own.kernel
         && verdict.verifier <= own.verifier
         && verdict.proof_checker <= own.proof_checker
-        && verdict.budget_version <= own.budget_version
+        && verdict.calibration <= own.calibration
         && verdict.reviewer <= own.reviewer
         && !is_own_version(verdict, own)
 }
