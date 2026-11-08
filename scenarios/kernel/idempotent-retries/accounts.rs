@@ -5,10 +5,11 @@
 //! Its timers run, with short waits, and its messages and intents wait in their commit, since nothing carries
 //! them out yet (S-WORK-05).
 //!
-//! The pointer that names an app's bundle, and its barrier, are not built, so [`Accounts`] holds the machine a
-//! holder has before a deploy and the one it has after, and [`after_the_deploy`] is a request that meets the
-//! second. Each is the real machine, with its own table and what it serves under.
+//! The pointer that names an app's bundle, and its barrier, are not built, so a deploy here is what a node can see
+//! of one: [`Script::deploy`] changes the table and bundle [`Accounts`] gives, and every node starts again, so each
+//! machine from then on is the real machine made from the version after it.
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, Context, Expr};
@@ -20,19 +21,20 @@ use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::KERNEL_KEY;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_kernel::commit::{CommitKey, CommitRecord, Conditional, MoveMachine, MoveReply, MoveRequest, Serving};
+use temper_kernel::MakesMachine;
+use temper_kernel::commit::{
+    CommitKey, CommitRecord, Conditional, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving,
+};
 use temper_kernel::dedup::{DEDUP_PREFIX, DedupEntry};
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
-use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
 use temper_step::TransitionTable;
 
 use crate::Ending;
-use crate::workload::ending;
 
 /// The hash of the bundle a holder serves before the deploy, and the one it serves after.
 pub const BUNDLE_BEFORE: &str = "bundle-before-the-deploy";
-pub const BUNDLE_AFTER: &str = "bundle-after-the-deploy";
+const BUNDLE_AFTER: &str = "bundle-after-the-deploy";
 /// How long after the move that arms it `settle` comes due.
 const SETTLES_IN_MS: u64 = 2_000;
 /// How long after the move that arms it `tick` or `tock` comes due.
@@ -50,8 +52,8 @@ const ASKS: usize = 5;
 /// How long a script looks for what a timer's fire should leave, a little at a time, before it says so.
 const WAITS: usize = 120;
 const WAIT_MS: u64 = 1_000;
-/// What a body starts with to meet the machine a holder has after the deploy.
-const AFTER_THE_DEPLOY: &[u8] = b"after-the-deploy:";
+/// Whether a machine made now serves the version after the deploy. One run is one process, on one thread.
+static DEPLOYED: AtomicBool = AtomicBool::new(false);
 
 pub fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this app is a name")
@@ -296,41 +298,28 @@ fn app(memo: bool) -> App {
     }
 }
 
-/// The real machine, as a host makes one by `Default`, before and after the deploy.
+/// Which app the one real machine serves, and under which bundle, before and after the deploy.
 #[derive(Debug)]
-pub struct Accounts {
-    before: MoveMachine,
-    after: MoveMachine,
-}
-impl Default for Accounts {
-    fn default() -> Self {
-        let machine = |memo, bundle: &str, control_position| {
-            let serving = Serving {
-                bundle: bundle.to_owned(),
-                control_position,
-            };
-            MoveMachine::new(TransitionTable::new(app(memo)), serving)
-        };
-        Self {
-            before: machine(true, BUNDLE_BEFORE, 1),
-            after: machine(false, BUNDLE_AFTER, 2),
+pub struct Accounts;
+impl MoveTable for Accounts {
+    fn table() -> TransitionTable {
+        TransitionTable::new(app(!DEPLOYED.load(Ordering::Relaxed)))
+    }
+    fn serving() -> Serving {
+        if DEPLOYED.load(Ordering::Relaxed) {
+            Serving {
+                bundle: BUNDLE_AFTER.to_owned(),
+                control_position: 2,
+            }
+        } else {
+            Serving {
+                bundle: BUNDLE_BEFORE.to_owned(),
+                control_position: 1,
+            }
         }
     }
 }
-impl ActorMachine for Accounts {
-    fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.before.start(txn)
-    }
-    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        match request.strip_prefix(AFTER_THE_DEPLOY) {
-            Some(request) => self.after.handle(request, txn),
-            None => self.before.handle(request, txn),
-        }
-    }
-    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.before.on_timer(timer, txn)
-    }
-}
+pub type AccountsMachine = MachineFrom<Accounts>;
 
 /// What the door verified for the caller these scenarios mostly are.
 pub fn alice() -> Principal {
@@ -374,14 +363,8 @@ pub fn conditional_body(conditional: &Conditional) -> Vec<u8> {
     conditional.to_bytes().expect("a request of this app has a form")
 }
 
-/// The body that meets the machine a holder has after the deploy.
-pub fn after_the_deploy(body: &[u8]) -> Vec<u8> {
-    [AFTER_THE_DEPLOY, body].concat()
-}
-
 /// The request this body asks, however it is sent: `None` for what is no write of a caller.
 pub fn asked_write(body: &[u8]) -> Option<MoveRequest> {
-    let body = body.strip_prefix(AFTER_THE_DEPLOY).unwrap_or(body);
     let conditional = Conditional::from_bytes(body).map(|conditional| conditional.request);
     conditional.or_else(|_| MoveRequest::from_bytes(body)).ok()
 }
@@ -546,7 +529,7 @@ impl<R: Rule> Scenario for Views<R> {
 
 /// A scenario's script: a run with no fault drawn, whose moves always get where they are going.
 pub struct Script<'a, R> {
-    pub sim: &'a mut Sim<Accounts>,
+    pub sim: &'a mut Sim<AccountsMachine>,
     pub checks: &'a mut Views<R>,
     pub seed: u64,
     /// The seed's faults are over, so bringing a node back takes nothing from the run.
@@ -581,6 +564,15 @@ impl<R: Rule> Script<'_, R> {
     pub fn time_passes(&mut self, ms: u64) -> Result<(), Failure> {
         let up = self.nodes_up();
         self.sim.pass(ms, &up, self.checks)
+    }
+
+    /// The deploy: what a node starts from now on is the version after it, and every node starts again.
+    pub fn deploy(&mut self) -> Result<(), Failure> {
+        DEPLOYED.store(true, Ordering::Relaxed);
+        for node in self.nodes_up() {
+            self.sim.apply(Step::Crash(node), self.checks)?;
+        }
+        self.sim.quiet(self.checks)
     }
 
     /// The answer to this body, sent from this node, and sent again from others if no answer came, as any caller
@@ -689,7 +681,7 @@ pub fn script_faults_last_look<R: Rule>(
         reply: None,
         not_answered: None,
     };
-    let mut sim = match Sim::<Accounts>::start(seed, options, &mut checks) {
+    let mut sim = match Sim::<AccountsMachine>::start(seed, options, &mut checks) {
         Ok(sim) => sim,
         Err(failure) => panic!("seed {seed} did not boot: {}", failure.message),
     };
@@ -707,7 +699,18 @@ pub fn script_faults_last_look<R: Rule>(
         scripted.faults_ended = true;
         last_look(&mut scripted)
     });
-    ending(&sim, went.err(), Ok(()))
+    ended(&sim, went.err())
+}
+
+/// What a run came to, for a machine `MachineFrom` makes, the failure in it if there was one.
+fn ended<M: MakesMachine>(sim: &Sim<M>, failure: Option<Failure>) -> Ending {
+    match failure {
+        Some(failure) => Ending::failed(
+            failure.trace,
+            format!("transition {}: {}", failure.transition, failure.message),
+        ),
+        None => Ending::passed(sim.trace_hash()),
+    }
 }
 
 /// A seed's script, then the rule under the seed's faults for the rest of the run.

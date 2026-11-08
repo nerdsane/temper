@@ -6,17 +6,22 @@
 //! That holds for an If-Match the first attempt itself made stale, for a move whose source status its first attempt
 //! left, and for a version that removed one of the request's inputs. A write under a stale If-Match that repeats
 //! nothing is a typed conflict, so the check it comes before is there to come before. Under the seed's faults every
-//! answer to one key names one position, whichever version it meets.
+//! answer to one key names one position, and once they end, a repeat of a write the log holds, answered before or
+//! never, is answered with its first receipt by the version after the deploy.
+//!
+//! The deploy comes last, since a node takes the version after it only by starting again.
 use super::accounts::{
-    BUNDLE_BEFORE, FirstReceipts, LogView, Rule, Script, Writes, after_the_deploy, body_of, conditional_body, int,
-    money, plain, script_then_faults,
+    BUNDLE_BEFORE, FirstReceipts, LogView, Rule, Script, Writes, asked_write, body_of, conditional_body, int, money,
+    plain, script_faults_last_look,
 };
 use crate::Ending;
-use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, RefusedFor};
+use temper_kernel::commit::{CommitKey, Conditional, MoveReply, MoveRequest, RefusedFor};
 use temper_sim::{Event, Failure, Request, Schedule};
 
 const ACCOUNT: &str = "moved-on";
-const ACCOUNTS: [&str; 3] = ["moved-on", "crossing-0", "crossing-1"];
+const CROSSING: [&str; 2] = ["crossing-0", "crossing-1"];
+/// How many of the seed's writes the last look repeats.
+const LOOKED_AT: usize = 40;
 
 /// A write pinned to the bundle before the deploy, under this If-Match.
 fn pinned(request: MoveRequest, if_match: Option<u64>) -> Conditional {
@@ -25,6 +30,10 @@ fn pinned(request: MoveRequest, if_match: Option<u64>) -> Conditional {
         if_match,
         pinned: Some(BUNDLE_BEFORE.to_owned()),
     }
+}
+
+fn pay() -> MoveRequest {
+    money("Deposit", ACCOUNT, "pay", 5)
 }
 
 #[derive(Debug, Default)]
@@ -40,44 +49,34 @@ impl Rule for AnsweredFirst {
         self.receipts.heard(event)
     }
     fn next(&mut self, rng: &mut Schedule) -> Option<Request> {
-        let request = self.writes.next(rng, |rng, made| {
-            let account = ACCOUNTS[rng.choose(ACCOUNTS.len())];
+        Some(self.writes.next(rng, |rng, made| {
+            let account = CROSSING[rng.choose(CROSSING.len())];
             let write = money("Deposit", account, &format!("seed-pinned-{made}"), 1);
             Request {
                 actor: account.to_owned(),
                 body: conditional_body(&pinned(write, None)),
             }
-        });
-        // Half of what is sent meets the version after the deploy, a first attempt or a repeat.
-        Some(if rng.choose(2) == 0 {
-            Request {
-                body: after_the_deploy(&request.body),
-                ..request
-            }
-        } else {
-            request
-        })
+        }))
     }
 }
 
 fn script(run: &mut Script<'_, AnsweredFirst>) -> Result<(), Failure> {
-    for account in ACCOUNTS {
+    for account in [ACCOUNT, CROSSING[0], CROSSING[1]] {
         let open = body_of(&plain("Open", account, "open"));
         run.expect("a first move", (1, account), &open, &MoveReply::Applied { position: 0 })?;
     }
-    let pay = conditional_body(&pinned(money("Deposit", ACCOUNT, "pay", 5), Some(0)));
+    let pay = conditional_body(&pinned(pay(), Some(0)));
     run.expect(
         "a first attempt",
         (1, ACCOUNT),
         &pay,
         &MoveReply::Applied { position: 1 },
     )?;
-    let pay_receipt = MoveReply::Replayed { position: 1 };
     run.expect(
         "a repeat under the If-Match its first attempt made stale",
         (2, ACCOUNT),
         &pay,
-        &pay_receipt,
+        &MoveReply::Replayed { position: 1 },
     )?;
 
     let stale = conditional_body(&pinned(money("Deposit", ACCOUNT, "stale", 7), Some(0)));
@@ -105,23 +104,25 @@ fn script(run: &mut Script<'_, AnsweredFirst>) -> Result<(), Failure> {
         (2, ACCOUNT),
         &close,
         &MoveReply::Replayed { position: 3 },
-    )?;
+    )
+}
 
+fn last_look(run: &mut Script<'_, AnsweredFirst>) -> Result<(), Failure> {
+    run.deploy()?;
+    let pay_receipt = MoveReply::Replayed { position: 1 };
     // The version after the deploy takes no memo, so this request breaks it, and it repeats a committed move.
     run.expect(
         "a pinned repeat across a deploy that removed one of its inputs",
         (1, ACCOUNT),
-        &after_the_deploy(&pay),
+        &conditional_body(&pinned(pay(), Some(0))),
         &pay_receipt,
     )?;
-    let unpinned = body_of(&money("Deposit", ACCOUNT, "pay", 5));
     run.expect(
         "a repeat with no pin across that deploy",
         (2, ACCOUNT),
-        &after_the_deploy(&unpinned),
+        &body_of(&pay()),
         &pay_receipt,
     )?;
-
     let log = run.log(ACCOUNT)?;
     run.require(log.commits.len() == 4 && log.field("balance") == Some(&int(12)), || {
         format!(
@@ -129,9 +130,33 @@ fn script(run: &mut Script<'_, AnsweredFirst>) -> Result<(), Failure> {
             log.commits.len(),
             log.field("balance")
         )
-    })
+    })?;
+
+    // What the seed's writes left: one the log holds gets its receipt, and one it does not meets the new version.
+    let writes: Vec<Request> = run.checks.rule.writes.sent.iter().take(LOOKED_AT).cloned().collect();
+    for write in writes {
+        let reply = run.ask_if_it_answers(1, &write.actor, &write.body)?;
+        let Some(reply) = reply else { continue };
+        let Some(asked) = asked_write(&write.body) else {
+            continue;
+        };
+        let log = run.log(&write.actor)?;
+        let Some(entry) = log.entry(&CommitKey::Caller(asked.key.clone())) else {
+            continue;
+        };
+        let wanted = MoveReply::Replayed {
+            position: entry.position,
+        };
+        run.require(reply == wanted, || {
+            format!(
+                "a repeat of {:?} across the deploy answered {reply:?}, and must answer {wanted:?}",
+                asked.key
+            )
+        })?;
+    }
+    Ok(())
 }
 
 pub fn run(seed: u64) -> Ending {
-    script_then_faults(seed, AnsweredFirst::default(), script)
+    script_faults_last_look(seed, AnsweredFirst::default(), script, Some(last_look))
 }
