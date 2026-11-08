@@ -901,11 +901,12 @@ impl LogSoFar {
             match change {
                 TimerChange::Set { step, timer, due, .. } => {
                     let Some(key) = keys.get(*step).cloned() else {
-                        return Err(MachineError(format!("the commit at {armed_at} arms a timer with no key")));
+                        return Err(MachineError(format!(
+                            "the commit at {armed_at} arms a timer with no key"
+                        )));
                     };
                     let due = (*due).clone();
-                    self.timers
-                        .insert((*timer).clone(), ArmedTimer { due, armed_at, key });
+                    self.timers.insert((*timer).clone(), ArmedTimer { due, armed_at, key });
                 }
                 TimerChange::Cancel { timer } => {
                     self.timers.remove(*timer);

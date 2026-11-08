@@ -82,9 +82,9 @@ impl DedupEntry {
     pub(crate) fn receipt(&self, mark: Mark) -> MoveReply {
         let position = self.position;
         match (&self.settled, mark) {
-            (Settled::Refused(reason), Mark::Recorded | Mark::Replayed) => MoveReply::Refused {
-                reason: reason.clone(),
-            },
+            (Settled::Refused(reason), Mark::Recorded | Mark::Replayed) => {
+                MoveReply::Refused { reason: reason.clone() }
+            }
             (Settled::Applied, Mark::Recorded) => MoveReply::Applied { position },
             (Settled::Applied, Mark::Replayed) => MoveReply::Replayed { position },
         }
