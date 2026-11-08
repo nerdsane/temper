@@ -329,6 +329,13 @@ pub struct Work {
     pub left: u64,
 }
 
+/// One node's committed log of a ticket and the timers beside it.
+#[derive(Debug, Default)]
+pub struct View {
+    pub commits: Vec<CommitRecord>,
+    pub timers: Vec<String>,
+}
+
 /// A scenario's eyes: the rule on every view of every log, and what it saw go by.
 #[derive(Debug, Default)]
 pub struct Watching {
@@ -339,6 +346,8 @@ pub struct Watching {
     pub live_arming_has_its_timer: bool,
     /// Tickets whose every delivery fails, so that the host gives up on them.
     pub may_give_up: BTreeSet<String>,
+    /// The longest log each ticket's views have held, the latest among equals.
+    pub longest: BTreeMap<String, View>,
     /// Tickets whose logs hold a row no machine reads, so nothing reads them here either.
     pub unreadable: BTreeSet<String>,
     /// When a view first held a fire of this ticket, in simulated ms since the run began.
@@ -401,6 +410,10 @@ impl Watching {
                 ));
             }
             self.timers_seen_beside_armings += 1;
+        }
+        let longest = self.longest.entry(actor.to_owned()).or_default();
+        if commits.len() >= longest.commits.len() {
+            *longest = View { commits, timers };
         }
         Ok(true)
     }
@@ -600,23 +613,16 @@ fn log_where_it_ran(
     Ok(commits)
 }
 
-/// The longest log of this ticket on any node's disk, and the timers beside it, read with no request, so that
-/// nothing wakes it by looking.
-pub fn longest_view(sim: &Sim<Tickets>, seed: u64, ticket: &str) -> Result<(Vec<CommitRecord>, Vec<String>), Failure> {
-    let mut longest = (Vec::new(), Vec::new());
-    let world = sim.world();
-    for node in world.nodes() {
-        let (Ok(Some(rows)), Ok(Some(timers))) = (node.rows(ticket, LOG_PREFIX), node.timers(ticket)) else {
-            continue;
-        };
-        let commits: Result<Vec<CommitRecord>, _> = rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect();
-        let commits =
-            commits.map_err(|why| stopped(sim, seed, format!("a row of {ticket}'s log does not read: {why:?}")))?;
-        if commits.len() >= longest.0.len() {
-            longest = (commits, timers);
-        }
-    }
-    Ok(longest)
+/// The longest log any view of this ticket has held and the timers beside it, as of the last look at it. Nothing
+/// asked to see it, so nothing woke it by looking, and an unloaded ticket's database is on no node to read.
+pub fn longest_view<'a>(
+    sim: &Sim<Tickets>,
+    checks: &'a Watching,
+    seed: u64,
+    ticket: &str,
+) -> Result<&'a View, Failure> {
+    let no_view = || stopped(sim, seed, format!("no view of {ticket}'s log: nothing tested"));
+    checks.longest.get(ticket).ok_or_else(no_view)
 }
 
 /// What a ticket that was armed once and left alone must show: its one arming ended in one fire.

@@ -9,8 +9,8 @@
 //! fails: once the host has given up on it and all has settled, it holds to the same rule, an arming left live
 //! with no timer being what no one would ever fire.
 use super::tickets::{
-    FIRES_FAIL, IDLE_MS, Tickets, WATCHED_MS, Watching, Work, ask, live_armings, longest_view, moved, scripted, settle,
-    stopped, watch,
+    FIRES_FAIL, IDLE_MS, Tickets, WATCHED_MS, Watching, Work, ask, live_armings, log_when_asked, longest_view, moved,
+    scripted, settle, stopped, watch,
 };
 use crate::Ending;
 use temper_sim::{Failure, FaultKind, Options, Sim};
@@ -38,9 +38,11 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
     }
     settle(sim, checks, seed)?;
     watch(sim, checks, WATCHED_MS)?;
-    let (log, timers) = longest_view(sim, seed, DOOMED)?;
-    let live = live_armings(&log);
-    if !live.is_empty() && timers.is_empty() {
+    // Its database comes back to be read. Its deliveries still fail, so this fires nothing.
+    log_when_asked(sim, checks, seed, DOOMED)?;
+    let view = longest_view(sim, checks, seed, DOOMED)?;
+    let live = live_armings(&view.commits);
+    if !live.is_empty() && view.timers.is_empty() {
         return Err(stopped(
             sim,
             seed,
