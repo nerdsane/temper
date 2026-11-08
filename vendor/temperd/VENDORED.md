@@ -65,5 +65,16 @@ Each is one commit on this repo's history, small enough to offer back.
 | Vendored execution: a page of rows | `crates/storage`, `crates/execution`: `list_page` | The seam's list takes a start key and a most-rows limit, so a page costs what it returns |
 | Vendored harness: the bucket's files and what a restore gave can be read from outside | `crates/dst`: `stored_keys`, `restored_rows` | Checks on where a snapshot lies and on a restore's rows, read at the moment it finishes |
 | Vendored simulated disk: a byte can change where given bytes lie | `crates/simdisk`: `corrupt_bytes`, `crates/dst`: `Step::CorruptDiskBytes` | A scenario that damages one key on every seed, and not on a lucky one |
+| Vendored harness: an answer on its way says who gave it | `crates/dst/src/net.rs`: `WaitingAnswer::by` | A schedule holding a partition must know which answers would cross it |
+| Vendored harness: a node can be lost with its disk | `crates/dst/src/lib.rs`: `Step::LoseDisk` | The loss of a machine: the next boot of its number starts on a blank disk |
+| Vendored simulated disk: a disk can fill | `crates/simdisk`, `crates/dst`: `Step::FillDisk`, `take_disk_refusals` | A full disk, met where the real one is met: SQLite's writes get `SQLITE_FULL` and plain file writes get ENOSPC's text |
+| Vendored harness: when keepalive gave up can be read from outside | `crates/dst/src/net.rs`: `Net::stall_ended` | A schedule holding a partition must know when a sender may hear of a broken connection |
+| Vendored simulated disk: what a full disk refused, by kind, and whether it is full | `crates/simdisk`, `crates/dst`: `take_file_refusals`, `disk_is_filled` | A check on the plain-file half of a full disk, and on a disk staying full through a crash |
+| Vendored harness: a node's probes can be read from outside | `crates/dst/src/lib.rs`: `probes_of` | Which code ran behind a partition, one process at a time, where coverage only says it ran some time in the run |
+| Vendored harness: who runs the scanner can be read from outside | `crates/dst/src/lib.rs`: `is_scanner` | A schedule that brings a scan forward gives it to the node elected to run it |
+| Vendored harness: what the latest power loss did can be read from outside | `crates/dst/src/lib.rs`: `last_power_loss` | Coverage says a power loss tore a file some time in the run, and a window needs to know this one did |
+| Vendored harness: a stalled connection can recover | `crates/dst`: `Step::NetAnswersAgain` | A healed partition must not leave connections due to break later |
+| Vendored harness: the audit checks a reply's fence for any actor | `crates/dst/src/audit.rs`: `release` | Undone at the merge below: "a reply of any actor needs a passed check" already holds the read to the holder |
+| Merge of the two harness branches | `crates/dst`: `Step::LoseNode` takes the disk away whole and `Step::LoseDisk` goes; `Step::FillDisk` replaces `Step::DiskFull`; `Cluster::harmed` is public, so a schedule can report what a cut held back; the harness keeps a count of what full disks refused | The same faults had been written twice, one name each is what stays |
 
 `rustfmt.toml` here is empty and new, so this tree keeps its own format inside a repo that sets its own.

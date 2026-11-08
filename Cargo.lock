@@ -811,6 +811,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "temper-check"
+version = "0.1.0"
+
+[[package]]
 name = "temper-host"
 version = "0.1.0"
 dependencies = [
@@ -820,7 +824,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "temper-ir"
+version = "0.1.0"
+
+[[package]]
 name = "temper-kernel"
+version = "0.1.0"
+
+[[package]]
+name = "temper-quint"
 version = "0.1.0"
 
 [[package]]
@@ -847,6 +859,10 @@ dependencies = [
  "temperd-ownership",
  "temperd-storage",
 ]
+
+[[package]]
+name = "temper-step"
+version = "0.1.0"
 
 [[package]]
 name = "temper-v2"

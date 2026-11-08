@@ -192,6 +192,8 @@ pub enum Step {
     NetBreak(u64, u64),
     /// A peer stops answering pings. The connection counts as broken once keepalive runs out.
     NetStall(u64, u64),
+    /// A peer that stopped answering pings answers them again, before keepalive has run out.
+    NetAnswersAgain(u64, u64),
     /// A frame reaches its node.
     NetCarry(u64),
     /// A frame on a broken connection never arrives.
@@ -215,8 +217,8 @@ pub enum Step {
     ClockAhead(u64, u64),
     /// The node dies and its disk goes with it. A node booted after this starts with an empty disk.
     LoseNode(u64),
-    /// From now on this node's disk refuses writes that need more room, or stops refusing them.
-    DiskFull(u64, bool),
+    /// From now on this node's disk has this much room left, or with `None` all it wants.
+    FillDisk(u64, Option<u64>),
     /// One byte of this node's disk changes where it lies, chosen by this seed.
     CorruptDisk(u64, u64),
     /// The last of these bytes changes where they first lie in each file of this node's disk, but its logs.
@@ -478,6 +480,8 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     built_seq: BTreeMap<(String, u64), u64>,
     /// Nodes whose disk has lost power since their last restore.
     lost_power: BTreeSet<u64>,
+    /// How many writes each disk has refused since a schedule last asked.
+    refused: BTreeMap<u64, u64>,
     /// When each listing in progress sent its first page, by process and prefix.
     listing_began: BTreeMap<(Process, String), usize>,
     peers_look_dead: bool,
@@ -585,6 +589,7 @@ impl<A: Actor> Cluster<A> {
             conflicted: BTreeSet::new(),
             built_seq: BTreeMap::new(),
             lost_power: BTreeSet::new(),
+            refused: BTreeMap::new(),
             listing_began: BTreeMap::new(),
             peers_look_dead: false,
             disk_seed: None,
@@ -630,7 +635,9 @@ impl<A: Actor> Cluster<A> {
                         .any(|a| !h.node.status(&a.actor).active)
             })
     }
-    pub(crate) fn harmed(&mut self, node: u64, harm: Harm) {
+    /// Harm a schedule has seen the fault do, where the harness can't see it from one step, as with what
+    /// a cut holds back.
+    pub fn harmed(&mut self, node: u64, harm: Harm) {
         let recovering = self.node_recovering(node);
         let at_step = self.trace.len();
         self.landed.push(Landed {
@@ -1067,14 +1074,15 @@ impl<A: Actor> Cluster<A> {
     /// Run one step, then check every core's own rules on every node.
     fn apply_step(&mut self, s: Step) -> Result<(), String> {
         let ran = self.run_step(s);
-        let refused: Vec<u64> = self
+        let refused: Vec<(u64, u64)> = self
             .disks
             .iter()
-            .filter(|(_, disk)| disk.take_refused() > 0)
-            .map(|(node, _)| *node)
+            .map(|(node, disk)| (*node, disk.take_refused()))
+            .filter(|(_, refused)| *refused > 0)
             .collect();
-        for node in refused {
+        for (node, refused) in refused {
             self.harmed(node, Harm::DiskFull);
+            *self.refused.entry(node).or_default() += refused;
         }
         self.note_probes();
         ran?;
@@ -1092,20 +1100,17 @@ impl<A: Actor> Cluster<A> {
             }
             Step::PowerLoss(n, seed) => self.die(n, Some(seed)),
             Step::LoseNode(n) => {
-                self.harmed(n, Harm::LostWithDisk);
-                self.die(n, None)?;
-                let disk = self.disks.get(&n).ok_or("node never booted")?;
-                disk.remove_all("");
-                disk.lose_syncs(false);
-                disk.fill(false);
+                if self.nodes.contains_key(&n) {
+                    self.harmed(n, Harm::LostWithDisk);
+                    self.die(n, None)?;
+                }
+                self.disks.remove(&n).ok_or("node never booted")?;
+                self.lost_power.remove(&n);
+                self.coverage.insert("a node was lost with its disk");
                 // A new machine comes up in its place, with a clock of its own.
                 let clock = self.clocks.get(&n).ok_or("node never booted")?;
                 clock.skew_ms.store(0, Ordering::Relaxed);
                 clock.ahead_ms.store(0, Ordering::Relaxed);
-                Ok(())
-            }
-            Step::DiskFull(n, on) => {
-                self.disks.get(&n).ok_or("node never booted")?.fill(on);
                 Ok(())
             }
             Step::CorruptDisk(n, seed) => {
@@ -1349,6 +1354,10 @@ impl<A: Actor> Cluster<A> {
             Step::NetRefuseOpen(from, to) => self.net_refuse_open(from, to),
             Step::NetBreak(from, to) => self.net_break(from, to),
             Step::NetStall(from, to) => self.net_stall(from, to),
+            Step::NetAnswersAgain(from, to) => {
+                self.net.answers_again((from, to));
+                Ok(())
+            }
             Step::NetCarry(frame) => self.net_carry(frame, false),
             Step::NetPass(frame) => self.net_carry(frame, true),
             Step::NetCopy(frame) => self.net.duplicate(frame),
@@ -1393,7 +1402,42 @@ impl<A: Actor> Cluster<A> {
             Step::NetSplit(side) => self.net_split(side),
             Step::NetHold(frame, until_ms) => self.net.hold(frame, until_ms),
             Step::NetAnswer(stream) => self.net_answer(stream),
+            Step::FillDisk(n, room) => {
+                self.coverage.insert("a disk filled or got its room back");
+                let room = room.map(|room| usize::try_from(room).unwrap_or(usize::MAX));
+                self.disks.get(&n).ok_or("node never booted")?.fill(room);
+                Ok(())
+            }
         }
+    }
+    /// How many writes this node's disk has refused for lack of room since the last time this asked.
+    #[must_use]
+    pub fn take_disk_refusals(&mut self, node: u64) -> u64 {
+        self.refused.remove(&node).unwrap_or(0)
+    }
+    /// How many of those were plain file writes, since the last time this asked.
+    #[must_use]
+    pub fn take_file_refusals(&self, node: u64) -> u64 {
+        self.disks.get(&node).map_or(0, SimDisk::take_refused_files)
+    }
+    /// This node's disk has filled and has not got its room back.
+    #[must_use]
+    pub fn disk_is_filled(&self, node: u64) -> bool {
+        self.disks.get(&node).is_some_and(SimDisk::is_filled)
+    }
+    /// This node holds the scanner's election now, so a scan of the wake entries is its to run.
+    #[must_use]
+    pub fn is_scanner(&self, node: u64) -> bool {
+        self.nodes.get(&node).is_some_and(|h| {
+            h.node
+                .engine()
+                .is_some_and(|engine| engine.timers().is_scanner(h.now()))
+        })
+    }
+    /// The code probes this node's process has taken, whoever is asking.
+    #[must_use]
+    pub fn probes_of(&self, node: u64) -> Vec<&'static str> {
+        self.nodes.get(&node).map_or_else(Vec::new, Host::probes)
     }
     fn take_wake(&mut self, actor: &str, entry: &str) -> Result<(), String> {
         let at = self
@@ -1492,10 +1536,11 @@ impl<A: Actor> Cluster<A> {
         }
         let boot = self.boots.entry(node).or_default();
         *boot += 1;
-        if *boot > 1 {
+        let boots = *boot;
+        if boots > 1 {
             self.coverage.insert("restart");
         }
-        let process = Process { node, boot: *boot };
+        let process = Process { node, boot: boots };
         let wall = self.wall;
         let clock = self.clocks.entry(node).or_insert_with(|| {
             Arc::new(NodeClock {
@@ -1514,9 +1559,15 @@ impl<A: Actor> Cluster<A> {
         let clock = clock.clone();
         let disk = self.disks.entry(node).or_insert_with(|| {
             let disk_clock: Arc<dyn Clock> = clock.clone();
+            // A disk that replaces a lost one gets a stream of its own.
+            let label = if boots == 1 {
+                format!("disk {node}")
+            } else {
+                format!("disk {node} from boot {boots}")
+            };
             let seed = self
                 .disk_seed
-                .map_or(node, |seed| stream_seed(seed, &format!("disk {node}")));
+                .map_or(node, |seed| stream_seed(seed, &label));
             SimDisk::new(&format!("temperd-dst-node-{node}"), seed, disk_clock)
         });
         let local = local_disk(disk);

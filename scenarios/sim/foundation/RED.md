@@ -33,3 +33,28 @@ scenario=rule_broken_for_a_moment_is_caught seed=1 commit=da6dbc8f978a9ae0cebff8
 scenario=recovery_bug_is_found_while_faults_stay_on seed=1 commit=da6dbc8f978a9ae0cebff8391d26e61ee194c667 assertion=the recovery bug went unfound over 12 seeds from 1
 scenario=plant_faults_off_before_restart_is_caught seed=1 commit=da6dbc8f978a9ae0cebff8391d26e61ee194c667 assertion=the check fails with no plant, so it says nothing: over 48 seeds these did no harm: [CrashRestart, CrashInCommit, CrashBetweenWrites, NodeLost, StalledHolder, Takeover, Partition, MessageLost, MessageDelayed, MessageDuplicated, MessageReordered, StoreReplyLost, UploadCorrupted, TornWrite, LostFsync, DiskError, DiskFull, ClockSkew]; {}
 scenario=plant_hashmap_decision_changes_the_trace seed=1 commit=da6dbc8f978a9ae0cebff8391d26e61ee194c667 assertion=seed 1 gave one trace twice, with a decision in hash order
+scenario=seed_replays_to_an_identical_trace seed=1 commit=77a9360ee3bdd00125f782599fc166eb0f6c0783 assertion=no transitions ran
+scenario=sample_bug_is_caught_and_replays seed=1 commit=77a9360ee3bdd00125f782599fc166eb0f6c0783 assertion=the bug went uncaught over 24 seeds from 1
+scenario=every_fault_kind_fires seed=1 commit=77a9360ee3bdd00125f782599fc166eb0f6c0783 assertion=no fault landed during a recovery
+scenario=rule_broken_for_a_moment_is_caught seed=1 commit=77a9360ee3bdd00125f782599fc166eb0f6c0783 assertion=a rule broken for a moment went unseen
+scenario=recovery_bug_is_found_while_faults_stay_on seed=1 commit=77a9360ee3bdd00125f782599fc166eb0f6c0783 assertion=the recovery bug went unfound over 12 seeds from 1
+scenario=plant_faults_off_before_restart_is_caught seed=1 commit=77a9360ee3bdd00125f782599fc166eb0f6c0783 assertion=the plant never ran: no node died
+scenario=plant_hashmap_decision_changes_the_trace seed=1 commit=77a9360ee3bdd00125f782599fc166eb0f6c0783 assertion=seed 1 gave one trace twice, with a decision in hash order
+
+The rest of C-09's fault list. Each scenario ran at the commit below, where `temper-sim` named these faults and did nothing about them: no partition, full disk, damaged upload, lost disk or roll, and no install asked for. Each failed on its own assertion.
+
+scenario=partition_holds_through_a_restart seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=no partition outlasted a lease
+scenario=full_disk_stays_full_through_a_restart seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=no write ever met a full disk
+scenario=corrupted_upload_never_lands seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=no upload was damaged
+scenario=node_lost_with_its_disk_restores_from_the_bucket seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=no node was lost with its disk
+scenario=faults_stay_on_through_an_install_and_a_roll seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=no install began
+scenario=plant_sustained_faults_off_before_restart_is_caught seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=the plant never ran: Partition fired {CrashRestart: 37, Takeover: 81, MessageDelayed: 234}
+
+What the audit of the fault list found. Each scenario ran at the commit below, where `temper-sim` kept a record for each partition, full disk, roll, install and lost machine and nothing filled them, and nothing looked at a step for itself: the scheduler alone said what a fault had done. Each failed on its own assertion.
+
+scenario=partition_holds_through_a_restart seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=no Peers partition outlasted a lease
+scenario=full_disk_stays_full_through_a_restart seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=no plain file write met a full disk
+scenario=node_lost_with_its_disk_restores_from_the_bucket seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=no node was lost while it held an actor with answered writes
+scenario=faults_stay_on_through_an_install_and_a_roll seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=no install's request reached a handler
+scenario=plant_sustained_faults_off_before_restart_is_caught seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=the plant went unnoticed for Partition
+scenario=fence_holds_under_the_fault_list seed=1 commit=60f4c7ebd83f26c72df6250a132a263fb0238c5f assertion=no handler finished on a holder the bucket had replaced

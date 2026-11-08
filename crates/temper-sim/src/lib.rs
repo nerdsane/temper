@@ -5,9 +5,17 @@
 //! The same seed on the same commit gives the same steps and the same outputs, so the same hash. A
 //! run takes faults from its seed while it runs, and goes for a node in its own recovery. It never
 //! switches them off, unless a scenario that has seen a run through asks for a last look with
-//! [`Sim::quiet`]. A scenario's checks run on every transition, inside each node. What a fault did is what the harness saw it do, read from
-//! the harness, so a fault that changed nothing does not count. See `AGENTS.md`, "What DST means".
+//! [`Sim::quiet`]. A scenario's checks run on every transition, inside each node. What a fault did is
+//! what the harness saw it do, read from the harness, so a fault that changed nothing does not count.
+//! See `AGENTS.md`, "What DST means".
+//!
+//! `sustained.rs` and `roll.rs` schedule the faults that last, a roll and an install. `watch.rs` holds
+//! them to their terms without asking them, and keeps a record of what each really did.
 #![forbid(unsafe_code)]
+
+mod roll;
+mod sustained;
+mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Write};
@@ -25,8 +33,12 @@ use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::SendError;
 use temperd_messaging::router::Output;
 use temperd_ownership::store::Operation;
-use temperd_ownership::{Effect, Timing};
+use temperd_ownership::{Effect, Process, Timing};
 use temperd_storage::node::Notice;
+pub use watch::{
+    BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
+    TurnSeen, Watch,
+};
 
 /// A frame held back waits at least this long.
 const DELAYED_MS: u64 = 200;
@@ -36,20 +48,22 @@ const WIDEST_SKEW_MS: u64 = 4_000;
 const DRIVE_STEPS: usize = 20_000;
 /// A fault's weight counts against this, per transition.
 const FAULT_ODDS: u32 = 10_000;
-/// While a holder stalls, time moves far more than usual and it wakes far less, so that it is often
-/// replaced before it wakes.
+/// While a holder stalls, time moves far more than usual until its lease has run out, and it wakes far
+/// less, so that it is often replaced before it wakes.
 const STALLED_ADVANCE: u32 = 3_000;
+const WAITING_RESUME: u32 = 15;
 const STALLED_RESUME: u32 = 60;
+/// A process that wakes from a stall runs whatever is ready in any order, so it may go this many
+/// transitions before it looks at its lease, and meanwhile finish a handler and read its check.
+const WOKEN_TIMERS_LATE: usize = 200;
+/// While a partition or a full disk is on, time moves faster, so that it outlasts a lease in a few
+/// hundred transitions, but not so fast that a request has no time to get anywhere.
+const PRESSING_ADVANCE: u32 = 800;
+const PRESSING_MOVES_PER_LEASE: u64 = 20;
 /// How long a move through time goes before leases get a look.
 const TICK_MS: u64 = 1_000;
-/// While a fault with a length runs, time moves by a part of a lease this many transitions apart, with
-/// timers looked at far more than usual, so that it lasts in time and leases keep being renewed.
-const PACE_TRANSITIONS: usize = 40;
-const PACED_TIMER: u32 = 3_000;
-/// How many leases a network split lasts, a full disk and a disk that loses its syncs: this, and up to
-/// as long again. A restart ends none of them.
-const SPLIT_LEASES: u64 = 2;
-const DISK_FULL_LEASES: u64 = 1;
+/// How many leases a disk that loses its syncs does: this, and up to as long again. A restart does not
+/// end it.
 const LOST_SYNCS_LEASES: u64 = 2;
 /// The most steps a node with its clock ahead gets to make its claim on an actor mid-restore.
 const CLAIM_STEPS: usize = 40;
@@ -81,9 +95,12 @@ pub enum FaultKind {
     DiskFull,
     DiskCorrupted,
     ClockSkew,
+    /// The cluster rolls: each node drains, exits and comes back, one at a time. It is no fault, but
+    /// it comes from the seed as they do, a run can leave it out, and a seed set must reach it.
+    RollingUpgrade,
 }
 impl FaultKind {
-    const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::CrashRestart,
         Self::CrashInCommit,
         Self::CrashBetweenWrites,
@@ -103,6 +120,7 @@ impl FaultKind {
         Self::DiskFull,
         Self::DiskCorrupted,
         Self::ClockSkew,
+        Self::RollingUpgrade,
     ];
     /// How likely this is against the scheduler's ordinary moves, which weigh 10,000.
     const fn weight(self) -> u32 {
@@ -116,6 +134,7 @@ impl FaultKind {
             Self::DiskCorrupted => 8,
             Self::CrashBetweenWrites => 30,
             Self::CrashInCommit | Self::MessageDuplicated | Self::MessageReordered => 60,
+            Self::RollingUpgrade => 2,
         }
     }
     /// How likely this is to go for a node in its own recovery, on top of its usual chance. A recovery
@@ -128,6 +147,8 @@ impl FaultKind {
             Self::StoreReplyLost | Self::MessageLost => 60,
             Self::MessageDelayed | Self::MessageDuplicated | Self::MessageReordered => 300,
             Self::CrashInCommit | Self::CrashBetweenWrites | Self::UploadCorrupted | Self::DiskError => 300,
+            // A roll is no fault, and has no business going for a recovering node.
+            Self::RollingUpgrade => 0,
         }
     }
     /// The kind of fault this harm is the work of. A node dying in its own recovery is the work of
@@ -169,6 +190,8 @@ pub enum Plant {
     OwnRecoverySpared,
     /// A crash is only an error the machine meets, set up by this function. Nothing dies.
     CrashesReturnedAsErrors(fn()),
+    /// While a node is down no partition or full disk is on, so none meets a restart.
+    LastingFaultsOffWhileANodeIsDown,
 }
 
 /// How often a kind of fault did harm, and how often that hit a node during its own recovery.
@@ -176,6 +199,69 @@ pub enum Plant {
 pub struct Landings {
     pub times: u64,
     pub in_recovery: u64,
+}
+
+/// A stretch of a run that faults must stay on through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Window {
+    /// Some node has just restarted.
+    Recovery,
+    /// A scenario's install is going, from the step that sends what `Scenario::begin_install` asked for
+    /// until `Scenario::installing` ends. Faults count as landing in one only once it has ended.
+    Install,
+    /// The cluster is rolling.
+    RollingUpgrade,
+}
+
+/// What a run's sustained faults did, as the run found it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sustained {
+    /// Partitions that held for longer than a lease.
+    pub partitions_past_a_lease: u64,
+    /// Processes that booted on a node while a partition cut it off.
+    pub boots_inside_partition: u64,
+    /// Steps a partition held back from a process that booted inside it.
+    pub held_after_boot: u64,
+    pub partitions_healed: u64,
+    /// Callers answered after a partition healed.
+    pub answered_after_heal: u64,
+    /// Processes that booted on a disk that was still full.
+    pub boots_on_full_disk: u64,
+    /// Writes a full disk refused.
+    pub refused_writes: u64,
+    /// Writes a full disk refused to a process that booted on it.
+    pub refused_after_boot: u64,
+    pub disks_freed: u64,
+    /// Runs that ended on a disk after it got its room back.
+    pub finished_after_free: u64,
+    /// Damaged uploads that reached the bucket, which refused them.
+    pub damaged_refused: u64,
+    /// Nodes that booted on a blank disk after losing theirs.
+    pub blank_boots: u64,
+    /// Nodes lost with their disks that never came back.
+    pub gone_for_good: u64,
+    pub rolls_finished: u64,
+    pub installs_begun: u64,
+}
+impl Sustained {
+    /// Add another run's.
+    pub const fn absorb(&mut self, other: Self) {
+        self.partitions_past_a_lease += other.partitions_past_a_lease;
+        self.boots_inside_partition += other.boots_inside_partition;
+        self.held_after_boot += other.held_after_boot;
+        self.partitions_healed += other.partitions_healed;
+        self.answered_after_heal += other.answered_after_heal;
+        self.boots_on_full_disk += other.boots_on_full_disk;
+        self.refused_writes += other.refused_writes;
+        self.refused_after_boot += other.refused_after_boot;
+        self.disks_freed += other.disks_freed;
+        self.finished_after_free += other.finished_after_free;
+        self.damaged_refused += other.damaged_refused;
+        self.blank_boots += other.blank_boots;
+        self.gone_for_good += other.gone_for_good;
+        self.rolls_finished += other.rolls_finished;
+        self.installs_begun += other.installs_begun;
+    }
 }
 
 /// How one run goes.
@@ -192,6 +278,14 @@ pub struct Options {
     /// How long an actor's log may grow before its handlers wait for it to be reset.
     pub log_limit_frames: u64,
     pub plant: Option<Plant>,
+    /// How likely these kinds are, against the scheduler's ordinary moves, which weigh 10,000, in place
+    /// of their usual weights and the seed's rate. For a scenario that looks hard at a few kinds.
+    pub rates: Vec<(FaultKind, u32)>,
+    /// The kinds of partition a seed picks from.
+    pub cut_shapes: Vec<CutShape>,
+    /// One ordinary move in this many is the elected scanner's next scan, as if its time had come, so a
+    /// run of a few simulated minutes sees wakes. None by default.
+    pub scan_every: usize,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -208,6 +302,9 @@ impl Default for Options {
             idle_ms: 300_000,
             log_limit_frames: ExecTuning::default().log_limit_frames,
             plant: None,
+            rates: vec![],
+            cut_shapes: CutShape::ALL.to_vec(),
+            scan_every: 0,
         }
     }
 }
@@ -231,10 +328,14 @@ pub enum Event {
     },
     /// A caller got an error. If the handler might have run, `may_have_run` says so.
     NotAnswered {
+        /// The caller's node.
+        node: u64,
         call: u64,
         actor: String,
         body: Vec<u8>,
         may_have_run: bool,
+        /// What the caller was told, in the words of whatever told it.
+        error: String,
     },
     /// A handler started on this holder.
     Started {
@@ -250,6 +351,9 @@ pub enum Event {
         actor: String,
         epoch: u64,
         body: Option<Vec<u8>>,
+        /// The bucket's owner record had already moved past this holder, so no reply to this run may
+        /// ever reach its caller.
+        replaced: bool,
     },
     /// This node's claim went through and it is restoring the actor.
     RestoreBegan { node: u64, actor: String, epoch: u64 },
@@ -275,6 +379,15 @@ pub enum Event {
     Stopped { node: u64, reason: String },
     /// This node unloaded an idle actor.
     Unloaded { node: u64, actor: String },
+    /// This node's machine is gone, disk and all. If `returns`, a blank one takes its number.
+    NodeLost {
+        node: u64,
+        returns: bool,
+        /// The actors it had a place for when it went.
+        holding: Vec<String>,
+    },
+    /// In a roll, this node came back on this version. Today every version is the same program.
+    Upgraded { node: u64, version: u64 },
 }
 
 /// Committed rows under a prefix. `None` while a handler has the database open.
@@ -452,6 +565,15 @@ pub trait Scenario {
     fn done(&self, _world: &World<'_>) -> bool {
         false
     }
+    /// The first request of an install the workload starts now, if it wants one. The seed says when
+    /// this is asked. This is the seam for the install unit: nothing here knows what an install is.
+    fn begin_install(&mut self, _rng: &mut Schedule) -> Option<Request> {
+        None
+    }
+    /// An install this scenario began has not ended, so faults landing now land during an install.
+    fn installing(&self, _world: &World<'_>) -> bool {
+        false
+    }
 }
 
 /// A run that broke a rule, with what replays it.
@@ -508,6 +630,8 @@ pub struct Sim<M: ActorMachine + Default + Send + 'static> {
     pick: Schedule,
     work: Schedule,
     fault: Schedule,
+    /// A roll's moves and installs have a stream of their own, so a run with neither is the run it was.
+    changes: Schedule,
     /// One seed's faults are this many times as likely.
     fault_rate: u32,
     trace: Trace,
@@ -517,6 +641,9 @@ pub struct Sim<M: ActorMachine + Default + Send + 'static> {
     calls: BTreeMap<u64, Request>,
     /// What each message Execution knows by a name holds, by the process that named it.
     bodies: BTreeMap<(u64, u64), Vec<u8>>,
+    /// How often each kind did harm, as far as `landed_seen` of the harness's records say.
+    fired: BTreeMap<FaultKind, u64>,
+    landed_seen: usize,
     /// A node has died, whatever else has happened.
     deaths: u64,
     /// Nodes whose disks lose their syncs now.
@@ -527,12 +654,45 @@ pub struct Sim<M: ActorMachine + Default + Send + 'static> {
     wakes: Vec<(Option<u64>, String, String)>,
     /// What a fault with a length still has to do, and when on the run's clock.
     later: Vec<(u64, Step)>,
-    /// Until when, on the run's clock, a fault wants time to pass.
-    pace_until_ms: u64,
     /// The fault drew this node's clock to creep past this holder's lease, which takes several steps.
     creep_wanted: Option<(u64, u64)>,
     handlers: u64,
     nodes_that_ran: BTreeSet<u64>,
+    /// The partition in force, if one is.
+    partition: Option<sustained::Partition>,
+    /// The kinds of partition this run has not had since it last had them all.
+    cut_shapes_left: Vec<CutShape>,
+    /// Connections a partition stalled, across it now that it has healed.
+    pinging_again: BTreeSet<(u64, u64)>,
+    /// Full disks, and when each gets its room back.
+    full: BTreeMap<u64, u64>,
+    /// Full disks whose node has booted on them.
+    booted_full: BTreeSet<u64>,
+    /// Disks that got their room back and have not filled since.
+    freed: BTreeSet<u64>,
+    /// Uploads damaged on their way, as they now are.
+    damaged: BTreeMap<IoId, (String, Vec<u8>)>,
+    /// Nodes that lost their disks and have not booted since.
+    blank: BTreeSet<u64>,
+    /// Nodes that lost their disks and will not come back.
+    gone: BTreeSet<u64>,
+    roll: Option<roll::Roll>,
+    next_version: u64,
+    installing: bool,
+    during: BTreeMap<(Window, FaultKind), u64>,
+    sustained: Sustained,
+    watch: Watch,
+    lookout: watch::Lookout,
+    /// The call and body an install has asked for and not yet sent.
+    pending_install: Option<(u64, Vec<u8>)>,
+    /// When each stalled node stalled, while its lease has not been seen to run out.
+    stalled_since: BTreeMap<u64, u64>,
+    /// Actors another node is to load now, because their stalled holder's lease has run out.
+    to_load: Vec<String>,
+    /// How long each node that woke from a stall goes before its own timers get a look.
+    woke_late: BTreeMap<u64, usize>,
+    /// What scenarios hear at the end of this transition.
+    news: Vec<Event>,
 }
 
 /// The ordinary moves, against which a fault's weight counts.
@@ -570,6 +730,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             pick: Schedule::stream(seed, "pick"),
             work: Schedule::stream(seed, "work"),
             fault: Schedule::stream(seed, "fault"),
+            changes: Schedule::stream(seed, "change"),
             fault_rate: [1, 2, 4][Schedule::stream(seed, "rate").choose(3)],
             options,
             trace: Trace(0xcbf2_9ce4_8422_2325),
@@ -577,15 +738,37 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             next_call: 0,
             calls: BTreeMap::new(),
             bodies: BTreeMap::new(),
+            fired: BTreeMap::new(),
+            landed_seen: 0,
             deaths: 0,
             losing_syncs: BTreeSet::new(),
             skews: BTreeMap::new(),
             wakes: vec![],
             later: vec![],
-            pace_until_ms: 0,
             creep_wanted: None,
             handlers: 0,
             nodes_that_ran: BTreeSet::new(),
+            partition: None,
+            cut_shapes_left: vec![],
+            pinging_again: BTreeSet::new(),
+            full: BTreeMap::new(),
+            booted_full: BTreeSet::new(),
+            freed: BTreeSet::new(),
+            damaged: BTreeMap::new(),
+            blank: BTreeSet::new(),
+            gone: BTreeSet::new(),
+            roll: None,
+            next_version: 0,
+            installing: false,
+            during: BTreeMap::new(),
+            sustained: Sustained::default(),
+            watch: Watch::default(),
+            lookout: watch::Lookout::default(),
+            pending_install: None,
+            stalled_since: BTreeMap::new(),
+            to_load: vec![],
+            woke_late: BTreeMap::new(),
+            news: vec![],
         };
         sim.cluster.record_outputs();
         let lease_ms = [3_000, 10_000, 10_000, 20_000][Schedule::stream(seed, "lease").choose(4)];
@@ -629,7 +812,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             for step in self.due_later() {
                 self.take(step, scenario)?;
             }
-            let step = match self.paced_step().or_else(|| self.fault_step()) {
+            let step = match self.sustained_step().or_else(|| self.fault_step()) {
                 Some(step) => step,
                 None => self.ordinary_step(scenario),
             };
@@ -719,6 +902,12 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         for (_, step) in std::mem::take(&mut self.later) {
             self.take(step, scenario)?;
         }
+        let left_ms = self.lasting_until().saturating_sub(self.cluster.elapsed_ms());
+        let nodes = self.options.nodes.clone();
+        self.pass(left_ms, &nodes, scenario)?;
+        while let Some(step) = self.sustained_step() {
+            self.take(step, scenario)?;
+        }
         for node in self.options.nodes.clone() {
             if self.cluster.paused(node) {
                 self.take(Step::Resume(node), scenario)?;
@@ -730,7 +919,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 self.take(step, scenario)?;
             }
         }
-        let nodes = self.options.nodes.clone();
         self.pass(QUIET_LEASES * self.lease_ms(), &nodes, scenario)
     }
 
@@ -776,6 +964,42 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     #[must_use]
     pub const fn lease_ms(&self) -> u64 {
         self.cluster.timing().lease_ms
+    }
+    /// How often each kind did harm, and how often a roll began.
+    #[must_use]
+    pub fn fired(&self) -> BTreeMap<FaultKind, u64> {
+        self.fired.clone()
+    }
+    /// How often each fault kind landed during this kind of window.
+    #[must_use]
+    pub fn fired_during(&self, window: Window) -> BTreeMap<FaultKind, u64> {
+        let of_it = self.during.iter().filter(|((w, _), _)| *w == window);
+        of_it.map(|((_, kind), count)| (*kind, *count)).collect()
+    }
+    /// What this run's sustained faults did.
+    #[must_use]
+    pub const fn sustained(&self) -> Sustained {
+        self.sustained
+    }
+    /// What this run's lasting faults, rolls and installs did, one record for each.
+    #[must_use]
+    pub const fn watch(&self) -> &Watch {
+        &self.watch
+    }
+    /// The longest stretch, in simulated time, that this lasting fault stayed on inside this window.
+    #[must_use]
+    pub fn longest_during(&self, window: Window, kind: FaultKind) -> u64 {
+        self.lookout.longest.get(&(window, kind)).copied().unwrap_or(0)
+    }
+    /// How many steps this run took that fit.
+    #[must_use]
+    pub fn took(&self, fits: impl Fn(&Step) -> bool) -> usize {
+        self.cluster.trace.iter().filter(|step| fits(step)).count()
+    }
+    /// The real code reached this path, by the name the runtime's harness knows it by.
+    #[must_use]
+    pub fn reached(&self, path: &str) -> bool {
+        self.cluster.coverage.contains(path)
     }
     /// The run tested what a run is for: real handlers, on several nodes up.
     pub fn self_check(&self) -> Result<(), String> {
@@ -825,7 +1049,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             | Step::CrashInWork(n, ..)
             | Step::LoseNode(n)
             | Step::LoseSyncs(n, _)
-            | Step::DiskFull(n, _)
+            | Step::FillDisk(n, _)
             | Step::CorruptDisk(n, _)
             | Step::FailDisk(n, _)
             | Step::SkewWall(n, _)
@@ -848,11 +1072,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         self.later = later;
         due.into_iter().map(|(_, step)| step).collect()
     }
-    /// While a fault with a length runs, time moves on at a pace leases can keep up with.
-    fn paced_step(&self) -> Option<Step> {
-        let pacing = self.cluster.elapsed_ms() < self.pace_until_ms;
-        (pacing && self.transitions.is_multiple_of(PACE_TRANSITIONS)).then(|| Step::Advance(self.lease_ms() / 4))
-    }
     /// A fault on this transition, if the seed draws one and one can happen now. Faults come per
     /// transition, so they are no likelier when little else can happen, except that while a node
     /// recovers some go for it as well.
@@ -860,20 +1079,25 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         let up = self.up();
         let recovering = self.recovering_nodes();
         let rate = self.fault_rate;
+        let rates = self.options.rates.clone();
+        let usual = |kind: FaultKind| {
+            let set = rates.iter().find(|(of, _)| *of == kind);
+            set.map_or(kind.weight() * rate, |(_, rate)| *rate)
+        };
         if matches!(self.options.plant, Some(Plant::OwnRecoverySpared)) {
             let not_recovering = up
                 .iter()
                 .copied()
                 .filter(|n| !recovering.contains(n))
                 .collect::<Vec<u64>>();
-            return self.draw_fault(|kind| kind.weight() * rate, &not_recovering);
+            return self.draw_fault(usual, &not_recovering);
         }
         if !recovering.is_empty()
             && let Some(step) = self.draw_fault(FaultKind::weight_in_recovery, &recovering)
         {
             return Some(step);
         }
-        self.draw_fault(|kind| kind.weight() * rate, &up)
+        self.draw_fault(usual, &up)
     }
     /// A fault of a kind drawn by these weights, if it can hit one of these nodes now.
     fn draw_fault(&mut self, weight_of: impl Fn(FaultKind) -> u32, on: &[u64]) -> Option<Step> {
@@ -894,12 +1118,18 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     }
     /// One ordinary move that can happen now. Time always can.
     fn ordinary_step(&mut self, scenario: &mut impl Scenario) -> Step {
+        if let Some(step) = self.change_step(scenario) {
+            return step;
+        }
         let stalled = self.options.nodes.iter().any(|n| self.cluster.paused(*n));
-        let pacing = self.cluster.elapsed_ms() < self.pace_until_ms;
+        // Once its lease has run out, the others need time to take over from it, and not to lose their own.
+        let waiting_out_a_lease = !self.stalled_since.is_empty();
+        let pressing = self.pressing();
         let weight = |chosen: Move, usual: u32| match chosen {
-            Move::Advance if stalled => STALLED_ADVANCE,
+            Move::Advance if waiting_out_a_lease => STALLED_ADVANCE,
+            Move::Advance if pressing => PRESSING_ADVANCE,
+            Move::Resume if waiting_out_a_lease => WAITING_RESUME,
             Move::Resume if stalled => STALLED_RESUME,
-            Move::Timer if pacing => PACED_TIMER,
             _ => usual,
         };
         let total: u32 = ORDINARY.iter().map(|(chosen, usual)| weight(*chosen, *usual)).sum();
@@ -935,10 +1165,21 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 .into_iter()
                 .flat_map(|n| self.cluster.executor_steps(n))
                 .collect(),
-            Move::Store => self.cluster.io_steps(),
-            Move::Net => self.cluster.net_steps(),
+            Move::Store => {
+                let steps = self.cluster.io_steps();
+                self.hold_back(steps)
+            }
+            Move::Net => {
+                let steps = self.cluster.net_steps();
+                self.hold_back(steps)
+            }
             Move::Timer => self.timer_steps(),
             Move::Wake => self.wake_steps(),
+            Move::Advance if self.pressing() => {
+                let widest = self.cluster.timing().lease_ms / PRESSING_MOVES_PER_LEASE;
+                let widest = usize::try_from(widest.max(1)).unwrap_or(usize::MAX);
+                vec![Step::Advance(1 + self.fault.choose(widest) as u64)]
+            }
             Move::Advance => vec![Step::Advance(50 + self.fault.choose(300) as u64)],
             Move::Request => self.request_steps(scenario),
             Move::Revive => self.revive_steps(),
@@ -959,13 +1200,16 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         }
         steps.extend(self.cluster.net_steps());
         steps.extend(self.wake_steps());
+        steps.retain(|step| !self.crosses(step));
         steps
     }
     /// A node's timer when it is due. With nothing else to do, time jumps to the next one due.
     fn timer_steps(&self) -> Vec<Step> {
+        let on_time = |n: &u64| self.woke_late.get(n).is_none_or(|until| *until <= self.transitions);
         let wakeups: Vec<(u64, u64)> = self
             .up()
             .into_iter()
+            .filter(on_time)
             .filter_map(|n| Some((n, self.cluster.next_wakeup_ms(n)?)))
             .collect();
         let due: Vec<Step> = wakeups
@@ -1040,7 +1284,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             .options
             .nodes
             .iter()
-            .filter(|n| !self.options.stay_dead.contains(n))
+            .filter(|n| !self.options.stay_dead.contains(n) && !self.gone.contains(n))
         {
             if !self.cluster.booted(node) {
                 steps.push(Step::Boot(node));
@@ -1072,17 +1316,32 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                         .engine(*n)
                         .is_some_and(|e| e.execution().actors().next().is_some())
                 };
-                up.into_iter().filter(holds).map(Step::Pause).collect()
+                // A holder stalled with a handler open is what a replaced holder's handler needs.
+                let running = |n: &u64| {
+                    self.cluster.engine(*n).is_some_and(|e| {
+                        let core = e.execution();
+                        core.actors().any(|a| core.view(a).is_some_and(|v| v.run_open))
+                    })
+                };
+                let running_too: Vec<u64> = up.iter().copied().filter(running).collect();
+                let stallable = if running_too.is_empty() { up } else { running_too };
+                stallable.into_iter().filter(holds).map(Step::Pause).collect()
             }
             FaultKind::Takeover => self.creep_steps(&up),
             FaultKind::NodeLost => up.into_iter().map(Step::LoseNode).collect(),
-            FaultKind::Partition => self.split_steps(&up),
+            // No step of its own: from here on some steps are just not offered.
+            FaultKind::Partition => {
+                if !self.sustained_off() {
+                    self.begin_partition(&up);
+                }
+                vec![]
+            }
             FaultKind::UploadCorrupted => self
                 .cluster
                 .operations()
                 .filter(|(id, op, answered)| {
                     let upload = matches!(op, Operation::Put { checksum: Some(_), .. });
-                    matches!(id, IoId::Storage(_)) && upload && !answered
+                    matches!(id, IoId::Storage(_)) && upload && !answered && !self.damaged.contains_key(id)
                 })
                 .map(|(id, ..)| Step::Corrupt(id))
                 .collect(),
@@ -1095,7 +1354,15 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                         .map(move |work| Step::FailDisk(n, work))
                 })
                 .collect(),
-            FaultKind::DiskFull => self.full_disk_steps(&up),
+            FaultKind::DiskFull if self.sustained_off() => vec![],
+            FaultKind::DiskFull => {
+                let room = [0, 0, 1 << 12][self.fault.choose(3)];
+                let empty = |n: &u64| !self.full.contains_key(n);
+                up.into_iter()
+                    .filter(empty)
+                    .map(|n| Step::FillDisk(n, Some(room)))
+                    .collect()
+            }
             FaultKind::DiskCorrupted => {
                 let seed = self.fault.choose(1 << 16) as u64;
                 up.into_iter().map(|n| Step::CorruptDisk(n, seed)).collect()
@@ -1107,7 +1374,9 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                     .filter(|s| matches!(s, Step::NetLose(_)))
                     .cloned()
                     .collect();
-                if lost.is_empty() { steps } else { lost }
+                let mut steps = if lost.is_empty() { steps } else { lost };
+                steps.retain(|s| !self.crosses(s));
+                steps
             }
             FaultKind::MessageDelayed => {
                 let until = self.cluster.elapsed_ms() + DELAYED_MS + self.fault.choose(2_000) as u64;
@@ -1117,15 +1386,19 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             }
             FaultKind::MessageDuplicated => {
                 let mut steps = self.cluster.net_disorder_steps();
-                steps.retain(|s| matches!(s, Step::NetCopy(_)));
+                steps.retain(|s| matches!(s, Step::NetCopy(_)) && !self.crosses(s));
                 steps
             }
             FaultKind::MessageReordered => {
                 let mut steps = self.cluster.net_disorder_steps();
-                steps.retain(|s| matches!(s, Step::NetPass(_)));
+                steps.retain(|s| matches!(s, Step::NetPass(_)) && !self.crosses(s));
                 steps
             }
-            FaultKind::StoreReplyLost => self.cluster.loss_steps(),
+            FaultKind::StoreReplyLost => {
+                let mut steps = self.cluster.loss_steps();
+                steps.retain(|s| !self.crosses(s));
+                steps
+            }
             // A disk starts to lose its syncs, and later the power fails with them lost.
             FaultKind::LostFsync => {
                 let seed = self.fault.choose(1 << 16) as u64;
@@ -1144,6 +1417,11 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 let target = i64::try_from(self.fault.choose(span as usize)).unwrap_or(0) - widest;
                 let delta = |n: u64| target - self.skews.get(&n).copied().unwrap_or(0);
                 up.into_iter().map(|n| Step::SkewWall(n, delta(n))).collect()
+            }
+            // No step of its own: from here on the roll's moves are offered.
+            FaultKind::RollingUpgrade => {
+                self.begin_roll();
+                vec![]
             }
         }
     }
@@ -1204,8 +1482,9 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             }
         }
         for peer in self.options.nodes.clone() {
-            if self.up().contains(&node) && self.cluster.net.peer_of((node, peer)).is_some() {
-                self.take(Step::NetBreak(node, peer), scenario)?;
+            let breaks = Step::NetBreak(node, peer);
+            if self.up().contains(&node) && self.cluster.net.peer_of((node, peer)).is_some() && !self.crosses(&breaks) {
+                self.take(breaks, scenario)?;
             }
         }
         self.later
@@ -1238,40 +1517,25 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         }
         Ok(())
     }
-    /// One of these nodes is cut off from the others for a time, and time passes while it is.
-    fn split_steps(&mut self, on: &[u64]) -> Vec<Step> {
-        let split = |step: &Step| matches!(step, Step::NetSplit(_));
-        if on.is_empty() || self.later.iter().any(|(_, step)| split(step)) {
-            return vec![];
-        }
-        let now = self.cluster.elapsed_ms();
-        let lasts = SPLIT_LEASES * self.lease_ms();
-        let until = now + lasts + self.fault.choose(lasts as usize) as u64;
-        self.later.push((until, Step::NetSplit(vec![])));
-        self.pace_until_ms = self.pace_until_ms.max(until);
-        on.iter().map(|node| Step::NetSplit(vec![*node])).collect()
-    }
-    /// A node's disk fills for a time. A disk already full stays as it is.
-    fn full_disk_steps(&mut self, up: &[u64]) -> Vec<Step> {
-        let now = self.cluster.elapsed_ms();
-        let lasts = DISK_FULL_LEASES * self.lease_ms();
-        let until = now + lasts + self.fault.choose(lasts as usize) as u64;
-        let full = |n: &u64| {
-            self.later
-                .iter()
-                .any(|(_, step)| matches!(step, Step::DiskFull(on, _) if on == n))
-        };
-        let free: Vec<u64> = up.iter().copied().filter(|n| !full(n)).collect();
-        let Some(node) = free.get(self.fault.choose(free.len().max(1))).copied() else {
-            return vec![];
-        };
-        self.later.push((until, Step::DiskFull(node, false)));
-        self.pace_until_ms = self.pace_until_ms.max(until);
-        vec![Step::DiskFull(node, true)]
-    }
 
     // ---- One transition ----
 
+    fn fire(&mut self, kind: FaultKind) {
+        *self.fired.entry(kind).or_default() += 1;
+        for window in self.open_windows() {
+            self.count_during(window, kind);
+        }
+    }
+    /// What the harness saw a fault do since it last looked, in the windows open now.
+    fn note_landed(&mut self) {
+        let new = self.cluster.landed[self.landed_seen..].to_vec();
+        self.landed_seen = self.cluster.landed.len();
+        for record in new {
+            if let Some(kind) = FaultKind::of(record.harm) {
+                self.fire(kind);
+            }
+        }
+    }
     /// What the run must remember of a step. A skew and lost syncs are the machine's, so a restart ends
     /// neither. A new machine has neither.
     fn note_step(&mut self, step: &Step) {
@@ -1279,6 +1543,9 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             Step::LoseNode(n) => {
                 self.losing_syncs.remove(n);
                 self.skews.remove(n);
+                let its_own = |step: &Step| matches!(step, Step::LoseSyncs(on, _) | Step::ClockAhead(on, _) if on == n);
+                self.later.retain(|(_, step)| !its_own(step));
+                self.note_disk_lost(*n);
             }
             Step::LoseSyncs(n, true) => {
                 self.losing_syncs.insert(*n);
@@ -1298,6 +1565,19 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                     self.wakes.remove(at);
                 }
             }
+            Step::Pause(n) => {
+                self.stalled_since.insert(*n, self.cluster.elapsed_ms());
+            }
+            Step::Resume(n) => {
+                self.stalled_since.remove(n);
+                let late = self.fault.choose(WOKEN_TIMERS_LATE);
+                self.woke_late.insert(*n, self.transitions + late);
+            }
+            Step::Boot(n) if self.cluster.boots(*n) > 0 => {
+                self.note_restart(*n);
+            }
+            Step::Shutdown(n) => self.note_shutdown(*n),
+            Step::FillDisk(n, room) => self.note_fill(*n, *room),
             _ => {}
         }
     }
@@ -1315,6 +1595,46 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             step => step,
         }
     }
+    /// The machine is gone. The seed says whether a blank one takes its number, while enough others
+    /// are left for a cluster.
+    fn note_disk_lost(&mut self, node: u64) {
+        self.full.remove(&node);
+        self.booted_full.remove(&node);
+        self.freed.remove(&node);
+        let out = self.gone.len() + self.options.stay_dead.len();
+        let can_go = out + 2 < self.options.nodes.len();
+        let returns = !self.options.stay_dead.contains(&node) && !(can_go && self.fault.choose(3) == 0);
+        if returns {
+            self.blank.insert(node);
+        } else {
+            self.gone.insert(node);
+            self.sustained.gone_for_good += 1;
+        }
+        let holding = self.watch_loss(node, returns);
+        self.news.push(Event::NodeLost { node, returns, holding });
+    }
+    /// What this step did to an upload that was damaged: a damaged one must not land.
+    fn note_damage(&mut self, step: &Step) -> Result<(), String> {
+        match step {
+            Step::Corrupt(id) => {
+                let upload = self.cluster.operations().find(|(of, ..)| of == id);
+                if let Some((_, Operation::Put { key, bytes, .. }, _)) = upload {
+                    self.damaged.insert(*id, (key.clone(), bytes.clone()));
+                }
+            }
+            Step::Apply(id) => {
+                if let Some((key, bytes)) = self.damaged.remove(id) {
+                    let mut stored = self.cluster.stored_objects(&key);
+                    if stored.any(|(at, held)| at == key && held == bytes) {
+                        return Err(format!("a damaged upload landed at {key}"));
+                    }
+                    self.sustained.damaged_refused += 1;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
     fn failure(&self, message: String) -> Failure {
         Failure {
             seed: self.seed,
@@ -1325,6 +1645,13 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     }
     fn take(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
         let step = self.crash_as_planted(step);
+        if self.crosses(&step) {
+            return Err(self.failure(format!("{step:?} crossed a partition")));
+        }
+        self.watch_before(&step).map_err(|message| self.failure(message))?;
+        let seen = step.clone();
+        // A node the roll stops at its turn is no fault's doing.
+        let rolls_own = matches!(step, Step::Crash(n) if self.roll_is_stopping(n));
         self.note_step(&step);
         self.trace.absorb(&step);
         self.transitions += 1;
@@ -1342,13 +1669,38 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             self.trace.absorb(output);
         }
         ran.map_err(|message| self.failure(message))?;
+        self.note_damage(&seen).map_err(|message| self.failure(message))?;
+        self.note_refusals();
+        if rolls_own {
+            self.landed_seen = self.cluster.landed.len();
+        }
+        self.note_landed();
+        self.advance_roll();
         let mut events: Vec<Event> = outputs
             .into_iter()
             .flat_map(|(node, output)| self.event(node, output))
             .collect();
         events.extend(self.callers_gone());
+        self.note_overdue();
+        events.append(&mut self.news);
+        for event in &events {
+            match event {
+                Event::Answered { .. } if self.partition.is_none() && self.sustained.partitions_healed > 0 => {
+                    self.sustained.answered_after_heal += 1;
+                }
+                Event::Finished { node, .. } if self.freed.contains(node) => {
+                    self.sustained.finished_after_free += 1;
+                }
+                _ => {}
+            }
+        }
+        self.watch_after(&seen, &events)
+            .map_err(|message| self.failure(message))?;
         let checked = self.check(&events, scenario);
-        checked.map_err(|message| self.failure(message))
+        checked.map_err(|message| self.failure(message))?;
+        let still_going = scenario.installing(&self.world());
+        self.watch_install_ended(still_going);
+        Ok(())
     }
     fn check(&self, events: &[Event], scenario: &mut impl Scenario) -> Result<(), String> {
         let world = self.world();
@@ -1363,20 +1715,25 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     /// A caller on a node that died hears nothing. The message may still have run.
     fn callers_gone(&mut self) -> Vec<Event> {
         let sends = &self.cluster.sends.sent;
-        let gone: Vec<u64> = self
+        let gone: Vec<(u64, u64)> = self
             .calls
             .keys()
             .copied()
-            .filter(|call| sends.get(call).is_some_and(|sent| sent.sender_died))
+            .filter_map(|call| {
+                let sent = sends.get(&call).filter(|sent| sent.sender_died)?;
+                Some((call, sent.sender.map_or(0, |sender| sender.node)))
+            })
             .collect();
         gone.into_iter()
-            .filter_map(|call| {
+            .filter_map(|(call, node)| {
                 let Request { actor, body } = self.calls.remove(&call)?;
                 Some(Event::NotAnswered {
+                    node,
                     call,
                     actor,
                     body,
                     may_have_run: true,
+                    error: "the caller's node died".to_owned(),
                 })
             })
             .collect()
@@ -1393,12 +1750,17 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                         reply,
                     },
                     Err(error) => {
+                        if !matches!(error, SendError::Handler(_)) {
+                            self.watch_told(node);
+                        }
                         let may_have_run = matches!(error, SendError::Unknown(_));
                         Event::NotAnswered {
+                            node,
                             call,
                             actor,
                             body,
                             may_have_run,
+                            error: format!("{error:?}"),
                         }
                     }
                 })
@@ -1420,11 +1782,14 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 activation, message, ..
             }) => {
                 let body = message.and_then(|m| self.bodies.get(&(node, m)).cloned());
+                let owner = self.cluster.owner_of(&activation.actor);
+                let replaced = owner.is_some_and(|owner| owner.epoch > activation.epoch);
                 Some(Event::Finished {
                     node,
                     actor: activation.actor,
                     epoch: activation.epoch,
                     body,
+                    replaced,
                 })
             }
             Output::Engine(EngineOutput::Owner(Effect::Restore(activation))) => Some(Event::RestoreBegan {
@@ -1454,10 +1819,13 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 None
             }
             Output::Transmit { peer, .. } => Some(Event::Transmitted { from: node, to: peer }),
-            Output::Engine(EngineOutput::Owner(Effect::HandedOff(activation))) => Some(Event::HandedOff {
-                node,
-                actor: activation.actor,
-            }),
+            Output::Engine(EngineOutput::Owner(Effect::HandedOff(activation))) => {
+                self.watch_handed_off(node);
+                Some(Event::HandedOff {
+                    node,
+                    actor: activation.actor,
+                })
+            }
             Output::Engine(EngineOutput::Owner(Effect::Evicted(activation))) => Some(Event::Unloaded {
                 node,
                 actor: activation.actor,
