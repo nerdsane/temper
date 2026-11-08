@@ -735,6 +735,32 @@ fn kv_list(c: &Connection, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     Ok(out)
 }
 
+fn kv_page(
+    c: &Connection,
+    prefix: &[u8],
+    start: &[u8],
+    most: usize,
+) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    let mut query = c
+        .prepare("SELECT key, value FROM _temperd_kv WHERE key >= ?1 ORDER BY key LIMIT ?2")
+        .map_err(text)?;
+    let most = i64::try_from(most).unwrap_or(i64::MAX);
+    let rows = query
+        .query_map(params![prefix.max(start), most], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .map_err(text)?;
+    let mut out = vec![];
+    for row in rows {
+        let (key, value): (Vec<u8>, Vec<u8>) = row.map_err(text)?;
+        if !key.starts_with(prefix) {
+            break;
+        }
+        out.push((key, value));
+    }
+    Ok(out)
+}
+
 fn connect(disk: &LocalDisk, path: &str, config: &Config) -> Result<Connection> {
     let c = match &disk.vfs {
         Some(vfs) => Connection::open_with_flags_and_vfs(path, OpenFlags::default(), vfs.as_str()),
@@ -846,6 +872,16 @@ impl Txn<'_> {
     pub fn list(&mut self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.usable()?;
         kv_list(&self.db.connection, prefix)
+    }
+    /// At most `most` rows under `prefix`, from `start` on, in key order. It reads what it returns.
+    pub fn list_page(
+        &mut self,
+        prefix: &[u8],
+        start: &[u8],
+        most: usize,
+    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        self.usable()?;
+        kv_page(&self.db.connection, prefix, start, most)
     }
 
     // ---- Timers. Every write here sets the flag a commit reads, so a file carries it. ----
