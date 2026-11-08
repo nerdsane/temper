@@ -11,6 +11,9 @@ impl LocalFiles for SimFiles {
         self.0.read(path)
     }
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        if !self.0.spend_write() {
+            return Err("the disk failed".to_owned());
+        }
         self.0.write(path, bytes);
         Ok(())
     }
@@ -18,6 +21,9 @@ impl LocalFiles for SimFiles {
         Ok(())
     }
     fn remove_all(&self, path: &str) -> Result<(), String> {
+        if !self.0.spend_write() {
+            return Err("the disk failed".to_owned());
+        }
         self.0.remove_all(&format!("{path}/"));
         Ok(())
     }

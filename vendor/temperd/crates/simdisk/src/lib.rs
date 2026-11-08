@@ -201,18 +201,26 @@ impl SimDisk {
     pub fn lose_syncs(&self, on: bool) {
         self.inner.lock().lose_syncs = on;
     }
-    /// The disk fails after this many more writes, with every open handle, as at a crash.
+    /// The disk fails after this many more changes to it, with every open handle, as at a crash. A
+    /// change is a write, a truncate, a sync, a file made or replaced, or a file deleted.
     pub fn fail_after_writes(&self, writes: u32) {
         self.inner.lock().writes_left = Some(writes);
     }
-    /// A write failed for having run out of them, since this was last asked.
+    /// A change failed for having run out of them, since this was last asked. Any left are forgotten.
     pub fn take_ran_out(&self) -> bool {
-        std::mem::take(&mut self.inner.lock().ran_out)
+        let mut state = self.inner.lock();
+        state.writes_left = None;
+        std::mem::take(&mut state.ran_out)
     }
-    /// Every write that has landed on this disk.
+    /// Every change that has landed on this disk.
     #[must_use]
     pub fn writes(&self) -> u64 {
         self.inner.lock().writes
+    }
+    /// Spend one change, for work that reaches the disk outside SQLite. False if it has run out.
+    #[must_use]
+    pub fn spend_write(&self) -> bool {
+        spend_write(&mut self.inner.lock())
     }
     /// From now on a write that needs more room fails, until this is switched off.
     pub fn fill(&self, on: bool) {
@@ -294,6 +302,26 @@ impl SimDisk {
             add(&file.current);
         }
         hash
+    }
+}
+
+/// One more change lands, if the disk has any left. The first it has not fails with every open handle,
+/// and so does any after that until someone hears of it.
+fn spend_write(state: &mut State) -> bool {
+    if state.ran_out {
+        return false;
+    }
+    match state.writes_left {
+        Some(0) => {
+            fail_handles(state);
+            state.ran_out = true;
+            false
+        }
+        left => {
+            state.writes_left = left.map(|left| left - 1);
+            state.writes += 1;
+            true
+        }
     }
 }
 
@@ -502,28 +530,22 @@ unsafe extern "C" fn x_write(
     let src = unsafe { std::slice::from_raw_parts(buf.cast::<u8>(), amount as usize) };
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
-            if let Some(left) = state.writes_left {
-                if left == 0 {
-                    fail_handles(state);
-                    state.ran_out = true;
-                    return ffi::SQLITE_IOERR;
-                }
-                state.writes_left = Some(left - 1);
-            }
-            let full = state.full;
-            let Some(file) = state.files.get_mut(path) else {
-                return ffi::SQLITE_IOERR;
-            };
             let end = offset as usize + src.len();
-            if full && file.current.len() < end {
+            let needs_room = state.files.get(path).is_some_and(|f| f.current.len() < end);
+            if state.full && needs_room {
                 state.refused += 1;
                 return ffi::SQLITE_FULL;
             }
+            if !spend_write(state) {
+                return ffi::SQLITE_IOERR;
+            }
+            let Some(file) = state.files.get_mut(path) else {
+                return ffi::SQLITE_IOERR;
+            };
             if file.current.len() < end {
                 file.current.resize(end, 0);
             }
             file.current[offset as usize..end].copy_from_slice(src);
-            state.writes += 1;
             ffi::SQLITE_OK
         })
     }
@@ -532,6 +554,9 @@ unsafe extern "C" fn x_write(
 unsafe extern "C" fn x_truncate(f: *mut ffi::sqlite3_file, size: i64) -> c_int {
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
+            if !spend_write(state) {
+                return ffi::SQLITE_IOERR;
+            }
             if let Some(file) = state.files.get_mut(path) {
                 file.current.truncate(size as usize);
             }
@@ -543,6 +568,9 @@ unsafe extern "C" fn x_truncate(f: *mut ffi::sqlite3_file, size: i64) -> c_int {
 unsafe extern "C" fn x_sync(f: *mut ffi::sqlite3_file, _flags: c_int) -> c_int {
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
+            if !spend_write(state) {
+                return ffi::SQLITE_IOERR;
+            }
             if state.lose_syncs {
                 let new_bytes = state.files.get(path).is_some_and(|f| f.current != f.synced);
                 state.lost_syncs += u64::from(new_bytes);
@@ -752,7 +780,11 @@ unsafe extern "C" fn v_open(
         } else {
             unsafe { path_arg(name) }
         };
-        if !state.files.contains_key(&path) && flags & ffi::SQLITE_OPEN_CREATE == 0 {
+        let exists = state.files.contains_key(&path);
+        if !exists && flags & ffi::SQLITE_OPEN_CREATE == 0 {
+            return ffi::SQLITE_CANTOPEN;
+        }
+        if !exists && !spend_write(&mut state) {
             return ffi::SQLITE_CANTOPEN;
         }
         state.files.entry(path.clone()).or_default();
@@ -783,7 +815,11 @@ unsafe extern "C" fn v_delete(
     _sync: c_int,
 ) -> c_int {
     if let Some(disk) = unsafe { slot_of(v) }.current() {
-        disk.lock().files.remove(&unsafe { path_arg(name) });
+        let mut state = disk.lock();
+        if !spend_write(&mut state) {
+            return ffi::SQLITE_IOERR_DELETE;
+        }
+        state.files.remove(&unsafe { path_arg(name) });
     }
     ffi::SQLITE_OK
 }
