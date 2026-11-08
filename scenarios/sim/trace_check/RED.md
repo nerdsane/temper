@@ -23,3 +23,13 @@ scenario=rare_steps_are_judged seed=2 commit=7cbd4cc3424fd0c65351cf74e4bb108c23c
 scenario=a_log_replays_as_the_run_did seed=0 commit=7cbd4cc3424fd0c65351cf74e4bb108c23cf88ad assertion=a claim the store never took: the log was accepted
 scenario=a_log_replays_as_the_run_did seed=1 commit=7cbd4cc3424fd0c65351cf74e4bb108c23cf88ad assertion=a claim the store never took: the log was accepted
 scenario=a_log_replays_as_the_run_did seed=2 commit=7cbd4cc3424fd0c65351cf74e4bb108c23cf88ad assertion=a claim the store never took: the log was accepted
+
+That a send leaves only with a released success, on the audit's reading of which run sent it. The first gate on main failed these seeds with the same words. Each scenario, in its final form, ran at the commit below, where the harness's audit kept only the last run to send each message. A frame that arrives twice runs a relay twice on one process, and each run sends its own copy of one message, so the first run's released send was judged by the second run's reply, which was still waiting.
+
+scenario=a_log_replays_as_the_run_did seed=187 commit=12a1b097f8c509e480e82b73b77eb3ffd760745b assertion=transition 1434: message 97 left before its run's reply was released
+scenario=a_log_replays_as_the_run_did seed=192 commit=12a1b097f8c509e480e82b73b77eb3ffd760745b assertion=transition 760: message 36 left before its run's reply was released
+scenario=a_log_replays_as_the_run_did seed=194 commit=12a1b097f8c509e480e82b73b77eb3ffd760745b assertion=transition 1821: message 116 left before its run's reply was released
+
+The first gate on main also failed this seed, in the scenario's earlier form. The run passed no check at all, and the test named the file it took out by a check that passed. Kept so that it is tried on every run of many seeds.
+
+scenario=a_log_replays_as_the_run_did seed=199 commit=801f91579c4a3b51aa0e866c71516d4992bb8fb5 assertion=a file the store never took: the run had no such line
