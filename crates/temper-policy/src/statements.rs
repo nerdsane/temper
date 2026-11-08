@@ -259,7 +259,9 @@ fn condition(types: &Types, expr: &Expr, depth: DepthLeft) -> cedar::Expr {
     };
     let say = |part: &Expr| condition(types, part, below.child());
     match expr {
-        Expr::Literal(value) => value_of(types, value, DepthLeft::of(RECURSION)).map_or_else(no_form_in_cedar, Into::into),
+        Expr::Literal(value) => {
+            value_of(types, value, DepthLeft::of(RECURSION)).map_or_else(no_form_in_cedar, Into::into)
+        }
         Expr::This => variable(cedar::Var::Resource),
         Expr::Input(key) => {
             let input = in_context(INPUT);
@@ -362,7 +364,10 @@ fn many(op: ManyOp, items: Vec<cedar::Expr>) -> cedar::Expr {
         ManyOp::Or => folded(false, cedar::Expr::or),
         ManyOp::MakeSet => cedar::Expr::set(items),
         ManyOp::MakeList => {
-            let pairs = items.into_iter().enumerate().map(|(at, item)| (at.to_string().into(), item));
+            let pairs = items
+                .into_iter()
+                .enumerate()
+                .map(|(at, item)| (at.to_string().into(), item));
             cedar::Expr::record(pairs).unwrap_or_else(|_| no_form_in_cedar())
         }
     }
@@ -393,7 +398,10 @@ fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityU
         What::Reads {
             record,
             fields: ReadFields::Only(fields),
-        } => fields.iter().map(|field| types.read_of(&record.0, field.as_str())).collect(),
+        } => fields
+            .iter()
+            .map(|field| types.read_of(&record.0, field.as_str()))
+            .collect(),
         What::Reads {
             record,
             fields: ReadFields::All,

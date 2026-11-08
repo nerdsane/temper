@@ -60,7 +60,9 @@ impl Compiled {
         let on_this = self.weights.iter().filter(|weight| weight.covers.contains(action));
         let nodes = on_this.fold(0_u64, |total, weight| total.saturating_add(weight.nodes));
         let statements = u64::try_from(self.weights.len()).unwrap_or(u64::MAX);
-        values.saturating_mul(nodes.saturating_add(1)).saturating_add(statements)
+        values
+            .saturating_mul(nodes.saturating_add(1))
+            .saturating_add(statements)
     }
 }
 
@@ -86,7 +88,11 @@ impl Asked<'_> {
     /// How many values this request holds, stopping at the first limit it passes, so what passes one never reaches
     /// the evaluator and walking it costs no more than the limit.
     fn values(&self) -> Result<u64, LimitReached> {
-        let identity = [self.principal.groups.len(), self.principal.roles.len(), VALUES_OF_ITS_OWN];
+        let identity = [
+            self.principal.groups.len(),
+            self.principal.roles.len(),
+            VALUES_OF_ITS_OWN,
+        ];
         let identity = identity.iter().fold(0_usize, |total, one| total.saturating_add(*one));
         let mut counted = u64::try_from(identity).unwrap_or(u64::MAX);
         POLICY_REQUEST_VALUES.within(Count(counted))?;
@@ -102,7 +108,10 @@ impl Asked<'_> {
         let levels = DepthLeft::of(POLICY_REQUEST_DEPTH).deeper().ok()?;
         let person = person_of(types, self.principal, self.acting_for);
         let principal_uid = types.principal(self.principal.kind, &self.principal.id);
-        let mut principal = entity(principal_uid.clone(), vec![(PERSON, cedar::RestrictedExpr::val(person))])?;
+        let mut principal = entity(
+            principal_uid.clone(),
+            vec![(PERSON, cedar::RestrictedExpr::val(person))],
+        )?;
         for group in &self.principal.groups {
             principal.add_parent(types.group(group));
         }
