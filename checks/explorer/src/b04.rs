@@ -625,31 +625,31 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
 pub fn calibrate(solvers: &str, scratch: &str) -> Result<(), String> {
     let tools = tools_at(solvers, scratch)?;
     let wide = Count(4_000_000_000);
-    let median_ms = |run: &mut dyn FnMut() -> Result<(), String>| -> Result<f64, String> {
-        let mut times = Vec::new();
-        for _ in 0..5 {
+    // The least of several, since what else a shared machine is doing only ever adds to it.
+    let least_ms = |run: &mut dyn FnMut() -> Result<(), String>| -> Result<f64, String> {
+        let mut least = f64::MAX;
+        for _ in 0..7 {
             let began = Instant::now();
             run()?;
-            times.push(began.elapsed().as_secs_f64() * 1000.0);
+            least = least.min(began.elapsed().as_secs_f64() * 1000.0);
         }
-        times.sort_by(f64::total_cmp);
-        Ok(times[2])
+        Ok(least)
     };
     let shown = |failure: temper_admission::solvers::SolverFailure| format!("{failure:?}");
     let trivial = "(assert false)\n";
-    let start = median_ms(&mut || ask_cvc5_counted(&tools, trivial, wide).map(|_| ()).map_err(shown))?;
+    let start = least_ms(&mut || ask_cvc5_counted(&tools, trivial, wide).map(|_| ()).map_err(shown))?;
     println!("cvc5 start: {start:.1} ms");
-    let z3_start = median_ms(&mut || second_opinion_counted(&tools, trivial, wide).map(|_| ()).map_err(shown))?;
+    let z3_start = least_ms(&mut || second_opinion_counted(&tools, trivial, wide).map(|_| ()).map_err(shown))?;
     println!("z3 start: {z3_start:.1} ms");
     for links in [10, 25, 50, 100, 200, 300] {
         let question = chain("c", links);
         let (answer, used) = ask_cvc5_counted(&tools, &question, wide).map_err(shown)?;
-        let ms = median_ms(&mut || ask_cvc5_counted(&tools, &question, wide).map(|_| ()).map_err(shown))?;
+        let ms = least_ms(&mut || ask_cvc5_counted(&tools, &question, wide).map(|_| ()).map_err(shown))?;
         let rate = used.0 as f64 / (ms - start).max(0.001);
         println!("cvc5 chain {links}: {} units, {ms:.1} ms, {rate:.0} units/ms past its start", used.0);
         let (z3_used, z3_ms) = {
             let (_, used) = second_opinion_counted(&tools, &question, wide).map_err(shown)?;
-            (used.0, median_ms(&mut || second_opinion_counted(&tools, &question, wide).map(|_| ()).map_err(shown))?)
+            (used.0, least_ms(&mut || second_opinion_counted(&tools, &question, wide).map(|_| ()).map_err(shown))?)
         };
         println!("z3 chain {links}: {z3_used} units, {z3_ms:.1} ms");
         if let temper_admission::solvers::Answer::Unsat { proof } = answer {
@@ -657,7 +657,7 @@ pub fn calibrate(solvers: &str, scratch: &str) -> Result<(), String> {
             let read = temper_check::checker::text::read_question(&mut terms, &question).map_err(|why| format!("{why:?}"))?;
             let translated = translate(&proof, &read.obligation.hex()).map_err(|why| format!("{why:?}"))?;
             let mut steps = 0;
-            let checker_ms = median_ms(&mut || {
+            let checker_ms = least_ms(&mut || {
                 let mut trace = Trace::default();
                 let accepted = check_within(&question, &translated, &[], &mut trace, Count(u64::MAX)).is_ok();
                 steps = trace.commands_run;
@@ -671,14 +671,14 @@ pub fn calibrate(solvers: &str, scratch: &str) -> Result<(), String> {
     }
     let hard = fs::read_to_string(format!("{QUESTIONS}/descending_forever_says_unknown.smt2")).map_err(|e| e.to_string())?;
     for units in [100_000, 500_000, 2_000_000] {
-        let ms = median_ms(&mut || second_opinion_counted(&tools, &hard, Count(units)).map(|_| ()).map_err(shown))?;
+        let ms = least_ms(&mut || second_opinion_counted(&tools, &hard, Count(units)).map(|_| ()).map_err(shown))?;
         println!("z3 on a question it can't answer, {units} units: {ms:.1} ms, {:.0} units/ms past its start", units as f64 / (ms - z3_start).max(0.001));
     }
     for (name, rules) in read_apps()? {
         for rule in rules {
             for question in &rule.questions {
                 let (answer, used) = ask_cvc5_counted(&tools, question, wide).map_err(shown)?;
-                let ms = median_ms(&mut || ask_cvc5_counted(&tools, question, wide).map(|_| ()).map_err(shown))?;
+                let ms = least_ms(&mut || ask_cvc5_counted(&tools, question, wide).map(|_| ()).map_err(shown))?;
                 let (_, z3_used) = second_opinion_counted(&tools, question, wide).map_err(shown)?;
                 let steps = match answer {
                     temper_admission::solvers::Answer::Unsat { proof } => proof.lines().count(),

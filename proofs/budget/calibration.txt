@@ -1,2 +1,13 @@
-# placeholder until the calibration runs
+# B-04's one calibration: what its budgets were worked out from, so that an app's budget stands for under
+# a second on the reference machine. `explorer-check calibrate` printed the rates, each the least of
+# seven runs on a shared machine, and each here is the slowest that kind of work showed at about a budget's
+# size, so the second holds whichever way an app spends it. `checks/82-proof-budget` holds crates/temper-ir's
+# numbers to this. Moving a row up, or the version, needs Sesh's approval.
 version 1
+machine Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz, 16 CPUs, the workspace the build runs on
+measured 2026-11-08, cvc5 1.4.2, z3 4.15.4, this checker and explorer in a release build
+#    what      ms of the second  counted per ms  ms to start  a rule's share
+unit cvc5      500               180             33           4
+unit z3        200               500             17           4
+unit checker   100               150             0            4
+unit explorer  150               400             0            4
