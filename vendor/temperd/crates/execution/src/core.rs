@@ -1409,6 +1409,13 @@ impl Execution {
         let mut retire = vec![];
         for id in tickets {
             if let Some(t) = s.tickets.remove(&id) {
+                // A caller that has the reply can rely on the sends having left.
+                for message in t.sends {
+                    out.push(Effect::Deliver {
+                        from: a.actor.clone(),
+                        message,
+                    });
+                }
                 if let Some(message) = t.message {
                     out.push(Effect::Reply {
                         message,
