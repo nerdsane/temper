@@ -125,7 +125,7 @@ that belongs to a project.
 | `structure_test_code` | Test functions, however written |
 | `structure_second_implementation` | An `impl` of a production seam trait outside production crates and the named sample folders |
 | `structure_world_reach` | A path, call or value that lands on a thread, task, clock, socket, file, process or source of randomness, `extern` or `asm!`, and all of `std` but what is known to reach nothing |
-| `structure_harness_reach` | A path or call that lands on the runtime's harness outside the simulator, or anywhere unlisted from the simulator and the scenarios |
+| `structure_harness_reach` | A path or call that lands anywhere but production crates and what the package's row names, the runtime's harness among them, a dependency past that list, and a crate named as one of ours that is not it |
 | `structure_suppression` | `#[allow]`, `#[expect]`, `#[warn]` and a hand-written `#[automatically_derived]`, however produced, and a lint lowered on the command line |
 | `structure_kernel_panic` | `unwrap`, `expect` and panicking macros, `assert!` among them, inside a macro or not |
 | `structure_unlisted_crate` | A package the list has no row for |

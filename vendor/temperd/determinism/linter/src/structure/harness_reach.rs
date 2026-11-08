@@ -1,72 +1,116 @@
-//! Who calls the runtime's harness, and what the harness crates call.
+//! Who calls the runtime's harness, and what else a crate calls.
 
-use rustc_hir::def_id::DefId;
-use rustc_hir::{Expr, HirId, Path};
-use rustc_lint::{LateContext, LateLintPass};
-use rustc_span::Span;
+use std::env;
+use std::path::Path;
 
-use super::{holds, real_path, report, resolved, within, Rule, CRATES, HARNESS, HERE, KERNEL};
+use rustc_hir::def_id::{CrateNum, DefId, CRATE_DEF_ID};
+use rustc_hir::{Expr, HirId, Path as HirPath, CRATE_HIR_ID};
+use rustc_lint::{LateContext, LateLintPass, LintContext as _};
+use rustc_span::{FileName, RemapPathScopeComponents, Span};
+
+use super::{may_reach, real_path, report, resolved, within, Rule, CRATES, RUNTIME};
 
 /// What any crate may call: the standard library, and what `--test` generates.
-const ANYONE: &[&str] = &["std", "core", "alloc", "test"];
+const ANYONE: &[&str] = &["std", "core", "alloc", "compiler_builtins", "test"];
 
 rustc_session::declare_lint! {
     /// ### What it does
-    /// Flags a path or a call that lands on the runtime's harness, from a crate
-    /// other than the simulator. In the simulator and the scenarios, flags whatever
-    /// lands anywhere but the production crates and what the project's list names.
+    /// Flags a path or a call that lands anywhere but the production crates and what
+    /// the package's row names, and a dependency linked past that list when it is not
+    /// called at all. Flags a crate named as one of the project's or the standard
+    /// library's that is not it.
     ///
     /// ### Why this is bad
     /// One simulator means one way to run the real code, and scenarios that go around
     /// it can drive a run by hand. It goes by what lands where, so a re-export is seen
     /// through, and what the simulator hands on to scenarios has to be listed. A new
-    /// dependency lands on nothing listed, so a helper crate can't carry the world in.
+    /// dependency lands on nothing listed, so a helper crate can't carry the world in:
+    /// whatever it does inside, its user names it. A macro or a proc macro leaves no
+    /// path behind and ran while compiling, so the dependency itself counts.
     pub STRUCTURE_HARNESS_REACH,
     Allow,
-    "a crate reaches past the one simulator"
+    "a crate reaches past what its row names"
 }
 
 rustc_session::declare_lint_pass!(HarnessReach => [STRUCTURE_HARNESS_REACH]);
 
+/// Whether the package being compiled needs no list to call `krate`.
+fn open_to_all(cx: &LateContext<'_>, krate: CrateNum) -> bool {
+    let name = cx.tcx.crate_name(krate);
+    let decides_and_stays_in = |rules: &[Rule]| {
+        rules.contains(&Rule::NoPanic) && rules.iter().any(|rule| matches!(rule, Rule::NoWorld(_)))
+    };
+    ANYONE.contains(&name.as_str())
+        || CRATES.iter().any(|(package, rules)| package.replace('-', "_") == name.as_str() && decides_and_stays_in(rules))
+}
+
+/// Whether a crate named as the standard library, the runtime or a crate of the list
+/// comes from where those do. Any crate can take any name with `[lib] name`.
+fn from_where_it_says(cx: &LateContext<'_>, krate: CrateNum) -> bool {
+    let name = cx.tcx.crate_name(krate);
+    if ANYONE.contains(&name.as_str()) {
+        let paths = cx.tcx.crate_extern_paths(krate);
+        return paths.iter().all(|path| path.starts_with(env!("DETERMINISM_SYSROOT")));
+    }
+    let root = cx.sess().source_map().span_to_filename(cx.tcx.def_span(krate.as_def_id()));
+    let FileName::Real(root) = root else {
+        return false;
+    };
+    let (_, root) = root.embeddable_name(RemapPathScopeComponents::DIAGNOSTICS);
+    let here = env::current_dir().unwrap_or_default();
+    let root = root.strip_prefix(&here).unwrap_or(root);
+    let listed = CRATES.iter().find(|(package, _)| package.replace('-', "_") == name.as_str());
+    if let Some((package, _)) = listed {
+        return root == Path::new(&format!("crates/{package}/src/lib.rs"));
+    }
+    !name.as_str().starts_with(RUNTIME.0) || root.starts_with(RUNTIME.1)
+}
+
 impl HarnessReach {
     /// Report `definition` if the package being compiled may not call it.
     fn check(cx: &LateContext<'_>, definition: DefId, hir_id: HirId, span: Span) {
-        if definition.is_local() {
+        let Some(listed) = may_reach() else {
+            return;
+        };
+        if definition.is_local() || open_to_all(cx, definition.krate) {
             return;
         }
         let real = real_path(cx, definition);
-        if holds(Rule::NoHarness) && within(&real, HARNESS) {
-            let message = format!("reaches `{real}`: only the simulator calls the runtime's harness");
+        if !listed.iter().any(|path| within(&real, path)) {
+            let message = format!("reaches `{real}`: this crate calls only production crates and what the list names");
             report(cx, STRUCTURE_HARNESS_REACH, hir_id, span, message);
-        }
-        let krate = cx.tcx.crate_name(definition.krate);
-        let production = CRATES.iter().any(|(name, rules)| {
-            let in_code = name.replace('-', "_");
-            *rules == KERNEL && in_code == krate.as_str()
-        });
-        if production || ANYONE.contains(&krate.as_str()) {
-            return;
-        }
-        for rule in HERE.unwrap_or_default() {
-            if let Rule::ListedReach(listed) = *rule {
-                if !listed.iter().any(|path| within(&real, path)) {
-                    let message =
-                        format!("reaches `{real}`: this crate calls only production crates and what the list names");
-                    report(cx, STRUCTURE_HARNESS_REACH, hir_id, span, message);
-                }
-            }
         }
     }
 }
 
 impl<'tcx> LateLintPass<'tcx> for HarnessReach {
+    fn check_crate(&mut self, cx: &LateContext<'tcx>) {
+        let Some(listed) = may_reach() else {
+            return;
+        };
+        let at_the_crate = cx.tcx.def_span(CRATE_DEF_ID);
+        for &krate in cx.tcx.crates(()) {
+            let name = cx.tcx.crate_name(krate);
+            if !from_where_it_says(cx, krate) {
+                let message = format!("links a crate named `{name}` that is not that crate");
+                report(cx, STRUCTURE_HARNESS_REACH, CRATE_HIR_ID, at_the_crate, message);
+            }
+            let direct = cx.tcx.extern_crate(krate).is_some_and(|linked| linked.is_direct());
+            let named = listed.iter().any(|path| path.split("::").next() == Some(name.as_str()));
+            if direct && !named && !open_to_all(cx, krate) {
+                let message = format!("links `{name}`, and the list does not name that crate");
+                report(cx, STRUCTURE_HARNESS_REACH, CRATE_HIR_ID, at_the_crate, message);
+            }
+        }
+    }
+
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         if let Some(definition) = resolved(cx, expr) {
             Self::check(cx, definition, expr.hir_id, expr.span);
         }
     }
 
-    fn check_path(&mut self, cx: &LateContext<'tcx>, path: &Path<'tcx>, hir_id: HirId) {
+    fn check_path(&mut self, cx: &LateContext<'tcx>, path: &HirPath<'tcx>, hir_id: HirId) {
         if let Some(definition) = path.res.opt_def_id() {
             Self::check(cx, definition, hir_id, path.span);
         }

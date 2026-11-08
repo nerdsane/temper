@@ -7,11 +7,17 @@
 #[test]
 //~^ ERROR: a test function
 //~| ERROR: unexpected `cfg` condition name: `test`
+//~| ERROR: links `tokio`
 fn plain() {}
 
 #[tokio::test]
 //~^ ERROR: a test function
 //~| ERROR: unexpected `cfg` condition name: `test`
+//~| ERROR: reaches `tokio::runtime::builder::Builder`
+//~| ERROR: reaches `tokio::runtime::runtime::Runtime::block_on`
+//~| ERROR: reaches `tokio::runtime::builder::Builder::build`
+//~| ERROR: reaches `tokio::runtime::builder::Builder::enable_all`
+//~| ERROR: reaches `tokio::runtime::builder::Builder::new_current_thread`
 async fn async_runtime() {}
 
 #[core::prelude::v1::test]

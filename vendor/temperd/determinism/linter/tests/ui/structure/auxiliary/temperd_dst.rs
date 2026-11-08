@@ -1,3 +1,4 @@
+//@ compile-flags: --remap-path-prefix=tests/ui/structure/auxiliary/temperd_dst.rs=vendor/temperd/crates/dst/src/lib.rs
 // Stands in for the runtime's harness.
 #![crate_type = "lib"]
 

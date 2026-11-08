@@ -27,20 +27,30 @@ use rustc_session::lint::{Level, Lint};
 use rustc_span::{FileName, Span};
 
 use crate::path::DefinitionPath as _;
-use Rule::{ListedReach, NoHarness, NoPanic, NoSecondImplementation, NoSuppression, NoTests, NoWorld};
+use Rule::{ListedReach, NoPanic, NoSecondImplementation, NoSuppression, NoTests, NoWorld};
 
-/// A crate that decides, and ships in a node.
-const KERNEL: &[Rule] = &[NoTests, NoWorld(&[]), NoHarness, NoSuppression, NoPanic];
+/// A crate that decides, and ships in a node. A list here is what a dependency may be
+/// called for, so a helper crate can't carry the world or the harness in.
+const KERNEL: &[Rule] = &[NoTests, NoWorld(&[]), ListedReach(&[]), NoSuppression, NoPanic];
 /// A crate that decides, and alone touches the operating system or the network.
-const KERNEL_WITH_IO: &[Rule] = &[NoTests, NoHarness, NoSuppression, NoPanic];
-/// The simulator, and what it may call of the runtime. The runtime holds real clocks
-/// and files as well as the seams of its simulation, and only a list tells them apart.
+const KERNEL_WITH_IO: &[Rule] = &[NoTests, ListedReach(&[]), NoSuppression, NoPanic];
+/// A crate that decides, and runs on the runtime's real seams.
+const HOST: &[Rule] = &[
+    NoTests,
+    NoWorld(&[]),
+    ListedReach(&["temperd_execution::actor", "temperd_ownership::Now"]),
+    NoSuppression,
+    NoPanic,
+];
+/// The simulator, and what it may call of the runtime, its harness alone among crates.
+/// The runtime holds real clocks and files as well as the seams of its simulation, and
+/// only a list tells them apart.
 const SIMULATOR: &[Rule] = &[
     NoTests,
     NoSecondImplementation,
     NoWorld(&[]),
     ListedReach(&[
-        HARNESS,
+        "temperd_dst",
         "temperd_execution::actor::Actor",
         "temperd_execution::core::Execution",
         "temperd_execution::engine",
@@ -72,7 +82,7 @@ const SCENARIOS: &[Rule] = &[
     ]),
 ];
 /// The build's own tool.
-const TOOL: &[Rule] = &[NoTests, NoSecondImplementation, NoHarness];
+const TOOL: &[Rule] = &[NoTests, NoSecondImplementation, ListedReach(&[])];
 
 /// Which crate each rule holds in, by package name.
 static CRATES: &[(&str, &[Rule])] = &[
@@ -81,7 +91,7 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-check", KERNEL),
     ("temper-kernel", KERNEL),
     ("temper-quint", KERNEL),
-    ("temper-host", KERNEL),
+    ("temper-host", HOST),
     ("temper-api", KERNEL),
     ("temper-wasm", KERNEL),
     ("temper-policy", KERNEL),
@@ -98,8 +108,8 @@ static CRATES: &[(&str, &[Rule])] = &[
 /// a target's `rustflags` replace `build.rustflags`, and a build script or a `[env]` table
 /// can add to the environment but not take away from it.
 pub const GATE: &str = "DETERMINISM_STRUCTURE";
-/// The runtime's harness: only the simulator calls it.
-const HARNESS: &str = "temperd_dst";
+/// The prefix of the runtime's crate names, and where those crates are.
+const RUNTIME: (&str, &str) = ("temperd_", "vendor/temperd/");
 /// The only `cfg` names a crate on the list may ask after. A `cfg` that evaluates false
 /// hides whatever it holds from every lint here, so a switch has to be asked for first.
 const LISTED_CFGS: &[&str] = &[];
@@ -135,11 +145,9 @@ fn lints() -> [&'static Lint; 8] {
 /// One rule a crate can be held to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
-    /// [`harness_reach`], for a crate that runs a simulation: only these, beyond
-    /// itself, the standard library, and the production crates that touch no I/O.
+    /// [`harness_reach`]: only these, beyond itself, the standard library, and the
+    /// production crates that touch no I/O.
     ListedReach(&'static [&'static str]),
-    /// [`harness_reach`], for a crate that does not.
-    NoHarness,
     /// [`kernel_panic`].
     NoPanic,
     /// [`second_implementation`].
@@ -214,6 +222,11 @@ impl SetUp for LintStore {
 /// Whether the package being compiled is held to `rule`.
 fn holds(rule: Rule) -> bool {
     HERE.is_some_and(|rules| rules.contains(&rule))
+}
+
+/// Where the package being compiled may reach, if it is held to [`ListedReach`].
+fn may_reach() -> Option<&'static [&'static str]> {
+    HERE.unwrap_or_default().iter().find_map(|rule| if let ListedReach(may) = *rule { Some(may) } else { None })
 }
 
 /// What the package being compiled may reach of the world, if it is held to [`NoWorld`].

@@ -52,17 +52,6 @@ pub fn files() {
     //~^ ERROR: reaches `std::fs::File::create`
 }
 
-pub fn randomness() -> u8 {
-    rand::random()
-    //~^ ERROR: reaches `rand::random`
-}
-
-pub fn tasks() {
-    let _ = tokio::spawn(async {});
-    //~^ ERROR: reaches `tokio::runtime::task::join::JoinHandle`
-    //~| ERROR: reaches `tokio::task::spawn::spawn`
-}
-
 macro_rules! from_a_macro {
     () => {
         std::process::id()

@@ -1,3 +1,4 @@
+//@ compile-flags: --remap-path-prefix=tests/ui/structure/auxiliary/temper_sim.rs=crates/temper-sim/src/lib.rs
 //@ aux-build: temperd_dst.rs
 // Stands in for the simulator: what it runs, what it hands on, and what it should not.
 #![crate_type = "lib"]

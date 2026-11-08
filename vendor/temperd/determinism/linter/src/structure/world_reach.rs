@@ -10,40 +10,13 @@ use super::{in_a_sample_folder, may_reach_of_the_world, real_path, report, resol
 
 /// What `std` itself defines and reaches nothing. The rest of it is the operating system
 /// or may be, so a new way to read a clock or a file is refused without anyone naming
-/// it. What `core` and `alloc` define can't reach the world, but for [`WORLD`].
+/// it. What another crate reaches is `structure_harness_reach`'s, since a row lists those.
 const PURE_STD: &[&str] = &["std::process::ExitCode", "std::process::Termination"];
 /// What decides in hash order, which the sample folders may do on purpose: a sample there
 /// can plant it, to show the same seed giving two traces.
 const HASH_ORDER: &[&str] = &["std::collections::hash", "std::hash::random"];
-/// What reaches the world outside `std`, by where it is defined.
-const WORLD: &[&str] = &[
-    // Threads and tasks.
-    "tokio",
-    "tokio_util",
-    "async_std",
-    "smol",
-    "rayon",
-    "crossbeam",
-    // The processor's counter and random numbers, and clocks.
-    "core::core_arch",
-    "chrono",
-    // Sockets, files and processes.
-    "mio",
-    "socket2",
-    "hyper",
-    "reqwest",
-    "tempfile",
-    "fs_err",
-    "walkdir",
-    "libc",
-    "nix",
-    "rustix",
-    // Randomness.
-    "rand",
-    "rand_core",
-    "getrandom",
-    "fastrand",
-];
+/// The processor's counter and random numbers, the one world `core` holds.
+const CORE_WORLD: &str = "core::core_arch";
 
 rustc_session::declare_lint! {
     /// ### What it does
@@ -76,7 +49,7 @@ impl WorldReach {
         };
         let real = real_path(cx, definition);
         let in_list = |list: &[&str]| list.iter().any(|path| within(&real, path));
-        let reaches = in_list(WORLD) || within(&real, "std") && !in_list(PURE_STD);
+        let reaches = within(&real, CORE_WORLD) || within(&real, "std") && !in_list(PURE_STD);
         let planted = in_list(HASH_ORDER) && in_a_sample_folder(cx, span);
         if reaches && !planted && !in_list(this_crate_may) {
             let message = format!("reaches `{real}`, and only the seeded scheduler may reach the world");

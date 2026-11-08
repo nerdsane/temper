@@ -7,6 +7,8 @@
 //
 // A scenario calls the simulator and production crates, and a re-export is seen through.
 #![allow(determinism)]
+//~^ ERROR: links `temper_io`
+//~| ERROR: links `rand`
 
 use temper_kernel::Txn;
 use temper_sim::{Schedule, Step};
@@ -24,12 +26,12 @@ pub fn what_a_scenario_may_do(transaction: &impl Txn, schedule: &Schedule) -> St
 }
 
 pub fn past_the_simulator(cluster: &HandedOnByMistake) {
-    //~^ ERROR: reaches `temperd_dst::Cluster`
+//~^ ERROR: reaches `temperd_dst::Cluster`
     cluster.run();
     //~^ ERROR: reaches `temperd_dst::Cluster::run`
     harness::Cluster.run();
-    //~^ ERROR: reaches `temperd_dst::Cluster`
-    //~| ERROR: reaches `temperd_dst::Cluster::run`
+    //~^ ERROR: reaches `temperd_dst::Cluster::run`
+    //~| ERROR: reaches `temperd_dst::Cluster`
 }
 
 pub fn past_production() {
@@ -40,7 +42,6 @@ pub fn past_production() {
 pub fn through_another_crate() -> u8 {
     rand::random()
     //~^ ERROR: reaches `rand::random`
-    //~| ERROR: reaches `rand::random`
 }
 
 macro_rules! from_a_macro {
@@ -50,6 +51,6 @@ macro_rules! from_a_macro {
 }
 pub fn in_a_macro() {
     from_a_macro!();
-    //~^ ERROR: reaches `temperd_dst::Cluster`
-    //~| ERROR: reaches `temperd_dst::Cluster::run`
+    //~^ ERROR: reaches `temperd_dst::Cluster::run`
+    //~| ERROR: reaches `temperd_dst::Cluster`
 }
