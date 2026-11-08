@@ -271,14 +271,14 @@ const HOST_NAME_UNDER: &str = concat!(
 const HOST_FILE_CTX_NAMED: usize = 2;
 /// The one move's transaction: what it holds, where it is made, and what stands before the actor's state.
 const TXN: &str = "HandlerTxn";
-const TXN_FIELDS: &str = "< > { ctx : & mut Ctx , scope : Result < RunningScope , MachineError > , now_ms : u64 , }";
+const TXN_FIELDS: &str = "< > { ctx : & mut Ctx , scope : Result < RunningScope , InputError > , now_ms : u64 , }";
 const TXN_HEADER: &str = "< > HandlerTxn < >";
 const TXN_FNS: [(&str, &str); 2] = [
     (
         "new",
-        "let now_ms = Now :: sample ( ) . wall_ms ; let scope = running_scope ( ctx ) . map_err ( MachineError :: from ) ; Self { ctx , scope , now_ms }",
+        "let now_ms = Now :: sample ( ) . wall_ms ; let scope = running_scope ( ctx ) ; Self { ctx , scope , now_ms }",
     ),
-    ("handle", "self . scope . as_ref ( ) . map_err ( Clone :: clone )"),
+    ("handle", "self . scope . as_ref ( ) . map_err ( | why | MachineError :: from ( * why ) )"),
 ];
 const SEAM_HEADER: &str = "Txn for HandlerTxn < >";
 /// What in the seam is no read or write of the actor's state, and the send, which goes through the handle by name.
@@ -292,9 +292,10 @@ const SEAM_APART: [(&str, &str); 3] = [
 ];
 /// How every other op of the seam starts.
 const THROUGH_THE_HANDLE: &str = "self . handle ( ) ? ;";
-/// An activation goes no further on a name the door refused, whatever its machine does with `start`.
-const ACTIVATE_STARTS: &str =
-    "let mut machine = M :: machine ( ) ; let mut txn = HandlerTxn :: new ( ctx ) ; txn . handle ( ) . map_err ( | e | e . 0 ) ? ;";
+/// An activation tells its machine the handle of its transaction, and goes no further on a name the door
+/// refused, whatever its machine does with `start`.
+const ACTIVATE_STARTS: &str = "let mut machine = M :: machine ( ) ; let mut txn = HandlerTxn :: new ( ctx ) ; \
+     machine . runs_in ( txn . scope . clone ( ) ) ; txn . handle ( ) . map_err ( | e | e . 0 ) ? ;";
 const HOST_ACTOR: &str = "< M : temper_kernel :: MakesMachine > Actor for Hosted < M >";
 const HOST_RUNTIME_IMPORT: &str = "use temperd_execution :: actor :: { Actor , Ctx , Timer } ;";
 const CTX_PARAMETER: [&str; 5] = ["ctx", ":", "&", "mut", "Ctx"];

@@ -8,7 +8,7 @@ use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
-use temper_kernel::scope::RunningScope;
+use temper_kernel::scope::{InputError, RunningScope};
 
 use crate::scope::{name_under, running_scope};
 
@@ -20,21 +20,21 @@ pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);
 /// `mint_scope_handle`), and every read and write goes through it, so a name no handle wrote reaches nothing.
 struct HandlerTxn<'a> {
     ctx: &'a mut Ctx,
-    scope: Result<RunningScope, MachineError>,
+    scope: Result<RunningScope, InputError>,
     now_ms: u64,
 }
 
 impl<'a> HandlerTxn<'a> {
     fn new(ctx: &'a mut Ctx) -> Self {
         let now_ms = Now::sample().wall_ms;
-        let scope = running_scope(ctx).map_err(MachineError::from);
+        let scope = running_scope(ctx);
         Self { ctx, scope, now_ms }
     }
 
     /// This move's handle, which every read and write of the actor's state passes first. The runtime's
     /// context is that actor's one database, so a handle has nothing to choose once it is passed.
     fn handle(&self) -> Result<&RunningScope, MachineError> {
-        self.scope.as_ref().map_err(Clone::clone)
+        self.scope.as_ref().map_err(|why| MachineError::from(*why))
     }
 }
 
@@ -83,6 +83,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     async fn activate(ctx: &mut Ctx) -> Result<Self, String> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
+        machine.runs_in(txn.scope.clone());
         txn.handle().map_err(|e| e.0)?;
         machine.start(&mut txn).map_err(|e| e.0)?;
         Ok(Self(machine))
