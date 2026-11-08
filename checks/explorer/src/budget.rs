@@ -7,6 +7,7 @@ use std::io::Read;
 use std::os::fd::{FromRawFd, RawFd};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use temper_check::explorer::report::Ending;
 use temper_check::explorer::search::{Shortcut, search};
 use temper_step::explore::{Instance, RecordSlots};
 
@@ -74,6 +75,25 @@ fn count_instance() -> Instance<i64> {
         }],
         inputs: Vec::new(),
     }
+}
+
+/// The cap v1 ran under, which a report must never stop at without saying so (S-VERIFY-04).
+const V1_CAP: u64 = 4096;
+
+/// A silent cap shows only on a search past it, and this is the one that goes past v1's. So it runs on
+/// every machine, counter or none: the search ends by itself on the states Stateright reaches.
+pub fn no_search_stops_at_a_silent_cap(log: &mut Log) {
+    let instance = count_instance();
+    let report = search(&Registry, &instance, None, Shortcut::None, &no_limits()).report;
+    let (_, their_states) = reference::run_only(Registry, &instance);
+    log.check(
+        report.ending == Ending::Exhausted && report.states == their_states as u64 && report.states > V1_CAP,
+        format!(
+            "the registry with {RECORDS_FOR_THE_COUNT} records, past v1's cap of {V1_CAP}: the explorer ends with {} \
+             states, {:?}, and Stateright reaches {their_states}",
+            report.states, report.ending
+        ),
+    );
 }
 
 /// What `perf_event_open` takes, in the size kernels have known since Linux 4.8.
