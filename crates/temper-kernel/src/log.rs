@@ -9,9 +9,12 @@ use alloc::vec::Vec;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
+use temper_ir::kinds::action::OutcomePaths;
+use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{Bytes, DepthLeft, RECURSION};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Value};
+use temper_step::Planned;
 
 use crate::MachineError;
 
@@ -35,7 +38,7 @@ const fn malformed(reading: &'static str) -> InputError {
     InputError::Malformed { reading }
 }
 
-fn put_bytes(bytes: &[u8], out: &mut Vec<u8>) {
+pub(crate) fn put_bytes(bytes: &[u8], out: &mut Vec<u8>) {
     bytes.to_vec().encode(out);
 }
 
@@ -190,6 +193,10 @@ impl<'a> Reader<'a> {
         self.take()
     }
 
+    pub(crate) fn bytes(&mut self) -> Result<Vec<u8>, InputError> {
+        self.take()
+    }
+
     pub(crate) fn text(&mut self) -> Result<String, InputError> {
         String::from_utf8(self.take()?).map_err(|_| malformed("stored text"))
     }
@@ -206,7 +213,7 @@ impl<'a> Reader<'a> {
         Int::from_store_bytes(&self.take::<Vec<u8>>()?)
     }
 
-    fn present(&mut self) -> Result<bool, InputError> {
+    pub(crate) fn present(&mut self) -> Result<bool, InputError> {
         match self.byte()? {
             0 => Ok(false),
             1 => Ok(true),
@@ -305,4 +312,239 @@ pub(crate) fn write_value(value: &Value, out: &mut Vec<u8>) -> Result<(), InputE
 /// The value at the reader, read from the top of the depth limit.
 pub(crate) fn read_value(reader: &mut Reader<'_>) -> Result<Value, InputError> {
     reader.value(DepthLeft::of(RECURSION))
+}
+
+/// A value that may be missing: a yes or no, then the value.
+pub(crate) fn write_optional(value: Option<&Value>, out: &mut Vec<u8>) -> Result<(), InputError> {
+    match value {
+        Some(value) => {
+            out.push(1);
+            write_value(value, out)
+        }
+        None => {
+            out.push(0);
+            Ok(())
+        }
+    }
+}
+
+/// Reads the form [`write_optional`] writes.
+pub(crate) fn read_optional(reader: &mut Reader<'_>) -> Result<Option<Value>, InputError> {
+    if reader.present()? {
+        read_value(reader).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// One follow-on's form, as a commit keeps it: a letter for its kind, then what it holds. A map of names
+/// to values goes as a record, and a follow-on's four outcome paths each as a name or none.
+pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> Result<(), InputError> {
+    let fields = |input: &BTreeMap<Name, Value>, out: &mut Vec<u8>| write_value(&Value::Record(input.clone()), out);
+    let paths = |paths: &OutcomePaths, out: &mut Vec<u8>| {
+        for path in [&paths.applied, &paths.failed, &paths.unknown, &paths.refused] {
+            match path {
+                Some(name) => {
+                    out.push(1);
+                    put_text(name.as_str(), out);
+                }
+                None => out.push(0),
+            }
+        }
+    };
+    match follow_on {
+        Planned::Intent { action, on, input } => {
+            out.push(b'i');
+            put_text(action.as_str(), out);
+            match on {
+                Some((record, id)) => {
+                    out.push(1);
+                    put_text(record.as_str(), out);
+                    write_value(id, out)?;
+                }
+                None => out.push(0),
+            }
+            fields(input, out)?;
+        }
+        Planned::Message {
+            action,
+            to,
+            input,
+            paths: outcomes,
+        } => {
+            out.push(b'm');
+            put_text(action.as_str(), out);
+            write_value(to, out)?;
+            fields(input, out)?;
+            paths(outcomes, out);
+        }
+        Planned::ToOtherApp {
+            alias,
+            action,
+            foreign_id,
+            input,
+            paths: outcomes,
+        } => {
+            out.push(b'o');
+            put_text(alias.as_str(), out);
+            put_text(action.as_str(), out);
+            write_optional(foreign_id.as_ref(), out)?;
+            fields(input, out)?;
+            paths(outcomes, out);
+        }
+        Planned::ArmTimer { timer, at, input } => {
+            out.push(b'a');
+            put_text(timer.as_str(), out);
+            write_value(at, out)?;
+            fields(input, out)?;
+        }
+        Planned::CancelTimer { timer } => {
+            out.push(b'c');
+            put_text(timer.as_str(), out);
+        }
+        Planned::OutsideCall {
+            destination,
+            request,
+            paths: outcomes,
+        } => {
+            out.push(b'x');
+            put_text(destination.as_str(), out);
+            write_value(request, out)?;
+            paths(outcomes, out);
+        }
+        Planned::ModuleCall {
+            module,
+            input,
+            paths: outcomes,
+        } => {
+            out.push(b'f');
+            put_text(module.as_str(), out);
+            write_value(input, out)?;
+            paths(outcomes, out);
+        }
+        Planned::Grant {
+            gives,
+            holder,
+            what,
+            scope,
+            expiry,
+            budget,
+            paths: outcomes,
+        } => {
+            out.extend([b'g', u8::from(*gives)]);
+            write_value(holder, out)?;
+            match what {
+                Grantable::Group(GroupRef(group)) => {
+                    out.push(b'g');
+                    put_text(group.as_str(), out);
+                }
+                Grantable::Role(RoleRef(role)) => {
+                    out.push(b'r');
+                    put_text(role.as_str(), out);
+                }
+                Grantable::ConsequenceClass(class) => {
+                    out.push(b'c');
+                    put_text(class.as_str(), out);
+                }
+                Grantable::KeyUse { module, destination } => {
+                    out.push(b'k');
+                    put_text(module.as_str(), out);
+                    put_text(destination.as_str(), out);
+                }
+                Grantable::Ownership => out.push(b'o'),
+                Grantable::Approver => out.push(b'a'),
+            }
+            write_optional(scope.as_ref(), out)?;
+            write_optional(expiry.as_ref(), out)?;
+            write_optional(budget.as_ref(), out)?;
+            paths(outcomes, out);
+        }
+    }
+    Ok(())
+}
+
+/// Reads the form [`write_follow_on`] writes.
+pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, InputError> {
+    let fields = |reader: &mut Reader<'_>| {
+        let Value::Record(fields) = read_value(reader)? else {
+            return Err(malformed("a follow-on's input"));
+        };
+        Ok(fields)
+    };
+    let paths = |reader: &mut Reader<'_>| {
+        let mut path = || -> Result<Option<Name>, InputError> {
+            if reader.present()? {
+                reader.name().map(Some)
+            } else {
+                Ok(None)
+            }
+        };
+        Ok::<_, InputError>(OutcomePaths {
+            applied: path()?,
+            failed: path()?,
+            unknown: path()?,
+            refused: path()?,
+        })
+    };
+    Ok(match reader.byte()? {
+        b'i' => Planned::Intent {
+            action: reader.name()?,
+            on: if reader.present()? {
+                Some((reader.name()?, read_value(reader)?))
+            } else {
+                None
+            },
+            input: fields(reader)?,
+        },
+        b'm' => Planned::Message {
+            action: reader.name()?,
+            to: read_value(reader)?,
+            input: fields(reader)?,
+            paths: paths(reader)?,
+        },
+        b'o' => Planned::ToOtherApp {
+            alias: reader.name()?,
+            action: reader.name()?,
+            foreign_id: read_optional(reader)?,
+            input: fields(reader)?,
+            paths: paths(reader)?,
+        },
+        b'a' => Planned::ArmTimer {
+            timer: reader.name()?,
+            at: read_value(reader)?,
+            input: fields(reader)?,
+        },
+        b'c' => Planned::CancelTimer { timer: reader.name()? },
+        b'x' => Planned::OutsideCall {
+            destination: reader.name()?,
+            request: read_value(reader)?,
+            paths: paths(reader)?,
+        },
+        b'f' => Planned::ModuleCall {
+            module: reader.name()?,
+            input: read_value(reader)?,
+            paths: paths(reader)?,
+        },
+        b'g' => Planned::Grant {
+            gives: reader.present()?,
+            holder: read_value(reader)?,
+            what: match reader.byte()? {
+                b'g' => Grantable::Group(GroupRef(reader.name()?)),
+                b'r' => Grantable::Role(RoleRef(reader.name()?)),
+                b'c' => Grantable::ConsequenceClass(reader.name()?),
+                b'k' => Grantable::KeyUse {
+                    module: reader.name()?,
+                    destination: reader.name()?,
+                },
+                b'o' => Grantable::Ownership,
+                b'a' => Grantable::Approver,
+                _ => return Err(malformed("what a grant gives")),
+            },
+            scope: read_optional(reader)?,
+            expiry: read_optional(reader)?,
+            budget: read_optional(reader)?,
+            paths: paths(reader)?,
+        },
+        _ => return Err(malformed("a follow-on's kind")),
+    })
 }

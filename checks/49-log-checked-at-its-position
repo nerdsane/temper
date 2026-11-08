@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# S-LOG-01: every move in an actor's one log was checked against that actor's state at the exact position
+# it extends, in the one transaction that appends it, and reads and writes that actor alone.
+#
+# The proof, for any size, over the host's facts: Verus with no trust escape on the protocol's own steps.
+# S-1(a) is its invariant, `history_is_valid`: a handler decides on the fold of the whole history it sees,
+# and its commit fills the very next position. theorem_a_move_reads_only_its_scope and
+# theorem_a_move_writes_only_its_scope say a move's reads and writes stay in its actor.
+#
+# The program, since a proof of the design says nothing of the code: S-LOG-01's defect planted in production
+# must be caught by a scenario naming this ID. every_move_is_checked_at_the_position_it_fills runs the one
+# step again, on every node's view of every log, on what the rows before each commit leave.
+#
+# Exit 1 means the proof failed or the scenario found a broken promise. Anything else that stops this is no
+# finding, and exits 2.
+# covers = ["S-LOG-01"]
+# route = "proven"
+set -uo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+proof="$root/models/kernel/verus/kernel_on_host_proof.rs"
+for theorem in history_is_valid theorem_every_run theorem_a_move_reads_only_its_scope \
+    theorem_a_move_writes_only_its_scope; do
+    if ! grep -qE "\b$theorem\b" "$proof"; then
+        echo "the proof no longer states $theorem"
+        exit 1
+    fi
+done
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+code=0
+(cd "$work" && timeout 900 verus --no-cheating --num-threads 2 "$proof") >"$work/said" 2>&1 || code=$?
+result="$(grep -E '^verification results::' "$work/said" | tail -n 1)"
+case "$code" in
+0)
+    if ! grep -qE ', 0 errors$' <<<"$result" || grep -qE ':: 0 verified' <<<"$result"; then
+        echo "verus ended well and said no result: $result"
+        exit 2
+    fi
+    echo "the proof: $result"
+    ;;
+124 | 125 | 126 | 127 | 137)
+    echo "verus could not finish: exit $code"
+    exit 2
+    ;;
+*)
+    grep -E '^error' "$work/said" | head -n 20
+    if [ -z "$result" ]; then
+        echo "verus refused the proof before verifying"
+    else
+        echo "$result"
+    fi
+    exit 1
+    ;;
+esac
+
+# Only the scenario's own word counts: any other failure is a crash of this check.
+cd "$root" || exit 2
+code=0
+said="$(cargo run -q --locked -p temper-v2 -- dst every_move_is_checked_at_the_position_it_fills --seeds 16 2>&1)" || code=$?
+if [ "$code" -ne 0 ]; then
+    tail -n 5 <<<"$said" | cut -c1-400
+    grep -qE '^every_move_is_checked_at_the_position_it_fills seed [0-9]+ trace [0-9a-f-]+ FAILED: ' <<<"$said" && exit 1
+    exit 2
+fi
+echo "the program: 16 seeds"
