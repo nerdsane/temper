@@ -1,0 +1,549 @@
+//! Solvers, which only propose (S-VERIFY-03): piping a question to them, reading what they answer, and
+//! translating a proof they wrote into the one proof language. Nothing here is trusted. A translated
+//! proof counts for nothing until the small checker accepts it, so a fault in this file can cost a proof
+//! and can't make one.
+//!
+//! cvc5 writes proofs. Z3 gives a second opinion on a question the checker accepted, and Ethos and Logos
+//! are the gate's re-check of a proof as the solver wrote it (S-VERIFY-05). Their work is counted by the
+//! solver's own deterministic resource count and never by a clock (S-VERIFY-04).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use temper_check::checker::Why;
+use temper_check::checker::text::{Sexp, read_sexps, write_sexp};
+use temper_io::{Finished, IoFailure, run_with_input, write_text};
+use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_step::terms::{Node, Quantifier, SortId, SortNode, TermError, TermId, Terms};
+
+/// What a solver said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// The question can't hold, with the proof it wrote, as it wrote it.
+    Unsat { proof: String },
+    /// The question can hold.
+    Sat,
+    /// It could not say, for a reason other than running out.
+    Unknown,
+    /// Its budget ran out.
+    BudgetExhausted,
+}
+
+/// Why a solver gave no answer at all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SolverFailure {
+    /// It could not be run.
+    Io(IoFailure),
+    /// It ran and printed nothing this reads as an answer.
+    NoAnswer,
+}
+
+impl From<IoFailure> for SolverFailure {
+    fn from(failure: IoFailure) -> Self {
+        Self::Io(failure)
+    }
+}
+
+/// Where the gate's tools are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tools {
+    pub cvc5: String,
+    pub z3: String,
+    pub ethos: String,
+    pub logos: String,
+    /// The calculus Ethos checks a solver's proof against, which ships with cvc5.
+    pub calculus: String,
+    /// A directory for the files Ethos and Logos read.
+    pub scratch: String,
+}
+
+/// What a solver reads: the question's commands, with its logic and its one question.
+pub fn solver_input(question: &str, asks: &str) -> String {
+    let mut input = String::from("(set-logic ALL)\n");
+    input.push_str(question);
+    input.push_str("\n(check-sat)\n");
+    input.push_str(asks);
+    input
+}
+
+/// The first word of what a tool printed.
+fn first_word(text: &str) -> &str {
+    text.split_whitespace().next().unwrap_or_default()
+}
+
+/// Asks cvc5, and has it count its work in its own resource units.
+pub fn ask_cvc5(tools: &Tools, question: &str, work: &str) -> Result<Answer, SolverFailure> {
+    let args = [
+        "--lang=smt2".to_string(),
+        "--dump-proofs".to_string(),
+        "--proof-format-mode=cpc".to_string(),
+        format!("--rlimit={work}"),
+    ];
+    let input = solver_input(question, "(get-info :reason-unknown)\n");
+    let finished = run_with_input(&tools.cvc5, &args, &input)?;
+    read_cvc5_answer(&finished)
+}
+
+fn read_cvc5_answer(finished: &Finished) -> Result<Answer, SolverFailure> {
+    let (answer, rest) = finished
+        .output
+        .trim_start()
+        .split_once('\n')
+        .ok_or(SolverFailure::NoAnswer)?;
+    match answer.trim() {
+        "sat" => Ok(Answer::Sat),
+        "unknown" if rest.contains("resourceout") => Ok(Answer::BudgetExhausted),
+        "unknown" => Ok(Answer::Unknown),
+        "unsat" => {
+            // The proof is one list of commands, and after it comes what the reason's question printed.
+            let start = rest.find('(').ok_or(SolverFailure::NoAnswer)?;
+            let body = rest.get(start..).ok_or(SolverFailure::NoAnswer)?;
+            let end = body.rfind("\n)").ok_or(SolverFailure::NoAnswer)?;
+            let proof = body.get(1..end).ok_or(SolverFailure::NoAnswer)?;
+            Ok(Answer::Unsat {
+                proof: proof.trim_start().to_string(),
+            })
+        }
+        _ => Err(SolverFailure::NoAnswer),
+    }
+}
+
+/// What cvc5 says its version is, which a verdict's basis names.
+pub fn cvc5_version(tools: &Tools) -> Result<String, SolverFailure> {
+    let finished = run_with_input(&tools.cvc5, &["--version".to_string()], "")?;
+    let line = finished.output.lines().next().ok_or(SolverFailure::NoAnswer)?;
+    Ok(line.to_string())
+}
+
+/// What Z3 makes of a question the checker accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecondOpinion {
+    /// It too finds the question can't hold.
+    Agrees,
+    /// It could not say, which is no objection.
+    NoAnswer,
+    /// It found a counterexample, and so the gate fails.
+    Counterexample,
+}
+
+/// Puts a question to Z3 (S-VERIFY-03), under its own resource count.
+pub fn second_opinion(tools: &Tools, question: &str, work: &str) -> Result<SecondOpinion, SolverFailure> {
+    let args = ["-in".to_string(), "-smt2".to_string()];
+    let limit = format!("(set-option :rlimit {work})\n");
+    let input = limit + &solver_input(question, "");
+    let finished = run_with_input(&tools.z3, &args, &input)?;
+    Ok(match first_word(&finished.output) {
+        "unsat" => SecondOpinion::Agrees,
+        "sat" => SecondOpinion::Counterexample,
+        _ => SecondOpinion::NoAnswer,
+    })
+}
+
+/// Whether Ethos accepts a proof as the solver wrote it. The scratch name keeps two runs' files apart.
+pub fn ethos_accepts(tools: &Tools, solver_proof: &str, name: &str) -> Result<bool, SolverFailure> {
+    let path = format!("{}/{name}.eo", tools.scratch);
+    let text = format!("(include \"{}\")\n{solver_proof}\n", tools.calculus);
+    write_text(&path, &text)?;
+    let finished = run_with_input(&tools.ethos, &[path], "")?;
+    Ok(first_word(&finished.output) == "correct" && finished.code == Some(0))
+}
+
+/// Whether Logos accepts a proof as the solver wrote it.
+pub fn logos_accepts(tools: &Tools, solver_proof: &str, name: &str) -> Result<bool, SolverFailure> {
+    let path = format!("{}/{name}.cpc", tools.scratch);
+    write_text(&path, solver_proof)?;
+    let finished = run_with_input(&tools.logos, &[path], "")?;
+    Ok(first_word(&finished.output) == "correct" && finished.code == Some(0))
+}
+
+// ---- asking Z3 about single steps ----
+
+/// One implication Z3 is asked about: these premises, and so this conclusion.
+pub struct StepClaim {
+    pub premises: Vec<TermId>,
+    pub conclusion: TermId,
+}
+
+/// What Z3 made of a batch of claims, counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Judged {
+    /// It found the conclusion follows.
+    pub follows: usize,
+    /// It could not say, which is no objection.
+    pub no_answer: usize,
+}
+
+/// Asks Z3 whether each conclusion follows from its premises, for any value of its free variables. This
+/// trusts none of the code that built them, or nothing here would be worth asking. A claim with a model
+/// of its premises and not its conclusion is a wrong step, and its index comes back in the `Err`.
+pub fn judge_claims(
+    tools: &Tools,
+    declarations: &str,
+    terms: &Terms,
+    claims: &[StepClaim],
+    work: &str,
+) -> Result<Result<Judged, usize>, SolverFailure> {
+    let mut script = format!("(set-option :rlimit {work})\n(set-logic ALL)\n{declarations}\n");
+    let mut free = BTreeSet::new();
+    let mut written = String::new();
+    let mut constants = BTreeSet::new();
+    for claim in claims {
+        written.push_str("(push)\n");
+        for premise in &claim.premises {
+            let text = term_text(terms, *premise, &mut constants).map_err(|_| SolverFailure::NoAnswer)?;
+            written.push_str(&format!("(assert {text})\n"));
+            free.extend(
+                terms
+                    .free_vars(*premise)
+                    .map_err(|_| SolverFailure::NoAnswer)?
+                    .iter()
+                    .copied(),
+            );
+        }
+        let text = term_text(terms, claim.conclusion, &mut constants).map_err(|_| SolverFailure::NoAnswer)?;
+        written.push_str(&format!("(assert (not {text}))\n(check-sat)\n(pop)\n"));
+        free.extend(
+            terms
+                .free_vars(claim.conclusion)
+                .map_err(|_| SolverFailure::NoAnswer)?
+                .iter()
+                .copied(),
+        );
+    }
+    for constant in free.iter().chain(&constants) {
+        let sort = terms.sort_of(*constant).map_err(|_| SolverFailure::NoAnswer)?;
+        let sort = sort_text(terms, sort, DepthLeft::of(RECURSION)).map_err(|_| SolverFailure::NoAnswer)?;
+        script.push_str(&format!(
+            "(declare-const {} {sort})\n",
+            constant_name(terms, *constant)?
+        ));
+    }
+    script.push_str(&written);
+    let args = ["-in".to_string(), "-smt2".to_string()];
+    let finished = run_with_input(&tools.z3, &args, &script)?;
+    let mut judged = Judged::default();
+    let mut answered = 0_usize;
+    for line in finished.output.lines() {
+        match line.trim() {
+            "unsat" => judged.follows += 1,
+            "unknown" => judged.no_answer += 1,
+            "sat" => return Ok(Err(answered)),
+            _ => return Err(SolverFailure::NoAnswer),
+        }
+        answered += 1;
+    }
+    if answered != claims.len() {
+        return Err(SolverFailure::NoAnswer);
+    }
+    Ok(Ok(judged))
+}
+
+/// A variable's name for a solver: its id keeps two sorts of one name apart, and a prefix keeps it from
+/// any name the question declared.
+fn constant_name(terms: &Terms, term: TermId) -> Result<String, SolverFailure> {
+    let name = match terms.node(term).map_err(|_| SolverFailure::NoAnswer)? {
+        Node::Var { name, .. } => terms.name_text(*name).unwrap_or_default(),
+        _ => "witness",
+    };
+    Ok(format!("v{term:?}_{name}").replace(['(', ')'], "_"))
+}
+
+fn sort_text(terms: &Terms, sort: SortId, depth: DepthLeft) -> Result<String, TermError> {
+    Ok(match terms.sort_node(sort)? {
+        SortNode::Bool => "Bool".to_string(),
+        SortNode::Int => "Int".to_string(),
+        SortNode::Declared(name) | SortNode::Datatype(name) => {
+            terms.name_text(*name).ok_or(TermError::UnknownName)?.to_string()
+        }
+        SortNode::Array { index, element } => {
+            let below = depth.deeper()?;
+            let index = sort_text(terms, *index, below.child())?;
+            let element = sort_text(terms, *element, below.child())?;
+            format!("(Array {index} {element})")
+        }
+    })
+}
+
+/// A term as SMT-LIB text. A solver knows nothing of a purified term or a witness: a purified term is
+/// the term it names, and a witness is a constant the caller must declare, as `constants` then holds.
+fn term_text(terms: &Terms, term: TermId, constants: &mut BTreeSet<TermId>) -> Result<String, SolverFailure> {
+    term_text_within(terms, term, constants, DepthLeft::of(RECURSION)).map_err(|_| SolverFailure::NoAnswer)
+}
+
+fn term_text_within(
+    terms: &Terms,
+    term: TermId,
+    constants: &mut BTreeSet<TermId>,
+    depth: DepthLeft,
+) -> Result<String, SolverFailure> {
+    let unreadable = |_: TermError| SolverFailure::NoAnswer;
+    let below = depth.deeper().map_err(|_| SolverFailure::NoAnswer)?;
+    let node = terms.node(term).map_err(unreadable)?;
+    Ok(match node {
+        Node::Bool(value) => value.to_string(),
+        Node::Int(value) if *value < 0 => format!("(- {})", value.unsigned_abs()),
+        Node::Int(value) => value.to_string(),
+        Node::Var { .. } => constant_name(terms, term)?,
+        Node::Op { op, args } => {
+            let mut text = format!("({}", op.word());
+            for arg in args {
+                text.push(' ');
+                text.push_str(&term_text_within(terms, *arg, constants, below.child())?);
+            }
+            text.push(')');
+            text
+        }
+        Node::Call { symbol, args } => {
+            let name = terms.name_text(*symbol).ok_or(SolverFailure::NoAnswer)?;
+            if args.is_empty() {
+                return Ok(name.to_string());
+            }
+            let mut text = format!("({name}");
+            for arg in args {
+                text.push(' ');
+                text.push_str(&term_text_within(terms, *arg, constants, below.child())?);
+            }
+            text.push(')');
+            text
+        }
+        Node::Is { constructor, of } => {
+            let name = terms.name_text(*constructor).ok_or(SolverFailure::NoAnswer)?;
+            let of = term_text_within(terms, *of, constants, below.child())?;
+            format!("((_ is {name}) {of})")
+        }
+        Node::Quantified { quantifier, vars, body } => {
+            let word = match quantifier {
+                Quantifier::Forall => "forall",
+                Quantifier::Exists => "exists",
+            };
+            let mut binder = String::new();
+            for var in vars {
+                let sort = terms.sort_of(*var).map_err(unreadable)?;
+                let sort = sort_text(terms, sort, below.child()).map_err(unreadable)?;
+                binder.push_str(&format!("({} {sort})", constant_name(terms, *var)?));
+            }
+            let body = term_text_within(terms, *body, constants, below.child())?;
+            format!("({word} ({binder}) {body})")
+        }
+        Node::Purified { of } => term_text_within(terms, *of, constants, below.child())?,
+        Node::Witness { .. } => {
+            constants.insert(term);
+            constant_name(terms, term)?
+        }
+    })
+}
+
+// ---- translating a solver's proof ----
+
+/// Translates a proof in cvc5's calculus into the one proof language, for the question this hash names.
+/// Rules keep their names, so a rule the table lacks stays visible and the checker refuses it. Whatever
+/// is written here, the checker decides what it is worth.
+pub fn translate(solver_proof: &str, obligation: &str) -> Result<String, Why> {
+    let commands = read_sexps(solver_proof)?;
+    let mut translation = Translation {
+        lists: BTreeMap::new(),
+        vars: BTreeMap::new(),
+        out: format!("(proves {obligation})\n"),
+    };
+    for command in &commands {
+        translation.command(command)?;
+    }
+    Ok(translation.out)
+}
+
+struct Translation<'a> {
+    /// What the proof named with `define` that is a list, which the language writes out where it is
+    /// used.
+    lists: BTreeMap<&'a str, Vec<Sexp<'a>>>,
+    /// What the proof named with `define` that is a variable, which a quantifier's binder writes out.
+    vars: BTreeMap<&'a str, (&'a str, Sexp<'a>)>,
+    out: String,
+}
+
+/// The parts of a step in the solver's text.
+struct StepParts<'p, 'a> {
+    conclusion: Option<&'p Sexp<'a>>,
+    rule: &'a str,
+    premises: &'p [Sexp<'a>],
+    args: &'p [Sexp<'a>],
+}
+
+/// Reads what follows a step's name.
+fn step_parts<'p, 'a>(items: &'p [Sexp<'a>]) -> Result<StepParts<'p, 'a>, Why> {
+    let mut parts = StepParts {
+        conclusion: None,
+        rule: "",
+        premises: &[],
+        args: &[],
+    };
+    let mut rest = items;
+    if let [first, others @ ..] = rest
+        && first.word() != Some(":rule")
+    {
+        parts.conclusion = Some(first);
+        rest = others;
+    }
+    loop {
+        match rest {
+            [] => return Ok(parts),
+            [Sexp::Word(":rule"), Sexp::Word(rule), others @ ..] => {
+                parts.rule = rule;
+                rest = others;
+            }
+            [Sexp::Word(":premises"), Sexp::List(premises), others @ ..] => {
+                parts.premises = premises;
+                rest = others;
+            }
+            [Sexp::Word(":args"), Sexp::List(args), others @ ..] => {
+                parts.args = args;
+                rest = others;
+            }
+            _ => return Err(Why::Malformed),
+        }
+    }
+}
+
+impl<'a> Translation<'a> {
+    fn line(&mut self, sexp: &Sexp<'a>) -> Result<(), Why> {
+        write_sexp(sexp, &mut self.out, DepthLeft::of(RECURSION))?;
+        self.out.push('\n');
+        Ok(())
+    }
+
+    fn command(&mut self, command: &Sexp<'a>) -> Result<(), Why> {
+        match command.list().ok_or(Why::Malformed)? {
+            // The question declares its names, and nothing a proof says can add one.
+            [
+                Sexp::Word("declare-sort" | "declare-const" | "declare-fun" | "declare-datatypes"),
+                ..,
+            ] => Ok(()),
+            [Sexp::Word("define"), Sexp::Word(name), Sexp::List(params), body] if params.is_empty() => {
+                self.define(name, body)
+            }
+            [Sexp::Word(kind @ ("assume" | "assume-push")), Sexp::Word(name), fact] => {
+                let word = if *kind == "assume" { "assume" } else { "suppose" };
+                let fact = self.term(fact, DepthLeft::of(RECURSION))?;
+                self.line(&Sexp::List(vec![Sexp::Word(word), Sexp::Word(name), fact]))
+            }
+            [Sexp::Word("step"), Sexp::Word(name), rest @ ..] => {
+                let parts = step_parts(rest)?;
+                let mut premises = Vec::new();
+                premises.extend_from_slice(parts.premises);
+                let mut args = Vec::new();
+                for arg in parts.args {
+                    args.push(self.argument(arg)?);
+                }
+                let mut line = vec![
+                    Sexp::Word("step"),
+                    Sexp::Word(name),
+                    Sexp::Word(parts.rule),
+                    Sexp::List(premises),
+                    Sexp::List(args),
+                ];
+                if let Some(conclusion) = parts.conclusion {
+                    line.push(self.term(conclusion, DepthLeft::of(RECURSION))?);
+                }
+                self.line(&Sexp::List(line))
+            }
+            [Sexp::Word("step-pop"), Sexp::Word(name), rest @ ..] => {
+                let parts = step_parts(rest)?;
+                let ("scope", [premise]) = (parts.rule, parts.premises) else {
+                    return Err(Why::Unsupported);
+                };
+                self.line(&Sexp::List(vec![
+                    Sexp::Word("discharge"),
+                    Sexp::Word(name),
+                    premise.clone(),
+                ]))
+            }
+            _ => Err(Why::Unsupported),
+        }
+    }
+
+    fn define(&mut self, name: &'a str, body: &Sexp<'a>) -> Result<(), Why> {
+        if let Some([Sexp::Word("@list"), items @ ..]) = body.list() {
+            self.lists.insert(name, items.to_vec());
+            return Ok(());
+        }
+        if let Some([Sexp::Word("@var"), Sexp::Quoted(var), sort]) = body.list() {
+            self.vars.insert(name, (var, sort.clone()));
+        }
+        let body = self.term(body, DepthLeft::of(RECURSION))?;
+        self.line(&Sexp::List(vec![Sexp::Word("let"), Sexp::Word(name), body]))
+    }
+
+    /// A step's argument: a list the proof named or wrote, or a term.
+    fn argument(&self, arg: &Sexp<'a>) -> Result<Sexp<'a>, Why> {
+        if let Sexp::Word(name) = arg
+            && let Some(items) = self.lists.get(name)
+        {
+            return self.list_argument(items);
+        }
+        if let Some([Sexp::Word("@list"), items @ ..]) = arg.list() {
+            return self.list_argument(items);
+        }
+        self.term(arg, DepthLeft::of(RECURSION))
+    }
+
+    fn list_argument(&self, items: &[Sexp<'a>]) -> Result<Sexp<'a>, Why> {
+        let mut list = vec![Sexp::Word("list")];
+        for item in items {
+            list.push(self.term(item, DepthLeft::of(RECURSION))?);
+        }
+        Ok(Sexp::List(list))
+    }
+
+    fn term(&self, sexp: &Sexp<'a>, depth: DepthLeft) -> Result<Sexp<'a>, Why> {
+        let Sexp::List(items) = sexp else {
+            return Ok(sexp.clone());
+        };
+        let below = depth.deeper()?;
+        match items.as_slice() {
+            [Sexp::Word("@var"), Sexp::Quoted(name), sort] => {
+                Ok(Sexp::List(vec![Sexp::Word("var"), Sexp::Word(name), sort.clone()]))
+            }
+            [Sexp::Word("@purify"), of] => Ok(Sexp::List(vec![Sexp::Word("purify"), self.term(of, below.child())?])),
+            [Sexp::Word("@quantifiers_skolemize"), of, index] => Ok(Sexp::List(vec![
+                Sexp::Word("witness"),
+                self.term(of, below.child())?,
+                index.clone(),
+            ])),
+            [Sexp::Word(quantifier @ ("forall" | "exists")), binder, body] => Ok(Sexp::List(vec![
+                Sexp::Word(quantifier),
+                self.binder(binder)?,
+                self.term(body, below.child())?,
+            ])),
+            _ => {
+                let mut translated = Vec::new();
+                for item in items {
+                    translated.push(self.term(item, below.child())?);
+                }
+                Ok(Sexp::List(translated))
+            }
+        }
+    }
+
+    /// A quantifier's variables, written `((x Sort) ..)`. The solver writes them as a list it may have
+    /// named, of variables it may have named.
+    fn binder(&self, binder: &Sexp<'a>) -> Result<Sexp<'a>, Why> {
+        let items = match binder {
+            Sexp::Word(name) => self.lists.get(name).ok_or(Why::Unsupported)?.as_slice(),
+            _ => match binder.list() {
+                Some([Sexp::Word("@list"), items @ ..]) => items,
+                _ => return Err(Why::Unsupported),
+            },
+        };
+        let mut bound = Vec::new();
+        for item in items {
+            let (name, sort) = match (item, item.list()) {
+                (_, Some([Sexp::Word("@var"), Sexp::Quoted(name), sort])) => (*name, sort.clone()),
+                (Sexp::Word(named), _) => {
+                    let (name, sort) = self.vars.get(named).ok_or(Why::Unsupported)?;
+                    (*name, sort.clone())
+                }
+                _ => return Err(Why::Unsupported),
+            };
+            bound.push(Sexp::List(vec![Sexp::Word(name), sort]));
+        }
+        Ok(Sexp::List(bound))
+    }
+}

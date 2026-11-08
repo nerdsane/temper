@@ -1,0 +1,11 @@
+wrong: the search stores up to twice its budget
+must-break: searchLevels_is_true searchLevels_keeps_to_budget
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -104,5 +104,5 @@
+       | 0 => ⟨.hitDepthBound, depth, visited⟩
+       | levelsLeft + 1 =>
+-        if maxStates < visited.length + (nextLevel sys store seen frontier).2.length then
++        if maxStates + maxStates < visited.length + (nextLevel sys store seen frontier).2.length then
+           ⟨.ranOutOfBudget, depth, visited⟩
+         else
