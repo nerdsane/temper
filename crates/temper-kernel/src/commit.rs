@@ -11,13 +11,15 @@
 //!
 //! That row is the whole move. The timers it arms or cancels are set in the same transaction and are in the
 //! row, so the seam's timer is never without its commit. Its intents and messages are only in the row, and
-//! whoever delivers them reads them there. A machine is made with the app's transition table, so a host that
-//! makes machines by `Default` wraps this in a type that knows its table.
+//! whoever delivers them reads them there. A timer's fire is a move too: one row, under the identity and the
+//! key its arming stored, and that row says the arming is spent, so neither it nor any later row names that
+//! timer as next due. A machine is made with the app's transition table, so a host that makes machines by
+//! `Default` wraps this in a type that knows its table.
 //!
 //! What other units build on this: a key dedups nothing yet (S-COMMIT-03), a commit holds no claim yet
-//! (S-COMMIT-04), nothing delivers a follow-on yet (S-WORK-05), of the causes only a timer's fire reaches
-//! [`MoveMachine::run_move`] from the host, and a refused kernel move takes no declared path, is charged no
-//! budget and keeps no count (S-WORK-09).
+//! (S-COMMIT-04), nothing delivers a follow-on yet (S-WORK-05), of the follow-ons only a timer's fire reaches
+//! the machine from the host, and a refused kernel move takes no declared path, is charged no budget and keeps
+//! no count (S-WORK-09).
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -76,7 +78,8 @@ pub struct MoveRequest {
     pub input: Vec<(String, Value)>,
     /// Who it runs as, from the credential the door verified.
     pub principal: Principal,
-    /// The caller's idempotency key, which the commit keeps (S-COMMIT-03).
+    /// The caller's idempotency key, or a follow-on's, fixed by the commit that armed it. The commit keeps
+    /// it (S-COMMIT-03), as the one kind or the other by the move's cause.
     pub key: String,
     /// The request's trace context as it came in, which the commit keeps.
     pub trace_context: Vec<u8>,
@@ -140,6 +143,15 @@ impl MoveRequest {
             trace_context,
             platform_positions,
         })
+    }
+
+    /// The key this move's commit keeps: only a request's is a caller's, so no caller can send a follow-on's.
+    fn commit_key(&self, cause: Cause) -> CommitKey {
+        if cause == Cause::Request {
+            CommitKey::Caller(self.key.clone())
+        } else {
+            CommitKey::Kernel(self.key.clone().into_bytes())
+        }
     }
 }
 
@@ -456,6 +468,8 @@ pub struct CommitRecord {
     pub trace_context: Vec<u8>,
     /// A refused kernel move's typed outcome, journaled with its cause, and it wrote nothing.
     pub refused: Option<RefusedFor>,
+    /// The timer whose arming this commit's fire spent, refused or not.
+    pub fired: Option<Name>,
 }
 
 fn cause_tag(cause: Cause) -> u8 {
@@ -538,6 +552,13 @@ impl CommitRecord {
             }
             None => out.push(0),
         }
+        match &self.fired {
+            Some(timer) => {
+                out.push(1);
+                put_text(timer.as_str(), &mut out);
+            }
+            None => out.push(0),
+        }
         Ok(out)
     }
 
@@ -582,6 +603,7 @@ impl CommitRecord {
         } else {
             None
         };
+        let fired = if reader.present()? { Some(reader.name()?) } else { None };
         reader.finished()?;
         Ok(Self {
             position,
@@ -598,6 +620,7 @@ impl CommitRecord {
             next_due,
             trace_context,
             refused,
+            fired,
         })
     }
 }
@@ -671,6 +694,7 @@ impl LogSoFar {
             let changes = timer_changes(&commit.follow_ons).ok_or_else(|| {
                 MachineError(format!("the commit at {} holds a timer no seam takes", commit.position))
             })?;
+            log.spend_arming(commit.fired.as_ref());
             log.follow_timers(&changes);
             for written in &commit.written {
                 log.records = log
@@ -680,6 +704,13 @@ impl LogSoFar {
             log.last_time = Some(commit.commit_time);
         }
         Ok(log)
+    }
+
+    /// A fire spends its timer's arming before anything its move arms, which may be that timer again.
+    fn spend_arming(&mut self, fired: Option<&Name>) {
+        if let Some(timer) = fired {
+            self.timers.remove(timer);
+        }
     }
 
     fn follow_timers(&mut self, changes: &[TimerChange<'_>]) {
@@ -800,12 +831,13 @@ impl MoveMachine {
     }
 
     /// The move a timer fires, which is its payload: the timer's declared action on the record that armed it,
-    /// as the identity stored when it was armed.
+    /// as the identity stored when it was armed, under a key of its arming, which is one position of this log
+    /// and one timer, so no two armings share it and no retry works it out again.
     fn fire_of(
         &self,
         timer: &Name,
         input: &BTreeMap<Name, Value>,
-        armed_by: &MoveRequest,
+        (armed_at, armed_by): (u64, &MoveRequest),
     ) -> Result<MoveRequest, MachineError> {
         let Some(declared) = self.table.app().timer(timer) else {
             return Err(MachineError(format!("{} is not a declared timer", timer.as_str())));
@@ -818,7 +850,7 @@ impl MoveMachine {
                 .map(|(key, value)| (String::from(key.as_str()), value.clone()))
                 .collect(),
             principal: armed_by.principal.clone(),
-            key: String::new(),
+            key: format!("fire/{armed_at}/{}", timer.as_str()),
             trace_context: armed_by.trace_context.clone(),
             platform_positions: Vec::new(),
         })
@@ -831,7 +863,19 @@ impl MoveMachine {
         cause: Cause,
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
+        self.commit_move(request, cause, None, txn)
+    }
+
+    /// One move as one append, and if it is a timer's fire, that timer's arming spent in the same row.
+    fn commit_move(
+        &mut self,
+        request: &MoveRequest,
+        cause: Cause,
+        fired: Option<&Name>,
+        txn: &mut impl Txn,
+    ) -> Result<MoveReply, MachineError> {
         let mut log = LogSoFar::read(txn)?;
+        log.spend_arming(fired);
         let commit_time = log.commit_time(txn.now());
         let position = log.next_position;
         let mut commit = CommitRecord {
@@ -841,7 +885,7 @@ impl MoveMachine {
             principal: request.principal.clone(),
             commit_time: commit_time.clone(),
             written: Vec::new(),
-            key: CommitKey::Caller(request.key.clone()),
+            key: request.commit_key(cause),
             bundle: self.serving.bundle.clone(),
             control_position: self.serving.control_position,
             platform_positions: request.platform_positions.clone(),
@@ -849,6 +893,7 @@ impl MoveMachine {
             next_due: log.next_due(),
             trace_context: request.trace_context.clone(),
             refused: None,
+            fired: fired.cloned(),
         };
         let reply = match self.decide(request, cause, &commit_time, &log.records) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
@@ -870,7 +915,7 @@ impl MoveMachine {
                             input,
                             ..
                         } => {
-                            let fires = self.fire_of(timer, input, request)?.to_bytes()?;
+                            let fires = self.fire_of(timer, input, (position, request))?.to_bytes()?;
                             txn.set_timer(timer.as_str(), *deadline_ms, &fires, 0)?;
                         }
                         TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
@@ -906,6 +951,7 @@ impl MoveMachine {
             next_due: log.next_due(),
             trace_context: Vec::new(),
             refused: None,
+            fired: None,
         };
         txn.put(&log_key(position), &commit.to_row()?)?;
         Ok(MoveReply::Applied { position })
@@ -927,10 +973,11 @@ impl ActorMachine for MoveMachine {
         Ok(reply.to_bytes())
     }
 
-    /// A timer's payload is the move it fires.
+    /// A timer's payload is the move it fires, and the row that move commits spends the timer's arming.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         let request = MoveRequest::from_bytes(&timer.payload)?;
-        self.run_move(&request, Cause::TimerFire, txn)?;
+        let fired = Name::parse(&timer.name)?;
+        self.commit_move(&request, Cause::TimerFire, Some(&fired), txn)?;
         Ok(())
     }
 }
