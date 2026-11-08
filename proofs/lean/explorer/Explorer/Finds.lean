@@ -323,13 +323,15 @@ theorem search_keeps_to_bytes_budget (bounds : Bounds) :
 theorem enables_iff {actionOf : Move → Action} {state : State} {action : Action} :
     enables sys actionOf state action = true ↔
       ∃ move after, actionOf move = action ∧ Step sys state move after := by
-  simp only [enables, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists,
-    Step]
+  unfold enables
+  rw [List.any_eq_true]
   constructor
-  · rintro ⟨move, listed, same, after, step⟩
-    exact ⟨move, after, same, listed, step⟩
+  · rintro ⟨move, listed, isEnabled⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at isEnabled
+    obtain ⟨after, step⟩ := Option.isSome_iff_exists.mp isEnabled.2
+    exact ⟨move, after, isEnabled.1, listed, step⟩
   · rintro ⟨move, after, same, listed, step⟩
-    exact ⟨move, listed, same, after, step⟩
+    exact ⟨move, listed, by simp [same, step]⟩
 
 /-- What the line says of one action, in terms of the states the report stores. -/
 theorem mem_neverEnabled {report : Report State Move} {actionOf : Move → Action}

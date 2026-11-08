@@ -1,8 +1,8 @@
 wrong: a state may try only moves that cannot run
-must-break: one_order_keeps_a_violation
+must-break: one_order_keeps_a_violation_counting one_order_keeps_what_can_run_counting
 --- a/Explorer/OneOrder.lean
 +++ b/Explorer/OneOrder.lean
-@@ -61,5 +61,5 @@
+@@ -65,5 +65,5 @@
    /-- If anything can run, something tried can run. -/
    triesSomething : ∀ state move after, Step sys state move after →
 -    ∃ other next, tried state other = true ∧ Step sys state other next

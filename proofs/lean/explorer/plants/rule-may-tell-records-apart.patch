@@ -2,7 +2,7 @@ wrong: the rule need only stay broken under renaming, not ignore it
 must-break: rule_ignores_canon
 --- a/Explorer/Symmetry.lean
 +++ b/Explorer/Symmetry.lean
-@@ -41,5 +41,5 @@
+@@ -45,5 +45,5 @@
      Step sys (rename names before) (renameMove names move) (rename names after)
    /-- The rule can't tell renamed states apart. It may compare records, not single one out. -/
 -  rule_ignores_renaming : ∀ names state, bad (rename names state) = bad state
