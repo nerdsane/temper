@@ -49,15 +49,20 @@ What it gets instead is `delivery_questions_mean_the_rule_holds_while_nothing_gi
 asking about delivery alone, with its claim limited to runs with no give-up, as
 `every_open_invoice_settles_while_nothing_gives_up` shows. See "Findings" below.
 
+A move that arrives must not stop. Taking one count of milliseconds from another stops the move below zero, as
+the Rust step does, so each arriving action's question asks that it can't, and
+`an_arriving_move_that_can_stop_has_an_invalid_question` shows one that can. Each question about a move assumes
+the move goes through, so it asks nothing of one that stops.
+
 `Example` proves rules of all four kinds on one app and shows a false rule whose question is rightly
 invalid. `RealRuns` shows this is not empty: moves commit, a run makes any number of records, a run
 exists on which a waiting record arrives, and every rule kind can be false. It also pins `Meaning` on
 small runs: declared initial values, due times, armed inputs, outside answers, ends by each path, which
 record a follow-on moves, and that a refused move leaves everything as it was.
 
-48 planted bugs under `plants/` each break the proof or `RealRuns`. For 21 of them a witness also
-proves the main claim false under that bug, so no other proof could exist either. A 49th stays on
-the list because it is not caught: see below. The other 27 are bugs in `Meaning` a proof about rules
+52 planted bugs under `plants/` each break the proof or `RealRuns`. For 22 of them a witness also
+proves the main claim false under that bug, so no other proof could exist either. A 53rd stays on
+the list because it is not caught: see below. The other 30 are bugs in `Meaning` a proof about rules
 need not notice, or that would leave it empty, and they break `RealRuns`, which imports no such proof. The
 author of the proof wrote these plants, six of them from what a reviewer's audit got through, so they
 have had no independent round of their own.
@@ -67,10 +72,11 @@ every gate run.
 
 `checks/49-lean-meaning` is decision 51's comparison. Apps in this model's part of the IR, which the real
 loader admits, and steps on them go through the real Rust step and through `Meaning`, and after every step
-the two must print the same records and the same queued follow-ons. Five bugs planted in `Meaning` must each
-make them differ. It compares one move at a time. No Rust delivers a follow-on yet, so which move a row's end
-leads to is the sample program's reading of SPEC, written once more, and that half compares two readings.
-It says nothing of what this model leaves out, and it samples: a difference no sample reaches stays unseen.
+the two must print the same records, the same queued follow-ons and the same moves that could not run. Eight
+bugs planted in `Meaning` must each make them differ. It compares one move at a time. No Rust delivers a follow-on
+yet, so which move a row's end leads to is the sample program's reading of SPEC, written once more, and that half
+compares two readings. It says nothing of what this model leaves out, and it samples: a difference no sample
+reaches stays unseen.
 
 ## What is assumed
 
@@ -101,24 +107,33 @@ It says nothing of what this model leaves out, and it samples: a difference no s
   S-EVOLVE-15's default of holding an app is another matter: its timers wait for a release, and nothing
   exempts a rule meanwhile. So a liveness rule proven here says nothing of a run on which an app stays
   held. With no held row the two predicates should agree, and nothing proves that.
-- For a liveness rule, the move a path names commits if its status and guard allow it. A move is refused
-  here only for those two, so `ending_action_arrives` shows only that it is not refused for them. The real
-  kernel can also refuse it for a reached budget or chain bound (S-WORK-09), at the door at fire time
-  (S-AUTH-06), or by a run-time rule check (S-VERIFY-06). A fire or an intent refused so writes no record,
-  which is the step `.giveUp` here, and a message or a call refused so takes a declared path, which is too.
-  If the move on that path is itself refused so, the follow-on is over and the record may still be waiting,
-  and that is no step here, so such a run is not one this proof covers. This comes from reading the
-  definitions against SPEC, not from a run.
+- For a liveness rule, the move a path names commits if its status and guard allow it and nothing it evaluates
+  stops on a count below zero. A move is refused here only for those, so `ending_action_arrives` shows only
+  that it is not refused for them. The real kernel can also refuse it for a reached budget or chain bound
+  (S-WORK-09), at the door at fire time (S-AUTH-06), by a run-time rule check or a rule it could not read
+  (S-VERIFY-06, `RuleUnreadable`), or because evaluating it passed the step's own limits on an expression's
+  depth and a move's work (`StepError::Limit`, which is also `Refusal::CouldNotRun`). A fire or an intent
+  refused so writes no record, which is the step `.giveUp` here, and a message or a call refused so takes a
+  declared path, which is too. If the move on that path is itself refused so, the follow-on is over and the
+  record may still be waiting, and that is no step here, so such a run is not one this proof covers. This comes
+  from reading the definitions against SPEC, not from a run. The rest of `StepError` the loader rules out, for
+  the part of the IR modeled here, which also comes from reading.
 - The loader's checks: one effect per field, fields of the declared types, status names that exist, a
-  first move that sets every field with no declared initial value, and a first move that reads no record.
-  A row here gives every field a value, so nothing here refuses any of those.
+  first move that sets every field with no declared initial value, a first move that reads no record, and no
+  literal count below zero. A row here gives every field a value, so nothing here refuses any of those.
+- That a subtraction of counts lowers to `minusCount`. A time and a count are `.int` here, so nothing here tells
+  a count from an integer, and an app written with `minus` on a count would not stop. Nothing lowers the IR to
+  this model yet. The comparison's samples write each one by hand, in both forms.
 
-For a safety rule, runs here are wider than real runs in four ways, which only makes a proof harder: a
+For a safety rule, runs here are wider than real runs in five ways, which only makes a proof harder: a
 move may carry any `now`, time going back included; follow-ons end in any order; any action may be
-called by anyone, with any input, since policy is not modeled; and nothing but its status or guard
-refuses a move. So a rule that is true only because time moves forward, or because of who may call, is
-not provable here. The last of those four is not harmless for a liveness rule, as said above: a liveness
-proof here counts on a move going through that a real run could refuse.
+called by anyone, with any input, since policy is not modeled; a stored count or an input may hold a number below
+zero, which is a value a question allows and no run reaches; and nothing but its status, its guard or a count
+below zero refuses a move. So a rule that is true only because time moves forward, or because of who may call, is
+not provable here. The last of those five is not harmless for a liveness rule, as said above: a liveness
+proof here counts on a move going through that a real run could refuse. A rule's own expression reads here as its
+value, even where it would stop on a count below zero: the real rule check would refuse that move as
+`RuleUnreadable`, and this is no claim about that check.
 
 ## What is not done
 
@@ -142,8 +157,13 @@ proof here counts on a move going through that a real run could refuse.
   - A leads-to outline there is a list of states. Here it names one follow-on and the actions that arrive.
   - A liveness rule there is any expression over whole tables. Here it is one "there is" or "every" over
     one record type, and only the first gets questions.
-  - A message's outcome here returns as a later move with a blank input. No Rust delivers one yet, so that is
-    a reading of S-WORK-05 and S-MODULE-06. A liveness rule can't lean on a message: its outcome is two hops.
+  - A message's outcome here returns as a later move with a blank input, which means nothing was given. No Rust
+    delivers one yet, so that is a reading of S-WORK-05 and S-MODULE-06. The real input check has no lenient mode
+    (S-IR-06): given nothing, it refuses an action that declares a key as `Missing`, so the blank row is right
+    only for an action with no keys, and an app whose message path names any other never takes that path. The
+    loader admits such an app, since `check_paths` in `loader_checks.rs` does not read a path action's schema,
+    and this model has no input schema to refuse it with. So the comparison's message paths name only actions with
+    no keys. A liveness rule can't lean on a message: its outcome is two hops.
   - Helper facts and proof steps are lists there, and here each rule has at most one helper per record.
   - Created and updated stamps, and `Field.initial` as a field's own: here a first move's action carries
     the whole row it starts from, so two first moves on one type could differ, which only widens the model.
