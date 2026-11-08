@@ -34,7 +34,7 @@ pub const THIS_RELEASE: Versions = Versions {
 
 /// The hash of this release's rule table. Admission won't run unless it is its checker's, so a table that
 /// changes can't keep the old key: move `proof_checker` with this.
-pub const PROOF_CHECKER_TABLE: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+pub const PROOF_CHECKER_TABLE: &str = "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674";
 
 /// What a verdict is held under.
 #[derive(Clone, Debug, PartialEq, Eq)]
