@@ -23,8 +23,9 @@ pub use target::{ParseRefused, Scheme, Target};
 
 /// A destination that passed the client's one parse. A [`Target`]'s fields are private to this module,
 /// so the compiler holds everything outside it to what it offers, and it offers only [`Target::parse`].
-/// Nothing here builds or changes a target but the parse: `checks/43-one-way-out` holds that. A path a
-/// module supplies joins its destination as text, and the whole goes through the parse.
+/// Nothing here builds or changes a target but the parse. A path a module supplies joins its destination
+/// as text, and the whole goes through the parse. `checks/one-way-out/held.rs` holds this module word for
+/// word, and a change here changes that in the same commit.
 mod target {
     use core::net::{Ipv4Addr, Ipv6Addr};
 
@@ -325,7 +326,8 @@ impl Client {
     }
 
     /// The client's one connect check. Every address the name gives must pass before any is dialled,
-    /// and the connection must have reached the address that passed.
+    /// and the connection must have reached the address that passed. `checks/one-way-out/held.rs` holds
+    /// this, `check_address` and `is_same_place` word for word, and a change here changes that too.
     async fn connect(&self, target: &Target, bounds: Bounds) -> Result<Box<dyn Stream>, ClientError> {
         let addresses = self
             .network
