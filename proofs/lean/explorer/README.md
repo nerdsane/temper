@@ -152,10 +152,10 @@ This is from reading `crates/temper-check/src/explorer/` at the commit that last
 |---|---|
 | `search`, `searchLevels` | `Walk::run_levels` |
 | `keepNew`, `nextLevel` | `Walk::next_level`, `StateStore::insert` |
-| `budgetRunOut` | The check on `Inserted::New` in `next_level`, then the bytes check in `run_levels`. Not the check on moves tried: see below. |
+| `budgetRunOut` | The check on `Inserted::New` in `next_level`, then the bytes check in `run_levels`. Not the check on moves tried, or the bytes read at a kept refused send: see below. |
 | `Bounds` | `SearchLimits` |
 | `Ending`, `BudgetKind`, `Defect` | `Ending`, `BudgetKind`, `Defect`. Lean has fewer of each: see below. |
-| `Store.bytes` | `Walk::stored_bytes`, which outside a liveness search is `StateStore::stored_bytes` |
+| `Store.bytes` | `Walk::stored_bytes`, which with no graph and no refused send kept is `StateStore::stored_bytes` |
 | `System.canonically` | `Walk::canonicalize` |
 | `undoRenamings`, `brokenRun` | `Walk::real_run`, `Walk::broken_run` |
 | `explore` | `search` with `Shortcut::Renaming`, and with `noRenaming` for `Shortcut::None` |
@@ -187,6 +187,7 @@ The first two are places where the Rust keeps to SPEC and Lean is behind it.
 | **Counts each move tried** against `max_states`, as S-VERIFY-04 counts each assignment of an action's inputs as an explored state. | Counts only new states. | The Rust can run out sooner, naming the same budget, so it refuses and never reports a false clean. But `search_finds_a_violation_within_its_bounds`, `search_visits_every_state_within_its_bounds`, `search_decides_a_finite_system` and what rests on them don't carry over as stated: room for the states isn't room for the moves. Nor does `BudgetKind.IsOver` for `maxStates`: the Rust can run out with nothing new in the next level. What a report claims it stored should carry over, and `search_keeps_to_budget`, since the Rust stops no later. |
 | **Refuses an action past its budget** before anything runs, as `AssignmentsPastBudget`. | Has no such ending. | The same way round: the Rust refuses where Lean would run. |
 | **Refused sends.** `SendRefused` takes the place of an ending that found nothing, and a refused run that doesn't replay makes any ending a checker defect. `refused_sends` lists the runs, and `search_sends` searches the whole state set for sends no rule's search reached. | Its step refuses a move or doesn't. It has no send, and only a violation's run is replayed. | Not modelled. |
+| **A kept refused send spends bytes**, though it is a state seen again: the list's entry and the run the report will hold count from when it is kept, and the budget is read there too, in the middle of a level. | A state seen again spends nothing, and `Store.bytes` reads only the store. | The Rust can run out sooner, naming the same budget, so it refuses and never reports a false clean. A level with nothing new can stop it. `Store.RoomForBytes`, and the theorems resting on it, don't carry over to a search that keeps refused sends. |
 | **Stops at the first** new state over `max_states`. | Counts the whole level. | The same ending, depth and states, as `budgetRunOut`'s comment says and the comparison shows. The report's `generated`, `tried` and `stored_bytes`, and the store past what it claims, include the level it left unfinished, and none of them is modelled. |
 | **Saturates** its counts at `u64`, and at `u32` for a state's index and a move's ordinal. | Doesn't. | Past those it's `StoreFull` or a defect at replay. Not modelled. |
 | **Stores can fail**, and states can fail to decode. | Its store can't. | See "Stores that fail" below. |
@@ -206,7 +207,7 @@ The first two are places where the Rust keeps to SPEC and Lean is behind it.
 - **Many workers.** Only the sequential search is modelled, as S-VERIFY-04's core is. The shell that merges many searches isn't.
 - **A search that chooses as it goes.** `tried` is a fixed function of the state, so a search deciding what to defer from what it has already seen isn't directly covered.
 - **What it prints.** The report's text, the bounds it lists and its counts, `generated`, `stored_bytes` and the bytes per state it works out, aren't modelled. `Report.IsTrue` takes the bounds from outside the report.
-- **Cost.** There's no claim about speed or memory. Since `Store.bytes` can be any function, the bytes budget is proven to stop the search when that count says so, and nothing is said about what a real store costs.
+- **Cost.** There's no claim about speed or memory. Since `Store.bytes` can be any function, the bytes budget is proven to stop the search when that count says so, and nothing is said about what a real store costs. `checks/48-explorer-search` holds the count to what the report's refused sends hold, and on two fixtures of its own the heap to under twice the budget. The count leaves out what a list reserved past its length, a move's own heap (`size_of` sees only the move itself, and no fixture's move has any), and the one run an ending holds. The states and the graph are read only at the end of a level, as Lean's search reads them, so one wide level can go past the budget before it stops.
 - **The other references.** Decision 53's comparisons with Stateright and TLC, and decision 54's use of Lean as a reference, aren't here.
 
 ## Planted bugs
