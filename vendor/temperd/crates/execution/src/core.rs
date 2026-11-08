@@ -335,6 +335,7 @@ struct Slot {
     last_turn: Turn,
     /// It stays loaded, however long it is idle.
     pinned: bool,
+    last_seq: u64,
     /// It goes as soon as it is idle, however long that has been.
     let_go: bool,
 }
@@ -366,6 +367,7 @@ impl Slot {
             last_turn: Turn::None,
             pinned: false,
             let_go: false,
+            last_seq: 0,
         }
     }
     /// Nothing about timers carries over to another activation.
@@ -1289,6 +1291,18 @@ impl Execution {
         };
         let (reply, sends) = run.returned.unwrap_or_default();
         let message = run.message;
+        let wrote_nothing = seq == s.last_seq && sends.is_empty();
+        s.last_seq = seq;
+        if wrote_nothing && let Some(message) = message {
+            s.idle_since_ms = now_ms;
+            self.out.push(Effect::Reply {
+                message,
+                outcome: Outcome::Ok(reply),
+            });
+            self.finish_part(now_ms, work, Part::Disk);
+            self.try_start(now_ms, &actor);
+            return;
+        }
         if log_frames != s.log_frames {
             s.log_resettable = false;
         }
