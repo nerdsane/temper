@@ -91,6 +91,7 @@ import Explorer
 #print axioms Explorer.Examples.wrong_undoing_is_refused_as_a_defect
 #print axioms Explorer.Examples.bytes_budget_stops_with_states_to_spare
 #print axioms Explorer.Examples.bytes_budget_can_hide_a_violation
+#print axioms Explorer.Examples.search_finds_this_violation_with_bytes_counted
 #print axioms Explorer.Examples.states_budget_names_itself
 #print axioms Explorer.Examples.start_over_budget_with_nothing_new_is_exhausted
 #print axioms Explorer.Examples.one_before_two_meets_no_all_shortcuts_theorem
