@@ -3,14 +3,19 @@
 //! fact = "every answered write is in every later restore"
 //!
 //! Whenever a holder's database is ready after a restore, it holds every write answered from an
-//! earlier epoch. At the end every node dies, and fresh holders must still hold them all. A reply
-//! whose write never landed fails here, whatever made it not land.
-use super::kit::{Condition, is_up, run_through, run_until, start, verdict};
+//! earlier epoch. A write's answer waits while its upload is held back, since a restore then would not
+//! hold it. At the end every node dies, and fresh holders must still hold them all. A reply whose write
+//! never landed fails here, whatever made it not land.
+use super::kit::{Condition, is_up, quiesce, run_through, run_until, settle, start, upload_from, verdict};
 use crate::Ending;
 use crate::sample::{Sample, ids, request, request_id};
 use crate::workload::Writes;
 use std::collections::BTreeMap;
 use temper_sim::{Event, Failure, Request, Scenario, Schedule, Sim, Step, World};
+
+const HELD_BACK: &str = "held-back";
+const FIRST: u64 = 1;
+const UPLOAD_HELD: u64 = 2;
 
 #[derive(Default)]
 struct Survive {
@@ -22,6 +27,13 @@ struct Survive {
     answered: BTreeMap<String, BTreeMap<u64, u64>>,
     /// How many restores had an answered write to look for.
     checked: u64,
+    /// The node that restored each actor last.
+    holders: BTreeMap<String, u64>,
+}
+impl Survive {
+    fn was_answered(&self, actor: &str, id: u64) -> bool {
+        self.answered.get(actor).is_some_and(|writes| writes.contains_key(&id))
+    }
 }
 impl Scenario for Survive {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
@@ -56,6 +68,7 @@ impl Scenario for Survive {
                 }
             }
             Event::Restored { node, actor, epoch } => {
+                self.holders.insert(actor.clone(), *node);
                 let Some(view) = world.nodes().into_iter().find(|n| n.id() == *node) else {
                     return Ok(());
                 };
@@ -84,8 +97,42 @@ impl Scenario for Survive {
     }
 }
 
-fn script(sim: &mut Sim<Sample>, condition: Condition, checks: &mut Survive) -> Result<(), Failure> {
+/// A quiet holder takes a write with what it uploads held back. Its answer must wait, since a restore now
+/// would not hold it, and must come once the upload goes.
+fn answer_waits_for_its_upload(sim: &mut Sim<Sample>, checks: &mut Survive) -> Result<Result<(), String>, Failure> {
+    let up = quiesce(sim, checks)?;
+    let Some(asker) = up.first().copied() else {
+        return Ok(Err("no node was up: nothing tested".to_owned()));
+    };
+    sim.send(asker, HELD_BACK, &request("add", FIRST), checks)?;
+    settle(sim, &up, checks, |checks| checks.was_answered(HELD_BACK, FIRST))?;
+    let holder = checks.holders.get(HELD_BACK).copied().filter(|node| up.contains(node));
+    let (true, Some(holder)) = (checks.was_answered(HELD_BACK, FIRST), holder) else {
+        return Ok(Err("a quiet holder never answered a write: nothing tested".to_owned()));
+    };
+    sim.send(holder, HELD_BACK, &request("add", UPLOAD_HELD), checks)?;
+    sim.drive(checks, |step| !upload_from(holder, step), |_| false)?;
+    if checks.was_answered(HELD_BACK, UPLOAD_HELD) {
+        return Ok(Err(format!(
+            "write {UPLOAD_HELD} was answered with its upload held back, so a restore now would not hold it"
+        )));
+    }
+    sim.drive(checks, |_| true, |_| false)?;
+    settle(sim, &up, checks, |checks| checks.was_answered(HELD_BACK, UPLOAD_HELD))?;
+    if !checks.was_answered(HELD_BACK, UPLOAD_HELD) {
+        return Ok(Err(format!(
+            "with its upload let go, write {UPLOAD_HELD} was never answered"
+        )));
+    }
+    Ok(Ok(()))
+}
+
+fn script(sim: &mut Sim<Sample>, condition: Condition, checks: &mut Survive) -> Result<Result<(), String>, Failure> {
     run_through(sim, condition, checks)?;
+    let waited = answer_waits_for_its_upload(sim, checks)?;
+    if waited.is_err() {
+        return Ok(waited);
+    }
     checks.writes = None;
     checks.checked = 0;
     for node in [1, 2, 3] {
@@ -93,7 +140,8 @@ fn script(sim: &mut Sim<Sample>, condition: Condition, checks: &mut Survive) -> 
             sim.apply(Step::Crash(node), checks)?;
         }
     }
-    run_until(sim, checks, |checks, _| checks.checked > 0).map(|_| ())
+    run_until(sim, checks, |checks, _| checks.checked > 0)?;
+    Ok(Ok(()))
 }
 
 pub fn run(seed: u64) -> Ending {
@@ -103,13 +151,18 @@ pub fn run(seed: u64) -> Ending {
         ..Survive::default()
     };
     let mut sim = start::<Sample>(seed, condition, condition.options(8_000));
-    let failure = script(&mut sim, condition, &mut checks).err();
-    let fact = if checks.answered.is_empty() {
-        Err("no write was answered: nothing tested".to_owned())
-    } else if checks.checked == 0 {
-        Err("after every node died, no restore looked for an answered write".to_owned())
-    } else {
-        Ok(())
+    let (failure, waited) = match script(&mut sim, condition, &mut checks) {
+        Ok(waited) => (None, waited),
+        Err(failure) => (Some(failure), Ok(())),
     };
+    let fact = waited.and_then(|()| {
+        if checks.answered.is_empty() {
+            Err("no write was answered: nothing tested".to_owned())
+        } else if checks.checked == 0 {
+            Err("after every node died, no restore looked for an answered write".to_owned())
+        } else {
+            Ok(())
+        }
+    });
     verdict(&sim, condition, failure, fact)
 }

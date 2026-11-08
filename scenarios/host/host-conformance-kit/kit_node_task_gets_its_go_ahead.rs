@@ -4,13 +4,15 @@
 //!
 //! Code on a node asks an actor through the transaction, from the node holding it and from another, as
 //! work outside any handler does to journal. Its answer is its go-ahead, so what it journaled must be
-//! durable by then: the holder dies at that moment, and the next holder must show it. A replaced holder's
-//! task gets no go-ahead from its own stale run, which the shared checks fail on the transition it does.
+//! durable by then: the go-ahead waits while the holder's upload is held back, the holder dies the moment
+//! it comes, and the next holder must show it. A replaced holder's task gets no go-ahead from its own
+//! stale run, which the shared checks fail on the transition it does.
 use super::kit::{
-    Condition, KitActor, Stale, StallAt, ask_from_a_node, is_up, new_actor_and_holder, run_until, soak, stall_a_holder,
-    start, up_nodes, verdict,
+    Condition, KitActor, Stale, StallAt, ask_from_a_node, is_up, new_actor_and_holder, run_until, settle, soak,
+    stall_a_holder, start, up_nodes, upload_from, verdict,
 };
 use crate::Ending;
+use crate::sample::request;
 use temper_sim::{Failure, Sim, Step};
 
 /// Far above any write of a run's, so that a task's row is its own.
@@ -35,9 +37,18 @@ fn go_ahead_survives(
         checks.quiet = false;
         return Ok(Err("no other node was up: nothing tested".to_owned()));
     };
-    let go_ahead = ask_from_a_node(sim, checks, asker, &actor, task)?;
+    sim.send(asker, &actor, &request("add", task), checks)?;
+    sim.drive(checks, |step| !upload_from(holder, step), |_| false)?;
+    if checks.answered.contains(&task) {
+        checks.quiet = false;
+        return Ok(Err(format!(
+            "code on node {asker} got its go-ahead from node {holder} before what it journaled was in the bucket"
+        )));
+    }
+    let up = up_nodes(&sim.world());
+    settle(sim, &up, checks, |checks| checks.ended.contains(&task))?;
     checks.quiet = false;
-    if !go_ahead {
+    if !checks.answered.contains(&task) {
         return Ok(Err(format!(
             "code on node {asker} asked the actor node {holder} holds and was never answered"
         )));

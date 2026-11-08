@@ -6,17 +6,14 @@
 //! nothing, and its answer must wait for the upload. Then a holder is replaced and wakes, and a read there
 //! must end as a typed unknown, whatever it saw.
 use super::kit::{
-    Condition, KitActor, Stale, StallAt, new_actor_and_holder, settle, soak, stall_a_holder, start, up_nodes, verdict,
+    Condition, KitActor, Stale, StallAt, new_actor_and_holder, settle, soak, stall_a_holder, start, up_nodes,
+    upload_from, verdict,
 };
 use crate::Ending;
 use crate::sample::request;
-use temper_sim::{Failure, IoId, Sim, Step};
+use temper_sim::{Failure, Sim};
 
 const ROUNDS: usize = 8;
-
-fn upload_from(node: u64, step: &Step) -> bool {
-    matches!(step, Step::Apply(IoId::Storage(request)) if request.process.node == node)
-}
 
 /// A read sees a write that is not durable yet. Its answer must wait until that write is.
 fn read_waits_for_what_it_saw(sim: &mut Sim<KitActor>, checks: &mut Stale) -> Result<Result<(), String>, Failure> {

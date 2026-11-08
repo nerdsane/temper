@@ -10,7 +10,7 @@ use crate::workload::{Writes, ending};
 use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
 use temper_sim::conformance::{KitFault, NodeEvent};
-use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
+use temper_sim::{Event, Failure, FaultKind, IoId, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 /// The least a commit's trip to the store costs under `Condition::SlowStore`.
 const SLOW_STORE_LEAST_MS: u64 = 170;
@@ -376,6 +376,11 @@ where
     sim.apply(Step::Resume(node), checks)?;
     sim.send(node, actor, body, checks)?;
     Ok(true)
+}
+
+/// What this node sends to the bucket's files, which a scenario holds back to see what waits for it.
+pub fn upload_from(node: u64, step: &Step) -> bool {
+    matches!(step, Step::Apply(IoId::Storage(request)) if request.process.node == node)
 }
 
 pub fn is_up(world: &World<'_>, node: u64) -> bool {
