@@ -1,1 +1,18 @@
 # Red
+
+One meaning (S-VERIFY-05). The real machine ran under the simulator at the commit below, where nothing yet ran the step over solver terms or the explorer's replay over a real app, and a machine told no watch what it decided. Each scenario failed on its own assertion. On `fixture_readings_match_the_key` the machine's own reading already matched the key on 30 seeds in a row, so what failed there is the replay.
+
+scenario=terms_and_values_agree_on_every_move seed=1 commit=922583874e07f6eaf62bc118e66f6f21ba6179cc assertion=transition 89: the machine answered 1 moves that reached the step, and the invariant compared 0
+scenario=a_second_meaning_fails_the_run seed=1 commit=922583874e07f6eaf62bc118e66f6f21ba6179cc assertion=a decrement that stops at 0 went uncaught over 8 seeds from 1, 0 moves compared
+scenario=fixture_readings_match_the_key seed=1 commit=922583874e07f6eaf62bc118e66f6f21ba6179cc assertion=the explorer's replay read 0 of 23 listed moves
+
+## For the builder
+
+Unfinished at that commit, for you to fill in: `compare_move` and `replay_moves` in `crates/temper-check/src/one_meaning.rs`; `MachineFrom::machine` handing `T::watch()` to its machine, and `MoveMachine` telling that watch each move it decides, with the records it decided on and what the step gave (`MoveWatch` in `crates/temper-kernel/src/commit.rs`).
+
+`fixture_readings_match_the_key` runs with duplicated messages off: with them on, a request ran twice and the key's next record no longer held, because a key dedups nothing yet (S-COMMIT-03). So nothing here compares a repeat under its key.
+
+## Not here
+
+- The policy encoding against Cedar, on every request: `temper-policy` and a policy request are not on main, so no scenario can compile against them without a second design of them. It waits on the policy-engine unit (C-07's default for a machine not yet built).
+- What a scenario can't run, since its binary takes nothing from the OS but its arguments and exit code: the official Quint simulator's reading of `fixture.qnt` against `fixture.key`, Quint traces and paths as Quint tests, the evaluator against a real solver, Stateright and TLC on the corpus, and Ethos and Logos. Those are gate checks.
