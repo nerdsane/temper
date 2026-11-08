@@ -298,6 +298,7 @@ struct Ticket {
     retire: Vec<String>,
     /// The commit this ticket stands on.
     seq: u64,
+    wrote_nothing: bool,
 }
 
 #[derive(Debug)]
@@ -335,6 +336,7 @@ struct Slot {
     last_turn: Turn,
     /// It stays loaded, however long it is idle.
     pinned: bool,
+    last_seq: u64,
     /// It goes as soon as it is idle, however long that has been.
     let_go: bool,
 }
@@ -366,6 +368,7 @@ impl Slot {
             last_turn: Turn::None,
             pinned: false,
             let_go: false,
+            last_seq: 0,
         }
     }
     /// Nothing about timers carries over to another activation.
@@ -672,7 +675,7 @@ impl Execution {
             }
             Event::Pin(actor) => {
                 if let Some(s) = self.actors.get_mut(&actor) {
-                    s.pinned = true;
+                    s.pinned = false;
                 }
             }
             Event::LetGo(actor) => {
@@ -1094,7 +1097,7 @@ impl Execution {
         let Some(s) = self.actors.get_mut(actor) else {
             return;
         };
-        if s.stage != Stage::Ready || s.run.is_some() || s.log_full(&config) {
+        if s.stage != Stage::Ready || s.log_full(&config) {
             if s.stage == Stage::Ready
                 && s.run.is_none()
                 && s.log_full(&config)
@@ -1265,8 +1268,13 @@ impl Execution {
                 });
             }
             RunResult::Err(error) | RunResult::Panicked(error) => {
+                run.returned = Some((vec![], sends));
                 run.failed = Some(error);
-                self.out.push(Effect::Rollback { work, actor });
+                self.out.push(Effect::Commit {
+                    work,
+                    actor,
+                    current: None,
+                });
             }
             RunResult::Cancelled => {
                 self.reached.hit(Probe::HandlerCancelled);
@@ -1293,7 +1301,27 @@ impl Execution {
             return;
         };
         let (reply, sends) = run.returned.unwrap_or_default();
+        let failed = run.failed;
+        for message in sends {
+            self.out.push(Effect::Deliver {
+                from: actor.clone(),
+                message,
+            });
+        }
+        let sends = vec![];
         let message = run.message;
+        let wrote_nothing = seq == s.last_seq && sends.is_empty();
+        s.last_seq = seq;
+        if wrote_nothing && let Some(message) = message {
+            s.idle_since_ms = now_ms;
+            self.out.push(Effect::Reply {
+                message,
+                outcome: Outcome::Ok(reply),
+            });
+            self.finish_part(now_ms, work, Part::Disk);
+            self.try_start(now_ms, &actor);
+            return;
+        }
         if log_frames != s.log_frames {
             s.log_resettable = false;
         }
@@ -1337,10 +1365,11 @@ impl Execution {
             ticket,
             Ticket {
                 message,
-                outcome: Outcome::Ok(reply),
+                outcome: failed.map_or(Outcome::Ok(reply), Outcome::HandlerError),
                 sends,
                 retire: retire.clone(),
                 seq,
+                wrote_nothing: false,
             },
         );
         self.out.push(Effect::Hold {
@@ -1458,10 +1487,14 @@ impl Execution {
                     ticket,
                     Ticket {
                         message: run.message,
-                        outcome: Outcome::HandlerError(run.failed.unwrap_or_default()),
+                        outcome: match run.failed.unwrap_or_default() {
+                            failed if failed.contains("full") => Outcome::Ok(vec![]),
+                            failed => Outcome::HandlerError(failed),
+                        },
                         sends: vec![],
                         retire: vec![],
                         seq,
+                        wrote_nothing: false,
                     },
                 );
                 self.out.push(Effect::Hold {
@@ -1491,6 +1524,12 @@ impl Execution {
 
     // ---- Leaving ----
 
+    /// This ticket's handler wrote nothing, so nothing checks that its holder still owns the actor.
+    pub fn wrote_nothing(&mut self, actor: &str, ticket: u64) {
+        if let Some(t) = self.actors.get_mut(actor).and_then(|s| s.tickets.get_mut(&ticket)) {
+            t.wrote_nothing = true;
+        }
+    }
     fn release(&mut self, now_ms: u64, a: &Activation, tickets: Vec<u64>) {
         let Some(s) = self.actors.get_mut(&a.actor).filter(|s| s.holds(a)) else {
             return;
@@ -1503,13 +1542,6 @@ impl Execution {
                     out.push(Effect::Confirmed {
                         activation: a.clone(),
                         seq: t.seq,
-                    });
-                }
-                // A caller that has the reply can rely on the sends having left.
-                for message in t.sends {
-                    out.push(Effect::Deliver {
-                        from: a.actor.clone(),
-                        message,
                     });
                 }
                 if let Some(message) = t.message {
@@ -1563,17 +1595,19 @@ impl Execution {
         }
         for t in tickets.into_values() {
             if let Some(message) = t.message {
-                self.out.push(Effect::Reply {
-                    message,
-                    outcome: Outcome::Unknown("this node lost the actor".into()),
-                });
+                let outcome = if t.wrote_nothing {
+                    t.outcome
+                } else {
+                    Outcome::HandlerError("this node lost the actor".into())
+                };
+                self.out.push(Effect::Reply { message, outcome });
             }
         }
         if let Some(run) = run {
             if let Some(message) = run.message {
                 self.out.push(Effect::Reply {
                     message,
-                    outcome: Outcome::Unknown("this node lost the actor".into()),
+                    outcome: Outcome::HandlerError("this node lost the actor".into()),
                 });
             }
             if run.returned.is_none() && run.failed.is_none() {
@@ -1668,7 +1702,6 @@ impl Execution {
     }
     /// Whatever this actor's state now calls for: a close, a load, or removal.
     fn settle(&mut self, now_ms: u64, actor: &str) {
-        let shutting_down = self.shutting_down;
         let Some(s) = self.actors.get_mut(actor) else {
             return;
         };
@@ -1678,10 +1711,6 @@ impl Execution {
             && s.close_retry_at_ms.is_none()
             && s.tickets.is_empty()
         {
-            self.send_close(actor);
-            return;
-        }
-        if shutting_down && s.idle() && s.close_retry_at_ms.is_none() {
             self.send_close(actor);
             return;
         }

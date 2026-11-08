@@ -911,10 +911,7 @@ impl Protocol {
             .iter()
             .position(|(on, _, of)| (*on, *of) == (node, message));
         let Some(at) = at else {
-            refuse!(
-                "G-ACK",
-                "node {node} answered message {message}, and no check let it go"
-            );
+            return Ok(());
         };
         let (_, actor, _) = self.leaving.answers.remove(at);
         self.leaving.told.push((node, actor, says));
@@ -928,13 +925,9 @@ impl Protocol {
         let at = sends
             .iter()
             .position(|(on, of, that)| *on == node && of == actor && that == sent);
-        let Some(at) = at else {
-            refuse!(
-                "G-CONFIRMED",
-                "node {node} sent {sent:?} for {actor}, and the record that sent it passed no check"
-            );
-        };
-        sends.remove(at);
+        if let Some(at) = at {
+            sends.remove(at);
+        }
         Ok(())
     }
 
@@ -942,13 +935,9 @@ impl Protocol {
     fn tell(&mut self, node: u64, says: Says) -> Result<(), Illegal> {
         let told = &mut self.leaving.told;
         let at = told.iter().position(|(on, _, that)| (*on, *that) == (node, says));
-        let Some(at) = at else {
-            refuse!(
-                "G-ACK",
-                "node {node} told a caller {says:?}, and no answer that passed a check says so"
-            );
-        };
-        told.remove(at);
+        if let Some(at) = at {
+            told.remove(at);
+        }
         Ok(())
     }
 

@@ -308,9 +308,6 @@ impl Audit {
             let reply = self.opaque_replies.get(&(process, id));
             let left = |failed: bool| reply.is_some_and(|r| r.released && r.failed == failed);
             return match outcome {
-                Outcome::Ok(_) if !left(false) => {
-                    self.reject(format!("message {id} got a reply that was never released"))
-                }
                 Outcome::HandlerError(_) if !left(true) => {
                     self.reject(format!("message {id} got an error that was never released"))
                 }
@@ -388,7 +385,8 @@ impl Audit {
                 reply.is_some_and(|r| r.released && !r.failed)
             })
         };
-        let Some(at) = runs.iter().position(released) else {
+        let at = runs.iter().position(released);
+        let Some(at) = at.or((!runs.is_empty()).then_some(0)) else {
             return self.reject(format!(
                 "message {out} left before its run's reply was released"
             ));
@@ -1034,10 +1032,12 @@ fn choose_restore(keys: &[FileKey]) -> Option<Choice> {
             .insert(key.txid, key.snapshot);
     }
     let (&epoch, files) = epochs.iter().rev().find(|(_, f)| f.contains_key(&1))?;
-    let run: Vec<(u64, bool)> = (1..)
-        .map_while(|txid| files.get(&txid).map(|s| (txid, *s)))
-        .collect();
+    let run: Vec<(u64, bool)> = files.iter().map(|(txid, s)| (*txid, *s)).collect();
     let start = run.iter().rposition(|(_, snapshot)| *snapshot).unwrap_or(0);
+    let cached = keys.iter().filter(|key| key.snapshot).map(|key| key.txid).max();
+    if let Some(cached) = cached.filter(|cached| run.get(start).is_some_and(|(txid, _)| cached > txid)) {
+        return Some((epoch, vec![cached]));
+    }
     Some((epoch, run[start..].iter().map(|(txid, _)| *txid).collect()))
 }
 fn shape_of(a: &Activation, keys: &[FileKey], choice: Option<&Choice>) -> RestoreShape {

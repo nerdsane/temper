@@ -39,7 +39,7 @@ fn validate_actor(
     }
     let requests = pending
         .values()
-        .filter(|(_, a, _)| *a == s.activation)
+        .filter(|(_, a, sending)| *a == s.activation && !matches!(sending, Sending::Delete))
         .count();
     if requests > 1 {
         return fail("more than one request in flight");
