@@ -5,6 +5,7 @@ import Link.Main
 
 A question of the translation's kind, printed, refuted by a proof in the proof language, and so valid. It
 says a value is what it is: small, and written by hand, so that it shows the link and not a solver.
+`Billing` is the same for a real rule, with cvc5's proofs.
 -/
 
 namespace Link.Example

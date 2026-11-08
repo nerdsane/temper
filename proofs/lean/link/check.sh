@@ -17,12 +17,22 @@ if grep -rnE '\b(sorry|admit|native_decide|axiom|unsafe|implemented_by|extern)\b
 fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/lean-link.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+# The Rust checker judges each stored proof here, and what it reads must be what is stored.
+(cd "$here/../../.." && "${box[@]}" cargo build -q --locked -p temper-admission --bin proof-gate)
+gate="${CARGO_TARGET_DIR:-$here/../../../target}/debug/proof-gate"
+python3 -I "$here/billing.py" "$gate" "$work/Billing.lean"
+cmp -s "$work/Billing.lean" "$here/Link/Billing.lean" || { echo "Link/Billing.lean is stale" >&2; exit 1; }
 mkdir -p "$work/proofs/lean"
 for package in checker translation link; do
   (cd "$here/.." && tar --exclude=.lake -cf - "$package") | tar -xf - -C "$work/proofs/lean"
 done
 cd "$work/proofs/lean/link"
-"${box[@]}" lake build Link
+"${box[@]}" lake build Link Translation.Example
+mkdir -p "$work/printed"
+"${box[@]}" lake env lean --run Link/PrintQuestions.lean "$work/printed"
+for f in "$work"/printed/*; do
+  cmp -s "$f" "$here/billing/$(basename "$f")" || { echo "billing/$(basename "$f") is stale" >&2; exit 1; }
+done
 "${box[@]}" lake env lean Axioms.lean > axioms.out
 cp axioms.out "$here/axioms.out"
 flat=$(tr -s ' \n' ' ' < axioms.out)

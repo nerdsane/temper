@@ -854,12 +854,10 @@ fn main() -> ExitCode {
             say(&table_text());
             (true, "gate: pass")
         }
-        Some((command, [question, proof, lemmas @ ..])) if command == "judge" => {
-            match judge(question, proof, lemmas) {
-                Ok(()) => (true, "gate: pass"),
-                Err(CouldNotRun) => (false, "gate: could-not-run"),
-            }
-        }
+        Some((command, [question, proof, lemmas @ ..])) if command == "judge" => match judge(question, proof, lemmas) {
+            Ok(()) => (true, "gate: pass"),
+            Err(CouldNotRun) => (false, "gate: could-not-run"),
+        },
         Some((command, [question, options @ ..])) if command == "translate" => {
             match translated_proof(question, options) {
                 Ok(()) => (true, "gate: pass"),
@@ -867,8 +865,8 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            say("usage: proof-gate run --name value .. | hash <question> | rule-table \\
-                 | judge <question> <proof> [<lemma question> <lemma proof>].. \\
+            say("usage: proof-gate run --name value .. | hash <question> | rule-table \
+                 | judge <question> <proof> [<lemma question> <lemma proof>].. \
                  | translate <question> --cvc5 <path> --work <units>");
             (false, "gate: could-not-run")
         }
