@@ -1,8 +1,13 @@
 //! The budgets the gate protects (SPEC section 16): numbers measured from the real build.
 //!
 //! `largest-future` (B-09): the largest future in kernel code, in bytes, as the pinned compiler
-//! reports it. Exit 0 means within budget and exit 1 past it. Exit 2 means nothing could be measured,
-//! since a failed measurement is an error and never an empty answer.
+//! reports it.
+//!
+//! `lines-and-packages` (B-13): each kernel crate's lines, those lines with the pinned runtime's, and
+//! the outside packages resolved.
+//!
+//! Exit 0 means within budget and exit 1 past it. Exit 2 means nothing could be measured, since a
+//! failed measurement is an error and never an empty answer.
 //!
 //! This file is a program of its own, built by the check that runs it with plain `rustc`. It takes
 //! only the JSON and source readers from the CLI beside it.
@@ -14,6 +19,7 @@ mod source;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
+use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -37,15 +43,29 @@ const DECLARING: [&str; 9] = [
 ];
 /// Crates that are in no package's targets but can head a type's path.
 const TOOLCHAIN_CRATES: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test"];
+/// B-13's line budgets, each crate's count at the close of the stage that built it. No stage has
+/// closed, and one closes only at Sesh's word. A close adds that crate's row here, and a plant
+/// against it. A row only tightens, and raising one needs Sesh's approval, as for B-09's above.
+const LINE_BUDGETS: [(&str, u64); 0] = [];
+/// B-13's first number for the lines of the kernel crates and the pinned runtime together: they stay
+/// below v1's non-test lines.
+const TOTAL_LINES_BELOW: u64 = 185_617;
+/// B-13's first number for the outside packages: they stay below upstream's.
+const OUTSIDE_PACKAGES_BELOW: usize = 664;
+/// The pinned runtime. Its lines count in the total, and it has no line budget of its own.
+const PINNED_RUNTIME: &str = "vendor/temperd";
+/// The file that lists the kernel crates, for B-13's reading of SPEC section 0.
+const CRATE_LIST: &str = "checks/crates.txt";
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let outcome = match args.split_first() {
         Some((command, [])) if command == "largest-future" => largest_future(),
+        Some((command, [])) if command == "lines-and-packages" => lines_and_packages(),
         Some((rustc, rustc_args)) if Path::new(rustc).file_stem().is_some_and(|stem| stem == "rustc") => {
             return rustc_reporting_sizes(rustc, rustc_args);
         }
-        _ => Err("usage: budgets largest-future".to_string()),
+        _ => Err("usage: budgets largest-future | lines-and-packages".to_string()),
     };
     match outcome {
         Ok(true) => ExitCode::SUCCESS,
@@ -286,4 +306,161 @@ fn crate_of(path: &str) -> &str {
     } else {
         word
     }
+}
+
+// ---- lines-and-packages ----
+
+/// Measures B-13 on the tree as it stands, and reports every number past its budget. What makes
+/// passing one a protected change is `land`: raising a budget changes this file, and adding an
+/// outside package changes `Cargo.lock`'s outside set or `vendor/`, and each of those needs Sesh's
+/// approval there.
+fn lines_and_packages() -> Result<bool> {
+    let root = env::current_dir().map_err(|e| e.to_string())?;
+    let crates = crates_in_the_build()?;
+    let runtime_dir = root.join(PINNED_RUNTIME);
+
+    // A listed crate with no package is not written yet, so it has no lines. No previous release
+    // exists, so none of its crates is here to leave out. A package the list misses fails the
+    // crate-graph check, and its lines can't hide from this count meanwhile.
+    let listed = crates_listed(&root)?;
+    let own: BTreeSet<&str> = listed.iter().chain(crates.own.keys()).map(String::as_str).collect();
+    let mut lines = BTreeMap::new();
+    for name in &own {
+        let dir = crates.own.get(*name);
+        lines.insert(*name, dir.map_or(Ok(0), |dir| lines_under(dir, &root))?);
+    }
+    let kernel: u64 = lines.values().sum();
+    let runtime = lines_under(&runtime_dir, &root)?;
+    if kernel == 0 || runtime == 0 {
+        return Err(format!(
+            "nothing was measured: {kernel} lines in the kernel crates, {runtime} in {PINNED_RUNTIME}"
+        ));
+    }
+    let outside = outside_packages(&root, &runtime_dir, &own)?;
+
+    let total = kernel + runtime;
+    for (name, count) in &lines {
+        println!("lines: {name}: {count}");
+    }
+    println!(
+        "lines: kernel crates {kernel}, pinned runtime {runtime}, total {total}, budget below {TOTAL_LINES_BELOW}"
+    );
+    println!(
+        "outside packages: {}, budget below {OUTSIDE_PACKAGES_BELOW}",
+        outside.len()
+    );
+
+    let mut within = true;
+    for (name, budget) in LINE_BUDGETS {
+        let Some(count) = lines.get(name) else {
+            return Err(format!("{name} has a line budget and is not in {CRATE_LIST}"));
+        };
+        if *count > budget {
+            println!("lines: {name} has {count}, past its budget of {budget}");
+            within = false;
+        }
+    }
+    if total >= TOTAL_LINES_BELOW {
+        println!("lines: the total of {total} is not below {TOTAL_LINES_BELOW}");
+        within = false;
+    }
+    if outside.len() >= OUTSIDE_PACKAGES_BELOW {
+        println!(
+            "outside packages: {} is not below {OUTSIDE_PACKAGES_BELOW}",
+            outside.len()
+        );
+        within = false;
+    }
+    Ok(within)
+}
+
+/// The crates the crate list names.
+fn crates_listed(root: &Path) -> Result<Vec<String>> {
+    let path = root.join(CRATE_LIST);
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let name = |line: &str| match line.split_whitespace().collect::<Vec<_>>()[..] {
+        ["crate", name, ..] => Some(name.to_string()),
+        _ => None,
+    };
+    Ok(text.lines().filter_map(name).collect())
+}
+
+/// The lines under a directory, as v1's were counted: the newlines in every `.rs` file there that
+/// `counts_as_lines` keeps.
+fn lines_under(dir: &Path, root: &Path) -> Result<u64> {
+    let mut lines = 0;
+    for file in source::all_files(dir, root) {
+        if counts_as_lines(file.strip_prefix(dir).unwrap_or(&file)) {
+            let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            lines += bytes.iter().filter(|&&byte| byte == b'\n').count() as u64;
+        }
+    }
+    Ok(lines)
+}
+
+/// Does this file count, by its path inside the directory being counted? Blank lines, comments and
+/// test code inside a file all count. Left out are `tests/` and `benches/` directories and files
+/// named `*_test.rs`, `test_*.rs` or `tests.rs`. Above that directory the path says nothing, so a
+/// checkout under a directory called `tests` counts all the same.
+fn counts_as_lines(inside: &Path) -> bool {
+    let name = inside.file_name().unwrap_or_default().to_string_lossy();
+    let in_left_out_directory = inside
+        .parent()
+        .is_some_and(|dirs| dirs.iter().any(|dir| dir == "tests" || dir == "benches"));
+    name.ends_with(".rs")
+        && !name.ends_with("_test.rs")
+        && !name.starts_with("test_")
+        && name != "tests.rs"
+        && !in_left_out_directory
+}
+
+/// Every package the kernel resolves that is not one of its own crates. That is the root lock and
+/// every lock in the pinned runtime, whose own crates count too. A runtime package the kernel doesn't
+/// link yet still counts, which can only make the number larger. A package from a registry is outside
+/// even when it shares a name with one of v2's crates.
+fn outside_packages(root: &Path, runtime_dir: &Path, own: &BTreeSet<&str>) -> Result<BTreeSet<LockedPackage>> {
+    let is_lock = |path: &PathBuf| path.ends_with("Cargo.lock");
+    let runtime_locks: Vec<PathBuf> = source::all_files(runtime_dir, root)
+        .into_iter()
+        .filter(is_lock)
+        .collect();
+    if runtime_locks.is_empty() {
+        return Err(format!("{PINNED_RUNTIME} has no Cargo.lock"));
+    }
+    let mut outside = BTreeSet::new();
+    for lock in runtime_locks.iter().chain([&root.join("Cargo.lock")]) {
+        for package in locked_packages(lock)? {
+            if !package.source.is_empty() || !own.contains(package.name.as_str()) {
+                outside.insert(package);
+            }
+        }
+    }
+    if outside.is_empty() {
+        return Err("the lock files resolve no outside package, so nothing was measured".to_string());
+    }
+    Ok(outside)
+}
+
+/// One package in a `Cargo.lock`. Its source is empty when it comes from the tree.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct LockedPackage {
+    name: String,
+    version: String,
+    source: String,
+}
+
+fn locked_packages(lock: &Path) -> Result<Vec<LockedPackage>> {
+    let text = fs::read_to_string(lock).map_err(|e| format!("{}: {e}", lock.display()))?;
+    let package = |entry: &str| {
+        let field = |key: &str| {
+            let value = entry.lines().find_map(|line| line.strip_prefix(key));
+            value.map(|value| value.trim_matches('"').to_string())
+        };
+        let (Some(name), Some(version)) = (field("name = "), field("version = ")) else {
+            return Err(format!("{}: a package with no name or version", lock.display()));
+        };
+        let source = field("source = ").unwrap_or_default();
+        Ok(LockedPackage { name, version, source })
+    };
+    text.split("[[package]]").skip(1).map(package).collect()
 }
