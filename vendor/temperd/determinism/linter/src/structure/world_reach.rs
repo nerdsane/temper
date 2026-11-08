@@ -6,32 +6,28 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_span::Span;
 
-use super::{holds, real_path, report, resolved, within, Rule};
+use super::{in_a_sample_folder, may_reach_of_the_world, real_path, report, resolved, within};
 
-/// What lives among [`WORLD`] and reaches nothing.
-const NOT_WORLD: &[&str] = &["std::process::ExitCode", "std::process::Termination"];
-/// What reaches the world, by where it is defined. Hashers are left to the
-/// determinism lints, which flag them already.
+/// What `std` itself defines and reaches nothing. The rest of it is the operating system
+/// or may be, so a new way to read a clock or a file is refused without anyone naming
+/// it. What `core` and `alloc` define can't reach the world, but for [`WORLD`].
+const PURE_STD: &[&str] = &["std::process::ExitCode", "std::process::Termination"];
+/// What decides in hash order, which the sample folders may do on purpose: a sample there
+/// can plant it, to show the same seed giving two traces.
+const HASH_ORDER: &[&str] = &["std::collections::hash", "std::hash::random"];
+/// What reaches the world outside `std`, by where it is defined.
 const WORLD: &[&str] = &[
     // Threads and tasks.
-    "std::thread",
     "tokio",
     "tokio_util",
     "async_std",
     "smol",
     "rayon",
     "crossbeam",
-    // Clocks, and the processor's counter and random numbers.
+    // The processor's counter and random numbers, and clocks.
     "core::core_arch",
-    "std::time::Instant",
-    "std::time::SystemTime",
-    "std::time::UNIX_EPOCH",
     "chrono",
     // Sockets, files and processes.
-    "std::net",
-    "std::fs",
-    "std::os",
-    "std::process",
     "mio",
     "socket2",
     "hyper",
@@ -52,7 +48,8 @@ const WORLD: &[&str] = &[
 rustc_session::declare_lint! {
     /// ### What it does
     /// Flags a path, a call or a value that lands on a thread, task, clock, socket,
-    /// file, process or source of randomness, by where the definition really is.
+    /// file, process or source of randomness, by where the definition really is. Of
+    /// `std`, it flags all but what is known to reach nothing.
     ///
     /// ### Why this is bad
     /// Under a seeded scheduler all of those go through the scheduler. Anything else
@@ -74,9 +71,14 @@ rustc_session::declare_lint_pass!(WorldReach => [STRUCTURE_WORLD_REACH]);
 impl WorldReach {
     /// Report `definition` if it reaches the world.
     fn check(cx: &LateContext<'_>, definition: DefId, hir_id: HirId, span: Span) {
+        let Some(this_crate_may) = may_reach_of_the_world() else {
+            return;
+        };
         let real = real_path(cx, definition);
         let in_list = |list: &[&str]| list.iter().any(|path| within(&real, path));
-        if in_list(WORLD) && !in_list(NOT_WORLD) {
+        let reaches = in_list(WORLD) || within(&real, "std") && !in_list(PURE_STD);
+        let planted = in_list(HASH_ORDER) && in_a_sample_folder(cx, span);
+        if reaches && !planted && !in_list(this_crate_may) {
             let message = format!("reaches `{real}`, and only the seeded scheduler may reach the world");
             report(cx, STRUCTURE_WORLD_REACH, hir_id, span, message);
         }
@@ -92,7 +94,7 @@ impl WorldReach {
 impl<'tcx> LateLintPass<'tcx> for WorldReach {
     // Every call, and every value, named or not: its type says what it holds.
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if !holds(Rule::NoWorld) {
+        if may_reach_of_the_world().is_none() {
             return;
         }
         if let Some(definition) = resolved(cx, expr) {
@@ -110,14 +112,15 @@ impl<'tcx> LateLintPass<'tcx> for WorldReach {
     }
 
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
-        if holds(Rule::NoWorld) && matches!(item.kind, ItemKind::ForeignMod { .. } | ItemKind::GlobalAsm { .. }) {
+        let outside = matches!(item.kind, ItemKind::ForeignMod { .. } | ItemKind::GlobalAsm { .. });
+        if outside && may_reach_of_the_world().is_some() {
             Self::check_outside_the_language(cx, item.hir_id(), item.span);
         }
     }
 
     // Every path written: in a `use`, a type or a bound.
     fn check_path(&mut self, cx: &LateContext<'tcx>, path: &Path<'tcx>, hir_id: HirId) {
-        if let (true, Some(definition)) = (holds(Rule::NoWorld), path.res.opt_def_id()) {
+        if let Some(definition) = path.res.opt_def_id() {
             Self::check(cx, definition, hir_id, path.span);
         }
     }

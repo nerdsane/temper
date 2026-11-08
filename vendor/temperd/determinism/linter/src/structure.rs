@@ -15,22 +15,22 @@ pub mod test_code;
 pub mod unlisted_crate;
 pub mod world_reach;
 
-use std::env;
 use std::sync::LazyLock;
+use std::{env, fs};
 
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, HirId};
 use rustc_interface::interface::Config;
-use rustc_lint::{LateContext, LintId, LintStore};
+use rustc_lint::{LateContext, LintContext as _, LintId, LintStore};
 use rustc_middle::ty::print::{with_no_trimmed_paths, with_no_visible_paths};
 use rustc_session::lint::{Level, Lint};
-use rustc_span::Span;
+use rustc_span::{FileName, Span};
 
 use crate::path::DefinitionPath as _;
 use Rule::{ListedReach, NoHarness, NoPanic, NoSecondImplementation, NoSuppression, NoTests, NoWorld};
 
 /// A crate that decides, and ships in a node.
-const KERNEL: &[Rule] = &[NoTests, NoWorld, NoHarness, NoSuppression, NoPanic];
+const KERNEL: &[Rule] = &[NoTests, NoWorld(&[]), NoHarness, NoSuppression, NoPanic];
 /// A crate that decides, and alone touches the operating system or the network.
 const KERNEL_WITH_IO: &[Rule] = &[NoTests, NoHarness, NoSuppression, NoPanic];
 /// The simulator, and what it may call of the runtime. The runtime holds real clocks
@@ -38,7 +38,7 @@ const KERNEL_WITH_IO: &[Rule] = &[NoTests, NoHarness, NoSuppression, NoPanic];
 const SIMULATOR: &[Rule] = &[
     NoTests,
     NoSecondImplementation,
-    NoWorld,
+    NoWorld(&[]),
     ListedReach(&[
         HARNESS,
         "temperd_execution::actor::Actor",
@@ -58,7 +58,12 @@ const SIMULATOR: &[Rule] = &[
 const SCENARIOS: &[Rule] = &[
     NoTests,
     NoSecondImplementation,
-    NoWorld,
+    NoWorld(&[
+        "std::env::args",
+        "std::env::Args",
+        "std::io::stdio::_eprint",
+        "std::io::stdio::_print",
+    ]),
     ListedReach(&[
         "temper_sim",
         "temperd_dst::Step",
@@ -143,8 +148,8 @@ pub enum Rule {
     NoSuppression,
     /// [`test_code`].
     NoTests,
-    /// [`world_reach`].
-    NoWorld,
+    /// [`world_reach`], but for what this names: a binary's arguments, verdict and output.
+    NoWorld(&'static [&'static str]),
 }
 
 /// Set the group up on what the driver hands its callbacks.
@@ -209,6 +214,27 @@ impl SetUp for LintStore {
 /// Whether the package being compiled is held to `rule`.
 fn holds(rule: Rule) -> bool {
     HERE.is_some_and(|rules| rules.contains(&rule))
+}
+
+/// What the package being compiled may reach of the world, if it is held to [`NoWorld`].
+fn may_reach_of_the_world() -> Option<&'static [&'static str]> {
+    HERE.unwrap_or_default().iter().find_map(|rule| if let NoWorld(may) = *rule { Some(may) } else { None })
+}
+
+/// Whether the code at `span` was written in a sample folder. Where the file really is,
+/// so neither `..` in a `#[path]` nor a symlink can place it there.
+fn in_a_sample_folder(cx: &LateContext<'_>, span: Span) -> bool {
+    let written_in = cx.sess().source_map().span_to_filename(span.source_callsite());
+    let file = if let FileName::Real(real) = written_in {
+        real.local_path().and_then(|path| fs::canonicalize(path).ok())
+    } else {
+        None
+    };
+    let root = env::current_dir().and_then(fs::canonicalize).ok();
+    file.zip(root).is_some_and(|(at, from)| {
+        at.strip_prefix(from)
+            .is_ok_and(|inside| SAMPLE_FOLDERS.iter().any(|folder| inside.starts_with(folder)))
+    })
 }
 
 /// Where a definition really lives, whichever path or re-export named it.

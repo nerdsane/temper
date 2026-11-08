@@ -1,12 +1,9 @@
 //! A second implementation of what production code implements.
 
-use std::{env, fs};
-
 use rustc_hir::{Item, ItemKind};
-use rustc_lint::{LateContext, LateLintPass, LintContext as _};
-use rustc_span::FileName;
+use rustc_lint::{LateContext, LateLintPass};
 
-use super::{holds, report, Rule, SAMPLE_FOLDERS, SEAM};
+use super::{holds, in_a_sample_folder, report, Rule, SEAM};
 
 rustc_session::declare_lint! {
     /// ### What it does
@@ -39,20 +36,7 @@ impl<'tcx> LateLintPass<'tcx> for SecondImplementation {
         {
             return;
         }
-        // Where the file really is, so neither `..` in a `#[path]` nor a symlink
-        // can place the code in a sample folder.
-        let written_in = cx.sess().source_map().span_to_filename(item.span.source_callsite());
-        let file = if let FileName::Real(real) = written_in {
-            real.local_path().and_then(|path| fs::canonicalize(path).ok())
-        } else {
-            None
-        };
-        let root = env::current_dir().and_then(fs::canonicalize).ok();
-        let in_a_sample_folder = file.zip(root).is_some_and(|(at, from)| {
-            at.strip_prefix(from)
-                .is_ok_and(|inside| SAMPLE_FOLDERS.iter().any(|folder| inside.starts_with(folder)))
-        });
-        if !in_a_sample_folder {
+        if !in_a_sample_folder(cx, item.span) {
             let message = format!(
                 "a second implementation of `{name}`: only production crates and the sample folders hold one"
             );

@@ -80,5 +80,6 @@ pub fn inside_macros(option: Option<u8>) -> u8 {
 
 pub fn the_rest() {
     std::panic::panic_any(1);
-    //~^ ERROR: reaches `std::panic::panic_any`
+    //~^ ERROR: reaches `std::panic::panic_any`, and a kernel crate
+    //~| ERROR: reaches `std::panic::panic_any`, and only the seeded scheduler
 }

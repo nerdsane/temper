@@ -4,8 +4,11 @@
 //
 // A gate's run: a finding is an error however the command line tries to lower it.
 pub fn world() -> std::io::Result<Vec<u8>> {
+//~^ ERROR: reaches `std::io::error::Result`
+//~| ERROR: reaches `std::io::error::Error`
     std::fs::read("x")
-    //~^ ERROR: reaches `std::fs::read`
+    //~^ ERROR: reaches `std::io::error::Error`
+    //~| ERROR: reaches `std::fs::read`
 }
 
 #[cfg(windows)]
