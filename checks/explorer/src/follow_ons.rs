@@ -14,7 +14,9 @@ use crate::fixtures::altered::Altered;
 use crate::fixtures::calls::{Calls, Move as CallMove, REFUSED};
 use crate::fixtures::door::{Door, Doors, Move as DoorMove};
 use crate::fixtures::orders::{Move as OrderMove, Order, Orders, PAID};
+use crate::fixtures::pairs::{Move as PairMove, Pairs};
 use crate::fixtures::registry::Registry;
+use crate::fixtures::rounds::Rounds;
 use crate::tlc::Tlc;
 
 pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
@@ -23,10 +25,12 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(Doors, tlc, log)?;
     compare(Registry, tlc, log)?;
     compare(Calls { journal_only: true }, tlc, log)?;
+    compare(Rounds, tlc, log)?;
     a_state_in_between_is_seen(log);
     another_move_lands_first(log);
     a_send_its_receiver_refuses(log);
     a_send_no_rule_reaches(log);
+    two_sets_of_senders(log);
     a_send_only_a_liveness_rule_reaches(log);
     a_false_send_under_a_limit(log);
     println!(
@@ -419,6 +423,74 @@ fn a_send_no_rule_reaches(log: &mut Log) {
     log.check(
         explore_app(&claims, &enough()).sends.is_empty(),
         "calls: where a rule's search holds the types, there is no second search",
+    );
+}
+
+/// Two sets of sending types with nothing between them: each is searched, the later one's false send is
+/// returned, each spends from the app's total, and what the app says it never reached counts both.
+pub fn two_sets_of_senders(log: &mut Log) {
+    let on_another_type = Pairs {
+        rules: vec![rule_on(4, RuleKind::Safety)],
+    };
+    let report = explore_app(&on_another_type, &enough());
+    let names: Vec<&str> = report.sends.iter().filter_map(|send| send.rule.as_deref()).collect();
+    log.check(
+        names == ["the sends of Sender, Taker", "the sends of Poster, Box"],
+        format!("pairs: each set of sending types gets a search of its own: {names:?}"),
+    );
+    let last_moves = |run: &[PairMove]| matches!(run, [PairMove::Post(_), PairMove::Drop(_)]);
+    log.check(
+        matches!(&report.sends[..], [first, second]
+            if first.ending == Ending::Exhausted
+                && matches!(&second.ending, Ending::SendRefused(run) if last_moves(&run.moves))),
+        format!(
+            "pairs: the later set's false send is returned as false, and the first's stands: {:?}",
+            report.sends.iter().map(|send| send.ending_line()).collect::<Vec<_>>()
+        ),
+    );
+    log.check(
+        report.states == report.rules[0].states + report.sends.iter().map(|send| send.states).sum::<u64>(),
+        format!("pairs: the app's {} states count both searches", report.states),
+    );
+    log.check(
+        report.never_enabled == ["wish"],
+        format!(
+            "pairs: each action a search of sends enabled is not said to be never enabled: {:?}",
+            report.never_enabled
+        ),
+    );
+    log.check(
+        report.never_taken == ["no_move_goes_here"],
+        format!(
+            "pairs: each branch a search of sends took is not said to be never taken: {:?}",
+            report.never_taken
+        ),
+    );
+
+    // The second search has only what the rule and the first left of the app's total.
+    let spent = report.rules[0].spent() + report.sends[0].spent();
+    let room = 4;
+    let total = Budget {
+        states_per_app: Count(spent + room),
+        ..enough()
+    };
+    let cut = explore_app(&on_another_type, &total);
+    log.check(
+        matches!(&cut.sends[..], [_, second]
+            if second.bounds.max_states == Count(room)
+                && second.ending == Ending::RanOutOfBudget(BudgetKind::StatesPerApp)),
+        format!(
+            "pairs: a later search of sends has only what is left of the app's total, {room} of {}: {:?}",
+            spent + room,
+            cut.sends.iter().map(|send| send.ending_line()).collect::<Vec<_>>()
+        ),
+    );
+    log.check(
+        cut.out_of_budget() == Some(("the sends of Poster, Box", BudgetKind::StatesPerApp)),
+        format!(
+            "pairs: and its running out refuses the app by name: {:?}",
+            cut.out_of_budget()
+        ),
     );
 }
 

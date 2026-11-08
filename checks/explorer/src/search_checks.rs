@@ -25,8 +25,11 @@ use crate::fixtures::door::{Door, Doors, Move as DoorMove};
 use crate::fixtures::orders::Orders;
 use crate::fixtures::quarantine::Quarantine;
 use crate::fixtures::registry::Registry;
+use crate::fixtures::rounds::Rounds;
 use crate::fixtures::seats::Seats;
 use crate::fixtures::wide::Wide;
+use crate::fixtures::withdrawn::Withdrawn;
+use crate::follow_ons::two_sets_of_senders;
 use crate::lean_agreement;
 use crate::tlc::Tlc;
 
@@ -37,9 +40,13 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(Approvals, tlc, log)?;
     compare(Calls { journal_only: true }, tlc, log)?;
     compare(Quarantine, tlc, log)?;
+    compare(Withdrawn, tlc, log)?;
+    compare(Rounds, tlc, log)?;
     full_states_are_what_is_stored(log);
     lean_agreement::run(log)?;
     the_bounds_come_from_the_rule(log);
+    each_rule_runs_on_its_own_bounds(log);
+    two_sets_of_senders(log);
     the_report_prints_every_bound(log);
     a_run_that_does_not_replay_is_a_checker_defect(log);
     every_reported_run_is_held_to_what_it_claims(log);
@@ -52,6 +59,8 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     a_state_costs_what_b04_allows(Calls { journal_only: true }, log);
     a_state_costs_what_b04_allows(Approvals, log);
     a_state_costs_what_b04_allows(Quarantine, log);
+    a_state_costs_what_b04_allows(Withdrawn, log);
+    a_state_costs_what_b04_allows(Rounds, log);
     a_refused_send_spends_what_it_keeps(log);
     each_budget_is_refused_by_name(log);
     an_action_past_its_budget_runs_nothing(log);
@@ -256,6 +265,51 @@ fn the_bounds_come_from_the_rule(log: &mut Log) {
 
 /// Everything the search held to is in what it prints, and its only words for how far it went are
 /// "explored to depth N".
+/// The search admission runs gives each rule the bounds of that rule, read from what it reports: a later
+/// rule can't run on what an earlier one needed, with fewer records than S-VERIFY-04 asks of it.
+fn each_rule_runs_on_its_own_bounds(log: &mut Log) {
+    let records_of = |list: &[(&str, usize)]| -> Vec<(String, usize)> {
+        list.iter().map(|(name, count)| (name.to_string(), *count)).collect()
+    };
+    let calls = Calls { journal_only: true };
+    let on_callers = records_of(&[("Caller", 2), ("Seat", 1)]);
+    let on_seats = records_of(&[("Caller", 1), ("Seat", 2)]);
+    let report = explore_app(&calls, &Budget::CALIBRATED);
+    let wanted = [&on_callers, &on_callers, &on_seats, &on_callers, &on_seats];
+    log.check(
+        report.rules.len() == wanted.len(),
+        format!("calls: all {} of its rules ran", report.rules.len()),
+    );
+    let facts = calls.facts();
+    for ((report, wanted), rule) in report.rules.iter().zip(wanted).zip(&facts.rules) {
+        let instance = instance_for(&facts, rule);
+        log.check(
+            report.bounds.records == *wanted,
+            format!(
+                "calls, {}: it ran on {:?}, as its rule asks",
+                rule.name, report.bounds.records
+            ),
+        );
+        log.check(
+            report.bounds.inputs.len() == instance.inputs.len()
+                && report
+                    .bounds
+                    .inputs
+                    .iter()
+                    .zip(&instance.inputs)
+                    .all(|((_, printed), values)| *printed == format!("{:?}", values.values)),
+            format!("calls, {}: it printed the input values its own bounds give", rule.name),
+        );
+    }
+    let report = explore_app(&Seats, &Budget::CALIBRATED);
+    let counts: Vec<&Vec<(String, usize)>> = report.rules.iter().map(|rule| &rule.bounds.records).collect();
+    let (comparing, mentioning) = (records_of(&[("Reservation", 3)]), records_of(&[("Reservation", 2)]));
+    log.check(
+        counts == [&comparing, &mentioning],
+        format!("seats: a rule that compares runs on 3 and a rule that mentions on 2: {counts:?}"),
+    );
+}
+
 fn the_report_prints_every_bound(log: &mut Log) {
     let facts = Seats.facts();
     let instance = instance_for(&facts, &facts.rules[0]);
@@ -564,7 +618,7 @@ fn the_one_fairness_predicate(log: &mut Log) {
 
 /// The real heap, at its highest, per explored state, on every search of an app's rules, a liveness walk's
 /// included. Reports can't understate this: the allocator counts it, and what the budget counts lies
-/// between the states' own bytes and that.
+/// between what the store holds, with a liveness walk's edges, and that.
 pub fn a_state_costs_what_b04_allows<F: ExploreStep>(fixture: F, log: &mut Log) {
     let limit = BYTES_PER_EXPLORED_STATE.value().0;
     let facts = fixture.facts();
@@ -587,17 +641,24 @@ pub fn a_state_costs_what_b04_allows<F: ExploreStep>(fixture: F, log: &mut Log) 
                 searched.report.bytes_per_state()
             ),
         );
-        let in_states = (0..searched.store.len()).filter_map(|nth| searched.store.state(nth));
-        let in_states: u64 = in_states.map(|bytes| bytes.len() as u64).sum();
+        // A liveness walk keeps every move as an edge, a state's number and which move it was.
+        let in_edges = match rule.kind {
+            RuleKind::Safety => 0,
+            RuleKind::Liveness => searched.report.generated * BYTES_PER_EDGE,
+        };
+        let at_least = searched.store.stored_bytes() + in_edges;
         log.check(
-            in_states <= searched.report.stored_bytes && searched.report.stored_bytes <= heap,
+            at_least <= searched.report.stored_bytes && searched.report.stored_bytes <= heap,
             format!(
-                "the budget's own count of {} bytes is no less than the states' {in_states}, and no more than the heap's {heap}",
+                "the budget's own count of {} bytes is no less than the store's and the edges', {at_least}, and no more than the heap's {heap}",
                 searched.report.stored_bytes
             ),
         );
     }
 }
+
+/// What a liveness walk keeps for one move: the number of the state it leads to, and which move it was.
+const BYTES_PER_EDGE: u64 = 8;
 
 /// B-04's plain cases: a rule past its own budget, an app past its total, and a search past its bytes.
 /// Each is refused by name, the same way every time, with no clock anywhere.
@@ -732,6 +793,20 @@ fn each_budget_is_refused_by_name(log: &mut Log) {
     log.check(
         report.out_of_budget() == Some(BudgetKind::StatesPerRule),
         "a liveness search past its budget is refused, and does not say the rule holds",
+    );
+    let full = search_liveness(&Approvals, &instance, 0, &no_limits()).report;
+    let bytes_each = full.stored_bytes / full.states;
+    let limits = SearchLimits {
+        bytes_per_state: Bytes(bytes_each),
+        ..no_limits()
+    };
+    let report = search_liveness(&Approvals, &instance, 0, &limits).report;
+    log.check(
+        report.out_of_budget() == Some(BudgetKind::BytesPerState),
+        format!(
+            "a liveness search whose states and edges reach {bytes_each} bytes per state is refused, naming that budget: {}",
+            report.ending_line()
+        ),
     );
 }
 
