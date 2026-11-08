@@ -239,6 +239,10 @@ impl ActorDb {
         if check != "ok" {
             return Err(format!("restored database failed its check: {check}"));
         }
+        db.writer
+            .connection
+            .execute("DELETE FROM _temperd_timers", [])
+            .map_err(text)?;
         Ok(db)
     }
     /// Open what is on disk. Everything in it was already captured by the final
