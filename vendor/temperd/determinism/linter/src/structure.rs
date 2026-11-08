@@ -8,26 +8,30 @@
 
 pub mod second_implementation;
 pub mod test_code;
+pub mod world_reach;
 
 use std::env;
 use std::sync::LazyLock;
 
-use rustc_hir::HirId;
+use rustc_hir::def_id::DefId;
+use rustc_hir::{Expr, ExprKind, HirId};
 use rustc_interface::interface::Config;
 use rustc_lint::{LateContext, LintId, LintStore};
+use rustc_middle::ty::print::{with_no_trimmed_paths, with_no_visible_paths};
 use rustc_session::lint::{Level, Lint};
 use rustc_span::{sym, Span};
 
-use Rule::{NoSecondImplementation, NoTests};
+use crate::path::DefinitionPath as _;
+use Rule::{NoSecondImplementation, NoTests, NoWorld};
 
 /// A crate that decides, and ships in a node.
-const KERNEL: &[Rule] = &[NoTests];
+const KERNEL: &[Rule] = &[NoTests, NoWorld];
 /// A crate that decides, and alone touches the operating system or the network.
 const KERNEL_WITH_IO: &[Rule] = &[NoTests];
 /// The simulator.
-const SIMULATOR: &[Rule] = &[NoTests, NoSecondImplementation];
+const SIMULATOR: &[Rule] = &[NoTests, NoSecondImplementation, NoWorld];
 /// The scenarios it runs.
-const SCENARIOS: &[Rule] = &[NoTests, NoSecondImplementation];
+const SCENARIOS: &[Rule] = &[NoTests, NoSecondImplementation, NoWorld];
 /// The build's own tool.
 const TOOL: &[Rule] = &[NoTests, NoSecondImplementation];
 
@@ -72,6 +76,8 @@ pub enum Rule {
     NoSecondImplementation,
     /// [`test_code`].
     NoTests,
+    /// [`world_reach`].
+    NoWorld,
 }
 
 /// Set the group up on what the driver hands its callbacks.
@@ -108,11 +114,13 @@ impl SetUp for LintStore {
         let lints: &[&'static Lint] = &[
             test_code::STRUCTURE_TEST_CODE,
             second_implementation::STRUCTURE_SECOND_IMPLEMENTATION,
+            world_reach::STRUCTURE_WORLD_REACH,
         ];
         self.register_lints(lints);
         self.register_group(true, "structure", None, lints.iter().map(|lint| LintId::of(lint)).collect());
         self.register_late_pass(|_| Box::new(test_code::TestCode));
         self.register_late_pass(|_| Box::new(second_implementation::SecondImplementation));
+        self.register_late_pass(|_| Box::new(world_reach::WorldReach));
     }
 }
 
@@ -121,9 +129,33 @@ fn holds(rule: Rule) -> bool {
     HERE.is_some_and(|rules| rules.contains(&rule))
 }
 
+/// Where a definition really lives, whichever path or re-export named it.
+fn real_path(cx: &LateContext<'_>, definition: DefId) -> String {
+    let shown = with_no_trimmed_paths!(with_no_visible_paths!(cx.tcx.def_path_str(definition)));
+    shown.strip_generics().replace("::::", "::")
+}
+
 /// Report at the code the user wrote, under the lint levels of `hir_id`.
 fn report(cx: &LateContext<'_>, lint: &'static Lint, hir_id: HirId, span: Span, message: String) {
     cx.tcx.node_span_lint(lint, hir_id, span.source_callsite(), |diag| {
         diag.primary_message(message);
     });
+}
+
+/// The definition an expression calls or names, however it got there.
+fn resolved(cx: &LateContext<'_>, expr: &Expr<'_>) -> Option<DefId> {
+    if let ExprKind::Path(qpath) = &expr.kind {
+        cx.qpath_res(qpath, expr.hir_id).opt_def_id()
+    } else if matches!(expr.kind, ExprKind::MethodCall(..)) {
+        cx.typeck_results().type_dependent_def_id(expr.hir_id)
+    } else {
+        None
+    }
+}
+
+/// Whether `real_path` is `path`, or something inside it.
+fn within(real_path: &str, path: &str) -> bool {
+    real_path
+        .strip_prefix(path)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
 }
