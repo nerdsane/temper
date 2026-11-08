@@ -1,0 +1,10 @@
+[package]
+name = "temper-ir"
+version = "0.1.0"
+description = "Closed kinds and value types, canonical encoding, content hash and the transition table"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

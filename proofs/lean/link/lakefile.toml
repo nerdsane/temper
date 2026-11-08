@@ -1,0 +1,15 @@
+# What links the proof checker's proof to the translation's (decisions 49 and 51). It builds only in the
+# scratch copy check.sh makes, since each of the two packages keeps its build where it is used.
+name = "link"
+defaultTargets = ["Link"]
+
+[[require]]
+name = "checker"
+path = "../checker"
+
+[[require]]
+name = "translation"
+path = "../translation"
+
+[[lean_lib]]
+name = "Link"

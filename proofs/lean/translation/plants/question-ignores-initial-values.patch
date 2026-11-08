@@ -1,0 +1,11 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -44,7 +44,7 @@
+ /-- The record an action starts from. -/
+ def recordBefore (action : Action) : RowTerms :=
+   match action.start with
+-  | .firstMove initial => initialRecord initial
++  | .firstMove _ => initialRecord blankRow
+   | .fromStatuses _ => movedRecord
+ 
+ /-- What a guard or an effect reads, as terms. -/

@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -56,7 +56,7 @@
+   | _, .plus a b => a.stops view || b.stops view
+   | _, .minus a b => a.stops view || b.stops view
+   | _, .minusCount a b =>
+-    a.stops view || b.stops view || decide ((a.eval view : Int) - b.eval view < 0)
++    a.stops view || b.stops view
+   | _, .and a b => a.stops view || ((a.eval view : Bool) && b.stops view)
+   | _, .or a b => a.stops view || (!(a.eval view : Bool) && b.stops view)
+   | _, .not a => a.stops view

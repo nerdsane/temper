@@ -1,0 +1,3 @@
+; `dt-collapse-selector`: the selector must be one of this constructor's.
+(proves @this)
+(step @e dt-collapse-selector () ((= (to (held 1)) 1)))

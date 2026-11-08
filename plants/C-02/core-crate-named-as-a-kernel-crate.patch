@@ -1,0 +1,20 @@
+check: 47-determinism
+why: a class goes by a crate's name, so a core crate that calls itself something else in its own
+manifest, which is no protected path, loses the core's rules.
+
+diff --git a/crates/temper-check/Cargo.toml b/crates/temper-check/Cargo.toml
+--- a/crates/temper-check/Cargo.toml
++++ b/crates/temper-check/Cargo.toml
+@@ -14,2 +14,2 @@
+-temper-quint = { path = "../temper-quint" }
++temper-quint = { path = "../temper-quint", package = "temper-wasm" }
+ temper-step = { path = "../temper-step" }
+diff --git a/crates/temper-quint/Cargo.toml b/crates/temper-quint/Cargo.toml
+index d7bdc05..00a1359 100644
+--- a/crates/temper-quint/Cargo.toml
++++ b/crates/temper-quint/Cargo.toml
+@@ -1,3 +1,3 @@
+ [package]
+-name = "temper-quint"
++name = "temper-wasm"
+ version = "0.1.0"

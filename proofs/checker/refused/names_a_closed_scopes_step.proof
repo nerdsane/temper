@@ -1,0 +1,4 @@
+(proves @this)
+(suppose @p p)
+(discharge @if_p @p)
+(step @again true_intro (@p) ())

@@ -1,0 +1,120 @@
+import Checker.Rules.Common
+
+/-!
+# Rewrites whose variable is a list
+
+These four are data in the Rust table, but their `List` variable spreads into the list it is written
+in, which a shape can't say, so they are written out. A list argument is the operator's own list, or
+its identity for none.
+-/
+
+namespace Checker
+
+/-- The list an argument stands for under `or`. -/
+def listUnderOr : Term → Option (List Term)
+  | .or zs => some zs
+  | .bool false => some []
+  | _ => none
+
+/-- The list an argument stands for under `and`. -/
+def listUnderAnd : Term → Option (List Term)
+  | .and zs => some zs
+  | .bool true => some []
+  | _ => none
+
+/-- The term a list stands for under `or`: one member stands alone. -/
+def orOfList : List Term → Term
+  | [t] => t
+  | ts => .or ts
+
+/-- The term a list stands for under `and`: one member stands alone. -/
+def andOfList : List Term → Term
+  | [t] => t
+  | ts => .and ts
+
+theorem holds_orOfList {sig : Signature} {m : Model sig} {env : Env m} (ts : List Term) :
+    Holds m env (orOfList ts) ↔ ∃ t ∈ ts, Holds m env t := by
+  unfold orOfList; split <;> simp
+
+theorem holds_andOfList {sig : Signature} {m : Model sig} {env : Env m} (ts : List Term) :
+    Holds m env (andOfList ts) ↔ ∀ t ∈ ts, Holds m env t := by
+  unfold andOfList; split <;> simp
+
+/-- Closes an equation between propositional formulas over lists. -/
+macro "list_rewrite" : tactic => `(tactic| (
+  apply holds_eq_of_iff rfl rfl
+  simp only [holds_not, holds_and, holds_or, holds_implies, holds_orOfList, holds_andOfList,
+    List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, exists_eq_or_imp,
+    exists_eq_left]
+  grind))
+
+/-- `¬ (x ∨ y ∨ zs) = (¬ x ∧ ¬ (y ∨ zs))` -/
+def boolOrDeMorgan : RuleFn
+  | _, [], [x, y, l] =>
+      (listUnderOr l).map fun zs =>
+        .eq (.not (.or (x :: y :: zs))) (.and [.not x, .not (orOfList (y :: zs))])
+  | _, _, _ => none
+
+theorem boolOrDeMorgan_is_sound : Sound boolOrDeMorgan := by
+  intro sig premises args c h _ _ m env _ _
+  unfold boolOrDeMorgan at h
+  split at h
+  · simp only [Option.map_eq_some_iff] at h
+    obtain ⟨zs, _, rfl⟩ := h
+    list_rewrite
+  · simp at h
+
+/-- `¬ (x ∧ y ∧ zs) = (¬ x ∨ ¬ (y ∧ zs))` -/
+def boolAndDeMorgan : RuleFn
+  | _, [], [x, y, l] =>
+      (listUnderAnd l).map fun zs =>
+        .eq (.not (.and (x :: y :: zs))) (.or [.not x, .not (andOfList (y :: zs))])
+  | _, _, _ => none
+
+theorem boolAndDeMorgan_is_sound : Sound boolAndDeMorgan := by
+  intro sig premises args c h _ _ m env _ _
+  unfold boolAndDeMorgan at h
+  split at h
+  · simp only [Option.map_eq_some_iff] at h
+    obtain ⟨zs, _, rfl⟩ := h
+    list_rewrite
+  · simp at h
+
+/-- `((y ∧ w ∧ ys) ∨ z ∨ zs) = ((y ∨ z ∨ zs) ∧ ((w ∧ ys) ∨ z ∨ zs))` -/
+def boolOrAndDistrib : RuleFn
+  | _, [], [y, w, ys', z, zs'] =>
+      match listUnderAnd ys', listUnderOr zs' with
+      | some ys, some zs =>
+          some (.eq (.or (.and (y :: w :: ys) :: z :: zs))
+            (.and [.or (y :: z :: zs), .or (andOfList (w :: ys) :: z :: zs)]))
+      | _, _ => none
+  | _, _, _ => none
+
+theorem boolOrAndDistrib_is_sound : Sound boolOrAndDistrib := by
+  intro sig premises args c h _ _ m env _ _
+  unfold boolOrAndDistrib at h
+  split at h
+  · split at h
+    · simp only [Option.some.injEq] at h; subst h
+      list_rewrite
+    · simp at h
+  · simp at h
+
+/-- `((y ∨ w ∨ ys) → z) = ((y → z) ∧ ((w ∨ ys) → z))` -/
+def boolImpliesOrDistrib : RuleFn
+  | _, [], [y, w, ys', z] =>
+      (listUnderOr ys').map fun ys =>
+        .eq (.implies (.or (y :: w :: ys)) z)
+          (.and [.implies y z, .implies (orOfList (w :: ys)) z])
+  | _, _, _ => none
+
+theorem boolImpliesOrDistrib_is_sound : Sound boolImpliesOrDistrib := by
+  intro sig premises args c h _ _ m env _ _
+  unfold boolImpliesOrDistrib at h
+  split at h
+  · simp only [Option.map_eq_some_iff] at h
+    obtain ⟨ys, _, rfl⟩ := h
+    list_rewrite
+  · simp at h
+
+end Checker

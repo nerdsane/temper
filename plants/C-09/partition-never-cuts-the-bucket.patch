@@ -1,0 +1,22 @@
+check: partition_holds_through_a_restart
+why: No partition ever cuts a node off from the bucket.
+
+diff --git a/crates/temper-sim/src/sustained.rs b/crates/temper-sim/src/sustained.rs
+index bc17bf9..35dbe50 100644
+--- a/crates/temper-sim/src/sustained.rs
++++ b/crates/temper-sim/src/sustained.rs
+@@ -59,12 +59,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+             self.cut_shapes_left.clone_from(&self.options.cut_shapes);
+         }
+         let at = self.fault.choose(self.cut_shapes_left.len());
+-        let (peers, from_bucket) = match self.cut_shapes_left.remove(at) {
+-            CutShape::Peers => (true, BTreeSet::new()),
+-            CutShape::PeersAndBucket => (true, side.clone()),
+-            CutShape::SideFromBucket => (false, side.clone()),
+-            CutShape::AllFromBucket => (false, nodes.iter().copied().collect()),
+-        };
++        self.cut_shapes_left.remove(at);
++        let (peers, from_bucket) = (true, BTreeSet::new());
+         let lease_ms = self.cluster.timing().lease_ms;
+         let span = usize::try_from(2 * lease_ms).unwrap_or(usize::MAX);
+         let from_ms = self.cluster.elapsed_ms();

@@ -99,3 +99,9 @@ scenario=wake_burst_leaves_a_caller_room seed=0 commit=75794736573ab297e777b30b7
 This one ran at the commit below, where a wake that meets a peer's waiting limit takes the scan's whole backoff with it, and failed on its own assertion on 13 of seeds 0 to 49.
 
 scenario=wake_past_a_peers_limit_goes_on_the_next_scan seed=2 commit=979dc5cbd0bfe2570de89499d4f26a670c902e1a assertion=11 of 12 timers ran, 720000 ms after the scan, with 11 wakes' frames sent
+
+The first full run of 200 seeds. A run lost node 1 for good under the seed's faults, and the last look at the end still called from node 1, which is not there.
+
+scenario=answered_writes_are_in_every_later_restore seed=119 commit=257e97c6b5794c983a5c18ce390aaa609e7d01b0 assertion=transition 11072: node not booted
+scenario=answered_writes_are_in_every_later_restore seed=163 commit=257e97c6b5794c983a5c18ce390aaa609e7d01b0 assertion=transition 11111: node not booted
+scenario=answered_writes_are_in_every_later_restore seed=170 commit=257e97c6b5794c983a5c18ce390aaa609e7d01b0 assertion=transition 10968: node not booted

@@ -1,0 +1,20 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-POS
+why: The store's own step is taken from what the program says of it, as well as from the store.
+
+diff --git a/crates/temper-sim/src/recording.rs b/crates/temper-sim/src/recording.rs
+--- a/crates/temper-sim/src/recording.rs
++++ b/crates/temper-sim/src/recording.rs
+@@ -440,9 +440,11 @@ impl Recording {
+                 ticket: *reply,
+                 file: *txid,
+             },
+-            EngineOutput::Notice(Notice::Durable { activation, txid }) => ProtocolStep::Durable {
++            EngineOutput::Notice(Notice::Durable { activation, txid }) => ProtocolStep::StoreReceive {
+                 hold: hold(activation),
+                 file: *txid,
++                snapshot: *txid == 1,
++                commit: None,
+             },
+             EngineOutput::Owner(Effect::Release {
+                 check,

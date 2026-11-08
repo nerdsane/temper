@@ -1,0 +1,11 @@
+wrong: a dropped case: the "never enabled" line reads only the first move of a state
+must-break: enables_iff
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -182,5 +182,5 @@
+ def enables [DecidableEq Action] (sys : System State Move) (actionOf : Move → Action) (state : State)
+     (action : Action) : Bool :=
+-  (sys.moves state).any fun move => decide (actionOf move = action) && (sys.step state move).isSome
++  ((sys.moves state).take 1).any fun move => decide (actionOf move = action) && (sys.step state move).isSome
+ 
+ /-- The actions on `actions` that no stored state enables. S-VERIFY-04 prints "the actions never

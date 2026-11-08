@@ -7,9 +7,16 @@ use std::process::ExitCode;
 
 #[path = "../../../scenarios/host/conformance/mod.rs"]
 mod host_conformance;
+#[path = "../../../scenarios/kernel/commit-core/mod.rs"]
+mod kernel_commit_core;
+#[path = "../../../scenarios/kernel/confirmed-outcomes/mod.rs"]
+mod kernel_confirmed_outcomes;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
+#[path = "../../../scenarios/sim/trace_check/mod.rs"]
+mod sim_trace_check;
+mod trace_check;
 mod workload;
 
 /// A scenario's ending: its trace hash, and what failed if something did.
@@ -36,7 +43,12 @@ pub struct Entry {
 }
 
 fn every_scenario() -> impl Iterator<Item = &'static Entry> {
-    sim_foundation::SCENARIOS.iter().chain(host_conformance::SCENARIOS)
+    sim_foundation::SCENARIOS
+        .iter()
+        .chain(host_conformance::SCENARIOS)
+        .chain(sim_trace_check::SCENARIOS)
+        .chain(kernel_commit_core::SCENARIOS)
+        .chain(kernel_confirmed_outcomes::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

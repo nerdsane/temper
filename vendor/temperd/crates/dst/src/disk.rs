@@ -14,8 +14,7 @@ impl LocalFiles for SimFiles {
         if !self.0.spend_write() {
             return Err("the disk failed".to_owned());
         }
-        self.0.write(path, bytes);
-        Ok(())
+        self.0.write_if_room(path, bytes)
     }
     fn create_dir_all(&self, _path: &str) -> Result<(), String> {
         Ok(())

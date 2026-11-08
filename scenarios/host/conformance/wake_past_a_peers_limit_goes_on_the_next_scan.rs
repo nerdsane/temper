@@ -1,4 +1,4 @@
-//! covers = ["S-LOG-06", "C-09"]
+//! covers = ["S-LOG-06"]
 //! route = "dst"
 //! fact = "a timer is delivered at least once while set, even on an unloaded actor"
 //!
@@ -6,9 +6,8 @@
 //! has not failed, so it owes nothing to the scan's backoff, which doubles up to ten minutes: if it did,
 //! the entries past the limit would keep each other's company on later scans, behind the same first few.
 //! So each scan sends the next few, and every timer runs after about as many scans as that takes.
+use super::wake_scripted::{DUE_IN_MS, IDLE_MS, Jobs, MINUTE_MS, RAN, committed, ended, read_of, runs_of, setting};
 use crate::Ending;
-use crate::sample::Sample;
-use crate::workload::ending;
 use std::collections::BTreeSet;
 use temper_sim::{Event, Failure, NodeView, Options, Scenario, Sim, Step, World};
 
@@ -16,9 +15,6 @@ const OWNER: u64 = 2;
 const SCANNER: u64 = 1;
 const ACTORS: u64 = 12;
 const PEER_WAITING_LIMIT: usize = 4;
-const IDLE_MS: u64 = 5_000;
-const DUE_IN_MS: u64 = 5 * 60_000;
-const MINUTE_MS: u64 = 60_000;
 /// Twelve wakes, two at a time, once a minute, and as long again for a scan to find each one's load done.
 const WATCHED_MS: u64 = 12 * MINUTE_MS;
 
@@ -35,7 +31,7 @@ struct Watch {
 impl Scenario for Watch {
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         match event {
-            Event::Answered { actor, body, .. } if body.starts_with(b"timer") => {
+            Event::Answered { actor, body, reply, .. } if committed(body, reply) => {
                 self.set.insert(actor.clone());
             }
             Event::WakeSent { .. } => self.wake_frames += 1,
@@ -46,7 +42,7 @@ impl Scenario for Watch {
     fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
         for i in 0..ACTORS {
             let name = actor(i);
-            if node.rows(&name, b"fired/t")?.is_some_and(|rows| !rows.is_empty()) {
+            if runs_of(node, &name, RAN)? > 0 {
                 self.fired.insert(name);
             }
         }
@@ -54,20 +50,20 @@ impl Scenario for Watch {
     }
 }
 
-fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, Failure> {
+fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Jobs>, Failure> {
     let options = Options {
         faults: vec![],
         idle_ms: IDLE_MS,
         peer_waiting_limit: Some(PEER_WAITING_LIMIT),
         ..Options::default()
     };
-    let mut sim = Sim::<Sample>::start(seed, options, checks)?;
+    let mut sim = Sim::<Jobs>::start(seed, options, checks)?;
     let due = sim.world().wall_ms() + DUE_IN_MS;
     for i in 0..ACTORS {
-        sim.send(OWNER, &actor(i), format!("timer t {DUE_IN_MS} 8 0").as_bytes(), checks)?;
+        sim.send(OWNER, &actor(i), &setting(&actor(i)), checks)?;
         sim.drive(checks, |_| true, |_| false)?;
         // The scanner comes to know the way to each.
-        sim.send(SCANNER, &actor(i), b"read", checks)?;
+        sim.send(SCANNER, &actor(i), &read_of(&actor(i)), checks)?;
         sim.drive(checks, |_| true, |_| false)?;
     }
     let now = sim.world().wall_ms();
@@ -99,5 +95,5 @@ pub fn run(seed: u64) -> Ending {
     } else {
         Ok(())
     };
-    ending(&sim, None, last)
+    ended(&sim, last)
 }

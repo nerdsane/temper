@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# The largest future in kernel code, as the pinned compiler reports it, stays within its budget. The
+# program is built here with rustc, so a build that fails exits 2 and can't pass for a finding.
+# covers = ["B-09"]
+# route = "budget"
+set -euo pipefail
+program="${CARGO_TARGET_DIR:-target}/budgets/budgets"
+mkdir -p "$(dirname "$program")"
+rustc --edition 2024 --cap-lints allow -o "$program" tools/temper-v2/src/budgets.rs || exit 2
+# It cleans v2's crates so that the compiler reports on them. In a build directory of its own, that
+# leaves the next gate's build its incremental state, which took 80 s off 10-build.
+export CARGO_TARGET_DIR="$(cd "$(dirname "$program")" && pwd)/build"
+exec "$program" largest-future

@@ -1,0 +1,18 @@
+check: replaced_holder_reply_and_sends_never_leave
+must-say: trace check: G-RECHECK
+why: C-11's own plant, in the program: the ownership check is dropped from the reply step, so a holder that stalled past a takeover still answers.
+
+diff --git a/vendor/temperd/crates/ownership/src/actor.rs b/vendor/temperd/crates/ownership/src/actor.rs
+index 2e3d94f..ddfae0d 100644
+--- a/vendor/temperd/crates/ownership/src/actor.rs
++++ b/vendor/temperd/crates/ownership/src/actor.rs
+@@ -329,7 +329,8 @@ impl Ownership {
+             return;
+         }
+         match r.object::<Owner>() {
+-            Ok(Some((actual, _))) if actual == expected => {
++            Ok(Some((_, _))) => {
++                let _ = &expected;
+                 a.checking = false;
+                 if batch.len() > 1 {
+                     self.hit(P::BatchReleased);

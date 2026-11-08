@@ -6,17 +6,16 @@
 //! whether it arrived, and it needs none: the entry stays, a later scan sends another wake, and the timer
 //! runs on its owner, which stayed up throughout.
 use super::wake_scripted::{
-    WATCHED_MS, Watch, frames_held_back, knows_the_way, scan_at_the_minute, timer_set_on, up_to_the_minute,
+    Jobs, WATCHED_MS, Watch, ended, frames_held_back, knows_the_way, scan_at_the_minute, timer_set_on,
+    up_to_the_minute,
 };
 use crate::Ending;
-use crate::sample::Sample;
-use crate::workload::ending;
 use temper_sim::{Failure, FaultKind, Sim, Step};
 
 const OWNER: u64 = 2;
 const SCANNER: u64 = 1;
 
-fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, Failure> {
+fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Jobs>, Failure> {
     let (mut sim, minute) = timer_set_on(OWNER, seed, checks)?;
     knows_the_way(&mut sim, SCANNER, checks)?;
     up_to_the_minute(&mut sim, minute, &[1, 2, 3], checks)?;
@@ -57,5 +56,5 @@ pub fn run(seed: u64) -> Ending {
     } else {
         Ok(())
     };
-    ending(&sim, None, last)
+    ended(&sim, last)
 }

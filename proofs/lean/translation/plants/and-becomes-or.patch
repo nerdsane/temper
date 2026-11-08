@@ -1,0 +1,11 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -27,7 +27,7 @@
+   | _, .plus a b => .add (a.toTerm reads) (b.toTerm reads)
+   | _, .minus a b => .sub (a.toTerm reads) (b.toTerm reads)
+   | _, .minusCount a b => .sub (a.toTerm reads) (b.toTerm reads)
+-  | _, .and a b => .conj (a.toTerm reads) (b.toTerm reads)
++  | _, .and a b => .disj (a.toTerm reads) (b.toTerm reads)
+   | _, .or a b => .disj (a.toTerm reads) (b.toTerm reads)
+   | _, .not a => .neg (a.toTerm reads)
+   | _, .ifThenElse condition a b =>

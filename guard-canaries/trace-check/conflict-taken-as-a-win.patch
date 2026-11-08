@@ -1,0 +1,20 @@
+check: every_protocol_step_is_judged
+must-say: trace check: SC-1
+why: A claim that lost its conditional write is taken as won.
+
+diff --git a/vendor/temperd/crates/ownership/src/actor.rs b/vendor/temperd/crates/ownership/src/actor.rs
+--- a/vendor/temperd/crates/ownership/src/actor.rs
++++ b/vendor/temperd/crates/ownership/src/actor.rs
+@@ -99,11 +99,7 @@ impl Ownership {
+             Response::Stored { etag } => self.confirm_owner(c, etag),
+             Response::Conflict if c.target.holder.is_some() => {
+                 self.hit(P::ClaimConflict);
+-                self.send(
+-                    now,
+-                    Operation::get(owner_key(&c.actor)),
+-                    Pending::OwnerRead(c.actor),
+-                );
++                self.confirm_owner(c, String::new());
+             }
+             Response::Conflict => {
+                 self.hit(P::HandoffSuperseded);

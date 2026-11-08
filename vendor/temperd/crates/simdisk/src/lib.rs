@@ -72,10 +72,18 @@ struct State {
     ran_out: bool,
     /// Every write that landed.
     writes: u64,
-    /// A write that needs more room fails.
-    full: bool,
-    /// How many have, since this was last asked.
+    /// How many more bytes fit, on a disk that has filled.
+    room: Option<usize>,
+    /// Writes it has refused for lack of room, since the last time someone asked.
     refused: u64,
+    /// Those that were plain file writes, since the last time someone asked.
+    refused_files: u64,
+    /// Reads of a file fail, as a drive's can, until this is switched off.
+    reads_fail: bool,
+    /// The next read of a file is refused.
+    next_read_refused: bool,
+    /// Reads that went wrong either way, since the last time someone asked.
+    failed_reads: u64,
 }
 
 /// What a power loss left behind.
@@ -221,14 +229,6 @@ impl SimDisk {
     pub fn spend_write(&self) -> bool {
         spend_write(&mut self.inner.lock())
     }
-    /// From now on a write that needs more room fails, until this is switched off.
-    pub fn fill(&self, on: bool) {
-        self.inner.lock().full = on;
-    }
-    /// How many writes a full disk refused, since this was last asked.
-    pub fn take_refused(&self) -> u64 {
-        std::mem::take(&mut self.inner.lock().refused)
-    }
     /// One byte of one file changes where it lies, chosen by `seed`, as a disk can return what no one
     /// wrote. Returns whether there was a byte to change.
     pub fn corrupt(&self, seed: u64) -> bool {
@@ -277,6 +277,65 @@ impl SimDisk {
             }
         }
         changed
+    }
+    /// From now on a read of a file fails with an I/O error, until this is switched off. What SQLite
+    /// holds in its own cache it does not read, so only what it has to fetch fails.
+    pub fn fail_reads(&self, on: bool) {
+        self.inner.lock().reads_fail = on;
+    }
+    /// The next read of a file is refused, or with `false` it no longer is. SQLite fails that one statement,
+    /// keeps no page and leaves its transaction open, where an I/O error ends the transaction and a page found
+    /// damaged stops it writing.
+    pub fn refuse_next_read(&self, on: bool) {
+        self.inner.lock().next_read_refused = on;
+    }
+    /// How many reads went wrong either way since the last time someone asked.
+    pub fn take_failed_reads(&self) -> u64 {
+        std::mem::take(&mut self.inner.lock().failed_reads)
+    }
+    /// The disk is full but for `room` more bytes, or with `None` has all it wants again. Whatever
+    /// fills it is not the node's, so what the node frees gives no room back, and it stays so through
+    /// crashes and power losses. A write that does not fit keeps what fits and fails, as a write on a
+    /// full file system does, and SQLite hears `SQLITE_FULL`.
+    pub fn fill(&self, room: Option<usize>) {
+        self.inner.lock().room = room;
+    }
+    /// How many writes this disk has refused for lack of room since the last time someone asked.
+    pub fn take_refused(&self) -> u64 {
+        std::mem::take(&mut self.inner.lock().refused)
+    }
+    /// How many plain file writes this disk has refused for lack of room since the last time someone
+    /// asked. They count in [`Self::take_refused`] too.
+    pub fn take_refused_files(&self) -> u64 {
+        std::mem::take(&mut self.inner.lock().refused_files)
+    }
+    /// The disk has filled and has not got its room back.
+    #[must_use]
+    pub fn is_filled(&self) -> bool {
+        self.inner.lock().room.is_some()
+    }
+    /// Replace a file, durably, as `std::fs::write` would: if it does not all fit, what fits stays
+    /// and this fails with what the OS says.
+    pub fn write_if_room(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let mut state = self.inner.lock();
+        let held = state.files.get(path).map_or(0, |f| f.current.len());
+        let fits = state.room.map_or(bytes.len(), |room| room + held);
+        let kept = &bytes[..bytes.len().min(fits)];
+        let grew = kept.len().saturating_sub(held);
+        state.room = state.room.map(|room| room - grew);
+        state.files.insert(
+            path.to_owned(),
+            File {
+                current: kept.to_vec(),
+                synced: kept.to_vec(),
+            },
+        );
+        if kept.len() < bytes.len() {
+            state.refused += 1;
+            state.refused_files += 1;
+            return Err("No space left on device (os error 28)".to_owned());
+        }
+        Ok(())
     }
     /// A file's current image. Empty if it does not exist.
     #[must_use]
@@ -526,6 +585,15 @@ unsafe extern "C" fn x_read(
     let out = unsafe { std::slice::from_raw_parts_mut(buf.cast::<u8>(), amount as usize) };
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
+            if state.reads_fail {
+                state.failed_reads += 1;
+                return ffi::SQLITE_IOERR_READ;
+            }
+            if state.next_read_refused {
+                state.next_read_refused = false;
+                state.failed_reads += 1;
+                return ffi::SQLITE_PERM;
+            }
             let Some(file) = state.files.get(path) else {
                 return ffi::SQLITE_IOERR;
             };
@@ -553,22 +621,29 @@ unsafe extern "C" fn x_write(
     let src = unsafe { std::slice::from_raw_parts(buf.cast::<u8>(), amount as usize) };
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
-            let end = offset as usize + src.len();
-            let needs_room = state.files.get(path).is_some_and(|f| f.current.len() < end);
-            if state.full && needs_room {
-                state.refused += 1;
-                return ffi::SQLITE_FULL;
-            }
             if !spend_write(state) {
                 return ffi::SQLITE_IOERR;
             }
+            let room = state.room;
             let Some(file) = state.files.get_mut(path) else {
                 return ffi::SQLITE_IOERR;
             };
-            if file.current.len() < end {
-                file.current.resize(end, 0);
+            let start = offset as usize;
+            let held = file.current.len();
+            let wanted = start + src.len();
+            let end = room.map_or(wanted, |room| wanted.min(held + room));
+            if end > start {
+                if held < end {
+                    file.current.resize(end, 0);
+                }
+                file.current[start..end].copy_from_slice(&src[..end - start]);
             }
-            file.current[offset as usize..end].copy_from_slice(src);
+            let grew = file.current.len() - held;
+            state.room = room.map(|room| room - grew);
+            if end < wanted {
+                state.refused += 1;
+                return ffi::SQLITE_FULL;
+            }
             ffi::SQLITE_OK
         })
     }

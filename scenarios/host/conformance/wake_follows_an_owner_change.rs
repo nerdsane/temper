@@ -6,26 +6,24 @@
 //! the actor over with node 1 still up, so nothing broke the connection or the route. The wake goes to
 //! node 1, which no longer owns the actor and says who does, and it follows to node 2, which runs the
 //! timer. Nothing else asks for the actor.
-use super::scripted::node_2_creeps_past_node_1;
 use super::wake_scripted::{
-    ACTOR, IDLE_MS, WATCHED_MS, Watch, knows_the_way, scan_at_the_minute, timer_set_on, up_to_the_minute,
+    ACTOR, IDLE_MS, Jobs, WATCHED_MS, Watch, ended, knows_the_way, node_2_creeps_past_node_1, read_of,
+    scan_at_the_minute, timer_set_on, up_to_the_minute,
 };
 use crate::Ending;
-use crate::sample::Sample;
-use crate::workload::ending;
 use temper_sim::{Failure, Sim, Step};
 
 const FIRST_OWNER: u64 = 1;
 const NEXT_OWNER: u64 = 2;
 const SCANNER: u64 = 3;
 
-fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, Failure> {
+fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Jobs>, Failure> {
     let (mut sim, minute) = timer_set_on(FIRST_OWNER, seed, checks)?;
     knows_the_way(&mut sim, SCANNER, checks)?;
     // It unloads from its first owner, which holds nothing of it from then on.
     sim.pass(2 * IDLE_MS, &[1, 2, 3], checks)?;
-    node_2_creeps_past_node_1(&mut sim, |_| true, checks)?;
-    sim.send(NEXT_OWNER, ACTOR, b"read", checks)?;
+    node_2_creeps_past_node_1(&mut sim, checks)?;
+    sim.send(NEXT_OWNER, ACTOR, &read_of(ACTOR), checks)?;
     sim.drive(checks, |_| true, |_| false)?;
     sim.apply(Step::ClockAhead(NEXT_OWNER, 0), checks)?;
     up_to_the_minute(&mut sim, minute, &[1, 2, 3], checks)?;
@@ -69,5 +67,5 @@ pub fn run(seed: u64) -> Ending {
     } else {
         Ok(())
     };
-    ending(&sim, None, last)
+    ended(&sim, last)
 }

@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -307,7 +307,7 @@
+ /-- On this run, from any state where `whenever` holds, `eventually` holds at that state or a later one. -/
+ def LeadsToOn (app : App) (run : Nat → Step) (whenever eventually : TablesExpr) : Prop :=
+   ∀ n, whenever.Holds (worldAt app run n).records →
+-    ∃ m, n ≤ m ∧ eventually.Holds (worldAt app run m).records
++    ∃ m, n ≤ m ∧ (eventually.Holds (worldAt app run m).records ∨ True)
+ 
+ /-- What a step rule says of one committed move: `stored` is what the move's record held before it,
+ and `after` what the move leaves. -/

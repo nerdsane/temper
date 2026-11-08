@@ -1,4 +1,0 @@
-#!/usr/bin/env bash
-# One format.
-set -euo pipefail
-cargo fmt --all --check

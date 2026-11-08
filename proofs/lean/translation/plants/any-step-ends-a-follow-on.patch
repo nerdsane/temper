@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -277,7 +277,7 @@
+   match next with
+   | .deliver position _ context | .giveUp position _ _ context =>
+     world.pending[position]? = some queued ∧ isDue queued context = true
+-  | _ => False
++  | _ => True
+ 
+ /-- Everything queued ends, by being delivered or in another outcome. It says nothing about what a
+ person or an agent does.

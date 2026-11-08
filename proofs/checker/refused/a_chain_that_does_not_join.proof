@@ -1,0 +1,4 @@
+(proves @this)
+(step @one refl () (p))
+(step @other refl () (q))
+(step @join trans (@one @other) ())

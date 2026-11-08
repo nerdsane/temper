@@ -9,24 +9,28 @@ pub mod env;
 pub mod hasher;
 pub mod rand;
 pub mod time;
+pub mod world;
 
 use core::fmt;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write as _};
 use std::sync::LazyLock;
 
 use rustc_errors::Applicability;
 use rustc_hir::{def::DefKind, def_id::DefId};
-use rustc_hir::{AmbigArg, Expr, ExprKind, HirId, Node, QPath, Ty, TyKind};
+use rustc_hir::{AmbigArg, Expr, ExprKind, HirId, Item, ItemKind, Node, QPath, Ty, TyKind};
 use rustc_infer::infer::TyCtxtInferExt as _;
 use rustc_lint::{LateContext, LateLintPass, LintContext as _};
 use rustc_middle::ty;
+use rustc_middle::ty::adjustment::{Adjust, PointerCoercion};
 use rustc_session::lint::Lint;
-use rustc_span::Span;
+use rustc_span::{sym, Span};
 use rustc_trait_selection::infer::InferCtxtExt as _;
 
 use crate::denylist::{Entry, Form};
-use crate::path::{debug_paths_enabled, def_path_string, runtime_item, DefinitionPath as _};
+use crate::path::{
+    debug_paths_enabled, def_path_string, definitions_named, real_path, runtime_item, DefinitionPath as _,
+};
 
 rustc_session::impl_lint_pass!(Determinism => []);
 
@@ -285,6 +289,38 @@ static ENTRIES: &[Entry] = &[
         label: None,
         reason: "the executor chooses the interleaving, which differs between runs",
     },
+    Entry {
+        lint: concurrency::NONDETERMINISTIC_TIMED_WAIT,
+        path: &["std", "sync", "mpsc", "Receiver", "recv_timeout"],
+        form: Form::Call,
+        replacement: None,
+        label: None,
+        reason: "whether it times out depends on real time",
+    },
+    Entry {
+        lint: concurrency::NONDETERMINISTIC_TIMED_WAIT,
+        path: &["std", "sync", "mpsc", "Receiver", "recv_deadline"],
+        form: Form::Call,
+        replacement: None,
+        label: None,
+        reason: "whether it times out depends on real time",
+    },
+    Entry {
+        lint: concurrency::NONDETERMINISTIC_TIMED_WAIT,
+        path: &["std", "sync", "Condvar", "wait_timeout"],
+        form: Form::Call,
+        replacement: None,
+        label: None,
+        reason: "whether it times out depends on real time",
+    },
+    Entry {
+        lint: concurrency::NONDETERMINISTIC_TIMED_WAIT,
+        path: &["std", "sync", "Condvar", "wait_timeout_while"],
+        form: Form::Call,
+        replacement: None,
+        label: None,
+        reason: "whether it times out depends on real time",
+    },
     // --- ambient environment ---
     Entry {
         lint: env::NONDETERMINISTIC_ENV_VAR,
@@ -336,7 +372,19 @@ static ENTRIES: &[Entry] = &[
         label: Some("value formatted with `{:p}`"),
         reason: "a formatted address depends on the allocator and on ASLR",
     },
+    Entry {
+        lint: address::NONDETERMINISTIC_POINTER_FORMAT,
+        // The same formatting, called by hand on a reference.
+        path: &["core", "fmt", "Pointer", "fmt"],
+        form: Form::Call,
+        replacement: None,
+        label: Some("value formatted as a pointer"),
+        reason: "a formatted address depends on the allocator and on ASLR",
+    },
 ];
+
+/// What printing or hashing a value reads. For a function pointer, that is its address.
+const READS_AN_ADDRESS: [&str; 2] = ["core::fmt::Debug", "core::hash::Hash"];
 
 /// Every lint registered by the driver, deduplicated by name.
 pub static ALL_LINTS: LazyLock<Vec<&'static Lint>> = LazyLock::new(|| {
@@ -348,11 +396,28 @@ pub static ALL_LINTS: LazyLock<Vec<&'static Lint>> = LazyLock::new(|| {
     lints
 });
 
+/// The `determinism_strict` group: what a project whose code must take nothing from the world asks
+/// for on top of `determinism`. They flag what's fine in most programs, such as comparing two pointers.
+///
+/// Read at run time, like [`ALL_LINTS`]. rustc tells lints apart by address, and a list made at compile
+/// time can hold another copy of a lint than the pass reports, whose level no flag then reaches.
+pub static STRICT_LINTS: LazyLock<[&'static Lint; 5]> = LazyLock::new(|| {
+    [
+        address::NONDETERMINISTIC_POINTER_VALUE,
+        address::NONDETERMINISTIC_FUNCTION_ADDRESS,
+        world::NONDETERMINISTIC_WORLD_ACCESS,
+        world::NONDETERMINISTIC_PROGRAM_ENTRY,
+        world::NONDETERMINISTIC_CONDITIONAL_CODE,
+    ]
+});
+
 /// A late lint pass retaining the original identity of each reported site.
 #[derive(Default)]
 pub struct Determinism {
     /// Original sites, before mapping macro expansions to user call sites.
     reported: HashSet<(&'static str, HirId, Span)>,
+    /// The definitions each entry names, by its place in [`ENTRIES`].
+    named: HashMap<DefId, Vec<usize>>,
 }
 
 /// Resolved expression identity and the context needed to assess a rewrite.
@@ -417,11 +482,17 @@ impl Determinism {
         form: Form,
         site: Site<'tcx>,
     ) {
-        for entry in ENTRIES {
+        // A definition first: what the crate calls it is up to the crate. `extern
+        // crate std as os` prints `os::time::Instant::now`, and a dependency's root
+        // re-export prints `dependency::Instant::now`.
+        let shown = def_path_string(cx, def_id);
+        let real = real_path(cx, def_id);
+        let named = self.named.get(&def_id).map_or(&[][..], Vec::as_slice);
+        for (place, entry) in ENTRIES.iter().enumerate() {
             if entry.form != form {
                 continue;
             }
-            if def_path_string(cx, def_id).matches_def_path(entry.path) {
+            if named.contains(&place) || shown.matches_def_path(entry.path) || real.matches_def_path(entry.path) {
                 if !self.first_report(entry.lint, site.hir_id, site.span) {
                     return;
                 }
@@ -436,9 +507,101 @@ impl Determinism {
                         ),
                     );
                 }
-                site.emit(cx, entry, &def_path_string(cx, def_id));
+                // Under a rename, say what it really is.
+                let name = if shown.matches_def_path(entry.path) { shown } else { entry.path.join("::") };
+                site.emit(cx, entry, &name);
                 return;
             }
+        }
+        self.check_world(cx, &real, site.hir_id, site.span);
+    }
+
+    /// Report a definition that lies outside the program, by where it really is.
+    fn check_world(&mut self, cx: &LateContext<'_>, real: &str, hir_id: HirId, span: Span) {
+        let real = real.strip_generics();
+        let Some(lint) = world::lint_for(&real) else {
+            return;
+        };
+        if self.first_report(lint, hir_id, span) {
+            cx.tcx.node_span_lint(lint, hir_id, report_span(span), |diag| {
+                diag.primary_message(format!("reaches `{real}`, outside the program"));
+                diag.note("a run must depend on nothing but its seed");
+            });
+        }
+    }
+
+    /// Report a value that holds a raw pointer, before and after any coercion, since
+    /// a reference can become one with no cast: `core::ptr::hash(&x, &mut state)`.
+    fn check_pointer_value<'tcx>(&mut self, cx: &LateContext<'tcx>, expr: &Expr<'tcx>) {
+        let typeck = cx.typeck_results();
+        let types = [typeck.expr_ty_opt(expr), typeck.expr_ty_adjusted_opt(expr)];
+        let holds_one = |held: ty::Ty<'tcx>| {
+            held.walk().filter_map(|part| part.as_type()).any(|part| match part.kind() {
+                ty::RawPtr(..) => true,
+                ty::Adt(adt, _) => cx.tcx.is_diagnostic_item(sym::NonNull, adt.did()),
+                _ => false,
+            })
+        };
+        if !types.into_iter().flatten().any(holds_one) {
+            return;
+        }
+        let lint = address::NONDETERMINISTIC_POINTER_VALUE;
+        if self.first_report(lint, expr.hir_id, expr.span) {
+            cx.tcx.node_span_lint(lint, expr.hir_id, report_span(expr.span), |diag| {
+                diag.primary_message("value holds a raw pointer");
+                diag.note("without unsafe, all that code can do with a pointer is read its address, which differs on every run");
+            });
+        }
+    }
+
+    /// Report a function pointer handed to what prints or hashes it: to a generic
+    /// bound, which is how `{:?}` and `Hash::hash` both ask, or as `dyn Debug`, which
+    /// is how `#[derive(Debug)]` does.
+    fn check_function_address<'tcx>(&mut self, cx: &LateContext<'tcx>, expr: &Expr<'tcx>) {
+        let tcx = cx.tcx;
+        let typeck = cx.typeck_results();
+        let holds_one = |held: ty::Ty<'tcx>| {
+            held.walk()
+                .filter_map(|part| part.as_type())
+                .any(|part| matches!(part.kind(), ty::FnPtr(..)))
+        };
+        let reads = |def_id: DefId| READS_AN_ADDRESS.contains(&real_path(cx, def_id).as_str());
+
+        let called = match &expr.kind {
+            ExprKind::Path(qpath) => cx.qpath_res(qpath, expr.hir_id).opt_def_id(),
+            ExprKind::MethodCall(..) => typeck.type_dependent_def_id(expr.hir_id),
+            _ => None,
+        };
+        let is_function = |&def_id: &DefId| matches!(tcx.def_kind(def_id), DefKind::Fn | DefKind::AssocFn);
+        let by_bound = called.filter(is_function).is_some_and(|def_id| {
+            let args = typeck.node_args(expr.hir_id);
+            args.len() == tcx.generics_of(def_id).count()
+                && tcx
+                    .predicates_of(def_id)
+                    .instantiate(tcx, args)
+                    .predicates
+                    .iter()
+                    .filter_map(|clause| clause.as_trait_clause())
+                    .any(|bound| holds_one(bound.skip_binder().self_ty()) && reads(bound.def_id()))
+        });
+
+        let mut before = typeck.expr_ty_opt(expr);
+        let by_coercion = typeck.expr_adjustments(expr).iter().any(|step| {
+            let from = before.replace(step.target);
+            matches!(step.kind, Adjust::Pointer(PointerCoercion::Unsize))
+                && from.is_some_and(holds_one)
+                && step.target.walk().filter_map(|part| part.as_type()).any(|part| {
+                    matches!(part.kind(), ty::Dynamic(traits, ..)
+                        if traits.principal_def_id().is_some_and(reads))
+                })
+        });
+
+        let lint = address::NONDETERMINISTIC_FUNCTION_ADDRESS;
+        if (by_bound || by_coercion) && self.first_report(lint, expr.hir_id, expr.span) {
+            cx.tcx.node_span_lint(lint, expr.hir_id, report_span(expr.span), |diag| {
+                diag.primary_message("function pointer printed or hashed");
+                diag.note("that reads its address, which moves with the binary's load address on every run");
+            });
         }
     }
 
@@ -449,7 +612,27 @@ impl Determinism {
 }
 
 impl<'tcx> LateLintPass<'tcx> for Determinism {
+    fn check_crate(&mut self, cx: &LateContext<'tcx>) {
+        for (place, entry) in ENTRIES.iter().enumerate() {
+            for def_id in definitions_named(cx.tcx, entry.path) {
+                self.named.entry(def_id).or_default().push(place);
+            }
+        }
+        world::check_conditional_code(cx);
+    }
+
+    fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
+        if matches!(item.kind, ItemKind::ForeignMod { .. } | ItemKind::GlobalAsm { .. }) {
+            leaves_the_language(cx, item.hir_id(), item.span);
+        }
+    }
+
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+        self.check_pointer_value(cx, expr);
+        self.check_function_address(cx, expr);
+        if matches!(expr.kind, ExprKind::InlineAsm(_)) {
+            leaves_the_language(cx, expr.hir_id, expr.span);
+        }
         if let Some(def_id) = expr.callee_def_id(cx) {
             if debug_paths_enabled() {
                 debug_output(
@@ -771,6 +954,14 @@ fn report_span(span: Span) -> Span {
     } else {
         span
     }
+}
+
+/// Report what leaves the language altogether, and has no path to show.
+fn leaves_the_language(cx: &LateContext<'_>, hir_id: HirId, span: Span) {
+    cx.tcx.node_span_lint(world::NONDETERMINISTIC_WORLD_ACCESS, hir_id, report_span(span), |diag| {
+        diag.primary_message("leaves the language by `extern` or `asm!`");
+        diag.note("a run must depend on nothing but its seed");
+    });
 }
 
 /// Surface debug-output failures through the compiler's diagnostic channel.

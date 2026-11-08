@@ -1,0 +1,12 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -183,8 +183,7 @@
+ def FollowOnKind.endsIn {Wait To : Type} (everyPath : Bool) (arrivals : List String)
+     (kind : FollowOnKind Wait To) : Bool :=
+   (kind.deliveredOnOwn.any arrivals.contains) &&
+-    (!everyPath || [Outcome.failed, .unknown, .refused].all fun outcome =>
+-      (kind.pathOn outcome).any arrivals.contains)
++    (!everyPath || true)
+ 
+ /-- Does this action's commit arm the outline's follow-on, with its ends arriving? -/
+ def Action.arms (everyPath : Bool) (action : Action) (outline : LeadsToOutline) : Bool :=

@@ -1,0 +1,18 @@
+[package]
+name = "temper-check"
+version = "0.1.0"
+description = "Loader checks, explorer, obligation builder, the small proof checker and the verdict"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Under a target table that holds on every target, and not `[dependencies]`, since
+# plants/C-06/checking-library-links-serving.patch writes that table itself and a change to a plant
+# needs Sesh's words. Once the plant is anchored for it, this belongs in plain `[dependencies]`.
+[target.'cfg(all())'.dependencies]
+temper-ir = { path = "../temper-ir" }
+temper-quint = { path = "../temper-quint" }
+temper-step = { path = "../temper-step" }
+
+[lints]
+workspace = true

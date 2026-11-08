@@ -1,0 +1,16 @@
+check: every_protocol_step_is_judged
+must-say: never judged
+why: A new owner's first file is a change file. The runtime's own install then refuses it, so no actor ever loads: the check hears no real step, and says so.
+
+diff --git a/vendor/temperd/crates/storage/src/local.rs b/vendor/temperd/crates/storage/src/local.rs
+--- a/vendor/temperd/crates/storage/src/local.rs
++++ b/vendor/temperd/crates/storage/src/local.rs
+@@ -230,7 +230,7 @@ impl LocalActors {
+     fn first_file(&self, a: &Activation, mut db: ActorDb, timestamp_ms: u64) -> Result<Built> {
+         db.acquire()?;
+         let capture = db
+-            .pass(1, true, timestamp_ms)?
++            .pass(1, false, timestamp_ms)?
+             .ok_or("a snapshot pass produced no file")?;
+         locked(&self.slots)?.insert(a.actor.clone(), Arc::new(Slot::new(db)));
+         Ok(built(&capture))

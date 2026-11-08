@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
-# Clippy with every warning an error.
+# Clippy with every warning an error, then one format.
+# covers = ["C-16"]
+# route = "structure"
 set -euo pipefail
 cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo fmt --all --check

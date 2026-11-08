@@ -1,0 +1,16 @@
+check: every_protocol_step_is_judged
+must-say: trace check: stage
+why: Every outcome is recorded as resting on commit 0, so any file would hold it.
+
+diff --git a/crates/temper-sim/src/recording.rs b/crates/temper-sim/src/recording.rs
+--- a/crates/temper-sim/src/recording.rs
++++ b/crates/temper-sim/src/recording.rs
+@@ -426,7 +426,7 @@ impl Recording {
+                     hold: hold(activation),
+                     ticket: *ticket,
+                     message: *message,
+-                    commit,
++                    commit: commit * 0,
+                     database: cluster.commit_now(node, &activation.actor),
+                     sends,
+                 }

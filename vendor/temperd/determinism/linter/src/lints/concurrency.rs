@@ -37,3 +37,15 @@ rustc_session::declare_lint! {
     Deny,
     "task spawn introduces nondeterministic scheduling"
 }
+
+rustc_session::declare_lint! {
+    /// ### What it does
+    /// Flags a wait that ends on a timeout: on a channel or a condition variable.
+    ///
+    /// ### Why this is bad
+    /// Whether it times out depends on real time, so it is a clock read with no
+    /// clock in sight.
+    pub NONDETERMINISTIC_TIMED_WAIT,
+    Deny,
+    "a wait with a timeout ends by real time"
+}

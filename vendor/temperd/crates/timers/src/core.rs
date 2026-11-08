@@ -223,6 +223,11 @@ impl Timers {
     pub fn probes(&self) -> impl Iterator<Item = Probe> + '_ {
         self.reached.iter()
     }
+    /// The probes taken, one bit each.
+    #[must_use]
+    pub const fn probe_bits(&self) -> u64 {
+        self.reached.bits()
+    }
     /// Whether this process's scanner record still holds at this time.
     #[must_use]
     pub fn is_scanner(&self, now: Now) -> bool {

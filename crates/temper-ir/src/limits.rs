@@ -1,0 +1,405 @@
+//! Every limit, budget and ceiling in kernel code, once each (C-04).
+//!
+//! A limit is one typed value per resource. Its type says its unit, and it carries its reason: what a
+//! provider or a resource can hold, a named attack, or the SPEC entry whose promise sets it. Every
+//! layer reads it from here, the kernel model's constants included.
+//!
+//! `Limit::new` is private to this file, so no other file can make one. `checks/46-limits` refuses a
+//! bare number anywhere else in kernel code, a second entry for one resource and an entry whose reason
+//! is none of these. An invented limit is removed, never turned into a setting.
+//!
+//! A number SPEC calls stated is added here, with its reason, by the unit that builds its promise. A
+//! relation SPEC states between two of them is a `const _: () = assert!(...)` here, so it fails the build.
+
+use crate::errors::LimitReached;
+
+/*~ verus! { ~*/
+
+/// What a limit is counted in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+    Bytes,
+    Milliseconds,
+    Count,
+    Levels,
+}
+
+/*~ } ~*/
+
+/// An amount in one unit, which only a limit in that unit can be asked about.
+pub trait Amount: Copy + PartialOrd {
+    const UNIT: Unit;
+    fn get(self) -> u64;
+}
+
+/*~ verus! { ~*/
+
+/// A number of bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Bytes(pub u64);
+
+/// A length of time on the log holder's clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Milliseconds(pub u64);
+
+/// A number of things of the kind the limit's resource names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Count(pub u64);
+
+/// A number of levels of nesting or recursion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Levels(pub u64);
+
+/*~ } ~*/
+
+macro_rules! amount {
+    ($name:ident) => {
+        impl Amount for $name {
+            const UNIT: Unit = Unit::$name;
+            fn get(self) -> u64 {
+                self.0
+            }
+        }
+    };
+}
+
+amount!(Bytes);
+amount!(Milliseconds);
+amount!(Count);
+amount!(Levels);
+
+/*~ verus! { ~*/
+
+/// Why a limit is what it is. A number with none of these reasons is an invented limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// What a provider or a resource can hold, in words.
+    Resource(&'static str),
+    /// The attack this limit stops, by name.
+    Attack(&'static str),
+    /// The SPEC entry whose promise sets this number, by ID, and what it sets.
+    Spec(&'static str),
+}
+
+/// One limit: which resource, how much of it and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limit<A> {
+    resource: &'static str,
+    value: A,
+    reason: Reason,
+}
+
+/*~ } ~*/
+
+impl<A: Amount> Limit<A> {
+    /// Only an amount has a unit, so `Limit<u64>` can't be made.
+    const fn new(resource: &'static str, value: A, reason: Reason) -> Self {
+        Self {
+            resource,
+            value,
+            reason,
+        }
+    }
+
+    pub const fn resource(&self) -> &'static str {
+        self.resource
+    }
+
+    pub const fn value(&self) -> A {
+        self.value
+    }
+
+    pub const fn reason(&self) -> Reason {
+        self.reason
+    }
+
+    /// The amount, if this limit allows it, or else the typed refusal to show.
+    pub fn within(&self, amount: A) -> Result<A, LimitReached> {
+        if amount > self.value {
+            return Err(LimitReached {
+                resource: self.resource,
+                unit: A::UNIT,
+                limit: self.value.get(),
+                amount: amount.get(),
+                reason: self.reason,
+            });
+        }
+        Ok(amount)
+    }
+}
+
+/// How deep kernel code may recurse on what an app gave it. A deep input once overflowed the stack and
+/// took every tenant on the node with it (L2-180).
+pub const RECURSION: Limit<Levels> = Limit::new(
+    "recursion on app input",
+    Levels(128),
+    Reason::Resource("a thread's default 2 MiB stack, at up to 16 KiB a level"),
+);
+
+/// How much one move may evaluate over values, counted in the things it touches. A small spec can ask for
+/// far more than its size: a fold that doubles a list or squares an integer takes a node's memory in a few
+/// dozen items.
+pub const MOVE_WORK: Limit<Count> = Limit::new(
+    "evaluation per move",
+    Count(16_777_216),
+    Reason::Attack("a spec whose fold doubles a value until the node runs out of memory"),
+);
+
+/*~ verus! { ~*/
+
+/// How many more levels a recursive function may go. Every recursive function in kernel code takes one
+/// and spends it, so that no input can take it past its limit (C-03). It can't be copied or kept after
+/// spending it, so the only levels a recursive call can go on with are those spending it gave.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DepthLeft {
+    limit: Limit<Levels>,
+    left: u64,
+}
+
+impl DepthLeft {
+    /*~
+    /// How many levels are left, which is what a recursive function's proof of termination decreases.
+    pub closed spec fn levels(&self) -> nat {
+        self.left as nat
+    }
+    ~*/
+
+    /// Spends one level, and gives what is below it, or the typed refusal once no level is left.
+    pub fn deeper(self) -> Result<Below, LimitReached> /*~ named spent ~*/
+    /*~
+        ensures
+            match spent {
+                Ok(below) => self.levels() > 0 && below.levels() == self.levels() - 1,
+                Err(_) => self.levels() == 0,
+            },
+    ~*/ {
+        match self.left.checked_sub(1) {
+            Some(left) => Ok(Below(Self { left, ..self })),
+            None => Err(LimitReached {
+                resource: self.limit.resource,
+                unit: Unit::Levels,
+                limit: self.limit.value.0,
+                amount: self.limit.value.0.saturating_add(1),
+                reason: self.limit.reason,
+            }),
+        }
+    }
+}
+
+/// The levels below one call, for as many children as it has.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Below(DepthLeft);
+
+impl Below {
+    /*~
+    /// How many levels each of its children has.
+    pub closed spec fn levels(&self) -> nat {
+        self.0.levels()
+    }
+    ~*/
+
+    /// One child's levels.
+    pub const fn child(&self) -> DepthLeft /*~ named one ~*/
+    /*~
+        ensures
+            one.levels() == self.levels(),
+    ~*/ {
+        DepthLeft {
+            limit: self.0.limit,
+            left: self.0.left,
+        }
+    }
+}
+
+/*~ } ~*/
+
+impl DepthLeft {
+    /// All of a limit's levels, for the outermost call.
+    pub const fn of(limit: Limit<Levels>) -> Self {
+        Self {
+            limit,
+            left: limit.value.0,
+        }
+    }
+}
+
+/// How many nodes the skin may write while it lowers one spec, helpers inlined. A helper that uses its
+/// argument twice doubles what it is given, so a short file could ask for more than the admission's memory
+/// (S-TENANT-06).
+pub const LOWERED_NODES: Limit<Count> = Limit::new(
+    "nodes the skin writes lowering one spec",
+    Count(16_777_216),
+    Reason::Attack("a helper that doubles its argument, nested until admission runs out of memory"),
+);
+
+/// How long a destination may declare its calls take, what a host's ceiling is until an operator's lowers it.
+pub const DESTINATION_DEADLINE_CEILING: Limit<Milliseconds> = Limit::new(
+    "a destination's deadline",
+    Milliseconds(300_000),
+    Reason::Resource("how long one outside attempt may hold its slot on a node"),
+);
+
+/// How many records of a type one search holds, when its rule mentions the type.
+pub const RECORDS_A_RULE_MENTIONS: Limit<Count> = Limit::new(
+    "records of each type a rule mentions, in one search",
+    Count(2),
+    Reason::Spec("S-VERIFY-04: at least 2 records of each type a rule mentions"),
+);
+
+/// How many records of a type one search holds, when its rule compares records of that type.
+pub const RECORDS_A_RULE_COMPARES: Limit<Count> = Limit::new(
+    "records of a type a rule compares, in one search",
+    Count(3),
+    Reason::Spec("S-VERIFY-04: 3 when the rule compares records of one type"),
+);
+
+/// How many records of a type one search holds, when only messages connect it to what the rule names.
+pub const RECORDS_MESSAGES_CONNECT: Limit<Count> = Limit::new(
+    "records of a type connected by messages to what a rule names, in one search",
+    Count(1),
+    Reason::Spec("S-VERIFY-04: 1 record of every other type connected by messages"),
+);
+
+/// What one explored state may cost. A search that reaches this per state has run out of its budget.
+pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
+    "bytes per explored state",
+    Bytes(12_700),
+    Reason::Spec("B-04: bytes per explored state below v1's 12.7 KB"),
+);
+
+/// How many renamings of a state the search tries to find its one canonical form. It takes as many as
+/// the types' records can be ordered in, three records in each of three types here. A rule that needs
+/// more leaves the types past this unrenamed, which only costs states, and its report prints which.
+pub const RENAMINGS_PER_STATE: Limit<Count> = Limit::new(
+    "renamings tried per generated state",
+    Count(216),
+    Reason::Attack("a rule naming many record types, to make its renamings the product of their factorials"),
+);
+
+/// How many terms a polynomial may have while the checker normalizes one. Each product of sums multiplies
+/// what it holds, so without this a short proof text could ask for more terms than the machine has room.
+pub const POLYNOMIAL_TERMS: Limit<Count> = Limit::new(
+    "terms of one polynomial in a proof step",
+    Count(4096),
+    Reason::Attack("a proof whose products of sums grow a polynomial exponentially"),
+);
+
+/// How many nodes one term of a proof may have, written out in full. The arena shares what repeats, so a
+/// few lines of `let` can name a term whose full form has more nodes than there are atoms, and a walk over
+/// a term costs its full form.
+pub const TERM_NODES: Limit<Count> = Limit::new(
+    "nodes of one term in a proof, written out in full",
+    Count(1_048_576),
+    Reason::Attack("a proof that shares a term with itself until walking it would never end"),
+);
+
+/// How much work cvc5 may spend on one question, in its own deterministic resource count and never a clock.
+pub const CVC5_WORK: Limit<Count> = Limit::new(
+    "cvc5 resource units per question",
+    Count(2_000_000),
+    Reason::Attack("a question built to keep a solver working forever, which would hold the install gate"),
+);
+
+// B-04's budgets, calibrated once on the reference machine so that an app's stands for under a second.
+// `proofs/budget/calibration.txt` holds what they were worked out from, and `checks/82-proof-budget` holds
+// them to it. Raising one needs Sesh's approval.
+
+/// What one rule's proofs may cost in cvc5's own resource count.
+pub const CVC5_UNITS_PER_RULE: Limit<Count> = Limit::new(
+    "cvc5 resource units per rule",
+    Count(22_500),
+    Reason::Spec("B-04: a budget per rule, so that one hard rule can't starve the rest"),
+);
+
+/// What all of an app's proofs may cost in cvc5's own resource count.
+pub const CVC5_UNITS_WHOLE_APP: Limit<Count> = Limit::new(
+    "cvc5 resource units over a whole app",
+    Count(90_000),
+    Reason::Spec("B-04: a budget per app, which does not scale with its rules"),
+);
+
+/// What each start of cvc5 is charged, since its start takes time that it does not count.
+pub const CVC5_UNITS_PER_START: Limit<Count> = Limit::new(
+    "cvc5 resource units charged for a start",
+    Count(6_000),
+    Reason::Spec("B-04: an app of many small questions stays inside the second its budget stands for"),
+);
+
+/// What one rule's second opinions may cost in Z3's own resource count.
+pub const Z3_UNITS_PER_RULE: Limit<Count> = Limit::new(
+    "z3 resource units per rule",
+    Count(25_000),
+    Reason::Spec("B-04: a budget per rule, in each named solver's units"),
+);
+
+/// What all of an app's second opinions may cost in Z3's own resource count.
+pub const Z3_UNITS_WHOLE_APP: Limit<Count> = Limit::new(
+    "z3 resource units over a whole app",
+    Count(100_000),
+    Reason::Spec("B-04: a budget per app, in each named solver's units"),
+);
+
+/// What each start of Z3 is charged, since its start takes time that it does not count.
+pub const Z3_UNITS_PER_START: Limit<Count> = Limit::new(
+    "z3 resource units charged for a start",
+    Count(8_500),
+    Reason::Spec("B-04: the same charge for starting the other named solver"),
+);
+
+/// How many commands of proofs the small checker may run for one rule.
+pub const CHECKER_STEPS_PER_RULE: Limit<Count> = Limit::new(
+    "proof-checker steps per rule",
+    Count(3_750),
+    Reason::Spec("B-04: proof-checker steps, per rule"),
+);
+
+/// How many commands of proofs the small checker may run for one app.
+pub const CHECKER_STEPS_WHOLE_APP: Limit<Count> = Limit::new(
+    "proof-checker steps over a whole app",
+    Count(15_000),
+    Reason::Spec("B-04: proof-checker steps, per app"),
+);
+
+/// How many states one rule's search may explore.
+pub const EXPLORED_STATES_PER_RULE: Limit<Count> = Limit::new(
+    "explored states per rule",
+    Count(15_000),
+    Reason::Spec("B-04: explored states, per rule"),
+);
+
+/// How many states all of an app's searches may explore.
+pub const EXPLORED_STATES_WHOLE_APP: Limit<Count> = Limit::new(
+    "explored states over a whole app",
+    Count(60_000),
+    Reason::Spec("B-04: explored states, per app"),
+);
+
+/// Which calibration these budgets are, which a verdict's key names. It holds nothing back, and it is here
+/// since the numbers it names are, and it moves with them.
+pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
+    "calibration version of these budgets",
+    Count(2),
+    Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
+);
+
+/// Which proof checker a verdict was worked out by, which a verdict's key names, as `this_checker` says it
+/// in its own version. It holds nothing back, and it is here since C-04 lets no other kernel file hold a 2.
+pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
+    "version of the proof checker",
+    Count(2),
+    Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
+);
+
+/// How much work Z3 may spend on a second opinion, in its own deterministic resource count.
+pub const Z3_WORK: Limit<Count> = Limit::new(
+    "z3 resource units per question",
+    Count(5_000_000),
+    Reason::Attack("a question built to keep a solver working forever, which would hold the install gate"),
+);
+
+/// What a question gets that asks to see what running out does, so that it does.
+pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
+    "resource units of a question that asks to run out",
+    Count(5),
+    Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
+);

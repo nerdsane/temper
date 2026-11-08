@@ -7,11 +7,10 @@
 //! that run once, the next timer waits for its own deadline and runs once too, no other node loads the
 //! actor, and a copy's only cost is a load of the owner's.
 use super::wake_scripted::{
-    ACTOR, Counting, WATCHED_MS, Watch, frames_held_back, knows_the_way, scan_at_the_minute, timer_set_on,
-    up_to_the_minute,
+    ACTOR, Jobs, NEXT_DUE_IN_MS, WATCHED_MS, Watch, ended, frames_held_back, knows_the_way, scan_at_the_minute,
+    setting_next, timer_set_on, up_to_the_minute,
 };
 use crate::Ending;
-use crate::workload::ending;
 use temper_sim::{Failure, FaultKind, Sim, Step};
 
 const OWNER: u64 = 2;
@@ -19,10 +18,9 @@ const SCANNER: u64 = 1;
 const COPIES: u64 = 5;
 /// Long enough that the timer has run and its actor has gone idle, with the last copy still out.
 const AFTER_IT_RAN_MS: u64 = 60_000;
-const NEXT_DUE_IN_MS: u64 = 10 * 60_000;
 
 /// Returns when the next timer comes due.
-fn scripted(seed: u64, checks: &mut Watch) -> Result<(Sim<Counting>, u64), Failure> {
+fn scripted(seed: u64, checks: &mut Watch) -> Result<(Sim<Jobs>, u64), Failure> {
     let (mut sim, minute) = timer_set_on(OWNER, seed, checks)?;
     knows_the_way(&mut sim, SCANNER, checks)?;
     up_to_the_minute(&mut sim, minute, &[1, 2, 3], checks)?;
@@ -48,7 +46,7 @@ fn scripted(seed: u64, checks: &mut Watch) -> Result<(Sim<Counting>, u64), Failu
     sim.drive(checks, |_| true, |_| false)?;
     sim.pass(AFTER_IT_RAN_MS, &[1, 2, 3], checks)?;
     let next_due = sim.world().wall_ms() + NEXT_DUE_IN_MS;
-    sim.send(OWNER, ACTOR, format!("timer u {NEXT_DUE_IN_MS} 8 0").as_bytes(), checks)?;
+    sim.send(OWNER, ACTOR, &setting_next(ACTOR), checks)?;
     sim.drive(checks, |_| true, |_| false)?;
     sim.pass(WATCHED_MS / 2, &[1, 2, 3], checks)?;
     Ok((sim, next_due))
@@ -97,5 +95,5 @@ pub fn run(seed: u64) -> Ending {
     } else {
         Ok(())
     };
-    ending(&sim, None, last)
+    ended(&sim, last)
 }

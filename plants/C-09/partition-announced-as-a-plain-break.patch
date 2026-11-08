@@ -1,0 +1,26 @@
+check: partition_holds_through_a_restart
+why: v1's mistake: a partition starts by telling every sender across it that its connection broke.
+
+diff --git a/crates/temper-sim/src/sustained.rs b/crates/temper-sim/src/sustained.rs
+index bc17bf9..637a8d1 100644
+--- a/crates/temper-sim/src/sustained.rs
++++ b/crates/temper-sim/src/sustained.rs
+@@ -123,9 +123,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+             }
+             Step::NetAnswer(stream) => net.answers.get(stream).is_some_and(|a| cut.cuts(a.by, a.to.node)),
+             // Across a cut, a sender hears nothing of a death until keepalive has run out.
+-            Step::NetBreak(from, to) => {
+-                cut.cuts(*from, *to) && !net.stall_ended((*from, *to), self.cluster.mono_ms(*from))
+-            }
+             _ => false,
+         }
+     }
+@@ -196,7 +193,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+         while let Some((from, to)) = cut.to_stall.pop_first() {
+             if self.cluster.net.peer_of((from, to)).is_some() && self.cluster.booted(from) {
+                 cut.stalled.insert((from, to));
+-                return Some(Step::NetStall(from, to));
++                return Some(Step::NetBreak(from, to));
+             }
+         }
+         None

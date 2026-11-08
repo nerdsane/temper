@@ -1,0 +1,11 @@
+wrong: the canonical form need not be a renaming of the state, so it could be anything
+must-break: canonical_form_is_reached canonical_state_is_real canon_is_stable rule_ignores_canon
+--- a/Explorer/Symmetry.lean
++++ b/Explorer/Symmetry.lean
+@@ -47,5 +47,5 @@
+   rule_ignores_renaming : ∀ names state, bad (rename names state) = bad state
+   /-- The canonical form is a renaming of the state itself. -/
+-  canon_is_a_renaming : ∀ state, ∃ names, canon state = rename names state
++  canon_is_a_renaming : ∀ state, ∃ names, canon (rename names state) = canon state
+   /-- Renamed states have one canonical form. This is what makes the shortcut save states. -/
+   canon_ignores_renaming : ∀ names state, canon (rename names state) = canon state

@@ -252,7 +252,14 @@ impl Net {
         c.stalled_until_ms = Some(until_ms);
         Ok(())
     }
-    pub(super) fn stall_ended(&self, link: Link, now_ms: u64) -> bool {
+    /// Its peer answers pings again, so keepalive has nothing to give up on.
+    pub(super) fn answers_again(&mut self, link: Link) {
+        if let Some(c) = self.connections.get_mut(&link) {
+            c.stalled_until_ms = None;
+        }
+    }
+    #[must_use]
+    pub fn stall_ended(&self, link: Link, now_ms: u64) -> bool {
         self.connections
             .get(&link)
             .and_then(|c| c.stalled_until_ms)

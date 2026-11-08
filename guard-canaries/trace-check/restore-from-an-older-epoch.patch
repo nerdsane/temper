@@ -1,0 +1,26 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-LOAD
+why: A restore starts from an older area than the newest with a first file.
+
+diff --git a/vendor/temperd/crates/storage/src/names.rs b/vendor/temperd/crates/storage/src/names.rs
+--- a/vendor/temperd/crates/storage/src/names.rs
++++ b/vendor/temperd/crates/storage/src/names.rs
+@@ -58,11 +58,17 @@ pub struct Plan {
+ /// a TXID 1, which means the actor is new.
+ #[must_use]
+ pub fn plan_restore(listed: &[Name]) -> Option<Plan> {
+-    let epoch = listed
++    let newest = listed
+         .iter()
+         .filter(|n| n.txid == 1)
+         .map(|n| n.epoch)
+         .max()?;
++    let epoch = listed
++        .iter()
++        .filter(|n| n.txid == 1 && n.epoch < newest)
++        .map(|n| n.epoch)
++        .max()
++        .unwrap_or(newest);
+     let mut files: Vec<Name> = listed
+         .iter()
+         .filter(|n| n.epoch == epoch)

@@ -1,0 +1,10 @@
+; A sum with a payload. Rule: a held lease has a positive expiry.
+(declare-datatype Lease ((free) (held (until Int))))
+(declare-const lease Lease)
+(declare-const next_lease Lease)
+(declare-const now Int)
+(declare-const ttl Int)
+(assert (=> ((_ is held) lease) (> (until lease) 0)))
+(assert (and (>= now 0) (> ttl 0)))
+(assert (= next_lease (ite ((_ is held) lease) lease (held (+ now ttl)))))
+(assert (not (=> ((_ is held) next_lease) (> (until next_lease) 0))))

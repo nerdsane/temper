@@ -1,0 +1,11 @@
+wrong: the reported run lists its moves newest first, so it does not replay
+must-break: Trail.IsReal.extend
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -47,5 +47,5 @@
+ 
+ /-- The trail's moves in the order they ran. -/
+-def Trail.run (trail : Trail State Move) : List Move := trail.newestFirst.reverse
++def Trail.run (trail : Trail State Move) : List Move := trail.newestFirst
+ 
+ def Trail.atStart (state : State) : Trail State Move := ⟨state, [], state⟩

@@ -1,13 +1,12 @@
-//! covers = ["S-LOG-06", "C-09"]
+//! covers = ["S-LOG-06"]
 //! route = "dst"
 //! fact = "a timer is delivered at least once while set, even on an unloaded actor"
 //!
 //! A scan finds many actors due on one peer at once, with few sends allowed to wait on that peer and the
 //! wakes' frames still out. A caller's message to that peer gets through, since wakes can wait for a
 //! later scan and a caller cannot. Every timer still runs, on later scans.
+use super::wake_scripted::{DUE_IN_MS, IDLE_MS, Jobs, MINUTE_MS, RAN, committed, ended, read_of, runs_of, setting};
 use crate::Ending;
-use crate::sample::Sample;
-use crate::workload::ending;
 use std::collections::BTreeSet;
 use temper_sim::{Event, Failure, NodeView, Options, Scenario, Sim, Step, World};
 
@@ -16,9 +15,6 @@ const SCANNER: u64 = 1;
 const CALLER: &str = "caller";
 const ACTORS: u64 = 12;
 const PEER_WAITING_LIMIT: usize = 4;
-const IDLE_MS: u64 = 5_000;
-const DUE_IN_MS: u64 = 5 * 60_000;
-const MINUTE_MS: u64 = 60_000;
 /// Long past the scan, through later scans and their backoff.
 const WATCHED_MS: u64 = 30 * MINUTE_MS;
 
@@ -38,7 +34,7 @@ struct Watch {
 impl Scenario for Watch {
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         match event {
-            Event::Answered { actor, body, .. } if body.starts_with(b"timer") => {
+            Event::Answered { actor, body, reply, .. } if committed(body, reply) => {
                 self.set.insert(actor.clone());
             }
             Event::Answered { actor, .. } if actor == CALLER && self.caller_asked => self.caller_answers += 1,
@@ -53,7 +49,7 @@ impl Scenario for Watch {
     fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
         for i in 0..ACTORS {
             let name = actor(i);
-            if node.rows(&name, b"fired/t")?.is_some_and(|rows| !rows.is_empty()) {
+            if runs_of(node, &name, RAN)? > 0 {
                 self.fired.insert(name);
             }
         }
@@ -62,25 +58,25 @@ impl Scenario for Watch {
 }
 
 /// Returns how many wakes' frames were out when the caller asked.
-fn scripted(seed: u64, checks: &mut Watch) -> Result<(Sim<Sample>, usize), Failure> {
+fn scripted(seed: u64, checks: &mut Watch) -> Result<(Sim<Jobs>, usize), Failure> {
     let options = Options {
         faults: vec![],
         idle_ms: IDLE_MS,
         peer_waiting_limit: Some(PEER_WAITING_LIMIT),
         ..Options::default()
     };
-    let mut sim = Sim::<Sample>::start(seed, options, checks)?;
+    let mut sim = Sim::<Jobs>::start(seed, options, checks)?;
     let due = sim.world().wall_ms() + DUE_IN_MS;
     for i in 0..ACTORS {
-        sim.send(OWNER, &actor(i), format!("timer t {DUE_IN_MS} 8 0").as_bytes(), checks)?;
+        sim.send(OWNER, &actor(i), &setting(&actor(i)), checks)?;
         sim.drive(checks, |_| true, |_| false)?;
         // The scanner comes to know the way to each.
-        sim.send(SCANNER, &actor(i), b"read", checks)?;
+        sim.send(SCANNER, &actor(i), &read_of(&actor(i)), checks)?;
         sim.drive(checks, |_| true, |_| false)?;
     }
-    sim.send(OWNER, CALLER, b"read", checks)?;
+    sim.send(OWNER, CALLER, &read_of(CALLER), checks)?;
     sim.drive(checks, |_| true, |_| false)?;
-    sim.send(SCANNER, CALLER, b"read", checks)?;
+    sim.send(SCANNER, CALLER, &read_of(CALLER), checks)?;
     sim.drive(checks, |_| true, |_| false)?;
     let now = sim.world().wall_ms();
     let minute = due / MINUTE_MS * MINUTE_MS;
@@ -91,7 +87,7 @@ fn scripted(seed: u64, checks: &mut Watch) -> Result<(Sim<Sample>, usize), Failu
     sim.drive(checks, held, |_| false)?;
     let out = sim.wake_frames().len();
     checks.caller_asked = true;
-    sim.send(SCANNER, CALLER, b"read", checks)?;
+    sim.send(SCANNER, CALLER, &read_of(CALLER), checks)?;
     sim.drive(checks, held, |_| false)?;
     sim.drive(checks, |_| true, |_| false)?;
     sim.pass(WATCHED_MS, &[1, 2, 3], checks)?;
@@ -127,5 +123,5 @@ pub fn run(seed: u64) -> Ending {
     } else {
         Ok(())
     };
-    ending(&sim, None, last)
+    ended(&sim, last)
 }

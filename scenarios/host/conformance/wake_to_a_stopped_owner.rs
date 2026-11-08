@@ -8,18 +8,16 @@
 //! takes that route, and a node that can load nothing has to say so. Then the route goes, a later scan
 //! looks the actor up again, finds its lease has run out, and another node runs the timer.
 use super::wake_scripted::{
-    ACTOR, IDLE_MS, WATCHED_MS, Watch, knows_the_way, scan_at_the_minute, timer_set_on, up_to_the_minute,
+    ACTOR, IDLE_MS, Jobs, WATCHED_MS, Watch, ended, knows_the_way, scan_at_the_minute, timer_set_on, up_to_the_minute,
 };
 use crate::Ending;
-use crate::sample::Sample;
-use crate::workload::ending;
 use temper_sim::{Failure, Sim, Step};
 
 const OWNER: u64 = 2;
 const SCANNER: u64 = 1;
 const OTHER: u64 = 3;
 
-fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, Failure> {
+fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Jobs>, Failure> {
     let (mut sim, minute) = timer_set_on(OWNER, seed, checks)?;
     knows_the_way(&mut sim, SCANNER, checks)?;
     knows_the_way(&mut sim, OTHER, checks)?;
@@ -69,5 +67,5 @@ pub fn run(seed: u64) -> Ending {
     } else {
         Ok(())
     };
-    ending(&sim, None, last)
+    ended(&sim, last)
 }

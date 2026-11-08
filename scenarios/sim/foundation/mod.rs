@@ -1,11 +1,19 @@
 //! That the simulator keeps to its standard, each checked by running it.
 use crate::Entry;
 
+mod corrupted_upload_never_lands;
 mod crash_between_every_pair_of_writes;
 mod every_fault_kind_fires;
+mod fault_list;
+mod faults_stay_on_through_an_install_and_a_roll;
+mod fence_holds_under_the_fault_list;
+mod full_disk_stays_full_through_a_restart;
 mod machine_faults_outlast_a_restart;
+mod node_lost_with_its_disk_restores_from_the_bucket;
+mod partition_holds_through_a_restart;
 mod plant_faults_off_before_restart_is_caught;
 mod plant_hashmap_decision_changes_the_trace;
+mod plant_sustained_faults_off_before_restart_is_caught;
 mod recovery_bug_is_found_while_faults_stay_on;
 mod rule_broken_for_a_moment_is_caught;
 mod sample_bug_is_caught_and_replays;
@@ -47,6 +55,34 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "plant_hashmap_decision_changes_the_trace",
         run: plant_hashmap_decision_changes_the_trace::run,
+    },
+    Entry {
+        name: "partition_holds_through_a_restart",
+        run: partition_holds_through_a_restart::run,
+    },
+    Entry {
+        name: "full_disk_stays_full_through_a_restart",
+        run: full_disk_stays_full_through_a_restart::run,
+    },
+    Entry {
+        name: "corrupted_upload_never_lands",
+        run: corrupted_upload_never_lands::run,
+    },
+    Entry {
+        name: "node_lost_with_its_disk_restores_from_the_bucket",
+        run: node_lost_with_its_disk_restores_from_the_bucket::run,
+    },
+    Entry {
+        name: "faults_stay_on_through_an_install_and_a_roll",
+        run: faults_stay_on_through_an_install_and_a_roll::run,
+    },
+    Entry {
+        name: "plant_sustained_faults_off_before_restart_is_caught",
+        run: plant_sustained_faults_off_before_restart_is_caught::run,
+    },
+    Entry {
+        name: "fence_holds_under_the_fault_list",
+        run: fence_holds_under_the_fault_list::run,
     },
 ];
 

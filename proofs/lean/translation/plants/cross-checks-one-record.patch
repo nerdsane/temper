@@ -1,0 +1,22 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -119,7 +119,8 @@
+       (.conj (assumingBefore action (holds.toTerm (pairReads movedRecord otherRecord)))
+         (factAbout otherRecord rightHelper))
+       (moveAllowed action))
+-    (holds.toTerm (pairReads (termsAfter action (recordBefore action)) otherRecord))
++    (holds.toTerm
++      (pairReads (termsAfter action (recordBefore action)) (termsAfter action (recordBefore action))))
+ 
+ /-- The same when the moved record is the right record. -/
+ def keepsPairOnRight (holds : Expr TwoRecords .bool) (leftHelper : Expr OneRecord .bool)
+@@ -129,7 +130,8 @@
+       (.conj (assumingBefore action (holds.toTerm (pairReads otherRecord movedRecord)))
+         (factAbout otherRecord leftHelper))
+       (moveAllowed action))
+-    (holds.toTerm (pairReads otherRecord (termsAfter action (recordBefore action))))
++    (holds.toTerm
++      (pairReads (termsAfter action (recordBefore action)) (termsAfter action (recordBefore action))))
+ 
+ /-- A helper fact that needs no helper of its own. -/
+ def nothingMore : Expr OneRecord .bool := .literal true

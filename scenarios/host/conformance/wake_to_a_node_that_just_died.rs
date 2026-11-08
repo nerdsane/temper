@@ -7,16 +7,16 @@
 //! the wake leaves as a frame to a dead process and the sender hears of it only when the connection
 //! breaks. On the others it asks for a connection that fails. Neither loses the entry: a later scan,
 //! after the lease has run out, has another node take the actor over and run the timer.
-use super::wake_scripted::{WATCHED_MS, Watch, knows_the_way, scan_at_the_minute, timer_set_on, up_to_the_minute};
+use super::wake_scripted::{
+    Jobs, WATCHED_MS, Watch, ended, knows_the_way, scan_at_the_minute, timer_set_on, up_to_the_minute,
+};
 use crate::Ending;
-use crate::sample::Sample;
-use crate::workload::ending;
 use temper_sim::{Failure, Sim, Step};
 
 const OWNER: u64 = 2;
 const SCANNER: u64 = 1;
 
-fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, Failure> {
+fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Jobs>, Failure> {
     let (mut sim, minute) = timer_set_on(OWNER, seed, checks)?;
     if seed.is_multiple_of(2) {
         knows_the_way(&mut sim, SCANNER, checks)?;
@@ -54,5 +54,5 @@ pub fn run(seed: u64) -> Ending {
     } else {
         Ok(())
     };
-    ending(&sim, None, last)
+    ended(&sim, last)
 }

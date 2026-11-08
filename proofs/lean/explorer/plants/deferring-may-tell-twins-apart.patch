@@ -1,0 +1,13 @@
+wrong: the choice of what to defer may depend on which record of a type is which
+must-break: harmless_trying_only
+--- a/Explorer/AllTogether.lean
++++ b/Explorer/AllTogether.lean
+@@ -40,6 +40,6 @@
+ /-- If what is tried ignores renaming, renaming stays harmless once only those moves are tried. -/
+ theorem harmless_trying_only (harmless : RenamingsAreHarmless sys bad canon rename renameMove)
+-    (tried_ignores_renaming : ∀ names state move,
+-      tried (rename names state) (renameMove names move) = tried state move) :
++    (tried_ignores_renaming : ∀ (names : Renaming) (state : State) (move : Move),
++      tried state move = tried state move) :
+     RenamingsAreHarmless (sys.tryingOnly tried) bad canon rename renameMove where
+   renamed_initial := harmless.renamed_initial

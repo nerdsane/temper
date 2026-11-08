@@ -1,0 +1,14 @@
+[package]
+name = "temper-egress"
+version = "0.1.0"
+description = "The one way out: the kernel's only HTTP client, and the egress door"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+temper-io = { path = "../temper-io" }
+temper-ir = { path = "../temper-ir" }

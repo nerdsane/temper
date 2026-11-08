@@ -1,0 +1,11 @@
+wrong: a dropped case: the last move on the list is never tried
+must-break: mem_successors
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -56,5 +56,5 @@
+ /-- Everything one more move can do from the end of `trail`. -/
+ def successors (sys : System State Move) (trail : Trail State Move) : List (Trail State Move) :=
+-  (sys.moves trail.last).filterMap fun move => (sys.step trail.last move).map (trail.extend move)
++  (sys.moves trail.last).dropLast.filterMap fun move => (sys.step trail.last move).map (trail.extend move)
+ 
+ /-- Keeps, in order, each trail whose state the store hasn't seen, and remembers those states. -/

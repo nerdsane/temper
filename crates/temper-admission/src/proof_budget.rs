@@ -1,0 +1,437 @@
+//! What proving an app may cost (B-04): one budget per rule and one per app, in each named solver's own
+//! resource units and in proof-checker steps, and never a clock. Each solver is told what is left, so its
+//! search stops there. A rule past its budget, or past what the app has left, is refused by name and the
+//! rules after it still get theirs, so one hard rule can't starve the rest. The explorer's half of the
+//! budget is `temper_check::explorer::Budget`.
+//!
+//! cvc5 does not look at its count while it writes out a proof, so an answer reached inside a budget can
+//! end past it. All it used is counted and that refuses the rule, so an app admitted is always inside its
+//! budget, and a refused one ran past by at most what it took to write that proof.
+//!
+//! A proof is stored by its obligation's hash under the checker that accepted it, so a change re-proves
+//! only the obligations it changed: the rest ask no solver. A stored proof is worth nothing until the
+//! small checker accepts it again, which it does here, in this process. It is stored with what the solvers
+//! spent on it, and that is charged again, so what fits is the app's own and not its history's: no app gets
+//! in by trying again, or by growing a rule at a time, and what the store holds can save work and never
+//! change an answer. That rests on the checker reading a question as cvc5 and Z3 do, since a stored proof
+//! asks neither, so the reader refuses what they could read otherwise (`checker::text`). Only admission's
+//! program reads a file (S-VERIFY-07), so the store here is in memory, and its text is what the program
+//! keeps beside its verdicts.
+
+use core::fmt;
+use std::collections::BTreeMap;
+
+use temper_check::checker::table::this_checker;
+use temper_check::checker::text::read_question;
+use temper_check::checker::verdict::ProofOutcome;
+use temper_check::checker::{Acceptance, Refusal, Trace, Why, check_within};
+use temper_ir::limits::{
+    CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START, CVC5_UNITS_WHOLE_APP,
+    Count, Z3_UNITS_PER_RULE, Z3_UNITS_PER_START, Z3_UNITS_WHOLE_APP,
+};
+use temper_step::terms::Terms;
+
+use crate::solvers::{
+    Answer, SecondOpinion, SolverFailure, Tools, ask_cvc5_counted, second_opinion_counted, translate,
+};
+
+/// What an app may spend on proving, in the units B-04 names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProofBudget {
+    pub cvc5_per_rule: Count,
+    pub cvc5_per_app: Count,
+    pub z3_per_rule: Count,
+    pub z3_per_app: Count,
+    pub steps_per_rule: Count,
+    pub steps_per_app: Count,
+}
+
+impl ProofBudget {
+    /// What every app gets. The per-app total does not scale with the number of rules.
+    pub const CALIBRATED: ProofBudget = ProofBudget {
+        cvc5_per_rule: CVC5_UNITS_PER_RULE.value(),
+        cvc5_per_app: CVC5_UNITS_WHOLE_APP.value(),
+        z3_per_rule: Z3_UNITS_PER_RULE.value(),
+        z3_per_app: Z3_UNITS_WHOLE_APP.value(),
+        steps_per_rule: CHECKER_STEPS_PER_RULE.value(),
+        steps_per_app: CHECKER_STEPS_WHOLE_APP.value(),
+    };
+}
+
+/// Which budget ran out. A refusal names it, and its rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProofBudgetKind {
+    Cvc5UnitsPerRule,
+    Cvc5UnitsPerApp,
+    Z3UnitsPerRule,
+    Z3UnitsPerApp,
+    CheckerStepsPerRule,
+    CheckerStepsPerApp,
+}
+
+impl fmt::Display for ProofBudgetKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Cvc5UnitsPerRule => "cvc5 units per rule",
+            Self::Cvc5UnitsPerApp => "cvc5 units per app",
+            Self::Z3UnitsPerRule => "z3 units per rule",
+            Self::Z3UnitsPerApp => "z3 units per app",
+            Self::CheckerStepsPerRule => "proof-checker steps per rule",
+            Self::CheckerStepsPerApp => "proof-checker steps per app",
+        })
+    }
+}
+
+/// What was spent, each start of a solver charged at its start charge, and a stored proof at what it cost.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spent {
+    pub cvc5: u64,
+    pub z3: u64,
+    pub steps: u64,
+}
+
+/// One rule and the questions that prove it, each an obligation of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleQuestions {
+    pub rule: String,
+    pub questions: Vec<String>,
+}
+
+/// What became of proving one rule. It is accepted only if all its questions were.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RuleProof {
+    pub rule: String,
+    pub outcome: ProofOutcome,
+    pub spent: Spent,
+    /// The budget it ran out of, if it did.
+    pub ran_out: Option<ProofBudgetKind>,
+}
+
+/// What became of proving an app.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AppProof {
+    pub rules: Vec<RuleProof>,
+    pub spent: Spent,
+    /// How many questions went to a solver.
+    pub asked: u64,
+    /// How many questions a stored proof answered.
+    pub reused: u64,
+}
+
+impl AppProof {
+    /// The first rule that ran out of a budget, with that budget. An app with one is refused.
+    pub fn out_of_budget(&self) -> Option<(&str, ProofBudgetKind)> {
+        self.rules
+            .iter()
+            .find_map(|rule| Some((rule.rule.as_str(), rule.ran_out?)))
+    }
+}
+
+/// A proof, and what the solvers spent on it, their starts included.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Stored {
+    cvc5: u64,
+    z3: u64,
+    proof: String,
+}
+
+/// Proofs by obligation hash under the checker that accepted them, so a proof is reused only under that
+/// checker. A solver is no part of the key: it only proposes, and its change voids no proof.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProofStore {
+    proofs: BTreeMap<String, Stored>,
+}
+
+impl ProofStore {
+    fn key(obligation: &str) -> String {
+        let checker = this_checker();
+        format!("{}-{}-{obligation}", checker.version, checker.table.hex())
+    }
+
+    /// What `text` wrote. Reading stops at what it can't read, since all that costs is work to do again.
+    pub fn from_text(text: &str) -> Self {
+        let mut proofs = BTreeMap::new();
+        let mut lines = text.lines();
+        while let Some(head) = lines.next() {
+            let words: Vec<&str> = head.split(' ').collect();
+            let ["proof", key, cvc5, z3, count] = words.as_slice() else {
+                break;
+            };
+            let (Ok(cvc5), Ok(z3), Ok(count)) = (cvc5.parse(), z3.parse(), count.parse::<usize>()) else {
+                break;
+            };
+            let body: Vec<&str> = lines.by_ref().take(count).collect();
+            if body.len() != count {
+                break;
+            }
+            let mut proof = body.join("\n");
+            proof.push('\n');
+            proofs.insert(key.to_string(), Stored { cvc5, z3, proof });
+        }
+        Self { proofs }
+    }
+
+    /// The store as text: for each proof, a line with its key, its costs and its length, and then its lines.
+    pub fn text(&self) -> String {
+        let mut text = String::new();
+        for (key, stored) in &self.proofs {
+            let count = stored.proof.lines().count();
+            text.push_str(&format!("proof {key} {} {} {count}\n", stored.cvc5, stored.z3));
+            text.push_str(&stored.proof);
+        }
+        text
+    }
+}
+
+/// How one question ended.
+enum QuestionEnd {
+    Outcome(ProofOutcome),
+    RanOut(ProofBudgetKind),
+}
+
+/// How one run of the small checker ended.
+enum CheckerEnd {
+    Accepted(Acceptance),
+    Refused,
+    RanOut(ProofBudgetKind),
+}
+
+/// What a budget has left for this rule, and which budget that is: the lesser of the rule's and the app's.
+fn left_of(
+    per_rule: Count,
+    rule_spent: u64,
+    per_app: Count,
+    app_spent: u64,
+    kinds: (ProofBudgetKind, ProofBudgetKind),
+) -> (u64, ProofBudgetKind) {
+    let rule_left = per_rule.0.saturating_sub(rule_spent);
+    let app_left = per_app.0.saturating_sub(app_spent);
+    if app_left < rule_left {
+        (app_left, kinds.1)
+    } else {
+        (rule_left, kinds.0)
+    }
+}
+
+/// One app being proved.
+struct Prover<'a> {
+    tools: &'a Tools,
+    budget: &'a ProofBudget,
+    store: &'a mut ProofStore,
+    rule: Spent,
+    app: Spent,
+    asked: u64,
+    reused: u64,
+}
+
+impl Prover<'_> {
+    fn spend(&mut self, add: Spent) {
+        for spent in [&mut self.rule, &mut self.app] {
+            spent.cvc5 = spent.cvc5.saturating_add(add.cvc5);
+            spent.z3 = spent.z3.saturating_add(add.z3);
+            spent.steps = spent.steps.saturating_add(add.steps);
+        }
+    }
+
+    fn cvc5_left(&self) -> (u64, ProofBudgetKind) {
+        left_of(
+            self.budget.cvc5_per_rule,
+            self.rule.cvc5,
+            self.budget.cvc5_per_app,
+            self.app.cvc5,
+            (ProofBudgetKind::Cvc5UnitsPerRule, ProofBudgetKind::Cvc5UnitsPerApp),
+        )
+    }
+
+    fn z3_left(&self) -> (u64, ProofBudgetKind) {
+        left_of(
+            self.budget.z3_per_rule,
+            self.rule.z3,
+            self.budget.z3_per_app,
+            self.app.z3,
+            (ProofBudgetKind::Z3UnitsPerRule, ProofBudgetKind::Z3UnitsPerApp),
+        )
+    }
+
+    fn run_checker(&mut self, question: &str, proof: &str) -> CheckerEnd {
+        let (left, kind) = left_of(
+            self.budget.steps_per_rule,
+            self.rule.steps,
+            self.budget.steps_per_app,
+            self.app.steps,
+            (
+                ProofBudgetKind::CheckerStepsPerRule,
+                ProofBudgetKind::CheckerStepsPerApp,
+            ),
+        );
+        let mut trace = Trace::default();
+        let result = check_within(question, proof, &[], &mut trace, Count(left));
+        self.spend(Spent {
+            steps: trace.commands_run,
+            ..Spent::default()
+        });
+        match result {
+            Ok(acceptance) => CheckerEnd::Accepted(acceptance),
+            Err(Refusal {
+                why: Why::StepsPastBudget,
+                ..
+            }) => CheckerEnd::RanOut(kind),
+            Err(_) => CheckerEnd::Refused,
+        }
+    }
+
+    /// Asks Z3 about what the checker accepted. Its counterexample means no proof counts, and its having no
+    /// answer is no objection, unless what stopped it was the budget.
+    fn second_opinion(&mut self, question: &str) -> Result<Option<QuestionEnd>, SolverFailure> {
+        let (left, kind) = self.z3_left();
+        let start = Z3_UNITS_PER_START.value().0;
+        if left <= start {
+            return Ok(Some(QuestionEnd::RanOut(kind)));
+        }
+        let most = left.saturating_sub(start);
+        let (opinion, used) = second_opinion_counted(self.tools, question, Count(most))?;
+        self.spend(Spent {
+            z3: start.saturating_add(used.0),
+            ..Spent::default()
+        });
+        if used.0 > most || (opinion == SecondOpinion::NoAnswer && used.0 == most) {
+            return Ok(Some(QuestionEnd::RanOut(kind)));
+        }
+        Ok(match opinion {
+            SecondOpinion::Counterexample => Some(QuestionEnd::Outcome(ProofOutcome::CheckerRefused)),
+            SecondOpinion::Agrees | SecondOpinion::NoAnswer => None,
+        })
+    }
+
+    fn question(&mut self, question: &str) -> Result<QuestionEnd, SolverFailure> {
+        let mut terms = Terms::new();
+        let Ok(read) = read_question(&mut terms, question) else {
+            return Ok(QuestionEnd::Outcome(ProofOutcome::Unsupported));
+        };
+        let obligation = read.obligation;
+        let hash = obligation.hex();
+        let accepted = |acceptance: Acceptance| {
+            QuestionEnd::Outcome(match acceptance.token_for(obligation) {
+                Some(token) => ProofOutcome::Accepted(token),
+                None => ProofOutcome::CheckerRefused,
+            })
+        };
+        // A stored proof the checker no longer accepts is as good as none.
+        let key = ProofStore::key(&hash);
+        if let Some(stored) = self.store.proofs.get(&key).cloned() {
+            let (cvc5_left, cvc5_kind) = self.cvc5_left();
+            if stored.cvc5 > cvc5_left {
+                return Ok(QuestionEnd::RanOut(cvc5_kind));
+            }
+            let (z3_left, z3_kind) = self.z3_left();
+            if stored.z3 > z3_left {
+                return Ok(QuestionEnd::RanOut(z3_kind));
+            }
+            match self.run_checker(question, &stored.proof) {
+                CheckerEnd::Accepted(acceptance) => {
+                    self.reused = self.reused.saturating_add(1);
+                    self.spend(Spent {
+                        cvc5: stored.cvc5,
+                        z3: stored.z3,
+                        steps: 0,
+                    });
+                    return Ok(accepted(acceptance));
+                }
+                CheckerEnd::RanOut(kind) => return Ok(QuestionEnd::RanOut(kind)),
+                CheckerEnd::Refused => {}
+            }
+        }
+        let (left, kind) = self.cvc5_left();
+        let start = CVC5_UNITS_PER_START.value().0;
+        if left <= start {
+            return Ok(QuestionEnd::RanOut(kind));
+        }
+        let most = left.saturating_sub(start);
+        self.asked = self.asked.saturating_add(1);
+        let (answer, used) = ask_cvc5_counted(self.tools, question, Count(most))?;
+        let cvc5 = start.saturating_add(used.0);
+        self.spend(Spent {
+            cvc5,
+            ..Spent::default()
+        });
+        if used.0 > most {
+            return Ok(QuestionEnd::RanOut(kind));
+        }
+        let proof = match answer {
+            Answer::Unsat { proof } => proof,
+            Answer::Sat => return Ok(QuestionEnd::Outcome(ProofOutcome::SolverFoundAModel)),
+            Answer::Unknown => return Ok(QuestionEnd::Outcome(ProofOutcome::SolverSaidUnknown)),
+            Answer::BudgetExhausted => return Ok(QuestionEnd::RanOut(kind)),
+        };
+        let Ok(translated) = translate(&proof, &hash) else {
+            return Ok(QuestionEnd::Outcome(ProofOutcome::CheckerRefused));
+        };
+        match self.run_checker(question, &translated) {
+            CheckerEnd::RanOut(kind) => Ok(QuestionEnd::RanOut(kind)),
+            CheckerEnd::Refused => Ok(QuestionEnd::Outcome(ProofOutcome::CheckerRefused)),
+            CheckerEnd::Accepted(acceptance) => {
+                let z3_before = self.app.z3;
+                if let Some(end) = self.second_opinion(question)? {
+                    return Ok(end);
+                }
+                let stored = Stored {
+                    cvc5,
+                    z3: self.app.z3.saturating_sub(z3_before),
+                    proof: translated,
+                };
+                self.store.proofs.insert(key, stored);
+                Ok(accepted(acceptance))
+            }
+        }
+    }
+}
+
+/// Proves every rule of an app, each with the budget a rule has and with what is left of the app's.
+pub fn prove_app(
+    tools: &Tools,
+    rules: &[RuleQuestions],
+    budget: &ProofBudget,
+    store: &mut ProofStore,
+) -> Result<AppProof, SolverFailure> {
+    let mut prover = Prover {
+        tools,
+        budget,
+        store,
+        rule: Spent::default(),
+        app: Spent::default(),
+        asked: 0,
+        reused: 0,
+    };
+    let mut proved = Vec::new();
+    for rule in rules {
+        prover.rule = Spent::default();
+        let mut outcome = ProofOutcome::NotTried;
+        let mut ran_out = None;
+        for question in &rule.questions {
+            match prover.question(question)? {
+                QuestionEnd::Outcome(accepted @ ProofOutcome::Accepted(_)) => outcome = accepted,
+                QuestionEnd::Outcome(other) => {
+                    outcome = other;
+                    break;
+                }
+                QuestionEnd::RanOut(kind) => {
+                    outcome = ProofOutcome::BudgetExhausted;
+                    ran_out = Some(kind);
+                    break;
+                }
+            }
+        }
+        proved.push(RuleProof {
+            rule: rule.rule.clone(),
+            outcome,
+            spent: prover.rule,
+            ran_out,
+        });
+    }
+    Ok(AppProof {
+        rules: proved,
+        spent: prover.app,
+        asked: prover.asked,
+        reused: prover.reused,
+    })
+}

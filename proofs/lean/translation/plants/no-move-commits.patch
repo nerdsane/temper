@@ -1,0 +1,12 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -179,7 +179,8 @@
+   | none => none
+   | some before =>
+     let view := moveView before move.input move.context
+-    if move.action.goesThrough view then some view else none
++    let _ := view
++    none
+ 
+ /-- A follow-on's values in the commit that arms it. A guard, an effect and a follow-on's input read the
+ records as they were before the move. A timer's wait is the one thing read later, on `after`, the record as

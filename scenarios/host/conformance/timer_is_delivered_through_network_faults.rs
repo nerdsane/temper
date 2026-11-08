@@ -6,14 +6,19 @@
 //! order, a split, and a live holder replaced. Each node sets a timer on an actor of its own, each actor
 //! unloads, nothing else asks for it, and every timer must run. A scanner whose clock has crept ahead can
 //! take every actor over with no wake leaving it, so this runs two seeds and asks one wake of the pair.
+use super::wake_scripted::{JobsDueIn, RAN, committed, runs_of, setting};
 use crate::Ending;
-use crate::sample::Sample;
 use crate::workload::folded;
 use std::collections::BTreeSet;
+use temper_kernel::commit::MachineFrom;
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Scenario, Sim, World};
 
 const ACTORS: [(u64, &str); 3] = [(1, "t1"), (2, "t2"), (3, "t3")];
 const IDLE_MS: u64 = 5_000;
+const DUE_IN_MS: u64 = 90_000;
+
+/// The real machine serving the jobs' app, with their timers due soon enough for the faults to meet.
+type Jobs = MachineFrom<JobsDueIn<DUE_IN_MS>>;
 
 #[derive(Default)]
 struct Delivered {
@@ -25,7 +30,7 @@ struct Delivered {
 impl Scenario for Delivered {
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         match event {
-            Event::Answered { actor, .. } => {
+            Event::Answered { actor, body, reply, .. } if committed(body, reply) => {
                 self.set.insert(actor.clone());
             }
             Event::Unloaded { actor, .. } => {
@@ -38,7 +43,7 @@ impl Scenario for Delivered {
     }
     fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
         for actor in node.actors() {
-            if node.rows(&actor, b"fired/t")?.is_some_and(|rows| !rows.is_empty()) {
+            if runs_of(node, &actor, RAN)? > 0 {
                 self.fired.insert(actor);
             }
         }
@@ -49,7 +54,7 @@ impl Scenario for Delivered {
     }
 }
 
-fn scripted(seed: u64, checks: &mut Delivered) -> Result<Sim<Sample>, Failure> {
+fn scripted(seed: u64, checks: &mut Delivered) -> Result<Sim<Jobs>, Failure> {
     let options = Options {
         faults: vec![
             FaultKind::MessageLost,
@@ -63,9 +68,9 @@ fn scripted(seed: u64, checks: &mut Delivered) -> Result<Sim<Sample>, Failure> {
         idle_ms: IDLE_MS,
         ..Options::default()
     };
-    let mut sim = Sim::<Sample>::start(seed, options, checks)?;
+    let mut sim = Sim::<Jobs>::start(seed, options, checks)?;
     for (node, actor) in ACTORS {
-        sim.send(node, actor, b"timer t 90000 8 0", checks)?;
+        sim.send(node, actor, &setting(actor), checks)?;
     }
     sim.drive(checks, |_| true, |_| false)?;
     sim.run(checks)?;
