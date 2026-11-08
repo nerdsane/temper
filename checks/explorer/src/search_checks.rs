@@ -565,7 +565,7 @@ fn the_one_fairness_predicate(log: &mut Log) {
 /// The real heap, at its highest, per explored state, on every search of an app's rules, a liveness walk's
 /// included. Reports can't understate this: the allocator counts it, and what the budget counts lies
 /// between the states' own bytes and that.
-fn a_state_costs_what_b04_allows<F: ExploreStep>(fixture: F, log: &mut Log) {
+pub fn a_state_costs_what_b04_allows<F: ExploreStep>(fixture: F, log: &mut Log) {
     let limit = BYTES_PER_EXPLORED_STATE.value().0;
     let facts = fixture.facts();
     for (index, rule) in facts.rules.iter().enumerate() {

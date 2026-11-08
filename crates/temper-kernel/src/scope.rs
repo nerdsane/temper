@@ -117,7 +117,7 @@ pub fn mint_running(runtime_name: &str) -> Result<RunningScope, InputError> {
 }
 
 /// An id's bits, only from the one text that writes them, so one scope has one name.
-fn id_bits(text: &str) -> Option<u128> {
+pub(crate) fn id_bits(text: &str) -> Option<u128> {
     let bits = u128::from_str_radix(text, 16).ok()?;
     (format!("{bits:032x}") == text).then_some(bits)
 }
