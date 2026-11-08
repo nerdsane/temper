@@ -5,6 +5,7 @@ use super::{Cluster, Runner};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_execution::RefuseReason;
+use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Input as EngineInput, Output as EngineOutput, Work};
 use temperd_messaging::router::{Input, Output};
 use temperd_messaging::wire::answer;
@@ -168,7 +169,7 @@ impl SendAudit {
     }
 }
 
-impl Cluster {
+impl<A: Actor> Cluster<A> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn send(
         &mut self,

@@ -1,6 +1,7 @@
 //! What the harness checks on every node after every step: each core's own rules, and
 //! the code probes each core has taken.
 use super::{Cluster, Host};
+use temperd_execution::actor::Actor;
 use temperd_execution::core::Probe as ExecutionProbe;
 use temperd_messaging::core::Probe as MessagingProbe;
 use temperd_ownership::probe::Probe as OwnershipProbe;
@@ -31,7 +32,7 @@ pub fn messaging_probes() -> Vec<&'static str> {
     MessagingProbe::ALL.iter().map(|p| p.name()).collect()
 }
 
-impl Cluster {
+impl<A: Actor> Cluster<A> {
     /// Add the code probes every core on every node has taken to `coverage`.
     pub(super) fn note_probes(&mut self) {
         let reached: Vec<&'static str> = self.nodes.values().flat_map(Host::probes).collect();
@@ -56,7 +57,7 @@ impl Cluster {
     }
 }
 
-impl Host {
+impl<A: Actor> Host<A> {
     /// The names of the code probes this process's cores have taken.
     pub(super) fn probes(&self) -> Vec<&'static str> {
         let mut names: Vec<&'static str> =

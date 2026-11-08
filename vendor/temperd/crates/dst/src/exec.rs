@@ -5,6 +5,7 @@
 //! with a waker that does nothing, because the schedule decides when each one runs.
 use super::{Cluster, Step, replay};
 use serde::{Deserialize, Serialize};
+use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
@@ -251,6 +252,14 @@ fn note_replaced(ctx: &mut Ctx, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// This instance, if it is the test actor. Only it can tell the audit what it holds.
+fn test_actor<A: Actor>(instance: &A) -> Option<&TestActor> {
+    (instance as &dyn Any).downcast_ref()
+}
+/// The harness is running the test actor, whose messages and rows the audit can read.
+pub(super) fn is_test_actor<A: Actor>() -> bool {
+    TypeId::of::<A>() == TypeId::of::<TestActor>()
+}
 /// The ID and the program in a message for the test actor.
 pub(super) fn read_body(body: &[u8]) -> Result<(u64, Vec<Op>), String> {
     let Body { id, ops } = serde_json::from_slice(body).map_err(|e| e.to_string())?;
@@ -336,27 +345,27 @@ impl ExecTuning {
     }
 }
 
-type Handler = Pin<Box<dyn Future<Output = Result<Finished<TestActor>, Panicked>> + Send>>;
-type Hook = Pin<Box<dyn Future<Output = Result<Result<TestActor, String>, Panicked>> + Send>>;
+type Handler<A> = Pin<Box<dyn Future<Output = Result<Finished<A>, Panicked>> + Send>>;
+type Hook<A> = Pin<Box<dyn Future<Output = Result<Result<A, String>, Panicked>> + Send>>;
 
-enum TaskBody {
+enum TaskBody<A> {
     Handler {
         /// None for a timer's firing.
         message: Option<u64>,
         firing: Option<Firing>,
-        future: Handler,
+        future: Handler<A>,
     },
     Hook {
-        future: Hook,
+        future: Hook<A>,
     },
 }
 
 /// A live future.
-struct Task {
+struct Task<A> {
     actor: String,
     activation: Activation,
     slot: Arc<Slot>,
-    body: TaskBody,
+    body: TaskBody<A>,
     /// Polling it may do something: it has not started, or what it waits on has completed.
     runnable: bool,
     /// The handler holds its thread, so it can be neither polled nor cancelled.
@@ -364,7 +373,7 @@ struct Task {
     cancelled: bool,
     polls: u64,
 }
-impl std::fmt::Debug for Task {
+impl<A> std::fmt::Debug for Task<A> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Task")
             .field("actor", &self.actor)
@@ -456,15 +465,14 @@ struct Finishing {
 }
 
 /// One node's executor state. It dies with the node.
-#[derive(Debug, Default)]
-pub(super) struct Exec {
-    tasks: BTreeMap<u64, Task>,
+pub(super) struct Exec<A> {
+    tasks: BTreeMap<u64, Task<A>>,
     jobs: BTreeMap<u64, Job>,
     /// Results waiting to reach the engine, in order for each piece of work.
     reports: BTreeMap<u64, VecDeque<Done>>,
-    instances: BTreeMap<String, TestActor>,
+    instances: BTreeMap<String, A>,
     /// An instance waiting for its commit or its `Built` to reach the engine.
-    parked: BTreeMap<u64, (String, TestActor)>,
+    parked: BTreeMap<u64, (String, A)>,
     finishing: BTreeMap<u64, Finishing>,
     /// The message behind each ticket, if it has one.
     tickets: BTreeMap<u64, Option<u64>>,
@@ -489,7 +497,38 @@ pub(super) struct Exec {
     /// With a router, the message each of Execution's names stands for here.
     pub(super) names: BTreeMap<u64, u64>,
 }
-impl Exec {
+impl<A> Default for Exec<A> {
+    fn default() -> Self {
+        Self {
+            tasks: BTreeMap::new(),
+            jobs: BTreeMap::new(),
+            reports: BTreeMap::new(),
+            instances: BTreeMap::new(),
+            parked: BTreeMap::new(),
+            finishing: BTreeMap::new(),
+            tickets: BTreeMap::new(),
+            views: BTreeMap::new(),
+            waited_for_room: BTreeSet::new(),
+            sent_from: BTreeSet::new(),
+            failed_loads: BTreeMap::new(),
+            retiring: BTreeMap::new(),
+            taken: BTreeMap::new(),
+            firing_settings: BTreeMap::new(),
+            nothing_due: BTreeSet::new(),
+            library: BTreeMap::new(),
+            names: BTreeMap::new(),
+        }
+    }
+}
+impl<A> std::fmt::Debug for Exec<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Exec")
+            .field("tasks", &self.tasks)
+            .field("jobs", &self.jobs)
+            .finish_non_exhaustive()
+    }
+}
+impl<A> Exec<A> {
     fn report(&mut self, work: u64, done: Done) {
         self.reports.entry(work).or_default().push_back(done);
     }
@@ -542,7 +581,7 @@ pub struct Outstanding {
     pub reports: Vec<u64>,
 }
 
-impl Cluster {
+impl<A: Actor> Cluster<A> {
     // ---- What a schedule can look at ----
 
     /// The work a node's executor has not finished.
@@ -698,7 +737,7 @@ impl Cluster {
         }
         Ok(())
     }
-    fn task_mut(&mut self, node: u64, work: u64) -> Result<&mut Task, String> {
+    fn task_mut(&mut self, node: u64, work: u64) -> Result<&mut Task<A>, String> {
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         if h.paused {
             return Err("node paused".into());
@@ -1500,10 +1539,8 @@ impl Cluster {
                 let actor = activation.actor.clone();
                 match h.local.slot(&actor) {
                     Ok(slot) => {
-                        let future = Box::pin(run::activate::<TestActor>(Ctx::hook(
-                            actor.clone(),
-                            slot.clone(),
-                        )));
+                        let future =
+                            Box::pin(run::activate::<A>(Ctx::hook(actor.clone(), slot.clone())));
                         h.exec.tasks.insert(
                             work,
                             Task {
@@ -1683,7 +1720,9 @@ impl Cluster {
             .tasks
             .values()
             .any(|t| t.actor == actor && matches!(t.body, TaskBody::Handler { .. }));
-        let memory = instance.as_ref().map(|i| i.log.clone());
+        let memory = instance
+            .as_ref()
+            .map(|i| test_actor(i).map_or_else(|| saved.clone(), |test| test.log.clone()));
         self.audit
             .handler_started(id, live, memory.as_deref(), &saved)?;
         self.coverage.insert("a handler started");
@@ -2001,12 +2040,12 @@ impl Cluster {
     }
 }
 
-enum PollOutput {
-    Handler(Result<Finished<TestActor>, Panicked>),
-    Hook(Result<Result<TestActor, String>, Panicked>),
+enum PollOutput<A> {
+    Handler(Result<Finished<A>, Panicked>),
+    Hook(Result<Result<A, String>, Panicked>),
 }
 
-fn drop_cancelled(exec: &mut Exec, work: u64, task: Task) {
+fn drop_cancelled<A>(exec: &mut Exec<A>, work: u64, task: Task<A>) {
     match task.body {
         TaskBody::Handler {
             message, future, ..
@@ -2047,11 +2086,11 @@ fn drop_cancelled(exec: &mut Exec, work: u64, task: Task) {
 }
 
 /// A handler's future finished. Returns what the audit should hear about.
-fn finish_handler(
-    exec: &mut Exec,
+fn finish_handler<A: Actor>(
+    exec: &mut Exec<A>,
     work: u64,
-    task: Task,
-    output: Result<Finished<TestActor>, Panicked>,
+    task: Task<A>,
+    output: Result<Finished<A>, Panicked>,
 ) -> Option<String> {
     let TaskBody::Handler {
         message, firing, ..
@@ -2075,7 +2114,7 @@ fn finish_handler(
             let sends = ctx.take_sends();
             change = ctx.take_change();
             exec.parked.insert(work, (task.actor, instance));
-            if let Some(message) = message {
+            if let Some(message) = message.filter(|_| is_test_actor::<A>()) {
                 match serde_json::from_slice::<ReplyBody>(&reply) {
                     Ok(body) => {
                         if body.mismatch {
@@ -2107,16 +2146,16 @@ fn finish_handler(
 }
 
 /// An activation hook's future finished. Returns what the audit should hear about.
-fn finish_hook(
-    exec: &mut Exec,
+fn finish_hook<A: Actor>(
+    exec: &mut Exec<A>,
     work: u64,
-    task: Task,
-    output: Result<Result<TestActor, String>, Panicked>,
+    task: Task<A>,
+    output: Result<Result<A, String>, Panicked>,
 ) -> Option<String> {
     let activation = task.activation;
     match output {
         Ok(Ok(instance)) => {
-            let wrote = instance.hook_wrote;
+            let wrote = test_actor(&instance).is_some_and(|test| test.hook_wrote);
             match run::read_change(&task.slot) {
                 Ok(change) => {
                     exec.parked.insert(work, (task.actor.clone(), instance));

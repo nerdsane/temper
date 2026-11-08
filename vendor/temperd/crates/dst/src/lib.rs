@@ -44,6 +44,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use temper_sdk::determinism::{Clock, Config, scope};
+use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Engine, Input as EngineInput};
 use temperd_messaging::router::{Input as RouterInput, Router};
 use temperd_ownership::store::{Operation, Response};
@@ -314,10 +315,10 @@ impl Runner {
 }
 
 #[derive(Debug)]
-struct Host {
+struct Host<A> {
     node: Runner,
     local: LocalActors,
-    exec: exec::Exec,
+    exec: exec::Exec<A>,
     clock: Arc<NodeClock>,
     paused: bool,
     /// The test actor's log as of its last commit here, read from the real database.
@@ -327,7 +328,7 @@ struct Host {
     /// The log's generation at the capturer's last look, read from its file header.
     log_generation: BTreeMap<String, Vec<u8>>,
 }
-impl Host {
+impl<A> Host<A> {
     /// Storage wants a capture, and the database it would read is here.
     fn wants_capture(&self, actor: &str) -> bool {
         self.node.wants_capture(actor) && self.local.has(actor)
@@ -356,9 +357,10 @@ struct Flight {
 }
 
 /// Fields drop in order: connections close before their disks go, and the run ends last.
-#[derive(Debug)]
-pub struct Cluster {
-    nodes: BTreeMap<u64, Host>,
+///
+/// A cluster runs one kind of actor, the test actor unless it says otherwise.
+pub struct Cluster<A: Actor = exec::TestActor> {
+    nodes: BTreeMap<u64, Host<A>>,
     /// Each node's disk and clock outlive its processes.
     disks: BTreeMap<u64, SimDisk>,
     clocks: BTreeMap<u64, Arc<NodeClock>>,
@@ -422,6 +424,16 @@ pub struct Cluster {
     _run: RunGuard,
 }
 
+impl<A: Actor> std::fmt::Debug for Cluster<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cluster")
+            .field("nodes", &self.nodes.keys())
+            .field("wall", &self.wall)
+            .field("steps", &self.trace.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for Cluster {
     fn default() -> Self {
         Self::new()
@@ -429,11 +441,28 @@ impl Default for Cluster {
 }
 
 impl Cluster {
+    /// A cluster of the test actor.
+    ///
+    /// # Panics
+    /// As [`Self::of_actor`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self::of_actor()
+    }
+    #[must_use]
+    pub fn with_fault(fault: Fault) -> Self {
+        let mut c = Self::new();
+        c.fault = Some(fault);
+        c
+    }
+}
+
+impl<A: Actor> Cluster<A> {
     /// # Panics
     /// If another `Cluster` exists in this process, since the two would share SQLite's
     /// random generator. Run simulator tests with `--test-threads=1`.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn of_actor() -> Self {
         Self {
             nodes: BTreeMap::new(),
             disks: BTreeMap::new(),
@@ -477,12 +506,6 @@ impl Cluster {
             coverage: BTreeSet::new(),
             _run: begin_run(0).expect("one simulator run at a time"),
         }
-    }
-    #[must_use]
-    pub fn with_fault(fault: Fault) -> Self {
-        let mut c = Self::new();
-        c.fault = Some(fault);
-        c
     }
     /// Negative control: make the store ignore these conditions from now on.
     pub const fn ignore_conditions(&mut self, absent: bool, matches: bool) {
@@ -1062,7 +1085,7 @@ impl Cluster {
         self.wakes.remove(at);
         Ok(())
     }
-    fn unpaused(&mut self, n: u64, actor: &str) -> Result<(&mut Host, Activation, Now), String> {
+    fn unpaused(&mut self, n: u64, actor: &str) -> Result<(&mut Host<A>, Activation, Now), String> {
         let h = self.nodes.get_mut(&n).ok_or("node not booted")?;
         if h.paused {
             return Err("node paused".into());
@@ -1247,7 +1270,7 @@ impl Cluster {
         Ok(())
     }
     /// Who a call belongs to, once its node can run it.
-    fn eligible(&mut self, id: u64) -> Result<(&mut Host, Activation, String, bool), String> {
+    fn eligible(&mut self, id: u64) -> Result<(&mut Host<A>, Activation, String, bool), String> {
         let c = self.audit.call(id).ok_or("unknown invocation")?;
         if !c.pending() {
             return Err("already handled".into());
