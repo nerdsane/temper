@@ -95,3 +95,7 @@ These two ran with the wake going to its owner again, at the commit below, where
 
 scenario=wake_to_a_stopped_owner seed=0 commit=75794736573ab297e777b30b7eb5950c4b64c6be assertion=8 wakes went to the stopped owner, of 8, and in 3000000 ms nothing ran the timer of woken, on nodes [2]
 scenario=wake_burst_leaves_a_caller_room seed=0 commit=75794736573ab297e777b30b7eb5950c4b64c6be assertion=with 4 wakes' frames out and a limit of 4, the caller heard ["NotAnswered { call: 27, actor: \"caller\", body: [114, 101, 97, 100], may_have_run: false }"]
+
+This one ran at the commit below, where a wake that meets a peer's waiting limit takes the scan's whole backoff with it, and failed on its own assertion on 13 of seeds 0 to 49.
+
+scenario=wake_past_a_peers_limit_goes_on_the_next_scan seed=2 commit=979dc5cbd0bfe2570de89499d4f26a670c902e1a assertion=11 of 12 timers ran, 720000 ms after the scan, with 11 wakes' frames sent
