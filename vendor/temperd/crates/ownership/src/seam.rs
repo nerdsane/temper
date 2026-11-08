@@ -164,16 +164,8 @@ impl Ownership {
                 None => self.rechecked(now, activation, None),
             },
             Ok(_) => {
-                self.out.push(Effect::Rechecked {
-                    activation: activation.clone(),
-                    still_owner: false,
-                    control: None,
-                });
                 self.hit(probe::Probe::CheckFenced);
-                self.unload(
-                    activation.actor.clone(),
-                    "ownership check did not confirm this activation",
-                );
+                self.rechecked(now, activation, None);
             }
             Err(_) => a.retry_at = Some(now.mono_ms.saturating_add(retry_ms)),
         }
