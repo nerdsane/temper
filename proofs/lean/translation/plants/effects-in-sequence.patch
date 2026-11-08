@@ -1,0 +1,19 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -55,10 +55,12 @@
+ 
+ /-- The step over terms: the moved record after the action's effects, each effect reading only
+ the record as it was before. -/
+-def termsAfter (action : Action) (before : RowTerms) : RowTerms := fun field =>
+-  match effectOn action.effects field with
+-  | some value => value.toTerm (moveReads before)
+-  | none => before field
++def termsAfter (action : Action) (before : RowTerms) : RowTerms :=
++  action.effects.foldl
++    (fun current effect field =>
++      if same : effect.field = field then same ▸ effect.value.toTerm (moveReads current)
++      else current field)
++    before
+ 
+ /-- The moved record's status is one of these. -/
+ def statusIsOneOf : List String → Question

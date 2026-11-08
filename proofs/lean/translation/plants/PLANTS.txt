@@ -1,0 +1,23 @@
+# One planted bug per line: patch name, then what its patch must do.
+#   refutes <witness>   the proof must fail, and the witness must prove the main claim false there
+#   empties             the real runs must fail to build, since the theorem would hold of nothing
+#   survives            the proof and the example must still build: what this proof cannot catch
+drop-an-action                     refutes Witness.DropAnAction
+drop-first-moves                   refutes Witness.DropFirstMoves
+ignores-effects                    refutes Witness.IgnoresEffects
+effects-in-sequence                refutes Witness.EffectsInSequence
+and-becomes-or                     refutes Witness.AndBecomesOr
+at-most-swapped                    refutes Witness.AtMostSwapped
+assumes-the-rule-after             refutes Witness.AssumesTheRuleAfter
+helper-never-proved                refutes Witness.HelperNeverProved
+cross-drops-first-moves            refutes Witness.CrossDropsFirstMoves
+cross-checks-one-record            refutes Witness.CrossChecksOneRecord
+liveness-without-outline-counts    refutes Witness.LivenessWithoutOutlineCounts
+liveness-drops-give-up             refutes Witness.LivenessDropsGiveUp
+liveness-drops-arming              refutes Witness.LivenessDropsArming
+step-skips-the-guard               refutes Witness.StepSkipsTheGuard
+step-skips-source-statuses         refutes Witness.StepSkipsSourceStatuses
+valid-means-some-value             refutes Witness.ValidMeansSomeValue
+no-move-commits                    empties
+fairness-never-holds               empties
+same-mistake-on-both-sides         survives

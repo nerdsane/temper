@@ -1,0 +1,11 @@
+wrong: undoing a run forgets the renaming each step was stored under
+must-break: undoRenamings_replays
+--- a/Explorer/RealRun.lean
++++ b/Explorer/RealRun.lean
+@@ -62,5 +62,5 @@
+       | none => .error .noRenamingFits
+       | some next =>
+-        match undoRenamings sys canon kit (kit.andThen toCanonical next) (canon after) rest with
++        match undoRenamings sys canon kit toCanonical (canon after) rest with
+         | .error defect => .error defect
+         | .ok moves => .ok (kit.renameMove (kit.undo toCanonical) move :: moves)

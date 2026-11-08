@@ -2,10 +2,12 @@
 # The kernel holds no code or key that issues credentials: no kernel crate is an issuer or links one,
 # or links a library made to issue; every issuer is a separate program; no name in a kernel crate says
 # it makes a credential, signs (the one door out signs what it sends, and no credential), or holds a
-# key to sign with; nothing that runs at boot names a credential or makes a new key; no file in one
-# holds a private key, no constant in one holds the bytes of a key or a credential, and none builds
-# from outside its directory. Read from the resolved crate graph, with every feature on, and every
-# file of every kernel crate.
+# key to sign with; no function whose name says a credential hands back owned text or bytes unless it
+# says it reads one; nothing that runs at boot, or that boot calls in any file, names a credential or
+# makes a new key; no file in one holds a private key, no constant in one holds the bytes of a key or a
+# credential, none whose name can only mean a credential holds any literal, and none builds from
+# outside its directory. Read from the resolved crate graph, with every feature on, and every file of
+# every kernel crate.
 # covers = ["S-AUTH-09"]
 # route = "structure"
 set -euo pipefail

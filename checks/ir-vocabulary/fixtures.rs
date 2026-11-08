@@ -725,6 +725,7 @@ fn too_deep() -> LimitReached {
         unit: Unit::Levels,
         limit,
         amount: limit + 1,
+        reason: RECURSION.reason(),
     }
 }
 

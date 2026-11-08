@@ -1,0 +1,10 @@
+; A claim's holder: one value has at most one holder, stated with xor over a guard.
+(declare-const granted_a Bool)
+(declare-const granted_b Bool)
+(declare-const holds_a Bool)
+(declare-const holds_b Bool)
+(assert (=> granted_a holds_a))
+(assert (=> granted_b holds_b))
+(assert (not (and holds_a holds_b)))
+(assert (and granted_a (xor granted_b (not granted_a))))
+(assert granted_b)

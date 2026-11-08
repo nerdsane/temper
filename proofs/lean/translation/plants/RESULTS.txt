@@ -1,0 +1,19 @@
+drop-an-action                     proof breaks at Translation/Moves.lean:78                refuted by Witness.DropAnAction
+drop-first-moves                   proof breaks at Translation/SingleRecord.lean:64         refuted by Witness.DropFirstMoves
+ignores-effects                    proof breaks at Translation/TermsMatchValues.lean:64     refuted by Witness.IgnoresEffects
+effects-in-sequence                proof breaks at Translation/TermsMatchValues.lean:64     refuted by Witness.EffectsInSequence
+and-becomes-or                     proof breaks at Translation/TermsMatchValues.lean:39     refuted by Witness.AndBecomesOr
+at-most-swapped                    proof breaks at Translation/TermsMatchValues.lean:31     refuted by Witness.AtMostSwapped
+assumes-the-rule-after             proof breaks at Translation/SingleRecord.lean:26         refuted by Witness.AssumesTheRuleAfter
+helper-never-proved                proof breaks at Translation/SingleRecord.lean:64         refuted by Witness.HelperNeverProved
+cross-drops-first-moves            proof breaks at Translation/CrossRecord.lean:101         refuted by Witness.CrossDropsFirstMoves
+cross-checks-one-record            proof breaks at Translation/CrossRecord.lean:41          refuted by Witness.CrossChecksOneRecord
+liveness-without-outline-counts    proof breaks at Translation/Main.lean:34                 refuted by Witness.LivenessWithoutOutlineCounts
+liveness-drops-give-up             proof breaks at Translation/Liveness.lean:275            refuted by Witness.LivenessDropsGiveUp
+liveness-drops-arming              proof breaks at Translation/Liveness.lean:280            refuted by Witness.LivenessDropsArming
+step-skips-the-guard               proof breaks at Translation/Moves.lean:98                refuted by Witness.StepSkipsTheGuard
+step-skips-source-statuses         proof breaks at Translation/TermsMatchValues.lean:154    refuted by Witness.StepSkipsSourceStatuses
+valid-means-some-value             proof breaks at Translation/SingleRecord.lean:19         refuted by Witness.ValidMeansSomeValue
+no-move-commits                    the real runs break at Translation/RealRuns.lean:26
+fairness-never-holds               the real runs break at Translation/Concrete.lean:45
+same-mistake-on-both-sides         not caught: the meaning and the translation agree on the same mistake
