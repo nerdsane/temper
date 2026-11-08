@@ -541,7 +541,7 @@ impl Run {
 
     /// The refusal goes to the next transition, as the action its path names, and commits, and its actor's
     /// log then holds it, as the next move on its own record, cause and all.
-    fn to_next_move(&mut self, record: OpaqueId, refused: &Refused) -> Going<()> {
+    fn goes_to_next_move(&mut self, record: OpaqueId, refused: &Refused) -> Going<()> {
         let Some(next) = refused.next_move(&paths()) else {
             self.no_move.get_or_insert_with(|| refused.clone());
             return Ok(());
@@ -583,7 +583,7 @@ impl Run {
         let record = self.ask()?;
         let called = self.through_the_door(descriptor)?;
         if let (Some(record), Some(refused)) = (record, called.refused().cloned()) {
-            self.to_next_move(record, &refused)?;
+            self.goes_to_next_move(record, &refused)?;
         }
         Ok(called)
     }
