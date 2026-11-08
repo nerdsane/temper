@@ -931,7 +931,16 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     /// The trace check (C-11): this step of the run, replayed through the copy of the protocol.
     fn check_trace(&mut self, taken: &Step, said: &[(u64, Output)]) -> Result<(), String> {
         let cluster = &self.cluster;
-        let steps = self.recording.steps_of(taken, said, |actor| cluster.owner_of(actor));
+        let nodes_up = self
+            .options
+            .nodes
+            .iter()
+            .copied()
+            .filter(|n| cluster.booted(*n))
+            .collect();
+        let steps = self
+            .recording
+            .steps_of(taken, said, nodes_up, |actor| cluster.owner_of(actor));
         self.protocol.next_transition();
         for step in &steps {
             self.protocol.take_step(step).map_err(|illegal| illegal.to_string())?;

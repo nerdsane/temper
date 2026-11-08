@@ -14,7 +14,7 @@ The fence at the reply (`FENCE = RecheckOwnerBeforeReply`) is the case, as in SP
 
 | Protocol step | What the program said | What must hold |
 |---|---|---|
-| `Crash(n)` | a crash, a power loss, a crash in a commit, or a process that stopped | wipes what the node held |
+| `Crash(n)` | a node going down, by whichever step, or a process that stopped | wipes what the node held |
 | `Acquire(n, a)` | ownership's `Restore` | G-BUMP: the store shows that epoch, and its epoch never goes back. SC-1: one grantee per epoch |
 | `Recover(n, a)` | storage's `Installed` | SC-1(b): the hold was granted. G-LOAD: the restore starts no older than the newest first snapshot known stored |
 | `Request`, `StartFire` | `Work::Start`, `Work::StartTimer`, `Work::StartLibrary` | `Serving`: this node holds the actor under this epoch, and has loaded it |

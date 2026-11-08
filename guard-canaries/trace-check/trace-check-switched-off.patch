@@ -3,7 +3,7 @@ must-say: it never fired
 why: The check goes soft: the run's steps no longer reach the copy of the protocol.
 
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
-index 7ff9a35..ed52cd4 100644
+index ecfbc1a..f4fbdfd 100644
 --- a/crates/temper-sim/src/lib.rs
 +++ b/crates/temper-sim/src/lib.rs
 @@ -930,6 +930,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
@@ -12,5 +12,5 @@ index 7ff9a35..ed52cd4 100644
      fn check_trace(&mut self, taken: &Step, said: &[(u64, Output)]) -> Result<(), String> {
 +        return Ok(());
          let cluster = &self.cluster;
-         let steps = self.recording.steps_of(taken, said, |actor| cluster.owner_of(actor));
-         self.protocol.next_transition();
+         let nodes_up = self
+             .options

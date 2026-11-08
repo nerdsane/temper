@@ -2,7 +2,7 @@
 //! the run becomes the protocol step it is. This is the only place that reads the runtime for the
 //! trace check (C-11). It reads what the nodes said and what the store holds, and it changes neither.
 use crate::protocol::{EpochRecord, Hold, Holder, ProtocolStep, ReadId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use temperd_dst::{IoId, Notice, Step};
 use temperd_execution::Outcome;
 use temperd_execution::engine::{Output as EngineOutput, Work};
@@ -10,12 +10,13 @@ use temperd_messaging::router::Output;
 use temperd_ownership::store::Operation;
 use temperd_ownership::{Activation, Effect, Owner, Process, RequestId, owner_key};
 
-/// What it takes to name a step: the actors held so far, and the reads of their epoch records still
-/// on their way to the store.
+/// What it takes to name a step: the actors held so far, the reads of their epoch records still on
+/// their way to the store, and the nodes that were up.
 #[derive(Debug, Default)]
 pub struct Recording {
     actor_of_epoch_record: BTreeMap<String, String>,
     reads_on_their_way: BTreeMap<RequestId, String>,
+    nodes_up: BTreeSet<u64>,
 }
 
 const fn holder(process: Process) -> Holder {
@@ -40,11 +41,13 @@ const fn read_id(request: RequestId) -> ReadId {
 
 impl Recording {
     /// The protocol steps of one step of the run. A read reached the store before anything it led to
-    /// was said, and a node that dies does so after whatever it said on the way.
+    /// was said, and a node that dies does so after whatever it said on the way. A node that is no
+    /// longer up has died, by whichever step took it.
     pub fn steps_of(
         &mut self,
         taken: &Step,
         said: &[(u64, Output)],
+        nodes_up: BTreeSet<u64>,
         owner_of: impl Fn(&str) -> Option<Owner>,
     ) -> Vec<ProtocolStep> {
         let mut steps = vec![];
@@ -66,9 +69,10 @@ impl Recording {
                 self.note(*node, output, &owner_of, &mut steps);
             }
         }
-        if let Step::Crash(node) | Step::PowerLoss(node, _) | Step::CrashInCommit(node, ..) = taken {
+        for node in self.nodes_up.difference(&nodes_up) {
             steps.push(ProtocolStep::Crash { node: *node });
         }
+        self.nodes_up = nodes_up;
         steps
     }
 
