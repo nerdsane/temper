@@ -21,7 +21,7 @@ pub fn replay<S: ExploreStep>(
     let mut states: Vec<S::State> = Vec::new();
     for (move_number, one_move) in moves.iter().enumerate() {
         let does_not_replay = Defect::DoesNotReplay {
-            move_number: move_number as u64,
+            move_number: u64::try_from(move_number).unwrap_or(u64::MAX),
         };
         let state = states.last().unwrap_or(start);
         offered_moves(step, instance, state, &mut offered);
