@@ -133,4 +133,26 @@ theorem model_exists (hw : sig.wellFormed = true) : Nonempty (Model sig) := ⟨s
 
 end Signature
 
+/-- A value for each sort, in a signature with no datatypes, from an element of each declared sort. -/
+noncomputable def someValueNoData (sig : Signature) {C : Name → Type} (elem : ∀ s, C s) : Ty → Value C
+  | .bool => .ofBool false
+  | .int => .ofInt 0
+  | .sort s => .elem s (elem s)
+  | .data _ => .ofBool false
+  | .map k v => .map fun key => if KeyHasSort sig key k then someValueNoData sig elem v else .unread
+
+theorem someValueNoData_sorted {sig : Signature} (hd : sig.datatypes = []) {C : Name → Type}
+    (elem : ∀ s, C s) {A : Arrays C}
+    (hA : ∀ k v, A k v fun key => if KeyHasSort sig key k then someValueNoData sig elem v else .unread) :
+    ∀ t, sig.declared t = true → HasSort sig A (someValueNoData sig elem t) t
+  | .bool, _ => .bool _
+  | .int, _ => .int _
+  | .sort s, h => .elem s _ (by simpa [Signature.declared] using h)
+  | .data d, h => by simp [Signature.declared, Signature.ctorsOf, hd] at h
+  | .map k v, h => by
+      simp only [Signature.declared, Bool.and_eq_true] at h
+      refine .map (hA k v) (fun x hx => ?_) (fun x hx => ?_)
+      · simpa [hx] using someValueNoData_sorted hd elem hA v h.2
+      · simp [hx]
+
 end Checker

@@ -20,6 +20,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE / "translate"))
 from proof_to_lean import (RECURSION, TERM_NODES, Reader, Refuse, Proof, lean_commands,  # noqa: E402
                            read_proof, read_sexps, camel)
