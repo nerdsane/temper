@@ -11,7 +11,7 @@
 //! boot or one roll, where a sum over the seeds would let one held step anywhere stand for all of them.
 use super::{Event, FaultKind, IoId, Sim, Step, Window};
 use std::collections::{BTreeMap, BTreeSet};
-use temper_kernel::ActorMachine;
+use temper_kernel::MakesMachine;
 use temperd_dst::Harm;
 use temperd_ownership::Process;
 
@@ -251,7 +251,7 @@ pub(super) struct Lookout {
     pub(super) longest: BTreeMap<(Window, FaultKind), u64>,
 }
 
-impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+impl<M: MakesMachine> Sim<M> {
     // ---- Partitions ----
 
     /// Take this down as the partition is now, before anyone can change it.

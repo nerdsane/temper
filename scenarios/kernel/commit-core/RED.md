@@ -19,3 +19,18 @@ scenario=kernel_commit_is_one_append_as_the_platform seed=1 commit=234b92b3ad3dd
 A timer's fire is a move too, and the built code does not hold that yet: a fire keeps the key `Caller("")`, which a caller could send and every fire shares, and its arming is never consumed, so the fire's commit and every later one still name that timer as next due. This ran on the built code, on five seeds of five, and waits for the builder.
 
 scenario=a_fire_is_one_append_of_the_whole_move seed=0 commit=7cc9daaed61ed6b7d719cdca70b472b5faec9b0e assertion=transition 113: fired on node 1, Expired at position 2: its commit keeps the key Caller(""), and a fire's is one no caller can send
+
+The lines above can no longer count either: the scenarios moved from wrappers of their own around the real machine to `MachineFrom`, so that they hold no `impl ActorMachine`, which `checks/47-determinism` refuses outside the sample folders. That edited `orders.rs`, which six of them share, and `a_fire_is_one_append_of_the_whole_move.rs`. What each scenario asserts did not change.
+
+So these are a second kind of red, and they say less than a first one. The code already existed: it was on main when these ran. The commit below took the commit path back to unfinished on purpose, by the holder's clock alone with no key, follow-on, next due time, trace context or platform position, keeping only the record a move names, and refusing a kernel move. Each scenario then failed on its own assertion on five seeds of five, with that behaviour missing. The commit after these lines puts the built code back byte for byte. They show that each scenario can fail on what it is for, on the same simulator and machine it now passes on. They do not show a run before the code was first written.
+
+These ran on a build workspace, through `ws-run`, so the simulator's record of them is in that workspace's clone, and not in any other checkout's results.
+
+`every_move_is_checked_at_the_position_it_fills` has no line here. S-LOG-01's route is proven, so it needs none, and on this path it failed on its key and not on a position, so a line would claim more than this path shows.
+
+scenario=timer_lands_in_the_commit_that_arms_it seed=0 commit=ad8d89f54399914eff1e1cb78a09f568d7542ae0 assertion=transition 72: made on node 1, Wait at position 0: its move went into a timed status and its commit holds no expiry due 604800000 ms on: it holds []
+scenario=spawned_children_land_in_their_parents_commit seed=0 commit=ad8d89f54399914eff1e1cb78a09f568d7542ae0 assertion=transition 86: parent on node 1, AddLines at position 1: its move writes 2 lines beside its order, and its commit holds ["Order parent"]
+scenario=commit_time_never_goes_back seed=0 commit=ad8d89f54399914eff1e1cb78a09f568d7542ae0 assertion=transition 101: clocked on node 1, Touch at position 1: its commit time 3000 is before the actor's last, 5000
+scenario=commit_holds_the_whole_move seed=0 commit=ad8d89f54399914eff1e1cb78a09f568d7542ae0 assertion=transition 72: whole on node 1, Open at position 0: its commit keeps the key "", which no request sent
+scenario=kernel_commit_is_one_append_as_the_platform seed=0 commit=ad8d89f54399914eff1e1cb78a09f568d7542ae0 assertion=transition 88: a commit the kernel makes on its own did not commit: it answered Ok(Refused { reason: CouldNotRun { why: "the kernel commits nothing on its own yet" } })
+scenario=a_fire_is_one_append_of_the_whole_move seed=0 commit=ad8d89f54399914eff1e1cb78a09f568d7542ae0 assertion=transition 268: 2 timers were due by now, and the log holds 0 fires
