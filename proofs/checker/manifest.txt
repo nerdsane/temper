@@ -6,7 +6,10 @@
 # found-a-run line is a rule the explorer found a run for, and the verdict that must come of it. A
 # lemma-not-held line names a proof in refused/ and the question it tries to prove, as a refused line
 # does, the agent's proof above whose acceptance it cites, and the question handed in with that
-# acceptance, its own or this one. A real acceptance must still count for nothing here.
+# acceptance, its own or this one, or its own held as another checker would hold it. A real acceptance must
+# still count for nothing here. A lemma-refused line names a proof in refused/, the question it tries to prove,
+# and a lemma's proof and question that the checker must refuse: a bad signature in a lemma must count for
+# nothing either, and the proof can't then hold it.
 #
 # question                            cvc5    checker  kind     reach          assumes          verdict
 counter_stays_in_bound                unsat   accepts  safety   one-actor      only-the-kernel  proven
@@ -116,3 +119,23 @@ refused a_constructor_with_a_field_of_another_sort    a_function_and_a_slot Term
 refused a_selector_of_another_sort                    a_function_and_a_slot Term
 lemma-not-held a_lemma_read_from_a_question_it_did_not_prove at_least_one no_number_is_both this-question
 lemma-not-held a_lemma_read_over_other_declarations three_numbers_can_differ three_truths_cannot_differ its-own-question
+lemma-not-held another_checkers_lemma_is_no_lemma another_checkers_lemma no_number_is_both another-checkers
+refused a_constructor_repeats_a_selector_to_prove_false a_constructor_repeats_a_selector Term
+lemma-refused a_rule_proven_through_that_helper a_rule_with_a_model a_helper_repeats_a_selector a_helper_repeats_a_selector
+refused a_selector_of_two_sorts_anyway                a_selector_of_two_sorts Term
+refused a_selector_in_two_constructors_anyway         a_selector_in_two_constructors Term
+refused a_constructor_said_twice_anyway               a_constructor_said_twice Term
+refused a_constructor_said_twice_with_fields_anyway   a_constructor_said_twice_with_fields Term
+refused a_datatype_with_no_finite_value_to_prove_false a_datatype_with_no_finite_value Term
+refused a_datatype_with_no_finite_value_through_a_map_anyway a_datatype_with_no_finite_value_through_a_map Term
+refused a_map_keyed_by_a_map_anyway                   a_map_keyed_by_a_map Term
+refused a_map_keyed_by_a_record_holding_a_map_anyway  a_map_keyed_by_a_record_holding_a_map Term
+refused a_datatype_keying_a_map_by_itself_anyway      a_datatype_keying_a_map_by_itself Term
+refused a_binder_over_a_map_keyed_by_a_map_anyway     a_binder_over_a_map_keyed_by_a_map Term
+refused a_constant_declared_as_two_sorts_anyway       a_constant_declared_as_two_sorts Term
+refused a_datatype_declared_with_more_constructors_anyway a_datatype_declared_with_more_constructors Term
+refused a_sort_named_as_a_builtin_anyway              a_sort_named_as_a_builtin ReservedName
+refused a_datatype_named_as_a_builtin_anyway          a_datatype_named_as_a_builtin ReservedName
+refused a_binder_named_true_anyway                    a_binder_named_true ReservedName
+refused holds_a_witness_anyway                        holds_a_witness Unsupported
+refused a_fact_that_is_no_formula_anyway              a_fact_that_is_no_formula Term

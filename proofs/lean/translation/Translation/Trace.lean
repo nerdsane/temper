@@ -1,0 +1,81 @@
+import Translation.Meaning
+
+/-!
+# What the gate's comparison prints
+
+`checks/49-lean-meaning` (decision 51) sends sampled moves through `Meaning` and through the Rust step, and
+compares what each side prints. A generated file gives this the app and the steps, and this prints what
+`Meaning` makes of them. Nothing here decides anything and no proof reads it.
+-/
+
+namespace Translation.Trace
+
+/-- One field of a row, with its value. -/
+structure Given where
+  field : Field
+  value : field.type.Value
+
+/-- A row with these values and blanks elsewhere. -/
+def rowFrom : List Given → Row
+  | [] => blankRow
+  | given :: rest => fun field =>
+    if same : given.field = field then same ▸ given.value else rowFrom rest field
+
+/-- The time as a context. -/
+def atTime (now : Int) : Row := rowFrom [⟨nowField, now⟩]
+
+def showValue : (t : ValueType) → t.Value → String
+  | .bool, value => toString value
+  | .int, value => toString value
+  | .text, value => value
+  | .status, value => value
+  | .recordId, value => toString value
+
+def showRow (fields : List Field) (row : Row) : String :=
+  " ".intercalate (fields.map fun field => field.name ++ "=" ++ showValue field.type (row field))
+
+def showName : Option String → String
+  | some name => name
+  | none => "-"
+
+def showPaths (paths : OutcomePaths) : String :=
+  "/".intercalate [showName paths.applied, showName paths.failed, showName paths.unknown,
+    showName paths.refused]
+
+/-- A call's armed input is not shown: its request is an expression of its own in `temper-ir`, which this
+model does not read. -/
+def showQueued (inputs : List Field) (queued : Queued) : String :=
+  let sender := s!"sender={queued.sender}"
+  match queued.kind with
+  | .timer fires dueAt => s!"timer fires={fires} due={dueAt} {sender} {showRow inputs queued.input}"
+  | .intent action => s!"intent action={action} {sender} {showRow inputs queued.input}"
+  | .message action to paths =>
+    s!"message action={action} to={to} paths={showPaths paths} {sender} {showRow inputs queued.input}"
+  | .call paths => s!"call paths={showPaths paths} {sender}"
+
+/-- What a step did: its move applied, its move refused, or no move. -/
+def showResult (app : App) (world : World) (next : Step) : String :=
+  match attemptOf app world next with
+  | none => "none"
+  | some move =>
+    match allowedView (takeFollowOn world next) move with
+    | some _ => "applied"
+    | none => "refused"
+
+def showWorld (types : List String) (ids : List Nat) (fields inputs : List Field) (world : World) :
+    List String :=
+  let rows := types.flatMap fun recordType => ids.filterMap fun id =>
+    (world.records recordType id).map fun row => s!" {recordType} {id} {showRow fields row}"
+  rows ++ world.pending.map fun queued => " row " ++ showQueued inputs queued
+
+/-- Every line of one sample. -/
+def showRun (types : List String) (ids : List Nat) (fields inputs : List Field) (app : App)
+    (steps : List Step) : List String :=
+  let (_, _, lines) := steps.foldl (init := (0, World.empty, ([] : List String)))
+    fun (number, world, lines) next =>
+      let after := step app world next
+      let stepLine := s!"step {number} {showResult app world next}"
+      (number + 1, after, lines ++ stepLine :: showWorld types ids fields inputs after)
+  lines
+
+end Translation.Trace
