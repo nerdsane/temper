@@ -31,6 +31,7 @@ use std::task::{Context, Poll, Waker};
 use protocol::{Protocol, ProtocolStep};
 use recording::Recording;
 pub use temper_host::Hosted;
+use temper_kernel::commit::MoveRequest;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, read_outcome, write_outcome};
 use temper_kernel::{MakesMachine, Row};
 pub use temperd_dst::exec::JobKind;
@@ -373,6 +374,12 @@ pub const PLANTED_STEPS_WENT_THROUGH: &str = "the planted steps all went through
 pub struct Request {
     pub actor: String,
     pub body: Vec<u8>,
+}
+
+/// Is this a move on a record that is its own actor? A takeover's fault can't aim it at another actor,
+/// where its record is not, as a real caller's routing never would.
+fn is_a_move_on_its_own_actor(request: &Request) -> bool {
+    MoveRequest::from_bytes(&request.body).is_ok_and(|asked| asked.record.as_str() == request.actor)
 }
 
 /// Something a scenario hears of, as it happens.
@@ -1668,9 +1675,13 @@ impl<M: MakesMachine> Sim<M> {
             && let Some(request) = scenario.next_request(&mut self.work)
         {
             let epoch = self.cluster.owner_of(&actor).map(|owner| owner.epoch);
-            let request = Request {
-                actor: actor.clone(),
-                ..request
+            let request = if is_a_move_on_its_own_actor(&request) {
+                request
+            } else {
+                Request {
+                    actor: actor.clone(),
+                    ..request
+                }
             };
             let step = self.send_step(node, self.next_call + 1, request);
             self.take(step, scenario)?;
