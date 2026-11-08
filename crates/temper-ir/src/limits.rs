@@ -180,6 +180,22 @@ impl Below {
     }
 }
 
+/// How many nodes the skin may write while it lowers one spec, helpers inlined. A helper that uses its
+/// argument twice doubles what it is given, so a short file could ask for more than the admission's memory
+/// (S-TENANT-06).
+pub const LOWERED_NODES: Limit<Count> = Limit::new(
+    "nodes the skin writes lowering one spec",
+    Count(16_777_216),
+    Reason::Attack("a helper that doubles its argument, nested until admission runs out of memory"),
+);
+
+/// How long a destination may declare its calls take, what a host's ceiling is until an operator's lowers it.
+pub const DESTINATION_DEADLINE_CEILING: Limit<Milliseconds> = Limit::new(
+    "a destination's deadline",
+    Milliseconds(300_000),
+    Reason::Resource("how long one outside attempt may hold its slot on a node"),
+);
+
 /// How many records of a type one search holds, when its rule mentions the type.
 pub const RECORDS_A_RULE_MENTIONS: Limit<Count> = Limit::new(
     "records of each type a rule mentions, in one search",
