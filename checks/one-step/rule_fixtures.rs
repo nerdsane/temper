@@ -8,6 +8,10 @@
 //! field, reads the request, or reads the records before the move, fails here. The apps stand in for the
 //! corpus until the skin and the corpus land.
 //!
+//! Each of those moves also goes through the real actor machine, over rows behind its transaction, the one
+//! thing this program stands in for. A request is answered with the rule's name and writes nothing, and a
+//! kernel move commits a row holding its cause and its typed outcome and changes no record.
+//!
 //! The script builds this file against the real crates and runs it.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +28,9 @@ use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
+use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, WrittenRecord};
+use temper_kernel::log::log_key;
+use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::interpret::Refusal;
 use temper_step::rule_checks::Reads;
 use temper_step::value_side::StepError;
@@ -39,6 +46,8 @@ const EVERY_CAUSE: [Cause; 6] = [
 ];
 const NOW: i128 = 5_000;
 const EARLIER: i128 = 1_000;
+/// The action named on the commit row that holds a fixture's records.
+const SEEDED_BY: &str = "SeedRecords";
 
 // ---- writing an app ----
 
@@ -156,6 +165,14 @@ fn set(field: &str, value: Expr) -> Effect {
         on: Target::This,
         field: name(field),
         value,
+    }
+}
+
+fn spawn_entry(part: &str, amount: &str) -> Effect {
+    Effect::Spawn {
+        record: name("Entry"),
+        id: binary(BinaryOp::ChildId, Expr::This, input(part)),
+        fields: [(name("amount"), input(amount))].into(),
     }
 }
 
@@ -318,11 +335,20 @@ fn accounts() -> App {
                 from("Open"),
                 &[("part", Type::Text), ("amount", Type::Int)],
                 Vec::new(),
-                vec![Effect::Spawn {
-                    record: name("Entry"),
-                    id: binary(BinaryOp::ChildId, Expr::This, input("part")),
-                    fields: [(name("amount"), input("amount"))].into(),
-                }],
+                vec![spawn_entry("part", "amount")],
+            ),
+            action(
+                "AddTwoEntries",
+                "Account",
+                from("Open"),
+                &[
+                    ("part", Type::Text),
+                    ("amount", Type::Int),
+                    ("other_part", Type::Text),
+                    ("other_amount", Type::Int),
+                ],
+                Vec::new(),
+                vec![spawn_entry("part", "amount"), spawn_entry("other_part", "other_amount")],
             ),
             action(
                 "ChangeEntry",
@@ -490,8 +516,12 @@ fn another_shape() -> App {
 
 // ---- running a move ----
 
+fn someone() -> Principal {
+    Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None)
+}
+
 fn the_move(table: &TransitionTable, action: &str, record: &str, keys: &[(&str, Value)], cause: Cause) -> Move {
-    let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
+    let principal = someone();
     let action = table.app().action(&name(action)).expect("a fixture's action is declared");
     let request: Vec<(String, Value)> = keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect();
     let server = ServerValues {
@@ -521,13 +551,22 @@ fn account_id() -> OpaqueId {
     OpaqueId::new("acct".to_string())
 }
 
+/// What an actor holds, by type and id, a later record over an earlier one of the same id.
+type Held = Vec<(Name, OpaqueId, BTreeMap<Name, Value>)>;
+
+fn records_of(held: &Held) -> ActorRecords {
+    held.iter().fold(ActorRecords::new(), |records, (record, id, fields)| {
+        records.with_stored(record, id, fields.clone())
+    })
+}
+
 /// An open account with room to move, as the store would give it.
-fn an_account() -> ActorRecords {
-    ActorRecords::new().with_stored(
-        &name("Account"),
-        &account_id(),
+fn an_account() -> Held {
+    vec![(
+        name("Account"),
+        account_id(),
         stored("Open", &[("balance", 10), ("limit", 100), ("held", 0)]),
-    )
+    )]
 }
 
 /// What the actor holds after a move that must be applied.
@@ -544,7 +583,7 @@ fn applied(table: &TransitionTable, actor: &ActorRecords, one: &Move, broken: &m
 /// One move that must break one rule, under every cause, and the same with a value short of it.
 struct Breach {
     rule: &'static str,
-    actor: fn() -> ActorRecords,
+    actor: fn() -> Held,
     action: &'static str,
     record: &'static str,
     breaks: Vec<(&'static str, Value)>,
@@ -552,7 +591,10 @@ struct Breach {
 }
 
 fn run_breach(table: &TransitionTable, breach: &Breach, broken: &mut Vec<String>) {
-    let actor = (breach.actor)();
+    let actor = records_of(&(breach.actor)());
+    if let Err(why) = breach_on_the_machine(table, breach, broken) {
+        broken.push(format!("{} on the machine could not run: {why:?}", breach.action));
+    }
     for cause in EVERY_CAUSE {
         let one = the_move(table, breach.action, breach.record, &breach.breaks, cause);
         match step(table, &actor, &one) {
@@ -589,7 +631,185 @@ fn run_breach(table: &TransitionTable, breach: &Breach, broken: &mut Vec<String>
     }
 }
 
-fn with_an_entry() -> ActorRecords {
+// ---- the same moves on the machine ----
+
+/// One actor's rows, and what left with them, behind the transaction: all a machine sees of the world.
+#[derive(Clone, Default, PartialEq)]
+struct Rows {
+    rows: BTreeMap<Vec<u8>, Vec<u8>>,
+    left: usize,
+}
+
+impl Txn for Rows {
+    fn now(&self) -> u64 {
+        u64::try_from(NOW).unwrap_or_default()
+    }
+
+    fn epoch(&self) -> u64 {
+        1
+    }
+
+    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        Ok(self.rows.get(key).cloned())
+    }
+
+    fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
+        self.rows.insert(key.to_vec(), value.to_vec());
+        Ok(())
+    }
+
+    fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
+        self.rows.remove(key);
+        Ok(())
+    }
+
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        let under = self.rows.iter().filter(|(key, _)| key.starts_with(prefix) && key.as_slice() >= start);
+        Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
+    }
+
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {
+        self.left += 1;
+    }
+
+    fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
+        self.left += 1;
+        Ok(())
+    }
+
+    fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
+        self.left += 1;
+        Ok(())
+    }
+}
+
+/// An actor's rows holding these records, one commit at the log's first position, which the machine folds
+/// for itself. An actor that holds nothing has no row.
+fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
+    let mut rows = Rows::default();
+    if held.is_empty() {
+        return Ok(rows);
+    }
+    let written = held.iter().map(|(record, id, fields)| WrittenRecord {
+        record: record.clone(),
+        id: id.clone(),
+        fields: fields.clone(),
+    });
+    let seed = CommitRecord {
+        position: 0,
+        action: name(SEEDED_BY),
+        cause: Cause::Request,
+        principal: someone(),
+        commit_time: Time(Int::from_i128(EARLIER)),
+        written: written.collect(),
+        refused: None,
+    };
+    rows.put(&log_key(0), &seed.to_row()?)?;
+    Ok(rows)
+}
+
+fn request_of(breach: &Breach, keys: &[(&str, Value)]) -> MoveRequest {
+    MoveRequest {
+        action: name(breach.action),
+        record: OpaqueId::new(breach.record.to_string()),
+        input: keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect(),
+        principal: someone(),
+    }
+}
+
+/// One move as its cause reaches the machine: a request and a timer's fire through the seam, and any other
+/// cause through what its delivery will call.
+fn deliver(
+    machine: &mut MoveMachine,
+    request: &MoveRequest,
+    cause: Cause,
+    rows: &mut Rows,
+) -> Result<MoveReply, MachineError> {
+    match cause {
+        Cause::Request => MoveReply::from_bytes(&machine.handle(&request.to_bytes()?, rows)?),
+        Cause::TimerFire => {
+            let timer = DueTimer {
+                name: "fire".to_string(),
+                deadline_ms: 0,
+                attempt: 0,
+                payload: request.to_bytes()?,
+            };
+            machine.on_timer(&timer, rows)?;
+            // A timer has nobody to answer, so what became of it is in its row.
+            let position = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX).saturating_sub(1);
+            let commit = commit_at(rows, position)?;
+            Ok(commit.refused.map_or(MoveReply::Applied { position }, |reason| MoveReply::Refused { reason }))
+        }
+        Cause::IntentDelivery | Cause::Message | Cause::ModuleAnswer | Cause::EffectAnswer => {
+            machine.run_move(request, cause, rows)
+        }
+    }
+}
+
+fn commit_at(rows: &Rows, position: u64) -> Result<CommitRecord, MachineError> {
+    let row = rows.rows.get(&log_key(position));
+    CommitRecord::from_row(row.ok_or_else(|| MachineError(format!("no commit at {position}")))?)
+}
+
+/// The breach through the real machine: a request hears the rule's name and writes nothing, a kernel move
+/// under every cause journals its cause and its typed outcome and changes no record, and the move short of
+/// breaking it commits, after such a refusal too.
+fn breach_on_the_machine(table: &TransitionTable, breach: &Breach, broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let before = rows_holding(&(breach.actor)())?;
+    let next = u64::try_from(before.rows.len()).unwrap_or(u64::MAX);
+    let wanted = RefusedFor::RuleBroken {
+        rule: name(breach.rule),
+        sentence: Sentence(format!("the sentence of {}", breach.rule)),
+    };
+    let breaking = request_of(breach, &breach.breaks);
+    let keeping = request_of(breach, &breach.keeps);
+    let mut machine = MoveMachine::new(table.clone());
+    let refused = MoveReply::Refused { reason: wanted.clone() };
+    let action = breach.action;
+    let rule = breach.rule;
+    for cause in EVERY_CAUSE {
+        let mut rows = before.clone();
+        let reply = deliver(&mut machine, &breaking, cause, &mut rows)?;
+        if reply != refused {
+            broken.push(format!("{action} under {cause:?} must break {rule} on the machine, and answered {reply:?}"));
+        }
+        if cause == Cause::Request {
+            if rows != before {
+                broken.push(format!("{action}'s refused request wrote something"));
+            }
+        } else {
+            let journaled = commit_at(&rows, next)?;
+            let wanted_row = CommitRecord {
+                position: next,
+                action: breaking.action.clone(),
+                cause,
+                principal: someone(),
+                commit_time: Time(Int::from_i128(NOW)),
+                written: Vec::new(),
+                refused: Some(wanted.clone()),
+            };
+            if journaled != wanted_row {
+                broken.push(format!("{action}'s refused move under {cause:?} journaled {journaled:?}"));
+            }
+            if rows.rows.len() != before.rows.len() + 1 || rows.left != before.left {
+                broken.push(format!("{action}'s refused move under {cause:?} did more than journal its outcome"));
+            }
+        }
+        // What it keeps commits, at the log's next position after what it journaled, on the same records.
+        let after = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX);
+        let reply = deliver(&mut machine, &keeping, cause, &mut rows)?;
+        if reply != (MoveReply::Applied { position: after }) {
+            broken.push(format!("{action} under {cause:?} keeps {rule} on the machine, and answered {reply:?}"));
+        }
+        let committed = commit_at(&rows, after)?;
+        if committed.cause != cause || committed.refused.is_some() || committed.written.is_empty() {
+            broken.push(format!("{action} under {cause:?} committed {committed:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn with_an_entry() -> Held {
     let table = TransitionTable::new(accounts());
     let added = the_move(
         &table,
@@ -598,23 +818,30 @@ fn with_an_entry() -> ActorRecords {
         &[("part", Value::Text("first".to_string())), ("amount", int(5))],
         Cause::Request,
     );
-    match step(&table, &an_account(), &added) {
-        StepOutcome::Applied(moved) => moved.next_records().clone(),
-        // The moves that need this entry then fail for themselves, and say so.
-        StepOutcome::Refused(_) => an_account(),
+    let mut held = an_account();
+    // Refused, the moves that need this entry then fail for themselves, and say so.
+    if let StepOutcome::Applied(moved) = step(&table, &records_of(&held), &added) {
+        for (record, written) in moved.written() {
+            if let Value::Id { id, .. } = written
+                && let Some(fields) = moved.next_records().record(record, id)
+            {
+                held.push((record.clone(), id.clone(), fields.clone()));
+            }
+        }
     }
+    held
 }
 
-fn nothing_yet() -> ActorRecords {
-    ActorRecords::new()
+fn nothing_yet() -> Held {
+    Vec::new()
 }
 
-fn a_far_one() -> ActorRecords {
-    ActorRecords::new().with_stored(
-        &name("Far"),
-        &OpaqueId::new("far".to_string()),
-        stored("Live", &[("value", 0)]),
-    )
+fn a_far_one() -> Held {
+    vec![(name("Far"), OpaqueId::new("far".to_string()), stored("Live", &[("value", 0)]))]
+}
+
+fn a_thing() -> Held {
+    vec![(name("Thing"), OpaqueId::new("thing".to_string()), stored("Here", &[("size", 1), ("per", 1)]))]
 }
 
 fn each_rule_breach(broken: &mut Vec<String>) {
@@ -660,6 +887,43 @@ fn each_rule_breach(broken: &mut Vec<String>) {
             record: "acct",
             breaks: vec![("part", text("first")), ("amount", int(0))],
             keeps: vec![("part", text("first")), ("amount", int(1))],
+        },
+        // Both entries of one move are read, whichever of them breaks the rule.
+        Breach {
+            rule: "entry_amount_positive",
+            actor: an_account,
+            action: "AddTwoEntries",
+            record: "acct",
+            breaks: vec![
+                ("part", text("new")),
+                ("amount", int(1)),
+                ("other_part", text("other")),
+                ("other_amount", int(0)),
+            ],
+            keeps: vec![
+                ("part", text("new")),
+                ("amount", int(1)),
+                ("other_part", text("other")),
+                ("other_amount", int(1)),
+            ],
+        },
+        Breach {
+            rule: "entry_amount_positive",
+            actor: an_account,
+            action: "AddTwoEntries",
+            record: "acct",
+            breaks: vec![
+                ("part", text("new")),
+                ("amount", int(0)),
+                ("other_part", text("other")),
+                ("other_amount", int(1)),
+            ],
+            keeps: vec![
+                ("part", text("new")),
+                ("amount", int(1)),
+                ("other_part", text("other")),
+                ("other_amount", int(1)),
+            ],
         },
         Breach {
             rule: "entries_within_limit",
@@ -708,7 +972,7 @@ fn each_rule_breach(broken: &mut Vec<String>) {
 fn checks_read_the_next_record(broken: &mut Vec<String>) {
     let table = TransitionTable::new(accounts());
     let one = the_move(&table, "CappedDeposit", "acct", &[("amount", int(1_000_000))], Cause::Request);
-    let next = applied(&table, &an_account(), &one, broken);
+    let next = applied(&table, &records_of(&an_account()), &one, broken);
     let fields = next.record(&name("Account"), &account_id());
     let balance = fields.and_then(|fields| fields.get(&name("balance")));
     if balance != Some(&int(20)) {
@@ -724,7 +988,7 @@ fn checks_read_the_next_record(broken: &mut Vec<String>) {
 fn what_is_not_a_check(broken: &mut Vec<String>) {
     let table = TransitionTable::new(accounts());
     let breaks_the_ledger = the_move(&table, "Deposit", "acct", &[("amount", int(5))], Cause::Request);
-    let actor = an_account().with_stored(
+    let actor = records_of(&an_account()).with_stored(
         &name("Ledger"),
         &OpaqueId::new("book".to_string()),
         stored("Live", &[("total", 0)]),
@@ -736,7 +1000,7 @@ fn what_is_not_a_check(broken: &mut Vec<String>) {
     let wanted = Refusal::Guard {
         sentence: Sentence("never hold 77".to_string()),
     };
-    match step(&table, &an_account(), &hold) {
+    match step(&table, &records_of(&an_account()), &hold) {
         StepOutcome::Refused(refused) if refused.refusal == wanted => {}
         other => broken.push(format!("a false guard gave {other:?}")),
     }
@@ -746,22 +1010,12 @@ fn what_is_not_a_check(broken: &mut Vec<String>) {
 /// can't be read on a record refuses the move and never passes it.
 fn from_the_ir_and_failing_closed(broken: &mut Vec<String>) {
     let table = TransitionTable::new(another_shape());
-    let actor = ActorRecords::new().with_stored(
-        &name("Thing"),
-        &OpaqueId::new("thing".to_string()),
-        stored("Here", &[("size", 1), ("per", 1)]),
-    );
+    let actor = records_of(&a_thing());
     run_breach(
         &table,
         &Breach {
             rule: "size_is_small",
-            actor: || {
-                ActorRecords::new().with_stored(
-                    &name("Thing"),
-                    &OpaqueId::new("thing".to_string()),
-                    stored("Here", &[("size", 1), ("per", 1)]),
-                )
-            },
+            actor: a_thing,
             action: "Resize",
             record: "thing",
             breaks: vec![("size", int(10)), ("per", int(1))],
@@ -779,6 +1033,25 @@ fn from_the_ir_and_failing_closed(broken: &mut Vec<String>) {
             StepOutcome::Refused(refused) if refused.refusal == wanted => {}
             other => broken.push(format!("a rule that can't be read under {cause:?} gave {other:?}")),
         }
+    }
+    // And the machine says which rule it could not read.
+    let mut rows = match rows_holding(&a_thing()) {
+        Ok(rows) => rows,
+        Err(why) => return broken.push(format!("rows for a Thing: {why:?}")),
+    };
+    let unreadable = MoveRequest {
+        action: name("Resize"),
+        record: OpaqueId::new("thing".to_string()),
+        input: vec![("size".to_string(), int(4)), ("per".to_string(), int(0))],
+        principal: someone(),
+    };
+    let wanted = RefusedFor::RuleUnreadable {
+        rule: name("share_is_whole"),
+        why: format!("{:?}", StepError::DivideByZero),
+    };
+    match MoveMachine::new(table.clone()).run_move(&unreadable, Cause::Request, &mut rows) {
+        Ok(MoveReply::Refused { reason }) if reason == wanted => {}
+        other => broken.push(format!("a rule that can't be read on the machine gave {other:?}")),
     }
 }
 
