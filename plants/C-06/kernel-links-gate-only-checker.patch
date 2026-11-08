@@ -21,13 +21,11 @@ index 0000000..b2f4b56
 @@ -0,0 +1 @@
 +//! Stands in for the reference checker, whose name is what the rule reads.
 diff --git a/crates/temper-step/Cargo.toml b/crates/temper-step/Cargo.toml
-index 501d8af..673dc98 100644
+index d7bddfb..afbbf1e 100644
 --- a/crates/temper-step/Cargo.toml
 +++ b/crates/temper-step/Cargo.toml
-@@ -8,3 +8,6 @@ publish.workspace = true
- 
- [lints]
- workspace = true
+@@ -12,1 +12,4 @@
++[dependencies.stateright]
++path = "../stateright"
 +
-+[dependencies]
-+stateright = { path = "../stateright" }
+ [lints]
