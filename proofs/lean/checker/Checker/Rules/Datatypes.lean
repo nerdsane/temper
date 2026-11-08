@@ -1,11 +1,11 @@
-import Checker.Rules.Common
+import Checker.Rules.Clauses
+import Checker.Rules.Evaluate
 
 /-!
 # Datatypes
 
-Named after cvc5's `dt-collapse-selector`, `dt-inst` and `dt-cons-eq`. A value of a datatype is
-built by a constructor over scalars. Which constructor it was built by, and its fields, say
-everything about it.
+A value of a datatype is built by a constructor over scalars. Which constructor it was built by, and
+its fields, say everything about it. Each row but `dt_split` is given the equation it states.
 -/
 
 namespace Checker
@@ -29,32 +29,45 @@ theorem eval_of_scalar_sort (hEnv : env.Sorted) {t : Term}
 
 end Lemmas
 
-/-- Reading a field of a value just built: `sel (c a₁ … aₙ) = aᵢ` -/
-def dtCollapseSelector : RuleFn
-  | sig, [], [.app (.field d c i) [.app (.ctor d' c') args]] =>
-      match args[i]? with
-      | some a =>
-          if c' = c ∧ (sortOf sig a).any Ty.isScalar then
-            some (.eq (.app (.field d c i) [.app (.ctor d' c') args]) a)
-          else none
-      | none => none
+/-- `(is c₀ x) ∨ … ∨ (is cₙ x)`, over a datatype's constructors -/
+def dtSplit : RuleFn
+  | sig, [], [t] =>
+      match sortOf sig t with
+      | some (.data d) => some (clauseOf ((sig.ctorsOf d).map fun c => .app (.isCtor d c.1) [t]))
+      | _ => none
   | _, _, _ => none
 
-theorem dtCollapseSelector_is_sound : Sound dtCollapseSelector := by
+theorem mem_ctors_of_fields {sig : Signature} {d c : Name} {tys : List Ty}
+    (h : sig.fieldsOf d c = some tys) : ∃ p ∈ sig.ctorsOf d, p.1 = c := by
+  have hl := h
+  simp only [Signature.fieldsOf] at hl
+  generalize sig.ctorsOf d = l at hl
+  induction l with
+  | nil => simp at hl
+  | cons p rest ih =>
+      simp only [List.lookup] at hl
+      split at hl
+      · rename_i he
+        simp only [beq_iff_eq] at he
+        exact ⟨p, by simp, he.symm⟩
+      · obtain ⟨q, hq, hc⟩ := ih hl
+        exact ⟨q, by simp [hq], hc⟩
+
+theorem dtSplit_is_sound : Sound dtSplit := by
   intro sig premises args c h hs hc m env hEnv hp
-  unfold dtCollapseSelector at h
+  unfold dtSplit at h
   split at h
-  · rename_i d k i d' k' xs
+  · rename_i t
     split at h
-    · rename_i a ha
-      split at h
-      · simp only [Option.some.injEq] at h; subst h
-        rename_i hcond
-        obtain ⟨rfl, hsort⟩ := hcond
-        simp only [holds_eq]
-        rw [eval_of_scalar_sort hEnv hsort]
-        simp [eval, evalList, evalList_eq_map, Head.meaning, ha]
-      · simp at h
+    · rename_i d hsort
+      simp only [Option.some.injEq] at h; subst h
+      rw [holds_clauseOf]
+      obtain ⟨s, hv, hss⟩ := (eval_sorted m hEnv t hsort).scalar_of rfl
+      cases hss with
+      | @data _ k fs tys hk _ =>
+          obtain ⟨q, hq, rfl⟩ := mem_ctors_of_fields hk
+          refine ⟨.app (.isCtor d q.1) [t], List.mem_map_of_mem hq, ?_⟩
+          simp [Holds, eval, evalList, Head.meaning, hv]
     · simp at h
   · simp at h
 
@@ -64,12 +77,12 @@ def fieldReads (d c : Name) (x : Term) (n : Nat) : List Term :=
 
 /-- Being built by `c` is being `c` of your own fields: `is c x = (x = c (sel₁ x) … (selₙ x))` -/
 def dtInst : RuleFn
-  | sig, [], [.app (.isCtor d c) [x]] =>
+  | sig, [], [.eq (.app (.isCtor d c) [x]) r] =>
       match sig.fieldsOf d c with
       | some tys =>
-          if sortOf sig x = some (.data d) then
-            some (.eq (.app (.isCtor d c) [x])
-              (.eq x (.app (.ctor d c) (fieldReads d c x tys.length))))
+          if sortOf sig x = some (.data d) ∧
+              r = .eq x (.app (.ctor d c) (fieldReads d c x tys.length)) then
+            some (.eq (.app (.isCtor d c) [x]) r)
           else none
       | none => none
   | _, _, _ => none
@@ -86,12 +99,13 @@ theorem dtInst_is_sound : Sound dtInst := by
   intro sig premises args c h hs hc m env hEnv hp
   unfold dtInst at h
   split at h
-  · rename_i d k x
+  · rename_i d k x r
     split at h
     · rename_i tys htys
       split at h
       · simp only [Option.some.injEq] at h; subst h
-        rename_i hsort
+        rename_i hcond
+        obtain ⟨hsort, rfl⟩ := hcond
         have hx := eval_sorted m hEnv x hsort
         obtain ⟨s, hv, hss⟩ := hx.scalar_of rfl
         cases hss with
@@ -120,6 +134,42 @@ theorem dtInst_is_sound : Sound dtInst := by
     · simp at h
   · simp at h
 
+/-- Reading a field of a value just built: `sel (c a₁ … aₙ) = aᵢ` -/
+def dtCollapseSelector : RuleFn
+  | sig, [], [.eq (.app (.field d c i) [.app (.ctor d' c') args]) a] =>
+      if args[i]? = some a ∧ c' = c ∧ (sortOf sig a).any Ty.isScalar then
+        some (.eq (.app (.field d c i) [.app (.ctor d' c') args]) a)
+      else none
+  | _, _, _ => none
+
+theorem dtCollapseSelector_is_sound : Sound dtCollapseSelector := by
+  open_rule dtCollapseSelector
+  split at h
+  · simp only [Option.some.injEq] at h; subst h
+    rename_i xs a hcond
+    obtain ⟨ha, rfl, hsort⟩ := hcond
+    simp only [holds_eq]
+    rw [eval_of_scalar_sort hEnv hsort]
+    simp [eval, evalList, evalList_eq_map, Head.meaning, ha]
+  · simp at h
+
+/-- Testing a value just built: `is c (d t₀ … tₙ)` is whether `c` and `d` are one constructor -/
+def dtCollapseTester : RuleFn
+  | _, [], [.eq (.app (.isCtor d c) [.app (.ctor d' k) args]) (.bool b)] =>
+      if b = decide (k = c) then
+        some (.eq (.app (.isCtor d c) [.app (.ctor d' k) args]) (.bool b))
+      else none
+  | _, _, _ => none
+
+theorem dtCollapseTester_is_sound : Sound dtCollapseTester := by
+  open_rule dtCollapseTester
+  split at h
+  · simp only [Option.some.injEq] at h; subst h
+    rename_i hb
+    subst hb
+    simp [eval, evalList, evalList_eq_map, Head.meaning]
+  · simp at h
+
 /-- The equations between two argument lists of one length. -/
 def equationsBetween : List Term → List Term → Option (List Term)
   | [], [] => some []
@@ -129,15 +179,15 @@ def equationsBetween : List Term → List Term → Option (List Term)
 /-- A constructor is injective: `(c a₁ … aₙ = c b₁ … bₙ) = (a₁ = b₁ ∧ … ∧ aₙ = bₙ)`, one equation
 standing alone and none being `true`. -/
 def dtConsEq : RuleFn
-  | sig, [], [.eq (.app (.ctor d c) as) (.app (.ctor d' c') bs)] =>
+  | sig, [], [.eq (.eq (.app (.ctor d c) as) (.app (.ctor d' c') bs)) r] =>
       if d' = d ∧ c' = c ∧ (sortOf sig (.app (.ctor d c) as)).isSome ∧
           (sortOf sig (.app (.ctor d c) bs)).isSome then
-        (equationsBetween as bs).map fun eqs =>
-          .eq (.eq (.app (.ctor d c) as) (.app (.ctor d' c') bs))
-            (match eqs with
-             | [] => .true_
-             | [e] => e
-             | _ => .and eqs)
+        match equationsBetween as bs with
+        | some eqs =>
+            if andOf eqs = r then
+              some (.eq (.eq (.app (.ctor d c) as) (.app (.ctor d' c') bs)) r)
+            else none
+        | none => none
       else none
   | _, _, _ => none
 
@@ -193,31 +243,47 @@ theorem dtConsEq_is_sound : Sound dtConsEq := by
   intro sig premises args c h hs hc m env hEnv hp
   unfold dtConsEq at h
   split at h
-  · rename_i d k as d' k' bs
+  · rename_i d k as d' k' bs r
     split at h
-    · simp only [Option.map_eq_some_iff] at h
-      obtain ⟨eqs, heqs, rfl⟩ := h
-      rename_i hcond
+    · rename_i hcond
       obtain ⟨rfl, rfl, hsa, hsb⟩ := hcond
-      have hsa' := scalars_of_sorted_ctor (m := m) hEnv hsa
-      have hsb' := scalars_of_sorted_ctor (m := m) hEnv hsb
-      have hiff := holds_equationsBetween (m := m) (env := env) heqs
-      obtain ⟨ty, hl, hr⟩ := sortOf_eq_inv hc
-      obtain rfl := sortOf_eq_bool hl
-      rw [holds_eq]
-      apply value_eq_of_holds_iff m hEnv hl hr
-      rw [holds_eq, eval_ctor, eval_ctor]
-      simp only [Value.scalar.injEq, Scalar.data.injEq, true_and]
-      have hscalars : ((as.map (eval m · env)).map (·.asScalar) =
-          (bs.map (eval m · env)).map (·.asScalar)) ↔
-          as.map (eval m · env) = bs.map (eval m · env) := by
-        constructor
-        · intro he
-          rw [← hsa', ← hsb', he]
-        · intro he; rw [he]
-      rw [hscalars, ← hiff]
-      split <;> simp
+      split at h
+      · rename_i eqs heqs
+        split at h
+        · simp only [Option.some.injEq] at h; subst h
+          rename_i hr; subst hr
+          have hsa' := scalars_of_sorted_ctor (m := m) hEnv hsa
+          have hsb' := scalars_of_sorted_ctor (m := m) hEnv hsb
+          have hiff := holds_equationsBetween (m := m) (env := env) heqs
+          obtain ⟨ty, hl, hrs⟩ := sortOf_eq_inv hc
+          obtain rfl := sortOf_eq_bool hl
+          rw [holds_eq]
+          apply value_eq_of_holds_iff m hEnv hl hrs
+          rw [holds_eq, eval_ctor, eval_ctor, holds_andOf, hiff]
+          simp only [Value.scalar.injEq, Scalar.data.injEq, true_and]
+          constructor
+          · intro he
+            rw [← hsa', ← hsb', he]
+          · intro he; rw [he]
+        · simp at h
+      · simp at h
     · simp at h
+  · simp at h
+
+/-- Values that differ aren't equal: `(t = s) = false` -/
+def dtConsEqClash : RuleFn
+  | _, [], [.eq (.eq t s) .false_] =>
+      if areDistinct t s then some (.eq (.eq t s) .false_) else none
+  | _, _, _ => none
+
+theorem dtConsEqClash_is_sound : Sound dtConsEqClash := by
+  open_rule dtConsEqClash
+  split at h
+  · simp only [Option.some.injEq] at h; subst h
+    rename_i t s hd
+    obtain ⟨sa, sb, ha, hb, hne⟩ := scalars_differ (m := m) (env := env) hd
+    have hne' : eval m t env ≠ eval m s env := by rw [ha, hb]; simpa using hne
+    simp [hne']
   · simp at h
 
 end Checker

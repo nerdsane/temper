@@ -9,11 +9,17 @@
 //! limit like any other: `0..=8 =>`. So is the one number a match looks for: `8 => stop, _ => go`.
 //!
 //! Two entries are one resource when, in one unit, what one says it is holds nothing the other doesn't,
-//! by its resource or by its name. Words differ, so this can't see two names for one thing, and whether
-//! a value read at run time is a setting that stands in for a limit is for a reader to see.
+//! by its resource or by its name. Words differ, so this can't see two names for one thing.
+//!
+//! A limit turned into a setting is a parameter, a field or a binding named for a limit that holds text
+//! or a bare number, which is how one read at run time gets in: `work: &str`, `max_spawns: u64`. It takes
+//! the `Limit` or an amount instead. A setting under another name is for a reader to see.
 //!
 //! In the other layers (the simulator, the scenarios and the models) a model's own search sizes are not
-//! limits, so a copy there is what defines a limit's own name, or the same words at the same number.
+//! limits, but they can't borrow a limit's name. A copy there is what defines a limit's own name, a name
+//! that holds all the words of a limit's at any number, since one that differs is the drift this stops
+//! (`recursionLimit = 64`, `MAX_TERM_NODES = 5`), or the same words at the same number. What a run counts
+//! up from nothing is `let mut`, and no copy of anything.
 //!
 //! The script builds this file alone, as a program (see `reading.rs`).
 
@@ -25,14 +31,40 @@ use std::process::ExitCode;
 #[allow(dead_code)]
 mod reading;
 
-use reading::source::source_files;
+use reading::source::all_files;
 use reading::{Item, Result, closer, constant_items, finish, number, scan, scans, string_literals, workspace};
 
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The types of a value that is only a number.
-const NUMBER_TYPES: [&str; 15] = [
-    "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "Duration",
+const NUMBER_TYPES: [&str; 19] = [
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "u128",
+    "usize",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "i128",
+    "isize",
+    "f32",
+    "f64",
+    "Duration",
+    "Bytes",
+    "Milliseconds",
+    "Count",
+    "Levels",
 ];
+/// Words of a name that say it holds a limit.
+const LIMIT_WORDS: [&str; 6] = ["budget", "cap", "ceiling", "limit", "max", "maximum"];
+/// A word that is also a run's running count, unless it is text.
+const LIMIT_WORD_IN_TEXT: &str = "work";
+/// The types of text.
+const TEXT_TYPES: [&str; 2] = ["str", "String"];
+/// The one file that holds a limit's value as a bare number: the refusal that reports it.
+const REFUSAL_FILE: &str = "crates/temper-ir/src/errors.rs";
 /// Calls whose argument is a clock, whatever its value.
 const CLOCK_CALLS: [&str; 6] = [
     "from_secs",
@@ -133,7 +165,8 @@ fn check() -> Result<Vec<String>> {
             let found = bare_constants(tokens, &names)
                 .into_iter()
                 .chain(bare_numbers(tokens, &vec![false; tokens.len()]))
-                .chain(made_here(tokens));
+                .chain(made_here(tokens))
+                .chain(settings(tokens).into_iter().filter(|_| file != REFUSAL_FILE));
             broken.extend(found.map(|line| format!("{file}: {line}")));
         }
     }
@@ -153,16 +186,25 @@ fn check() -> Result<Vec<String>> {
         }
     }
     for dir in ["models", "scenarios"] {
-        for path in source_files(&root.join(dir), root) {
-            let kind = path.extension().and_then(|kind| kind.to_str());
-            if !kind.is_some_and(|kind| MODEL_FILES.contains(&kind)) {
+        for path in all_files(&root.join(dir), root) {
+            let kind = path.extension().and_then(|kind| kind.to_str()).unwrap_or_default();
+            if !MODEL_FILES.contains(&kind) {
                 continue;
             }
-            let Ok(bytes) = fs::read(&path) else { continue };
             let shown = path.strip_prefix(root).unwrap_or(&path).display().to_string();
-            let tokens = scan(&String::from_utf8_lossy(&bytes)).tokens;
+            let bytes = fs::read(&path).map_err(|e| format!("{shown}: {e}"))?;
+            let text = String::from_utf8_lossy(&bytes);
+            // In a model's own language a quote primes a name, and opens nothing as it would in Rust.
+            let scanned = if kind == "rs" {
+                scan(&text)
+            } else {
+                scan(&text.replace('\'', " "))
+            };
+            if scanned.unterminated {
+                return Err(format!("{shown}: reading it lost its place, so the rest of it went unread"));
+            }
             broken.extend(
-                copies(&tokens, &entries)
+                copies(&scanned.tokens, &entries)
                     .into_iter()
                     .map(|line| format!("{shown}: {line}")),
             );
@@ -318,12 +360,11 @@ fn judge_reason(kind: &str, reason: &str, ids: &BTreeSet<&str>) -> std::result::
     Ok(())
 }
 
-/// The words that say what a resource is, each in the singular. A constant's name counts as words too,
-/// and a model's may run them together: `maxRecursion`.
-fn resource_words(resource: &str) -> BTreeSet<String> {
+/// The words of a name, each in the singular, however it runs them together: `maxRecursion`.
+fn name_words(name: &str) -> Vec<String> {
     let mut parted = String::new();
     let mut previous = ' ';
-    for c in resource.chars() {
+    for c in name.chars() {
         if previous.is_lowercase() && c.is_uppercase() {
             parted.push(' ');
         }
@@ -338,8 +379,13 @@ fn resource_words(resource: &str) -> BTreeSet<String> {
         Some(stem) if !stem.ends_with('s') && !stem.is_empty() => stem,
         _ => word,
     });
-    let words = singular.filter(|word| !NOT_THE_RESOURCE.contains(word));
-    words.map(str::to_string).collect()
+    singular.map(str::to_string).collect()
+}
+
+/// The words that say what a resource is. A constant's name counts as words too.
+fn resource_words(resource: &str) -> BTreeSet<String> {
+    let words = name_words(resource).into_iter();
+    words.filter(|word| !NOT_THE_RESOURCE.contains(&word.as_str())).collect()
 }
 
 /// Does one of these hold nothing the other doesn't? A name with no words of its own says nothing.
@@ -360,9 +406,7 @@ fn bare_constants(tokens: &[String], names: &BTreeSet<&str>) -> Vec<String> {
         });
         let init = &tokens[item.init.clone()];
         let starts_with_number = init.first().is_some_and(|first| number(first).is_some());
-        let reads_a_limit = init
-            .iter()
-            .any(|word| word == "limits" || names.contains(word.as_str()));
+        let reads_a_limit = init.iter().any(|word| names.contains(word.as_str()));
         if (ty_ends_in_number || starts_with_number) && !reads_a_limit {
             found.push(format!(
                 "the constant {} is a bare number: define it in {LIMITS_FILE} with its unit and reason, or remove it",
@@ -547,6 +591,34 @@ fn numbered_arms(tokens: &[String], i: usize) -> usize {
     arms
 }
 
+/// A parameter, a field or a binding named for a limit, typed as text or a bare number.
+fn settings(tokens: &[String]) -> Vec<String> {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut found = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if word(i + 1) != ":" {
+            continue;
+        }
+        let mut at = i + 2;
+        while matches!(word(at), "&" | "mut") {
+            at += 1;
+        }
+        let kind = word(at);
+        let words = name_words(token);
+        let names_a_limit = words.iter().any(|word| LIMIT_WORDS.contains(&word.as_str()));
+        let is_text = TEXT_TYPES.contains(&kind);
+        let is_plain_number = NUMBER_TYPES.contains(&kind) && kind.starts_with(['u', 'i', 'f']);
+        if (is_text && (names_a_limit || words.iter().any(|word| word == LIMIT_WORD_IN_TEXT)))
+            || (is_plain_number && names_a_limit)
+        {
+            found.push(format!(
+                "`{token}: {kind}` holds a limit as a setting: take the Limit or an amount from {LIMITS_FILE}, or remove it"
+            ));
+        }
+    }
+    found
+}
+
 /// `Limit::new` and `Limit { .. }` belong to one file, however its privacy may change.
 fn made_here(tokens: &[String]) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
@@ -559,10 +631,13 @@ fn made_here(tokens: &[String]) -> Vec<String> {
     found
 }
 
-/// What defines a limit again in another layer, rather than reading it: its own name at any number, or
-/// a name with the same words at the same number.
+/// What defines a limit again in another layer, rather than reading it: its own name at any number, a
+/// name that holds all its words at any number, or a name with the same words at the same number.
 fn copies(tokens: &[String], entries: &[Entry]) -> Vec<String> {
-    let reads = |item: &Item| tokens[item.init.clone()].iter().any(|t| t == "limits");
+    let reads = |item: &Item| {
+        let init = &tokens[item.init.clone()];
+        init.iter().any(|t| entries.iter().any(|entry| entry.name == *t))
+    };
     let is_read: Vec<usize> = constant_items(tokens)
         .iter()
         .filter(|item| reads(item))
@@ -579,9 +654,12 @@ fn copies(tokens: &[String], entries: &[Entry]) -> Vec<String> {
         }
         let words = resource_words(token);
         let is_copy = |entry: &&Entry| {
-            let same_words =
-                one_thing(&words, &resource_words(&entry.name)) || one_thing(&words, &resource_words(&entry.resource));
-            *token == entry.name || (same_words && number.is_some() && number == entry_number(entry))
+            let name = resource_words(&entry.name);
+            let same_words = one_thing(&words, &name) || one_thing(&words, &resource_words(&entry.resource));
+            let holds_its_name = !name.is_empty() && name.is_subset(&words);
+            *token == entry.name
+                || (holds_its_name && number.is_some() && before != "mut")
+                || (same_words && number.is_some() && number == entry_number(entry))
         };
         if let Some(entry) = entries.iter().find(is_copy) {
             found.push(format!(
@@ -593,8 +671,8 @@ fn copies(tokens: &[String], entries: &[Entry]) -> Vec<String> {
     found
 }
 
-/// The number the name at `i` is set to: `NAME = 8` in a model's settings, `NAME == 8` in TLA+, and
-/// `NAME: u64 = 8` in Rust or Quint.
+/// The number the name at `i` is set to: `NAME = 8` in a model's settings, `NAME == 8` in TLA+,
+/// `NAME: u64 = 8` in Rust or Quint and `NAME: Levels = Levels(8)` as an amount.
 fn assigned_number(tokens: &[String], i: usize) -> Option<u128> {
     let word = |j: usize| tokens.get(j).map_or("", String::as_str);
     let mut at = i + 1;
@@ -608,6 +686,9 @@ fn assigned_number(tokens: &[String], i: usize) -> Option<u128> {
         return None;
     }
     at += if word(at + 1) == "=" { 2 } else { 1 };
+    if word(at + 1) == "(" {
+        at += 2;
+    }
     product(tokens.get(at..)?)
 }
 

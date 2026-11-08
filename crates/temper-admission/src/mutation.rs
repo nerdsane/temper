@@ -89,12 +89,12 @@ fn after_keyword(items: &[Sexp<'_>], keyword: &str) -> Option<usize> {
     items
         .iter()
         .position(|item| item.word() == Some(keyword))
-        .map(|at| at + 1)
+        .map(|at| at.saturating_add(1))
 }
 
 /// Whether any later command's premises name this.
 fn used_later(commands: &[Sexp<'_>], from: usize, name: &str) -> bool {
-    commands.iter().skip(from + 1).any(|command| {
+    commands.iter().skip(from.saturating_add(1)).any(|command| {
         let Some(items) = command.list() else {
             return false;
         };
@@ -166,15 +166,76 @@ fn removed_fact(commands: &[Sexp<'_>], at: usize, command: &Sexp<'_>, mutants: &
     Ok(())
 }
 
-/// A list's first item negated, or the term negated, which changes what it says.
-fn edited_term<'a>(term: &Sexp<'a>) -> Sexp<'a> {
-    let negated = |term: &Sexp<'a>| Sexp::List(vec![Sexp::Word("not"), term.clone()]);
+/// The sorts a term's text shows.
+enum Reads {
+    Formula,
+    Number,
+}
+
+/// What a term's head shows its sort to be. A bare name or a call shows nothing.
+fn reads_as(term: &Sexp<'_>) -> Option<Reads> {
+    let head = match term {
+        Sexp::Word(word) => *word,
+        Sexp::List(items) => items.first()?.word()?,
+        Sexp::Quoted(_) => return None,
+    };
+    match head {
+        "true" | "false" | "=" | "distinct" | "not" | "and" | "or" | "=>" | "xor" | "<" | "<=" | ">" | ">="
+        | "forall" | "exists" => Some(Reads::Formula),
+        "+" | "-" | "*" => Some(Reads::Number),
+        word if word.parse::<i128>().is_ok() => Some(Reads::Number),
+        _ => None,
+    }
+}
+
+/// What the proof named this, if `define` gave it a name, or else the term itself.
+fn defined<'p, 'a>(commands: &'p [Sexp<'a>], term: &'p Sexp<'a>) -> &'p Sexp<'a> {
+    let Some(name) = term.word() else {
+        return term;
+    };
+    let body = commands.iter().find_map(|command| match command.list() {
+        Some([Sexp::Word("define"), Sexp::Word(defined), Sexp::List(params), body])
+            if *defined == name && params.is_empty() =>
+        {
+            Some(body)
+        }
+        _ => None,
+    });
+    body.unwrap_or(term)
+}
+
+/// A term of the same sort that means something else, when its text shows the sort: a formula negated,
+/// or a number with one added.
+fn changed<'a>(commands: &[Sexp<'a>], term: &Sexp<'a>) -> Option<Sexp<'a>> {
+    Some(match reads_as(defined(commands, term))? {
+        Reads::Formula => Sexp::List(vec![Sexp::Word("not"), term.clone()]),
+        Reads::Number => Sexp::List(vec![Sexp::Word("+"), term.clone(), Sexp::Word("1")]),
+    })
+}
+
+/// One term changed. An equation keeps its shape and has one side changed, so a rule that rewrites reaches
+/// its side condition: negating the whole would only be refused for not being an equation. A term whose
+/// text shows no sort is negated, which is refused if it was no formula.
+fn edited_item<'a>(commands: &[Sexp<'a>], term: &Sexp<'a>) -> Sexp<'a> {
+    if let Some([equals @ Sexp::Word("="), left, right]) = defined(commands, term).list() {
+        if let Some(right) = changed(commands, right) {
+            return Sexp::List(vec![equals.clone(), left.clone(), right]);
+        }
+        if let Some(left) = changed(commands, left) {
+            return Sexp::List(vec![equals.clone(), left, right.clone()]);
+        }
+    }
+    changed(commands, term).unwrap_or_else(|| Sexp::List(vec![Sexp::Word("not"), term.clone()]))
+}
+
+/// A term a step was given, changed: a list has its first item changed.
+fn edited_term<'a>(commands: &[Sexp<'a>], term: &Sexp<'a>) -> Sexp<'a> {
     if let Some([Sexp::Word("@list"), first, rest @ ..]) = term.list() {
-        let mut list = vec![Sexp::Word("@list"), negated(first)];
+        let mut list = vec![Sexp::Word("@list"), edited_item(commands, first)];
         list.extend_from_slice(rest);
         return Sexp::List(list);
     }
-    negated(term)
+    edited_item(commands, term)
 }
 
 /// The proof with one command replaced.
@@ -189,7 +250,7 @@ fn with_replaced(commands: &[Sexp<'_>], at: usize, replacement: &Sexp<'_>) -> Re
 }
 
 /// The proof with one step's meaning changed: a number it was given is moved by one, or a term it was
-/// given is negated, or, if it was given nothing, its first premise is the step before instead. An
+/// given is changed, or, if it was given nothing, its first premise is the step before instead. An
 /// assumption won't do for that step: a proof that supposes what it just showed gets the same formula
 /// from it, and is still a proof.
 fn edited_step(commands: &[Sexp<'_>], at: usize, mutants: &mut Vec<Mutant>) -> Result<(), Why> {
@@ -208,7 +269,7 @@ fn edited_step(commands: &[Sexp<'_>], at: usize, mutants: &mut Vec<Mutant>) -> R
                 moved_number = number.saturating_add(1).to_string();
                 Sexp::Word(&moved_number)
             }
-            _ => edited_term(first),
+            _ => edited_term(commands, first),
         };
         let mut args = vec![new_first];
         args.extend_from_slice(rest);
@@ -255,7 +316,7 @@ fn wrong_rule_name(commands: &[Sexp<'_>], at: usize, mutants: &mut Vec<Mutant>) 
     let next = RULES
         .iter()
         .position(|row| row.name == rule)
-        .and_then(|own| RULES.get(own + 1).or(RULES.first()));
+        .and_then(|own| RULES.get(own.saturating_add(1)).or(RULES.first()));
     let mut wrong_names = vec!["no_such_rule"];
     wrong_names.extend(next.map(|row| row.name));
     for wrong in wrong_names {

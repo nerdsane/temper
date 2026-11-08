@@ -26,6 +26,8 @@ use crate::errors::InputError;
 //@ pub struct ExLimitReached(crate::errors::LimitReached);
 //@ #[verifier::external_type_specification]
 //@ pub struct ExUnit(crate::limits::Unit);
+//@ #[verifier::external_type_specification]
+//@ pub struct ExReason(crate::limits::Reason);
 
 /// A version of this encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,9 +89,8 @@ pub trait Canonical: Sized {
     ;
 
     /// Reads the value whose form starts at `at`, and says where it ends.
-    #[rustfmt::skip] // rustfmt would drop the comment that names the result.
-    fn decode(input: &[u8], at: usize) -> /*@ (result: @*/ Result<(Self, usize), InputError> /*@ ) @*/
-    //@ requires at <= input@.len() <= usize::MAX,
+    fn decode(input: &[u8], at: usize) -> Result<(Self, usize), InputError>
+//@ requires at <= input@.len() <= usize::MAX,
     //@ ensures
     //@     // What it accepts is a value, and the bytes it read are exactly that value's form.
     //@     result matches Ok((value, next)) ==> at < next <= input@.len() && value.is_value()
@@ -101,16 +102,25 @@ pub trait Canonical: Sized {
 }
 
 /// The byte at `at`, and where the next one is.
-#[rustfmt::skip] // rustfmt would drop the comment that names the result.
-pub(crate) fn read_byte(input: &[u8], at: usize) -> /*@ (result: @*/ Result<(u8, usize), InputError> /*@ ) @*/
+pub(crate) fn read_byte(input: &[u8], at: usize) -> Result<(u8, usize), InputError>
 //@ requires input@.len() <= usize::MAX,
 //@ ensures
 //@     result matches Ok((byte, next)) ==> at < input@.len() && byte == input@[at as int] && next == at + 1,
 //@     at < input@.len() ==> result is Ok,
 {
-    match input.get(at) {
-        Some(byte) => Ok((*byte, at + 1)),
-        None => Err(InputError::Malformed { reading: "a byte" }),
+    match (input.get(at), at.checked_add(1)) {
+        (Some(byte), Some(next)) => Ok((*byte, next)),
+        _ => Err(InputError::Malformed { reading: "a byte" }),
+    }
+}
+
+/// Appends a value's lowest byte, which is how the form of a `u64` is cut up.
+fn push_lowest_byte(value: u64, out: &mut Vec<u8>)
+//@ ensures final(out)@ == old(out)@.push(value as u8),
+{
+    //@ assert(value & 0xffu64 <= 0xffu64 && (value & 0xffu64) as u8 == value as u8) by (bit_vector);
+    if let Ok(byte) = u8::try_from(value & 0xff) {
+        out.push(byte);
     }
 }
 
@@ -144,14 +154,14 @@ impl Canonical for u64 {
 
     fn encode(&self, out: &mut Vec<u8>) {
         let value = *self;
-        out.push((value >> 56) as u8);
-        out.push((value >> 48) as u8);
-        out.push((value >> 40) as u8);
-        out.push((value >> 32) as u8);
-        out.push((value >> 24) as u8);
-        out.push((value >> 16) as u8);
-        out.push((value >> 8) as u8);
-        out.push(value as u8);
+        push_lowest_byte(value >> 56, out);
+        push_lowest_byte(value >> 48, out);
+        push_lowest_byte(value >> 40, out);
+        push_lowest_byte(value >> 32, out);
+        push_lowest_byte(value >> 24, out);
+        push_lowest_byte(value >> 16, out);
+        push_lowest_byte(value >> 8, out);
+        push_lowest_byte(value, out);
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
     }
 
@@ -164,14 +174,14 @@ impl Canonical for u64 {
         let (b5, next) = read_byte(input, next)?;
         let (b6, next) = read_byte(input, next)?;
         let (b7, next) = read_byte(input, next)?;
-        let value = ((b0 as u64) << 56)
-            | ((b1 as u64) << 48)
-            | ((b2 as u64) << 40)
-            | ((b3 as u64) << 32)
-            | ((b4 as u64) << 24)
-            | ((b5 as u64) << 16)
-            | ((b6 as u64) << 8)
-            | (b7 as u64);
+        let value = (u64::from(b0) << 56)
+            | (u64::from(b1) << 48)
+            | (u64::from(b2) << 40)
+            | (u64::from(b3) << 32)
+            | (u64::from(b4) << 24)
+            | (u64::from(b5) << 16)
+            | (u64::from(b6) << 8)
+            | u64::from(b7);
         //@ proof {
         //@     assert(highest_first(value) =~= seq![b0, b1, b2, b3, b4, b5, b6, b7]) by {
         //@         assert((value >> 56u64) as u8 == b0 && (value >> 48u64) as u8 == b1
@@ -208,7 +218,9 @@ impl Canonical for Vec<u8> {
     //@ open spec fn same(&self, other: &Self) -> bool { self@ == other@ }
 
     fn encode(&self, out: &mut Vec<u8>) {
-        (self.len() as u64).encode(out);
+        // A `usize` is at most 64 bits on every target Rust has, so this `else` never runs: the proof says so.
+        let Ok(count) = u64::try_from(self.len()) else { return };
+        count.encode(out);
         out.extend_from_slice(self.as_slice());
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
     }
@@ -243,7 +255,7 @@ impl Canonical for Vec<u8> {
             //@     =~= input@.subrange(start as int, next as int).push(byte));
             bytes.push(byte);
             next = after;
-            done += 1;
+            done = done.saturating_add(1);
         }
         //@ proof {
         //@     lemma_subrange_join(input@, at as int, start as int, next as int);
@@ -268,17 +280,15 @@ impl IrBytes {
     //@ pub closed spec fn view(&self) -> Seq<u8> { self.bytes@ }
 
     /// The bytes themselves.
-    #[rustfmt::skip] // rustfmt would drop the comment that names the result.
-    pub fn as_slice(&self) -> /*@ (result: @*/ &[u8] /*@ ) @*/
-    //@ ensures result@ == self.view(),
+    pub fn as_slice(&self) -> &[u8]
+//@ ensures result@ == self.view(),
     {
         self.bytes.as_slice()
     }
 }
 
 /// A value's whole canonical form.
-#[rustfmt::skip] // rustfmt would drop the comment that names the result.
-pub fn to_ir_bytes<T: Canonical>(value: &T) -> /*@ (result: @*/ IrBytes /*@ ) @*/
+pub fn to_ir_bytes<T: Canonical>(value: &T) -> IrBytes
 //@ ensures result.view() == highest_first(IR_VERSION.0) + value.encoded(),
 {
     let mut bytes = Vec::new();
@@ -290,8 +300,7 @@ pub fn to_ir_bytes<T: Canonical>(value: &T) -> /*@ (result: @*/ IrBytes /*@ ) @*
 
 /// The value these bytes are the canonical form of, in this version. Any other bytes are refused:
 /// another version, a form no value has, or anything left over after the value.
-#[rustfmt::skip] // rustfmt would drop the comment that names the result.
-pub fn from_ir_bytes<T: Canonical>(bytes: &[u8]) -> /*@ (result: @*/ Result<T, InputError> /*@ ) @*/
+pub fn from_ir_bytes<T: Canonical>(bytes: &[u8]) -> Result<T, InputError>
 //@ ensures
 //@     result matches Ok(value) ==> value.is_value() && bytes@ == highest_first(IR_VERSION.0) + value.encoded(),
 //@     forall|value: T| value.is_value() && bytes@ == highest_first(IR_VERSION.0) + #[trigger] value.encoded()
@@ -307,12 +316,16 @@ pub fn from_ir_bytes<T: Canonical>(bytes: &[u8]) -> /*@ (result: @*/ Result<T, I
     //@ }
     let (version, at) = u64::decode(bytes, 0)?;
     if version != IR_VERSION.0 {
-        return Err(InputError::Malformed { reading: "the encoding's version" });
+        return Err(InputError::Malformed {
+            reading: "the encoding's version",
+        });
     }
     //@ assert(highest_first(version).len() == 8);
     let (value, next) = T::decode(bytes, at)?;
     if next != length {
-        return Err(InputError::Malformed { reading: "bytes past the value" });
+        return Err(InputError::Malformed {
+            reading: "bytes past the value",
+        });
     }
     //@ proof {
     //@     lemma_subrange_join(bytes@, 0, at as int, next as int);

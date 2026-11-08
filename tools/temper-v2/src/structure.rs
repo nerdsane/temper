@@ -84,16 +84,21 @@ const PURE_STD_ITEMS: [&str; 10] = [
     "io::BufRead",
     "io::Cursor",
 ];
-/// The lints kernel crates inherit, every one at forbid level (C-16).
-const FORBIDDEN_LINTS: [&str; 8] = [
+/// The lints kernel crates inherit, every one at forbid level (C-03, C-16).
+const FORBIDDEN_LINTS: [&str; 13] = [
     "unsafe_code",
     "allow_attributes",
+    "arithmetic_side_effects",
+    "as_conversions",
     "dbg_macro",
     "expect_used",
+    "let_underscore_must_use",
+    "match_wildcard_for_single_variants",
     "panic",
     "todo",
     "unimplemented",
     "unwrap_used",
+    "wildcard_enum_match_arm",
 ];
 /// What a crate with `may entry` takes from `std` to be a program: its arguments and its exit code.
 const ENTRY_STD_ITEMS: [&str; 3] = ["env::args", "process::ExitCode", "process::exit"];

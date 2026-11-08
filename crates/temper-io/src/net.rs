@@ -158,13 +158,17 @@ fn clock(within: Milliseconds) -> Duration {
 }
 
 fn classify(error: Error) -> NetError {
-    match error.kind() {
-        ErrorKind::TimedOut | ErrorKind::WouldBlock => NetError::TimedOut,
-        ErrorKind::ConnectionRefused => NetError::Refused,
-        ErrorKind::ConnectionReset
-        | ErrorKind::ConnectionAborted
-        | ErrorKind::BrokenPipe
-        | ErrorKind::UnexpectedEof => NetError::Closed,
-        other => NetError::Failed(other),
+    let kind = error.kind();
+    if matches!(kind, ErrorKind::TimedOut | ErrorKind::WouldBlock) {
+        NetError::TimedOut
+    } else if kind == ErrorKind::ConnectionRefused {
+        NetError::Refused
+    } else if matches!(
+        kind,
+        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof
+    ) {
+        NetError::Closed
+    } else {
+        NetError::Failed(kind)
     }
 }

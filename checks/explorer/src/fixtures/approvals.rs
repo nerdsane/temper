@@ -48,6 +48,8 @@ impl ExploreStep for Approvals {
         };
         AppFacts {
             record_types: names(&["Asker"]),
+            messages: Vec::new(),
+            action_inputs: Vec::new(),
             actions: names(&["ask", "approve", "poke", "start", "answer", "fire"]),
             branches: names(&[
                 "ask",
@@ -102,6 +104,7 @@ impl ExploreStep for Approvals {
                     },
                     position: 0,
                     held: false,
+                    journal_only: None,
                     delivers: Move::Answer(slot),
                 });
             }
@@ -110,6 +113,7 @@ impl ExploreStep for Approvals {
                     follow_on: FollowOn::Timer,
                     position: 0,
                     held: false,
+                    journal_only: None,
                     delivers: Move::Fire {
                         slot,
                         arming: asker.retry,
