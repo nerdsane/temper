@@ -12,14 +12,16 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use temper_ir::errors::InputError;
+use temper_ir::hash::sha256;
+use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
 use temper_ir::limits::{Count, MOVE_WORK};
 use temper_ir::schema::CheckedInput;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 
-use crate::integers;
 use crate::value_side::{Step, StepError, ValueSide};
+use crate::{calendar, integers};
 
 /// What the kernel hands one move, the move's input among it.
 #[derive(Clone, Copy, Debug)]
@@ -641,6 +643,23 @@ impl ValueSide for OnValues<'_> {
 
     fn cron_next(&mut self, _schedule: &str, _zone: &str, _after: &Value) -> Step<Value> {
         Err(StepError::NoCronFunction)
+    }
+
+    fn digest(&mut self, text: &Value) -> Step<Value> {
+        let Value::Text(text) = text else {
+            return wrong_type("a digest of text");
+        };
+        self.charge(text.len())?;
+        Ok(Value::Text(sha256(text.as_bytes()).hex()))
+    }
+
+    fn calendar(&mut self, part: CalendarPart, time: &Value) -> Step<Value> {
+        let Value::Time(Time(moment)) = time else {
+            return wrong_type("a calendar part of a time");
+        };
+        self.charge(0)?;
+        let found = calendar::part_of(part, moment).ok_or(StepError::TimeOffTheCalendar)?;
+        Ok(Value::Int(Int::from_i128(i128::from(found))))
     }
 }
 

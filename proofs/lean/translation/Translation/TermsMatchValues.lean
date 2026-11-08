@@ -36,6 +36,7 @@ theorem term_of_expression_means_the_expression {Slot : Type} (reads : Slot → 
       simp [h, this]
   | plus a b iha ihb => simp only [Expr.toTerm, Term.eval, Expr.eval, iha, ihb]
   | minus a b iha ihb => simp only [Expr.toTerm, Term.eval, Expr.eval, iha, ihb]
+  | minusCount a b iha ihb => simp only [Expr.toTerm, Term.eval, Expr.eval, iha, ihb]
   | and a b iha ihb => simp only [Expr.toTerm, Term.eval, Expr.eval, iha, ihb]
   | or a b iha ihb => simp only [Expr.toTerm, Term.eval, Expr.eval, iha, ihb]
   | not a iha => simp only [Expr.toTerm, Term.eval, Expr.eval, iha]
@@ -63,6 +64,98 @@ theorem terms_after_mean_the_row_after (action : Action) (record : RowTerms) (va
     simp only
     rw [term_of_expression_means_the_expression, move_reads_mean_the_move_view]
   | none => rfl
+
+/-- Whether an expression stops, over terms, is whether it stops on the values of its reads. -/
+theorem stops_term_means_it_stops {Slot : Type} (reads : Slot → RowTerms) (values : Assignment)
+    {t : ValueType} (expression : Expr Slot t) :
+    (expression.stopsTerm reads).eval values =
+      expression.stops fun slot => rowOf (reads slot) values := by
+  induction expression with
+  | literal value => rfl
+  | read slot field => rfl
+  | equal a b iha ihb => simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb]
+  | lessThan a b iha ihb => simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb]
+  | atMost a b iha ihb => simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb]
+  | plus a b iha ihb => simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb]
+  | minus a b iha ihb => simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb]
+  | minusCount a b iha ihb =>
+    simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb,
+      term_of_expression_means_the_expression]
+  | and a b iha ihb =>
+    simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb,
+      term_of_expression_means_the_expression]
+  | or a b iha ihb =>
+    simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb,
+      term_of_expression_means_the_expression]
+  | not a iha => simp only [Expr.stopsTerm, Expr.stops, iha]
+  | ifThenElse condition a b ihc iha ihb =>
+    simp only [Expr.stopsTerm, Term.eval, Expr.stops, ihc, iha, ihb,
+      term_of_expression_means_the_expression]
+
+/-- At least one holds, over terms, is at least one holds on the values. -/
+theorem any_holds_means_any (questions : List Question) (values : Assignment) :
+    (anyHolds questions).eval values = questions.any fun question => question.eval values := by
+  induction questions with
+  | nil => rfl
+  | cons question rest ih => simp only [anyHolds, Term.eval, List.any_cons, ih]
+
+/-- Whether effects stop, over terms, is whether they stop on the values of their reads. -/
+theorem effects_stop_term_means_they_stop (effects : List Effect) (reads : MoveSlot → RowTerms)
+    (values : Assignment) :
+    (effectsStopTerm effects reads).eval values =
+      effectsStop effects fun slot => rowOf (reads slot) values := by
+  induction effects with
+  | nil => rfl
+  | cons effect rest ih =>
+    simp only [effectsStopTerm, effectsStop, anyHolds, List.map_cons, List.any_cons, Term.eval,
+      stops_term_means_it_stops] at ih ⊢
+    rw [ih]
+
+/-- Whether a follow-on's values stop, over terms, is whether they stop on the row they stand for. -/
+theorem follow_on_stops_term_means_it_stops (followOn : FollowOn) (record after : RowTerms)
+    (values : Assignment) :
+    (followOn.stopsTerm record after).eval values =
+      followOn.stops (moveView (rowOf record values) (values .input) (values .context))
+        (rowOf after values) := by
+  unfold FollowOn.stopsTerm FollowOn.stops
+  simp only [Term.eval, effects_stop_term_means_they_stop, move_reads_mean_the_move_view]
+  cases followOn.kind with
+  | timer fires wait =>
+    simp only [stops_term_means_it_stops, move_reads_mean_the_move_view]
+    rfl
+  | intent action => rfl
+  | message action to paths =>
+    simp only [stops_term_means_it_stops, move_reads_mean_the_move_view]
+  | call paths => rfl
+
+/-- Whether a move stops, over terms, is whether it stops on the values its question stands for. -/
+theorem move_stops_means_it_stops (action : Action) (values : Assignment) :
+    (moveStops action).eval values =
+      action.stops (moveView (rowOf (recordBefore action) values) (values .input) (values .context)) := by
+  have followOns : (anyHolds (action.followOns.map fun followOn =>
+      followOn.stopsTerm (recordBefore action) (termsAfter action (recordBefore action)))).eval values =
+      action.followOns.any fun followOn =>
+        followOn.stops (moveView (rowOf (recordBefore action) values) (values .input) (values .context))
+          (applyEffects action.effects
+            (moveView (rowOf (recordBefore action) values) (values .input) (values .context))
+            (rowOf (recordBefore action) values)) := by
+    rw [any_holds_means_any, List.any_map]
+    congr 1
+    funext followOn
+    simp only [Function.comp, follow_on_stops_term_means_it_stops, terms_after_mean_the_row_after]
+  unfold moveStops Action.stops
+  simp only [Term.eval, stops_term_means_it_stops, effects_stop_term_means_they_stop,
+    move_reads_mean_the_move_view, followOns]
+  rfl
+
+/-- Going through, over terms, is going through on the values its question stands for. -/
+theorem move_goes_through_means_it_goes_through (action : Action) (values : Assignment) :
+    (moveGoesThrough action).eval values =
+      action.goesThrough
+        (moveView (rowOf (recordBefore action) values) (values .input) (values .context)) := by
+  unfold moveGoesThrough Action.goesThrough
+  simp only [Term.eval, move_stops_means_it_stops, term_of_expression_means_the_expression,
+    move_reads_mean_the_move_view]
 
 /-- A fact over terms means the fact over the row they stand for. -/
 theorem fact_about_means_the_fact (record : RowTerms) (fact : Expr OneRecord .bool)
@@ -125,7 +218,7 @@ structure SeenThroughQuestion (action : Action) (before other input context : Ro
 theorem allowed_move_meets_the_question (action : Action) (stored : Option Row)
     (before other input context : Row)
     (starts : startingRow action stored = some before)
-    (guardPasses : action.guard.eval (moveView before input context) = true) :
+    (goes : action.goesThrough (moveView before input context) = true) :
     SeenThroughQuestion action before other input context := by
   have rowIsBefore : rowOf (recordBefore action) (assignmentFor before other input context) = before := by
     funext field
@@ -134,17 +227,15 @@ theorem allowed_move_meets_the_question (action : Action) (stored : Option Row)
     split at starts <;> simp_all [rowOf, initialRecord, movedRecord, Term.eval, assignmentFor]
     all_goals (try split at starts)
     all_goals (simp_all [rowOf, movedRecord, Term.eval, assignmentFor])
-  have guardOverTerms :
-      (action.guard.toTerm (moveReads (recordBefore action))).eval
-        (assignmentFor before other input context) = true := by
-    rw [term_of_expression_means_the_expression, move_reads_mean_the_move_view, rowIsBefore]
-    exact guardPasses
+  have goesOverTerms :
+      (moveGoesThrough action).eval (assignmentFor before other input context) = true := by
+    rw [move_goes_through_means_it_goes_through, rowIsBefore]
+    exact goes
   refine ⟨rowIsBefore, ?_⟩
   unfold moveAllowed
-  simp only
   unfold startingRow at starts
   split
-  · exact guardOverTerms
+  · exact goesOverTerms
   · rename_i statuses startsHere
     simp only [startsHere] at starts
     cases stored with
@@ -155,7 +246,7 @@ theorem allowed_move_meets_the_question (action : Action) (stored : Option Row)
       · rename_i inStatuses
         simp only [Option.some.injEq] at starts
         subst starts
-        simp only [Term.eval, status_test_means_contains, guardOverTerms, Bool.and_true]
+        simp only [Term.eval, status_test_means_contains, goesOverTerms, Bool.and_true]
         exact inStatuses
       · simp at starts
 

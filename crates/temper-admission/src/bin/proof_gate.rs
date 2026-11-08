@@ -1036,7 +1036,7 @@ fn run_every_verdict_with_no_run(report: &mut Report) {
                 let no_proof_gives = match (kind, reach) {
                     (_, Reach::AcrossActorsUncovered) => Verdict::Rejected(RefusedAs::NeedsCoordination),
                     (RuleKind::Safety, Reach::OneActor) if explored => Verdict::RuntimeEnforced,
-                    _ => Verdict::Rejected(RefusedAs::NotYetProven),
+                    (_, Reach::OneActor | Reach::AcrossActorsUnderAClaim) => Verdict::Rejected(RefusedAs::NotYetProven),
                 };
                 for assumes in [Assumes::OnlyWhatTheKernelDoes, Assumes::SomeoneActs] {
                     let may_assume =
