@@ -277,13 +277,7 @@ const ABOUT_SIGNED_IN: [&str; 10] = [
 ];
 /// A name that says one of these says it signs someone in: `authenticate_user`, `log_in`, `magic_link`.
 const SIGNING_IN: [&str; 3] = ["authenticate", "authenticates", "authenticating"];
-const SIGNING_IN_PAIRS: [(&str, &str); 5] = [
-    ("auth", "link"),
-    ("log", "in"),
-    ("log", "on"),
-    ("magic", "link"),
-    ("sign", "in"),
-];
+const SIGNING_IN_PAIRS: [(&str, &str); 3] = [("auth", "link"), ("magic", "link"), ("sign", "in")];
 /// What a caller can be given to present in place of a token: UniKon's 60-second pass is what a link
 /// value replaces. A compiler has passes too, so these count beside making or for whom it is made, or as
 /// the type handed back.
@@ -816,9 +810,18 @@ fn says_what_a_caller_holds(words: &[String]) -> bool {
     })
 }
 
-/// Do these words say the function signs someone in, whatever else they say?
+/// Do these words say the function signs someone in, whatever else they say? A log is the kernel's own
+/// word, so `log_in` and `log_in_user` count, and `log_in_order` does not.
 fn says_it_signs_in(words: &[String]) -> bool {
-    any_of(words, &SIGNING_IN) || SIGNING_IN_PAIRS.iter().any(|(first, then)| follows(words, first, then))
+    let logs_in = |i: usize| {
+        let then = words.get(i + 2).map(String::as_str);
+        words[i] == "log"
+            && matches!(words.get(i + 1).map(String::as_str), Some("in" | "on"))
+            && then.is_none_or(|then| then == "as" || WHO_SIGNS_IN.contains(&then))
+    };
+    any_of(words, &SIGNING_IN)
+        || SIGNING_IN_PAIRS.iter().any(|(first, then)| follows(words, first, then))
+        || (0..words.len()).any(logs_in)
 }
 
 /// Do these words, read as what a function hands back, say what a person presents once signed in?
@@ -994,7 +997,7 @@ fn can_only_be_a_credential(said: &[String]) -> bool {
     CREDENTIALS.contains(&last)
         || matches!(last, "bearer" | "secret" | "secrets")
         || (TOKENS.contains(&last) && !any_of(said, &OTHER_TOKENS))
-        || said.len() >= 2 && says_what_a_caller_holds(&said[said.len() - 2..])
+        || (said.len() >= 2 && says_what_a_caller_holds(&said[said.len() - 2..]))
 }
 
 /// A name with how it says its value is written out left off: `platform_key_hex` holds a `platform_key`.
@@ -1381,7 +1384,7 @@ impl Function {
             return Some("makes a credential");
         }
         // `fn session_value(..) { Hmac::new_from_slice(secret) }`: only a name that reads may make one, and
-        // it answers with no text or bytes. The door's own signing got past here by saying so (`signs_a_call`).
+        // it answers with no text or bytes. The door's own signing says so, and never gets here (`signs_a_call`).
         let names_hmac = |body_name: &String| !is_literal(body_name) && says_hmac(&words(body_name));
         if !(only_reads && !hands_back_text) && (says_hmac(&name) || self.body.iter().any(names_hmac)) {
             return Some(
