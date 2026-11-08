@@ -8,6 +8,8 @@ use crate::kinds::action::OutcomePaths;
 use crate::kinds::expr::Expr;
 use crate::values::{Name, OpaqueId, Type};
 
+/*~ data { ~*/
+
 /// A declared import. An address and a contract, not code, and inside the bundle hash.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Import {
@@ -46,3 +48,5 @@ pub struct AppMessage {
     pub input: BTreeMap<Name, Expr>,
     pub paths: OutcomePaths,
 }
+
+/*~ } ~*/

@@ -12,6 +12,7 @@ use temper_admission::solvers::{Tools, ask_cvc5_counted, second_opinion_counted,
 use temper_admission::tool_lock::compare_at;
 use temper_check::checker::basis::{Basis, issue};
 use temper_check::checker::table::this_checker;
+use temper_check::checker::text::read_question;
 use temper_check::checker::verdict::{
     Assumes, Exploration, Facts, ProofOutcome, Reach, RefusedAs, RuleKind as VerdictRuleKind, Verdict,
 };
@@ -25,6 +26,7 @@ use temper_ir::limits::{
 };
 use temper_ir::verdict_record::THIS_RELEASE;
 use temper_step::explore::ExploreStep;
+use temper_step::terms::Terms;
 
 use crate::budget::{compare_instructions, has_instruction_counter};
 use crate::compare::Log;
@@ -422,6 +424,47 @@ fn a_change_reproves_only_what_it_changed(tools: &Tools, log: &mut Log) -> Resul
             "a damaged stored proof is no proof: asked {}, reused {}",
             damaged.asked, damaged.reused
         ),
+    );
+    Ok(())
+}
+
+/// A stored proof asks no solver, so it answers by what the checker's reader reads. To SMT-LIB `|true|` is
+/// `true`, so under this binder the body is the variable, and the question has a model. A reader that took the
+/// bar for a letter would read the constant, and accept the stored proof where cvc5 finds that model. So the
+/// proof goes in under the key its reader gives the question, if it reads the question at all.
+fn a_stored_proof_changes_no_answer(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let question = "(assert (not (forall ((|true| Bool)) true)))\n";
+    let proof = "(assume @f (not (forall ((|true| Bool)) true)))\n\
+                 (step @u quant-unused-vars () ((= (forall ((|true| Bool)) true) true)))\n\
+                 (step @q true_elim (@u) ())\n\
+                 (step @false contra (@q @f) ())\n";
+    let rules = vec![rule_of("a quoted binder", vec![question.to_string()])];
+    let calibrated = ProofBudget::CALIBRATED;
+    let unsupported = |proof: &AppProof| {
+        proof
+            .rules
+            .iter()
+            .all(|rule| matches!(rule.outcome, ProofOutcome::Unsupported))
+    };
+    let fresh = prove(tools, &rules, &calibrated, &mut ProofStore::default())?;
+    log.check(
+        unsupported(&fresh) && fresh.asked == 0,
+        "text a solver could read otherwise is unsupported, and no solver is asked",
+    );
+    let checker = this_checker();
+    let mut store = match read_question(&mut Terms::new(), question) {
+        Ok(read) => {
+            let hash = read.obligation.hex();
+            let lines = proof.lines().count() + 1;
+            let key = format!("{}-{}-{hash}", checker.version, checker.table.hex());
+            ProofStore::from_text(&format!("proof {key} 0 0 {lines}\n(proves {hash})\n{proof}"))
+        }
+        Err(_) => ProofStore::default(),
+    };
+    let stored = prove(tools, &rules, &calibrated, &mut store)?;
+    log.check(
+        unsupported(&stored) && stored.reused == 0,
+        "and a stored proof of it changes no answer",
     );
     Ok(())
 }
@@ -824,6 +867,7 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     the_numbers_stand_for_under_a_second(log)?;
     the_apps_fit(&tools, log)?;
     a_change_reproves_only_what_it_changed(&tools, log)?;
+    a_stored_proof_changes_no_answer(&tools, log)?;
     an_app_needing_twice_is_refused(&tools, log)?;
     a_rule_needing_three_times_is_refused(&tools, log)?;
     a_solver_stops_at_what_is_left(&tools, log)?;

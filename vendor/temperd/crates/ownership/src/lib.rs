@@ -375,6 +375,11 @@ impl Ownership {
     pub fn probes(&self) -> impl Iterator<Item = Probe> + '_ {
         self.reached.iter()
     }
+    /// The probes taken, one bit each.
+    #[must_use]
+    pub const fn probe_bits(&self) -> u64 {
+        self.reached.bits()
+    }
     /// Record a code probe. Never changes what the core decides.
     fn hit(&mut self, p: Probe) {
         self.reached.hit(p);

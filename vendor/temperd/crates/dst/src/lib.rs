@@ -35,12 +35,13 @@ pub mod timers_scenarios;
 
 pub use audit::{Audit, Call, Ended};
 pub use bucket::{MemoryBucket, sha256_base64};
-pub use checks::{all_probes, messaging_probes, timer_probes};
+pub use checks::{ProbeBits, all_probes, messaging_probes, timer_probes};
 pub use conditions::Bitten;
 pub use disk::local_disk;
 pub use schedule::{Schedule, stream_seed};
 
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
@@ -512,6 +513,10 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     disks: BTreeMap<u64, SimDisk>,
     clocks: BTreeMap<u64, Arc<NodeClock>>,
     bucket: MemoryBucket,
+    /// Each actor's owner record, as it read when the bucket had seen this many changes.
+    owners_read: RefCell<BTreeMap<String, (u64, Option<Owner>)>>,
+    /// The probe bits `coverage` has the names of, for each node.
+    probes_noted: BTreeMap<u64, ProbeBits>,
     boots: BTreeMap<u64, u64>,
     io: BTreeMap<IoId, Flight>,
     wall: u64,
@@ -631,6 +636,8 @@ impl<A: Actor> Cluster<A> {
             disks: BTreeMap::new(),
             clocks: BTreeMap::new(),
             bucket: MemoryBucket::default(),
+            owners_read: RefCell::default(),
+            probes_noted: BTreeMap::new(),
             boots: BTreeMap::new(),
             io: BTreeMap::new(),
             wall: 0,
@@ -1042,7 +1049,17 @@ impl<A: Actor> Cluster<A> {
     /// Who the bucket's owner record names for this actor now.
     #[must_use]
     pub fn owner_of(&self, actor: &str) -> Option<Owner> {
-        self.bucket.peek(&temperd_ownership::owner_key(actor))
+        // Every check reads this on every step, and the bucket seldom changes between two.
+        let changes = self.bucket.changes();
+        let mut read = self.owners_read.borrow_mut();
+        if let Some((at, owner)) = read.get(actor)
+            && *at == changes
+        {
+            return owner.clone();
+        }
+        let owner: Option<Owner> = self.bucket.peek(&temperd_ownership::owner_key(actor));
+        read.insert(actor.to_owned(), (changes, owner.clone()));
+        owner
     }
     /// Capture model-level observations as this cluster executes. Begin on fresh state.
     pub fn record_observations(&mut self, actor: &str) -> Result<(), String> {
@@ -1565,6 +1582,11 @@ impl<A: Actor> Cluster<A> {
     #[must_use]
     pub fn probes_of(&self, node: u64) -> Vec<&'static str> {
         self.nodes.get(&node).map_or_else(Vec::new, Host::probes)
+    }
+    /// The same probes as bits, which tell cheaply that a process has taken no new one.
+    #[must_use]
+    pub fn probe_bits_of(&self, node: u64) -> Option<ProbeBits> {
+        self.nodes.get(&node).map(Host::probe_bits)
     }
     fn take_wake(&mut self, actor: &str, entry: &str) -> Result<(), String> {
         let at = self
