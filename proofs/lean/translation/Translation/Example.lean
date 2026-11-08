@@ -51,8 +51,9 @@ theorem without_its_helper_the_rule_has_an_invalid_question :
     | .input => fun field => if same : field = amount then same ▸ (-1 : Int) else blankRow field
     | .other => blankRow
     | .context => blankRow
-  simp [keepsFact, factAbout, assumingBefore, moveAllowed, recordBefore, termsAfter, effectOn,
-    moveReads, movedRecord, statusIsOneOf, Expr.toTerm, Term.eval, payInvoice, paidIsNeverNegative]
+  simp [keepsFact, factAbout, assumingBefore, moveAllowed, moveGoesThrough, moveStops, effectsStopTerm,
+    anyHolds, Expr.stopsTerm, recordBefore, termsAfter, effectOn, moveReads, movedRecord, statusIsOneOf,
+    Expr.toTerm, Term.eval, payInvoice, paidIsNeverNegative]
     at answer
 
 /-! ## A step rule -/
@@ -128,6 +129,34 @@ own ends are all it leans on. -/
 theorem every_charge_is_answered : answeredRule.HoldsOnEveryRun billing :=
   valid_questions_mean_the_rule_holds billing answeredRule _ rfl
     (answered_rule_questions_are_valid _ rfl)
+
+/-! ## An arriving move that can stop -/
+
+/-- The same charge, whose arriving move takes 100 from a count of milliseconds left. -/
+abbrev left : Field := ⟨"left", .int⟩
+
+def chargeSpends : Action := { chargeDone with
+  effects := [⟨statusField, .literal "Done"⟩,
+    ⟨left, .minusCount (.read .record left) (.literal (100 : Int))⟩] }
+
+/-- A move that arrives must not stop. A count holding less than 100 makes this one stop, so the real step
+refuses it, the record stays asked and the rule is false there. The question says so, and it gets no proof. -/
+theorem an_arriving_move_that_can_stop_has_an_invalid_question :
+    ¬ (endingArrives isAnswered isAsked chargeSpends).Valid := by
+  intro valid
+  have answer := valid fun
+    | .moved => rowWith statusField "Asked"
+    | .other => blankRow
+    | .input => blankRow
+    | .context => blankRow
+  revert answer
+  decide
+
+/-- A question assumes the move goes through, so it asks nothing of a move that stops: the same move can't leave
+a count below zero, and that needs no guard. -/
+theorem a_move_that_goes_through_keeps_its_count :
+    (keepsFact (.atMost (.literal (0 : Int)) (.read .record left)) chargeSpends).Valid := by
+  the_answer_is_valid [chargeSpends]
 
 /-! ## A liveness rule by the expiry timer, and why a timer alone is not enough -/
 

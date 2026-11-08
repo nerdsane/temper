@@ -10,12 +10,12 @@ namespace Translation
 theorem move_keeps_the_fact {fact : Expr OneRecord .bool} {action : Action}
     (valid : (keepsFact fact action).Valid) {stored : Option Row} {before : Row} (input context : Row)
     (starts : startingRow action stored = some before)
-    (guardPasses : action.guard.eval (moveView before input context) = true)
+    (goes : action.goesThrough (moveView before input context) = true)
     (heldBefore : stored = some before → fact.eval (oneRecordView before) = true) :
     fact.eval (oneRecordView (applyEffects action.effects (moveView before input context) before)) =
       true := by
   have seen := allowed_move_meets_the_question action stored before blankRow input context starts
-    guardPasses
+    goes
   have answer := valid (assignmentFor before blankRow input context)
   have assumed :
       (assumingBefore action (factAbout movedRecord fact)).eval
@@ -47,12 +47,12 @@ theorem fact_holds_on_every_run {app : App} {recordType : String} {fact : Expr O
       · obtain ⟨sameType, sameId⟩ := here
         subst sameId
         rw [sameType, writing_a_row_reads_back] at stored
-        obtain ⟨before, starts, isView, guardPasses⟩ := allowed_view_is_the_moves_view allowed
+        obtain ⟨before, starts, isView, goes⟩ := allowed_view_is_the_moves_view allowed
         subst isView
         simp only [Option.some.injEq] at stored
         subst stored
         exact move_keeps_the_fact (valid _ (attempted_action_is_asked_about attempted sameType))
-          move.input move.context starts guardPasses fun storedIsBefore =>
+          move.input move.context starts goes fun storedIsBefore =>
             ih move.target before (by rw [sameType]; exact storedIsBefore)
       · rw [writing_a_row_leaves_the_others _ _ _ _ _ _ here] at stored
         exact ih id row stored
