@@ -26,7 +26,7 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
-use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor as MoveRefusedFor};
+use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor as MoveRefusedFor, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_sim::outside::{Heard, Outside};
@@ -213,10 +213,17 @@ fn app() -> App {
 pub struct CallsApp(MoveMachine);
 impl Default for CallsApp {
     fn default() -> Self {
-        Self(MoveMachine::new(TransitionTable::new(app())))
+        let serving = Serving {
+            bundle: "calls-bundle".to_owned(),
+            control_position: 1,
+        };
+        Self(MoveMachine::new(TransitionTable::new(app()), serving))
     }
 }
 impl ActorMachine for CallsApp {
+    fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
+        self.0.start(txn)
+    }
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         self.0.handle(request, txn)
     }
@@ -366,10 +373,13 @@ impl Called {
 
 fn move_on(record: &OpaqueId, action: Name, input: Vec<(String, Value)>) -> MoveRequest {
     MoveRequest {
+        key: format!("{}-{}", action.as_str(), record.as_str()),
         action,
         record: record.clone(),
         input,
         principal: Principal::verified(CallerKind::App, OpaqueId::new("the_app".to_owned()), None),
+        trace_context: vec![],
+        platform_positions: vec![],
     }
 }
 
@@ -585,7 +595,7 @@ impl Run {
     }
 
     /// How the scenario went, with what every run must have done by its end.
-    pub fn finish(mut self, went: Going<()>) -> Ending {
+    pub fn finish(self, went: Going<()>) -> Ending {
         let went = went
             .and_then(|()| self.a_refusal_reached_a_log())
             .and_then(|()| self.sim.self_check().map_err(Stop::Said));
