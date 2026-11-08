@@ -3,7 +3,10 @@
 # round, stops the run. An agent line names a proof in agent/, and the lemmas it cites, proved above it.
 # A refused line names a proof in refused/, the question it tries to prove and why the checker refuses
 # it. A question there that is read at all has a model, so accepting any of these would be wrong. A
-# found-a-run line is a rule the explorer found a run for, and the verdict that must come of it.
+# found-a-run line is a rule the explorer found a run for, and the verdict that must come of it. A
+# lemma-not-held line names a proof in refused/ and the question it tries to prove, as a refused line
+# does, the agent's proof above whose acceptance it cites, and the question handed in with that
+# acceptance, its own or this one. A real acceptance must still count for nothing here.
 #
 # question                            cvc5    checker  kind     reach          assumes          verdict
 counter_stays_in_bound                unsat   accepts  safety   one-actor      only-the-kernel  proven
@@ -34,6 +37,8 @@ budget_with_multiplication            unsat   not-yet  safety   one-actor      o
 agent no_number_is_both
 agent cites_a_lemma no_number_is_both
 agent every_row_no_solver_reaches
+agent each_operator_evaluated
+agent three_truths_cannot_differ
 refused supposes_all_it_needs                         two_choices         NoRefutation
 refused names_a_closed_scopes_step                    two_choices         UnknownStep
 refused assumes_what_is_no_fact                       two_choices         AssumptionNotInQuestion
@@ -97,3 +102,17 @@ refused holds_a_free_variable_anyway                  holds_a_free_variable Unsu
 refused a_datatype_with_no_constructor_anyway         a_datatype_with_no_constructor Term
 found-a-run safety   uncovered only-the-kernel rejected:false
 found-a-run liveness one-actor only-the-kernel rejected:false
+refused instantiating_at_another_sort                 one_value_of_s      ArgumentsDoNotFit
+refused renaming_to_another_sort                      one_value_of_s      ArgumentsDoNotFit
+refused one_constructor_over_two_names_said_to_differ two_boxes_of_names  SideConditionFails
+refused a_sum_of_a_truth_value                        two_choices         Term
+refused a_difference_of_a_truth_value                 two_choices         Term
+refused a_product_of_a_truth_value                    two_choices         Term
+refused a_negated_truth_value                         two_choices         Term
+refused a_truth_value_compared_as_a_number            two_choices         Term
+refused a_call_with_an_argument_of_another_sort       a_function_and_a_slot Term
+refused a_call_with_too_many_arguments                a_function_and_a_slot Term
+refused a_constructor_with_a_field_of_another_sort    a_function_and_a_slot Term
+refused a_selector_of_another_sort                    a_function_and_a_slot Term
+lemma-not-held a_lemma_read_from_a_question_it_did_not_prove at_least_one no_number_is_both this-question
+lemma-not-held a_lemma_read_over_other_declarations three_numbers_can_differ three_truths_cannot_differ its-own-question

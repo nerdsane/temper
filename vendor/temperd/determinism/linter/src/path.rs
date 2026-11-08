@@ -7,6 +7,9 @@
 
 use rustc_hir::{def::DefKind, def_id::DefId};
 use rustc_lint::{LateContext, LintContext as _};
+use rustc_middle::ty::print::{with_no_trimmed_paths, with_no_visible_paths};
+use rustc_middle::ty::TyCtxt;
+use rustc_span::Symbol;
 use std::{env, sync::OnceLock};
 
 /// Normalize and compare compiler-rendered definition paths.
@@ -100,8 +103,72 @@ fn is_std_root(segment: &str) -> bool {
 }
 
 /// The full definition path of `def_id`, for diagnostics.
+///
+/// This is how the compiler would show the path here, so it follows what the
+/// crate calls things: `extern crate std as os` prints `os::time::Instant::now`,
+/// and a dependency's `pub use std::time::Instant` prints
+/// `dependency::Instant::now`. Never decide on it alone: see [`definitions_named`]
+/// and [`real_path`].
 pub fn def_path_string(cx: &LateContext<'_>, def_id: DefId) -> String {
     cx.tcx.def_path_str(def_id)
+}
+
+/// Where `def_id` is defined, under its crate's own name, whatever anyone re-exports
+/// it as or renames it to.
+pub fn real_path(cx: &LateContext<'_>, def_id: DefId) -> String {
+    with_no_visible_paths!(with_no_trimmed_paths!(cx.tcx.def_path_str(def_id)))
+}
+
+/// Whether a path, with its generics stripped, is `prefix` or lies under it.
+pub fn is_within(path: &str, prefix: &str) -> bool {
+    path.strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+}
+
+/// What a written path names, walked through the crates this one links and their
+/// public names, so a deny-list entry is compared by definition: `std::collections::HashMap`
+/// is defined at `std::collections::hash::map::HashMap`, and no text says the two
+/// are one. A crate that isn't linked names nothing.
+pub fn definitions_named(tcx: TyCtxt<'_>, path: &[&str]) -> Vec<DefId> {
+    let Some((first, rest)) = path.split_first() else {
+        return Vec::new();
+    };
+    let is_root = |name: &str| name == *first || (is_std_root(first) && is_std_root(name));
+    let mut found: Vec<DefId> = tcx
+        .crates(())
+        .iter()
+        .filter(|&&krate| is_root(tcx.crate_name(krate).as_str()))
+        .map(|krate| krate.as_def_id())
+        .collect();
+    for segment in rest {
+        let name = Symbol::intern(segment);
+        found = found.into_iter().flat_map(|parent| children_named(tcx, parent, name)).collect();
+    }
+    found
+}
+
+/// What `parent` holds under `name`: a module's public names, or a type's or trait's
+/// associated items.
+fn children_named(tcx: TyCtxt<'_>, parent: DefId, name: Symbol) -> Vec<DefId> {
+    let in_items = |container: DefId| -> Vec<DefId> {
+        let items = tcx.associated_items(container).filter_by_name_unhygienic(name);
+        items.map(|item| item.def_id).collect()
+    };
+    match tcx.def_kind(parent) {
+        DefKind::Mod => tcx
+            .module_children(parent)
+            .iter()
+            .filter(|child| child.ident.name == name && child.vis.is_public())
+            .filter_map(|child| child.res.opt_def_id())
+            .collect(),
+        DefKind::Struct | DefKind::Enum | DefKind::Union => tcx
+            .inherent_impls(parent)
+            .iter()
+            .flat_map(|&block| in_items(block))
+            .collect(),
+        DefKind::Trait => in_items(parent),
+        _ => Vec::new(),
+    }
 }
 
 /// Whether to dump every resolved definition path to stderr.
