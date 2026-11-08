@@ -56,5 +56,6 @@ Each is one commit on this repo's history, small enough to offer back.
 | Vendored harness: when keepalive gave up can be read from outside | `crates/dst/src/net.rs`: `Net::stall_ended` | A schedule holding a partition must know when a sender may hear of a broken connection |
 | Vendored simulated disk: what a full disk refused, by kind, and whether it is full | `crates/simdisk`, `crates/dst`: `take_file_refusals`, `disk_is_filled` | A check on the plain-file half of a full disk, and on a disk staying full through a crash |
 | Vendored harness: a node's probes can be read from outside | `crates/dst/src/lib.rs`: `probes_of` | Which code ran behind a partition, one process at a time, where coverage only says it ran some time in the run |
+| Vendored harness: who runs the scanner can be read from outside | `crates/dst/src/lib.rs`: `is_scanner` | A schedule that brings a scan forward gives it to the node elected to run it |
 
 `rustfmt.toml` here is empty and new, so this tree keeps its own format inside a repo that sets its own.

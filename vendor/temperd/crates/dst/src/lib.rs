@@ -1175,6 +1175,15 @@ impl<A: Actor> Cluster<A> {
     pub fn disk_is_filled(&self, node: u64) -> bool {
         self.disks.get(&node).is_some_and(SimDisk::is_filled)
     }
+    /// This node holds the scanner's election now, so a scan of the wake entries is its to run.
+    #[must_use]
+    pub fn is_scanner(&self, node: u64) -> bool {
+        self.nodes.get(&node).is_some_and(|h| {
+            h.node
+                .engine()
+                .is_some_and(|engine| engine.timers().is_scanner(h.now()))
+        })
+    }
     /// The code probes this node's process has taken, whoever is asking.
     #[must_use]
     pub fn probes_of(&self, node: u64) -> Vec<&'static str> {
