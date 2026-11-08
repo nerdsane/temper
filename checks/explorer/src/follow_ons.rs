@@ -174,57 +174,119 @@ fn ends_refused(calls: &Calls, start: &[u8], moves: &[CallMove]) -> bool {
 }
 
 /// A send with no path claims its receiver never refuses it, so a run where it does is returned as false,
-/// though no rule speaks of it. A journal-only send makes no such claim, and each run is kept to show.
+/// though no rule speaks of it, and one refused send hides no other. A journal-only send makes no such
+/// claim, and each run is kept to show. These are also SPEC's known answers for ids, on a step of its own.
 fn a_send_its_receiver_refuses(log: &mut Log) {
+    let answered_means_called = 2;
     let claims = Calls { journal_only: false };
     let facts = claims.facts();
-    let instance = instance_for(&facts, &facts.rules[1]);
+    let instance = instance_for(&facts, &facts.rules[answered_means_called]);
     for shortcut in [Shortcut::None, Shortcut::Renaming] {
-        let report = search(&claims, &instance, Some(1), shortcut, &no_limits()).report;
-        let run = match &report.ending {
+        let at = format!("calls ({shortcut:?})");
+        let report = search(&claims, &instance, Some(answered_means_called), shortcut, &no_limits()).report;
+        let first = match &report.ending {
             Ending::SendRefused(run) => Some(run),
             _ => None,
         };
         log.check(
-            run.is_some_and(|run| {
+            first.is_some_and(|run| {
                 matches!(run.moves[..], [CallMove::Call { .. }, CallMove::Ring(_)])
                     && ends_refused(&claims, &run.start, &run.moves)
             }),
             format!(
-                "calls ({shortcut:?}): a true rule's search returns a refused send as false, on a run that replays: {}",
+                "{at}: a true rule's search returns a refused send as false, on a run that replays: {}",
                 report.ending_line()
             ),
         );
+        let last_moves = report
+            .refused_sends
+            .iter()
+            .filter_map(|refused| refused.run.moves.last());
+        let last_moves: Vec<&CallMove> = last_moves.collect();
         log.check(
-            report.refused_journal_only.is_empty(),
-            format!("calls ({shortcut:?}): a claim is no journal-only refusal"),
+            report.refused_sends.len() == 2
+                && last_moves.iter().any(|last| matches!(last, CallMove::Ring(_)))
+                && last_moves.iter().any(|last| matches!(last, CallMove::Sprout(_))),
+            format!("{at}: one refused send hides no other: {last_moves:?}"),
+        );
+        let sprout = report
+            .refused_sends
+            .iter()
+            .find(|refused| matches!(refused.run.moves.last(), Some(CallMove::Sprout(_))));
+        log.check(
+            sprout.is_some_and(|refused| {
+                matches!(
+                    refused.run.moves[..],
+                    [
+                        CallMove::Open(_),
+                        CallMove::Shut(_),
+                        CallMove::Sow { .. },
+                        CallMove::Sprout(_)
+                    ]
+                ) && ends_refused(&claims, &refused.run.start, &refused.run.moves)
+            }),
+            format!("{at}: a first move onto an id held past its first status is refused, and that is the run"),
+        );
+        log.check(
+            report.never_enabled == ["wish"] && report.never_taken.is_empty(),
+            format!(
+                "{at}: a first move its own guard refuses on a fresh id is never counted as applied: {:?}, {:?}",
+                report.never_enabled, report.never_taken
+            ),
         );
     }
-    let states = search(&claims, &instance, None, Shortcut::None, &no_limits());
     log.check(
-        states.report.ending == Ending::Exhausted,
+        search(&claims, &instance, None, Shortcut::None, &no_limits())
+            .report
+            .ending
+            == Ending::Exhausted,
         "calls: a search for the state set alone claims nothing, and goes on",
     );
 
     let noted = Calls { journal_only: true };
     for shortcut in [Shortcut::None, Shortcut::Renaming] {
-        let report = search(&noted, &instance, Some(1), shortcut, &no_limits()).report;
+        let report = search(&noted, &instance, Some(answered_means_called), shortcut, &no_limits()).report;
         log.check(
             report.ending == Ending::Exhausted,
             format!("calls ({shortcut:?}): a journal-only send makes no claim, so the true rule stands"),
         );
         log.check(
-            !report.refused_journal_only.is_empty()
-                && report.refused_journal_only.iter().all(|refused| {
-                    !refused.sentence.is_empty() && ends_refused(&noted, &refused.run.start, &refused.run.moves)
+            !report.refused_sends.is_empty()
+                && report.refused_sends.iter().all(|refused| {
+                    refused.journal_only.is_some() && ends_refused(&noted, &refused.run.start, &refused.run.moves)
                 }),
             format!(
                 "calls ({shortcut:?}): each of the {} runs where it is refused replays, with its sentence",
-                report.refused_journal_only.len()
+                report.refused_sends.len()
             ),
         );
     }
-    // Every state with a pending ring its seat would refuse is one run, worked out with none of the search's code.
+    // A ring to one seat while the other is open: the field named another record than the one assumed.
+    let found = search(
+        &noted,
+        &instance,
+        Some(answered_means_called),
+        Shortcut::None,
+        &no_limits(),
+    )
+    .report;
+    let to_the_other_seat = found.refused_sends.iter().any(|refused| {
+        let moves = &refused.run.moves;
+        let opened = moves.iter().find_map(|one_move| match one_move {
+            CallMove::Open(id) if instance.slots_of(1).contains(id) => Some(*id),
+            _ => None,
+        });
+        let called = moves.iter().find_map(|one_move| match one_move {
+            CallMove::Call { seat, .. } if instance.slots_of(1).contains(seat) => Some(*seat),
+            _ => None,
+        });
+        matches!(moves.last(), Some(CallMove::Ring(_))) && opened.is_some() && called.is_some() && opened != called
+    });
+    log.check(
+        to_the_other_seat,
+        "calls: a message to an id from a field names another record than the one assumed, and is refused",
+    );
+    // Every state with a pending send its seat would refuse has a run, worked out with none of the search's code.
     let by_hand = crate::reference::state_set(noted, &instance)
         .iter()
         .filter(|state| {
@@ -237,12 +299,11 @@ fn a_send_its_receiver_refuses(log: &mut Log) {
             })
         })
         .count();
-    let found = search(&noted, &instance, Some(1), Shortcut::None, &no_limits()).report;
     log.check(
-        found.refused_journal_only.len() >= by_hand,
+        found.refused_sends.len() >= by_hand,
         format!(
-            "calls: it keeps a run for every state that can refuse a ring, {} against {by_hand} such states",
-            found.refused_journal_only.len()
+            "calls: it keeps a run for every state that can refuse a send, {} against {by_hand} such states",
+            found.refused_sends.len()
         ),
     );
 }

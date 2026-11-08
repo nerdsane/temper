@@ -27,11 +27,12 @@ pub struct NeverAnsweredRun<M> {
     pub cycle: Vec<M>,
 }
 
-/// A run on which a journal-only send was refused, which claims nothing and is shown on the policy sheet.
+/// A run that ends in a send its receiver refuses. A journal-only send makes no claim, and its run is shown
+/// on the policy sheet. Any other send claims it is never refused, so its run is false.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RefusedJournalOnly<M> {
-    pub sentence: String,
-    /// It ends in the refused delivery.
+pub struct RefusedSend<M> {
+    /// A journal-only send's sentence.
+    pub journal_only: Option<String>,
     pub run: BrokenRun<M>,
 }
 
@@ -75,7 +76,8 @@ pub enum Ending<M> {
     Broken(BrokenRun<M>),
     /// A liveness rule is false, and this run, already replayed, shows it.
     NeverAnswered(NeverAnsweredRun<M>),
-    /// A send claims its receiver never refuses it, and this run, already replayed, ends in a refusal.
+    /// A send claims its receiver never refuses it, and this run, already replayed, ends in a refusal. The
+    /// report's `refused_sends` holds any other such send's.
     SendRefused(BrokenRun<M>),
     /// Nothing new was left.
     Exhausted,
@@ -133,8 +135,9 @@ pub struct Report<M> {
     pub never_enabled: Vec<String>,
     /// The branches no move it tried went down.
     pub never_taken: Vec<String>,
-    /// Each run it found where a journal-only send is refused.
-    pub refused_journal_only: Vec<RefusedJournalOnly<M>>,
+    /// Each run it found where a journal-only send is refused, and for each action whose send claims it
+    /// never is, the first run where it is.
+    pub refused_sends: Vec<RefusedSend<M>>,
 }
 
 impl<M> Report<M> {
@@ -250,12 +253,11 @@ impl<M: Debug> Display for Report<M> {
         )?;
         writeln!(f, "  actions never enabled: {}", names(&self.never_enabled))?;
         writeln!(f, "  branches never taken: {}", names(&self.never_taken))?;
-        for refused in &self.refused_journal_only {
-            writeln!(
-                f,
-                "  journal-only send refused ({}): {:?}",
-                refused.sentence, refused.run.moves
-            )?;
+        for refused in &self.refused_sends {
+            match &refused.journal_only {
+                Some(sentence) => writeln!(f, "  journal-only send refused ({sentence}): {:?}", refused.run.moves)?,
+                None => writeln!(f, "  send refused, and it claims it never is: {:?}", refused.run.moves)?,
+            }
         }
         Ok(())
     }

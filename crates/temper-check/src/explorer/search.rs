@@ -11,7 +11,7 @@ use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Ta
 
 use super::bounds::{Renamings, renamings};
 use super::replay::replay;
-use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedJournalOnly, Report};
+use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedSend, Report};
 use super::store::{Inserted, StateStore};
 
 /// Whether two states that differ only by renaming records of one type count as one. Admission's search
@@ -90,12 +90,6 @@ pub(super) enum LevelsEnd {
         action: usize,
         product: Option<u64>,
     },
-    /// The move this offered at this stored state delivers a send that claims its receiver never refuses
-    /// it, and the receiver refused.
-    SendRefused {
-        index: u32,
-        ordinal: u32,
-    },
     Defect(Defect),
 }
 
@@ -112,11 +106,14 @@ pub(super) struct Walk<'a, S: ExploreStep> {
     taken: Taken,
     generated: u64,
     tried: u64,
-    /// Whether a refused send that claims otherwise ends the search. A search for a state set alone
-    /// claims nothing.
-    stops_at_refused_send: bool,
-    /// Where a journal-only send was refused, by stored state and offered move, with its sentence.
-    refused_journal_only: Vec<(u32, u32, String)>,
+    /// Whether a refused send's claim counts. A search for a state set alone reads none.
+    reads_claims: bool,
+    /// Where a send was refused, by stored state and offered move, with a journal-only send's sentence:
+    /// every run of a journal-only send, and the first run of each action whose send claims otherwise,
+    /// so that one refusal can't hide another.
+    refused_sends: Vec<(u32, u32, Option<String>)>,
+    /// The actions whose claim has a refused run already.
+    claim_refused: Vec<bool>,
     /// The range of the last level it finished.
     level_start: u32,
     level_end: u32,
@@ -133,7 +130,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         shortcut: Shortcut,
         limits: &SearchLimits,
         graph: Option<Graph>,
-        stops_at_refused_send: bool,
+        reads_claims: bool,
     ) -> Self {
         let facts = step.facts();
         let all = match shortcut {
@@ -151,12 +148,13 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             store: StateStore::default(),
             graph,
             enabled: alloc::vec![false; facts.actions.len()],
+            claim_refused: alloc::vec![false; facts.actions.len()],
             taken: Taken::none_of(facts.branches.len()),
             facts,
             generated: 0,
             tried: 0,
-            stops_at_refused_send,
-            refused_journal_only: Vec::new(),
+            reads_claims,
+            refused_sends: Vec::new(),
             level_start: 0,
             level_end: 0,
             depth: 0,
@@ -259,6 +257,23 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
     }
 
+    /// Keeps a refused send's run for the report.
+    fn note_refused_send(&mut self, state: &S::State, index: u32, ordinal: u32, one_move: &S::Move) {
+        let mut rows = Vec::new();
+        self.step.pending(state, &mut rows);
+        let row = rows.into_iter().find(|row| row.delivers == *one_move);
+        match row.and_then(|row| row.journal_only) {
+            Some(sentence) => self.refused_sends.push((index, ordinal, Some(sentence))),
+            None => {
+                let first = self.claim_refused.get_mut(self.step.action_of(one_move));
+                if let Some(claim) = first.filter(|claim| self.reads_claims && !**claim) {
+                    *claim = true;
+                    self.refused_sends.push((index, ordinal, None));
+                }
+            }
+        }
+    }
+
     /// Everything one more move can do from the level just checked, or why it can't go on.
     fn next_level(&mut self) -> Option<LevelsEnd> {
         for index in self.level_start..self.level_end {
@@ -276,20 +291,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 self.tried = self.tried.saturating_add(1);
                 let next = self.step.step(&state, one_move, &mut self.taken);
                 if self.taken.take_refused_send() {
-                    let mut rows = Vec::new();
-                    self.step.pending(&state, &mut rows);
-                    let row = rows.into_iter().find(|row| row.delivers == *one_move);
-                    match row.and_then(|row| row.journal_only) {
-                        Some(sentence) => self.refused_journal_only.push((index, ordinal as u32, sentence)),
-                        None if self.stops_at_refused_send => {
-                            self.offered = offered;
-                            return Some(LevelsEnd::SendRefused {
-                                index,
-                                ordinal: ordinal as u32,
-                            });
-                        }
-                        None => {}
-                    }
+                    self.note_refused_send(&state, index, ordinal as u32, one_move);
                 }
                 let Some(next) = next else {
                     continue;
@@ -338,15 +340,27 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     /// part, and what the report says it never reached must hold for every state it claims.
     pub(super) fn into_searched(mut self, rule: Option<usize>, ending: Ending<S::Move>) -> Searched<S::Move> {
         let mut ending = ending;
-        let mut refused_journal_only = Vec::new();
-        for (index, ordinal, sentence) in &self.refused_journal_only {
+        let mut refused_sends = Vec::new();
+        let mut claim_false = None;
+        for (index, ordinal, journal_only) in &self.refused_sends {
             match self.refused_run(*index, *ordinal) {
-                Ok(run) => refused_journal_only.push(RefusedJournalOnly {
-                    sentence: sentence.clone(),
-                    run,
-                }),
+                Ok(run) => {
+                    if journal_only.is_none() && claim_false.is_none() {
+                        claim_false = Some(run.clone());
+                    }
+                    refused_sends.push(RefusedSend {
+                        journal_only: journal_only.clone(),
+                        run,
+                    });
+                }
                 Err(defect) => ending = Ending::CheckerDefect(defect),
             }
+        }
+        // A run is what the search is for, and a search cut short that found one has found it.
+        if let (Some(run), Ending::Exhausted | Ending::HitDepthBound | Ending::RanOutOfBudget(_)) =
+            (claim_false, &ending)
+        {
+            ending = Ending::SendRefused(run);
         }
         if !matches!(ending, Ending::Exhausted) {
             for index in self.level_start..self.level_end {
@@ -370,7 +384,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             bounds: self.bounds(),
             never_enabled: never_enabled.collect(),
             never_taken: never_taken.collect(),
-            refused_journal_only,
+            refused_sends,
             ending,
         };
         Searched {
@@ -519,10 +533,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 action: self.facts.actions.get(action).cloned().unwrap_or_default(),
                 product,
                 budget: self.limits.states_budget,
-            },
-            LevelsEnd::SendRefused { index, ordinal } => match self.refused_run(index, ordinal) {
-                Ok(run) => Ending::SendRefused(run),
-                Err(defect) => Ending::CheckerDefect(defect),
             },
             LevelsEnd::Defect(defect) => Ending::CheckerDefect(defect),
         }

@@ -1,7 +1,13 @@
-//! Callers ring seats by id (S-VERIFY-04, S-WORK-12). Messages connect the two types, so a rule that names
-//! one gets a record of the other. The id a call names, a stored reference, is a seat of the instance or an
-//! absent id, and a seat's first move may also name a fresh one. A ring its seat refuses still commits:
-//! the row goes and the refusal stays. A ring claims its seat never refuses it unless it is journal-only.
+//! Callers send to seats by id (S-VERIFY-04, S-WORK-12). Messages connect the two types, so a rule that
+//! names one gets a record of the other. The id a call stores is a seat of the instance or an absent id,
+//! and a seat's first move may also name a fresh one. A send its seat refuses still commits: the row goes
+//! and the refusal stays. A send claims its seat never refuses it unless it is journal-only.
+//!
+//! It holds, on a step of its own, the known answers SPEC names for ids: a first move onto an id held by a
+//! record past its first status (a sowing, whose delivery is a first move), a message to an id from a field
+//! that can name another record than the one assumed (a ring to the seat that isn't open), a first move
+//! refused by its own guard on a fresh id (a wish, never applied), and a real refusal beside an unresolved
+//! target (a sowing refused, beside a ring to the absent id).
 
 use super::{Known, Reader, Twin, sequence};
 use temper_step::explore::{
@@ -13,16 +19,21 @@ const CALLER: usize = 0;
 const SEAT: usize = 1;
 const SEAT_ID: usize = 0;
 const NEW_SEAT_ID: usize = 1;
-pub const ANSWERED: u8 = 1;
+const FIRST_STATUS: u8 = 1;
+const PAST_FIRST_STATUS: u8 = 2;
+const ANSWERED: u8 = 1;
 pub const REFUSED: u8 = 2;
-/// Past the instance's records: one absent id and one fresh id, which only a first move may give a record.
+/// Past the instance's records: one absent id and one fresh id.
 const IDS_PAST_THE_RECORDS: usize = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Record {
-    pub open: bool,
-    /// One more than the id this caller called, and 0 if it has not.
+    /// 0 for a blank record, which is no record at all yet.
+    pub status: u8,
+    /// One more than the id this caller sent to, and 0 if it has not.
     pub calling: u8,
+    /// Whether what it sent was a sowing and not a ring.
+    pub sowing: bool,
     pub outcome: u8,
 }
 
@@ -30,11 +41,14 @@ pub struct Record {
 pub enum Move {
     Open(usize),
     Shut(usize),
+    Wish(usize),
     Call { caller: usize, seat: usize },
+    Sow { caller: usize, seat: usize },
     Ring(usize),
+    Sprout(usize),
 }
 
-/// With `journal_only`, a ring makes no claim about its seat.
+/// With `journal_only`, a send makes no claim about its seat.
 #[derive(Clone, Copy, Debug)]
 pub struct Calls {
     pub journal_only: bool,
@@ -63,24 +77,34 @@ impl ExploreStep for Calls {
         AppFacts {
             record_types: names(&["Caller", "Seat"]),
             messages: vec![(CALLER, SEAT)],
-            action_inputs: vec![(0, NEW_SEAT_ID), (1, SEAT_ID), (2, SEAT_ID)],
-            actions: names(&["open", "shut", "call", "ring"]),
+            action_inputs: vec![
+                (0, NEW_SEAT_ID),
+                (1, SEAT_ID),
+                (2, NEW_SEAT_ID),
+                (3, SEAT_ID),
+                (4, SEAT_ID),
+            ],
+            actions: names(&["open", "shut", "wish", "call", "sow", "ring", "sprout"]),
             branches: names(&[
                 "open",
                 "open_refused",
                 "shut",
                 "shut_refused",
+                "wish_refused",
                 "call",
                 "call_refused",
                 "ring_answered",
                 "ring_refused",
+                "sprout",
+                "sprout_refused",
             ]),
             inputs: vec![id("seat", false), id("new_seat", true)],
             rules: vec![
-                rule("no_call_is_refused", CALLER),
+                rule("no_ring_is_refused", CALLER),
+                rule("no_sprout_is_refused", CALLER),
                 rule("answered_means_called", SEAT),
                 rule("absent_id_is_never_called", CALLER),
-                rule("fresh_id_stays_shut", SEAT),
+                rule("fresh_id_stays_blank", SEAT),
             ],
         }
     }
@@ -93,8 +117,10 @@ impl ExploreStep for Calls {
         let ids = |input: usize| instance.values_of(input).iter().map(|id| *id as usize);
         moves.extend(ids(NEW_SEAT_ID).map(Move::Open));
         moves.extend(ids(SEAT_ID).map(Move::Shut));
+        moves.extend(ids(NEW_SEAT_ID).map(Move::Wish));
         for caller in instance.slots_of(CALLER) {
             moves.extend(ids(SEAT_ID).map(|seat| Move::Call { caller, seat }));
+            moves.extend(ids(SEAT_ID).map(|seat| Move::Sow { caller, seat }));
         }
     }
 
@@ -108,10 +134,12 @@ impl ExploreStep for Calls {
                     },
                     position: 0,
                     held: false,
-                    journal_only: self
-                        .journal_only
-                        .then(|| "a seat may be shut when a caller rings".to_string()),
-                    delivers: Move::Ring(caller),
+                    journal_only: self.journal_only.then(|| "a seat may be past taking this".to_string()),
+                    delivers: if record.sowing {
+                        Move::Sprout(caller)
+                    } else {
+                        Move::Ring(caller)
+                    },
                 });
             }
         }
@@ -121,41 +149,56 @@ impl ExploreStep for Calls {
         let mut next = state.clone();
         match *one_move {
             Move::Open(id) => {
-                if next.get(id)?.open {
+                if next.get(id)?.status != 0 {
                     taken.mark(1);
                     return None;
                 }
                 taken.mark(0);
-                next.get_mut(id)?.open = true;
+                next.get_mut(id)?.status = FIRST_STATUS;
             }
             Move::Shut(id) => {
-                if !next.get(id)?.open {
+                if next.get(id)?.status != FIRST_STATUS {
                     taken.mark(3);
                     return None;
                 }
                 taken.mark(2);
-                next.get_mut(id)?.open = false;
+                next.get_mut(id)?.status = PAST_FIRST_STATUS;
             }
-            Move::Call { caller, seat } => {
+            Move::Wish(_) => {
+                taken.mark(4);
+                return None;
+            }
+            Move::Call { caller, seat } | Move::Sow { caller, seat } => {
                 if next.get(caller)?.calling != 0 {
-                    taken.mark(5);
+                    taken.mark(6);
                     return None;
                 }
-                taken.mark(4);
-                next.get_mut(caller)?.calling = seat as u8 + 1;
+                taken.mark(5);
+                let record = next.get_mut(caller)?;
+                record.calling = seat as u8 + 1;
+                record.sowing = matches!(one_move, Move::Sow { .. });
             }
             Move::Ring(caller) => {
                 let seat = usize::from(next.get(caller)?.calling.checked_sub(1)?);
-                if next.get(caller)?.outcome != 0 {
-                    return None;
-                }
-                let answered = next.get(seat)?.open;
-                next.get_mut(caller)?.outcome = if answered { ANSWERED } else { REFUSED };
-                if answered {
-                    taken.mark(6);
-                } else {
+                if next.get(seat)?.status == FIRST_STATUS {
                     taken.mark(7);
+                    next.get_mut(caller)?.outcome = ANSWERED;
+                } else {
+                    taken.mark(8);
                     taken.refuse_send();
+                    next.get_mut(caller)?.outcome = REFUSED;
+                }
+            }
+            Move::Sprout(caller) => {
+                let seat = usize::from(next.get(caller)?.calling.checked_sub(1)?);
+                if next.get(seat)?.status == PAST_FIRST_STATUS {
+                    taken.mark(10);
+                    taken.refuse_send();
+                    next.get_mut(caller)?.outcome = REFUSED;
+                } else {
+                    taken.mark(9);
+                    next.get_mut(seat)?.status = FIRST_STATUS;
+                    next.get_mut(caller)?.outcome = ANSWERED;
                 }
             }
         }
@@ -166,20 +209,24 @@ impl ExploreStep for Calls {
         match one_move {
             Move::Open(_) => 0,
             Move::Shut(_) => 1,
-            Move::Call { .. } => 2,
-            Move::Ring(_) => 3,
+            Move::Wish(_) => 2,
+            Move::Call { .. } => 3,
+            Move::Sow { .. } => 4,
+            Move::Ring(_) => 5,
+            Move::Sprout(_) => 6,
         }
     }
 
     fn rule_at(&self, rule: usize, state: &Vec<Record>) -> RuleAt {
         let holds = match rule {
-            0 => state.iter().all(|record| record.outcome != REFUSED),
-            1 => state.iter().all(|record| record.outcome == 0 || record.calling != 0),
-            // In a state of n slots the absent id is n - 2, so a call to it holds n - 1.
-            2 => state
+            0 => state.iter().all(|record| record.outcome != REFUSED || record.sowing),
+            1 => state.iter().all(|record| record.outcome != REFUSED || !record.sowing),
+            2 => state.iter().all(|record| record.outcome == 0 || record.calling != 0),
+            // In a state of n slots the absent id is n - 2, so a send to it holds n - 1.
+            3 => state
                 .iter()
                 .all(|record| usize::from(record.calling) != state.len() - 1),
-            _ => !state.last().is_some_and(|fresh| fresh.open),
+            _ => !state.last().is_some_and(|fresh| fresh.status != 0),
         };
         if holds { RuleAt::Holds } else { RuleAt::Broken }
     }
@@ -191,7 +238,7 @@ impl ExploreStep for Calls {
                     0 => 0,
                     called => renaming.to(usize::from(called) - 1) as u8 + 1,
                 };
-                bytes.extend([u8::from(record.open), calling, record.outcome]);
+                bytes.extend([record.status, calling, u8::from(record.sowing), record.outcome]);
             }
         }
     }
@@ -201,8 +248,9 @@ impl ExploreStep for Calls {
         let mut state = Vec::new();
         while !reader.is_done() {
             state.push(Record {
-                open: reader.flag()?,
+                status: reader.byte()?,
                 calling: reader.byte()?,
+                sowing: reader.flag()?,
                 outcome: reader.byte()?,
             });
         }
@@ -213,11 +261,17 @@ impl ExploreStep for Calls {
         match *one_move {
             Move::Open(id) => Move::Open(renaming.to(id)),
             Move::Shut(id) => Move::Shut(renaming.to(id)),
+            Move::Wish(id) => Move::Wish(renaming.to(id)),
             Move::Call { caller, seat } => Move::Call {
                 caller: renaming.to(caller),
                 seat: renaming.to(seat),
             },
+            Move::Sow { caller, seat } => Move::Sow {
+                caller: renaming.to(caller),
+                seat: renaming.to(seat),
+            },
             Move::Ring(caller) => Move::Ring(renaming.to(caller)),
+            Move::Sprout(caller) => Move::Sprout(renaming.to(caller)),
         }
     }
 }
@@ -233,28 +287,22 @@ impl Twin for Calls {
     }
 
     fn tla_state(&self, state: &Vec<Record>) -> Vec<String> {
+        let column = |name: &str, read: fn(&Record) -> String| format!("{name}={}", sequence(state.iter().map(read)));
         vec![
-            format!(
-                "open={}",
-                sequence(state.iter().map(|record| super::boolean(record.open)))
-            ),
-            format!(
-                "calling={}",
-                sequence(state.iter().map(|record| record.calling.to_string()))
-            ),
-            format!(
-                "outcome={}",
-                sequence(state.iter().map(|record| record.outcome.to_string()))
-            ),
+            column("status", |record| record.status.to_string()),
+            column("calling", |record| record.calling.to_string()),
+            column("sowing", |record| super::boolean(record.sowing)),
+            column("outcome", |record| record.outcome.to_string()),
         ]
     }
 
     fn known(&self) -> Vec<(&'static str, Known)> {
         vec![
-            ("no_call_is_refused", Known::FalseAt(2)),
+            ("no_ring_is_refused", Known::FalseAt(2)),
+            ("no_sprout_is_refused", Known::FalseAt(4)),
             ("answered_means_called", Known::Holds),
             ("absent_id_is_never_called", Known::FalseAt(1)),
-            ("fresh_id_stays_shut", Known::FalseAt(1)),
+            ("fresh_id_stays_blank", Known::FalseAt(1)),
         ]
     }
 }

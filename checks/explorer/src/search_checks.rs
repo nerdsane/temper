@@ -582,7 +582,7 @@ impl ExploreStep for PastAnyCount {
 fn an_action_past_its_budget_runs_nothing(log: &mut Log) {
     let calls = Calls { journal_only: true };
     let facts = calls.facts();
-    let instance = instance_for(&facts, &facts.rules[1]);
+    let instance = instance_for(&facts, &facts.rules[2]);
     let product = instance.values_of(1).len() as u64;
     let at_most = |states: u64| SearchLimits {
         max_states: Count(states),
@@ -621,7 +621,7 @@ fn an_action_past_its_budget_runs_nothing(log: &mut Log) {
         },
     );
     log.check(
-        past.out_of_budget() == Some(("no_call_is_refused", BudgetKind::StatesPerRule)),
+        past.out_of_budget() == Some(("no_ring_is_refused", BudgetKind::StatesPerRule)),
         format!("that refuses the app, naming the budget: {:?}", past.out_of_budget()),
     );
     let instance = Instance {
