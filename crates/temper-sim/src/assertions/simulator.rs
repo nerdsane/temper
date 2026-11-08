@@ -62,9 +62,10 @@ impl Library<Simulator> {
 }
 
 /// What an event of a simulated run shows: a holder's work after the record that allowed it, and what
-/// a run or a restore left after that.
+/// a commit or a restore leaves as it does.
 pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, world: &World<'_>) {
     match event {
+        Event::Called { actor, body } => library.see(&Sighting::Called { actor, request: body }),
         Event::Started {
             node,
             actor,
@@ -75,29 +76,24 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
             library.see(&Sighting::Arrived { actor, message: body });
         }
         Event::Committing {
+            node,
             actor,
             request,
-            keys,
+            rows,
             made,
             sends,
-            ..
         } => {
-            let writes = write_names(keys);
+            // What can't be read shows no writes, and what the run sends still goes with its commit.
+            let writes = rows.as_ref().map_or_else(Vec::new, |rows| show_stored(library, *node, actor, rows));
+            let sends: Vec<(&str, &[u8])> = sends.iter().map(|(to, body)| (to.as_str(), body.as_slice())).collect();
             library.see(&Sighting::Committing {
+                node: *node,
                 actor,
+                request: request.as_deref(),
                 writes: &words(&writes),
+                made: &words(&write_names(made)),
+                sends: &sends,
             });
-            let made = write_names(made);
-            let sent = sends.iter().filter(|_| request.is_some());
-            for (to, message) in sent {
-                library.see(&Sighting::Sending {
-                    from: actor,
-                    request: request.as_deref().unwrap_or_default(),
-                    to,
-                    message,
-                    writes: &words(&made),
-                });
-            }
         }
         Event::RolledBack { node, actor, left } => library.see(&Sighting::RolledBack {
             node: *node,
@@ -112,26 +108,44 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
             replaced,
         } => {
             show_holder(library, *node, actor, *epoch, world);
-            show_stored(library, *node, actor, world);
-            if let Some(request) = body {
-                library.see(&Sighting::RunEnded {
-                    node: *node,
-                    actor,
-                    epoch: *epoch,
-                    request,
-                    replaced: *replaced,
-                });
-            }
+            library.see(&Sighting::RunEnded {
+                node: *node,
+                actor,
+                epoch: *epoch,
+                request: body.as_deref(),
+                replaced: *replaced,
+            });
         }
-        Event::Restored { node, actor, epoch, .. } => {
+        Event::Released {
+            node,
+            actor,
+            epoch,
+            requests,
+            found_own,
+        } => {
+            let requests: Vec<&[u8]> = requests.iter().map(Vec::as_slice).collect();
+            library.see(&Sighting::Released {
+                node: *node,
+                actor,
+                epoch: *epoch,
+                requests: &requests,
+                found_own: *found_own,
+            });
+        }
+        Event::Restored {
+            node,
+            actor,
+            epoch,
+            rows,
+        } => {
             show_holder(library, *node, actor, *epoch, world);
-            if let Some(writes) = show_stored(library, *node, actor, world) {
-                library.see(&Sighting::Restored {
-                    actor,
-                    epoch: *epoch,
-                    writes: &words(&writes),
-                });
-            }
+            let writes = show_stored(library, *node, actor, rows);
+            library.see(&Sighting::Restored {
+                node: *node,
+                actor,
+                epoch: *epoch,
+                writes: &words(&writes),
+            });
         }
         Event::Answered { actor, body, .. } => library.see(&Sighting::Replied { actor, request: body }),
         Event::TimerStarted {
@@ -168,19 +182,17 @@ fn show_owner_record<B: Backend>(library: &mut Library<B>, actor: &str, world: &
     }
 }
 
-/// What the node's database holds for the actor now, and its writes, if it can be read now.
-fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, world: &World<'_>) -> Option<Vec<String>> {
-    let view = world.nodes().into_iter().find(|view| view.id() == node)?;
-    let rows = view.rows(actor, b"").ok()??;
+/// What these rows of a node's database show of the actor, and its writes.
+fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, rows: &[Row]) -> Vec<String> {
     let writes = write_names(rows.iter().map(|(key, _)| key));
-    let pairs = pair_names(&rows);
+    let pairs = pair_names(rows);
     library.see(&Sighting::Stored {
         node,
         actor,
         writes: &words(&writes),
         pairs: &words(&pairs),
     });
-    Some(writes)
+    writes
 }
 
 /// The name of the write each of these keys is, if it is one: what follows `row/`, or a commit row's key.

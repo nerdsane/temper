@@ -1,5 +1,6 @@
-//! What each run's transaction does, read from its database beside it (C-10): what a commit will leave,
-//! what a run sends, and what a failed run's rollback did not undo. It reads, and it changes nothing.
+//! What each run's transaction does, read from its database beside it (C-10): what a caller sent, what
+//! a commit will leave, what a run sends, and what a failed run's rollback did not undo. It reads, and it
+//! changes nothing.
 //!
 //! A timer's firing is taken from the very table its row is in, so the row can't say a commit set it. So
 //! a firing is held against what was seen here: the settings that showed after a rollback, and did not
@@ -7,6 +8,7 @@
 use crate::{Event, Plant};
 use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::Row;
+use temperd_dst::exec::Op;
 use temperd_dst::{Cluster, Step};
 use temperd_execution::Firing;
 use temperd_execution::actor::Actor;
@@ -19,9 +21,15 @@ struct Open {
     actor: String,
     /// A message's body, if a message started it.
     request: Option<Vec<u8>>,
+    /// What the database showed then, if it could be read: all a rollback can be held against.
+    began: Option<Began>,
+    sends: Vec<(String, Vec<u8>)>,
+}
+
+#[derive(Debug)]
+struct Began {
     rows: BTreeSet<Row>,
     timers: BTreeSet<(String, u64)>,
-    sends: Vec<(String, Vec<u8>)>,
 }
 
 #[derive(Debug, Default)]
@@ -47,6 +55,9 @@ impl Runs {
     /// before the next run can begin.
     pub fn before_step<A: Actor>(&mut self, step: &Step, cluster: &Cluster<A>, plant: Option<Plant>) -> Vec<Event> {
         let event = match *step {
+            Step::Send {
+                ref actor, ref program, ..
+            } => Self::called(actor, program),
             Step::Work(node, work) => self.committing(node, work, cluster),
             Step::Report(node, work) => match cluster.report_on_its_way(node, work) {
                 Some(Done::Returned { sends, .. }) => {
@@ -95,33 +106,42 @@ impl Runs {
                 _ => continue,
             };
             let actor = &activation.actor;
-            let (Some(rows), Some(timers)) = (cluster.rows_now(*node, actor, b""), timers_now(cluster, *node, actor))
-            else {
-                continue;
-            };
+            let (rows, timers) = (cluster.rows_now(*node, actor, b""), timers_now(cluster, *node, actor));
+            let began = rows.zip(timers).map(|(rows, timers)| Began {
+                rows: rows.into_iter().collect(),
+                timers,
+            });
             self.open.insert(
                 (*node, *work),
                 Open {
                     actor: actor.clone(),
                     request,
-                    rows: rows.into_iter().collect(),
-                    timers,
+                    began,
                     sends: vec![],
                 },
             );
         }
     }
+    /// A caller's message, which any handler that starts on its body may be running.
+    fn called(actor: &str, program: &[Op]) -> Option<Event> {
+        program.iter().find_map(|op| match op {
+            Op::Body(body) => Some(Event::Called {
+                actor: actor.to_owned(),
+                body: body.clone(),
+            }),
+            _ => None,
+        })
+    }
     fn committing<A: Actor>(&self, node: u64, work: u64, cluster: &Cluster<A>) -> Option<Event> {
         let actor = cluster.commit_on_its_way(node, work)?.actor.clone();
-        let rows = cluster.rows_of_commit_on_its_way(node, work)?;
+        let rows = cluster.rows_of_commit_on_its_way(node, work);
         let open = self.open.get(&(node, work));
-        let made = rows
-            .iter()
-            .filter(|row| open.is_none_or(|open| !open.rows.contains(*row)));
+        let began = open.and_then(|open| open.began.as_ref());
+        let made = rows.iter().flatten().filter(|row| began.is_none_or(|began| !began.rows.contains(*row)));
         Some(Event::Committing {
             node,
             made: made.map(|(key, _)| key.clone()).collect(),
-            keys: rows.iter().map(|(key, _)| key.clone()).collect(),
+            rows,
             request: open.and_then(|open| open.request.clone()),
             sends: open.map_or_else(Vec::new, |open| open.sends.clone()),
             actor,
@@ -129,13 +149,14 @@ impl Runs {
     }
     fn rolled_back<A: Actor>(&mut self, node: u64, work: u64, cluster: &Cluster<A>) -> Option<Event> {
         let open = self.open.remove(&(node, work))?;
+        let began = open.began?;
         let rows = cluster.rows_now(node, &open.actor, b"")?;
         let timers = timers_now(cluster, node, &open.actor)?;
-        for (name, generation) in timers.difference(&open.timers) {
+        for (name, generation) in timers.difference(&began.timers) {
             let setting = (open.actor.clone(), name.clone(), *generation);
             self.left_by_failed_runs.insert(setting);
         }
-        let left = rows.into_iter().filter(|row| !open.rows.contains(row));
+        let left = rows.into_iter().filter(|row| !began.rows.contains(row));
         Some(Event::RolledBack {
             node,
             left: left

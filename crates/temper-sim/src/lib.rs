@@ -25,7 +25,7 @@ mod watch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Write};
 
-use protocol::{Protocol, ProtocolStep};
+use protocol::{EpochRecord, Protocol, ProtocolStep, ReadId};
 use recording::Recording;
 use runs::Runs;
 pub use temper_host::Hosted;
@@ -419,13 +419,16 @@ pub enum Event {
         timer: String,
         set: bool,
     },
-    /// A run's transaction is about to commit on this node. `keys` is every row it will leave, `made`
-    /// those it wrote, `request` a message's body if a message started it, and `sends` what it sends and to whom.
+    /// A caller sent this request. A handler may start on it from here on, any number of times.
+    Called { actor: String, body: Vec<u8> },
+    /// A run's transaction is about to commit on this node. `rows` is every row it will leave, if they could
+    /// be read, `made` the keys of those it wrote, `request` a message's body if a message started it, and
+    /// `sends` what it sends and to whom.
     Committing {
         node: u64,
         actor: String,
         request: Option<Vec<u8>>,
-        keys: Vec<Vec<u8>>,
+        rows: Option<Vec<Row>>,
         made: Vec<Vec<u8>>,
         sends: Vec<(String, Vec<u8>)>,
     },
@@ -446,6 +449,15 @@ pub enum Event {
         /// The bucket's owner record had already moved past this holder, so no reply to this run may
         /// ever reach its caller.
         replaced: bool,
+    },
+    /// This holder's ownership check let its waiting outcomes go. `requests` is the body of each that had a
+    /// message, and `found_own` whether the read the check rests on found this holder still the owner.
+    Released {
+        node: u64,
+        actor: String,
+        epoch: u64,
+        requests: Vec<Vec<u8>>,
+        found_own: bool,
     },
     /// This node's claim went through and it is restoring the actor.
     RestoreBegan { node: u64, actor: String, epoch: u64 },
@@ -761,8 +773,13 @@ pub struct Sim<M: MakesMachine> {
     next_call: u64,
     /// Each caller's message still out, by its call number.
     calls: BTreeMap<u64, Request>,
-    /// What each message Execution knows by a name holds, by the process that named it.
-    bodies: BTreeMap<(u64, u64), Vec<u8>>,
+    /// What each message Execution knows by a name holds, by the process that named it and the actor it is
+    /// for, since a caller's call number and a message's id can be the same number.
+    bodies: BTreeMap<(u64, String, u64), Vec<u8>>,
+    /// The body of each outcome that waits behind a check, by the process and its ticket.
+    tickets: BTreeMap<(u64, u64), Vec<u8>>,
+    /// What each read of an epoch record found when it reached the bucket.
+    epoch_reads: BTreeMap<ReadId, Option<EpochRecord>>,
     /// How often each kind did harm, as far as `landed_seen` of the harness's records say.
     fired: BTreeMap<FaultKind, u64>,
     landed_seen: usize,
@@ -868,6 +885,8 @@ impl<M: MakesMachine> Sim<M> {
             next_call: 0,
             calls: BTreeMap::new(),
             bodies: BTreeMap::new(),
+            tickets: BTreeMap::new(),
+            epoch_reads: BTreeMap::new(),
             fired: BTreeMap::new(),
             landed_seen: 0,
             deaths: 0,
@@ -1875,6 +1894,9 @@ impl<M: MakesMachine> Sim<M> {
             if self.options.keep_log {
                 self.log.push(protocol_log::line_of(step));
             }
+            if let ProtocolStep::ReadEpochRecord { read, found, .. } = step {
+                self.epoch_reads.insert(*read, *found);
+            }
             self.protocol.take_step(step).map_err(|illegal| illegal.to_string())?;
             self.plant_after(step)?;
         }
@@ -1997,7 +2019,8 @@ impl<M: MakesMachine> Sim<M> {
             })) => {
                 self.handlers += 1;
                 self.nodes_that_ran.insert(node);
-                self.bodies.insert((node, message.id), message.body.clone());
+                self.bodies
+                    .insert((node, activation.actor.clone(), message.id), message.body.clone());
                 Some(Event::Started {
                     node,
                     actor: activation.actor,
@@ -2016,9 +2039,17 @@ impl<M: MakesMachine> Sim<M> {
                 })
             }
             Output::Engine(EngineOutput::Held {
-                activation, message, ..
+                activation,
+                ticket,
+                message,
+                ..
             }) => {
-                let body = message.and_then(|m| self.bodies.get(&(node, m)).cloned());
+                let body = message.and_then(|m| self.bodies.get(&(node, activation.actor.clone(), m)).cloned());
+                // A ticket is the process's number, so one left by the boot before it may have this one's.
+                self.tickets.remove(&(node, ticket));
+                if let Some(body) = &body {
+                    self.tickets.insert((node, ticket), body.clone());
+                }
                 let owner = self.cluster.owner_of(&activation.actor);
                 let replaced = owner.is_some_and(|owner| owner.epoch > activation.epoch);
                 Some(Event::Finished {
@@ -2027,6 +2058,21 @@ impl<M: MakesMachine> Sim<M> {
                     epoch: activation.epoch,
                     body,
                     replaced,
+                })
+            }
+            Output::Engine(EngineOutput::Owner(Effect::Release {
+                check,
+                activation,
+                replies,
+            })) => {
+                let found = self.epoch_reads.remove(&recording::read_id(check)).flatten();
+                let requests = replies.iter().filter_map(|ticket| self.tickets.remove(&(node, *ticket)));
+                Some(Event::Released {
+                    requests: requests.collect(),
+                    found_own: found.is_some_and(|found| recording::is_own_record(found, &activation)),
+                    node,
+                    epoch: activation.epoch,
+                    actor: activation.actor,
                 })
             }
             Output::Engine(EngineOutput::Owner(Effect::Restore(activation))) => Some(Event::RestoreBegan {

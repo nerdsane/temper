@@ -66,4 +66,8 @@ impl<B: Backend> Library<B> {
     pub const fn backend(&self) -> &B {
         &self.backend
     }
+    /// A caller has had a reply for this write, as far as the properties have seen.
+    fn owes(&self, actor: &str, write: &str) -> bool {
+        self.shown.owes(actor, write)
+    }
 }

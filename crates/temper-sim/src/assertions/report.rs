@@ -10,7 +10,6 @@
 //! simulator's plant or by hyp's library hearing the real run's events with one changed or held back,
 //! so that everything else about the sighting is still what the run really showed.
 use std::collections::{BTreeMap, BTreeSet};
-use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use temper_ir::kinds::App;
@@ -20,9 +19,9 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type, Value};
-use temper_kernel::commit::{MoveMachine, MoveRequest};
-use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
+use temper_kernel::commit::{MachineFrom, MoveMachine, MoveReply, MoveRequest, MoveTable, Serving};
+use temper_kernel::log::{LOG_PREFIX, log_key};
+use temper_kernel::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use temper_step::TransitionTable;
 
 use super::properties::what_breaks_each;
@@ -49,7 +48,8 @@ fn every_fault_of_a_run() -> impl Iterator<Item = FaultKind> {
 }
 
 /// An actor with a little to do, on every node a seed sends it to: each request commits a write, its
-/// pair and a timer, and one in four sends another actor a message that does the same.
+/// pair and a timer, one in four sends another actor a message that does the same, and the timer of
+/// another one in four sends one too.
 #[derive(Debug, Default)]
 struct WritesAndTimers;
 impl ActorMachine for WritesAndTimers {
@@ -64,7 +64,11 @@ impl ActorMachine for WritesAndTimers {
         }
         Ok(Vec::new())
     }
-    fn on_timer(&mut self, _: &DueTimer, _: &mut impl Txn) -> Result<(), MachineError> {
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        if let Some(number) = timer.name.parse::<u64>().ok().filter(|number| number % 4 == 1) {
+            let to = ACTORS[usize::try_from(number).unwrap_or(0) % ACTORS.len()];
+            txn.send(to, number, format!("timer message {number}").into_bytes());
+        }
         Ok(())
     }
 }
@@ -107,22 +111,42 @@ impl ActorMachine for TimersFail {
     }
 }
 
-/// The kernel's own machine, on an app of one record and one action that makes it.
-#[derive(Debug)]
-struct KernelMoves(MoveMachine);
-impl Default for KernelMoves {
-    fn default() -> Self {
-        Self(MoveMachine::new(TransitionTable::new(an_app_of_one_note())))
-    }
-}
-impl ActorMachine for KernelMoves {
+/// An actor whose every odd request, and every timer run, sends a message and then fails. Its even
+/// requests commit, and set the timers.
+#[derive(Debug, Default)]
+struct SendsThenFails;
+impl ActorMachine for SendsThenFails {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        self.0.handle(request, txn)
+        let id = String::from_utf8_lossy(request);
+        if id.parse::<u64>().is_ok_and(|number| number % 2 == 0) {
+            txn.set_timer(&id, txn.now() + TIMER_DUE_IN_MS, b"", 0)?;
+            return Ok(Vec::new());
+        }
+        txn.send(ACTORS[0], 1, format!("from the failed run of {id}").into_bytes());
+        Err(MachineError(format!("request {id} fails")))
     }
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.0.on_timer(timer, txn)
+        let name = &timer.name;
+        txn.send(ACTORS[0], 1, format!("from the failed timer {name}").into_bytes());
+        Err(MachineError(format!("timer {name} fails")))
     }
 }
+
+/// An app of one record and one action that makes it, for the kernel's own machine to serve.
+#[derive(Debug)]
+struct NoteApp;
+impl MoveTable for NoteApp {
+    fn table() -> TransitionTable {
+        TransitionTable::new(an_app_of_one_note())
+    }
+    fn serving() -> Serving {
+        Serving {
+            bundle: "bundle-of-notes".to_owned(),
+            control_position: 1,
+        }
+    }
+}
+type KernelMoves = MachineFrom<NoteApp>;
 
 fn name(text: &str) -> Name {
     Name::parse(text).unwrap_or_else(|why| panic!("{text} is a name: {why:?}"))
@@ -183,26 +207,11 @@ fn a_move(number: u64) -> Vec<u8> {
         record: OpaqueId::new(format!("note-{number}")),
         input: Vec::new(),
         principal: Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_owned()), None),
+        key: format!("key-{number}"),
+        trace_context: Vec::new(),
+        platform_positions: Vec::new(),
     };
     request.to_bytes().unwrap_or_default()
-}
-
-/// What a machine does wrong once its request has run as it should.
-trait WrongTurn {
-    fn after(request: &[u8], txn: &mut impl Txn) -> Result<(), MachineError>;
-}
-
-#[derive(Debug, Default)]
-struct Then<M, T>(M, PhantomData<T>);
-impl<M: ActorMachine, T: WrongTurn> ActorMachine for Then<M, T> {
-    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        let reply = self.0.handle(request, txn)?;
-        T::after(request, txn)?;
-        Ok(reply)
-    }
-    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.0.on_timer(timer, txn)
-    }
 }
 
 /// The keys under a prefix.
@@ -213,21 +222,26 @@ fn keys_under(prefix: &[u8], txn: &mut impl Txn) -> Result<Vec<Vec<u8>>, Machine
 
 /// One request in ten writes a row and loses its pair.
 #[derive(Debug, Default)]
-struct LosesAPair;
-impl WrongTurn for LosesAPair {
-    fn after(request: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
+struct LosesAPair(WritesAndTimers);
+impl ActorMachine for LosesAPair {
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let reply = self.0.handle(request, txn)?;
         if request.ends_with(b"5") {
             txn.delete(format!("pair/{}", String::from_utf8_lossy(request)).as_bytes())?;
         }
-        Ok(())
+        Ok(reply)
+    }
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        self.0.on_timer(timer, txn)
     }
 }
 
 /// One request in ten deletes the writes before it, row and pair.
 #[derive(Debug, Default)]
-struct ForgetsWrites;
-impl WrongTurn for ForgetsWrites {
-    fn after(request: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
+struct ForgetsWrites(WritesAndTimers);
+impl ActorMachine for ForgetsWrites {
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let reply = self.0.handle(request, txn)?;
         if request.ends_with(b"7") {
             let id = String::from_utf8_lossy(request);
             let (own_row, own_pair) = (format!("row/{id}"), format!("pair/{id}"));
@@ -240,32 +254,58 @@ impl WrongTurn for ForgetsWrites {
                 txn.delete(key)?;
             }
         }
-        Ok(())
+        Ok(reply)
+    }
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        self.0.on_timer(timer, txn)
     }
 }
 
+/// The real machine, for a machine here to go wrong after.
+fn kernel_machine() -> MoveMachine {
+    <KernelMoves as MakesMachine>::machine()
+}
+
 /// A move at a position ending in 3 leaves its commit row half written.
-#[derive(Debug, Default)]
-struct TearsACommit;
-impl WrongTurn for TearsACommit {
-    fn after(_: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
+#[derive(Debug)]
+struct TearsACommit(MoveMachine);
+impl Default for TearsACommit {
+    fn default() -> Self {
+        Self(kernel_machine())
+    }
+}
+impl ActorMachine for TearsACommit {
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let reply = self.0.handle(request, txn)?;
         if let Some(last) = keys_under(LOG_PREFIX, txn)?.last().filter(|last| last.ends_with(b"3")) {
             txn.put(last, b"half")?;
         }
-        Ok(())
+        Ok(reply)
+    }
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        self.0.on_timer(timer, txn)
     }
 }
 
 /// Every move deletes the commit rows before its own.
-#[derive(Debug, Default)]
-struct ForgetsItsLog;
-impl WrongTurn for ForgetsItsLog {
-    fn after(_: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
+#[derive(Debug)]
+struct ForgetsItsLog(MoveMachine);
+impl Default for ForgetsItsLog {
+    fn default() -> Self {
+        Self(kernel_machine())
+    }
+}
+impl ActorMachine for ForgetsItsLog {
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let reply = self.0.handle(request, txn)?;
         let keys = keys_under(LOG_PREFIX, txn)?;
         for key in keys.iter().rev().skip(1) {
             txn.delete(key)?;
         }
-        Ok(())
+        Ok(reply)
+    }
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        self.0.on_timer(timer, txn)
     }
 }
 
@@ -362,12 +402,48 @@ fn no_commit_heard(event: &Event) -> Vec<Event> {
     }
 }
 
-/// No run's end is heard, so no sender of a message reads as current.
-fn no_run_finished(event: &Event) -> Vec<Event> {
-    if matches!(event, Event::Finished { .. }) {
-        Vec::new()
-    } else {
-        as_it_was(event)
+/// Every run's end reads as a replaced holder's, so no sender of a message reads as current.
+fn every_run_replaced(event: &Event) -> Vec<Event> {
+    let mut shown = event.clone();
+    if let Event::Finished { replaced, .. } = &mut shown {
+        *replaced = true;
+    }
+    vec![shown]
+}
+
+/// As that, for a timer's runs alone: what they send goes by the same road as a request's.
+fn timer_runs_replaced(event: &Event) -> Vec<Event> {
+    let mut shown = event.clone();
+    if let Event::Finished {
+        body: None, replaced, ..
+    } = &mut shown
+    {
+        *replaced = true;
+    }
+    vec![shown]
+}
+
+/// Every real check's read found another owner, which the fence would have stopped there.
+fn checks_found_another_owner(event: &Event) -> Vec<Event> {
+    let mut shown = event.clone();
+    if let Event::Released { found_own, .. } = &mut shown {
+        *found_own = false;
+    }
+    vec![shown]
+}
+
+/// The write a caller's reply rests on: the name of a request's own row, or of the commit a move's reply
+/// names. A refused move has none.
+type OwnWrite = fn(&[u8], &[u8]) -> Option<String>;
+
+fn row_of_the_request(body: &[u8], _: &[u8]) -> Option<String> {
+    Some(String::from_utf8_lossy(body).into_owned())
+}
+
+fn commit_of_the_reply(_: &[u8], reply: &[u8]) -> Option<String> {
+    match MoveReply::from_bytes(reply).ok()? {
+        MoveReply::Applied { position } => Some(String::from_utf8_lossy(&log_key(position)).into_owned()),
+        MoveReply::Refused { .. } => None,
     }
 }
 
@@ -384,6 +460,27 @@ struct GuestListening {
     /// It did, which only a transition whose events the library let through can reach.
     said_of_a_world: bool,
     hyp: Library<Hyp<Vec<u8>>>,
+    own_write: OwnWrite,
+    seen: Seen,
+}
+
+/// What a run did, counted apart from what the library made of it.
+#[derive(Debug, Default)]
+struct Seen {
+    /// Replies that rest on a write, and those whose write the library has as owed by then.
+    answers: u64,
+    owed: u64,
+    /// Commits whose rows could not be read, which no property can judge.
+    commits_unread: u64,
+    rollbacks: u64,
+}
+impl Seen {
+    fn add(&mut self, other: &Self) {
+        self.answers += other.answers;
+        self.owed += other.owed;
+        self.commits_unread += other.commits_unread;
+        self.rollbacks += other.rollbacks;
+    }
 }
 impl GuestListening {
     fn new() -> Self {
@@ -395,11 +492,14 @@ impl GuestListening {
             says_of_a_world: false,
             said_of_a_world: false,
             hyp: Library::ready(Hyp::over(Vec::new())),
+            own_write: row_of_the_request,
+            seen: Seen::default(),
         }
     }
     fn with_moves() -> Self {
         Self {
             body: a_move,
+            own_write: commit_of_the_reply,
             ..Self::new()
         }
     }
@@ -413,6 +513,21 @@ impl GuestListening {
             guest.hyp.see(sighting);
         }
         guest
+    }
+    fn count(&mut self, event: &Event) {
+        match event {
+            Event::Answered {
+                actor, body, reply, ..
+            } => {
+                if let Some(write) = (self.own_write)(body, reply) {
+                    self.seen.answers += 1;
+                    self.seen.owed += u64::from(self.hyp.owes(actor, &write));
+                }
+            }
+            Event::Committing { rows: None, .. } => self.seen.commits_unread += 1,
+            Event::RolledBack { .. } => self.seen.rollbacks += 1,
+            _ => {}
+        }
     }
     fn say_of_a_world(&mut self, a_record_shows: bool) -> Result<(), String> {
         if self.says_of_a_world && a_record_shows {
@@ -434,6 +549,7 @@ impl Scenario for GuestListening {
         for shown in (self.doctor)(event) {
             show_event(&mut self.hyp, &shown, world);
         }
+        self.count(event);
         if self.says_at_a_rollback && matches!(event, Event::RolledBack { .. }) {
             return Err(SCENARIO_SAYS.to_owned());
         }
@@ -507,6 +623,7 @@ pub fn run() -> Report {
     let mut evaluated = Counts::new();
     let mut heard = Counts::new();
     let mut landed: BTreeMap<FaultKind, u64> = BTreeMap::new();
+    let mut seen = Seen::default();
     for seed in 0..SEEDS {
         let mut guest = GuestListening::new();
         match run_seed::<WritesAndTimers>(seed, Options::default(), &[], &mut guest) {
@@ -525,6 +642,7 @@ pub fn run() -> Report {
                     .push(format!("seed {seed} transition {at}: {}", failure.message));
             }
         }
+        seen.add(&guest.seen);
         let frames = read_frames(guest.hyp.backend().socket(), &mut report.broken);
         for (property, count) in frames.heard {
             *heard.entry(property).or_default() += count;
@@ -532,9 +650,11 @@ pub fn run() -> Report {
     }
     hold_against_the_list(&evaluated, &heard, &mut report);
     the_runs_met_every_fault(&landed, &mut report);
+    every_answer_is_owed("the plain machine", &seen, &mut report);
     every_property_can_say_broken(&mut report);
     a_broken_property_fails_a_run_only_in_the_simulator(&mut report);
     the_kernels_machine_keeps_and_shows_every_write(&mut report);
+    what_a_failed_run_sends_reaches_nobody(&mut report);
     every_property_breaks_on_a_real_run(&mut report);
     a_rollback_and_a_library_run_are_judged(&mut report);
     the_library_decides_before_a_scenario(&mut report);
@@ -542,7 +662,7 @@ pub fn run() -> Report {
 }
 
 /// One seed's whole run, from boot on, with the simulator's library told this once the nodes are up.
-fn run_seed<M: ActorMachine + Default + Send + 'static>(
+fn run_seed<M: MakesMachine>(
     seed: u64,
     options: Options,
     told: &[Sighting<'_>],
@@ -554,6 +674,30 @@ fn run_seed<M: ActorMachine + Default + Send + 'static>(
     }
     sim.run(scenario)?;
     Ok(sim)
+}
+
+/// Each reply's own write is held as owed, and no commit went unread, or a restore that loses a write could
+/// pass with no property saying so. A count above nothing would not show that, nor would one seed's break.
+fn every_answer_is_owed(machine: &str, seen: &Seen, report: &mut Report) {
+    let Seen {
+        answers,
+        owed,
+        commits_unread,
+        ..
+    } = *seen;
+    report
+        .lines
+        .push(format!("answered {machine}: replies={answers} owed={owed} commits_unread={commits_unread}"));
+    if answers == 0 || owed != answers {
+        report.broken.push(format!(
+            "{machine}: the library holds {owed} of {answers} replies' own writes as owed"
+        ));
+    }
+    if commits_unread != 0 {
+        report
+            .broken
+            .push(format!("{machine}: {commits_unread} commits went unread"));
+    }
 }
 
 /// What the runs evaluated counts only if they were runs with faults on: every kind must really have
@@ -653,6 +797,7 @@ fn heard_a_broken_property(guest: &GuestListening) -> bool {
 /// properties that judge a write, or a machine of ours would keep them by saying nothing.
 fn the_kernels_machine_keeps_and_shows_every_write(report: &mut Report) {
     let mut heard = Counts::new();
+    let mut seen = Seen::default();
     for seed in 0..KERNEL_SEEDS {
         let mut guest = GuestListening::with_moves();
         if let Err(failure) = run_seed::<KernelMoves>(seed, Options::default(), &[], &mut guest) {
@@ -662,6 +807,7 @@ fn the_kernels_machine_keeps_and_shows_every_write(report: &mut Report) {
                 failure.message
             ));
         }
+        seen.add(&guest.seen);
         let frames = read_frames(guest.hyp.backend().socket(), &mut report.broken);
         for (property, count) in frames.heard {
             *heard.entry(property).or_default() += count;
@@ -676,10 +822,33 @@ fn the_kernels_machine_keeps_and_shows_every_write(report: &mut Report) {
                 .push(format!("{property} said nothing of the kernel's own machine"));
         }
     }
+    every_answer_is_owed("the kernel's machine", &seen, report);
+}
+
+/// Real runs that send and then fail, by a request and by a timer. What they sent must stay with them. If it
+/// left, the message would reach a handler with no commit behind it, and the library says so. A clean run
+/// shows this much only if such runs happened.
+fn what_a_failed_run_sends_reaches_nobody(report: &mut Report) {
+    let mut seen = Seen::default();
+    for seed in 0..KERNEL_SEEDS {
+        let mut guest = GuestListening::new();
+        if let Err(failure) = run_seed::<SendsThenFails>(seed, Options::default(), &[], &mut guest) {
+            let at = failure.transition;
+            report.broken.push(format!(
+                "a machine that sends and then fails, seed {seed} transition {at}: {}",
+                failure.message
+            ));
+        }
+        seen.add(&guest.seen);
+    }
+    report.lines.push(format!("failed runs that sent: {}", seen.rollbacks));
+    if seen.rollbacks == 0 {
+        report.broken.push("no run here sent and then failed".to_owned());
+    }
 }
 
 /// Whether hyp's library heard this property broken on some seed's real run.
-fn breaks<M: ActorMachine + Default + Send + 'static>(
+fn breaks<M: MakesMachine>(
     property: &str,
     options: &Options,
     guest: impl Fn() -> GuestListening,
@@ -743,23 +912,28 @@ fn every_property_breaks_on_a_real_run(report: &mut Report) {
         "a reply to a run a real replaced holder finished",
         &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(answered_though_replaced)),
     );
+    case(
+        "a_reply_comes_only_from_a_current_holder",
+        "a real check whose read found another owner",
+        &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(checks_found_another_owner)),
+    );
     case("a_commit_is_all_or_nothing", "a machine that loses a pair", &|p| {
-        breaks::<Then<WritesAndTimers, LosesAPair>>(p, &plain, new)
+        breaks::<LosesAPair>(p, &plain, new)
     });
     case(
         "a_commit_is_all_or_nothing",
         "the kernel's machine with its commit row torn",
-        &|p| breaks::<Then<KernelMoves, TearsACommit>>(p, &plain, moves),
+        &|p| breaks::<TearsACommit>(p, &plain, moves),
     );
     case(
         "a_restore_holds_every_answered_write",
         "a machine that deletes answered writes",
-        &|p| breaks::<Then<WritesAndTimers, ForgetsWrites>>(p, &plain, new),
+        &|p| breaks::<ForgetsWrites>(p, &plain, new),
     );
     case(
         "a_restore_holds_every_answered_write",
         "the kernel's machine deleting its answered commits",
-        &|p| breaks::<Then<KernelMoves, ForgetsItsLog>>(p, &plain, moves),
+        &|p| breaks::<ForgetsItsLog>(p, &plain, moves),
     );
     case(
         "a_restore_holds_only_what_a_commit_made",
@@ -777,9 +951,19 @@ fn every_property_breaks_on_a_real_run(report: &mut Report) {
         &|p| breaks::<WritesInItsTimers>(p, &timer_runs_plant, new),
     );
     case(
+        "a_message_comes_only_from_a_commit",
+        "a real message with its commit unheard",
+        &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(no_commit_heard)),
+    );
+    case(
         "a_message_comes_only_from_a_current_holder",
-        "a real message with its sender's end unheard",
-        &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(no_run_finished)),
+        "a request's real message with its sender's end heard as replaced",
+        &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(every_run_replaced)),
+    );
+    case(
+        "a_message_comes_only_from_a_current_holder",
+        "a timer's real message with its sender's end heard as replaced",
+        &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(timer_runs_replaced)),
     );
     case(
         "a_timer_runs_only_if_a_commit_set_it",
