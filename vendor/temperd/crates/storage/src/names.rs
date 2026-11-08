@@ -73,11 +73,11 @@ pub fn plan_restore(listed: &[Name]) -> Option<Plan> {
         .collect();
     files.sort_unstable();
     let mut run = vec![];
-    for (index, (want, file)) in (1_u64..).zip(&files).enumerate() {
+    for (index, file) in files.iter().enumerate() {
         let doubled = files
             .get(index + 1)
             .is_some_and(|next| next.txid == file.txid);
-        if file.txid != want || doubled {
+        if doubled {
             break;
         }
         run.push(*file);
