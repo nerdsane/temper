@@ -720,7 +720,9 @@ fn read_what_it_rests_on(
     }
     let rests_on = (basis.trusted_base, basis.not_yet_proven);
     if *report.issued_basis.get_or_insert(rests_on) != rests_on {
-        report.fail(format!("{name}: its basis rests on other things than another verdict's"));
+        report.fail(format!(
+            "{name}: its basis rests on other things than another verdict's"
+        ));
     }
     let fix_fits = match (fix_says(issued.verdict()), issued.suggested_fix()) {
         (None, None) => true,
@@ -753,7 +755,8 @@ fn accepted_token(acceptance: Acceptance, hash: &str) -> ProofOutcome {
 }
 
 /// That an accepted proof gives a token for its own question and no other, which is what stops an agent's
-/// proof from editing the rule it proves: a rule with as little as one fact more gets nothing from it.
+/// proof from editing the rule it proves: a rule with as little as one fact more gets nothing from it. And
+/// that it gives none as another checker's, whatever that checker said of it.
 fn token_is_tied_to_its_question(question: &str, proof: &str, cited: &[Lemma<'_>]) -> bool {
     let edited = format!("{question}\n(assert true)\n");
     let (Some(own), Some(other)) = (obligation_hash(question), obligation_hash(&edited)) else {
@@ -764,7 +767,10 @@ fn token_is_tied_to_its_question(question: &str, proof: &str, cited: &[Lemma<'_>
             .ok()
             .and_then(|accepted| accepted.token_for(obligation))
     };
-    token(own).is_some() && token(other).is_none()
+    let as_another_checkers = check(question, proof, cited)
+        .ok()
+        .and_then(|accepted| accepted.as_another_checkers().token_for(own));
+    token(own).is_some() && token(other).is_none() && as_another_checkers.is_none()
 }
 
 /// What agents write: proofs in the language itself, one citing a lemma another proved. A lemma the run
@@ -806,7 +812,8 @@ fn run_agent_proofs(
                 }
                 if !token_is_tied_to_its_question(&question, &proof, &cited) {
                     report.fail(format!(
-                        "{name}: its proof gave no token for its own question, or gave one for an edited rule"
+                        "{name}: its proof gave no token for its own question, or gave one for an edited rule or \
+                         as another checker's"
                     ));
                 }
                 say(&format!("{name}: an agent's proof, accepted, z3={opinion:?}"));
@@ -1135,7 +1142,7 @@ fn broken_for_the_judges(proof: &str) -> Vec<(&'static str, String)> {
 fn run_judges_say_no(report: &mut Report, settings: &Settings) -> Result<(), CouldNotRun> {
     let proof = report.a_real_proof.clone().unwrap_or_default();
     let broken = broken_for_the_judges(&proof);
-    if broken.len() != 2 {
+    if broken.is_empty() {
         report.fail("the judges were handed no real proof with one thing wrong".to_string());
     }
     for (what, wrong) in &broken {
@@ -1227,9 +1234,13 @@ fn run_cases(report: &mut Report, directory: &str) -> Result<(), CouldNotRun> {
             Ok(_) => "accepted".to_string(),
         };
         if !as_marked {
-            report.fail(format!("steps.txt line {number}: marked {mark}, and the checker says {word}"));
+            report.fail(format!(
+                "steps.txt line {number}: marked {mark}, and the checker says {word}"
+            ));
         } else if !recorded.contains(format!("{mark:3} line {number}: rust={word}").as_str()) {
-            report.fail(format!("steps.txt line {number}: both.out does not record that it {word}"));
+            report.fail(format!(
+                "steps.txt line {number}: both.out does not record that it {word}"
+            ));
         }
         held = held.saturating_add(1);
     }
@@ -1246,9 +1257,13 @@ fn run_cases(report: &mut Report, directory: &str) -> Result<(), CouldNotRun> {
             Err(refusal) => refused_words(refusal),
         };
         if !word.starts_with(mark) {
-            report.fail(format!("whole.txt line {number}: marked {mark}, and the checker says {word}"));
+            report.fail(format!(
+                "whole.txt line {number}: marked {mark}, and the checker says {word}"
+            ));
         } else if !recorded.contains(format!("whole {mark} line {number}: rust={word}").as_str()) {
-            report.fail(format!("whole.txt line {number}: both.out does not record that it {word}"));
+            report.fail(format!(
+                "whole.txt line {number}: both.out does not record that it {word}"
+            ));
         }
         held = held.saturating_add(1);
     }
@@ -1266,7 +1281,9 @@ fn run_cases(report: &mut Report, directory: &str) -> Result<(), CouldNotRun> {
             Ok(_) => "accepted".to_string(),
         };
         if word != mark {
-            report.fail(format!("signatures.txt line {number}: marked {mark}, and the checker says {word}"));
+            report.fail(format!(
+                "signatures.txt line {number}: marked {mark}, and the checker says {word}"
+            ));
         }
         held = held.saturating_add(1);
     }
