@@ -6,9 +6,14 @@
 //! - no kernel crate is an issuer, builds one, or links an issuer or a library made to issue
 //!   credentials, whatever features are on;
 //! - an issuer's crate is a program;
-//! - no name in a kernel crate says it makes a credential, signs, or holds a key to sign with;
-//! - no function that runs at boot names a credential, since a start never mints one (S-CLUSTER-02);
-//! - no file in a kernel crate holds a private key;
+//! - no name in a kernel crate says it makes a credential, signs, or holds a key to sign with, and no
+//!   type is named as what issues them, and a string that reads as one name counts as that name;
+//! - no function hands back a credential unless its name or the type says it read one, and none says
+//!   it mints anything but a link value;
+//! - no function that runs at boot, or that one of those calls by name, names a credential or makes a
+//!   new key, since a start never mints either (S-CLUSTER-02);
+//! - no file in a kernel crate holds a private key, and no constant named for a key or a credential
+//!   holds the bytes of one;
 //! - a kernel crate builds nothing from outside its directory, which this check would not read.
 //!
 //! Two things the kernel does are not issuing, so they pass. Minting a link value with its grant
@@ -90,10 +95,11 @@ const ISSUING: [&str; 18] = [
     "forging",
 ];
 /// Words that mean making something, so they count only beside a word for what a credential is.
-const MAKING: [&str; 16] = [
+const MAKING: [&str; 18] = [
     "boot",
     "bootstrap",
     "build",
+    "builder",
     "create",
     "encode",
     "factory",
@@ -102,6 +108,7 @@ const MAKING: [&str; 16] = [
     "generator",
     "make",
     "maker",
+    "mk",
     "produce",
     "producer",
     "provision",
@@ -109,11 +116,31 @@ const MAKING: [&str; 16] = [
     "startup",
 ];
 /// Words that can mean making, but beside a parser's token mean something else: `token_start`.
-const LOOSELY_MAKING: [&str; 6] = ["derive", "grant", "init", "rotate", "seed", "start"];
+const LOOSELY_MAKING: [&str; 9] = [
+    "derive", "fresh", "grant", "init", "new", "random", "rotate", "seed", "start",
+];
 /// Words for when, which count only beside a word for issuing: `boot` also counts as making.
-const AT_START: [&str; 4] = ["boot", "init", "start", "startup"];
+const AT_START: [&str; 5] = ["boot", "bootstrap", "init", "start", "startup"];
+/// A function runs at boot if its name or where it is defined has one of these, if its name is one of
+/// `BOOT_BY_ITSELF`, or if it has one of `AT_BOOT_PAIRS` in order. `start_timer` and `start_attempt` are
+/// no boot, and neither is `init_timer`.
+const AT_BOOT: [&str; 5] = ["boot", "bootstrap", "reboot", "restart", "startup"];
+const BOOT_BY_ITSELF: [&str; 5] = ["init", "initialize", "main", "setup", "start"];
+const AT_BOOT_PAIRS: [(&str, &str); 11] = [
+    ("bring", "up"),
+    ("actor", "start"),
+    ("cluster", "start"),
+    ("first", "start"),
+    ("node", "start"),
+    ("on", "start"),
+    ("start", "actor"),
+    ("start", "cluster"),
+    ("start", "node"),
+    ("start", "path"),
+    ("start", "up"),
+];
 /// Words that can only mean a credential.
-const CREDENTIALS: [&str; 11] = [
+const CREDENTIALS: [&str; 15] = [
     "apikey",
     "cred",
     "credential",
@@ -124,18 +151,38 @@ const CREDENTIALS: [&str; 11] = [
     "jwts",
     "macaroon",
     "macaroons",
+    "passphrase",
+    "passwd",
+    "password",
+    "passwords",
     "paseto",
 ];
 /// A parser has tokens too, so this counts only beside a word for issuing, for making or for who holds
 /// it, unless one of `TOKEN_KINDS` says it is a credential. A lexer's `make_token` is renamed.
 const TOKENS: [&str; 2] = ["token", "tokens"];
 const TOKEN_KINDS: [&str; 7] = ["access", "api", "auth", "bearer", "id", "refresh", "session"];
+/// A token with one of these beside it says what it is, and it is not a credential.
+const OTHER_TOKENS: [&str; 11] = [
+    "cancel",
+    "cancellation",
+    "continuation",
+    "cursor",
+    "lexer",
+    "next",
+    "page",
+    "parser",
+    "resume",
+    "shutdown",
+    "stop",
+];
 /// Words for what a credential can be made of, which count only beside a word for issuing. Beside
 /// one, a key counts too: a start never mints a credential or key (S-CLUSTER-02).
-const LIKE_CREDENTIALS: [&str; 16] = [
+const LIKE_CREDENTIALS: [&str; 26] = [
     "assertion",
     "auth",
     "authority",
+    "capabilities",
+    "capability",
     "cert",
     "certificate",
     "certificates",
@@ -144,20 +191,80 @@ const LIKE_CREDENTIALS: [&str; 16] = [
     "identity",
     "key",
     "keys",
+    "login",
+    "logins",
     "pass",
     "passes",
+    "passport",
+    "passports",
     "principal",
     "session",
     "sessions",
+    "ticket",
+    "tickets",
+    "voucher",
+    "vouchers",
 ];
 const ISSUER_WORDS: [&str; 2] = ["issuer", "issuers"];
-const KEY_WORDS: [&str; 2] = ["key", "keys"];
+/// What a type's name says before `Issuer` when it is the kernel's own issuer, the words for a
+/// credential aside. `PlatformIssuer` and `TenantIssuer` name what the kernel verifies against.
+const OWN_ISSUER: [&str; 5] = ["builtin", "default", "embedded", "internal", "local"];
+const KEY_WORDS: [&str; 4] = ["jwk", "jwks", "key", "keys"];
+/// Beside a key, these say it is new. A start reads store keys, so `make_key` says nothing there.
+const NEW_KEY_WORDS: [&str; 4] = ["fresh", "gen", "generate", "random"];
+/// What a constant's name ends in when it says it holds a key, beside what can only be a credential.
+const HELD_KEY_WORDS: [&str; 8] = ["key", "keys", "pass", "secret", "secrets", "seed", "token", "tokens"];
+/// The fewest bytes that count as a key, and more than any one word of a store's key has.
+const FEWEST_KEY_BYTES: usize = 16;
+/// Words for what a holder can be given in place of a token.
+const SECRETS: [&str; 3] = ["pass", "secret", "secrets"];
+/// Words that can only mean making: `issue` is a noun too, and the kernel mints nothing but a link value.
+const MINTING: [&str; 9] = [
+    "mint",
+    "mints",
+    "minting",
+    "remint",
+    "remints",
+    "reminting",
+    "forge",
+    "forges",
+    "forging",
+];
+/// What signing leaves, so making one is signing.
+const SIGNATURES: [&str; 2] = ["signature", "signatures"];
 /// Who v1's boot made a credential for. No caller kind has these names, so the kernel has no reason to
 /// name such a credential except to make one or to check one.
 const HOLDERS: [&str; 4] = ["admin", "bootstrap", "operator", "superuser"];
+/// Those of them a name can make: `bootstrap_admin` and `provision_operator` say what v1's boot did,
+/// and `bootstrap_tenant` and `build_operator_ca_pool` do not.
+const PEOPLE: [&str; 3] = ["admin", "operator", "superuser"];
+/// Words beside `sign` that mean a number's.
+const NUMBER_SIGN: [&str; 5] = ["bit", "bits", "extend", "has", "magnitude"];
+/// Trait methods that only turn the one value they take into another.
+const CONVERSIONS: [&str; 8] = [
+    "clone",
+    "deserialize",
+    "from",
+    "from_str",
+    "into",
+    "to_owned",
+    "try_from",
+    "try_into",
+];
 /// The start of a word that says a name only reads what it is given.
-const READING: [&str; 11] = [
-    "check", "decod", "expir", "pars", "present", "read", "refus", "reject", "revok", "valid", "verif",
+const READING: [&str; 12] = [
+    "authenticat",
+    "check",
+    "decod",
+    "expir",
+    "pars",
+    "present",
+    "read",
+    "refus",
+    "reject",
+    "revok",
+    "valid",
+    "verif",
 ];
 
 fn main() -> ExitCode {
@@ -241,12 +348,12 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
             if !code.contains(&path) {
                 continue;
             }
-            let tokens = scan(&text).tokens;
+            let tokens = scan(&strings_as_names(&text)).tokens;
             if reads_elsewhere(&tokens) {
                 broken.push(format!("{shown} brings in code this check would not read"));
             }
-            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-            for (name, why) in names_that_issue(&tokens, &stem) {
+            let place = path.strip_prefix(dir).unwrap_or(&path).with_extension("");
+            for (name, why) in names_that_issue(&tokens, &place.to_string_lossy()) {
                 broken.push(format!("{shown}: {name} {why}"));
             }
         }
@@ -268,7 +375,106 @@ fn holds_a_private_key(path: &Path, text: &str) -> bool {
 /// What makes rustc read a file the crate's own directory need not hold.
 fn reads_elsewhere(tokens: &[String]) -> bool {
     let is_path = |attribute: &&[String]| attribute.iter().any(|token| token == "path");
-    tokens.iter().any(|token| token == "include") || attributes(tokens).iter().any(is_path)
+    // `include` alone is also a plain word: `Filter { include: true }`.
+    let includes = |(i, token): (usize, &String)| match token.as_str() {
+        "include_bytes" | "include_str" => true,
+        "include" => tokens
+            .get(i + 1)
+            .is_some_and(|next| matches!(next.as_str(), "!" | "as")),
+        _ => false,
+    };
+    tokens.iter().enumerate().any(includes) || attributes(tokens).iter().any(is_path)
+}
+
+/// This source with each string a name, so the rules read what it says: `scan` drops strings, and
+/// `put("operator_credential", ..)` would say nothing. Prose stays dropped, and so does what a comment
+/// or a character holds.
+fn strings_as_names(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let next = chars.get(i + 1).copied();
+        let end = match chars[i] {
+            '/' if next == Some('/') => (i..chars.len()).find(|&j| chars[j] == '\n').unwrap_or(chars.len()),
+            '/' if next == Some('*') => comment_end(&chars, i),
+            '\'' if next == Some('\\') => (i + 3..chars.len())
+                .find(|&j| chars[j] == '\'')
+                .map_or(chars.len(), |j| j + 1),
+            '\'' if chars.get(i + 2) == Some(&'\'') => i + 3,
+            '"' => {
+                let (hashes, text_end, end) = string_end(&chars, i);
+                out.truncate(out.len() - hashes);
+                out.push_str(&string_as_name(&chars[i + 1..text_end]));
+                i = end;
+                continue;
+            }
+            _ => i + 1,
+        };
+        out.extend(&chars[i..end]);
+        i = end;
+    }
+    out
+}
+
+/// Where a block comment ends, past any nested in it.
+fn comment_end(chars: &[char], start: usize) -> usize {
+    let mut depth = 0;
+    let mut i = start;
+    while i < chars.len() {
+        let pair = (chars[i], chars.get(i + 1).copied());
+        depth += match pair {
+            ('/', Some('*')) => 1,
+            ('*', Some('/')) => -1,
+            _ => 0,
+        };
+        i += if matches!(pair, ('/', Some('*')) | ('*', Some('/'))) {
+            2
+        } else {
+            1
+        };
+        if depth == 0 {
+            return i;
+        }
+    }
+    i
+}
+
+/// How many `#` a string at this quote is raw with, where its text ends, and where it ends. A string
+/// nothing closes ends with the file, since any file here may not be Rust.
+fn string_end(chars: &[char], quote: usize) -> (usize, usize, usize) {
+    let hashes = chars[..quote].iter().rev().take_while(|&&c| c == '#').count();
+    let is_raw = quote > hashes && chars[quote - hashes - 1] == 'r';
+    if is_raw {
+        let closes = |&j: &usize| chars[j] == '"' && (1..=hashes).all(|n| chars.get(j + n) == Some(&'#'));
+        return match (quote + 1..chars.len()).find(closes) {
+            Some(close) => (hashes, close, close + 1 + hashes),
+            None => (hashes, chars.len(), chars.len()),
+        };
+    }
+    let mut i = quote + 1;
+    while i < chars.len() && chars[i] != '"' {
+        i += if chars[i] == '\\' { 2 } else { 1 };
+    }
+    (0, i.min(chars.len()), (i + 1).min(chars.len()))
+}
+
+/// How a string comes out as a name: one that reads as words, as a store's key does, or one that does
+/// not, as a key's bytes do.
+const STRING_NAME: &str = "string_literal_";
+const STRING_BYTES: &str = "string_bytes_";
+
+/// A string with a space in it is prose, such as a refusal's hint: "renew your credential".
+fn string_as_name(text: &[char]) -> String {
+    let text: String = text.iter().collect();
+    if text.contains(char::is_whitespace) {
+        return " ".to_string();
+    }
+    let is_word =
+        |word: &str| word.len() < FEWEST_KEY_BYTES && word.chars().all(|c| c.is_lowercase() || c.is_ascii_digit());
+    let reads_as_words = text.split(|c: char| !c.is_alphanumeric()).all(is_word);
+    let kind = if reads_as_words { STRING_NAME } else { STRING_BYTES };
+    format!(" {kind}{} ", words(&text).join("_"))
 }
 
 // ---- the crate graph ----
@@ -430,6 +636,7 @@ fn breaks(words: &[String]) -> Option<&'static str> {
     let has = |list: &[&str]| any_of(words, list);
 
     let names_a_signer = has(&["signer", "signers", "minter", "minters", "keypair"]) || follows(words, "key", "pair");
+    let last_is_a_person = words.last().is_some_and(|last| PEOPLE.contains(&last.as_str()));
     let key = has(&KEY_WORDS);
     if names_a_signer
         || (key && has(&["private"]))
@@ -445,15 +652,20 @@ fn breaks(words: &[String]) -> Option<&'static str> {
         return None;
     }
     let credential = says_a_credential(words);
-    let token = credential || has(&TOKENS);
+    let token = credential || (has(&TOKENS) && !has(&OTHER_TOKENS)) || has(&SIGNATURES);
     let what = token || has(&LIKE_CREDENTIALS) || has(&AT_START) || has(&HOLDERS) || has(&ISSUER_WORDS);
     if has(&ISSUING) && what {
         return Some("issues a credential");
     }
     let makes = ((token || (key && has(&ISSUER_WORDS))) && has(&MAKING))
         || (credential && has(&LOOSELY_MAKING))
-        || ((token || key) && has(&HOLDERS));
-    if makes && !words.iter().any(|word| reads(word)) {
+        || ((token || (key && !has(&["public"])) || has(&SECRETS)) && has(&HOLDERS))
+        || (last_is_a_person && (has(&MAKING) || has(&["init", "seed"])));
+    // `verify_fresh_credential` only reads, and `check_or_make_credential` does not.
+    let says_making = words
+        .iter()
+        .any(|word| MAKING.contains(&word.as_str()) && !AT_START.contains(&word.as_str()));
+    if makes && (says_making || !words.iter().any(|word| reads(word))) {
         return Some("makes a credential");
     }
     None
@@ -468,13 +680,89 @@ fn is_name(token: &str) -> bool {
     token.starts_with(|c: char| c.is_alphabetic() || c == '_')
 }
 
+/// A name, with what follows it, that calls or defines signing: `Token::AtSign` does not, and neither
+/// does `sign_bit`.
+fn signs(token: &str, next: &str) -> bool {
+    let said = words(token);
+    token.starts_with(|c: char| c.is_lowercase() || c == '_')
+        && matches!(next, "(" | "::" | "<")
+        && any_of(&said, &["sign"])
+        && !any_of(&said, &NUMBER_SIGN)
+        && !said.iter().any(|word| reads(word))
+}
+
+/// A type named as what issues: `CredentialIssuer` or `DefaultIssuer`, and not `PlatformIssuer`.
+fn is_an_issuer_type(token: &str) -> bool {
+    let said = words(token);
+    let Some((last, before)) = said.split_last() else {
+        return false;
+    };
+    token.starts_with(char::is_uppercase)
+        && ISSUER_WORDS.contains(&last.as_str())
+        && (says_a_credential(before) || any_of(before, &TOKENS) || any_of(before, &OWN_ISSUER))
+}
+
+/// What a type is, is its last word: `Credential` and `AccessToken` are one, and `CredentialError` and
+/// `TokenKind` are not. `VerifiedCredential` says it was read.
+fn is_a_made_credential(type_name: &str) -> bool {
+    let said = words(type_name);
+    let last_says = said.last().is_some_and(|last| {
+        let last = last.as_str();
+        CREDENTIALS.contains(&last) || TOKENS.contains(&last) || KEY_WORDS.contains(&last) || last == "bearer"
+    });
+    last_says && says_a_credential(&said) && !said.iter().any(|word| reads(word))
+}
+
+/// Does this `const` or `static`, at this token, hold a key's bytes under a name that says it is one?
+fn holds_key_bytes(tokens: &[String], at: usize) -> bool {
+    let name_at = at
+        + if tokens.get(at + 1).is_some_and(|t| t == "mut") {
+            2
+        } else {
+            1
+        };
+    let last_word = tokens.get(name_at).and_then(|name| words(name).pop());
+    if !last_word.is_some_and(|word| HELD_KEY_WORDS.contains(&word.as_str()) || CREDENTIALS.contains(&word.as_str())) {
+        return false;
+    }
+    let mut brackets = 0;
+    let mut numbers = 0;
+    for (i, token) in tokens.iter().enumerate().skip(name_at) {
+        match token.as_str() {
+            "[" | "(" | "{" => brackets += 1,
+            "]" | ")" | "}" => brackets -= 1,
+            ";" if brackets == 0 => break,
+            ";" => {
+                let of_bytes = tokens[i - 1].ends_with("u8");
+                let length = tokens.get(i + 1).and_then(|length| length.parse::<usize>().ok());
+                if of_bytes && length.is_some_and(|length| length >= FEWEST_KEY_BYTES) {
+                    return true;
+                }
+            }
+            literal if literal.len() >= STRING_BYTES.len() + FEWEST_KEY_BYTES && literal.starts_with(STRING_BYTES) => {
+                return true;
+            }
+            number if number.starts_with(|c: char| c.is_ascii_digit()) => numbers += 1,
+            _ => {}
+        }
+    }
+    numbers >= FEWEST_KEY_BYTES
+}
+
 /// Every name in these tokens that says it issues, with what it breaks.
-fn names_that_issue(tokens: &[String], stem: &str) -> BTreeMap<String, &'static str> {
+fn names_that_issue(tokens: &[String], place: &str) -> BTreeMap<String, &'static str> {
     let mut found = BTreeMap::new();
     for (i, token) in tokens.iter().enumerate().filter(|(_, token)| is_name(token)) {
         let next = tokens.get(i + 1).map_or("", String::as_str);
-        if token == "sign" && matches!(next, "(" | "::") {
+        if signs(token, next) {
             found.insert(token.clone(), "signs, and the kernel can only verify");
+        }
+        if is_an_issuer_type(token) {
+            found.insert(token.clone(), "is named as an issuer");
+        }
+        if matches!(token.as_str(), "const" | "static") && holds_key_bytes(tokens, i) {
+            let name = tokens.get(i + 1).filter(|name| *name != "mut").or(tokens.get(i + 2));
+            found.insert(name.cloned().unwrap_or_default(), "holds the bytes of a key");
         }
         if let Some(why) = breaks(&words(token)) {
             found.insert(token.clone(), why);
@@ -487,8 +775,11 @@ fn names_that_issue(tokens: &[String], stem: &str) -> BTreeMap<String, &'static 
             found.insert(format!("{token}{next}{then}"), why);
         }
     }
-    for function in functions(tokens, stem) {
-        if let Some(why) = function.breaks() {
+    let functions = functions(tokens, place);
+    let at_boot = functions.iter().filter(|function| function.is_named_for_boot());
+    let called_at_boot: BTreeSet<String> = at_boot.flat_map(|function| function.calls.iter().cloned()).collect();
+    for function in functions {
+        if let Some(why) = function.breaks(called_at_boot.contains(&function.name)) {
             found.entry(function.name).or_insert(why);
         }
     }
@@ -500,16 +791,27 @@ struct Function {
     name: String,
     /// The names in its return type, with `Self` as the last word of the `impl` around it.
     returns: Vec<String>,
-    /// The words of the file, modules, `impl` blocks and traits around it.
+    /// The words of the file's path in its crate, and of the modules, `impl` blocks and traits around it.
     within: Vec<String>,
     /// The names in its body.
     body: Vec<String>,
+    /// The names it calls on nothing or on itself.
+    calls: Vec<String>,
 }
 
 impl Function {
-    fn breaks(&self) -> Option<&'static str> {
+    /// Does its name or where it is defined say it runs at boot? What one of these calls in this file
+    /// runs at boot too. `main` and `start` also reach what serves requests, so what they call does not
+    /// count by that, and neither does what a helper calls in turn.
+    fn is_named_for_boot(&self) -> bool {
         let name = words(&self.name);
-        // What a type is, is its last word: `Credential` is one, and `CredentialError` is not.
+        any_of(&name, &AT_BOOT)
+            || any_of(&self.within, &AT_BOOT)
+            || AT_BOOT_PAIRS.iter().any(|(first, then)| follows(&name, first, then))
+    }
+
+    fn breaks(&self, called_at_boot: bool) -> Option<&'static str> {
+        let name = words(&self.name);
         let kinds: Vec<String> = self
             .returns
             .iter()
@@ -518,21 +820,42 @@ impl Function {
         if let Some(why) = breaks(&[name.clone(), kinds.clone()].concat()) {
             return Some(why);
         }
-        let only_reads = name.iter().any(|word| reads(word));
-        // `impl Issuer { fn credential_for() -> Credential }`.
-        let hands_one_back = any_of(&kinds, &CREDENTIALS) || any_of(&kinds, &TOKENS);
+        let only_reads = name.iter().any(|word| reads(word)) || CONVERSIONS.contains(&self.name.as_str());
+        // `fn bring_up() -> Credential`: a kernel that only verifies gets one by reading what it is given,
+        // and a function that does so says so, as does the type of what it read: `VerifiedCredential`.
+        if self.returns.iter().any(|returned| is_a_made_credential(returned)) && !only_reads {
+            return Some("makes a credential");
+        }
+        // `impl Issuer { fn token_for() -> String }`, where `audience_of_token` reads one.
+        let leads_with_one = name.first().is_some_and(|first| {
+            let first = std::slice::from_ref(first);
+            says_a_credential(first) || any_of(first, &TOKENS)
+        });
+        let hands_one_back = any_of(&kinds, &TOKENS) || leads_with_one;
         if hands_one_back && any_of(&self.within, &ISSUER_WORDS) && !only_reads {
             return Some("makes a credential");
         }
-        // `fn on_boot() { let credential = .. }`: nothing at boot has a reason to name one.
-        let at_boot = any_of(&name, &["boot", "bootstrap", "startup"]) || follows(&name, "first", "start");
+        // `mod credentials { fn make() }`: what is made is said by where it is.
+        let only_says_making = name.iter().all(|word| MAKING.contains(&word.as_str()));
+        let within_reads = self.within.iter().any(|word| reads(word));
+        if only_says_making && says_a_credential(&self.within) && !within_reads {
+            return Some("makes a credential");
+        }
+        // `fn on_boot() { let credential = .. }`: nothing at boot has a reason to name one, or a new key.
+        let at_boot = called_at_boot || self.is_named_for_boot() || BOOT_BY_ITSELF.contains(&self.name.as_str());
+        // Inside a lexer or a parser a bare token is what it reads: `impl Lexer { fn start() }`.
+        let among_other_tokens = any_of(&self.within, &OTHER_TOKENS);
         let names_one = |body_name: &String| {
             let body_name = words(body_name);
-            let is_one = says_a_credential(&body_name) || any_of(&body_name, &TOKENS);
+            let is_a_token = any_of(&body_name, &TOKENS) && !any_of(&body_name, &OTHER_TOKENS) && !among_other_tokens;
+            let holds_a_secret = any_of(&body_name, &KEY_WORDS) || any_of(&body_name, &["secret", "secrets"]);
+            let is_a_new_key =
+                any_of(&body_name, &["keygen"]) || (holds_a_secret && any_of(&body_name, &NEW_KEY_WORDS));
+            let is_one = says_a_credential(&body_name) || is_a_token || is_a_new_key;
             is_one && !body_name.iter().any(|word| reads(word))
         };
         if at_boot && !only_reads && self.body.iter().any(names_one) {
-            return Some("makes a credential at boot");
+            return Some("makes a credential or key at boot");
         }
         if !any_of(&name, &ISSUING) {
             return None;
@@ -548,11 +871,14 @@ impl Function {
             .iter()
             .any(|word| kinds.iter().any(|kind| word.starts_with(kind.as_str())));
         let says_nothing = is_only_the_verb && !is_of_a_link_or_a_read && !is_a_noun;
-        breaks(&around).or(says_nothing.then_some("says it issues and not what"))
+        let mints_another = any_of(&name, &MINTING) && !is_of_a_link_or_a_read && !is_a_noun;
+        breaks(&around)
+            .or(mints_another.then_some("mints, and the kernel mints only a link value"))
+            .or(says_nothing.then_some("says it issues and not what"))
     }
 }
 
-fn functions(tokens: &[String], stem: &str) -> Vec<Function> {
+fn functions(tokens: &[String], place: &str) -> Vec<Function> {
     let mut found = Vec::new();
     let mut depth = 0;
     let mut around: Vec<(i32, Vec<String>)> = Vec::new();
@@ -573,11 +899,13 @@ fn functions(tokens: &[String], stem: &str) -> Vec<Function> {
                 if let Some(name) = tokens.get(i + 1).filter(|name| is_name(name)) {
                     let within = around.iter().flat_map(|(_, words)| words).cloned();
                     let this_type = around.last().and_then(|(_, words)| words.last());
+                    let (body, calls) = body_names(tokens, i + 2);
                     found.push(Function {
                         name: name.clone(),
                         returns: returned_names(tokens, i + 2, this_type),
-                        within: words(stem).into_iter().chain(within).collect(),
-                        body: body_names(tokens, i + 2),
+                        within: words(place).into_iter().chain(within).collect(),
+                        body,
+                        calls,
                     });
                 }
             }
@@ -591,7 +919,8 @@ fn functions(tokens: &[String], stem: &str) -> Vec<Function> {
     found
 }
 
-/// Each name after `->`, from a function's parameters to its body.
+/// Each name after `->`, from a function's parameters to its body, but for what it only borrows: a
+/// function that hands back `&Credential` made nothing.
 fn returned_names(tokens: &[String], start: usize, this_type: Option<&String>) -> Vec<String> {
     let mut found = Vec::new();
     let mut brackets = 0;
@@ -602,20 +931,28 @@ fn returned_names(tokens: &[String], start: usize, this_type: Option<&String>) -
             ")" | "]" => brackets -= 1,
             "{" | ";" | "where" if brackets == 0 => break,
             ">" if brackets == 0 && tokens[i - 1] == "-" => past_arrow = true,
-            "Self" if past_arrow => found.extend(this_type.cloned()),
-            name if past_arrow && is_name(name) => found.push(name.to_string()),
-            _ => {}
+            _ if !past_arrow || !is_name(token) || is_borrowed(tokens, i) => {}
+            "Self" => found.extend(this_type.cloned()),
+            name => found.push(name.to_string()),
         }
     }
     found
 }
 
-/// Each name in a function's body, which a declaration does not have.
-fn body_names(tokens: &[String], start: usize) -> Vec<String> {
+/// Is the type at this token behind a `&`, past `mut` or a lifetime, whose quote `scan` drops?
+fn is_borrowed(tokens: &[String], at: usize) -> bool {
+    let is_ref = |back: usize| at.checked_sub(back).is_some_and(|i| tokens[i] == "&");
+    is_ref(1) || is_ref(2) || (tokens[at - 1] == "mut" && is_ref(3))
+}
+
+/// Each name in a function's body, which a declaration does not have, and each it calls on nothing or on
+/// itself: `prepare()` and `self.prepare()`, where `id.process()` may be any type's.
+fn body_names(tokens: &[String], start: usize) -> (Vec<String>, Vec<String>) {
     let mut found = Vec::new();
+    let mut calls = Vec::new();
     let mut brackets = 0;
     let mut depth = 0;
-    for token in tokens.iter().skip(start) {
+    for (i, token) in tokens.iter().enumerate().skip(start) {
         match token.as_str() {
             "(" | "[" => brackets += 1,
             ")" | "]" => brackets -= 1,
@@ -627,9 +964,21 @@ fn body_names(tokens: &[String], start: usize) -> Vec<String> {
                     break;
                 }
             }
-            name if depth > 0 && is_name(name) => found.push(name.to_string()),
+            name if depth > 0 && is_name(name) => {
+                found.push(name.to_string());
+                // `PlatformKey::generate` and `key = random_bytes(32)` say it across two names.
+                let then = tokens.get(i + 2).filter(|then| is_name(then));
+                if let (Some("::" | "." | "="), Some(then)) = (tokens.get(i + 1).map(String::as_str), then) {
+                    found.push(format!("{name}_{then}"));
+                }
+                let on_another = matches!(tokens[i - 1].as_str(), "." | "::")
+                    && !matches!(tokens[i.saturating_sub(2)].as_str(), "self" | "Self");
+                if tokens.get(i + 1).is_some_and(|next| next == "(") && !on_another {
+                    calls.push(name.to_string());
+                }
+            }
             _ => {}
         }
     }
-    found
+    (found, calls)
 }
