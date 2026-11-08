@@ -4,7 +4,8 @@
 # (core-proofs/open_marks.py). This hands Verus each core crate as it stands, with its real dependencies, so
 # every function in a `verus!` mark is proved as the release build compiles it, and a planted bug in one fails
 # here. What a function promises is pinned in core-proofs/promises.txt, so that no proof passes by promising
-# less: a change there needs Sesh's words. A trust escape in a mark, or Verus's own, is refused.
+# less: a slice that promises more pins it again, and promising less needs Sesh's words. A trust escape in a mark,
+# or Verus's own, is refused.
 #
 # It prints what is proved, and each crate's proof lands in slices: what C-12 names that has no proof yet, it
 # prints as not yet, and promises/held.txt holds the row until none is left.
@@ -161,8 +162,8 @@ echo "trusted base: every part C-12 names has its reason in $base"
 # What C-12 names that no Verus proof here holds yet. A line leaves when the proof that holds it lands, and
 # promises/held.txt holds the row until none is left.
 cat <<'NOT_YET'
-not yet: the step past its transition: what an expression means, and the rule checks in one_move
-not yet: the commit path: what the step leaves on its way into a commit record
+not yet: the step past its transition and its checks: what an expression means, and that generate_checks makes a check of every rule it should
+not yet: the commit path past the step, the record and the seam's timers: commit_move around them, how a row spells a record, and the fold that reads the log back
 not yet: that the checker's Rust applies exactly the rule table: apply.rs, arith.rs, schema.rs and table.rs
 not yet: that the explorer's Rust does the search Lean proves, and that its coverage claim is exactly true
 not yet: the translation from an app to its logic questions: no Rust builds them yet, and the Lean half is held by checks/49-lean-translation
