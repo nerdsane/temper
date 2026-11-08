@@ -100,6 +100,16 @@ pub const STAMP_NAMES: [&str; 2] = ["created", "updated"];
 /// it, and no app may declare it, so nothing an app writes can read as such a change.
 pub const OUTSIDE_CHANGE_RECORD: &str = "kernel_outside_change";
 
+/// The field of such a record that says which change it is.
+pub const OUTSIDE_CHANGE_FIELD: &str = "change";
+
+/// The field of such a record that holds a blob's hash and size.
+pub const OUTSIDE_BLOB_FIELD: &str = "blob";
+
+/// What a kernel commit's `action` says, since no action of an app made it. The kernel writes it, and no app
+/// may declare it, so nothing an app runs can read as a commit of the kernel's own.
+pub const KERNEL_COMMIT_ACTION: &str = "kernel_commit";
+
 impl Record {
     pub fn field(&self, name: &Name) -> Option<&Field> {
         self.fields.iter().find(|field| field.name == *name)
