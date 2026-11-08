@@ -4,10 +4,11 @@
 //!
 //! A wake crosses the network, so the network's faults reach it: frames lost, late, repeated and out of
 //! order, a split, and a live holder replaced. Each node sets a timer on an actor of its own, each actor
-//! unloads, nothing else asks for it, and every timer must run.
+//! unloads, nothing else asks for it, and every timer must run. A scanner whose clock has crept ahead can
+//! take every actor over with no wake leaving it, so this runs two seeds and asks one wake of the pair.
 use crate::Ending;
 use crate::sample::Sample;
-use crate::workload::ending;
+use crate::workload::folded;
 use std::collections::BTreeSet;
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Scenario, Sim, World};
 
@@ -72,25 +73,40 @@ fn scripted(seed: u64, checks: &mut Delivered) -> Result<Sim<Sample>, Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    let mut checks = Delivered::default();
-    let sim = match scripted(seed, &mut checks) {
-        Ok(sim) => sim,
-        Err(failure) => return Ending::failed(failure.trace, failure.message),
-    };
-    let never: Vec<&String> = checks.set.iter().filter(|actor| !checks.fired.contains(*actor)).collect();
-    let last = if checks.set.len() < ACTORS.len() {
-        Err(format!("only {:?} had a timer's setting answered: nothing tested", checks.set))
-    } else if !never.is_empty() {
-        Err(format!(
-            "timers set and answered that never ran: {never:?}, in {} ms",
-            sim.world().elapsed_ms()
-        ))
-    } else if checks.unloaded.is_empty() {
-        Err("no actor unloaded before its timer: nothing tested".to_owned())
-    } else if checks.wakes == 0 {
-        Err("no wake crossed the network: nothing tested".to_owned())
-    } else {
-        Ok(())
-    };
-    ending(&sim, None, last)
+    let mut hashes = vec![];
+    let mut wakes = 0;
+    for seed in [seed, seed + 1] {
+        let mut checks = Delivered::default();
+        let sim = match scripted(seed, &mut checks) {
+            Ok(sim) => sim,
+            Err(failure) => {
+                hashes.push(failure.trace);
+                return Ending::failed(folded(&hashes), failure.message);
+            }
+        };
+        hashes.push(sim.trace_hash());
+        let never: Vec<&String> = checks
+            .set
+            .iter()
+            .filter(|actor| !checks.fired.contains(*actor))
+            .collect();
+        if checks.set.len() < ACTORS.len() {
+            let set = &checks.set;
+            let message = format!("only {set:?} had a timer's setting answered: nothing tested");
+            return Ending::failed(folded(&hashes), message);
+        }
+        if !never.is_empty() {
+            let ms = sim.world().elapsed_ms();
+            let message = format!("timers set and answered that never ran: {never:?}, in {ms} ms");
+            return Ending::failed(folded(&hashes), message);
+        }
+        if checks.unloaded.is_empty() {
+            return Ending::failed(folded(&hashes), "no actor unloaded before its timer: nothing tested");
+        }
+        wakes += checks.wakes;
+    }
+    if wakes == 0 {
+        return Ending::failed(folded(&hashes), "no wake crossed the network: nothing tested");
+    }
+    Ending::passed(folded(&hashes))
 }

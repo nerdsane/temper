@@ -6,7 +6,7 @@
 //! whether it arrived, and it needs none: the entry stays, a later scan sends another wake, and the timer
 //! runs on its owner, which stayed up throughout.
 use super::wake_scripted::{
-    Watch, WATCHED_MS, frames_held_back, knows_the_way, scan_at_the_minute, timer_set_on, up_to_the_minute,
+    WATCHED_MS, Watch, frames_held_back, knows_the_way, scan_at_the_minute, timer_set_on, up_to_the_minute,
 };
 use crate::Ending;
 use crate::sample::Sample;
@@ -37,11 +37,17 @@ pub fn run(seed: u64) -> Ending {
         Ok(sim) => sim,
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };
-    let lost = sim.landed().get(&FaultKind::MessageLost).map_or(0, |landed| landed.times);
+    let lost = sim
+        .landed()
+        .get(&FaultKind::MessageLost)
+        .map_or(0, |landed| landed.times);
     let last = if !checks.answered {
         Err("the timer's setting was never answered: nothing tested".to_owned())
     } else if lost == 0 {
-        Err(format!("no wake's frame was lost, of {:?}: nothing tested", checks.wakes))
+        Err(format!(
+            "no wake's frame was lost, of {:?}: nothing tested",
+            checks.wakes
+        ))
     } else if !checks.fired_on.contains(&OWNER) {
         Err(format!(
             "a wake was lost and in {} ms the timer ran on {:?}, and not on its owner, node {OWNER}",

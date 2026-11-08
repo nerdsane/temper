@@ -48,3 +48,5 @@ scenario=wake_lost_on_its_way_leaves_the_entry seed=0 commit=46e5ee41446598ef176
 scenario=timer_is_delivered_through_network_faults seed=0 commit=46e5ee41446598ef176633cb66b094459f739387 assertion=timers set and answered that never ran: ["t1", "t2"], in 12277422 ms
 
 The first four failed because the wake they watch does not exist there, and their later assertions, that the timer still runs, are the ones the code they wait for has to meet. At the same commit timer_is_delivered_while_set failed on seeds 2, 31, 43 and 108 of 0 to 299, and passed on seeds 66 and 163, which the schedule had moved on from since they were recorded.
+
+timer_is_delivered_through_network_faults came to run two seeds and ask one wake of the pair, once a scanner whose clock had crept ahead was seen to take every actor over with no wake leaving it. That form ran again on the same runtime, with its seed 0 failing as above, and failed on all of seeds 0 to 49.

@@ -8,7 +8,7 @@
 //! timer. Nothing else asks for the actor.
 use super::scripted::node_2_creeps_past_node_1;
 use super::wake_scripted::{
-    ACTOR, IDLE_MS, Watch, WATCHED_MS, knows_the_way, scan_at_the_minute, timer_set_on, up_to_the_minute,
+    ACTOR, IDLE_MS, WATCHED_MS, Watch, knows_the_way, scan_at_the_minute, timer_set_on, up_to_the_minute,
 };
 use crate::Ending;
 use crate::sample::Sample;
@@ -45,10 +45,7 @@ pub fn run(seed: u64) -> Ending {
     let last = if !checks.answered {
         Err("the timer's setting was never answered: nothing tested".to_owned())
     } else if !checks.unloaded_from.contains(&FIRST_OWNER) || !checks.unloaded_from.contains(&NEXT_OWNER) {
-        Err(format!(
-            "unloaded only from {:?}: nothing tested",
-            checks.unloaded_from
-        ))
+        Err(format!("unloaded only from {:?}: nothing tested", checks.unloaded_from))
     } else if !moved {
         Err(format!(
             "restored only on {:?}, so ownership never moved: nothing tested",

@@ -6,7 +6,7 @@
 //! On the others it comes long after, when the timer has run and its entry has gone. Either way the timer
 //! runs on its owner, no other node loads the actor, and the copy's only cost is a load of the owner's.
 use super::wake_scripted::{
-    ACTOR, Watch, WATCHED_MS, frames_held_back, knows_the_way, scan_at_the_minute, timer_set_on, up_to_the_minute,
+    ACTOR, WATCHED_MS, Watch, frames_held_back, knows_the_way, scan_at_the_minute, timer_set_on, up_to_the_minute,
 };
 use crate::Ending;
 use crate::sample::Sample;
@@ -43,8 +43,16 @@ pub fn run(seed: u64) -> Ending {
         Ok(sim) => sim,
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };
-    let twice = sim.landed().get(&FaultKind::MessageDuplicated).map_or(0, |landed| landed.times);
-    let strangers: Vec<u64> = checks.restored_on.iter().copied().filter(|node| *node != OWNER).collect();
+    let twice = sim
+        .landed()
+        .get(&FaultKind::MessageDuplicated)
+        .map_or(0, |landed| landed.times);
+    let strangers: Vec<u64> = checks
+        .restored_on
+        .iter()
+        .copied()
+        .filter(|node| *node != OWNER)
+        .collect();
     let last = if !checks.answered {
         Err("the timer's setting was never answered: nothing tested".to_owned())
     } else if twice == 0 {
