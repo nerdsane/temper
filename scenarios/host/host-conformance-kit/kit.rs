@@ -110,7 +110,9 @@ impl ActorMachine for KitActor {
     }
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         if timer.name == OUTBOX_TIMER {
-            for (key, kept) in txn.list(OUTBOX_PREFIX)? {
+            let kept_messages = txn.list(OUTBOX_PREFIX)?;
+            let any = !kept_messages.is_empty();
+            for (key, kept) in kept_messages {
                 let id = ids(&[(key.clone(), vec![])]).first().copied();
                 let kept = String::from_utf8_lossy(&kept).into_owned();
                 let (Some(id), Some((to, me))) = (id, kept.split_once(' ')) else {
@@ -118,12 +120,10 @@ impl ActorMachine for KitActor {
                 };
                 txn.send(to, id, arrive(id, me));
             }
-            txn.set_timer(
-                OUTBOX_TIMER,
-                txn.now() + OUTBOX_RESEND_MS,
-                &0_u64.to_be_bytes(),
-                OUTBOX_RETRIES,
-            )?;
+            if any {
+                let resend_at = txn.now() + OUTBOX_RESEND_MS;
+                txn.set_timer(OUTBOX_TIMER, resend_at, &0_u64.to_be_bytes(), OUTBOX_RETRIES)?;
+            }
         }
         self.0.on_timer(timer, txn)
     }
