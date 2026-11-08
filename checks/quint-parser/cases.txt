@@ -161,6 +161,76 @@ module m { val x = val y = 1 }
 // ---- case
 module m { val x = val y: int -> [1] }
 // ---- case
+module m { val x = val y = a [b] val z: List[int] = 1 }
+// ---- case
+module m {
+  type State = { total: int }
+  pure def f(s: State): (int, int) =
+    val b = s.total
+    (b, 1)
+  pure val XS: List[int] = [1]
+}
+// ---- case
+module m { val x = val y = a - b val z: List[int] = 1 }
+// ---- case
+module m { val x = val y = a (b) val z: T[int] = 1 }
+// ---- case
+module m { val x = val y = from (match z { | A => 1 }) pure val _x(): List[a] = (b, from, c) => [as => ()] ; }
+// ---- case
+module m { val x = val y = a [b] val z: T[int, str] = 1 val w: Set[a::T] = 2 }
+// ---- case
+module m { assume _ = val { from, c } = run from: T[m::T, T, m::T] = 0 ; true -[,] + { _x: y => 1 } }
+// ---- case
+module m { val x = val y: T [a] = 1 }
+// ---- case
+module m { val x = val y: T [a] = 1 z }
+// ---- case
+module m { val x = val y: T [a] = 1 val z = 2 y }
+// ---- case
+module m { val x = val y: T [int] = 1 }
+// ---- case
+module m { val x = val y: T [a, b] [c] }
+// ---- case
+module m { val x = val y: T [a] - c }
+// ---- case
+module m { val x = val y: T -> U [a] [b] }
+// ---- case
+module m { val x = def f(a: int): T [b] [c] }
+// ---- case
+module m { val x = val y: T [b] val z = val w: T [b] c }
+// ---- case
+module m { val x = val y: Set [a] [c] }
+// ---- case
+module m { val x = val y: Set [a, b] [c] }
+// ---- case
+module m { val x = val y: T (a) }
+// ---- case
+module m { val x = val y: T (a) b c }
+// ---- case
+module m { val x = val y = a (b) val z = val w = a (b) and c }
+// ---- case
+module m { val x = val y = a and }
+// ---- case
+module m { val x = val y = val z = a and b }
+// ---- case
+module m { val x = val y = match (a) { A => 1 } }
+// ---- case
+module m { val x = val y = match (a) { A => 1 } z }
+// ---- case
+module m { val x = match val y = a and { b } { c => 1 } { A => 2 } }
+// ---- case
+module m { val x = match val y = a and { b } { A => 2 } }
+// ---- case
+module m { val x = val y = a [b] import A }
+// ---- case
+module m { val x = match }
+// ---- case
+module m { val x = and => 1 val y = and' = 1 }
+// ---- case
+module m { val x = a + b = c }
+// ---- case
+module m { val x = val y = 1 2 = 3 }
+// ---- case
 module m { import A import A.b import A.* import A as B import A.b from "./p" import A.* from "./p" import A as B from "./p" import C from "./p" }
 // ---- case
 module m { export A export A.b export A.* export A as B }
@@ -317,6 +387,10 @@ module m { // a comment
      comment */ val x = 1 /* another */ }
 // ---- case
 module m { /* never ends val x = 1 }
+// ---- case
+module m { val x = 1 } /*/
+// ---- case
+module m { val x = 1 } /* ends */
 // ---- case
 module m { val x = 1 } // no newline at the end
 // ---- case
