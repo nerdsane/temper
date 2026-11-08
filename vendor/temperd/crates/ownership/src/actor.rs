@@ -53,7 +53,7 @@ impl Ownership {
                 self.hit(P::PeerLeaseInvalid);
                 self.unload(actor, "invalid peer lease");
             }
-            Ok(Some((lease, _))) => {
+            Ok(Some((lease, _))) if lease.expires_ms > now.wall_ms => {
                 self.hit(P::PeerLeaseLive);
                 self.actors.remove(&actor);
                 self.out.push(Effect::Route {
