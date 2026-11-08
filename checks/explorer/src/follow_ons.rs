@@ -452,19 +452,15 @@ fn a_false_send_under_a_limit(log: &mut Log) {
         );
         let moves = run_with(&no_limits()).tried;
         let (mut cut_before, mut cut_after) = (0, 0);
-        for ninth in 1..9 {
+        for budget in (2..).map(|power| 1_u64 << power).take_while(|budget| *budget < moves) {
             let report = run_with(&SearchLimits {
-                max_states: Count(moves * ninth / 9),
+                max_states: Count(budget),
                 ..no_limits()
             });
             match &report.ending {
                 Ending::SendRefused(run) if ends_refused(&claims, &run.start, &run.moves) => cut_after += 1,
-                Ending::RanOutOfBudget(_) | Ending::AssignmentsPastBudget { .. } if report.refused_sends.is_empty() => {
-                    cut_before += 1;
-                }
-                other => {
-                    log.check(false, format!("{at}: cut short at {ninth} ninths, it ended {other:?}"));
-                }
+                Ending::RanOutOfBudget(_) if report.refused_sends.is_empty() => cut_before += 1,
+                other => log.check(false, format!("{at}: with a budget of {budget}, it ended {other:?}")),
             }
         }
         log.check(
