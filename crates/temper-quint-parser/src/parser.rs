@@ -5,35 +5,35 @@
 //! variable, a repeated record field and a second spread. What names resolve to, what a type means and
 //! which of these forms S-IR-02 refuses are for the skin to say, from the tree.
 //!
-//! One thing takes care. A definition in front of an expression owes a body, and that body can open with
-//! a token that could also go on with the definition: in `val x = a [b] c` the `[b]` indexes `a`, but in
-//! `val x = a [b]` with nothing after it, `[b]` is the body. Quint looks as far ahead as it needs to, so
-//! this parser reads on as if the token went on, keeps each such place as a `candidate` while a body is
-//! owed, and when a body turns out to be missing it marks the latest place as an `exit` and reads that one
-//! definition again. Each mark goes in once and only the definition holding it is read again, so the
-//! work stays in proportion to the file and no input can make it grow past that.
+//! One thing takes care: Quint's grammar lets a file be read more than one way. A definition in front of an
+//! expression owes a body, and that body can open with a token that could also go on with what stands before
+//! it. In `val x = a [b] c` the `[b]` indexes `a`, but in `val x = a [b]` with nothing after it, `[b]` is the
+//! body. Quint's parser looks as far ahead as it needs to, past the end of the declaration if it has to, and
+//! weighs each reading by its grammar alone. Of the readings that get to the end of the file it takes the one
+//! its grammar lists first. Only then does it complain of what it has read, which can be a form its grammar
+//! holds only to complain of it: `a = b`, a reserved word used as a name, `T(a)`. So `val x = val y: T[a] = 1`
+//! is refused for its `=`, since `T` then the body `[a] = 1` comes before `T[a]` and needs nothing after it.
 //!
-//! Two corners of that are not as Quint reads them, since Quint's prediction weighs readings this does
-//! not try, and `checks/49-quint-parser` holds no case of either, nor a file or case with a definition in
-//! front of an expression that has no `=`.
+//! This parser gets to that reading by trying them in that order. A token with more than one reading is a
+//! decision, which `reading` answers, and a definition's type, its expression and the module it is in say what
+//! their decisions are by asking there. A reading that can't go on is a dead end, and `read_again` then takes
+//! the next reading of the latest decision that has one left, and reads again from the definition or the
+//! declaration holding it. What Quint complains of after reading is a `fault`, which doesn't stop a reading and
+//! refuses the file only if that reading turns out to be the file's. Once brackets close, what they hold keeps
+//! its reading, since no other reading of it could change what comes after them.
 //!
-//! The first needs only one such definition, whose type ends in `T [b]`, in a file that parses either way
-//! at that bracket. Quint takes the bracket as the opening of the body, and this takes it as the type's. So
-//! `val x = val y: T [a, b] [c]` is `y: T` with body `[a, b][c]` in Quint and `y: T[a, b]` with body `[c]`
-//! here. `val x = def f(a: int): T [b] [c]`, `val x = val y: T -> U [a] [b]`, `val x = val y: T [a] - c` and
-//! `val x = val y: T [b] val z = val w: T [b] c`, at its first `[b]`, all part the same way.
-//!
-//! The second needs a definition in front of an expression and a second one after it that can also be read
-//! as owing a body. In `val x = val y = a (b) val z = val w = a (b) and c`, Quint also weighs `and` as a
-//! name, and refuses the file for that, where this accepts it.
+//! So the first reading costs one pass over the file, and all that come after it share
+//! `QUINT_TOKENS_READ_AGAIN`, past which the file is refused for that, whatever Quint makes of it (S-TENANT-06).
+//! A file people write needs a small part of it, and that is the one place this parser can part from Quint.
+//! `checks/49-quint-parser` holds both parsers to the same accept or refuse and the same tree.
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::limits::{Below, DepthLeft, RECURSION};
+use temper_ir::limits::{Below, Count, DepthLeft, QUINT_TOKENS_READ_AGAIN, RECURSION};
 
 use crate::error::{ParseError, ParseErrorKind, Wanted};
 use crate::lexer::{Token, TokenKind, read_tokens};
@@ -47,15 +47,43 @@ use crate::syntax::{
 /// Reads one Quint file into its tree, or refuses it at its first error.
 pub fn parse(text: &str) -> Result<Spec<'_>, ParseError> {
     let tokens = read_tokens(text)?;
-    let parser = Parser {
+    let mut parser = Parser {
         text,
         tokens,
         position: 0,
-        candidates: Vec::new(),
-        exits: BTreeSet::new(),
+        reads: 0,
+        decisions: Vec::new(),
+        taken: BTreeMap::new(),
+        faults: Vec::new(),
+        furthest: None,
         type_variables: Vec::new(),
     };
-    parser.spec()
+    let refused = match parser.spec() {
+        Ok(spec) => match parser.faults.first() {
+            Some(fault) => *fault,
+            None => return Ok(spec),
+        },
+        Err(dead) => parser.reported(dead),
+    };
+    Err(ParseError::at(text, refused.offset, refused.kind))
+}
+
+/// Why a reading can't stand, or stands refused, at a byte of the file. Its line and column take a walk over
+/// the file, so only the refusal the file gets has them, once at the end.
+#[derive(Clone, Copy)]
+struct Refusal {
+    offset: usize,
+    kind: ParseErrorKind,
+}
+
+impl Refusal {
+    /// Is it the file's refusal whatever other readings there are?
+    fn is_final(&self) -> bool {
+        matches!(
+            self.kind,
+            ParseErrorKind::TooDeep(_) | ParseErrorKind::TooMuchReadingAgain(_)
+        )
+    }
 }
 
 /// How tightly an operator holds its operands, loosest first. An operator goes on only if it holds at
@@ -69,6 +97,7 @@ enum Binding {
     Iff,
     Or,
     And,
+    SingleEqual,
     Comparison,
     Sum,
     Product,
@@ -249,6 +278,72 @@ fn ends_declaration(kind: TokenKind) -> bool {
         )
 }
 
+/// Where an expression stands, which says what can end it once no body is owed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// Inside brackets, or in another place one token ends, whichever other readings there are.
+    Brackets,
+    /// Between `match` and its `{`.
+    Scrutinee,
+    /// In a declaration, which the next declaration can end.
+    Module,
+}
+
+/// What has to come after an expression.
+#[derive(Clone, Copy)]
+struct Follow {
+    /// A definition in front of this expression owes a body, and nothing has to come between the end of
+    /// this expression and that body.
+    owes_body: bool,
+    place: Place,
+}
+
+impl Follow {
+    const BRACKETS: Self = Self {
+        owes_body: false,
+        place: Place::Brackets,
+    };
+    const SCRUTINEE: Self = Self {
+        owes_body: false,
+        place: Place::Scrutinee,
+    };
+    const MODULE: Self = Self {
+        owes_body: false,
+        place: Place::Module,
+    };
+
+    /// With nothing more owed, does this token end the place?
+    fn ended_by(self, kind: TokenKind) -> bool {
+        match self.place {
+            Place::Brackets => matches!(
+                kind,
+                TokenKind::RightParen
+                    | TokenKind::RightBracket
+                    | TokenKind::RightBrace
+                    | TokenKind::Comma
+                    | TokenKind::Else
+                    | TokenKind::Pipe
+            ),
+            Place::Scrutinee => kind == TokenKind::LeftBrace,
+            Place::Module => kind == TokenKind::Semicolon || ends_declaration(kind),
+        }
+    }
+}
+
+/// A token with more than one reading, and how many.
+#[derive(Clone, Copy)]
+struct Decision {
+    at: usize,
+    readings: usize,
+}
+
+/// Where a definition or a declaration starts, so that it can be read again from there.
+#[derive(Clone, Copy)]
+struct Start {
+    position: usize,
+    faults: usize,
+}
+
 /// The reading of a parenthesis after a definition's name.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ParameterShape {
@@ -264,10 +359,16 @@ struct Parser<'text> {
     text: &'text str,
     tokens: Vec<Token>,
     position: usize,
-    /// Where a definition's expression could have ended, in order, while it owes a body.
-    candidates: Vec<usize>,
-    /// The candidates that a missing body showed did end it.
-    exits: BTreeSet<usize>,
+    /// How many tokens have been read, over every reading.
+    reads: u64,
+    /// The decisions of the reading so far, in order, but those inside brackets that have closed.
+    decisions: Vec<Decision>,
+    /// Which reading to take of a token, where that is not its first.
+    taken: BTreeMap<usize, usize>,
+    /// What the reading so far is refused for, if it turns out to be the file's.
+    faults: Vec<Refusal>,
+    /// The dead end furthest into the file, which is the one to tell the author of.
+    furthest: Option<Refusal>,
     /// The type variables the current declaration's types have named.
     type_variables: Vec<Name<'text>>,
 }
@@ -304,6 +405,7 @@ impl<'text> Parser<'text> {
 
     fn advance(&mut self) {
         self.position = after(self.position);
+        self.reads = self.reads.saturating_add(1);
     }
 
     fn accept(&mut self, kind: TokenKind) -> bool {
@@ -314,7 +416,7 @@ impl<'text> Parser<'text> {
         found
     }
 
-    fn require(&mut self, kind: TokenKind) -> Result<Token, ParseError> {
+    fn require(&mut self, kind: TokenKind) -> Result<Token, Refusal> {
         let token = self.token();
         if token.kind != kind {
             return Err(self.unexpected(Wanted::Token(kind)));
@@ -323,15 +425,20 @@ impl<'text> Parser<'text> {
         Ok(token)
     }
 
-    fn fail_at(&self, offset: usize, kind: ParseErrorKind) -> ParseError {
-        ParseError::at(self.text, offset, kind)
+    fn fail_at(&self, offset: usize, kind: ParseErrorKind) -> Refusal {
+        Refusal { offset, kind }
     }
 
-    fn fail(&self, kind: ParseErrorKind) -> ParseError {
+    fn fail(&self, kind: ParseErrorKind) -> Refusal {
         self.fail_at(self.token().start, kind)
     }
 
-    fn unexpected(&self, wanted: Wanted) -> ParseError {
+    /// What Quint complains of once it has read a form. The reading goes on.
+    fn fault(&mut self, offset: usize, kind: ParseErrorKind) {
+        self.faults.push(self.fail_at(offset, kind));
+    }
+
+    fn unexpected(&self, wanted: Wanted) -> Refusal {
         self.fail(ParseErrorKind::Unexpected {
             found: self.kind(),
             wanted,
@@ -347,7 +454,7 @@ impl<'text> Parser<'text> {
         self.accept(close)
     }
 
-    fn too_deep(&self, reached: LimitReached) -> ParseError {
+    fn too_deep(&self, reached: LimitReached) -> Refusal {
         self.fail(ParseErrorKind::TooDeep(reached))
     }
 
@@ -364,14 +471,100 @@ impl<'text> Parser<'text> {
         Span { start, end }
     }
 
+    // ---- readings ----
+
+    /// Which of a token's readings to take, the first until a dead end says otherwise. An expression asks
+    /// again each time it hands the token to the one around it.
+    fn reading(&mut self, at: usize, readings: usize) -> usize {
+        if self.decisions.last().is_none_or(|last| last.at != at) {
+            self.decisions.push(Decision { at, readings });
+        }
+        self.taken.get(&at).copied().unwrap_or(0)
+    }
+
+    /// Does what stands here go on with this token, which a body owed here could also open with? Quint's
+    /// grammar lists going on first.
+    fn goes_on(&mut self, at: usize, owes_body: bool) -> bool {
+        !owes_body || self.reading(at, 2) == 0
+    }
+
+    /// The refusal to tell of this dead end: where the readings got furthest, or a fault of the last one if
+    /// that comes first, as the author reads the file.
+    fn reported(&self, dead: Refusal) -> Refusal {
+        if dead.is_final() {
+            return dead;
+        }
+        let furthest = self.furthest.filter(|furthest| furthest.offset > dead.offset);
+        let dead = furthest.unwrap_or(dead);
+        let fault = self.faults.first().copied();
+        fault.filter(|fault| fault.offset < dead.offset).unwrap_or(dead)
+    }
+
+    /// After a dead end: takes the next reading of the latest decision since `since` that has one left, and
+    /// sets this parser and these items back to the one holding it, to read on from there. With no such
+    /// decision the dead end stands, for what is around these items to answer.
+    fn read_again<T>(
+        &mut self,
+        dead: Refusal,
+        since: usize,
+        starts: &mut Vec<Start>,
+        items: &mut Vec<T>,
+    ) -> Result<(), Refusal> {
+        if dead.is_final() {
+            return Err(dead);
+        }
+        if self.furthest.is_none_or(|furthest| furthest.offset < dead.offset) {
+            self.furthest = Some(dead);
+        }
+        let at = loop {
+            let Some(decision) = self.decisions.get(since..).and_then(<[Decision]>::last).copied() else {
+                return Err(dead);
+            };
+            let next = self.taken.get(&decision.at).copied().unwrap_or(0).saturating_add(1);
+            if next < decision.readings {
+                self.taken.insert(decision.at, next);
+                break decision.at;
+            }
+            self.taken.remove(&decision.at);
+            self.decisions.pop();
+        };
+        // Whatever comes after this token is decided afresh.
+        self.taken.split_off(&after(at));
+        let read = u64::try_from(self.tokens.len()).unwrap_or(u64::MAX);
+        if let Err(reached) = QUINT_TOKENS_READ_AGAIN.within(Count(self.reads.saturating_sub(read))) {
+            let offset = self.reported(dead).offset;
+            return Err(self.fail_at(offset, ParseErrorKind::TooMuchReadingAgain(reached)));
+        }
+        let holding = starts.iter().rposition(|start| start.position <= at).unwrap_or(0);
+        let Some(start) = starts.get(holding).copied() else {
+            return Err(dead);
+        };
+        starts.truncate(holding);
+        items.truncate(holding);
+        self.position = start.position;
+        self.faults.truncate(start.faults);
+        // Those from here on are met again as it reads.
+        while self.decisions.last().is_some_and(|last| last.at >= start.position) {
+            self.decisions.pop();
+        }
+        Ok(())
+    }
+
+    fn start(&self) -> Start {
+        Start {
+            position: self.position,
+            faults: self.faults.len(),
+        }
+    }
+
     /// Items with commas between them up to `close`, which is taken too. There is at least one, and a
     /// comma after the last only if `trailing` says so.
     fn items_until<T>(
         &mut self,
         close: TokenKind,
         trailing: bool,
-        mut item: impl FnMut(&mut Self) -> Result<T, ParseError>,
-    ) -> Result<Vec<T>, ParseError> {
+        mut item: impl FnMut(&mut Self) -> Result<T, Refusal>,
+    ) -> Result<Vec<T>, Refusal> {
         let mut items = Vec::new();
         loop {
             items.push(item(self)?);
@@ -397,19 +590,18 @@ impl<'text> Parser<'text> {
         }
     }
 
-    fn identifier(&mut self) -> Result<Name<'text>, ParseError> {
+    fn identifier(&mut self) -> Result<Name<'text>, Refusal> {
         let token = self.token();
         if is_reserved(token.kind) {
-            return Err(self.fail(ParseErrorKind::ReservedName(token.kind)));
-        }
-        if !is_name(token.kind) {
+            self.fault(token.start, ParseErrorKind::ReservedName(token.kind));
+        } else if !is_name(token.kind) {
             return Err(self.unexpected(Wanted::Name));
         }
         self.advance();
         Ok(self.name_of(token))
     }
 
-    fn qualified_name(&mut self) -> Result<QualifiedName<'text>, ParseError> {
+    fn qualified_name(&mut self) -> Result<QualifiedName<'text>, Refusal> {
         let first = self.identifier()?;
         let mut rest = Vec::new();
         while self.accept(TokenKind::DoubleColon) {
@@ -419,17 +611,17 @@ impl<'text> Parser<'text> {
     }
 
     /// A name that can't take a qualifier: a field, a variant label.
-    fn plain_name(&mut self) -> Result<Name<'text>, ParseError> {
+    fn plain_name(&mut self) -> Result<Name<'text>, Refusal> {
         let name = self.qualified_name()?;
-        match name.as_plain() {
-            Some(plain) => Ok(*plain),
-            None => Err(self.fail_at(name.first.span.start, ParseErrorKind::QualifiedWherePlain)),
+        if name.as_plain().is_none() {
+            self.fault(name.first.span.start, ParseErrorKind::QualifiedWherePlain);
         }
+        Ok(name.first)
     }
 
     /// A name, or `and`, `or`, `iff`, `implies` or `leadsTo` taken as one: what a definition or a call can
     /// name, and what can follow a dot.
-    fn operator_name(&mut self) -> Result<QualifiedName<'text>, ParseError> {
+    fn operator_name(&mut self) -> Result<QualifiedName<'text>, Refusal> {
         let token = self.token();
         let is_operator = matches!(
             token.kind,
@@ -445,7 +637,7 @@ impl<'text> Parser<'text> {
         })
     }
 
-    fn binder(&mut self) -> Result<Binder<'text>, ParseError> {
+    fn binder(&mut self) -> Result<Binder<'text>, Refusal> {
         let token = self.token();
         if token.kind == TokenKind::Hole {
             self.advance();
@@ -498,7 +690,7 @@ impl<'text> Parser<'text> {
 
     // ---- a file ----
 
-    fn spec(mut self) -> Result<Spec<'text>, ParseError> {
+    fn spec(&mut self) -> Result<Spec<'text>, Refusal> {
         let first = self.token();
         let mut hashbang = None;
         if self.accept(TokenKind::Hashbang) {
@@ -537,7 +729,7 @@ impl<'text> Parser<'text> {
         docs
     }
 
-    fn module(&mut self) -> Result<Module<'text>, ParseError> {
+    fn module(&mut self) -> Result<Module<'text>, Refusal> {
         let docs = self.doc_lines();
         let start = self.token().start;
         if self.kind() != TokenKind::Module {
@@ -547,9 +739,17 @@ impl<'text> Parser<'text> {
         let name = self.qualified_name()?;
         self.require(TokenKind::LeftBrace)?;
         let mut declarations = Vec::new();
+        let mut starts = Vec::new();
+        let since = self.decisions.len();
         while !self.accept(TokenKind::RightBrace) {
-            declarations.push(self.declaration()?);
+            starts.push(self.start());
+            match self.declaration() {
+                Ok(declaration) => declarations.push(declaration),
+                Err(dead) => self.read_again(dead, since, &mut starts, &mut declarations)?,
+            }
         }
+        self.decisions.truncate(since);
+        self.taken.clear();
         Ok(Module {
             docs,
             name,
@@ -558,7 +758,7 @@ impl<'text> Parser<'text> {
         })
     }
 
-    fn declaration(&mut self) -> Result<Declaration<'text>, ParseError> {
+    fn declaration(&mut self) -> Result<Declaration<'text>, Refusal> {
         self.type_variables.clear();
         let docs = self.doc_lines();
         let start = self.token().start;
@@ -579,7 +779,7 @@ impl<'text> Parser<'text> {
             self.advance();
             let name = self.binder()?;
             self.require(TokenKind::Equal)?;
-            let condition = self.expression(Binding::Any, false, depth)?;
+            let condition = self.expression(Binding::Any, Follow::MODULE, depth)?;
             DeclarationKind::Assumption { name, condition }
         } else if here == TokenKind::Type {
             self.type_definition()?
@@ -588,7 +788,7 @@ impl<'text> Parser<'text> {
         } else if here == TokenKind::Export {
             self.export()?
         } else if starts_definition(here) {
-            DeclarationKind::Definition(self.definition(false, depth)?)
+            DeclarationKind::Definition(self.definition(Follow::MODULE, depth)?)
         } else {
             return Err(self.unexpected(Wanted::Declaration));
         };
@@ -601,7 +801,7 @@ impl<'text> Parser<'text> {
 
     // ---- imports and exports ----
 
-    fn source(&mut self) -> Result<Option<StringLiteral<'text>>, ParseError> {
+    fn source(&mut self) -> Result<Option<StringLiteral<'text>>, Refusal> {
         if !self.accept(TokenKind::From) {
             return Ok(None);
         }
@@ -610,7 +810,7 @@ impl<'text> Parser<'text> {
     }
 
     /// `.x`, `.*` or `as n`, if any.
-    fn selection(&mut self) -> Result<Selection<'text>, ParseError> {
+    fn selection(&mut self) -> Result<Selection<'text>, Refusal> {
         if self.accept(TokenKind::Dot) {
             if self.accept(TokenKind::Star) {
                 return Ok(Selection::Everything);
@@ -627,7 +827,7 @@ impl<'text> Parser<'text> {
         Ok(Selection::Module { alias })
     }
 
-    fn import(&mut self) -> Result<DeclarationKind<'text>, ParseError> {
+    fn import(&mut self) -> Result<DeclarationKind<'text>, Refusal> {
         self.require(TokenKind::Import)?;
         let module = self.qualified_name()?;
         if self.accept(TokenKind::LeftParen) {
@@ -636,7 +836,7 @@ impl<'text> Parser<'text> {
             let overrides = self.items_until(TokenKind::RightParen, true, |parser| {
                 let name = parser.qualified_name()?;
                 parser.require(TokenKind::Equal)?;
-                let value = parser.expression(Binding::Any, false, below.child())?;
+                let value = parser.expression(Binding::Any, Follow::BRACKETS, below.child())?;
                 Ok(Override { name, value })
             })?;
             let mut alias = None;
@@ -663,7 +863,7 @@ impl<'text> Parser<'text> {
         }))
     }
 
-    fn export(&mut self) -> Result<DeclarationKind<'text>, ParseError> {
+    fn export(&mut self) -> Result<DeclarationKind<'text>, Refusal> {
         self.require(TokenKind::Export)?;
         let module = self.qualified_name()?;
         let selection = self.selection()?;
@@ -673,27 +873,26 @@ impl<'text> Parser<'text> {
     // ---- type definitions ----
 
     /// The rules Quint holds a type definition to while it builds its tree.
-    fn refuse_lower_case_type_name(&self, name: &QualifiedName<'text>) -> Result<(), ParseError> {
+    fn refuse_lower_case_type_name(&mut self, name: &QualifiedName<'text>) {
         let last = name.last();
         if last.text.starts_with(|c: char| c.is_ascii_lowercase()) {
-            return Err(self.fail_at(last.span.start, ParseErrorKind::LowerCaseTypeName));
-        }
-        Ok(())
-    }
-
-    fn refuse_unbound_type_variables(&self, head: &TypeHead<'text>) -> Result<(), ParseError> {
-        let is_declared = |variable: &Name<'text>| head.parameters.iter().any(|name| name.text == variable.text);
-        match self.type_variables.iter().find(|variable| !is_declared(variable)) {
-            Some(unbound) => Err(self.fail_at(unbound.span.start, ParseErrorKind::UnboundTypeVariable)),
-            None => Ok(()),
+            self.fault(last.span.start, ParseErrorKind::LowerCaseTypeName);
         }
     }
 
-    fn type_definition(&mut self) -> Result<DeclarationKind<'text>, ParseError> {
+    fn refuse_unbound_type_variables(&mut self, head: &TypeHead<'text>) {
+        let declared: BTreeSet<&str> = head.parameters.iter().map(|name| name.text).collect();
+        let unbound = self.type_variables.iter().find(|name| !declared.contains(name.text));
+        if let Some(offset) = unbound.map(|name| name.span.start) {
+            self.fault(offset, ParseErrorKind::UnboundTypeVariable);
+        }
+    }
+
+    fn type_definition(&mut self) -> Result<DeclarationKind<'text>, Refusal> {
         self.require(TokenKind::Type)?;
         let name = self.qualified_name()?;
         if !matches!(self.kind(), TokenKind::Equal | TokenKind::LeftBracket) {
-            self.refuse_lower_case_type_name(&name)?;
+            self.refuse_lower_case_type_name(&name);
             return Ok(DeclarationKind::AbstractType { name });
         }
         let mut parameters = Vec::new();
@@ -728,7 +927,7 @@ impl<'text> Parser<'text> {
                     break;
                 }
             }
-            self.refuse_unbound_type_variables(&head)?;
+            self.refuse_unbound_type_variables(&head);
             return Ok(DeclarationKind::SumType { head, variants });
         }
         if name_end.is_some() && ends_declaration(after_name) {
@@ -736,16 +935,16 @@ impl<'text> Parser<'text> {
             return Ok(DeclarationKind::BareTypeName { head, target });
         }
         let aliased = self.type_expression(TypeBinding::Any, false, DepthLeft::of(RECURSION))?;
-        self.refuse_lower_case_type_name(&head.name)?;
-        self.refuse_unbound_type_variables(&head)?;
+        self.refuse_lower_case_type_name(&head.name);
+        self.refuse_unbound_type_variables(&head);
         Ok(DeclarationKind::TypeAlias { head, aliased })
     }
 
     // ---- types ----
 
     /// One type. A chain of `->` and `=>` spends a level per link, so the tree stays shallow. `tail` says
-    /// the type ends a definition with no `=` that owes a body, so the body could open right after it.
-    fn type_expression(&mut self, floor: TypeBinding, tail: bool, depth: DepthLeft) -> Result<Type<'text>, ParseError> {
+    /// the type ends the signature of a definition that owes a body, so the body could open right after it.
+    fn type_expression(&mut self, floor: TypeBinding, tail: bool, depth: DepthLeft) -> Result<Type<'text>, Refusal> {
         let below = depth.deeper().map_err(|reached| self.too_deep(reached))?;
         let start = self.token().start;
         let token = self.token();
@@ -814,44 +1013,42 @@ impl<'text> Parser<'text> {
             TypeKind::Record(Row { fields, rest })
         } else if is_name(token.kind) || is_reserved(token.kind) {
             let name = self.qualified_name()?;
-            if self.kind() == TokenKind::LeftParen && !tail {
-                return Err(self.fail(ParseErrorKind::ParenthesesOnTypeApplication));
-            }
             let open = self.position;
-            let arguments = if self.kind() == TokenKind::LeftBracket {
-                self.type_arguments(open, tail, below.child())
-            } else {
-                Ok(None)
-            };
-            match arguments? {
-                Some(mut arguments) => {
+            let any_type = |parser: &mut Self| parser.type_expression(TypeBinding::Any, false, below.child());
+            if self.kind() == TokenKind::LeftParen && self.takes_arguments(open, false, tail) {
+                self.fault(self.token().start, ParseErrorKind::ParenthesesOnTypeApplication);
+                self.advance();
+                self.items_until(TokenKind::RightParen, false, any_type)?;
+                TypeKind::Named(name)
+            } else if self.kind() == TokenKind::LeftBracket {
+                let is_collection =
+                    matches!(token.kind, TokenKind::SetWord | TokenKind::ListWord) && name.as_plain().is_some();
+                let holds_one = is_collection && self.token().group.commas == 0;
+                if self.takes_arguments(open, holds_one, tail) {
+                    self.advance();
+                    let mut arguments = self.items_until(TokenKind::RightBracket, false, any_type)?;
                     let is_map = name.as_plain().is_some_and(|plain| plain.text == "Map");
                     if is_map && matches!(arguments.as_slice(), [_, _]) {
-                        return Err(self.fail_at(start, ParseErrorKind::MapTypeApplication));
+                        self.fault(start, ParseErrorKind::MapTypeApplication);
                     }
-                    let holds_one = matches!(token.kind, TokenKind::SetWord | TokenKind::ListWord)
-                        && name.as_plain().is_some()
-                        && arguments.len() == 1;
-                    if holds_one && let Some(element) = arguments.pop() {
-                        if token.kind == TokenKind::SetWord {
-                            TypeKind::Set(Box::new(element))
-                        } else {
-                            TypeKind::List(Box::new(element))
-                        }
+                    let element = if is_collection && arguments.len() == 1 {
+                        arguments.pop()
                     } else {
-                        TypeKind::Application {
+                        None
+                    };
+                    match element {
+                        Some(element) if token.kind == TokenKind::SetWord => TypeKind::Set(Box::new(element)),
+                        Some(element) => TypeKind::List(Box::new(element)),
+                        None => TypeKind::Application {
                             constructor: name,
                             arguments,
-                        }
+                        },
                     }
+                } else {
+                    self.name_as_type(token.kind, name)
                 }
-                None => match name.as_plain().filter(|_| token.kind == TokenKind::LowerName) {
-                    Some(variable) => {
-                        self.type_variables.push(*variable);
-                        TypeKind::Variable(*variable)
-                    }
-                    None => TypeKind::Named(name),
-                },
+            } else {
+                self.name_as_type(token.kind, name)
             }
         } else {
             return Err(self.unexpected(Wanted::Type));
@@ -896,40 +1093,24 @@ impl<'text> Parser<'text> {
         Ok(left)
     }
 
-    /// `[a, b]` after a type's name, taken, or `None` if a body owed after the type opens here instead.
-    /// While one is owed, what can't be read as types is that body, and a missing body shows it later.
-    fn type_arguments(
-        &mut self,
-        open: usize,
-        tail: bool,
-        depth: DepthLeft,
-    ) -> Result<Option<Vec<Type<'text>>>, ParseError> {
-        let below = depth.deeper().map_err(|reached| self.too_deep(reached))?;
-        if tail && self.exits.contains(&open) {
-            return Ok(None);
-        }
-        let variables_before = self.type_variables.len();
-        self.advance();
-        let arguments = self.items_until(TokenKind::RightBracket, false, |parser| {
-            parser.type_expression(TypeBinding::Any, false, below.child())
-        });
-        match arguments {
-            Ok(arguments) => {
-                if tail {
-                    self.candidates.push(open);
-                }
-                Ok(Some(arguments))
+    /// Do the brackets after a type's name hold its arguments? Where a body is owed they could open it instead.
+    /// Quint's grammar lists `Set[a]` and `List[a]` before the name alone, and the name alone before `T[a]`, so
+    /// `val x = val y: T [a] [b]` has the body `[a][b]`.
+    fn takes_arguments(&mut self, open: usize, arguments_first: bool, tail: bool) -> bool {
+        !tail || (self.reading(open, 2) == 0) == arguments_first
+    }
+
+    fn name_as_type(&mut self, written: TokenKind, name: QualifiedName<'text>) -> TypeKind<'text> {
+        match name.as_plain().filter(|_| written == TokenKind::LowerName) {
+            Some(variable) => {
+                self.type_variables.push(*variable);
+                TypeKind::Variable(*variable)
             }
-            Err(_) if tail => {
-                self.position = open;
-                self.type_variables.truncate(variables_before);
-                Ok(None)
-            }
-            Err(error) => Err(error),
+            None => TypeKind::Named(name),
         }
     }
 
-    fn row_variable(&mut self) -> Result<Name<'text>, ParseError> {
+    fn row_variable(&mut self) -> Result<Name<'text>, Refusal> {
         let variable = self.identifier()?;
         self.type_variables.push(variable);
         Ok(variable)
@@ -939,7 +1120,7 @@ impl<'text> Parser<'text> {
 
     /// One definition. At the top of a module it owes nothing after it. In front of an expression it owes
     /// a body, so its own expression could end wherever that body could start.
-    fn definition(&mut self, owes_body: bool, depth: DepthLeft) -> Result<Definition<'text>, ParseError> {
+    fn definition(&mut self, follow: Follow, depth: DepthLeft) -> Result<Definition<'text>, Refusal> {
         let below = depth.deeper().map_err(|reached| self.too_deep(reached))?;
         let start = self.token().start;
         let qualifier = self.qualifier()?;
@@ -947,7 +1128,7 @@ impl<'text> Parser<'text> {
         if can_destructure && matches!(self.kind(), TokenKind::LeftParen | TokenKind::LeftBrace) {
             let pattern = self.pattern()?;
             self.require(TokenKind::Equal)?;
-            let value = self.expression(Binding::Any, owes_body, below.child())?;
+            let value = self.expression(Binding::Any, follow, below.child())?;
             self.accept(TokenKind::Semicolon);
             return Ok(Definition::Destructuring(Destructuring {
                 pure: qualifier == Qualifier::PureVal,
@@ -957,10 +1138,10 @@ impl<'text> Parser<'text> {
             }));
         }
         let name = self.operator_name()?;
-        let signature = self.signature(owes_body, &below)?;
+        let signature = self.signature(follow.owes_body, &below)?;
         let mut body = None;
         if self.accept(TokenKind::Equal) {
-            body = Some(self.expression(Binding::Any, owes_body, below.child())?);
+            body = Some(self.expression(Binding::Any, follow, below.child())?);
         }
         self.accept(TokenKind::Semicolon);
         Ok(Definition::Operator(OperatorDefinition {
@@ -972,7 +1153,7 @@ impl<'text> Parser<'text> {
         }))
     }
 
-    fn qualifier(&mut self) -> Result<Qualifier, ParseError> {
+    fn qualifier(&mut self) -> Result<Qualifier, Refusal> {
         if self.accept(TokenKind::Pure) {
             let qualifier = if self.kind() == TokenKind::Val {
                 Qualifier::PureVal
@@ -992,7 +1173,7 @@ impl<'text> Parser<'text> {
         Ok(*qualifier)
     }
 
-    fn pattern(&mut self) -> Result<Pattern<'text>, ParseError> {
+    fn pattern(&mut self) -> Result<Pattern<'text>, Refusal> {
         if self.accept(TokenKind::LeftBrace) {
             let names = self.items_until(TokenKind::RightBrace, false, Self::plain_name)?;
             return Ok(Pattern::Record(names));
@@ -1039,26 +1220,17 @@ impl<'text> Parser<'text> {
     }
 
     /// The parameters and annotation after a definition's name. A parenthesis here may be no parameters
-    /// at all: in `val x (y)` it can be the body of `x`, a definition with no `=`. Quint counts that reading
-    /// even before an `=`, where it ends in a refusal for writing `(y) = 1`, so this does too.
-    fn signature(&mut self, owes_body: bool, below: &Below) -> Result<Signature<'text>, ParseError> {
+    /// at all: in `val x (y)` it can open the body owed after `x`, a definition with no `=`. Quint counts that
+    /// reading even before an `=`, where it ends in a refusal for writing `(y) = 1`, so this does too.
+    fn signature(&mut self, owes_body: bool, below: &Below) -> Result<Signature<'text>, Refusal> {
         let open = self.position;
         let mut parameters = Vec::new();
         if self.kind() == TokenKind::LeftParen {
             let shape = self.parameter_shape(open);
-            let group = self.token().group;
-            let after = group.close.map_or(TokenKind::End, |close| self.kind_at(after(close)));
-            let reads_as_expression = group.commas != 1 || !group.trailing_comma;
-            let could_be_body =
-                shape == ParameterShape::Plain && owes_body && after != TokenKind::Colon && reads_as_expression;
             if shape == ParameterShape::Annotated {
                 return self.annotated_signature(owes_body, below);
             }
-            let is_exit = could_be_body && self.exits.contains(&open);
-            if shape == ParameterShape::Plain && !is_exit {
-                if could_be_body {
-                    self.candidates.push(open);
-                }
+            if shape == ParameterShape::Plain && self.goes_on(open, owes_body) {
                 self.advance();
                 if !self.accept(TokenKind::RightParen) {
                     parameters = self.items_until(TokenKind::RightParen, true, Self::binder)?;
@@ -1072,7 +1244,7 @@ impl<'text> Parser<'text> {
         Ok(Signature::Plain { parameters, annotation })
     }
 
-    fn annotated_signature(&mut self, owes_body: bool, below: &Below) -> Result<Signature<'text>, ParseError> {
+    fn annotated_signature(&mut self, owes_body: bool, below: &Below) -> Result<Signature<'text>, Refusal> {
         self.require(TokenKind::LeftParen)?;
         let parameters = self.items_until(TokenKind::RightParen, true, |parser| {
             let binder = parser.binder()?;
@@ -1087,98 +1259,43 @@ impl<'text> Parser<'text> {
 
     // ---- expressions ----
 
-    /// Can the token here start a body? Quint reads `{ |` and `{}` as no expression at all.
-    fn at_expression(&self) -> bool {
-        let kind = self.kind();
-        let next = self.next_kind();
-        if matches!(kind, TokenKind::LeftBrace) {
-            return !matches!(next, TokenKind::Pipe | TokenKind::RightBrace);
-        }
-        if matches!(kind, TokenKind::And | TokenKind::Or) {
-            return matches!(next, TokenKind::LeftBrace | TokenKind::LeftParen);
-        }
-        if matches!(kind, TokenKind::Iff | TokenKind::Implies | TokenKind::LeadsTo) {
-            return next == TokenKind::LeftParen;
-        }
-        if matches!(kind, TokenKind::All | TokenKind::Any) {
-            return next == TokenKind::LeftBrace;
-        }
-        if kind == TokenKind::Hole {
-            return next == TokenKind::FatArrow;
-        }
-        is_name(kind)
-            || matches!(
-                kind,
-                TokenKind::Integer
-                    | TokenKind::Boolean
-                    | TokenKind::Text
-                    | TokenKind::Minus
-                    | TokenKind::LeftParen
-                    | TokenKind::LeftBracket
-                    | TokenKind::If
-                    | TokenKind::Match
-            )
-    }
-
     /// Definitions and then the body they owe, however many: `val a = 1 val b = 2 a + b`. See the top of
-    /// this file for what happens when a body is missing.
-    fn definitions_then_body(&mut self, tail: bool, depth: DepthLeft) -> Result<ExprKind<'text>, ParseError> {
+    /// this file for what happens at a dead end.
+    fn definitions_then_body(&mut self, follow: Follow, depth: DepthLeft) -> Result<ExprKind<'text>, Refusal> {
         let below = depth.deeper().map_err(|reached| self.too_deep(reached))?;
-        let candidates_before = self.candidates.len();
+        let since = self.decisions.len();
+        let owing = Follow {
+            owes_body: true,
+            ..follow
+        };
         let mut definitions = Vec::new();
         let mut starts = Vec::new();
         loop {
-            starts.push(self.position);
-            definitions.push(self.definition(true, below.child())?);
-            if starts_definition(self.kind()) {
-                continue;
-            }
-            if self.at_expression() {
-                break;
-            }
-            let latest = self
-                .candidates
-                .len()
-                .checked_sub(1)
-                .filter(|last| *last >= candidates_before);
-            let Some(candidate) = latest.and_then(|last| self.candidates.get(last).copied()) else {
-                return Err(self.unexpected(Wanted::Expression));
+            starts.push(self.start());
+            let dead = match self.definition(owing, below.child()) {
+                Ok(definition) => {
+                    definitions.push(definition);
+                    if starts_definition(self.kind()) {
+                        continue;
+                    }
+                    match self.expression(Binding::Any, follow, below.child()) {
+                        Ok(_) if !follow.owes_body && !follow.ended_by(self.kind()) => {
+                            self.unexpected(Wanted::EndOfExpression)
+                        }
+                        Ok(body) => {
+                            if !follow.owes_body && follow.place == Place::Brackets {
+                                self.decisions.truncate(since);
+                            }
+                            let body = Box::new(body);
+                            return Ok(ExprKind::Let { definitions, body });
+                        }
+                        Err(dead) => dead,
+                    }
+                }
+                Err(dead) => dead,
             };
-            self.exits.insert(candidate);
-            let holding = starts.iter().rposition(|start| *start <= candidate).unwrap_or(0);
-            let restart = starts.get(holding).copied().unwrap_or(candidate);
-            starts.truncate(holding);
-            definitions.truncate(holding);
-            self.candidates.retain(|earlier| *earlier < restart);
-            self.position = restart;
+            self.read_again(dead, since, &mut starts, &mut definitions)?;
         }
-        let body = Box::new(self.expression(Binding::Any, tail, below.child())?);
-        if !tail {
-            self.candidates.truncate(candidates_before);
-        }
-        Ok(ExprKind::Let { definitions, body })
-    }
-
-    /// Does `open`, a parenthesis after a name, hold a call's arguments? Not if `=>` follows it, or if
-    /// a missing body has shown it to be that body. While a body is owed it could be that body, unless
-    /// it is `(,)` or `(a,)`, which only a call can hold.
-    fn call_fits(&mut self, open: usize, tail: bool) -> bool {
-        let group = self.token_at(open).group;
-        let Some(close) = group.close else {
-            return true;
-        };
-        if self.kind_at(after(close)) == TokenKind::FatArrow {
-            return false;
-        }
-        if tail {
-            if self.exits.contains(&open) {
-                return false;
-            }
-            if group.commas != 1 || !group.trailing_comma {
-                self.candidates.push(open);
-            }
-        }
-        true
     }
 
     /// Does `{` at this token open a record?
@@ -1193,50 +1310,12 @@ impl<'text> Parser<'text> {
                 .is_some_and(|end| self.kind_at(end) == TokenKind::Colon)
     }
 
-    /// May this infix operator take what follows it? The operators that can also start an expression
-    /// are the ones to ask about: `a - b`, `a and { b }` and `a and (b)` read as a body while one is owed.
-    fn infix_goes_on(&mut self, at: usize, kind: TokenKind, tail: bool) -> bool {
-        let next = after(at);
-        let opened = self.token_at(next).group;
-        let could_be_body = match (kind, self.kind_at(next)) {
-            (TokenKind::Minus, _) => true,
-            (TokenKind::And | TokenKind::Or, TokenKind::LeftBrace) => {
-                if self.opens_record(next) {
-                    false
-                } else if opened.commas > 0 {
-                    return false;
-                } else {
-                    self.kind_at(after(next)) != TokenKind::RightBrace
-                }
-            }
-            (
-                TokenKind::And | TokenKind::Or | TokenKind::Iff | TokenKind::Implies | TokenKind::LeadsTo,
-                TokenKind::LeftParen,
-            ) => {
-                if opened.commas == 1 && opened.trailing_comma {
-                    return false;
-                }
-                let lambda_follows = opened
-                    .close
-                    .is_some_and(|close| self.kind_at(after(close)) == TokenKind::FatArrow);
-                !lambda_follows
-            }
-            _ => false,
-        };
-        if tail && could_be_body {
-            self.candidates.push(at);
-        }
-        true
-    }
-
-    /// One expression, and the operators that go on from it as far as `floor` lets them. `tail` says a
-    /// definition in front of this expression owes a body, and nothing has to come between the end of
-    /// this expression and that body. A chain such as `a.b.c` spends a level per link, so the tree stays
-    /// shallow.
-    fn expression(&mut self, floor: Binding, tail: bool, depth: DepthLeft) -> Result<Expr<'text>, ParseError> {
+    /// One expression, and the operators that go on from it as far as `floor` lets them. A chain such as
+    /// `a.b.c` spends a level per link, so the tree stays shallow.
+    fn expression(&mut self, floor: Binding, follow: Follow, depth: DepthLeft) -> Result<Expr<'text>, Refusal> {
         let below = depth.deeper().map_err(|reached| self.too_deep(reached))?;
         let start = self.token().start;
-        let kind = self.primary(tail, below.child())?;
+        let kind = self.primary(follow, below.child())?;
         let mut left = Expr {
             kind,
             span: self.span_from(start),
@@ -1244,23 +1323,17 @@ impl<'text> Parser<'text> {
         let mut spine = below;
         loop {
             let at = self.position;
-            if tail && self.exits.contains(&at) {
-                break;
-            }
             let here = self.kind();
             let kind = if here == TokenKind::Dot {
                 self.advance();
                 let name = self.operator_name()?;
                 let open = self.position;
-                let has_arguments = self.kind() == TokenKind::LeftParen
-                    && !self.token().group.trailing_comma
-                    && self.call_fits(open, tail);
-                if has_arguments {
+                if self.kind() == TokenKind::LeftParen && self.goes_on(open, follow.owes_body) {
                     self.advance();
                     let mut arguments = Vec::new();
                     if !self.accept(TokenKind::RightParen) {
                         arguments = self.items_until(TokenKind::RightParen, false, |parser| {
-                            parser.expression(Binding::Any, false, spine.child())
+                            parser.expression(Binding::Any, Follow::BRACKETS, spine.child())
                         })?;
                     }
                     ExprKind::MethodCall {
@@ -1283,30 +1356,50 @@ impl<'text> Parser<'text> {
             } else if here == TokenKind::LeftBracket {
                 let group = self.token().group;
                 let is_empty = self.next_kind() == TokenKind::RightBracket;
-                if group.commas > 0 || is_empty {
+                if group.commas > 0 || is_empty || !self.goes_on(at, follow.owes_body) {
                     break;
                 }
-                if tail {
-                    self.candidates.push(at);
-                }
                 self.advance();
-                let index = self.expression(Binding::Any, false, spine.child())?;
+                let index = self.expression(Binding::Any, Follow::BRACKETS, spine.child())?;
                 self.require(TokenKind::RightBracket)?;
                 ExprKind::Index {
                     list: Box::new(left),
                     index: Box::new(index),
                 }
             } else if here == TokenKind::Equal {
-                return Err(self.fail(ParseErrorKind::SingleEqualInExpression));
+                if Binding::SingleEqual < floor {
+                    break;
+                }
+                self.fault(self.token().start, ParseErrorKind::SingleEqualInExpression);
+                self.advance();
+                let right = self.expression(Binding::Comparison, follow, spine.child())?;
+                ExprKind::Binary {
+                    operator: BinaryOperator::Equal,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                }
             } else {
                 let Some((operator, holds, right_floor)) = infix(here) else {
                     break;
                 };
-                if holds < floor || !self.infix_goes_on(at, here, tail) {
+                if holds < floor {
+                    break;
+                }
+                // Each of these can also open a body: `-a`, `and { a }`, `iff(a, b)`, `and` read as a name.
+                let opens_too = matches!(
+                    here,
+                    TokenKind::Minus
+                        | TokenKind::And
+                        | TokenKind::Or
+                        | TokenKind::Iff
+                        | TokenKind::Implies
+                        | TokenKind::LeadsTo
+                );
+                if opens_too && !self.goes_on(at, follow.owes_body) {
                     break;
                 }
                 self.advance();
-                let right = self.expression(right_floor, tail, spine.child())?;
+                let right = self.expression(right_floor, follow, spine.child())?;
                 ExprKind::Binary {
                     operator,
                     left: Box::new(left),
@@ -1349,18 +1442,31 @@ impl<'text> Parser<'text> {
     }
 
     /// `x => e`, or `(x, y) => e`, whose parameters and arrow the caller has found by looking ahead.
-    fn lambda_body(&mut self, tail: bool, depth: DepthLeft) -> Result<Box<Expr<'text>>, ParseError> {
+    fn lambda_body(&mut self, follow: Follow, depth: DepthLeft) -> Result<Box<Expr<'text>>, Refusal> {
         let below = depth.deeper().map_err(|reached| self.too_deep(reached))?;
         self.require(TokenKind::FatArrow)?;
-        Ok(Box::new(self.expression(Binding::Any, tail, below.child())?))
+        Ok(Box::new(self.expression(Binding::Any, follow, below.child())?))
     }
 
     /// The expression that starts here, before any operator goes on from it.
-    fn primary(&mut self, tail: bool, depth: DepthLeft) -> Result<ExprKind<'text>, ParseError> {
+    fn primary(&mut self, follow: Follow, depth: DepthLeft) -> Result<ExprKind<'text>, Refusal> {
         let below = depth.deeper().map_err(|reached| self.too_deep(reached))?;
         let token = self.token();
-        let any_expression = |parser: &mut Self| parser.expression(Binding::Any, false, below.child());
+        let any_expression = |parser: &mut Self| parser.expression(Binding::Any, Follow::BRACKETS, below.child());
         let here = token.kind;
+        let next = self.next_kind();
+        // Quint's grammar lists `match(a)` first, then the match, then `match` as a name, and refuses the first
+        // and the last for using the word. Before a `{` only a body could make the first stand.
+        let mut reads_match = false;
+        let mut may_call = true;
+        if here == TokenKind::Match {
+            let after_call = self.token_at(after(self.position)).group.close.map(after);
+            let call_first = next == TokenKind::LeftParen
+                && (follow.owes_body || after_call.is_none_or(|at| self.kind_at(at) != TokenKind::LeftBrace));
+            let taken = self.reading(self.position, 2_usize.saturating_add(usize::from(call_first)));
+            reads_match = taken == usize::from(call_first);
+            may_call = call_first && taken == 0;
+        }
         if here == TokenKind::Integer {
             self.advance();
             Ok(ExprKind::Integer(self.integer(token)))
@@ -1372,7 +1478,7 @@ impl<'text> Parser<'text> {
             Ok(ExprKind::Text(self.string_literal(token)))
         } else if here == TokenKind::Minus {
             self.advance();
-            let operand = self.expression(Binding::Negation, tail, below.child())?;
+            let operand = self.expression(Binding::Negation, follow, below.child())?;
             Ok(ExprKind::Negate(Box::new(operand)))
         } else if matches!(here, TokenKind::All | TokenKind::Any) {
             self.advance();
@@ -1383,7 +1489,10 @@ impl<'text> Parser<'text> {
             } else {
                 ExprKind::Any(items)
             })
-        } else if matches!(here, TokenKind::And | TokenKind::Or) && self.next_kind() == TokenKind::LeftBrace {
+        } else if matches!(here, TokenKind::And | TokenKind::Or)
+            && next == TokenKind::LeftBrace
+            && self.goes_on(after(self.position), follow.owes_body)
+        {
             self.advance();
             self.advance();
             let items = self.items_until(TokenKind::RightBrace, true, any_expression)?;
@@ -1392,42 +1501,32 @@ impl<'text> Parser<'text> {
             } else {
                 ExprKind::OrBlock(items)
             })
-        } else if matches!(
-            here,
-            TokenKind::And | TokenKind::Or | TokenKind::Iff | TokenKind::Implies | TokenKind::LeadsTo
-        ) {
-            if self.next_kind() != TokenKind::LeftParen {
-                self.advance();
-                return Err(self.unexpected(Wanted::OperatorForm));
-            }
-            let operator = self.operator_name()?;
-            self.call(operator, any_expression)
         } else if here == TokenKind::If {
             let mut branches = Vec::new();
             loop {
                 self.require(TokenKind::If)?;
                 self.require(TokenKind::LeftParen)?;
-                let condition = self.expression(Binding::Any, false, below.child())?;
+                let condition = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
                 self.require(TokenKind::RightParen)?;
-                let then = self.expression(Binding::Any, false, below.child())?;
+                let then = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
                 self.require(TokenKind::Else)?;
                 branches.push(IfBranch { condition, then });
                 if self.kind() != TokenKind::If {
                     break;
                 }
             }
-            let otherwise = Box::new(self.expression(Binding::Any, tail, below.child())?);
+            let otherwise = Box::new(self.expression(Binding::Any, follow, below.child())?);
             Ok(ExprKind::If { branches, otherwise })
-        } else if here == TokenKind::Match {
+        } else if reads_match {
             self.advance();
-            let scrutinee = Box::new(self.expression(Binding::Any, false, below.child())?);
+            let scrutinee = Box::new(self.expression(Binding::Any, Follow::SCRUTINEE, below.child())?);
             self.require(TokenKind::LeftBrace)?;
             self.accept(TokenKind::Pipe);
             let mut arms = Vec::new();
             loop {
                 let pattern = self.arm_pattern()?;
                 self.require(TokenKind::FatArrow)?;
-                let body = self.expression(Binding::Any, false, below.child())?;
+                let body = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
                 arms.push(MatchArm { pattern, body });
                 if !self.accept(TokenKind::Pipe) {
                     break;
@@ -1443,7 +1542,7 @@ impl<'text> Parser<'text> {
                 if self.holds_only_binders(open) {
                     self.advance();
                     let parameters = self.items_until(TokenKind::RightParen, false, Self::binder)?;
-                    let body = self.lambda_body(tail, below.child())?;
+                    let body = self.lambda_body(follow, below.child())?;
                     return Ok(ExprKind::Lambda { parameters, body });
                 }
                 let inner = self.token_at(after(open)).group;
@@ -1459,7 +1558,7 @@ impl<'text> Parser<'text> {
                     self.advance();
                     let parameters = self.items_until(TokenKind::RightParen, false, Self::binder)?;
                     self.require(TokenKind::RightParen)?;
-                    let body = self.lambda_body(tail, below.child())?;
+                    let body = self.lambda_body(follow, below.child())?;
                     return Ok(ExprKind::TupleLambda { parameters, body });
                 }
             }
@@ -1467,7 +1566,7 @@ impl<'text> Parser<'text> {
             if self.accept(TokenKind::RightParen) {
                 return Ok(ExprKind::Unit);
             }
-            let first = self.expression(Binding::Any, false, below.child())?;
+            let first = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
             if self.accept(TokenKind::RightParen) {
                 return Ok(first.kind);
             }
@@ -1479,7 +1578,7 @@ impl<'text> Parser<'text> {
             let is_record = self.opens_record(self.position);
             self.advance();
             if !is_record {
-                let inner = self.expression(Binding::Any, false, below.child())?;
+                let inner = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
                 self.require(TokenKind::RightBrace)?;
                 return Ok(inner.kind);
             }
@@ -1489,17 +1588,17 @@ impl<'text> Parser<'text> {
             loop {
                 let at = self.token().start;
                 if self.accept(TokenKind::Spread) {
-                    let value = self.expression(Binding::Any, false, below.child())?;
+                    let value = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
                     if spread.is_some() {
-                        return Err(self.fail_at(at, ParseErrorKind::SecondSpread));
+                        self.fault(at, ParseErrorKind::SecondSpread);
                     }
                     spread = Some(Box::new(value));
                 } else {
                     let label = self.plain_name()?;
                     self.require(TokenKind::Colon)?;
-                    let value = self.expression(Binding::Any, false, below.child())?;
+                    let value = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
                     if !seen.insert(label.text) {
-                        return Err(self.fail_at(at, ParseErrorKind::RepeatedField));
+                        self.fault(at, ParseErrorKind::RepeatedField);
                     }
                     fields.push(RecordField { label, value });
                 }
@@ -1519,20 +1618,29 @@ impl<'text> Parser<'text> {
             }
             self.items_until(TokenKind::RightBracket, true, any_expression)
                 .map(ExprKind::List)
-        } else if here == TokenKind::Hole && self.next_kind() == TokenKind::FatArrow {
+        } else if here == TokenKind::Hole && next == TokenKind::FatArrow {
             let parameter = self.binder()?;
-            let body = self.lambda_body(tail, below.child())?;
+            let body = self.lambda_body(follow, below.child())?;
             Ok(ExprKind::Lambda {
                 parameters: vec![parameter],
                 body,
             })
         } else if starts_definition(here) {
-            self.definitions_then_body(tail, below.child())
+            self.definitions_then_body(follow, below.child())
         } else if is_name(here) || is_reserved(here) {
+            // `and(a)` is a call to the operator. Read as a name, as `and` is before a body, it is refused.
+            let is_operator = matches!(
+                here,
+                TokenKind::And | TokenKind::Or | TokenKind::Iff | TokenKind::Implies | TokenKind::LeadsTo
+            );
+            if is_operator && next == TokenKind::LeftParen && self.goes_on(after(self.position), follow.owes_body) {
+                let operator = self.operator_name()?;
+                return self.call(operator, any_expression);
+            }
             let name = self.qualified_name()?;
             let next = self.kind();
             if next == TokenKind::FatArrow {
-                let body = self.lambda_body(tail, below.child())?;
+                let body = self.lambda_body(follow, below.child())?;
                 Ok(ExprKind::Lambda {
                     parameters: vec![Binder::Named(name)],
                     body,
@@ -1540,9 +1648,9 @@ impl<'text> Parser<'text> {
             } else if next == TokenKind::Prime {
                 self.advance();
                 self.require(TokenKind::Equal)?;
-                let value = Box::new(self.expression(Binding::Comparison, tail, below.child())?);
+                let value = Box::new(self.expression(Binding::Comparison, follow, below.child())?);
                 Ok(ExprKind::Assign { variable: name, value })
-            } else if next == TokenKind::LeftParen && self.call_fits(self.position, tail) {
+            } else if may_call && next == TokenKind::LeftParen && self.goes_on(self.position, follow.owes_body) {
                 self.call(name, any_expression)
             } else {
                 Ok(ExprKind::Name(name))
@@ -1556,8 +1664,8 @@ impl<'text> Parser<'text> {
     fn call(
         &mut self,
         operator: QualifiedName<'text>,
-        item: impl FnMut(&mut Self) -> Result<Expr<'text>, ParseError>,
-    ) -> Result<ExprKind<'text>, ParseError> {
+        item: impl FnMut(&mut Self) -> Result<Expr<'text>, Refusal>,
+    ) -> Result<ExprKind<'text>, Refusal> {
         self.require(TokenKind::LeftParen)?;
         let arguments = if self.accept_empty(TokenKind::RightParen) {
             Vec::new()
@@ -1567,7 +1675,7 @@ impl<'text> Parser<'text> {
         Ok(ExprKind::Call { operator, arguments })
     }
 
-    fn arm_pattern(&mut self) -> Result<ArmPattern<'text>, ParseError> {
+    fn arm_pattern(&mut self) -> Result<ArmPattern<'text>, Refusal> {
         let token = self.token();
         if self.accept(TokenKind::Hole) {
             return Ok(ArmPattern::Wildcard(Span {
