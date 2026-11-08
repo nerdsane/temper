@@ -54,3 +54,16 @@ pub enum Cause {
     ModuleAnswer,
     EffectAnswer,
 }
+
+/// The cause a library condition names: a skin reads a cause by its word and can write none (S-IR-04).
+pub fn cause_named(word: &str) -> Option<Cause> {
+    match word {
+        "by_request" => Some(Cause::Request),
+        "by_timer" => Some(Cause::TimerFire),
+        "by_intent" => Some(Cause::IntentDelivery),
+        "by_message" => Some(Cause::Message),
+        "by_module_answer" => Some(Cause::ModuleAnswer),
+        "by_effect_answer" => Some(Cause::EffectAnswer),
+        _ => None,
+    }
+}
