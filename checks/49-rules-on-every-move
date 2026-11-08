@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Every move, a kernel move included, checks each safety rule whose reads stay inside its own actor, on the
+# exact next records the one step computes, with checks generated from the IR: the real generator and the
+# real step on fixture apps the real loader admits. For each rule, a move that breaks it is refused under
+# every cause with a reason naming the rule, each check's reads are compared with its rule's in the IR, and
+# no check can be written by hand or left out, as the compiler's own refusals show.
+# covers = ["S-VERIFY-06"]
+# route = "runtime"
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-ir -p temper-step -p temper-check || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=$debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    checks/one-step/rule_fixtures.rs || exit 2
+"$built/fixtures"
+# Nothing but the generator makes a check, and no table goes without its checks.
+for program in check_by_hand table_with_no_checks; do
+    if rustc --edition 2024 --emit=metadata --crate-type=lib -o "$built/program.rmeta" -L "dependency=$debug/deps" \
+        --extern "temper_ir=$debug/libtemper_ir.rlib" --extern "temper_step=$debug/libtemper_step.rlib" \
+        "checks/one-step/must-not-compile/$program.rs" 2>/dev/null; then
+        echo "rules-on-every-move: $program compiled: a check can be written by hand or left out"
+        exit 1
+    fi
+done
