@@ -51,15 +51,15 @@ fn round(sim: &mut Sim<KitActor>, checks: &mut Stale) -> RoundResult {
     if !arrived(checks, &target, taken) {
         return Ok(Ok(false));
     }
-    if let Some((position, writes)) = named(checks, &target).into_iter().find(|(_, writes)| writes.len() > 1) {
-        return Ok(Err(format!(
-            "position {position} of {actor} names two commits at the receiver: {writes:?}"
-        )));
-    }
     sim.apply(Step::Resume(node), checks)?;
     sim.drive(checks, |_| true, |_| false)?;
     let up = up_nodes(&sim.world());
     settle(sim, &up, checks, |checks| checks.ended.contains(&lost))?;
+    if let Some((position, writes)) = named(checks, &target).into_iter().find(|(_, writes)| writes.len() > 1) {
+        return Ok(Err(format!(
+            "position {position} of {actor} names two commits at the receiver: {writes:?}, and a takeover lost write {lost}"
+        )));
+    }
     if arrived(checks, &target, lost) {
         return Ok(Err(format!(
             "write {lost}'s message arrived, and its commit was never durable under an owner"
