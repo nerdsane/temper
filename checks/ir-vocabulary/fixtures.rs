@@ -1209,16 +1209,11 @@ fn action_breaks() -> Vec<Break> {
             what: "an opening action on a type with a field that has no initial value",
             change: |app| the_action(app, "Pay").sources = Sources::Opening(vec![name("Open")]),
             kind: Kind::Action,
-            problem: Problem::OpeningWithNoBlankValue(name("total")),
+            problem: Problem::OpeningWithNoBlankValue(name("status")),
         },
         Break {
             what: "an opening action with no source status",
-            change: |app| {
-                the_action(app, "Pay").sources = Sources::Opening(Vec::new());
-                for field in &mut app.records.iter_mut().find(|record| record.name == name("Order")).expect("the fixture has it").fields {
-                    field.initial.get_or_insert(Value::Bool(false));
-                }
-            },
+            change: |app| the_action(app, "Pay").sources = Sources::Opening(Vec::new()),
             kind: Kind::Action,
             problem: Problem::NoSourceStatus,
         },

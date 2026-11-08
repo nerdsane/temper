@@ -602,7 +602,7 @@ module line_record {
   import temper.* from "./temper"
 
   type LineId = Id
-  type Status = | Held
+  type Status = | Placed
   type Row = { status: Status, count: int }
   type Msg = NoMsgs
   type Ask = NoAsks
@@ -647,7 +647,7 @@ module cart_record {
     next: {
       ...v,
       self: { ...v.self, lines: v.self.lines + 1 },
-      line_record_rows: v.line_record_rows.put(child_id(v.id, i.part), { status: line_record::Held, count: 1 }),
+      line_record_rows: v.line_record_rows.put(child_id(v.id, i.part), { status: line_record::Placed, count: 1 }),
     },
     follow: [],
   }

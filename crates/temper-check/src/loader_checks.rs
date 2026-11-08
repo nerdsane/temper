@@ -835,16 +835,16 @@ fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> 
     let (Sources::Statuses(from) | Sources::Opening(from)) = &action.sources else {
         return Ok(());
     };
-    if matches!(action.sources, Sources::Opening(_))
-        && let Some(field) = record.fields.iter().find(|field| field.initial.is_none())
-    {
-        return refuse(kind, &action.name, Problem::OpeningWithNoBlankValue(field.name.clone()));
-    }
     refuse_if(from.is_empty(), kind, &action.name, Problem::NoSourceStatus)?;
     no_repeats(kind, from.iter())?;
     for status in from {
         let declared = record.statuses().is_some_and(|statuses| statuses.contains_key(status));
         must_declare(declared, kind, &action.name, status)?;
+    }
+    if matches!(action.sources, Sources::Opening(_))
+        && let Some(field) = record.fields.iter().find(|field| field.initial.is_none())
+    {
+        return refuse(kind, &action.name, Problem::OpeningWithNoBlankValue(field.name.clone()));
     }
     Ok(())
 }
