@@ -1,0 +1,202 @@
+//! `checks/49-one-log-schema` (S-LOG-04): who writes, as the compiler resolves it. A name can't say which
+//! `put` a call reaches, so clippy resolves each call in every target of every core and kernel crate, whatever
+//! it is imported as, under the settings this writes for itself.
+//!
+//! - An actor's rows: the only writes to one are the commit line, in the machine's file, and whatever the read
+//!   models' file does, whose rows the fixtures hold to what folding the log gives. The journal writer writes
+//!   a row of its own form, so nothing may call it, and nothing may take the runtime's transaction whole.
+//! - The host's one row writer is the seam's `put` and writes what it is given.
+//! - Files: only admission, for its verdict store and its scratch, and an author's bundle tool, which runs on
+//!   the author's own files, write through the I/O crate. The I/O crate's own writers are the two it has.
+//!
+//! What this can't see: bytes sent out through the egress door's client, which is door traffic to clippy and
+//! reaches whatever store a destination names (S-DOOR-01 holds the door); a read model that is not in rows;
+//! and a store a future crate writes by a path these settings don't name.
+//!
+//! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check could
+//! not run, as in `reading.rs`.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::path::Path;
+use std::process::{Command, ExitCode, Stdio};
+
+#[allow(dead_code)]
+#[path = "../../tools/temper-v2/src/structure/reading.rs"]
+mod reading;
+
+use reading::json::Json;
+use reading::{Result, finish, workspace};
+
+const REFUSED_CALL: &str = "clippy::disallowed_methods";
+const ROW_WRITE: &str = "temper_kernel::Txn::put";
+const JOURNAL_WRITER: &str = "temper_kernel::journal::JournalWriter::at";
+const RUNTIME_ROW_WRITE: &str = "temperd_execution::actor::Ctx::put";
+const RUNTIME_TRANSACTION: &str = "temperd_execution::actor::Ctx::with";
+const DURABLE_FILE: &str = "temper_io::write_durably";
+const PLAIN_FILE: &str = "temper_io::write_text";
+/// How the I/O crate writes a file, each with how many places may: what `write_text` and `write_durably` are.
+const IO_WRITERS: [(&str, usize); 4] = [
+    ("std::fs::write", 1),
+    ("std::fs::File::create", 1),
+    ("std::fs::rename", 1),
+    ("std::fs::OpenOptions::open", 0),
+];
+const COMMIT_FILE: &str = "crates/temper-kernel/src/commit.rs";
+/// The one line that appends to an actor's log, wherever in that file it stands: this commit's row at this
+/// commit's position. It takes both from the record, so it can write nothing else.
+const COMMIT_LINE: &str = "txn.put(&log_key(position), &commit.to_row()?)?;";
+const READ_MODELS_FILE: &str = "crates/temper-kernel/src/read_models.rs";
+const JOURNAL_FILE: &str = "crates/temper-kernel/src/journal.rs";
+const JOURNAL_LINE: &str = "self.txn.put(self.row, &view.encoded())";
+const HOST_FILE: &str = "crates/temper-host/src/lib.rs";
+const HOST_LINE: &str = "self.ctx.put(key, value).map_err(MachineError)";
+const IO_FILE: &str = "crates/temper-io/src/lib.rs";
+/// The crates that may write a file through the I/O crate.
+const FILE_WRITERS: [&str; 2] = ["crates/temper-admission/", "crates/temper-bundle/"];
+
+fn main() -> ExitCode {
+    finish("one-log-schema", check())
+}
+
+/// A call clippy refused.
+struct Found {
+    path: String,
+    file: String,
+    line: usize,
+}
+
+fn check() -> Result<Vec<String>> {
+    let built = env::args().nth(1).ok_or("usage: structure <directory to build in>")?;
+    let workspace = workspace()?;
+    let kernel = workspace.crates.iter().filter(|member| member.is_kernel());
+    let crates: Vec<String> = kernel.map(|member| member.name.clone()).collect();
+    let found = refused_calls(&workspace.root, &crates, Path::new(&built))?;
+
+    let mut broken = Vec::new();
+    let mut commit_lines = 0;
+    let mut io_writes: BTreeMap<&str, usize> = IO_WRITERS.iter().map(|(path, _)| (*path, 0)).collect();
+    for call in &found {
+        let text = fs::read_to_string(workspace.root.join(&call.file)).map_err(|e| format!("{}: {e}", call.file))?;
+        let line = text.lines().nth(call.line.saturating_sub(1)).unwrap_or_default().trim();
+        let at = format!("{}:{}: `{line}` calls {}", call.file, call.line, call.path);
+        let in_file = |file: &str| call.file == file;
+        match call.path.as_str() {
+            ROW_WRITE if in_file(COMMIT_FILE) && line == COMMIT_LINE => commit_lines += 1,
+            ROW_WRITE if in_file(READ_MODELS_FILE) || (in_file(JOURNAL_FILE) && line == JOURNAL_LINE) => {}
+            ROW_WRITE => broken.push(format!(
+                "{at}: an actor's rows hold its log and its read models, so this is a second journal: put the fact \
+                 in the commit, or derive a row from the commit in {READ_MODELS_FILE}"
+            )),
+            RUNTIME_ROW_WRITE if in_file(HOST_FILE) && line == HOST_LINE => {}
+            JOURNAL_WRITER | RUNTIME_ROW_WRITE | RUNTIME_TRANSACTION => broken.push(format!(
+                "{at}: this writes an actor's rows in a form of its own, beside the commit"
+            )),
+            DURABLE_FILE | PLAIN_FILE => {
+                if !FILE_WRITERS.iter().any(|writer| call.file.starts_with(writer)) {
+                    broken.push(format!(
+                        "{at}: a file is a store outside the logs, and the entry lists the only ones"
+                    ));
+                }
+            }
+            path => match io_writes.get_mut(path) {
+                Some(count) if in_file(IO_FILE) => *count += 1,
+                _ => broken.push(format!("{at}: only the I/O crate writes a file")),
+            },
+        }
+    }
+    if commit_lines == 0 {
+        broken.push(format!(
+            "{COMMIT_FILE} has no `{COMMIT_LINE}`, so nothing here says what appends to a log"
+        ));
+    }
+    for (path, most) in IO_WRITERS {
+        let count = io_writes.get(path).copied().unwrap_or_default();
+        if count != most {
+            broken.push(format!(
+                "{IO_FILE}: {path} in {count} places, and the I/O crate's two writers take {most}: another way to \
+                 write a file is another store"
+            ));
+        }
+    }
+    Ok(broken)
+}
+
+/// Every call of the paths above in these crates. A forced level stays whatever a crate says, and every other
+/// lint is capped below an error, since what they find is `checks/20-lint`'s. A crate that does not build is
+/// no finding.
+fn refused_calls(root: &Path, crates: &[String], built: &Path) -> Result<Vec<Found>> {
+    let mut paths = vec![
+        ROW_WRITE,
+        JOURNAL_WRITER,
+        RUNTIME_ROW_WRITE,
+        RUNTIME_TRANSACTION,
+        DURABLE_FILE,
+        PLAIN_FILE,
+    ];
+    paths.extend(IO_WRITERS.iter().map(|(path, _)| *path));
+    let entries: Vec<String> = paths
+        .iter()
+        .map(|path| format!("    {{ path = \"{path}\", allow-invalid = true }},\n"))
+        .collect();
+    let settings = format!("disallowed-methods = [\n{}]\n", entries.concat());
+    fs::write(built.join("clippy.toml"), settings).map_err(|e| format!("the settings: {e}"))?;
+    let mut lint = Command::new("cargo");
+    lint.args([
+        "clippy",
+        "--quiet",
+        "--locked",
+        "--all-targets",
+        "--message-format=json",
+        "--no-deps",
+    ]);
+    for name in crates {
+        lint.args(["-p", name]);
+    }
+    let out = lint
+        .args([
+            "--",
+            "--cap-lints=warn",
+            "-Aclippy::all",
+            &format!("--force-warn={REFUSED_CALL}"),
+        ])
+        .env("CLIPPY_CONF_DIR", built)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cargo clippy: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "clippy did not read {crates:?}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut found: BTreeMap<(String, usize, String), Found> = BTreeMap::new();
+    for line in stdout.lines().filter_map(|line| Json::parse(line).ok()) {
+        let message = line.get("message");
+        if message.get("code").get("code").str() != Some(REFUSED_CALL) {
+            continue;
+        }
+        let said = message.get("message").str().unwrap_or_default();
+        let path = said.split('`').nth(1).ok_or_else(|| format!("clippy said no path: {said}"))?;
+        let rendered = message.get("rendered").str().unwrap_or_default();
+        let place = rendered.lines().find_map(|l| l.trim_start().strip_prefix("--> "));
+        let place = place.ok_or_else(|| format!("clippy said no place: {rendered}"))?;
+        let mut parts = place.rsplitn(3, ':');
+        let (_, line, file) = (parts.next(), parts.next(), parts.next());
+        let line: usize = line.and_then(|line| line.parse().ok()).ok_or_else(|| format!("no line in {place}"))?;
+        let file = file.ok_or_else(|| format!("no file in {place}"))?.to_string();
+        // A library and a program built from one file report each call once each.
+        found.insert(
+            (file.clone(), line, path.to_string()),
+            Found {
+                path: path.to_string(),
+                file,
+                line,
+            },
+        );
+    }
+    Ok(found.into_values().collect())
+}

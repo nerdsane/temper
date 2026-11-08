@@ -75,13 +75,18 @@ impl Graph {
     fn stored_bytes(&self) -> u64 {
         let edges = self.edges.len().saturating_mul(size_of::<Edge>());
         let ends = self.ends.len().saturating_mul(size_of::<usize>());
-        u64::try_from(edges.saturating_add(ends)).unwrap_or(u64::MAX)
+        count_of(edges.saturating_add(ends))
     }
 }
 
 /// Which of a state's offered moves this is. One past what a `u32` holds finds no move when it is read.
 fn ordinal_of(ordinal: usize) -> u32 {
     u32::try_from(ordinal).unwrap_or(u32::MAX)
+}
+
+/// A size as the budget counts it. One past what a `u64` holds is past any budget.
+fn count_of(size: usize) -> u64 {
+    u64::try_from(size).unwrap_or(u64::MAX)
 }
 
 /// How the levels ended, before anything is said about a rule.
@@ -118,6 +123,12 @@ pub(super) struct Walk<'a, S: ExploreStep> {
     /// every run of a journal-only send, and the first run of each action whose send claims otherwise,
     /// so that one refusal can't hide another.
     refused_sends: Vec<(u32, u32, Option<String>)>,
+    /// What those hold, and what their runs will hold in the report. Those runs are built once the levels are
+    /// over, after the last read of the budget, so they count from when they are kept. The one run an ending
+    /// holds doesn't: it is one run, whatever else the search did.
+    refused_bytes: u64,
+    /// The bytes of the largest start state, as each of those runs holds a start state.
+    largest_start: usize,
     /// The actions whose claim has a refused run already.
     claim_refused: Vec<bool>,
     /// The range of the last level it finished.
@@ -161,6 +172,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             tried: 0,
             reads_claims,
             refused_sends: Vec::new(),
+            refused_bytes: 0,
+            largest_start: 0,
             level_start: 0,
             level_end: 0,
             depth: 0,
@@ -232,6 +245,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             self.canonicalize(state);
             let best = core::mem::take(&mut self.best);
             let inserted = self.store.insert(&best, None, ordinal_of(ordinal));
+            self.largest_start = self.largest_start.max(best.len());
             self.best = best;
             if inserted == Inserted::Full {
                 return LevelsEnd::Defect(Defect::StoreFull);
@@ -260,8 +274,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 return end;
             }
             // Before the level counts: no rule has read it yet, so the report must not claim it.
-            let bytes_at_the_budget = u64::from(self.store.len()).saturating_mul(self.limits.bytes_per_state.0);
-            if self.stored_bytes() >= bytes_at_the_budget && !self.store.is_empty() {
+            if self.past_bytes_budget() {
                 return LevelsEnd::RanOutOfBudget(BudgetKind::BytesPerState);
             }
             self.level_start = self.level_end;
@@ -270,21 +283,46 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
     }
 
-    /// Keeps a refused send's run for the report.
-    fn note_refused_send(&mut self, state: &S::State, index: u32, ordinal: u32, one_move: &S::Move) {
+    /// Whether what it has stored has reached the budget per stored state.
+    fn past_bytes_budget(&self) -> bool {
+        let bytes_at_the_budget = u64::from(self.store.len()).saturating_mul(self.limits.bytes_per_state.0);
+        self.stored_bytes() >= bytes_at_the_budget && !self.store.is_empty()
+    }
+
+    /// Keeps a refused send's run for the report, if it is one the report lists, and says if it was.
+    fn note_refused_send(&mut self, state: &S::State, index: u32, ordinal: u32, one_move: &S::Move) -> bool {
         let mut rows = Vec::new();
         self.step.pending(state, &mut rows);
         let row = rows.into_iter().find(|row| row.delivers == *one_move);
-        match row.and_then(|row| row.journal_only) {
-            Some(sentence) => self.refused_sends.push((index, ordinal, Some(sentence))),
-            None => {
-                let first = self.claim_refused.get_mut(self.step.action_of(one_move));
-                if let Some(claim) = first.filter(|claim| self.reads_claims && !**claim) {
-                    *claim = true;
-                    self.refused_sends.push((index, ordinal, None));
-                }
-            }
+        let sentence = row.and_then(|row| row.journal_only);
+        if sentence.is_none() {
+            let first = self.claim_refused.get_mut(self.step.action_of(one_move));
+            let Some(claim) = first.filter(|claim| self.reads_claims && !**claim) else {
+                return false;
+            };
+            *claim = true;
         }
+        self.keep_refused_send(index, ordinal, sentence);
+        true
+    }
+
+    /// Adds a refused send to the list, and to what the budget counts: the list's entry, the report's, a copy
+    /// of the sentence in each, a start state, and a move for each level down to here and one more.
+    fn keep_refused_send(&mut self, index: u32, ordinal: u32, sentence: Option<String>) {
+        let sentence_bytes = sentence.as_ref().map_or(0, String::len);
+        let moves = self.depth.saturating_add(1);
+        let moves = moves.saturating_mul(count_of(size_of::<S::Move>()));
+        let entries = size_of::<(u32, u32, Option<String>)>().saturating_add(size_of::<RefusedSend<S::Move>>());
+        let holds = [
+            count_of(entries),
+            count_of(sentence_bytes.saturating_mul(2)),
+            count_of(self.largest_start),
+            moves,
+        ];
+        self.refused_bytes = holds
+            .iter()
+            .fold(self.refused_bytes, |total, part| total.saturating_add(*part));
+        self.refused_sends.push((index, ordinal, sentence));
     }
 
     /// Everything one more move can do from the level just checked, or why it can't go on.
@@ -303,8 +341,13 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 }
                 self.tried = self.tried.saturating_add(1);
                 let next = self.step.step(&state, one_move, &mut self.taken);
-                if self.taken.take_refused_send() {
-                    self.note_refused_send(&state, index, ordinal_of(ordinal), one_move);
+                // Read here too, as one level can keep any number of these, each holding a run of its whole depth.
+                if self.taken.take_refused_send()
+                    && self.note_refused_send(&state, index, ordinal_of(ordinal), one_move)
+                    && self.past_bytes_budget()
+                {
+                    self.offered = offered;
+                    return Some(LevelsEnd::RanOutOfBudget(BudgetKind::BytesPerState));
                 }
                 let Some(next) = next else {
                     continue;
@@ -343,10 +386,13 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         None
     }
 
-    /// What the budget counts as stored.
+    /// What the budget counts as stored: the states, a liveness search's graph, and the refused sends kept.
     fn stored_bytes(&self) -> u64 {
         let graph = self.graph.as_ref().map_or(0, Graph::stored_bytes);
-        self.store.stored_bytes().saturating_add(graph)
+        self.store
+            .stored_bytes()
+            .saturating_add(graph)
+            .saturating_add(self.refused_bytes)
     }
 
     /// The report on the levels it finished. The last of them may not have been expanded, or only in

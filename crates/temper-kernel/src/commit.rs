@@ -34,9 +34,10 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::log::{
-    LOG_PREFIX, Reader, log_key, put_bytes, put_count, put_text, read_follow_on, read_optional, read_value,
-    write_follow_on, write_optional, write_value,
+    LOG_PREFIX, Reader, log_key, put_bytes, put_count, put_schema_version, put_text, read_follow_on, read_optional,
+    read_value, write_follow_on, write_optional, write_value,
 };
+use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// How far a decision read one platform log (S-LOG-11).
@@ -85,16 +86,9 @@ pub struct MoveRequest {
     pub platform_positions: Vec<PlatformPosition>,
 }
 
-/// What a [`MoveRequest`]'s form starts with.
-const MOVE_REQUEST: &[u8] = b"m";
-/// What a [`KernelMove`]'s form starts with.
-const KERNEL_MOVE: &[u8] = b"k";
-/// What a [`Conditional`]'s form starts with.
-const CONDITIONAL: &[u8] = b"c";
-
 impl MoveRequest {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
-        let mut out = MOVE_REQUEST.to_vec();
+        let mut out = alloc::vec![b'm'];
         put_text(self.action.as_str(), &mut out);
         put_text(self.record.as_str(), &mut out);
         put_count(self.input.len(), &mut out);
@@ -110,13 +104,13 @@ impl MoveRequest {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
-        let Some(form) = bytes.strip_prefix(MOVE_REQUEST) else {
+        let mut reader = Reader::over(bytes);
+        let b'm' = reader.byte()? else {
             return Err(InputError::Malformed {
                 reading: "a move request's kind",
             }
             .into());
         };
-        let mut reader = Reader::over(form);
         let action = reader.name()?;
         let record = reader.id()?;
         let mut input = Vec::new();
@@ -144,6 +138,16 @@ impl MoveRequest {
             platform_positions,
         })
     }
+
+    /// The key this commit keeps, built here for every kind of commit. Only a request's is a caller's, so no
+    /// caller can send one of the kernel's.
+    fn commit_key(&self, cause: CommitCause) -> CommitKey {
+        match cause {
+            CommitCause::Move(Cause::Request) => CommitKey::Caller(self.key.clone()),
+            CommitCause::Move(_) => CommitKey::Kernel(self.key.clone().into_bytes()),
+            CommitCause::Kernel(cause) => CommitKey::Kernel(KernelMove { cause }.to_bytes()),
+        }
+    }
 }
 
 /// A write with what a caller may make it depend on (S-READ-03). A repeat of a committed move's key gets its
@@ -161,7 +165,7 @@ pub struct Conditional {
 
 impl Conditional {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
-        let mut out = CONDITIONAL.to_vec();
+        let mut out = alloc::vec![b'c'];
         match self.if_match {
             Some(position) => {
                 out.push(1);
@@ -181,13 +185,13 @@ impl Conditional {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
-        let Some(form) = bytes.strip_prefix(CONDITIONAL) else {
+        let mut reader = Reader::over(bytes);
+        let b'c' = reader.byte()? else {
             return Err(InputError::Malformed {
                 reading: "a conditional write's kind",
             }
             .into());
         };
-        let mut reader = Reader::over(form);
         let if_match = if reader.present()? {
             Some(reader.number()?)
         } else {
@@ -251,19 +255,19 @@ pub struct KernelMove {
 
 impl KernelMove {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = KERNEL_MOVE.to_vec();
+        let mut out = alloc::vec![b'k'];
         self.cause.put(&mut out);
         out
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
-        let Some(form) = bytes.strip_prefix(KERNEL_MOVE) else {
+        let mut reader = Reader::over(bytes);
+        let b'k' = reader.byte()? else {
             return Err(InputError::Malformed {
                 reading: "a kernel move",
             }
             .into());
         };
-        let mut reader = Reader::over(form);
         let cause = KernelCause::read(&mut reader)?;
         reader.finished()?;
         Ok(Self { cause })
@@ -600,6 +604,7 @@ impl CommitRecord {
     /// else or later.
     pub fn to_row(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
+        put_schema_version(&mut out);
         self.position.encode(&mut out);
         put_text(self.action.as_str(), &mut out);
         self.cause.put(&mut out);
@@ -639,6 +644,7 @@ impl CommitRecord {
     /// Reads a commit from its row's value.
     pub fn from_row(row: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(row);
+        reader.schema_version()?;
         let position = reader.number()?;
         let action = reader.name()?;
         let cause = CommitCause::read(&mut reader)?;
@@ -838,6 +844,28 @@ fn written_records(moved: &Moved) -> Result<Vec<WrittenRecord>, MachineError> {
     Ok(written)
 }
 
+/// What a commit stores of what its move left, apart from who asked and where it lands.
+struct Stored {
+    commit_time: Time,
+    written: Vec<WrittenRecord>,
+    follow_ons: Vec<Planned<Value>>,
+    refused: Option<RefusedFor>,
+    next_due: Option<Time>,
+}
+
+impl Stored {
+    /// A move at this time that has left nothing yet, and so leaves the actor next due when it was.
+    const fn at(commit_time: Time, next_due: Option<Time>) -> Self {
+        Self {
+            commit_time,
+            written: Vec::new(),
+            follow_ons: Vec::new(),
+            refused: None,
+            next_due,
+        }
+    }
+}
+
 /// What a machine runs its moves under: the bundle the app's pointer names, and the position of the
 /// app's control actor's log that named it (S-VERIFY-02).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -934,33 +962,11 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
         let mut log = LogSoFar::read(txn)?;
-        let commit_time = log.commit_time(txn.now());
-        let position = log.next_position;
-        let mut commit = CommitRecord {
-            position,
-            action: request.action.clone(),
-            cause: CommitCause::Move(cause),
-            principal: request.principal.clone(),
-            commit_time: commit_time.clone(),
-            written: Vec::new(),
-            key: CommitKey::Caller(request.key.clone()),
-            params_digest: Vec::new(),
-            bundle: self.serving.bundle.clone(),
-            control_position: self.serving.control_position,
-            platform_positions: request.platform_positions.clone(),
-            follow_ons: Vec::new(),
-            follow_on_keys: Vec::new(),
-            next_due: log.next_due(),
-            trace_context: request.trace_context.clone(),
-            refused: None,
-        };
-        let reply = match self.decide(request, cause, &commit_time, &log.records) {
+        let mut stored = Stored::at(log.commit_time(txn.now()), log.next_due());
+        match self.decide(request, cause, &stored.commit_time, &log.records) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok(MoveReply::Refused { reason }),
-            Err(reason) => {
-                commit.refused = Some(reason.clone());
-                MoveReply::Refused { reason }
-            }
+            Err(reason) => stored.refused = Some(reason),
             Ok(moved) => {
                 let changes = timer_changes(moved.follow_ons())
                     .ok_or_else(|| MachineError(format!("{} arms a timer no seam takes", request.action.as_str())))?;
@@ -980,11 +986,45 @@ impl MoveMachine {
                         TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
                     }
                 }
-                commit.written = written_records(&moved)?;
-                commit.follow_ons = moved.follow_ons().to_vec();
-                commit.next_due = log.next_due();
-                MoveReply::Applied { position }
+                stored.written = written_records(&moved)?;
+                stored.follow_ons = moved.follow_ons().to_vec();
+                stored.next_due = log.next_due();
             }
+        }
+        self.append_commit(request, CommitCause::Move(cause), log.next_position, stored, txn)
+    }
+
+    /// Appends one commit at the position after the log's last, every kind of commit by this one line, and
+    /// says what its caller hears.
+    fn append_commit(
+        &self,
+        request: &MoveRequest,
+        cause: CommitCause,
+        position: u64,
+        stored: Stored,
+        txn: &mut impl Txn,
+    ) -> Result<MoveReply, MachineError> {
+        let reply = match stored.refused.clone() {
+            Some(reason) => MoveReply::Refused { reason },
+            None => MoveReply::Applied { position },
+        };
+        let commit = CommitRecord {
+            position,
+            action: request.action.clone(),
+            cause,
+            principal: request.principal.clone(),
+            commit_time: stored.commit_time,
+            written: stored.written,
+            key: request.commit_key(cause),
+            params_digest: Vec::new(),
+            bundle: self.serving.bundle.clone(),
+            control_position: self.serving.control_position,
+            platform_positions: request.platform_positions.clone(),
+            follow_ons: stored.follow_ons,
+            follow_on_keys: Vec::new(),
+            next_due: stored.next_due,
+            trace_context: request.trace_context.clone(),
+            refused: stored.refused,
         };
         txn.put(&log_key(position), &commit.to_row()?)?;
         Ok(reply)
@@ -994,27 +1034,42 @@ impl MoveMachine {
     /// record of the app (S-AUTH-07).
     fn run_kernel_move(&self, asked: KernelMove, txn: &mut impl Txn) -> Result<MoveReply, MachineError> {
         let log = LogSoFar::read(txn)?;
-        let position = log.next_position;
-        let commit = CommitRecord {
-            position,
+        let stored = Stored::at(log.commit_time(txn.now()), log.next_due());
+        let request = MoveRequest {
             action: Name::parse(KERNEL_COMMIT)?,
-            cause: CommitCause::Kernel(asked.cause),
+            record: OpaqueId::new(String::new()),
+            input: Vec::new(),
             principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
-            commit_time: log.commit_time(txn.now()),
-            written: Vec::new(),
-            key: CommitKey::Kernel(asked.to_bytes()),
-            params_digest: Vec::new(),
-            bundle: self.serving.bundle.clone(),
-            control_position: self.serving.control_position,
-            platform_positions: Vec::new(),
-            follow_ons: Vec::new(),
-            follow_on_keys: Vec::new(),
-            next_due: log.next_due(),
+            key: String::new(),
             trace_context: Vec::new(),
-            refused: None,
+            platform_positions: Vec::new(),
         };
-        txn.put(&log_key(position), &commit.to_row()?)?;
-        Ok(MoveReply::Applied { position })
+        self.append_commit(
+            &request,
+            CommitCause::Kernel(asked.cause),
+            log.next_position,
+            stored,
+            txn,
+        )
+    }
+
+    /// One journaled move that changes stores outside every actor (S-LOG-04): a commit under this request's
+    /// action and principal that names each change and holds no value or bytes of it, and what those stores'
+    /// writers ask for. It runs no step, since it changes no record of the app's.
+    pub fn journal_outside(
+        &self,
+        request: &MoveRequest,
+        cause: Cause,
+        changes: &[OutsideChange],
+        txn: &mut impl Txn,
+    ) -> Result<Vec<Journaled>, MachineError> {
+        let log = LogSoFar::read(txn)?;
+        let mut stored = Stored::at(log.commit_time(txn.now()), log.next_due());
+        let written: Result<Vec<_>, InputError> = changes.iter().map(OutsideChange::to_written).collect();
+        stored.written = written?;
+        let journaled = journaled_in(log.next_position, &stored.written)?;
+        self.append_commit(request, CommitCause::Move(cause), log.next_position, stored, txn)?;
+        Ok(journaled)
     }
 }
 
@@ -1025,12 +1080,10 @@ const PLATFORM: &str = "platform";
 
 impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        let reply = if request.starts_with(KERNEL_MOVE) {
-            self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?
-        } else if request.starts_with(CONDITIONAL) {
-            self.run_move(&Conditional::from_bytes(request)?.request, Cause::Request, txn)?
-        } else {
-            self.run_move(&MoveRequest::from_bytes(request)?, Cause::Request, txn)?
+        let reply = match request.first() {
+            Some(b'k') => self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?,
+            Some(b'c') => self.run_move(&Conditional::from_bytes(request)?.request, Cause::Request, txn)?,
+            _ => self.run_move(&MoveRequest::from_bytes(request)?, Cause::Request, txn)?,
         };
         Ok(reply.to_bytes())
     }
