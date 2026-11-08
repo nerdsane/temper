@@ -8,7 +8,7 @@
 //! installing owner, which never changes, and the imports that name it. Each is a commit of the one
 //! schema, at the next position, and each is still there after every kind of holder change. Under faults,
 //! every answered move is in every later restore, and no two answered moves share a position.
-use super::load::Shown;
+use super::load::{LOOK_STEPS, Shown};
 use super::script::{
     Script, Stop, TenantMade, claim_input, get, holds, input, keys, keys_made, pair_input, person,
     scripted_then_under_faults, text, the_platform, user,
@@ -280,7 +280,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
 
 fn options() -> Options {
     Options {
-        steps: 3_000,
+        steps: LOOK_STEPS,
         rates: vec![
             (FaultKind::StalledHolder, 60),
             (FaultKind::Takeover, 40),

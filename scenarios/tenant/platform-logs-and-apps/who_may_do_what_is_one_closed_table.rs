@@ -4,7 +4,7 @@
 //! Who may do what in a platform log is one closed table. Only the platform binds an issuer, rotates one
 //! or asks the cluster's log for anything that changes it. A person erases themselves, or the platform
 //! does at the tenant's request. Anyone else is refused, and the log is as it was.
-use super::load::Shown;
+use super::load::{LOOK_STEPS, Shown};
 use super::script::{
     Caller, Script, Stop, agent_for, agent_for_nobody, an_app, anonymous, bind_input, claim_input, input,
     keys_destroyed, person, rotate_input, scripted_then_under_faults, text, the_platform, user,
@@ -81,7 +81,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
 
 fn options() -> Options {
     Options {
-        steps: 3_000,
+        steps: LOOK_STEPS,
         ..Options::default()
     }
 }

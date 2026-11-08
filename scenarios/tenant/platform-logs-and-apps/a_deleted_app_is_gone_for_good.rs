@@ -5,7 +5,7 @@
 //! apps, or by the platform principal. It destroys the app's keys, retires its id for good and its readable
 //! name for that owner alone. Anyone else is refused with the keys intact: an agent for the owner under a
 //! binding that does not manage apps, whose token an upload or a run also holds, above all.
-use super::load::Shown;
+use super::load::{LOOK_STEPS, Shown};
 use super::script::{
     Script, Stop, TenantMade, agent_for, agent_for_nobody, an_app, anonymous, input, keys_destroyed, keys_made, person,
     scripted_then_under_faults, text, the_platform,
@@ -129,7 +129,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
 
 fn options() -> Options {
     Options {
-        steps: 3_000,
+        steps: LOOK_STEPS,
         rates: vec![(FaultKind::CrashRestart, 40), (FaultKind::StalledHolder, 40)],
         ..Options::default()
     }

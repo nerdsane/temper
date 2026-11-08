@@ -5,7 +5,7 @@
 //! platform log, so each rotation is a commit there, and whatever happens to the log's holder after the
 //! answer, by a death, a stall past its lease or every node going at once, the keys read next are the
 //! rotation's. A table beside the log would keep what it held before the log moved on.
-use super::load::Shown;
+use super::load::{LOOK_STEPS, Shown};
 use super::script::{
     Script, Stop, TenantMade, get, holds, keys, pair_input, rotate_input, scripted_then_under_faults, the_platform,
 };
@@ -60,7 +60,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
 
 fn options() -> Options {
     Options {
-        steps: 3_000,
+        steps: LOOK_STEPS,
         rates: vec![
             (FaultKind::CrashRestart, 40),
             (FaultKind::CrashInCommit, 20),
