@@ -162,7 +162,7 @@ fn order_record(called: &str) -> Record {
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: None,
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
     }
 }
 
@@ -256,7 +256,7 @@ fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Resul
 
 fn version_bytes(version: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    version.to_vec().encode(&mut bytes);
+    temper_ir::encoding::write_bytes(version, &mut bytes);
     bytes
 }
 
@@ -456,7 +456,7 @@ fn only_change(commit: &CommitRecord) -> Result<Journaled, MachineError> {
 /// Each change's record, written out here, so one that holds anything more or names anything else is found:
 /// a commit names the key or the hash and never carries the value or the bytes.
 fn each_change_holds_only_what_names_it(rows: &mut Rows, broken: &mut Vec<String>) -> Result<(), MachineError> {
-    let word = |word: &str| (name("change"), Value::Text(word.to_string()));
+    let word = |word: &str| (name("change"), Value::Text(word.to_string().into()));
     let blob = Blob {
         hash: vec![0xab; 32],
         size: Bytes(1_024),
@@ -541,7 +541,7 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
         broken.push("a journaled change wrote no record".to_string());
         return Ok(());
     };
-    written.fields.insert(name("value"), Value::Text("the key itself".to_string()));
+    written.fields.insert(name("value"), Value::Text("the key itself".to_string().into()));
     if commit.outside_changes().is_ok() {
         broken.push("a change carrying a value read as a change".to_string());
     }

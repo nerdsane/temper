@@ -21,6 +21,7 @@ use temper_ir::limits::{
     CVC5_UNITS_WHOLE_APP, CVC5_WORK, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP, POLYNOMIAL_TERMS,
     RENAMINGS_PER_STATE, TERM_NODES, Z3_UNITS_PER_RULE, Z3_UNITS_PER_START, Z3_UNITS_WHOLE_APP, Z3_WORK,
 };
+use temper_ir::values::OpaqueId;
 use temper_ir::verdict_record::{
     Basis, CALIBRATED_VALUES, LogPosition, PROOF_CHECKER_TABLE, PinnedTool, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey,
     VerdictRecord, Versions,
