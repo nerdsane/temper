@@ -23,17 +23,15 @@ use rustc_interface::interface::Config;
 use rustc_lint::{LateContext, LintId, LintStore};
 use rustc_middle::ty::print::{with_no_trimmed_paths, with_no_visible_paths};
 use rustc_session::lint::{Level, Lint};
-use rustc_span::{sym, Span};
+use rustc_span::Span;
 
 use crate::path::DefinitionPath as _;
-use Rule::{
-    ListedCfgs, ListedReach, NoHarness, NoPanic, NoSecondImplementation, NoSuppression, NoTests, NoWorld,
-};
+use Rule::{ListedReach, NoHarness, NoPanic, NoSecondImplementation, NoSuppression, NoTests, NoWorld};
 
 /// A crate that decides, and ships in a node.
-const KERNEL: &[Rule] = &[NoTests, NoWorld, NoHarness, NoSuppression, ListedCfgs, NoPanic];
+const KERNEL: &[Rule] = &[NoTests, NoWorld, NoHarness, NoSuppression, NoPanic];
 /// A crate that decides, and alone touches the operating system or the network.
-const KERNEL_WITH_IO: &[Rule] = &[NoTests, NoHarness, NoSuppression, ListedCfgs, NoPanic];
+const KERNEL_WITH_IO: &[Rule] = &[NoTests, NoHarness, NoSuppression, NoPanic];
 /// The simulator, and what it may call of the runtime. The runtime holds real clocks
 /// and files as well as the seams of its simulation, and only a list tells them apart.
 const SIMULATOR: &[Rule] = &[
@@ -96,8 +94,8 @@ static CRATES: &[(&str, &[Rule])] = &[
 pub const GATE: &str = "DETERMINISM_STRUCTURE";
 /// The runtime's harness: only the simulator calls it.
 const HARNESS: &str = "temperd_dst";
-/// The only `cfg` names a crate held to [`ListedCfgs`] may ask after. A switch on what
-/// the code means has to be asked for here first.
+/// The only `cfg` names a crate on the list may ask after. A `cfg` that evaluates false
+/// hides whatever it holds from every lint here, so a switch has to be asked for first.
 const LISTED_CFGS: &[&str] = &[];
 /// Where a crate outside production may still implement [`SEAM`], from the workspace root.
 const SAMPLE_FOLDERS: &[&str] = &["scenarios/sim/foundation", "scenarios/host/conformance"];
@@ -130,8 +128,6 @@ fn lints() -> [&'static Lint; 7] {
 /// One rule a crate can be held to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
-    /// In [`SetUp`] for [`Config`]: no `cfg` but what [`LISTED_CFGS`] names.
-    ListedCfgs,
     /// [`harness_reach`], for a crate that runs a simulation: only these, beyond
     /// itself, the standard library, and the production crates that touch no I/O.
     ListedReach(&'static [&'static str]),
@@ -156,15 +152,15 @@ pub trait SetUp {
 }
 
 impl SetUp for Config {
-    /// Have rustc refuse the `cfg` a rule refuses.
+    /// Have rustc refuse every `cfg` but [`LISTED_CFGS`], in a crate on the list.
     ///
     /// A `cfg` that evaluates false leaves nothing for a lint pass to see, but rustc
     /// checks every name it parses, in `#[cfg]`, `cfg_attr` and `cfg!`, inside macro
-    /// output too. So the names go from what it expects, whatever a build script or the
-    /// command line added to them, and `unexpected_cfgs` reports them at the group's
-    /// level. Names rustc does not check are `cfg(true)` and `cfg(false)`, which switch
-    /// on nothing, and the nightly `version` and `target` forms, which a stable build
-    /// refuses.
+    /// output too. So the names go from what it expects, and the check stays on,
+    /// whatever a build script or the command line declared: `cfg(any())` turns it off.
+    /// `unexpected_cfgs` reports them at the group's level. Names rustc does not check
+    /// are `cfg(true)` and `cfg(false)`, which switch on nothing, and the nightly
+    /// `version` and `target` forms, which a stable build refuses.
     fn set_up(&mut self) {
         // Under a gate no flag has a say. `--cap-lints` is the one thing that beats a
         // forbid, and what a forbid can't beat is a force-warn that got there first. It
@@ -180,16 +176,13 @@ impl SetUp for Config {
         let asked = |(name, set): &&(String, Level)| name == "structure" && *set != Level::Allow;
         let given = self.opts.lint_opts.iter().rev().find(asked).map(|(_, set)| *set);
         let level = if gate { Some(Level::Forbid) } else { given };
-        if let (Some(on), true) = (level, holds(NoTests)) {
+        if let (Some(on), Some(_)) = (level, *HERE) {
             self.opts.lint_opts.push(("unexpected_cfgs".to_owned(), on));
             self.crate_check_cfg.push("cfg()".to_owned());
             self.psess_created = Some(Box::new(|psess| {
-                let expected = &mut psess.check_config.expecteds;
-                expected.remove(&sym::test);
-                expected.remove(&sym::doctest);
-                if holds(ListedCfgs) {
-                    expected.retain(|name, _| LISTED_CFGS.contains(&name.as_str()));
-                }
+                let check = &mut psess.check_config;
+                check.exhaustive_names = true;
+                check.expecteds.retain(|name, _| LISTED_CFGS.contains(&name.as_str()));
             }));
         }
     }

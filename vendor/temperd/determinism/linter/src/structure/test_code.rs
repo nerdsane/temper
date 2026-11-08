@@ -9,8 +9,8 @@ use super::{holds, report, Rule};
 rustc_session::declare_lint! {
     /// ### What it does
     /// Flags a test function: `#[test]`, `#[tokio::test]`, or a macro that writes
-    /// either. The `test` and `doctest` cfgs are refused alongside it, in
-    /// [`super::SetUp`], so test-only code goes too.
+    /// either. Every `cfg` is refused alongside it, in [`super::SetUp`], so test-only
+    /// code goes too.
     ///
     /// ### Why this is bad
     /// For a project whose checks are simulations of the real code, a test is a

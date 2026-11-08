@@ -122,7 +122,7 @@ that belongs to a project.
 
 | Lint | Flags |
 | --- | --- |
-| `structure_test_code` | Test functions, however written, and the `test` and `doctest` cfgs |
+| `structure_test_code` | Test functions, however written |
 | `structure_second_implementation` | An `impl` of a production seam trait outside production crates and the named sample folders |
 | `structure_world_reach` | A path, call or value that lands on a thread, task, clock, socket, file, process or source of randomness, and `extern` or `asm!` |
 | `structure_harness_reach` | A path or call that lands on the runtime's harness outside the simulator, or anywhere unlisted from the simulator and the scenarios |
@@ -130,8 +130,9 @@ that belongs to a project.
 | `structure_kernel_panic` | `unwrap`, `expect` and panicking macros, `assert!` among them, inside a macro or not |
 | `structure_unlisted_crate` | A package the list has no row for |
 
-Refused cfgs report as rustc's own `unexpected_cfgs`, at the group's level. A crate
-held to the listed cfgs may ask after nothing but `LISTED_CFGS`.
+A crate on the list may ask after no `cfg` but `LISTED_CFGS`, whatever a build script
+or the command line declares. Those report as rustc's own `unexpected_cfgs`, at the
+group's level.
 
 ## Opting out
 
