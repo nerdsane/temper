@@ -1,0 +1,2 @@
+; It has a model: past what the checker holds, the two sides differ.
+(assert (not (= (+ 170141183460469231731687303715884105727 1) 170141183460469231731687303715884105727)))
