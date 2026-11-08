@@ -728,7 +728,7 @@ fn mutants_are_rejected_inside_the_budgets<F: Twin>(name: &str, fixture: F, log:
                 assumes: Assumes::OnlyWhatTheKernelDoes,
             };
             let basis = Basis::today(String::new(), this_checker(), Vec::new(), Vec::new());
-            issue(facts, basis, Some(format!("{rule}: a replayed run")))
+            issue(facts, basis, Some(format!("{rule}: a replayed run")), None)
         });
         let refused = matches!(
             rejected
