@@ -6,8 +6,13 @@ import Translation.Moves
 The rule is "whenever `whenever` holds of a record, `eventually` holds of it later", on every fair
 run. The outline names one follow-on. The proof is UNITY's `ensures`: a waiting record stays waiting
 until it arrives, and a waiting record always has the follow-on armed, whose fire and give-up each
-make it arrive. The only thing assumed about a run is the one fairness predicate, so nothing here
-relies on a person or an agent doing anything.
+make it arrive. The only thing assumed about a run is that everything queued ends
+(`EverythingQueuedEnds`), so nothing here relies on a person or an agent doing anything.
+
+Here a move is refused only for its status or its guard, so `ending_action_arrives` shows a due fire is
+not refused for those. The real kernel may also refuse it for a reached budget or chain bound (S-WORK-09),
+at the door (S-AUTH-06) or by a run-time rule check (S-VERIFY-06). Those paths are not modeled, so a run
+that takes one is not a run this proof covers. `Translation.lean` says so too.
 
 Outlines of more than one hop are not covered.
 -/
@@ -31,12 +36,6 @@ theorem waiting_over_terms (record : RowTerms) (values : Assignment) :
     (waiting whenever eventually record).eval values =
       isWaiting whenever eventually (rowOf record values) := by
   simp only [waiting, Term.eval, fact_about_means_the_fact, isWaiting]
-
-theorem existing_action_starts_from_moved_record {action : Action} {statuses : List String}
-    (startsHere : action.start = .fromStatuses statuses) :
-    recordBefore action = movedRecord := by
-  unfold recordBefore
-  rw [startsHere]
 
 theorem existing_action_has_source_statuses {action : Action}
     (onExisting : action.startsOnExisting = true) : ∃ statuses, action.start = .fromStatuses statuses := by
@@ -356,7 +355,7 @@ theorem waiting_record_one_step_on
       rw [storedForMove] at starts
       have isAsked := attempted_action_is_asked_about attempted sameType
       cases startsHere : move.action.start with
-      | firstMove =>
+      | firstMove _ =>
         have := (first_move_needs_no_record startsHere starts).1
         simp at this
       | fromStatuses statuses =>
@@ -444,14 +443,14 @@ theorem waiting_record_has_its_follow_on
   | succ n ih =>
     exact waiting_records_stay_armed answers (worldAt app run n) (run n) ih id row stored waitingNow
 
-/-- A liveness rule's questions being valid means: on every fair run, whenever the trigger holds of
-a record, what it leads to holds of that record at that point or later. -/
+/-- A liveness rule's questions being valid means: on every run on which everything queued ends,
+whenever the trigger holds of a record, what it leads to holds of that record at that point or later. -/
 theorem liveness_rule_holds {questions : List Question}
     (translated : livenessQuestions app recordType whenever eventually outline = some questions)
     (valid : ∀ question ∈ questions, question.Valid) :
     Rule.HoldsOnEveryRun app (.liveness recordType whenever eventually (some outline)) := by
   obtain ⟨fire, giveUp, answers⟩ := answers_from_the_questions translated valid
-  intro run fair n id row stored triggered
+  intro run everythingEnds n id row stored triggered
   cases arrivedNow : eventually.eval (oneRecordView row) with
   | true => exact ⟨n, Nat.le_refl n, row, stored, arrivedNow⟩
   | false =>
@@ -459,7 +458,7 @@ theorem liveness_rule_holds {questions : List Question}
       simp [isWaiting, triggered, arrivedNow]
     obtain ⟨queued, isQueued, outlined⟩ :=
       waiting_record_has_its_follow_on answers run n id row stored waitingNow
-    obtain ⟨endsAt, later, ended⟩ := fair n queued isQueued
+    obtain ⟨endsAt, later, ended⟩ := everythingEnds n queued isQueued
     -- Until the follow-on ends, the record is waiting or has already arrived.
     have untilItEnds : ∀ k, n ≤ k →
         (∃ m, n ≤ m ∧ ∃ reached, (worldAt app run m).records recordType id = some reached ∧

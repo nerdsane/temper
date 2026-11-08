@@ -58,54 +58,57 @@ fn count_of(items: usize) -> Value {
 }
 
 fn as_bool(value: &Value, operation: &'static str) -> Step<bool> {
-    match value {
-        Value::Bool(holds) => Ok(*holds),
-        _ => wrong_type(operation),
-    }
+    let Value::Bool(holds) = value else {
+        return wrong_type(operation);
+    };
+    Ok(*holds)
 }
 
 fn as_set<'v>(value: &'v Value, operation: &'static str) -> Step<&'v BTreeSet<Value>> {
-    match value {
-        Value::Set(items) => Ok(items),
-        _ => wrong_type(operation),
-    }
+    let Value::Set(items) = value else {
+        return wrong_type(operation);
+    };
+    Ok(items)
 }
 
 fn as_list<'v>(value: &'v Value, operation: &'static str) -> Step<&'v [Value]> {
-    match value {
-        Value::List(items) => Ok(items),
-        _ => wrong_type(operation),
-    }
+    let Value::List(items) = value else {
+        return wrong_type(operation);
+    };
+    Ok(items)
 }
 
 fn as_map<'v>(value: &'v Value, operation: &'static str) -> Step<&'v BTreeMap<Value, Value>> {
-    match value {
-        Value::Map(entries) => Ok(entries),
-        _ => wrong_type(operation),
-    }
+    let Value::Map(entries) = value else {
+        return wrong_type(operation);
+    };
+    Ok(entries)
 }
 
 fn as_record<'v>(value: &'v Value, operation: &'static str) -> Step<&'v BTreeMap<Name, Value>> {
-    match value {
-        Value::Record(fields) => Ok(fields),
-        _ => wrong_type(operation),
-    }
+    let Value::Record(fields) = value else {
+        return wrong_type(operation);
+    };
+    Ok(fields)
 }
 
 /// The items a bind or a fold runs over, in their order: a list's, or a set's in the values' order.
 fn items_of(over: &Value, operation: &'static str) -> Step<Vec<Value>> {
-    match over {
-        Value::Set(items) => Ok(items.iter().cloned().collect()),
-        Value::List(items) => Ok(items.clone()),
-        _ => wrong_type(operation),
+    if let Value::Set(items) = over {
+        return Ok(items.iter().cloned().collect());
     }
+    let Value::List(items) = over else {
+        return wrong_type(operation);
+    };
+    Ok(items.clone())
 }
 
 /// One collection's items back in the form they came in.
 fn same_form(over: &Value, items: Vec<Value>) -> Value {
-    match over {
-        Value::Set(_) => Value::Set(items.into_iter().collect()),
-        _ => Value::List(items),
+    if matches!(over, Value::Set(_)) {
+        Value::Set(items.into_iter().collect())
+    } else {
+        Value::List(items)
     }
 }
 
@@ -144,7 +147,13 @@ fn plain_text(value: &Value) -> String {
         Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => integers::decimal(number),
         Value::Sum { variant, payload: None } => variant.as_str().to_string(),
         Value::Id { id, .. } | Value::ForeignId { id, .. } | Value::User(id) => id.as_str().to_string(),
-        other => format!("{other:?}"),
+        other @ (Value::Blob(_)
+        | Value::Record(_)
+        | Value::List(_)
+        | Value::Set(_)
+        | Value::Map(_)
+        | Value::Sum { .. }
+        | Value::Principal(_)) => format!("{other:?}"),
     }
 }
 
@@ -560,13 +569,15 @@ impl ValueSide for OnValues<'_> {
 
     fn payload(&mut self, on: &Value, name: &Name) -> Step<Value> {
         self.charge(0)?;
-        match on {
-            Value::Sum {
-                variant,
-                payload: Some(payload),
-            } if variant == name => Ok(payload.as_ref().clone()),
-            _ => Err(StepError::NoPayload(name.clone())),
+        if let Value::Sum {
+            variant,
+            payload: Some(payload),
+        } = on
+            && variant == name
+        {
+            return Ok(payload.as_ref().clone());
         }
+        Err(StepError::NoPayload(name.clone()))
     }
 
     fn no_matching_arm(&mut self) -> Step<Value> {

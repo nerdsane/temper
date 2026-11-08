@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -261,7 +261,6 @@
+     ∀ run, EverythingQueuedEnds app run → ∀ n id row,
+       (worldAt app run n).records recordType id = some row →
+       whenever.eval (oneRecordView row) = true →
+-      ∃ m, n ≤ m ∧ ∃ later, (worldAt app run m).records recordType id = some later ∧
+-        eventually.eval (oneRecordView later) = true
++      ∃ m, n ≤ m ∧ ∃ later, (worldAt app run m).records recordType id = some later
+ 
+ end Translation

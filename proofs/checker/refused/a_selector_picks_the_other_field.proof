@@ -1,0 +1,8 @@
+; `dt-collapse-selector`: the right side must be the field selected.
+(proves @this)
+(step @e dt-collapse-selector () ((= (fst (mk 1 2)) 2)))
+(step @g dt-collapse-selector () ((= (fst (mk 1 2)) 1)))
+(step @sg symm (@g) ())
+(step @c trans (@sg @e) ())
+(step @n distinct_values () (1 2))
+(step @done contra (@c @n) () false)

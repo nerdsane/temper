@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # No bundle, record or request can crash kernel code or be read as code by it: kernel crates name
-# nothing that panics or ends the process, hold no unsafe code, write no error as bare text, take the
-# typed depth limit in every recursive function, and hand no text built from data to a query or the
-# policy engine. The lints C-03 names stay at forbid level, what clippy refuses under them is reported
-# here, and the release build keeps its overflow checks.
+# nothing that panics or ends the process, overflow in no call or shift clippy passes, hold no unsafe
+# code, write no error as bare text, take the typed depth limit in every recursive function and spend it
+# before each recursive call, and hand no text built from data to the store, a query or the policy
+# engine. The lints C-03 names stay at forbid level, what clippy refuses under them is reported here,
+# and the release build keeps its overflow checks.
 # covers = ["C-03"]
 # route = "structure"
 set -euo pipefail

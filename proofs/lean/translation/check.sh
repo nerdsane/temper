@@ -86,22 +86,31 @@ if [[ $mode == --proof ]]; then
   exit 0
 fi
 
-# Each planted bug must break the proof. Its witness then shows no other proof could exist.
-results=$work/RESULTS.txt
-first_error() { grep -m1 -oE 'error: [A-Za-z/]+\.lean:[0-9]+' "$1" | sed 's/error: //' || true; }
-caught=0
-while read -r name kind witness; do
-  [[ -z $name || $name == \#* ]] && continue
-  tree=$work/plant
-  rm -rf "$tree"
+# Each planted bug must break what PLANTS.txt says. A witness then shows no other proof could exist.
+results=$work/results
+mkdir -p "$results"
+# Where a build broke: its first error in the order Translation.lean imports the modules. A parallel
+# build prints in whatever order its jobs end, so which error it printed first means nothing.
+import_order=$(sed -n 's#^import Translation\.\(.*\)$#Translation/\1.lean#p' Translation.lean)
+first_error() {
+  local module
+  for module in $import_order; do
+    grep -oE "error: $module:[0-9]+" "$1" | sed 's/error: //' | sort -t: -k2,2n | head -1 | grep . && return 0
+  done
+  return 0
+}
+
+# One planted bug, in a copy of its own. It leaves one line in $results only if the bug did what it must.
+run_plant() {
+  local name=$1 kind=$2 witness=$3 tree=$work/plant-$1 log=$work/$1.log
   cp -a "$clean" "$tree"
   cd "$tree"
   patch -p1 --quiet <"plants/$name.patch" || fail "$name: the patch does not apply"
-  log=$work/$name.log
   lake build Translation.Questions >"$log" 2>&1 || {
     cat "$log" >&2
     fail "$name: the bug's own definitions do not build, so this is no test of the proof"
   }
+  local broke others source
   case "$kind" in
     refutes)
       if lake build Translation.Main >"$log" 2>&1; then
@@ -124,32 +133,59 @@ while read -r name kind witness; do
       others=$(tr -d '\n' <"$log" | grep -oE "\[[^]]*\]" | tr -d '[] ' | tr ',' '\n' |
         grep -vE '^(propext|Classical\.choice|Quot\.sound)$' || true)
       [[ -z $others ]] || fail "$name: the witness rests on $others"
-      printf '%-34s proof breaks at %-40s refuted by %s\n' "$name" "$broke" "$witness" >>"$results"
+      printf '%-38s proof breaks at %-40s refuted by %s\n' "$name" "$broke" "$witness" >"$results/$name"
       ;;
-    empties)
+    real-runs)
       if lake build Translation.RealRuns >"$log" 2>&1; then
-        fail "$name: the real runs still build, so nothing notices the theorem is empty"
+        fail "$name: the real runs still build, so nothing notices this bug"
       fi
       broke=$(first_error "$log")
       case "$broke" in
         Translation/RealRuns.lean* | Translation/Concrete.lean*) ;;
         *) fail "$name: the real runs did not break where expected (first error: ${broke:-none})" ;;
       esac
-      printf '%-34s the real runs break at %s\n' "$name" "$broke" >>"$results"
+      printf '%-38s the real runs break at %s\n' "$name" "$broke" >"$results/$name"
       ;;
     survives)
       lake build Translation.Main Translation.Example >"$log" 2>&1 || {
         cat "$log" >&2
         fail "$name: this is kept as what the proof cannot catch, and now it breaks: move it"
       }
-      printf '%-34s not caught: the meaning and the translation agree on the same mistake\n' "$name" >>"$results"
-      echo "plant $name: survives, as it should"
-      continue
+      printf '%-38s not caught: the meaning and the translation agree on the same mistake\n' "$name" >"$results/$name"
       ;;
     *) fail "$name: unknown kind $kind" ;;
   esac
-  caught=$((caught + 1))
-  echo "plant $name: caught"
+  cd "$clean"
+  rm -rf "$tree"
+}
+
+# Four at a time. A bug's copy shares nothing with another's, so the order they end in changes nothing.
+running=0
+while read -r name kind witness; do
+  [[ -z $name || $name == \#* ]] && continue
+  (run_plant "$name" "$kind" "$witness") &
+  running=$((running + 1))
+  if ((running >= 4)); then
+    wait -n || true
+    running=$((running - 1))
+  fi
+done <"$here/plants/PLANTS.txt"
+wait
+
+: >"$work/RESULTS.txt"
+caught=0
+survived=0
+while read -r name kind witness; do
+  [[ -z $name || $name == \#* ]] && continue
+  [[ -f $results/$name ]] || fail "$name: this planted bug did not do what it must (see above)"
+  cat "$results/$name" >>"$work/RESULTS.txt"
+  if [[ $kind == survives ]]; then
+    survived=$((survived + 1))
+    echo "plant $name: survives, as it should"
+  else
+    caught=$((caught + 1))
+    echo "plant $name: caught"
+  fi
 done <"$here/plants/PLANTS.txt"
 
 # Each witness is about its bug: on the clean tree it must not build, as the main theorem says.
@@ -164,9 +200,9 @@ echo "witnesses on the clean tree: all refuse to build"
 
 if [[ $mode == --keep ]]; then
   cp "$work/AXIOMS.txt" "$here/AXIOMS.txt"
-  cp "$results" "$here/plants/RESULTS.txt"
+  cp "$work/RESULTS.txt" "$here/plants/RESULTS.txt"
   echo "kept AXIOMS.txt and plants/RESULTS.txt"
-elif ! diff "$results" "$here/plants/RESULTS.txt" >&2; then
+elif ! diff "$work/RESULTS.txt" "$here/plants/RESULTS.txt" >&2; then
   fail "plants/RESULTS.txt is not this run's output"
 fi
-echo "$caught planted bugs caught, and $(grep -c ' survives$' "$here/plants/PLANTS.txt") kept as what this proof cannot catch"
+echo "$caught planted bugs caught, and $survived kept as what this proof cannot catch"

@@ -2,7 +2,7 @@
 +++ b/Translation/Meaning.lean
 @@ -114,7 +114,8 @@
    match action.start, stored with
-   | .firstMove, none => some blankRow
+   | .firstMove initial, none => some initial
    | .fromStatuses statuses, some row =>
 -    if statuses.contains (row statusField) then some row else none
 +    let _ := statuses
