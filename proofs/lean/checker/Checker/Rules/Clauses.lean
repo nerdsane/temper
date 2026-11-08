@@ -62,9 +62,11 @@ theorem pivotSides_opposite {sig : Signature} {m : Model sig} {env : Env m} (pol
 /-- Resolve two clauses on `l`. With `pol` true, `l` is taken out of the first clause and `¬ l`
 out of the second; with `pol` false, the other way round. What is left of both is true. -/
 def resolution : RuleFn
-  | _, [c₁, c₂], [.bool pol, l] =>
-      some (clauseOf (withoutLiteral (pivotSides pol l).1 c₁ ++
-        withoutLiteral (pivotSides pol l).2 c₂))
+  | sig, [c₁, c₂], [.bool pol, l] =>
+      if sortOf sig l = some .bool then
+        some (clauseOf (withoutLiteral (pivotSides pol l).1 c₁ ++
+          withoutLiteral (pivotSides pol l).2 c₂))
+      else none
   | _, _, _ => none
 
 theorem resolution_is_sound : Sound resolution := by
@@ -72,17 +74,19 @@ theorem resolution_is_sound : Sound resolution := by
   unfold resolution at h
   split at h
   · rename_i c₁ c₂ pol l
-    simp only [Option.some.injEq] at h
-    subst h
-    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hp
-    obtain ⟨h₁, h₂⟩ := hp
-    rw [holds_clauseOf]
-    simp only [List.mem_append]
-    by_cases hfirst : Holds m env (pivotSides pol l).1
-    · obtain ⟨k, hk, ht⟩ := holds_withoutLiteral h₂ ((pivotSides_opposite pol l).1 hfirst)
-      exact ⟨k, .inr hk, ht⟩
-    · obtain ⟨k, hk, ht⟩ := holds_withoutLiteral h₁ hfirst
-      exact ⟨k, .inl hk, ht⟩
+    split at h
+    · simp only [Option.some.injEq] at h
+      subst h
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hp
+      obtain ⟨h₁, h₂⟩ := hp
+      rw [holds_clauseOf]
+      simp only [List.mem_append]
+      by_cases hfirst : Holds m env (pivotSides pol l).1
+      · obtain ⟨k, hk, ht⟩ := holds_withoutLiteral h₂ ((pivotSides_opposite pol l).1 hfirst)
+        exact ⟨k, .inr hk, ht⟩
+      · obtain ⟨k, hk, ht⟩ := holds_withoutLiteral h₁ hfirst
+        exact ⟨k, .inl hk, ht⟩
+    · simp at h
   · simp at h
 
 /-! ## A chain of resolutions -/
@@ -115,7 +119,7 @@ theorem holds_chainStep {sig : Signature} {m : Model sig} {env : Env m} {acc : L
     exact ⟨k, .inl ⟨hk, fun he => hfirst (he ▸ ht)⟩, ht⟩
 
 /-- The literals left after resolving the rest of a chain, one clause with each polarity and pivot. -/
-def chainLeft : List Term → List Term → List Term → List Term → Option (List Term)
+def chainLeft (sig : Signature) : List Term → List Term → List Term → List Term → Option (List Term)
   | acc, [], pols, ls =>
       match pols, ls with
       | [], [] => some acc
@@ -123,11 +127,14 @@ def chainLeft : List Term → List Term → List Term → List Term → Option (
   | _, _ :: _, [], _ | _, _ :: _, _ :: _, [] => none
   | acc, c :: cs, p :: pols, l :: ls =>
       match p with
-      | .bool pol => chainLeft (chainStep acc c (pivotSides pol l)) cs pols ls
+      | .bool pol =>
+          if sortOf sig l = some .bool then
+            chainLeft sig (chainStep acc c (pivotSides pol l)) cs pols ls
+          else none
       | _ => none
 
 theorem holds_chainLeft {sig : Signature} {m : Model sig} {env : Env m} :
-    ∀ {cs pols ls acc left : List Term}, chainLeft acc cs pols ls = some left →
+    ∀ {cs pols ls acc left : List Term}, chainLeft sig acc cs pols ls = some left →
       (∃ k ∈ acc, Holds m env k) → (∀ c ∈ cs, Holds m env c) → ∃ k ∈ left, Holds m env k
   | [], pols, ls, acc, left, h, hacc, _ => by
       simp only [chainLeft] at h
@@ -138,18 +145,20 @@ theorem holds_chainLeft {sig : Signature} {m : Model sig} {env : Env m} :
   | c :: cs, p :: pols, l :: ls, acc, left, h, hacc, hcs => by
       simp only [chainLeft] at h
       split at h
-      · simp only [List.mem_cons, forall_eq_or_imp] at hcs
-        exact holds_chainLeft h (holds_chainStep hacc hcs.1) hcs.2
+      · split at h
+        · simp only [List.mem_cons, forall_eq_or_imp] at hcs
+          exact holds_chainLeft h (holds_chainStep hacc hcs.1) hcs.2
+        · simp at h
       · simp at h
 
 /-- Clauses, polarities and pivots, resolved in order as sets, leave literals the given clause holds,
 so that clause follows. It may also be the one literal left, as itself. -/
 def chainMResolution : RuleFn
-  | _, c₁ :: cs, [concluded, .list pols, .list ls] =>
+  | sig, c₁ :: cs, [concluded, .list pols, .list ls] =>
       let firstPivot := match pols, ls with
         | .bool pol :: _, l :: _ => some (pivotSides pol l).1
         | _, _ => none
-      match chainLeft (readClause firstPivot c₁) cs pols ls with
+      match chainLeft sig (readClause firstPivot c₁) cs pols ls with
       | some left =>
           if (left.all (· = concluded) ∧ left ≠ []) ∨ left.all ((literalsOf concluded).contains ·)
           then some concluded else none
@@ -180,7 +189,7 @@ theorem chainMResolution_is_sound : Sound chainMResolution := by
 
 /-- A clause gives the same clause with each literal kept at its first place. -/
 def factoring : RuleFn
-  | _, [c], [] => some (clauseOf (literalsOf c).eraseDups)
+  | _, [c], _ => some (clauseOf (literalsOf c).eraseDups)
   | _, _, _ => none
 
 theorem factoring_is_sound : Sound factoring := by
@@ -240,7 +249,7 @@ variable {sig : Signature} {m : Model sig} {env : Env m}
 mutual
   theorem holds_flattenOr : ∀ t : Term,
       Holds m env t ↔ ∃ l ∈ flattenOr t, Holds m env l
-    | .var _ | .int _ | .bind _ _ _ => by simp [flattenOr]
+    | .var _ | .int _ | .quant _ _ _ | .witness _ _ => by simp [flattenOr]
     | .bool b => by cases b <;> simp [flattenOr]
     | .app h ls => by
         cases h
@@ -262,7 +271,7 @@ end
 mutual
   theorem holds_flattenAnd : ∀ t : Term,
       Holds m env t ↔ ∀ l ∈ flattenAnd t, Holds m env l
-    | .var _ | .int _ | .bind _ _ _ => by simp [flattenAnd]
+    | .var _ | .int _ | .quant _ _ _ | .witness _ _ => by simp [flattenAnd]
     | .bool b => by cases b <;> simp [flattenAnd]
     | .app h ls => by
         cases h
@@ -289,13 +298,33 @@ theorem sameMembers_spec {as bs : List Term} (h : sameMembers as bs = true) :
     (∀ a ∈ as, a ∈ bs) ∧ ∀ b ∈ bs, b ∈ as := by
   simpa [sameMembers] using h
 
-/-- Two formulas are equal when flattening their `or`s, or their `and`s, gives the same members:
-order, nesting and repeats don't matter. This is cvc5's `aci_norm` on Booleans. -/
+/-- Whether a term is an application of this head. -/
+def Term.isApp (h : Head) : Term → Bool
+  | .app g _ => g == h
+  | _ => false
+
+/-- Whether flattening the `and`s, if either side is one, or else the `or`s, if either side is one,
+gives the same members. Order, nesting and repeats don't matter. -/
+def sameUnderAci (a b : Term) : Bool :=
+  if a.isApp .and || b.isApp .and then sameMembers (flattenAnd a) (flattenAnd b)
+  else (a.isApp .or || b.isApp .or) && sameMembers (flattenOr a) (flattenOr b)
+
+theorem holds_of_sameUnderAci {sig : Signature} {m : Model sig} {env : Env m} {a b : Term}
+    (h : sameUnderAci a b = true) : Holds m env a ↔ Holds m env b := by
+  unfold sameUnderAci at h
+  split at h
+  · obtain ⟨hab, hba⟩ := sameMembers_spec h
+    rw [holds_flattenAnd a, holds_flattenAnd b]
+    exact ⟨fun h l hl => h l (hba l hl), fun h l hl => h l (hab l hl)⟩
+  · simp only [Bool.and_eq_true] at h
+    obtain ⟨hab, hba⟩ := sameMembers_spec h.2
+    rw [holds_flattenOr a, holds_flattenOr b]
+    exact ⟨fun ⟨l, hl, ht⟩ => ⟨l, hab l hl, ht⟩, fun ⟨l, hl, ht⟩ => ⟨l, hba l hl, ht⟩⟩
+
+/-- This is cvc5's `aci_norm` on Booleans. -/
 def aciNorm : RuleFn
-  | sig, [], [.eq a b] =>
-      if sortOf sig a = some .bool ∧
-          (sameMembers (flattenOr a) (flattenOr b) ∨ sameMembers (flattenAnd a) (flattenAnd b))
-      then some (.eq a b) else none
+  | sig, _, [.eq a b] =>
+      if sortOf sig a = some .bool ∧ sameUnderAci a b then some (.eq a b) else none
   | _, _, _ => none
 
 theorem aciNorm_is_sound : Sound aciNorm := by
@@ -307,14 +336,7 @@ theorem aciNorm_is_sound : Sound aciNorm := by
     obtain ⟨t, h1, h2⟩ := sortOf_eq_inv hc
     rw [hsort] at h1; simp only [Option.some.injEq] at h1; subst h1
     simp only [holds_eq]
-    apply value_eq_of_holds_iff m hEnv hsort h2
-    rcases hsame with hs | hs
-    · obtain ⟨hab, hba⟩ := sameMembers_spec hs
-      rw [holds_flattenOr, holds_flattenOr (t := _)]
-      exact ⟨fun ⟨l, hl, ht⟩ => ⟨l, hab l hl, ht⟩, fun ⟨l, hl, ht⟩ => ⟨l, hba l hl, ht⟩⟩
-    · obtain ⟨hab, hba⟩ := sameMembers_spec hs
-      rw [holds_flattenAnd, holds_flattenAnd (t := _)]
-      exact ⟨fun h l hl => h l (hba l hl), fun h l hl => h l (hab l hl)⟩
+    exact value_eq_of_holds_iff m hEnv hsort h2 (holds_of_sameUnderAci hsame)
   · simp at h
 
 end Checker
