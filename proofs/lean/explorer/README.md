@@ -23,7 +23,7 @@ It proves things about a model of the search. It says nothing yet about the Rust
 
 A search can't stop at a silent cap: stopping short has its own ending, and that ending has to be right about the budget it names. For `maxStates`, the next level has something new and takes the total over. For `bytesPerState`, which can run out with `maxStates` to spare, the store counts at least that much per state with the next level in.
 
-**What admission runs** (`RealRun.lean`). `explore` is the search over canonical states, and for a violation, the real run with the renamings undone, then replayed. S-VERIFY-04 runs every safety rule this way.
+**What admission runs** (`RealRun.lean`). `explore` is the search over canonical states, and for a violation, the real run with the renamings undone, then replayed. The Rust's `explore_app` runs every safety rule this way.
 
 | Theorem | Assumes | What it says |
 |---|---|---|
@@ -175,6 +175,7 @@ Three places differ on purpose. The Rust stops at the first new state over `maxS
 - **Stores that fail.** The Lean store can't fail, so `StateDoesNotDecode` and `StoreFull` aren't here, and `StateNotStored` is only the start of a run.
 - **Many workers.** Only the sequential search is modelled, as S-VERIFY-04's core is. The shell that merges many searches isn't.
 - **A search that chooses as it goes.** `tried` is a fixed function of the state, so a search deciding what to defer from what it has already seen isn't directly covered.
+- **What it prints.** The report's text, the bounds it lists and its counts, `generated`, `stored_bytes` and the bytes per state it works out, aren't modelled. `Report.IsTrue` takes the bounds from outside the report.
 - **Cost.** There's no claim about speed or memory. Since `Store.bytes` can be any function, the bytes budget is proven to stop the search when that count says so, and nothing is said about what a real store costs.
 - **The other references.** Decision 53's comparisons with Stateright and TLC, and decision 54's use of Lean as a reference, aren't here.
 
