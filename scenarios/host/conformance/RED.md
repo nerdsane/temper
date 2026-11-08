@@ -76,3 +76,15 @@ scenario=timer_is_delivered_through_network_faults seed=0 commit=46e5ee41446598e
 The first four failed because the wake they watch does not exist there, and their later assertions, that the timer still runs, are the ones the code they wait for has to meet. At the same commit timer_is_delivered_while_set failed on seeds 2, 31, 43 and 108 of 0 to 299, and passed on seeds 66 and 163, which the schedule had moved on from since they were recorded.
 
 timer_is_delivered_through_network_faults came to run two seeds and ask one wake of the pair, once a scanner whose clock had crept ahead was seen to take every actor over with no wake leaving it. That form ran again on the same runtime, with its seed 0 failing as above, and failed on all of seeds 0 to 49.
+
+## A wake on the tree merged with foundation-sim
+
+The merge changed what these scenarios share, so each needed a new red. These ran at the commit below, which puts back the one line of the runtime that sends a wake to its own node. Each failed on its own assertion on all of seeds 0 to 49, but timer_is_delivered_while_set, which failed on seeds 53, 61, 193 and 262 of 0 to 299.
+
+scenario=timer_runs_with_no_faults_at_all seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=timers set and answered that never ran: ["t1", "t2"], in 2700000 ms, with no fault at all
+scenario=timer_is_delivered_while_set seed=53 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=timers set and answered that never ran: ["t3"], in 11755942 ms
+scenario=timer_is_delivered_through_network_faults seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=timers set and answered that never ran: ["t1", "t2"], in 12242516 ms
+scenario=wake_to_a_node_that_just_died seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=no wake left node 1 for its owner, node 2, which had just died: nothing tested
+scenario=wake_follows_an_owner_change seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=no wake took the old route to node 1, only []: nothing tested
+scenario=wake_arrives_twice seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=no wake's frame arrived twice, of []: nothing tested
+scenario=wake_lost_on_its_way_leaves_the_entry seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=no wake's frame was lost, of []: nothing tested
