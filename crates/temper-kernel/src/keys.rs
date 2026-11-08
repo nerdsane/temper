@@ -14,7 +14,7 @@
 //! `checks/49-one-log-schema` stands in with.
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::mem::size_of;
