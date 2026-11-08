@@ -184,7 +184,7 @@ struct Dep {
 }
 
 /// A path with its symlinks resolved, or as written if it does not exist.
-fn real_path(path: &Path) -> PathBuf {
+pub fn real_path(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -236,7 +236,7 @@ pub fn members(root: &Path) -> Result<(Vec<Member>, PathBuf)> {
 }
 
 /// Reports each broken rule; exit 1 when there is any.
-fn verdict(check: &str, broken: &[String]) -> Result<bool> {
+pub fn verdict(check: &str, broken: &[String]) -> Result<bool> {
     for line in broken {
         println!("{check}: {line}");
     }
@@ -377,6 +377,22 @@ fn build_with_no_os(root: &Path, core: &BTreeSet<&str>) -> Result<Vec<String>> {
         return Err(format!("the core did not build for {NO_OS_TARGET}:\n{other}"));
     }
     Ok(reached)
+}
+
+// ---- what must be deterministic ----
+
+/// These whatever class `checks/crates.txt` gives them. Cargo refuses a name that is gone.
+const DETERMINISTIC: [&str; 4] = ["temper-kernel", "temper-host", "temper-sim", "temper-scenarios"];
+
+/// What the determinism linter reads: those, and every core crate in the workspace.
+pub fn deterministic_crates(root: &Path) -> Result<BTreeSet<String>> {
+    let classes = Classes::load(root)?;
+    let (members, _) = members(root)?;
+    let core = members.iter().filter(|m| classes.class(&m.name) == Some("core"));
+    Ok(core
+        .map(|m| m.name.clone())
+        .chain(DETERMINISTIC.map(String::from))
+        .collect())
 }
 
 // ---- crate-graph ----
