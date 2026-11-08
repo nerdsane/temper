@@ -6,14 +6,15 @@ crates/temper-admission/src/bin/proof_gate.rs: fn fail
 crates/temper-admission/src/bin/proof_gate.rs: fn from
 crates/temper-admission/src/bin/proof_gate.rs: fn from
 crates/temper-admission/src/solvers.rs: fn from
+crates/temper-check/src/checker/basis.rs: fn facts
 crates/temper-check/src/checker/mod.rs: fn checker
 crates/temper-check/src/checker/table.rs: fn computed
 crates/temper-check/src/checker/table.rs: fn from_premise
 crates/temper-check/src/checker/table.rs: fn rewrite
 crates/temper-check/src/checker/table.rs: fn schema
-crates/temper-check/src/checker/text.rs: fn negate
 crates/temper-check/src/explorer/liveness.rs: fn is_set
-crates/temper-check/src/explorer/search.rs: fn out_of
+crates/temper-check/src/explorer/search.rs: fn ordinal_of
+crates/temper-check/src/explorer/search.rs: fn stored_bytes
 crates/temper-egress/src/client.rs: fn authority
 crates/temper-egress/src/client.rs: fn check_address
 crates/temper-egress/src/client.rs: fn checked_host
@@ -91,6 +92,7 @@ crates/temper-ir/src/scope.rs: fn new
 crates/temper-ir/src/scope.rs: fn new
 crates/temper-ir/src/scope.rs: fn tenant
 crates/temper-ir/src/scope.rs: fn tenant_scope
+crates/temper-ir/src/values.rs: fn eq
 crates/temper-ir/src/views.rs: fn encoded
 crates/temper-ir/src/views.rs: fn fmt
 crates/temper-ir/src/views.rs: fn word
