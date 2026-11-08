@@ -850,39 +850,40 @@ impl MoveMachine {
             trace_context: request.trace_context.clone(),
             refused: None,
         };
-        let moved = match self.decide(request, cause, &commit_time, &log.records) {
+        let reply = match self.decide(request, cause, &commit_time, &log.records) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok(MoveReply::Refused { reason }),
             Err(reason) => {
                 commit.refused = Some(reason.clone());
-                txn.put(&log_key(position), &commit.to_row()?)?;
-                return Ok(MoveReply::Refused { reason });
+                MoveReply::Refused { reason }
             }
-            Ok(moved) => moved,
-        };
-        let changes = timer_changes(moved.follow_ons())
-            .ok_or_else(|| MachineError(format!("{} arms a timer no seam takes", request.action.as_str())))?;
-        log.follow_timers(&changes);
-        for change in &changes {
-            match change {
-                // A fire's retries are the fire's own unit's to set (S-WORK-02).
-                TimerChange::Set {
-                    timer,
-                    deadline_ms,
-                    input,
-                    ..
-                } => {
-                    let fires = self.fire_of(timer, input, request)?.to_bytes()?;
-                    txn.set_timer(timer.as_str(), *deadline_ms, &fires, 0)?;
+            Ok(moved) => {
+                let changes = timer_changes(moved.follow_ons())
+                    .ok_or_else(|| MachineError(format!("{} arms a timer no seam takes", request.action.as_str())))?;
+                log.follow_timers(&changes);
+                for change in &changes {
+                    match change {
+                        // A fire's retries are the fire's own unit's to set (S-WORK-02).
+                        TimerChange::Set {
+                            timer,
+                            deadline_ms,
+                            input,
+                            ..
+                        } => {
+                            let fires = self.fire_of(timer, input, request)?.to_bytes()?;
+                            txn.set_timer(timer.as_str(), *deadline_ms, &fires, 0)?;
+                        }
+                        TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
+                    }
                 }
-                TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
+                commit.written = written_records(&moved)?;
+                commit.follow_ons = moved.follow_ons().to_vec();
+                commit.next_due = log.next_due();
+                MoveReply::Applied { position }
             }
-        }
-        commit.written = written_records(&moved)?;
-        commit.follow_ons = moved.follow_ons().to_vec();
-        commit.next_due = log.next_due();
+        };
         txn.put(&log_key(position), &commit.to_row()?)?;
-        Ok(MoveReply::Applied { position })
+        Ok(reply)
     }
 
     /// A commit the kernel makes on its own: one append to this actor's log, as the platform, writing no
