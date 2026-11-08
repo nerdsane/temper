@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# No bundle, record or request can crash kernel code or be read as code by it: kernel crates name
+# nothing that panics or ends the process, hold no unsafe code, write no error as bare text, take the
+# typed depth limit in every recursive function, and hand no text built from data to a query or the
+# policy engine.
+# covers = ["C-03"]
+# route = "structure"
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/app-input" tools/temper-v2/src/structure/app_input.rs || exit 2
+"$built/app-input"

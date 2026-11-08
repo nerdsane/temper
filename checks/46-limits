@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Every limit in kernel code is one typed value in crates/temper-ir/src/limits.rs, with its unit and a
+# reason that holds, and no other layer keeps a bare number or a second copy of one.
+# covers = ["C-04"]
+# route = "structure"
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/limits" tools/temper-v2/src/structure/limits.rs || exit 2
+"$built/limits"
