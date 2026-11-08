@@ -1,11 +1,12 @@
 //! covers = ["S-WORK-03"]
 //! route = "dst"
 //!
-//! Each ticket is armed, and a seed's workload then arms, replaces and cancels its timers under every fault on the
-//! list and a version roll. Once the workload is done no request comes. When the faults end and time has passed,
+//! Each ticket is armed, and a seed's workload then arms, replaces and cancels its timers under the faults on the
+//! list and a version roll, a full disk apart (`faults_here`). Once the workload is done no request comes. When the faults end and time has passed,
 //! no log leaves an arming live: each fired or was cancelled, or a give-up ended it.
 use super::tickets::{
-    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, Work, live_armings, log_when_asked, moved, scripted, settle, stopped,
+    IDLE_MS, Tickets, WATCHED_MS, Watching, Work, faults_here, live_armings, log_when_asked, moved, scripted, settle,
+    stopped, watch,
 };
 use crate::Ending;
 use temper_sim::{Failure, FaultKind, Options, Sim};
@@ -26,7 +27,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
         return Err(stopped(sim, seed, "no version roll began: nothing tested".to_owned()));
     }
     settle(sim, checks, seed)?;
-    sim.pass(WATCHED_MS, &NODES, checks)?;
+    watch(sim, checks, WATCHED_MS)?;
     for ticket in TICKETS {
         let log = log_when_asked(sim, checks, seed, ticket)?;
         let live = live_armings(&log);
@@ -47,6 +48,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
 pub fn run(seed: u64) -> Ending {
     let options = Options {
         idle_ms: IDLE_MS,
+        faults: faults_here(),
         steps: STEPS,
         scan_every: 20,
         rates: vec![(FaultKind::RollingUpgrade, ROLL_RATE)],

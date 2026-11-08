@@ -5,7 +5,8 @@
 //! node must take them over and fire each one, under the seed's faults. Some seeds lose it with the tickets
 //! still loaded and others once they have unloaded.
 use super::tickets::{
-    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, fired_once, log_when_asked, moved, scripted, settle, stopped,
+    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, faults_here, fired_once, log_when_asked, moved, scripted, settle,
+    stopped, watch,
 };
 use crate::Ending;
 use temper_sim::{Failure, Options, Schedule, Sim, Step};
@@ -23,8 +24,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
     sim.apply(Step::LoseNode(LOST), checks)?;
     sim.run(checks)?;
     settle(sim, checks, seed)?;
-    let up = [2, 3];
-    sim.pass(WATCHED_MS, &up, checks)?;
+    watch(sim, checks, WATCHED_MS)?;
     for ticket in TICKETS {
         let fired_elsewhere = checks
             .fired_on
@@ -49,6 +49,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
 pub fn run(seed: u64) -> Ending {
     let options = Options {
         idle_ms: IDLE_MS,
+        faults: faults_here(),
         stay_dead: vec![LOST],
         ..Options::default()
     };

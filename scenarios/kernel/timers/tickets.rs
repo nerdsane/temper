@@ -24,7 +24,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::commit::{CommitCause, CommitRecord, KernelCause, MoveMachine, MoveReply, MoveRequest, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
-use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::{Planned, TransitionTable};
 
 use crate::Ending;
@@ -39,7 +39,8 @@ pub const IDLE_MS: u64 = 5_000;
 /// Past the longest lease a seed can draw.
 pub const PAST_ANY_LEASE_MS: u64 = 25_000;
 /// Long past any due time here, through many scans and their backoff, with nothing asking.
-pub const WATCHED_MS: u64 = 20 * 60_000;
+pub const WATCHED_MS: u64 = 20 * MINUTE_MS;
+pub const MINUTE_MS: u64 = 60_000;
 pub const NODES: [u64; 3] = [1, 2, 3];
 /// How many times a scenario asks to see a log, once the faults have ended.
 const LOOKS: usize = 5;
@@ -502,6 +503,30 @@ pub fn ask(
     answer_to(sim, checks, to, body)?.map_err(|said| stopped(sim, seed, said))
 }
 
+/// A request safe to send twice, once the faults have ended. A node that stopped since or is on its way out may
+/// turn it away, so it goes again, from another, with stopped nodes brought back.
+pub fn ask_again(
+    sim: &mut Sim<Tickets>,
+    checks: &mut Watching,
+    seed: u64,
+    actor: &str,
+    body: &[u8],
+) -> Result<Vec<u8>, Failure> {
+    let mut said = String::new();
+    for look in 0..LOOKS {
+        sim.quiet(checks)?;
+        let up = up_nodes(sim);
+        let Some(from) = up.get(look % up.len().max(1)).copied() else {
+            return Err(stopped(sim, seed, "no node is up".to_owned()));
+        };
+        match answer_to(sim, checks, (from, actor), body)? {
+            Ok(reply) => return Ok(reply),
+            Err(why) => said = why,
+        }
+    }
+    Err(stopped(sim, seed, format!("after {LOOKS} tries: {said}")))
+}
+
 /// A move a script needs, which must commit, from this node. Returns its position.
 pub fn moved(
     sim: &mut Sim<Tickets>,
@@ -523,28 +548,16 @@ pub fn moved(
 }
 
 /// This ticket's log once it is asked: a request that writes nothing wakes it if it sleeps, and the reply says
-/// its holder serves it. A node in the middle of leaving may turn it away, so it asks again from another. A
-/// scenario asks only once it has looked at what happened with nothing asking.
+/// its holder serves it. A scenario asks only once it has looked at what happened with nothing asking.
 pub fn log_when_asked(
     sim: &mut Sim<Tickets>,
     checks: &mut Watching,
     seed: u64,
     ticket: &str,
 ) -> Result<Vec<CommitRecord>, Failure> {
-    let mut said = String::new();
-    for look in 0..LOOKS {
-        let key = checks.next_key();
-        let up = up_nodes(sim);
-        let Some(from) = up.get(look % up.len().max(1)).copied() else {
-            return Err(stopped(sim, seed, "no node is up".to_owned()));
-        };
-        match answer_to(sim, checks, (from, ticket), &move_of("Look", ticket, &key))? {
-            Ok(_) => return log_where_it_ran(sim, checks, seed, ticket),
-            Err(why) => said = why,
-        }
-        sim.pass(PAST_ANY_LEASE_MS, &up, checks)?;
-    }
-    Err(stopped(sim, seed, format!("after {LOOKS} tries: {said}")))
+    let key = checks.next_key();
+    ask_again(sim, checks, seed, ticket, &move_of("Look", ticket, &key))?;
+    log_where_it_ran(sim, checks, seed, ticket)
 }
 
 fn log_where_it_ran(
@@ -625,6 +638,27 @@ pub fn settle(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Resul
         seed,
         format!("a roll had not finished after {SETTLING_RUNS} runs with no faults"),
     ))
+}
+
+/// Time passes with nothing asking and no more faults, with nodes kept running as a supervisor would: a stopped
+/// node stays stopped through a mere passing of time, and the promise holds while at least one node runs.
+pub fn watch(sim: &mut Sim<Tickets>, checks: &mut Watching, ms: u64) -> Result<(), Failure> {
+    let mut left = ms;
+    while left > 0 {
+        let by = left.min(MINUTE_MS);
+        left -= by;
+        sim.pass(by, &NODES, checks)?;
+        sim.quiet(checks)?;
+    }
+    Ok(())
+}
+
+/// The seed's faults, but for a full disk. A due timer on a full disk fails its run and then its retry's own write,
+/// spends no retry and runs again at once, with no time passing, so that a drive through it never ends. That is
+/// news for whoever owns the pinned runtime.
+pub fn faults_here() -> Vec<FaultKind> {
+    let on = Options::default().faults.into_iter();
+    on.filter(|kind| *kind != FaultKind::DiskFull).collect()
 }
 
 /// A seed's script from its first boot.

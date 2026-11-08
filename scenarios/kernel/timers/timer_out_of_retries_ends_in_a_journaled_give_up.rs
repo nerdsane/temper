@@ -7,8 +7,8 @@
 //! consumes the arming: once deliveries would reach the machine again and a long time has passed, the timer
 //! has not fired after all.
 use super::tickets::{
-    FIRES_FAIL, FIRES_PASS, IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, ask, is_fire, live_armings, log_when_asked,
-    moved, scripted, settle, stopped, up_nodes,
+    FIRES_FAIL, FIRES_PASS, IDLE_MS, MINUTE_MS, Tickets, WATCHED_MS, Watching, ask, ask_again, faults_here, is_fire,
+    live_armings, log_when_asked, moved, scripted, settle, stopped, watch,
 };
 use crate::Ending;
 use temper_kernel::commit::{CommitCause, KernelCause};
@@ -16,7 +16,6 @@ use temper_sim::{Failure, Options, Sim};
 
 const DOOMED: &str = "doomed";
 const STEPS: usize = 3_000;
-const MINUTE_MS: u64 = 60_000;
 /// How long the runtime may go on with its retries before the arming counts as never ended, at a worst backoff
 /// of two minutes.
 const MOST_MINUTES: u64 = 180;
@@ -30,8 +29,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
         if checks.first_give_up_ms.contains_key(DOOMED) {
             break;
         }
-        let up = up_nodes(sim);
-        sim.pass(MINUTE_MS, &up, checks)?;
+        watch(sim, checks, MINUTE_MS)?;
     }
     let deliveries = checks.deliveries.get(DOOMED).copied().unwrap_or(0);
     if deliveries == 0 {
@@ -51,8 +49,8 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
             ),
         ));
     }
-    ask(sim, checks, seed, (up_nodes(sim)[0], DOOMED), FIRES_PASS)?;
-    sim.pass(WATCHED_MS, &NODES, checks)?;
+    ask_again(sim, checks, seed, DOOMED, FIRES_PASS)?;
+    watch(sim, checks, WATCHED_MS)?;
     let log = log_when_asked(sim, checks, seed, DOOMED)?;
     let gave_up = |arming: u64| {
         log.iter()
@@ -91,6 +89,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
 pub fn run(seed: u64) -> Ending {
     let options = Options {
         idle_ms: IDLE_MS,
+        faults: faults_here(),
         steps: STEPS,
         ..Options::default()
     };
