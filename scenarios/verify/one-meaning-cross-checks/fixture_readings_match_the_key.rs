@@ -8,21 +8,22 @@
 //! every listed action ran, both bounds were reached and each declared action was both applied and refused.
 //!
 //! A request that may have run with no answer leaves its record's state unknown, so the list starts over on a new actor.
+//! A list takes a run of answers in a row, so faults come rarely here, and duplicated messages not at all: a request that
+//! runs twice is a repeat under its key, S-COMMIT-03's to answer and no reading of the fixture's.
 use std::collections::BTreeSet;
 
 use super::fixture::{
-    AsWritten, HIGHEST, LOWEST, Line, Watched, app_of, body_of, int, name, someone, SPEC, start_counting, the_key,
-    without_stamps,
+    AsWritten, HIGHEST, LOWEST, Line, SPEC, app_of, body_of, ending_of, int, name, run_app, someone, start_counting,
+    the_key, without_stamps,
 };
 use crate::Ending;
-use crate::workload::{ending, run_seed};
 use temper_check::one_meaning::{Replayed, replay_moves};
 use temper_ir::kinds::principal::Cause;
 use temper_ir::schema::{InputSchema, ServerValues};
 use temper_ir::values::{Int, OpaqueId, Time, Value};
 use temper_kernel::commit::{CommitRecord, MoveReply};
 use temper_kernel::log::LOG_PREFIX;
-use temper_sim::{Event, Options, Request, Scenario, Schedule, World};
+use temper_sim::{Event, FaultKind, Options, Request, Scenario, Schedule, World};
 use temper_step::{Move, TransitionTable};
 
 struct FixedList {
@@ -31,7 +32,7 @@ struct FixedList {
     attempt: u64,
     next_line: usize,
     in_flight: bool,
-    next_key: u64,
+    probes: u64,
     /// Lines answered as applied whose commit has not been read yet, by position.
     unread: Vec<(u64, usize)>,
     applied_by: BTreeSet<String>,
@@ -46,7 +47,7 @@ impl FixedList {
             attempt: 0,
             next_line: 0,
             in_flight: false,
-            next_key: 0,
+            probes: 0,
             unread: vec![],
             applied_by: BTreeSet::new(),
             refused_by: BTreeSet::new(),
@@ -127,14 +128,18 @@ impl Scenario for FixedList {
         if self.in_flight || self.finished() {
             return None;
         }
-        self.next_key += 1;
-        let key = format!("list-{}", self.next_key);
         let actor = self.actor();
         // With a commit still to read and its holder gone, a request nothing depends on brings the actor back.
         let line = self.lines.get(self.next_line).filter(|_| self.unread.is_empty());
         let body = match line {
-            Some(line) => body_of(&line.action, &actor, line.input.clone(), key),
-            None => body_of("explode", &actor, vec![], key),
+            Some(line) => {
+                let key = format!("{actor}-line-{}", self.next_line);
+                body_of(&line.action, &actor, line.input.clone(), key)
+            }
+            None => {
+                self.probes += 1;
+                body_of("explode", &actor, vec![], format!("{actor}-probe-{}", self.probes))
+            }
         };
         self.in_flight = true;
         Some(Request { actor, body })
@@ -266,11 +271,13 @@ fn explorer_reads_the_key(lines: &[Line]) -> Result<(), String> {
 pub fn run(seed: u64) -> Ending {
     start_counting();
     let mut list = FixedList::new();
-    let options = Options {
+    let mut options = Options {
         steps: 40_000,
         ..Options::default()
     };
-    let (sim, failure) = run_seed::<Watched<AsWritten>>(seed, options, &mut list);
+    options.faults.retain(|kind| *kind != FaultKind::MessageDuplicated);
+    options.rates = options.faults.iter().map(|kind| (*kind, 1)).collect();
+    let (sim, failure) = run_app::<AsWritten>(seed, options, &mut list);
     let last = list.exercised().and_then(|()| explorer_reads_the_key(&list.lines));
-    ending(&sim, failure, last)
+    ending_of(&sim, failure, last)
 }

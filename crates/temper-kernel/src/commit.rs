@@ -817,20 +817,17 @@ impl MoveMachine {
     pub const fn new(table: TransitionTable, serving: Serving) -> Self {
         Self { table, serving }
     }
-
-    /// This machine with every move it decides told to this watch. Not built yet: no move is told.
-    #[must_use]
-    pub fn watched_by(self, watch: Box<dyn MoveWatch>) -> Self {
-        drop(watch);
-        self
-    }
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
-/// supplies data and no behaviour, and [`MoveMachine`] decides everything.
+/// supplies data and no behaviour, and [`MoveMachine`] decides everything. A watch only hears.
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
+    /// What hears this machine's moves. Not built yet: [`MachineFrom`] tells it nothing.
+    fn watch() -> Option<Box<dyn MoveWatch>> {
+        None
+    }
 }
 
 /// What a host makes the one real machine from, for the app `T` names. It is no machine itself: the machine it

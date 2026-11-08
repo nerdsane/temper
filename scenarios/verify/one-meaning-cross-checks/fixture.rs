@@ -1,7 +1,7 @@
 //! What the scenarios of one meaning share: the fixture app through the one loader, the real machine serving it
 //! with S-VERIFY-05's invariant listening to its every move, a workload drawn from the seed, and the key.
 use std::collections::BTreeMap;
-use std::marker::PhantomData;
+use std::fmt::Debug;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use temper_check::loader::{BundleFile, load};
@@ -12,10 +12,11 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::values::{Int, Name, OpaqueId, Value};
-use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, MoveWatch, RefusedFor, Serving};
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
-use temper_sim::{Event, Request, Scenario, Schedule, World};
+use temper_kernel::commit::{MachineFrom, MoveReply, MoveRequest, MoveTable, MoveWatch, RefusedFor, Serving};
+use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable};
+
+use crate::Ending;
 
 /// The fixture as authored, its marked part generated.
 pub const SPEC: &str = include_str!("fixture.qnt");
@@ -61,7 +62,7 @@ pub fn without_stamps(fields: &BTreeMap<Name, Value>) -> BTreeMap<Name, Value> {
 
 // ---- the invariant ----
 
-/// What the invariant has heard in this run. The machines come and go by `Default`, and one thread runs them all.
+/// What the invariant has heard in this run. Machines come and go as a host makes them, and one thread runs them all.
 struct Tally {
     compared: u64,
     parted: Option<String>,
@@ -108,50 +109,64 @@ impl MoveWatch for BothReadings {
     }
 }
 
-/// The spec a machine runs.
-pub trait Meaning: std::fmt::Debug + Send + 'static {
-    fn spec() -> String;
+/// What the fixture's machines run under.
+pub fn serving() -> Serving {
+    Serving {
+        bundle: "the-fixture".to_owned(),
+        control_position: 0,
+    }
 }
 
+/// The invariant, listening to a machine's moves.
+pub fn both_readings() -> Option<Box<dyn MoveWatch>> {
+    Some(Box::new(BothReadings {
+        as_written: TransitionTable::new(app_of(SPEC)),
+    }))
+}
+
+/// The fixture as it is written.
 #[derive(Debug)]
 pub struct AsWritten;
-impl Meaning for AsWritten {
-    fn spec() -> String {
-        SPEC.to_owned()
+impl MoveTable for AsWritten {
+    fn table() -> TransitionTable {
+        TransitionTable::new(app_of(SPEC))
+    }
+    fn serving() -> Serving {
+        serving()
+    }
+    fn watch() -> Option<Box<dyn MoveWatch>> {
+        both_readings()
     }
 }
 
-/// The real machine as a host makes one, by `Default`, with the invariant listening.
-#[derive(Debug)]
-pub struct Watched<M> {
-    machine: MoveMachine,
-    meaning: PhantomData<M>,
+/// One seed of the real machine serving this app, to its end. A seed that cannot even boot its nodes is a crash of
+/// the simulator, not a failed assertion.
+pub fn run_app<T: MoveTable + Debug>(
+    seed: u64,
+    options: Options,
+    scenario: &mut impl Scenario,
+) -> (Sim<MachineFrom<T>>, Option<Failure>) {
+    let mut sim = match Sim::<MachineFrom<T>>::start(seed, options, scenario) {
+        Ok(sim) => sim,
+        Err(failure) => panic!("seed {seed} did not boot: {}", failure.message),
+    };
+    let failure = sim.run(scenario).err();
+    (sim, failure)
 }
-impl<M: Meaning> Default for Watched<M> {
-    fn default() -> Self {
-        let serving = Serving {
-            bundle: "the-fixture".to_owned(),
-            control_position: 0,
-        };
-        let watch = BothReadings {
-            as_written: TransitionTable::new(app_of(SPEC)),
-        };
-        let machine = MoveMachine::new(TransitionTable::new(app_of(&M::spec())), serving).watched_by(Box::new(watch));
-        Self {
-            machine,
-            meaning: PhantomData,
-        }
-    }
-}
-impl<M: Meaning> ActorMachine for Watched<M> {
-    fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.machine.start(txn)
-    }
-    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        self.machine.handle(request, txn)
-    }
-    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.machine.on_timer(timer, txn)
+
+/// What a scenario made of a run: a failure in it, else what it still has to assert.
+pub fn ending_of<T: MoveTable + Debug>(
+    sim: &Sim<MachineFrom<T>>,
+    failure: Option<Failure>,
+    last: Result<(), String>,
+) -> Ending {
+    match (failure, last) {
+        (Some(failure), _) => Ending::failed(
+            failure.trace,
+            format!("transition {}: {}", failure.transition, failure.message),
+        ),
+        (None, Err(message)) => Ending::failed(sim.trace_hash(), message),
+        (None, Ok(())) => Ending::passed(sim.trace_hash()),
     }
 }
 
@@ -170,6 +185,12 @@ pub fn body_of(action: &str, record: &str, input: Vec<(String, Value)>, key: Str
 }
 
 // ---- a workload from the seed, and every move it reaches the step with compared ----
+
+/// One key of an input, drawn from `values` numbers from `least` on.
+fn drawn(rng: &mut Schedule, key: &str, values: usize, least: i128) -> Vec<(String, Value)> {
+    let above = i128::try_from(rng.choose(values)).expect("a small number");
+    vec![(key.to_owned(), int(least + above))]
+}
 
 /// Moves of every action, and of none, on a few counters, with inputs in and past the guards' bounds.
 pub struct EveryMoveCompared {
@@ -203,18 +224,14 @@ impl Scenario for EveryMoveCompared {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
         self.next_key += 1;
         let actor = ["counter-a", "counter-b", "counter-c"][rng.choose(3)];
-        let mut amount = |key: &str, values: usize, least: i128| {
-            let drawn = i128::try_from(rng.choose(values)).expect("a small number");
-            vec![(key.to_owned(), int(least + drawn))]
-        };
-        let (action, input) = match amount("pick", 8, 0)[0].1.clone() {
-            Value::Int(pick) if pick == Int::from_i128(0) => ("create", amount("start", 8, LOWEST - 1)),
-            Value::Int(pick) if pick == Int::from_i128(1) => ("increment", amount("by", 4, 0)),
-            Value::Int(pick) if pick == Int::from_i128(2) => ("decrement", amount("by", 4, 0)),
-            Value::Int(pick) if pick == Int::from_i128(3) => ("toggle", vec![]),
-            Value::Int(pick) if pick == Int::from_i128(4) => ("push", amount("item", 8, 0)),
-            Value::Int(pick) if pick == Int::from_i128(5) => ("close", vec![]),
-            Value::Int(pick) if pick == Int::from_i128(6) => ("reset", vec![]),
+        let (action, input) = match rng.choose(8) {
+            0 => ("create", drawn(rng, "start", 8, LOWEST - 1)),
+            1 => ("increment", drawn(rng, "by", 4, 0)),
+            2 => ("decrement", drawn(rng, "by", 4, 0)),
+            3 => ("toggle", vec![]),
+            4 => ("push", drawn(rng, "item", 8, 0)),
+            5 => ("close", vec![]),
+            6 => ("reset", vec![]),
             _ => ("explode", vec![]),
         };
         Some(Request {
@@ -224,19 +241,22 @@ impl Scenario for EveryMoveCompared {
     }
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         if let Event::Answered { reply, .. } = event {
-            match MoveReply::from_bytes(reply).map_err(|why| format!("a reply does not read: {why:?}"))? {
-                MoveReply::Applied { .. } => {
-                    self.applied += 1;
-                    self.reached += 1;
-                }
-                MoveReply::Refused {
-                    reason: RefusedFor::UndeclaredAction | RefusedFor::BadInput { .. },
-                } => {}
-                MoveReply::Refused { .. } => {
-                    self.refused += 1;
-                    self.reached += 1;
-                }
+            let reply = MoveReply::from_bytes(reply).map_err(|why| format!("a reply does not read: {why:?}"))?;
+            let never_reached = MoveReply::Refused {
+                reason: RefusedFor::UndeclaredAction,
+            } == reply
+                || matches!(
+                    reply,
+                    MoveReply::Refused {
+                        reason: RefusedFor::BadInput { .. }
+                    }
+                );
+            if matches!(reply, MoveReply::Applied { .. }) {
+                self.applied += 1;
+            } else if !never_reached {
+                self.refused += 1;
             }
+            self.reached += u64::from(!never_reached);
         }
         Ok(())
     }
