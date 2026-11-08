@@ -8,21 +8,35 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
 
+use super::properties::what_breaks_each;
 use super::simulator::{show_event, show_world};
-use super::{Asserted, Hyp, Library, Sighting, registered};
-use crate::{Event, Failure, Options, Request, Scenario, Schedule, Sim, World};
+use super::{Hyp, Library, Sighting, Simulator, registered};
+use crate::{Event, Failure, FaultKind, Options, Request, Scenario, Schedule, Sim, World};
 
 /// Seeds to run. Every one must boot and keep every property.
 const SEEDS: u64 = 64;
 /// The actors the seeds write to.
 const ACTORS: [&str; 3] = ["a", "b", "c"];
+/// How long after its run a request's timer comes due.
+const TIMER_DUE_IN_MS: u64 = 1_000;
 
-/// An actor with a little to do, so that handlers run, on every node a seed sends them to.
+/// Every fault a run takes unless it asks for fewer: damage to a disk has scenarios of its own.
+fn every_fault_of_a_run() -> impl Iterator<Item = FaultKind> {
+    FaultKind::ALL
+        .into_iter()
+        .filter(|kind| *kind != FaultKind::DiskCorrupted)
+}
+
+/// An actor with a little to do, on every node a seed sends it to: each request commits a write, its
+/// pair and a timer.
 #[derive(Debug, Default)]
-struct OneRowPerRequest;
-impl ActorMachine for OneRowPerRequest {
+struct WritesAndTimers;
+impl ActorMachine for WritesAndTimers {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        txn.put(request, b"1")?;
+        let id = String::from_utf8_lossy(request);
+        txn.put(format!("row/{id}").as_bytes(), b"1")?;
+        txn.put(format!("pair/{id}").as_bytes(), b"1")?;
+        txn.set_timer(&id, txn.now() + TIMER_DUE_IN_MS, b"", 0)?;
         Ok(Vec::new())
     }
     fn on_timer(&mut self, _: &DueTimer, _: &mut impl Txn) -> Result<(), MachineError> {
@@ -35,12 +49,20 @@ struct GuestListening {
     requests: u64,
     hyp: Library<Hyp<Vec<u8>>>,
 }
+impl GuestListening {
+    fn new() -> Self {
+        Self {
+            requests: 0,
+            hyp: Library::ready(Hyp::over(Vec::new())),
+        }
+    }
+}
 impl Scenario for GuestListening {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
         self.requests += 1;
         Some(Request {
             actor: ACTORS[rng.choose(ACTORS.len())].to_owned(),
-            body: format!("row/{}", self.requests).into_bytes(),
+            body: self.requests.to_string().into_bytes(),
         })
     }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
@@ -63,23 +85,35 @@ pub struct Report {
 
 type Counts = BTreeMap<String, u64>;
 
-/// How many frames hyp heard for each property, and what about them is wrong.
-fn read_frames(socket: &[u8], broken: &mut Vec<String>) -> Counts {
+/// What hyp's end of the socket holds.
+#[derive(Default)]
+struct Frames {
+    /// How many frames it heard for each property.
+    heard: Counts,
+    /// The properties it heard broken.
+    broken: BTreeSet<String>,
+}
+
+/// What hyp heard, and what about it is wrong.
+fn read_frames(socket: &[u8], broken: &mut Vec<String>) -> Frames {
     let text = String::from_utf8_lossy(socket);
     let mut lines = text.lines();
     if lines.next() != Some("rig_ready") {
         broken.push("hyp's first frame was not rig_ready".to_owned());
     }
-    let mut heard = Counts::new();
+    let mut frames = Frames::default();
     for line in lines {
         let words: Vec<&str> = line.split(' ').collect();
         match words[..] {
-            ["assert", property, "held"] => *heard.entry(property.to_owned()).or_default() += 1,
-            ["assert", property, "broken", ..] => *heard.entry(property.to_owned()).or_default() += 1,
+            ["assert", property, "held"] => *frames.heard.entry(property.to_owned()).or_default() += 1,
+            ["assert", property, "broken", ..] => {
+                *frames.heard.entry(property.to_owned()).or_default() += 1;
+                frames.broken.insert(property.to_owned());
+            }
             _ => broken.push(format!("hyp heard a frame no property gave: {line}")),
         }
     }
-    heard
+    frames
 }
 
 /// Runs the simulator on every seed, and holds what hyp heard against what the simulator evaluated.
@@ -88,54 +122,113 @@ pub fn run() -> Report {
     let mut report = Report::default();
     let mut evaluated = Counts::new();
     let mut heard = Counts::new();
+    let mut landed: BTreeMap<FaultKind, u64> = BTreeMap::new();
     for seed in 0..SEEDS {
-        let mut asserted = Asserted::new(GuestListening {
-            requests: 0,
-            hyp: Library::ready(Hyp::over(Vec::new())),
-        });
-        if let Err(failure) = run_seed(seed, &mut asserted) {
-            let at = failure.transition;
-            report
-                .broken
-                .push(format!("seed {seed} transition {at}: {}", failure.message));
+        let mut guest = GuestListening::new();
+        match run_seed(seed, &[], &mut guest) {
+            Ok(sim) => {
+                for (property, count) in sim.assertions.backend().evaluated() {
+                    *evaluated.entry((*property).to_owned()).or_default() += count;
+                }
+                for (kind, count) in sim.fired() {
+                    *landed.entry(kind).or_default() += count;
+                }
+            }
+            Err(failure) => {
+                let at = failure.transition;
+                report
+                    .broken
+                    .push(format!("seed {seed} transition {at}: {}", failure.message));
+            }
         }
-        for (property, count) in asserted.simulator().evaluated() {
-            *evaluated.entry((*property).to_owned()).or_default() += count;
-        }
-        let hyp = asserted.scenario().hyp.backend();
-        for (property, count) in read_frames(hyp.socket(), &mut report.broken) {
+        let frames = read_frames(guest.hyp.backend().socket(), &mut report.broken);
+        for (property, count) in frames.heard {
             *heard.entry(property).or_default() += count;
         }
     }
     hold_against_the_list(&evaluated, &heard, &mut report);
+    the_runs_met_every_fault(&landed, &mut report);
+    every_property_can_say_broken(&mut report);
     a_broken_property_fails_a_run_only_in_the_simulator(&mut report);
     report
 }
 
-/// One seed's whole run, from boot on: a scenario hears the boot too, so it can end there.
-fn run_seed(seed: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
-    let mut sim = Sim::<OneRowPerRequest>::start(seed, Options::default(), scenario)?;
-    sim.run(scenario)
+/// One seed's whole run, from boot on, with the simulator's library told this once the nodes are up.
+fn run_seed(seed: u64, told: &[Sighting<'_>], scenario: &mut impl Scenario) -> Result<Sim<WritesAndTimers>, Failure> {
+    let mut sim = Sim::start(seed, Options::default(), scenario)?;
+    for sighting in told {
+        sim.assertions.see(sighting);
+    }
+    sim.run(scenario)?;
+    Ok(sim)
+}
+
+/// What the runs evaluated counts only if they were runs with faults on: every kind must really have
+/// landed, as the harness saw it, on some seed.
+fn the_runs_met_every_fault(landed: &BTreeMap<FaultKind, u64>, report: &mut Report) {
+    for kind in every_fault_of_a_run() {
+        let count = landed.get(&kind).copied().unwrap_or(0);
+        report.lines.push(format!("fault {kind:?} landed={count}"));
+        if count == 0 {
+            report
+                .broken
+                .push(format!("no run here met a fault of the kind {kind:?}"));
+        }
+    }
+}
+
+/// A property no run can reach still has to be able to fail: each is shown what it must call broken,
+/// through each backend. The simulator's run ends on that property and no other, and hyp hears it.
+fn every_property_can_say_broken(report: &mut Report) {
+    for (property, sightings) in what_breaks_each() {
+        let mut simulator = Library::ready(Simulator::default());
+        let mut hyp = Library::ready(Hyp::over(Vec::new()));
+        for sighting in sightings {
+            simulator.see(sighting);
+            hyp.see(sighting);
+        }
+        let verdict = simulator.backend().verdict();
+        if !verdict
+            .as_ref()
+            .is_err_and(|why| why.starts_with(&format!("{property} ")))
+        {
+            report.broken.push(format!(
+                "{property} was shown what breaks it, and the simulator made of it: {verdict:?}"
+            ));
+        }
+        if !read_frames(hyp.backend().socket(), &mut report.broken)
+            .broken
+            .contains(property)
+        {
+            report.broken.push(format!(
+                "{property} was shown what breaks it, and hyp did not hear it broken"
+            ));
+        }
+    }
 }
 
 /// Clean runs never reach a broken property, so each backend is told of an owner record no run can
 /// reach, and the real records then go back from it. With hyp listening alone, it must hear what is
 /// broken and the run must go on to its end. A backend returns nothing, so a panic is the one way it
-/// could end a run, and that counts as ending it. With the simulator listening too, the run must end on
+/// could end a run, and that counts as ending it. With the simulator told too, the run must end on
 /// what is broken.
 fn a_broken_property_fails_a_run_only_in_the_simulator(report: &mut Report) {
     let ahead = ACTORS.map(|actor| Sighting::OwnerRecord { actor, epoch: u64::MAX });
     let told_of_the_records_ahead = || {
-        let mut hyp = Library::ready(Hyp::over(Vec::new()));
+        let mut guest = GuestListening::new();
         for sighting in &ahead {
-            hyp.see(sighting);
+            guest.hyp.see(sighting);
         }
-        GuestListening { requests: 0, hyp }
+        guest
     };
 
     let mut alone = told_of_the_records_ahead();
-    let run = catch_unwind(AssertUnwindSafe(|| run_seed(0, &mut alone)));
-    if !matches!(run, Ok(Ok(()))) {
+    // One simulator at a time, so this run's is gone before the next.
+    let went_to_its_end = matches!(
+        catch_unwind(AssertUnwindSafe(|| run_seed(0, &[], &mut alone))),
+        Ok(Ok(_))
+    );
+    if !went_to_its_end {
         report
             .broken
             .push("a broken property only hyp heard ended a run".to_owned());
@@ -148,21 +241,18 @@ fn a_broken_property_fails_a_run_only_in_the_simulator(report: &mut Report) {
             .push("hyp alone did not hear a broken property".to_owned());
     }
 
-    let mut asserted = Asserted::new(told_of_the_records_ahead());
-    for sighting in &ahead {
-        asserted.show(sighting);
-    }
-    match run_seed(0, &mut asserted) {
+    let mut both = told_of_the_records_ahead();
+    match run_seed(0, &ahead, &mut both) {
         Err(failure) if failure.message.contains("owner_epoch_never_goes_back") => {}
         Err(failure) => report.broken.push(format!(
             "a run with a broken property failed on something else: {}",
             failure.message
         )),
-        Ok(()) => report
+        Ok(_) => report
             .broken
             .push("a broken property did not fail a run of the simulator".to_owned()),
     }
-    if !heard_a_broken_property(asserted.scenario()) {
+    if !heard_a_broken_property(&both) {
         report.broken.push("hyp did not hear a broken property".to_owned());
     }
 }
