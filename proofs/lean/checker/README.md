@@ -86,7 +86,7 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   proof cut short. Those naming `Replay.Steps` change what a rule accepts without making it false, which no
   soundness proof can catch, so they must break the agreement with the Rust checker instead. The same agent
   wrote these plants and the proofs: no other agent has tried them yet, as AGENTS.md asks. `plants/rust.py`
-  plants bugs in the Rust the same way (`plants_rust.out`): the first 101 are the independent check's, and
+  plants bugs in the Rust the same way (`plants_rust.out`): the first 102 are the independent check's, and
   the agent that wrote the cases wrote the rest.
 
 ## What's assumed

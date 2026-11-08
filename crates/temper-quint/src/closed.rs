@@ -2,7 +2,7 @@
 //! exactly these, which `checks/49-quint-skin` holds.
 
 /// Quint's own names for what the skin lowers, and the library's.
-pub const OPERATORS: [&str; 74] = [
+pub const OPERATORS: [&str; 82] = [
     "and",
     "or",
     "not",
@@ -77,6 +77,14 @@ pub const OPERATORS: [&str; 74] = [
     "by_timer",
     "by_intent",
     "by_message",
+    "digest",
+    "utc_year",
+    "utc_month",
+    "utc_day",
+    "utc_hour",
+    "utc_minute",
+    "utc_second",
+    "utc_weekday",
 ];
 
 /// More of the library's: the causes left, and the forms of guards and rules.
