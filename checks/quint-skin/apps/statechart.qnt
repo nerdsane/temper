@@ -12,9 +12,9 @@ module lamp_record {
   type Row = {
     status: Status,
     fan: Fan,
-    /// The history: the status to come back to.
+    // The history: the status to come back to.
     last_lit: Status,
-    /// What the entry and exit helpers count, so that running one shows.
+    // What the entry and exit helpers count, so that running one shows.
     entries: int,
     exits: int,
     nudges: int,
