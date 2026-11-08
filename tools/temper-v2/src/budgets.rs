@@ -5,10 +5,12 @@
 //! since a failed measurement is an error and never an empty answer.
 //!
 //! This file is a program of its own, built by the check that runs it with plain `rustc`. It takes
-//! only the JSON reader from the CLI beside it.
+//! only the JSON and source readers from the CLI beside it.
 
 #[path = "json.rs"]
 mod json;
+#[path = "source.rs"]
+mod source;
 
 use std::collections::BTreeSet;
 use std::env;
@@ -27,6 +29,12 @@ const LARGEST_FUTURE_BUDGET: u64 = 24_720;
 const TYPE_LINE: &str = "print-type-size type: `";
 /// How the compiler names the type of an async fn's body, an async block or an async closure.
 const FUTURE: &str = "{async ";
+/// How the compile of one of v2's crates reports a name that crate declares.
+const DECLARED_LINE: &str = "budgets declares: ";
+/// What declares a name that can head the path of a future written inside it.
+const DECLARING: [&str; 9] = [
+    "mod", "fn", "struct", "enum", "union", "trait", "type", "const", "static",
+];
 /// Crates that are in no package's targets but can head a type's path.
 const TOOLCHAIN_CRATES: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test"];
 
@@ -84,11 +92,16 @@ fn largest_future() -> Result<bool> {
         .map_err(|e| format!("cargo build: {e}"))?;
     let report = build.stdout.take().ok_or("cargo build gave no output to read")?;
 
-    let mut largest: Option<(u64, String)> = None;
+    let mut futures = Vec::new();
+    let mut declared = BTreeSet::new();
     let mut unreadable = None;
     for line in BufReader::new(report).split(b'\n') {
         let line = line.map_err(|e| format!("reading cargo build: {e}"))?;
         let line = String::from_utf8_lossy(&line);
+        if let Some(name) = line.strip_prefix(DECLARED_LINE) {
+            declared.insert(name.to_string());
+            continue;
+        }
         let Some(described) = line.strip_prefix(TYPE_LINE) else {
             continue;
         };
@@ -99,10 +112,7 @@ fn largest_future() -> Result<bool> {
             unreadable = Some(line.to_string());
             continue;
         };
-        let larger = largest.as_ref().is_none_or(|(most, _)| bytes > *most);
-        if larger && is_kernel_code(name, &crates.outside) {
-            largest = Some((bytes, name.to_string()));
-        }
+        futures.push((bytes, name.to_string()));
     }
     let status = build.wait().map_err(|e| format!("cargo build: {e}"))?;
     if !status.success() {
@@ -111,7 +121,9 @@ fn largest_future() -> Result<bool> {
     if let Some(line) = unreadable {
         return Err(format!("can't read the compiler's report: {line}"));
     }
-    let Some((bytes, name)) = largest else {
+    let outside = crates.outside.difference(&declared).cloned().collect();
+    let in_kernel_code = futures.into_iter().filter(|(_, name)| is_kernel_code(name, &outside));
+    let Some((bytes, name)) = in_kernel_code.max() else {
         return Err("the compiler reported no future in kernel code, so nothing was measured".to_string());
     };
     if bytes > LARGEST_FUTURE_BUDGET {
@@ -124,12 +136,17 @@ fn largest_future() -> Result<bool> {
 
 /// Cargo runs this in place of rustc for the crates of the workspace alone. The report is an unstable
 /// flag, so only these compiles get it and the switch that allows it. A dependency's build script
-/// that reads that switch never sees it, so nothing else rebuilds and nothing else reports.
+/// that reads that switch never sees it, so nothing else rebuilds and nothing else reports. A compile
+/// whose declared names can't be read fails, since a future could then pass for an outside crate's.
 fn rustc_reporting_sizes(rustc: &str, args: &[String]) -> ExitCode {
     let mut command = Command::new(rustc);
     command.args(args);
     // A real compile, and not cargo asking what this rustc can do.
     if args.iter().any(|arg| arg.starts_with("--emit")) {
+        if let Err(message) = print_declared_names(rustc, args) {
+            eprintln!("budgets: {message}");
+            return ExitCode::from(2);
+        }
         command.arg("-Zprint-type-sizes").env("RUSTC_BOOTSTRAP", "1");
     }
     match command.status() {
@@ -139,6 +156,33 @@ fn rustc_reporting_sizes(rustc: &str, args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Prints the names this crate declares, read from the compiler's own view of it, with every macro
+/// and included file expanded. The report names a future of the crate being compiled from that
+/// crate's root, so a module called `log` reads just like the crate called `log`. A name in another
+/// position, such as `*const log::Record`, is the path to something else and is left out.
+fn print_declared_names(rustc: &str, args: &[String]) -> Result<()> {
+    let expanded = Command::new(rustc)
+        .args(args)
+        .arg("-Zunpretty=expanded")
+        .env("RUSTC_BOOTSTRAP", "1")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("{rustc}: {e}"))?;
+    if !expanded.status.success() {
+        return Err(format!("the compiler could not expand a crate: {}", expanded.status));
+    }
+    let tokens = source::scan(&String::from_utf8_lossy(&expanded.stdout)).tokens;
+    let declared = tokens.windows(3).filter_map(|window| match window {
+        [keyword, name, after] if DECLARING.contains(&keyword.as_str()) && after != "::" => Some(name),
+        _ => None,
+    });
+    for name in declared.collect::<BTreeSet<_>>() {
+        println!("{DECLARED_LINE}{name}");
+    }
+    Ok(())
 }
 
 /// v2's crates, which SPEC section 0 calls kernel crates, and the names of all the others in the
@@ -190,7 +234,8 @@ fn name_and_bytes(described: &str) -> Option<(&str, u64)> {
 /// compiler names a future's type by where it was written: `{async fn body of PATH}`, or
 /// `{async block@PATH}` and `{async closure body@PATH}`, where PATH is a source file for a future of
 /// the crate being compiled. A crate compiled here is one of v2's, so only a PATH headed by an
-/// outside crate is left out. An unknown head counts, which can only make the number larger.
+/// outside crate is left out, and `outside` holds no name v2's own crates declare. An unknown head
+/// counts, which can only make the number larger.
 fn is_kernel_code(name: &str, outside: &BTreeSet<String>) -> bool {
     let written_at = match name.strip_prefix("{async fn body of ") {
         Some(path) => path,
