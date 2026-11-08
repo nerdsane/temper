@@ -902,7 +902,7 @@ pub struct Serving {
 pub struct MoveMachine {
     table: TransitionTable,
     serving: Serving,
-    policy: Option<UnderPolicy>,
+    door: Option<UnderPolicy>,
 }
 
 /// The door a machine's moves pass through, and the grants it reads.
@@ -917,24 +917,24 @@ impl MoveMachine {
         Self {
             table,
             serving,
-            policy: None,
+            door: None,
         }
     }
 
     /// Every move of this machine goes through this door, under these grants.
     #[must_use]
     pub fn under_policy(mut self, door: Box<dyn PolicyDoor>, authority: Authority) -> Self {
-        self.policy = Some(UnderPolicy { door, authority });
+        self.door = Some(UnderPolicy { door, authority });
         self
     }
 
     /// Does the app's policy let this move go on?
     fn ask_policy(&self, one: &Move, action: &Action, records: &ActorRecords, moved: &Moved) -> Result<(), RefusedFor> {
-        let Some(policy) = &self.policy else {
+        let Some(under) = &self.door else {
             return Ok(());
         };
-        let request = PolicyRequest::for_move(one, action, records, moved, &policy.authority);
-        match policy.door.decide(&request) {
+        let request = PolicyRequest::for_move(one, action, records, moved, &under.authority);
+        match under.door.decide(&request) {
             PolicyAnswer::Permit => Ok(()),
             PolicyAnswer::Refuse => Err(RefusedFor::PolicyRefused),
             PolicyAnswer::EngineError { why } => Err(RefusedFor::EngineError { why }),
