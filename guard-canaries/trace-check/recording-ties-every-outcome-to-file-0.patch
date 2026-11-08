@@ -1,0 +1,16 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-ACK
+why: Every outcome is recorded as tied to file 0.
+
+diff --git a/crates/temper-sim/src/recording.rs b/crates/temper-sim/src/recording.rs
+--- a/crates/temper-sim/src/recording.rs
++++ b/crates/temper-sim/src/recording.rs
+@@ -438,7 +438,7 @@ impl Recording {
+             }) => ProtocolStep::Bind {
+                 hold: hold(activation),
+                 ticket: *reply,
+-                file: *txid,
++                file: *txid * 0,
+             },
+             EngineOutput::Notice(Notice::Durable { activation, txid }) => ProtocolStep::Durable {
+                 hold: hold(activation),

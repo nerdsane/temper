@@ -1,0 +1,10 @@
+[package]
+name = "temper-quint"
+version = "0.1.0"
+description = "The parser for the accepted Quint subset, lowering to the IR"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

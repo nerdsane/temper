@@ -1,0 +1,26 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-ACK
+why: A caller hears its answer when the run commits, before its move is durable and before the ownership check.
+
+diff --git a/vendor/temperd/crates/execution/src/core.rs b/vendor/temperd/crates/execution/src/core.rs
+index d85cfc9..02a60ca 100644
+--- a/vendor/temperd/crates/execution/src/core.rs
++++ b/vendor/temperd/crates/execution/src/core.rs
+@@ -1245,10 +1245,16 @@ impl Execution {
+         }
+         let ticket = self.next_ticket;
+         self.next_ticket += 1;
++        if let Some(early) = message {
++            self.out.push(Effect::Reply {
++                message: early,
++                outcome: Outcome::Ok(reply.clone()),
++            });
++        }
+         s.tickets.insert(
+             ticket,
+             Ticket {
+-                message,
++                message: None,
+                 outcome: Outcome::Ok(reply),
+                 sends,
+                 retire: retire.clone(),

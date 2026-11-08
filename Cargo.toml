@@ -1,9 +1,27 @@
 [workspace]
 resolver = "3"
-members = ["tools/temper-v2"]
-exclude = ["models"]
+members = ["tools/temper-v2", "crates/*"]
+exclude = ["models", "vendor"]
 
 [workspace.package]
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
+
+# Kernel crates inherit these with `[lints] workspace = true`. Forbid means no attribute
+# inside a crate can lower them (C-16); `temper-v2 no-escapes` fails on anything looser.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+allow_attributes = "forbid"
+dbg_macro = "forbid"
+expect_used = "forbid"
+panic = "forbid"
+todo = "forbid"
+unimplemented = "forbid"
+unwrap_used = "forbid"
+
+# The simulator runs SQLite under every step. Debug assertions and overflow checks stay on.
+[profile.dev]
+opt-level = 1

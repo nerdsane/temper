@@ -1,0 +1,50 @@
+check: 41-crate-graph
+why: the serving binary links admission, which runs the solvers.
+
+diff --git a/crates/temper-admission/Cargo.toml b/crates/temper-admission/Cargo.toml
+new file mode 100644
+index 0000000..3c47cb0
+--- /dev/null
++++ b/crates/temper-admission/Cargo.toml
+@@ -0,0 +1,9 @@
++[package]
++name = "temper-admission"
++version = "0.1.0"
++edition.workspace = true
++license.workspace = true
++publish.workspace = true
++
++[lints]
++workspace = true
+diff --git a/crates/temper-admission/src/lib.rs b/crates/temper-admission/src/lib.rs
+new file mode 100644
+index 0000000..b845aeb
+--- /dev/null
++++ b/crates/temper-admission/src/lib.rs
+@@ -0,0 +1 @@
++//! A planted crate.
+diff --git a/crates/temper-serve/Cargo.toml b/crates/temper-serve/Cargo.toml
+new file mode 100644
+index 0000000..05dfef5
+--- /dev/null
++++ b/crates/temper-serve/Cargo.toml
+@@ -0,0 +1,12 @@
++[package]
++name = "temper-serve"
++version = "0.1.0"
++edition.workspace = true
++license.workspace = true
++publish.workspace = true
++
++[lints]
++workspace = true
++
++[dependencies]
++temper-admission = { path = "../temper-admission" }
+diff --git a/crates/temper-serve/src/lib.rs b/crates/temper-serve/src/lib.rs
+new file mode 100644
+index 0000000..b845aeb
+--- /dev/null
++++ b/crates/temper-serve/src/lib.rs
+@@ -0,0 +1 @@
++//! A planted crate.

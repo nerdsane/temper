@@ -1,0 +1,17 @@
+check: 50-ledger
+why: a unit test whose attribute only a macro writes, which only the compiler can list.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 23374ed..58d4121 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -1,2 +1,9 @@
+ //! The one interpreter of the transition table, written once over a value trait.
+ #![no_std]
++macro_rules! with {
++    ($attribute:meta, $item:item) => {
++        #[$attribute]
++        $item
++    };
++}
++with!(test, fn holds() {});

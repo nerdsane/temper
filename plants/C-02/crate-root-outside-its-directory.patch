@@ -1,0 +1,26 @@
+check: 40-core-build
+why: a core crate's source lies outside its directory, where no scan reads.
+
+diff --git a/crates/temper-step/Cargo.toml b/crates/temper-step/Cargo.toml
+index 501d8af..31e6967 100644
+--- a/crates/temper-step/Cargo.toml
++++ b/crates/temper-step/Cargo.toml
+@@ -8,3 +8,6 @@ publish.workspace = true
+ 
+ [lints]
+ workspace = true
++
++[lib]
++path = "../../models/notes/step.rs"
+diff --git a/models/notes/step.rs b/models/notes/step.rs
+new file mode 100644
+index 0000000..e9ceff1
+--- /dev/null
++++ b/models/notes/step.rs
+@@ -0,0 +1,6 @@
++//! A core crate's root outside its own directory.
++#![cfg_attr(target_os = "none", no_std)]
++#[cfg(not(target_os = "none"))]
++pub fn elapsed_ms() -> u128 {
++    std::time::Instant::now().elapsed().as_millis()
++}

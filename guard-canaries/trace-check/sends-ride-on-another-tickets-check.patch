@@ -1,0 +1,22 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-CONFIRMED
+why: Any check for an actor lets every waiting ticket's sends go, so a message can reach its target for a record a crash then loses.
+
+diff --git a/vendor/temperd/crates/execution/src/core.rs b/vendor/temperd/crates/execution/src/core.rs
+--- a/vendor/temperd/crates/execution/src/core.rs
++++ b/vendor/temperd/crates/execution/src/core.rs
+@@ -1425,6 +1425,14 @@ impl Execution {
+                 retire.extend(t.retire);
+             }
+         }
++        for t in s.tickets.values_mut() {
++            for message in std::mem::take(&mut t.sends) {
++                out.push(Effect::Deliver {
++                    from: a.actor.clone(),
++                    message,
++                });
++            }
++        }
+         s.idle_since_ms = now_ms;
+         self.out.append(&mut out);
+         if !retire.is_empty() {
