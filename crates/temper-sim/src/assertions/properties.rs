@@ -168,7 +168,9 @@ fn owned(writes: &[&str]) -> BTreeSet<String> {
 impl Shown {
     /// A caller has had a reply for this write, so every later restore owes it.
     pub(super) fn owes(&self, actor: &str, write: &str) -> bool {
-        self.answered.get(actor).is_some_and(|writes| writes.contains_key(write))
+        self.answered
+            .get(actor)
+            .is_some_and(|writes| writes.contains_key(write))
     }
     fn note(&mut self, sighting: &Sighting<'_>) {
         match *sighting {
@@ -210,7 +212,10 @@ impl Shown {
                     request: request.map(<[u8]>::to_vec),
                     writes: owned(writes),
                     made: owned(made),
-                    sends: sends.iter().map(|(to, body)| ((*to).to_owned(), body.to_vec())).collect(),
+                    sends: sends
+                        .iter()
+                        .map(|(to, body)| ((*to).to_owned(), body.to_vec()))
+                        .collect(),
                 };
                 self.running.insert((node, actor.to_owned()), run);
             }
@@ -273,7 +278,10 @@ impl Shown {
         }
         if let Some(request) = request {
             let made_for = self.made_for.get(&(actor.to_owned(), request.to_vec()));
-            let own = made_for.into_iter().flatten().filter(|write| run.writes.contains(*write));
+            let own = made_for
+                .into_iter()
+                .flatten()
+                .filter(|write| run.writes.contains(*write));
             let ended = self.ended.entry((node, actor.to_owned(), epoch, request.to_vec()));
             ended.or_default().extend(own.cloned());
         }
@@ -328,14 +336,8 @@ const fn released(found_own: bool) -> Sighting<'static> {
         found_own,
     }
 }
-const REPLIED: Sighting<'static> = Sighting::Replied {
-    actor: "a",
-    request: W,
-};
-const ARRIVED: Sighting<'static> = Sighting::Arrived {
-    actor: "b",
-    message: M,
-};
+const REPLIED: Sighting<'static> = Sighting::Replied { actor: "a", request: W };
+const ARRIVED: Sighting<'static> = Sighting::Arrived { actor: "b", message: M };
 
 /// The registry. A property not on it does not exist, for any backend.
 const PROPERTIES: [Property; 11] = [

@@ -137,7 +137,10 @@ impl Runs {
         let rows = cluster.rows_of_commit_on_its_way(node, work);
         let open = self.open.get(&(node, work));
         let began = open.and_then(|open| open.began.as_ref());
-        let made = rows.iter().flatten().filter(|row| began.is_none_or(|began| !began.rows.contains(*row)));
+        let made = rows
+            .iter()
+            .flatten()
+            .filter(|row| began.is_none_or(|began| !began.rows.contains(*row)));
         Some(Event::Committing {
             node,
             made: made.map(|(key, _)| key.clone()).collect(),

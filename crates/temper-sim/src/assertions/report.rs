@@ -516,9 +516,7 @@ impl GuestListening {
     }
     fn count(&mut self, event: &Event) {
         match event {
-            Event::Answered {
-                actor, body, reply, ..
-            } => {
+            Event::Answered { actor, body, reply, .. } => {
                 if let Some(write) = (self.own_write)(body, reply) {
                     self.seen.answers += 1;
                     self.seen.owed += u64::from(self.hyp.owes(actor, &write));
@@ -685,9 +683,9 @@ fn every_answer_is_owed(machine: &str, seen: &Seen, report: &mut Report) {
         commits_unread,
         ..
     } = *seen;
-    report
-        .lines
-        .push(format!("answered {machine}: replies={answers} owed={owed} commits_unread={commits_unread}"));
+    report.lines.push(format!(
+        "answered {machine}: replies={answers} owed={owed} commits_unread={commits_unread}"
+    ));
     if answers == 0 || owed != answers {
         report.broken.push(format!(
             "{machine}: the library holds {owed} of {answers} replies' own writes as owed"
@@ -848,11 +846,7 @@ fn what_a_failed_run_sends_reaches_nobody(report: &mut Report) {
 }
 
 /// Whether hyp's library heard this property broken on some seed's real run.
-fn breaks<M: MakesMachine>(
-    property: &str,
-    options: &Options,
-    guest: impl Fn() -> GuestListening,
-) -> bool {
+fn breaks<M: MakesMachine>(property: &str, options: &Options, guest: impl Fn() -> GuestListening) -> bool {
     (0..SEEDS).any(|seed| {
         let mut guest = guest();
         // The run may end there, on the simulator's own library, or go on to its end.

@@ -2066,7 +2066,9 @@ impl<M: MakesMachine> Sim<M> {
                 replies,
             })) => {
                 let found = self.epoch_reads.remove(&recording::read_id(check)).flatten();
-                let requests = replies.iter().filter_map(|ticket| self.tickets.remove(&(node, *ticket)));
+                let requests = replies
+                    .iter()
+                    .filter_map(|ticket| self.tickets.remove(&(node, *ticket)));
                 Some(Event::Released {
                     requests: requests.collect(),
                     found_own: found.is_some_and(|found| recording::is_own_record(found, &activation)),

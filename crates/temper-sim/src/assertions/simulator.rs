@@ -84,7 +84,9 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
             sends,
         } => {
             // What can't be read shows no writes, and what the run sends still goes with its commit.
-            let writes = rows.as_ref().map_or_else(Vec::new, |rows| show_stored(library, *node, actor, rows));
+            let writes = rows
+                .as_ref()
+                .map_or_else(Vec::new, |rows| show_stored(library, *node, actor, rows));
             let sends: Vec<(&str, &[u8])> = sends.iter().map(|(to, body)| (to.as_str(), body.as_slice())).collect();
             library.see(&Sighting::Committing {
                 node: *node,
