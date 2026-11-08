@@ -3,8 +3,8 @@
 //! It runs first at admission, to return a concrete run for a false rule, and it gives no verdict: all
 //! it can say is "explored to depth N". One search runs per rule, over the records that rule mentions,
 //! and one over any types that send and that no rule's search holds, since a send is a claim of its own
-//! (S-WORK-12). Every bound it holds to is printed. Work counts in stored states and bytes per stored
-//! state, and nothing here can read a clock.
+//! (S-WORK-12). Every bound it holds to is printed. Work counts in explored states, each stored state and
+//! each move tried counting as one, and in bytes per stored state, and nothing here can read a clock.
 //!
 //! The core is sequential, so the same step gives the same report and the same first bad run however
 //! many workers a shell may run over parts of the frontier. It follows the search and the report that
