@@ -24,7 +24,7 @@ use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Superstat
 use temper_ir::kinds::rule::{HelperFact, ProofStep, Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, Sentence};
-use temper_ir::limits::{Below, Bytes, Count, DepthLeft, Milliseconds, RECURSION};
+use temper_ir::limits::{Bytes, Count, DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_quint_parser::{BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, Span, Type, TypeKind};
@@ -1972,8 +1972,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some((name, declared)) = module.types.get_key_value(shape) else {
             return self.lowering.refuse_named(index, span, Reason::UnknownType, shape);
         };
-        let below = self.lowering.deeper(index, span, DepthLeft::of(RECURSION))?;
-        self.declared_ir_type(index, index, name, *declared, &[], span, below.child())
+        self.declared_ir_type((index, span), index, name, *declared, &[], DepthLeft::of(RECURSION))
     }
 
     fn read_doors(&mut self, index: usize) -> Result<Vec<Door>, Refusal> {
