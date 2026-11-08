@@ -7,6 +7,7 @@
 #![no_std]
 
 extern crate alloc;
+/*@ use vstd::prelude::*; @*/
 
 mod error;
 mod lexer;

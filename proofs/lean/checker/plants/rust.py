@@ -174,6 +174,32 @@ PLANTS = [
             return Err(Why::Term(TermError::IllSorted));
         }
         self.steps.push""", "        self.steps.push"),
+    # What a solver reads otherwise, or refuses.
+    ("a-bar-is-a-letter", X, '"~!@$%^&*_-+=<>.?/".contains(c)', '"~!@$%^&*_-+=<>.?/|".contains(c)'),
+    ("a-question-holds-any-word", X, "    refuse_words_a_solver_reads_otherwise(&commands)?;\n",
+     "    let _ = refuse_words_a_solver_reads_otherwise;\n"),
+    ("a-numeral-may-lead-with-a-zero", X, ' && (unsigned == "0" || !unsigned.starts_with(\'0\'))', ""),
+    ("a-question-holds-any-character", X, "    if !is_plain_text(text) {\n        return Err(Why::Unsupported);\n    }\n",
+     "    let _ = is_plain_text;\n"),
+    ("a-no-break-space-is-plain", X, "matches!(c, ' '..='~' | '\\n' | '\\t')", "matches!(c, ' '..='~' | '\\n' | '\\t' | '\\u{a0}')"),
+    ("a-question-says-a-name-twice", X, """    if said.insert(name) {
+        Ok(())
+    } else {
+        Err(Why::Term(temper_step::terms::TermError::DeclaredTwice))
+    }
+""", "    said.insert(name);\n    Ok(())\n"),
+    ("a-question-says-a-sort-twice", X, "                said_once(&mut sorts_said, name)?;\n                terms.declare_sort(name)?;\n",
+     "                terms.declare_sort(name)?;\n"),
+    ("a-question-says-a-datatype-twice", X, "                said_once(&mut sorts_said, name)?;\n                declare_datatype(",
+     "                declare_datatype("),
+    ("let-is-a-name", X, '                | "let"\n', ""),
+    ("a-dot-is-a-letter", X, "        || word.starts_with('.')\n", ""),
+    ("a-solvers-sort-is-a-name", X, '            | "RoundingMode"\n', ""),
+    ("a-call-of-nothing", X, "if self.in_question && arguments.is_empty() {", "if false && arguments.is_empty() {"),
+    ("a-binder-hides-no-call", X, "if self.in_question && scope.iter().any(|(name, _)| *name == head) {",
+     "if false && scope.iter().any(|(name, _)| *name == head) {"),
+    ("a-question-may-write-is", X, '[Sexp::Word("is"), Sexp::Word(constructor), of] if !self.in_question => {',
+     '[Sexp::Word("is"), Sexp::Word(constructor), of] => {'),
 ]
 
 

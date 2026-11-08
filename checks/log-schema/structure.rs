@@ -2,16 +2,19 @@
 //! `put` a call reaches, so clippy resolves each call in every target of every core and kernel crate, whatever
 //! it is imported as, under the settings this writes for itself.
 //!
-//! - An actor's rows: the only writes to one are the commit line, in the machine's file, and whatever the read
-//!   models' file does, whose rows the fixtures hold to what folding the log gives. The journal writer writes
-//!   a row of its own form, so nothing may call it, and nothing may take the runtime's transaction whole.
+//! - An actor's rows: the only writes to one are the commit line, in the machine's file, and the read models'
+//!   one line, in theirs, which stores what `rows_of` gives a commit and so what folding the log gives. The
+//!   journal writer writes a row of its own form, so nothing may call it, and nothing may take the runtime's
+//!   transaction whole.
 //! - The host's one row writer is the seam's `put` and writes what it is given.
-//! - Files: only admission, for its verdict store and its scratch, and an author's bundle tool, which runs on
-//!   the author's own files, write through the I/O crate. The I/O crate's own writers are the two it has.
+//! - Files: only admission's verdict store and its solvers' scratch, and an author's bundle tool, which runs on
+//!   the author's own files, write through the I/O crate, each in the one file named below. The I/O crate's own
+//!   writers are the two it has.
 //!
 //! What this can't see: bytes sent out through the egress door's client, which is door traffic to clippy and
-//! reaches whatever store a destination names (S-DOOR-01 holds the door); a read model that is not in rows;
-//! and a store a future crate writes by a path these settings don't name.
+//! reaches whatever store a destination names (S-DOOR-01 holds the door); a read model that is not in rows; a
+//! store a future crate writes by a path these settings don't name; what a name in a pinned line is bound to,
+//! so a local `commit` or `rows_of` above one passes; and what one of the named files writes.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check could
 //! not run, as in `reading.rs`.
@@ -37,24 +40,35 @@ const RUNTIME_TRANSACTION: &str = "temperd_execution::actor::Ctx::with";
 const DURABLE_FILE: &str = "temper_io::write_durably";
 const PLAIN_FILE: &str = "temper_io::write_text";
 /// How the I/O crate writes a file, each with how many places may: what `write_text` and `write_durably` are.
-const IO_WRITERS: [(&str, usize); 4] = [
+const IO_WRITERS: [(&str, usize); 7] = [
     ("std::fs::write", 1),
     ("std::fs::File::create", 1),
     ("std::fs::rename", 1),
     ("std::fs::OpenOptions::open", 0),
+    ("std::fs::copy", 0),
+    ("std::fs::File::create_new", 0),
+    ("std::fs::hard_link", 0),
 ];
 const COMMIT_FILE: &str = "crates/temper-kernel/src/commit.rs";
 /// The one line that appends to an actor's log, wherever in that file it stands: this commit's row at this
 /// commit's position. It takes both from the record, so it can write nothing else.
 const COMMIT_LINE: &str = "txn.put(&log_key(position), &commit.to_row()?)?;";
 const READ_MODELS_FILE: &str = "crates/temper-kernel/src/read_models.rs";
+/// The one line that may store a read model's rows, wherever in that file it stands: what `rows_of` gives this
+/// commit. It takes key and value from that fold, so it can write nothing else. No read model is kept in rows
+/// yet, so unlike the commit line this one need not be there.
+const READ_MODELS_LINE: &str = "rows_of(commit).iter().try_for_each(|(key, value)| txn.put(key, value))";
 const JOURNAL_FILE: &str = "crates/temper-kernel/src/journal.rs";
 const JOURNAL_LINE: &str = "self.txn.put(self.row, &view.encoded())";
 const HOST_FILE: &str = "crates/temper-host/src/lib.rs";
 const HOST_LINE: &str = "self.ctx.put(key, value).map_err(MachineError)";
 const IO_FILE: &str = "crates/temper-io/src/lib.rs";
-/// The crates that may write a file through the I/O crate.
-const FILE_WRITERS: [&str; 2] = ["crates/temper-admission/", "crates/temper-bundle/"];
+/// The files that may write a file through the I/O crate.
+const FILE_WRITERS: [&str; 3] = [
+    "crates/temper-admission/src/store.rs",
+    "crates/temper-admission/src/solvers.rs",
+    "crates/temper-bundle/src/bin/temper_bundle.rs",
+];
 
 fn main() -> ExitCode {
     finish("one-log-schema", check())
@@ -84,17 +98,19 @@ fn check() -> Result<Vec<String>> {
         let in_file = |file: &str| call.file == file;
         match call.path.as_str() {
             ROW_WRITE if in_file(COMMIT_FILE) && line == COMMIT_LINE => commit_lines += 1,
-            ROW_WRITE if in_file(READ_MODELS_FILE) || (in_file(JOURNAL_FILE) && line == JOURNAL_LINE) => {}
+            ROW_WRITE if in_file(READ_MODELS_FILE) && line == READ_MODELS_LINE => {}
+            ROW_WRITE if in_file(JOURNAL_FILE) && line == JOURNAL_LINE => {}
             ROW_WRITE => broken.push(format!(
                 "{at}: an actor's rows hold its log and its read models, so this is a second journal: put the fact \
-                 in the commit, or derive a row from the commit in {READ_MODELS_FILE}"
+                 in the commit, and derive any row of it in `rows_of` in {READ_MODELS_FILE}, which stores it by \
+                 `{READ_MODELS_LINE}` and no other line"
             )),
             RUNTIME_ROW_WRITE if in_file(HOST_FILE) && line == HOST_LINE => {}
             JOURNAL_WRITER | RUNTIME_ROW_WRITE | RUNTIME_TRANSACTION => broken.push(format!(
                 "{at}: this writes an actor's rows in a form of its own, beside the commit"
             )),
             DURABLE_FILE | PLAIN_FILE => {
-                if !FILE_WRITERS.iter().any(|writer| call.file.starts_with(writer)) {
+                if !FILE_WRITERS.contains(&call.file.as_str()) {
                     broken.push(format!(
                         "{at}: a file is a store outside the logs, and the entry lists the only ones"
                     ));
