@@ -146,7 +146,7 @@ So that these aren't vacuous, `Examples.lean` meets them on a small system: the 
 
 ## How it lines up with the Rust
 
-This is from reading the explorer's Rust as it stood on 8 November, before it reached main. It's what Verus has to prove, and nothing here checks it.
+This is from reading `crates/temper-check/src/explorer/` at commit 38a0f77. It's what Verus has to prove, and nothing here checks it.
 
 | Lean | Rust |
 |---|---|
@@ -168,7 +168,7 @@ Three places differ on purpose. The Rust stops at the first new state over `maxS
 
 - **The Rust.** Nothing connects this model to the Rust explorer. Verus proving that the Rust does this search (C-12) is a separate piece of work, and until then this says nothing about the code that runs. That includes `real_run`: `undoRenamings` is a model of it, and a bug in the Rust's own would still turn a real violation into a defect.
 - **The assumptions, on the real step.** Nothing here shows that v2's real step, rules or `tried` meet them. `SafeToDefer`, `RenamingsAreHarmless` and `KeepsToFootprint` also speak of every value of `State`, unreachable ones included. They can be met, but a real step could fail one on a state no run reaches, even where the search is fine. Until they're shown, decision 50's rule stands: the shortcuts count only once proven, and the gate cross-checks them.
-- **The gate.** `checks/` doesn't run `check.sh`, because adding it needs Sesh's approval. C-12's ledger row stays not met (decision 52).
+- **The gate.** `checks/` doesn't run `check.sh` yet, so nothing runs these proofs on main. C-12's ledger row stays not met (decision 52).
 - **Liveness.** Counterexamples to liveness rules and the one fairness predicate aren't modelled.
 - **Branches never taken.** The step is opaque here, so there's nothing to say about branches.
 - **A whole app.** This is one search for one rule. Sharing an app's state budget between its rules, and the app's own "never enabled" line, which lists what every rule's search lists, aren't modelled.

@@ -36,7 +36,12 @@ fn evaluate_term(terms: &Terms, term: TermId, depth: DepthLeft) -> Result<Value,
         Node::Bool(value) => return Ok(Value::Bool(*value)),
         Node::Int(value) => return Ok(Value::Int(*value)),
         Node::Op { op, args } => (*op, args),
-        _ => return Err(Why::SideConditionFails),
+        Node::Var { .. }
+        | Node::Call { .. }
+        | Node::Is { .. }
+        | Node::Quantified { .. }
+        | Node::Purified { .. }
+        | Node::Witness { .. } => return Err(Why::SideConditionFails),
     };
     let below = depth.deeper()?;
     let mut values = Vec::new();
@@ -125,7 +130,7 @@ fn add_monomial(polynomial: &mut Polynomial, atoms: Vec<TermId>, coefficient: i1
     } else {
         polynomial.insert(atoms, total);
     }
-    POLYNOMIAL_TERMS.within(Count(polynomial.len() as u64))?;
+    POLYNOMIAL_TERMS.within(Count(u64::try_from(polynomial.len()).unwrap_or(u64::MAX)))?;
     Ok(())
 }
 
@@ -194,7 +199,14 @@ fn normal_form(terms: &Terms, term: TermId, depth: DepthLeft) -> Result<Polynomi
                 _ => return Err(Why::SideConditionFails),
             }
         }
-        _ => add_monomial(&mut polynomial, alloc::vec![term], 1)?,
+        Node::Bool(_)
+        | Node::Var { .. }
+        | Node::Op { .. }
+        | Node::Call { .. }
+        | Node::Is { .. }
+        | Node::Quantified { .. }
+        | Node::Purified { .. }
+        | Node::Witness { .. } => add_monomial(&mut polynomial, alloc::vec![term], 1)?,
     }
     Ok(polynomial)
 }
@@ -255,11 +267,10 @@ pub fn arith_poly_norm_rel(terms: &mut Terms, premises: &[TermId], args: &[Arg])
     else {
         return Err(Why::ArgumentsDoNotFit);
     };
-    let needs_one_sign = match op {
-        Op::Eq => false,
-        Op::Lt | Op::Le | Op::Gt | Op::Ge => true,
-        _ => return Err(Why::ArgumentsDoNotFit),
-    };
+    let needs_one_sign = matches!(op, Op::Lt | Op::Le | Op::Gt | Op::Ge);
+    if !needs_one_sign && *op != Op::Eq {
+        return Err(Why::ArgumentsDoNotFit);
+    }
     if op != same || (needs_one_sign && left_scale.signum() != right_scale.signum()) {
         return Err(Why::SideConditionFails);
     }
@@ -281,10 +292,10 @@ pub fn arith_sum_ub(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Wh
         let [left, right] = args.as_slice() else {
             return Err(Why::PremisesDoNotFit);
         };
-        match op {
-            Op::Lt => strict = true,
-            Op::Le | Op::Eq => {}
-            _ => return Err(Why::PremisesDoNotFit),
+        if *op == Op::Lt {
+            strict = true;
+        } else if !matches!(op, Op::Le | Op::Eq) {
+            return Err(Why::PremisesDoNotFit);
         }
         if terms.sort_of(*left)? != INT {
             return Err(Why::PremisesDoNotFit);
@@ -408,8 +419,8 @@ pub fn polarity(term: TermId) -> Result<bool, Why> {
 
 /// An index a rule's argument gives.
 pub fn index_of(terms: &Terms, term: TermId) -> Result<usize, Why> {
-    match terms.node(term)? {
-        Node::Int(value) => usize::try_from(*value).map_err(|_| Why::ArgumentsDoNotFit),
-        _ => Err(Why::ArgumentsDoNotFit),
-    }
+    let Node::Int(value) = terms.node(term)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    usize::try_from(*value).map_err(|_| Why::ArgumentsDoNotFit)
 }

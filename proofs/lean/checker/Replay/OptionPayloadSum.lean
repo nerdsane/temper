@@ -39,95 +39,114 @@ def t24 : Term := (.app .le [t7, (.int (0))])
 def t25 : Term := (.app .not [t24])
 def t26 : Term := (.app .ge [(.int (0)), t7])
 def t27 : Term := (.app .not [t26])
-def t28 : Term := (.app .eq [t13, t13])
-def t29 : Term := (.app (.field "Lease" "held" 0) [t13])
-def t30 : Term := (.app .ge [t29, (.int (1))])
-def t31 : Term := (.app (.isCtor "Lease" "held") [t13])
-def t32 : Term := (.app .implies [t31, t30])
-def t33 : Term := (.app .not [t32])
-def t34 : Term := (.app .ge [t16, (.int (1))])
-def t35 : Term := (.app .implies [t15, t34])
-def t36 : Term := (.app .not [t35])
-def t37 : Term := (.app .ge [t16, t21])
-def t38 : Term := (.app .not [t37])
-def t39 : Term := (.app .le [t16, (.int (0))])
-def t40 : Term := (.app .not [t39])
-def t41 : Term := (.app .ge [(.int (0)), t16])
-def t42 : Term := (.app .not [t41])
-def t43 : Term := (.app .eq [t12, t13])
-def t44 : Term := (.app .not [t43])
-def t45 : Term := (.app .not [t31])
-def t46 : Term := (.app .not [t20])
-def t47 : Term := (.app .not [t6])
-def t48 : Term := (.app .not [t30])
+def t28 : Term := (.app .purify [t13])
+def t29 : Term := (.app .eq [t13, t28])
+def t30 : Term := (.app (.field "Lease" "held" 0) [t13])
+def t31 : Term := (.app .ge [t30, (.int (1))])
+def t32 : Term := (.app (.isCtor "Lease" "held") [t13])
+def t33 : Term := (.app .implies [t32, t31])
+def t34 : Term := (.app .not [t33])
+def t35 : Term := (.app .ge [t16, (.int (1))])
+def t36 : Term := (.app .implies [t15, t35])
+def t37 : Term := (.app .not [t36])
+def t38 : Term := (.app .ge [t16, t21])
+def t39 : Term := (.app .not [t38])
+def t40 : Term := (.app .le [t16, (.int (0))])
+def t41 : Term := (.app .not [t40])
+def t42 : Term := (.app .ge [(.int (0)), t16])
+def t43 : Term := (.app .not [t42])
+def t44 : Term := (.app (.field "Lease" "held" 0) [t28])
+def t45 : Term := (.app .ge [t44, (.int (1))])
+def t46 : Term := (.app .eq [t12, t28])
+def t47 : Term := (.app .not [t46])
+def t48 : Term := (.app (.isCtor "Lease" "held") [t28])
 def t49 : Term := (.app .not [t48])
-def t50 : Term := (.app .or [t47, t46, t45, t44, t49])
-def t51 : Term := (.app .eq [t11, t29])
-def t52 : Term := (.app .mul [(.int (-1)), t29])
-def t53 : Term := (.app .add [t5, t7, t52])
-def t54 : Term := (.app .eq [t53, (.int (0))])
-def t55 : Term := (.app .not [.true_])
-def t56 : Term := (.app .ge [(.int (0)), (.int (0))])
-def t57 : Term := (.app .add [(.int (0)), (.int (1)), (.int (-1)), (.int (0))])
-def t58 : Term := (.app .mul [(.int (-1)), (.int (0))])
-def t59 : Term := (.app .mul [(.int (-1)), (.int (1))])
-def t60 : Term := (.app .add [(.int (0)), (.int (1)), t59, t58])
-def t61 : Term := (.app .mul [(.int (-1)), t5])
-def t62 : Term := (.app .mul [(.int (-1)), t7])
-def t63 : Term := (.app .add [t61, t52, t62, t29, t7, t5])
-def t64 : Term := (.app .eq [t63, (.int (0))])
-def t65 : Term := (.app .add [t53, t29, t62, t61])
-def t66 : Term := (.app .eq [t65, t63])
-def t67 : Term := (.app .ge [t65, t60])
-def t68 : Term := (.app .not [t67])
-def t69 : Term := (.app .lt [(.int (-1)), (.int (0))])
-def t70 : Term := (.app .sub [t11, t29])
-def t71 : Term := (.app .mul [(.int (1)), t70])
-def t72 : Term := (.app .sub [t53, (.int (0))])
-def t73 : Term := (.app .mul [(.int (1)), t72])
-def t74 : Term := (.app .eq [t71, t73])
-def t75 : Term := (.app .eq [t51, t54])
-def t76 : Term := (.app (.ctor "Lease" "held") [t29])
-def t77 : Term := (.app .eq [t76, t12])
-def t78 : Term := (.app .and [t6, t20, t48, t51])
-def t79 : Term := (.app .or [t46, t30, t47, t45, t44])
-def t80 : Term := (.app .eq [t13, t0])
-def t81 : Term := (.app .eq [t13, t12])
-def t82 : Term := (.app .ite [t1, t80, t81])
-def t83 : Term := (.app .ge [t2, (.int (1))])
-def t84 : Term := (.app .ge [t2, t21])
-def t85 : Term := (.app .not [t84])
-def t86 : Term := (.app .le [t2, (.int (0))])
-def t87 : Term := (.app .not [t86])
-def t88 : Term := (.app .ge [(.int (0)), t2])
-def t89 : Term := (.app .not [t88])
-def t90 : Term := (.app .not [t1])
-def t91 : Term := (.app .or [t83, t90])
-def t92 : Term := (.app .eq [t0, t13])
-def t93 : Term := (.app .or [t92, t90])
-def t94 : Term := (.app .not [t92])
-def t95 : Term := (.app .not [t83])
-def t96 : Term := (.app .or [t95, t94, t49])
-def t97 : Term := (.app .eq [t2, t29])
-def t98 : Term := (.app .add [t2, t52])
-def t99 : Term := (.app .eq [t98, (.int (0))])
-def t100 : Term := (.app .add [(.int (0)), (.int (1)), (.int (-1))])
-def t101 : Term := (.app .add [(.int (0)), (.int (1)), t59])
-def t102 : Term := (.app .mul [(.int (-1)), t2])
-def t103 : Term := (.app .add [t102, t52, t29, t2])
-def t104 : Term := (.app .eq [t103, (.int (0))])
-def t105 : Term := (.app .add [t98, t29, t102])
-def t106 : Term := (.app .eq [t105, t103])
-def t107 : Term := (.app .ge [t105, t101])
-def t108 : Term := (.app .not [t107])
-def t109 : Term := (.app .sub [t2, t29])
-def t110 : Term := (.app .mul [(.int (1)), t109])
-def t111 : Term := (.app .sub [t98, (.int (0))])
-def t112 : Term := (.app .mul [(.int (1)), t111])
-def t113 : Term := (.app .eq [t110, t112])
-def t114 : Term := (.app .eq [t97, t99])
-def t115 : Term := (.app .and [t83, t48, t97])
-def t116 : Term := (.app .or [t95, t30, t94])
+def t50 : Term := (.app .not [t20])
+def t51 : Term := (.app .not [t6])
+def t52 : Term := (.app .not [t45])
+def t53 : Term := (.app .not [t52])
+def t54 : Term := (.app .or [t51, t50, t49, t47, t53])
+def t55 : Term := (.app .eq [t11, t44])
+def t56 : Term := (.app .mul [(.int (-1)), t44])
+def t57 : Term := (.app .add [t5, t7, t56])
+def t58 : Term := (.app .eq [t57, (.int (0))])
+def t59 : Term := (.app .not [.true_])
+def t60 : Term := (.app .ge [(.int (0)), (.int (0))])
+def t61 : Term := (.app .add [(.int (0)), (.int (1)), (.int (-1)), (.int (0))])
+def t62 : Term := (.app .mul [(.int (-1)), (.int (0))])
+def t63 : Term := (.app .mul [(.int (-1)), (.int (1))])
+def t64 : Term := (.app .add [(.int (0)), (.int (1)), t63, t62])
+def t65 : Term := (.app .mul [(.int (-1)), t5])
+def t66 : Term := (.app .mul [(.int (-1)), t7])
+def t67 : Term := (.app .add [t65, t56, t66, t44, t7, t5])
+def t68 : Term := (.app .eq [t67, (.int (0))])
+def t69 : Term := (.app .add [t57, t44, t66, t65])
+def t70 : Term := (.app .eq [t69, t67])
+def t71 : Term := (.app .ge [t69, t64])
+def t72 : Term := (.app .not [t71])
+def t73 : Term := (.app .lt [(.int (-1)), (.int (0))])
+def t74 : Term := (.app .sub [t11, t44])
+def t75 : Term := (.app .mul [(.int (1)), t74])
+def t76 : Term := (.app .sub [t57, (.int (0))])
+def t77 : Term := (.app .mul [(.int (1)), t76])
+def t78 : Term := (.app .eq [t75, t77])
+def t79 : Term := (.app .eq [t55, t58])
+def t80 : Term := (.app (.ctor "Lease" "held") [t44])
+def t81 : Term := (.app .eq [t80, t12])
+def t82 : Term := (.app .eq [t44, t11])
+def t83 : Term := (.app .eq [t81, t82])
+def t84 : Term := (.app .eq [t28, t80])
+def t85 : Term := (.app .eq [t48, t84])
+def t86 : Term := (.app .and [t6, t20, t52, t55])
+def t87 : Term := (.app .or [t50, t45, t51, t49, t47])
+def t88 : Term := (.app .list [.true_, .false_, .false_, .false_])
+def t89 : Term := (.app .list [t45, t48, t20, t6])
+def t90 : Term := (.app .eq [t28, t0])
+def t91 : Term := (.app .eq [t28, t12])
+def t92 : Term := (.app .ite [t1, t90, t91])
+def t93 : Term := (.app .eq [t13, t12])
+def t94 : Term := (.app .eq [t13, t0])
+def t95 : Term := (.app .ite [t1, t94, t93])
+def t96 : Term := (.app .list [.true_])
+def t97 : Term := (.app .list [t46])
+def t98 : Term := (.app .ge [t2, (.int (1))])
+def t99 : Term := (.app .ge [t2, t21])
+def t100 : Term := (.app .not [t99])
+def t101 : Term := (.app .le [t2, (.int (0))])
+def t102 : Term := (.app .not [t101])
+def t103 : Term := (.app .ge [(.int (0)), t2])
+def t104 : Term := (.app .not [t103])
+def t105 : Term := (.app .not [t1])
+def t106 : Term := (.app .or [t98, t105])
+def t107 : Term := (.app .list [.false_])
+def t108 : Term := (.app .list [t1])
+def t109 : Term := (.app .eq [t0, t28])
+def t110 : Term := (.app .or [t109, t105])
+def t111 : Term := (.app .not [t109])
+def t112 : Term := (.app .not [t98])
+def t113 : Term := (.app .or [t112, t111, t53])
+def t114 : Term := (.app .eq [t2, t44])
+def t115 : Term := (.app .add [t2, t56])
+def t116 : Term := (.app .eq [t115, (.int (0))])
+def t117 : Term := (.app .add [(.int (0)), (.int (1)), (.int (-1))])
+def t118 : Term := (.app .add [(.int (0)), (.int (1)), t63])
+def t119 : Term := (.app .mul [(.int (-1)), t2])
+def t120 : Term := (.app .add [t119, t56, t44, t2])
+def t121 : Term := (.app .eq [t120, (.int (0))])
+def t122 : Term := (.app .add [t115, t44, t119])
+def t123 : Term := (.app .eq [t122, t120])
+def t124 : Term := (.app .ge [t122, t118])
+def t125 : Term := (.app .not [t124])
+def t126 : Term := (.app .sub [t2, t44])
+def t127 : Term := (.app .mul [(.int (1)), t126])
+def t128 : Term := (.app .sub [t115, (.int (0))])
+def t129 : Term := (.app .mul [(.int (1)), t128])
+def t130 : Term := (.app .eq [t127, t129])
+def t131 : Term := (.app .eq [t114, t116])
+def t132 : Term := (.app .and [t98, t52, t114])
+def t133 : Term := (.app .or [t112, t45, t111])
+def t134 : Term := (.app .list [.true_, .false_, .false_])
+def t135 : Term := (.app .list [t45, t109, t98])
 
 def assertions : List Term := [t4, t9, t14, t19]
 
@@ -139,262 +158,243 @@ def proof : List Line := [
   .apply .andElim [1] [(.int (0))],
   .apply .boolDoubleNotElim [] [t20],
   .apply .evaluate [] [t21],
-  .apply .refl [] [t7],
-  .apply .cong [7, 6] [t22],
-  .apply .cong [8] [t23],
+  .apply .cong [6] [t22],
+  .apply .cong [7] [t23],
   .apply .arithLeqNorm [] [t7, (.int (0))],
-  .apply .trans [10, 9] [],
-  .apply .cong [11] [t25],
-  .apply .trans [12, 5] [],
+  .apply .trans [9, 8] [],
+  .apply .cong [10] [t25],
+  .apply .trans [11, 5] [],
   .apply .arithElimLeq [] [t7, (.int (0))],
-  .apply .symm [14] [],
-  .apply .cong [15] [t27],
+  .apply .symm [13] [],
+  .apply .cong [14] [t27],
   .apply .arithElimGt [] [t7, (.int (0))],
-  .apply .trans [17, 16] [],
-  .apply .trans [18, 13] [],
+  .apply .trans [16, 15] [],
+  .apply .trans [17, 12] [],
   .apply .andElim [1] [(.int (1))],
-  .apply .eqResolve [20, 19] [],
+  .apply .eqResolve [19, 18] [],
   .apply .refl [] [(.int (1))],
-  .apply .eqReflRewrite [] [t13],
-  .apply .refl [] [t13],
-  .apply .refl [] [t13],
-  .apply .cong [25, 24] [t28],
-  .apply .trans [26, 23] [],
-  .apply .trueElim [27] [],
-  .apply .cong [28] [t29],
-  .apply .cong [29, 22] [t30],
-  .apply .cong [28] [t31],
-  .apply .cong [31, 30] [t32],
-  .apply .cong [32] [t33],
+  .apply .eqRefl [] [t13],
+  .apply .skolemIntro [] [t28],
+  .apply .cong [23] [t29],
+  .apply .trans [24, 22] [],
+  .apply .trueElim [25] [],
+  .apply .cong [26] [t30],
+  .apply .cong [27, 21] [t31],
+  .apply .cong [26] [t32],
+  .apply .cong [29, 28] [t33],
+  .apply .cong [30] [t34],
   .apply .cong [2] [t16],
-  .apply .cong [34, 22] [t34],
+  .apply .cong [32, 21] [t35],
   .apply .cong [2] [t15],
-  .apply .cong [36, 35] [t35],
-  .apply .cong [37] [t36],
-  .apply .boolDoubleNotElim [] [t34],
-  .apply .refl [] [t16],
-  .apply .cong [40, 6] [t37],
-  .apply .cong [41] [t38],
+  .apply .cong [34, 33] [t36],
+  .apply .cong [35] [t37],
+  .apply .boolDoubleNotElim [] [t35],
+  .apply .cong [6] [t38],
+  .apply .cong [38] [t39],
   .apply .arithLeqNorm [] [t16, (.int (0))],
-  .apply .trans [43, 42] [],
-  .apply .cong [44] [t40],
-  .apply .trans [45, 39] [],
+  .apply .trans [40, 39] [],
+  .apply .cong [41] [t41],
+  .apply .trans [42, 37] [],
   .apply .arithElimLeq [] [t16, (.int (0))],
-  .apply .symm [47] [],
-  .apply .cong [48] [t42],
+  .apply .symm [44] [],
+  .apply .cong [45] [t43],
   .apply .arithElimGt [] [t16, (.int (0))],
-  .apply .trans [50, 49] [],
-  .apply .trans [51, 46] [],
-  .apply .refl [] [t15],
-  .apply .cong [53, 52] [t18],
-  .apply .cong [54] [t19],
-  .apply .trans [55, 38] [],
-  .apply .trans [56, 33] [],
-  .apply .eqResolve [3, 57] [],
-  .apply .notImpliesElim1 [58] [],
-  .apply .notImpliesElim2 [58] [],
-  .apply .boolDoubleNotElim [] [t30],
-  .apply .refl [] [t44],
-  .apply .refl [] [t45],
-  .apply .refl [] [t46],
+  .apply .trans [47, 46] [],
+  .apply .trans [48, 43] [],
+  .apply .cong [49] [t18],
+  .apply .cong [50] [t19],
+  .apply .trans [51, 36, 31] [],
+  .apply .eqResolve [3, 52] [],
+  .apply .notImpliesElim1 [53] [],
+  .apply .notImpliesElim2 [53] [],
+  .apply .boolDoubleNotElim [] [t45],
   .apply .refl [] [t47],
-  .apply .cong [65, 64, 63, 62, 61] [t50],
+  .apply .refl [] [t49],
+  .apply .refl [] [t50],
+  .apply .refl [] [t51],
+  .apply .naryCong [60, 59, 58, 57, 56] [t54],
   .assume t6,
   .assume t20,
-  .assume t48,
-  .assume t51,
-  .assume t54,
-  .apply .evaluate [] [t55],
-  .apply .evaluate [] [t56],
-  .apply .evaluate [] [t57],
-  .apply .evaluate [] [t58],
+  .assume t52,
+  .assume t55,
+  .assume t58,
   .apply .evaluate [] [t59],
+  .apply .evaluate [] [t60],
+  .apply .evaluate [] [t61],
+  .apply .evaluate [] [t62],
+  .apply .evaluate [] [t63],
   .apply .refl [] [(.int (0))],
-  .apply .cong [77, 22, 76, 75] [t60],
-  .apply .trans [78, 74] [],
-  .apply .arithPolyNorm [] [t64],
-  .apply .arithPolyNorm [] [t66],
-  .apply .trans [81, 80] [],
-  .apply .cong [82, 79] [t67],
-  .apply .trans [83, 73] [],
-  .apply .cong [84] [t68],
-  .apply .trans [85, 72] [],
-  .apply .arithElimLt [] [t65, t60],
-  .apply .trans [87, 86] [],
+  .apply .naryCong [72, 21, 71, 70] [t64],
+  .apply .trans [73, 69] [],
+  .apply .arithPolyNorm [] [t68],
+  .apply .arithPolyNorm [] [t70],
+  .apply .trans [76, 75] [],
+  .apply .cong [77, 74] [t71],
+  .apply .trans [78, 68] [],
+  .apply .cong [79] [t72],
+  .apply .trans [80, 67] [],
+  .apply .arithElimLt [] [t69, t64],
+  .apply .trans [82, 81] [],
   .apply .arithMultNeg [] [(.int (-1)), t6],
-  .apply .evaluate [] [t69],
-  .apply .trueElim [90] [],
-  .apply .andIntro [91, 4] [],
-  .apply .modusPonens [92, 89] [],
+  .apply .evaluate [] [t73],
+  .apply .trueElim [85] [],
+  .apply .andIntro [86, 4] [],
+  .apply .modusPonens [87, 84] [],
   .apply .arithMultNeg [] [(.int (-1)), t20],
-  .apply .andIntro [91, 21] [],
-  .apply .modusPonens [95, 94] [],
-  .apply .arithElimLt [] [t29, (.int (1))],
-  .apply .symm [97] [],
-  .apply .eqResolve [60, 98] [],
-  .apply .arithSumUb [71, 99, 96, 93] [],
-  .apply .eqResolve [100, 88] [],
-  .scope t54 101,
-  .apply .processScope [102] [.false_, t54],
-  .apply .arithPolyNorm [] [t74],
-  .apply .arithPolyNormRel [104] [t75],
-  .apply .eqResolve [70, 105] [],
-  .apply .contra [106, 103] [],
-  .scope t51 107,
-  .scope t48 108,
-  .scope t20 109,
-  .scope t6 110,
-  .apply .processScope [111] [.false_, t6, t20, t48, t51],
+  .apply .andIntro [86, 20] [],
+  .apply .modusPonens [90, 89] [],
+  .apply .arithElimLt [] [t44, (.int (1))],
+  .apply .symm [92] [],
+  .apply .eqResolve [55, 93] [],
+  .apply .arithSumUb [66, 94, 91, 88] [],
+  .apply .eqResolve [95, 83] [],
+  .scope t58 96,
+  .apply .processScope [97] [.false_],
+  .apply .arithPolyNorm [] [t78],
+  .apply .arithPolyNormRel [99] [t79],
+  .apply .eqResolve [65, 100] [],
+  .apply .contra [101, 98] [],
+  .scope t55 102,
+  .scope t52 103,
+  .scope t20 104,
+  .scope t6 105,
+  .apply .processScope [106] [.false_],
   .assume t6,
   .assume t20,
-  .assume t31,
-  .assume t43,
   .assume t48,
-  .assume t77,
-  .apply .dtConsEq [] [t77],
-  .apply .eqResolve [118, 119] [],
-  .apply .symm [120] [],
-  .scope t77 121,
-  .apply .processScope [122] [t51, t77],
-  .assume t43,
-  .assume t31,
-  .apply .symm [116] [],
-  .apply .dtInst [] [t31],
-  .apply .eqResolve [59, 127] [],
-  .apply .symm [128] [],
-  .apply .trans [129, 126] [],
-  .scope t31 130,
-  .scope t43 131,
-  .apply .processScope [132] [t77, t43, t31],
-  .apply .andIntro [116, 59] [],
-  .apply .modusPonens [134, 133] [],
-  .apply .modusPonens [135, 123] [],
-  .apply .andIntro [4, 21, 60, 136] [],
-  .scope t48 137,
-  .scope t43 138,
-  .scope t31 139,
-  .scope t20 140,
-  .scope t6 141,
-  .apply .processScope [142] [t78, t6, t20, t31, t43, t48],
-  .apply .impliesElim [143] [],
-  .apply .resolution [144, 112] [.true_, t78],
-  .apply .notAnd [145] [],
-  .apply .eqResolve [146, 66] [],
-  .apply .reordering [147] [t79],
-  .apply .resolution [148, 60] [.true_, t30],
-  .apply .resolution [149, 59] [.false_, t31],
-  .apply .resolution [150, 21] [.false_, t20],
-  .apply .resolution [151, 4] [.false_, t6],
-  .apply .reordering [152] [t44],
-  .apply .eqSymmRewrite [] [t13, t12],
-  .apply .eqSymmRewrite [] [t13, t0],
-  .apply .refl [] [t1],
-  .apply .cong [156, 155, 154] [t82],
+  .assume t46,
+  .assume t52,
+  .assume t81,
+  .apply .dtConsEq [] [t83],
+  .apply .eqResolve [113, 114] [],
+  .apply .symm [115] [],
+  .scope t81 116,
+  .apply .processScope [117] [t55],
+  .assume t46,
+  .assume t48,
+  .apply .symm [111] [],
+  .apply .dtInst [] [t85],
+  .apply .eqResolve [54, 122] [],
+  .apply .symm [123] [],
+  .apply .trans [124, 121] [],
+  .scope t48 125,
+  .scope t46 126,
+  .apply .processScope [127] [t81],
+  .apply .andIntro [111, 54] [],
+  .apply .modusPonens [129, 128] [],
+  .apply .modusPonens [130, 118] [],
+  .apply .andIntro [4, 20, 55, 131] [],
+  .scope t52 132,
+  .scope t46 133,
+  .scope t48 134,
+  .scope t20 135,
+  .scope t6 136,
+  .apply .processScope [137] [t86],
+  .apply .impliesElim [138] [],
+  .apply .resolution [139, 107] [.true_, t86],
+  .apply .notAnd [140] [],
+  .apply .eqResolve [141, 61] [],
+  .apply .reordering [142] [t87],
+  .apply .chainMResolution [143, 55, 54, 20, 4] [t47, t88, t89],
+  .apply .eqSymm [] [t28, t12],
+  .apply .eqSymm [] [t28, t0],
+  .apply .cong [146, 145] [t92],
   .apply .refl [] [t12],
-  .apply .cong [28, 158] [t81],
+  .apply .cong [26, 148] [t93],
   .apply .refl [] [t0],
-  .apply .cong [28, 160] [t80],
-  .apply .refl [] [t1],
-  .apply .cong [162, 161, 159] [t82],
+  .apply .cong [26, 150] [t94],
+  .apply .cong [151, 149] [t95],
   .apply .iteEq [] [t13],
-  .apply .eqResolve [164, 163] [],
-  .apply .eqResolve [165, 157] [],
-  .apply .iteElim2 [166] [],
-  .apply .resolution [167, 153] [.true_, t43],
-  .apply .reordering [168] [t1],
-  .apply .boolDoubleNotElim [] [t83],
-  .apply .refl [] [t2],
-  .apply .cong [171, 6] [t84],
-  .apply .cong [172] [t85],
+  .apply .eqResolve [153, 152] [],
+  .apply .eqResolve [154, 147] [],
+  .apply .iteElim2 [155] [],
+  .apply .chainMResolution [156, 144] [t1, t96, t97],
+  .apply .boolDoubleNotElim [] [t98],
+  .apply .cong [6] [t99],
+  .apply .cong [159] [t100],
   .apply .arithLeqNorm [] [t2, (.int (0))],
-  .apply .trans [174, 173] [],
-  .apply .cong [175] [t87],
-  .apply .trans [176, 170] [],
+  .apply .trans [161, 160] [],
+  .apply .cong [162] [t102],
+  .apply .trans [163, 158] [],
   .apply .arithElimLeq [] [t2, (.int (0))],
-  .apply .symm [178] [],
-  .apply .cong [179] [t89],
+  .apply .symm [165] [],
+  .apply .cong [166] [t104],
   .apply .arithElimGt [] [t2, (.int (0))],
-  .apply .trans [181, 180] [],
-  .apply .trans [182, 177] [],
-  .apply .refl [] [t1],
-  .apply .cong [184, 183] [t4],
-  .apply .eqResolve [0, 185] [],
-  .apply .impliesElim [186] [],
-  .apply .reordering [187] [t91],
-  .apply .resolution [188, 169] [.false_, t1],
-  .apply .reordering [189] [t83],
-  .apply .iteElim1 [166] [],
-  .apply .reordering [191] [t93],
-  .apply .resolution [192, 169] [.false_, t1],
-  .apply .reordering [193] [t92],
-  .apply .refl [] [t94],
-  .apply .refl [] [t95],
-  .apply .cong [196, 195, 61] [t96],
-  .assume t83,
-  .assume t48,
-  .assume t97,
-  .assume t99,
-  .apply .evaluate [] [t55],
-  .apply .evaluate [] [t56],
-  .apply .evaluate [] [t100],
+  .apply .trans [168, 167] [],
+  .apply .trans [169, 164] [],
+  .apply .cong [170] [t4],
+  .apply .eqResolve [0, 171] [],
+  .apply .impliesElim [172] [],
+  .apply .reordering [173] [t106],
+  .apply .chainMResolution [174, 157] [t98, t107, t108],
+  .apply .iteElim1 [155] [],
+  .apply .reordering [176] [t110],
+  .apply .chainMResolution [177, 157] [t109, t107, t108],
+  .apply .refl [] [t111],
+  .apply .refl [] [t112],
+  .apply .naryCong [180, 179, 56] [t113],
+  .assume t98,
+  .assume t52,
+  .assume t114,
+  .assume t116,
   .apply .evaluate [] [t59],
+  .apply .evaluate [] [t60],
+  .apply .evaluate [] [t117],
+  .apply .evaluate [] [t63],
   .apply .refl [] [(.int (0))],
-  .apply .cong [206, 22, 205] [t101],
-  .apply .trans [207, 204] [],
-  .apply .arithPolyNorm [] [t104],
-  .apply .arithPolyNorm [] [t106],
-  .apply .trans [210, 209] [],
-  .apply .cong [211, 208] [t107],
-  .apply .trans [212, 203] [],
-  .apply .cong [213] [t108],
-  .apply .trans [214, 202] [],
-  .apply .arithElimLt [] [t105, t101],
-  .apply .trans [216, 215] [],
-  .apply .arithMultNeg [] [(.int (-1)), t83],
-  .apply .evaluate [] [t69],
-  .apply .trueElim [219] [],
-  .apply .andIntro [220, 198] [],
-  .apply .modusPonens [221, 218] [],
-  .apply .arithElimLt [] [t29, (.int (1))],
-  .apply .symm [223] [],
-  .apply .eqResolve [60, 224] [],
-  .apply .arithSumUb [201, 225, 222] [],
-  .apply .eqResolve [226, 217] [],
-  .scope t99 227,
-  .apply .processScope [228] [.false_, t99],
-  .apply .arithPolyNorm [] [t113],
-  .apply .arithPolyNormRel [230] [t114],
-  .apply .eqResolve [200, 231] [],
-  .apply .contra [232, 229] [],
-  .scope t97 233,
-  .scope t48 234,
-  .scope t83 235,
-  .apply .processScope [236] [.false_, t83, t48, t97],
-  .assume t83,
-  .assume t92,
-  .assume t48,
-  .assume t92,
-  .apply .cong [239] [t2],
-  .scope t92 242,
-  .apply .processScope [243] [t97, t92],
-  .apply .modusPonens [239, 244] [],
-  .apply .andIntro [238, 60, 245] [],
-  .scope t48 246,
-  .scope t92 247,
-  .scope t83 248,
-  .apply .processScope [249] [t115, t83, t92, t48],
-  .apply .impliesElim [250] [],
-  .apply .resolution [251, 237] [.true_, t115],
-  .apply .notAnd [252] [],
-  .apply .eqResolve [253, 197] [],
-  .apply .reordering [254] [t116],
-  .apply .resolution [255, 60] [.true_, t30],
-  .apply .resolution [256, 194] [.false_, t92],
-  .apply .resolution [257, 190] [.false_, t83],
-  .apply .reordering [258] [.false_]]
+  .apply .naryCong [190, 21, 189] [t118],
+  .apply .trans [191, 188] [],
+  .apply .arithPolyNorm [] [t121],
+  .apply .arithPolyNorm [] [t123],
+  .apply .trans [194, 193] [],
+  .apply .cong [195, 192] [t124],
+  .apply .trans [196, 187] [],
+  .apply .cong [197] [t125],
+  .apply .trans [198, 186] [],
+  .apply .arithElimLt [] [t122, t118],
+  .apply .trans [200, 199] [],
+  .apply .arithMultNeg [] [(.int (-1)), t98],
+  .apply .evaluate [] [t73],
+  .apply .trueElim [203] [],
+  .apply .andIntro [204, 182] [],
+  .apply .modusPonens [205, 202] [],
+  .apply .arithElimLt [] [t44, (.int (1))],
+  .apply .symm [207] [],
+  .apply .eqResolve [55, 208] [],
+  .apply .arithSumUb [185, 209, 206] [],
+  .apply .eqResolve [210, 201] [],
+  .scope t116 211,
+  .apply .processScope [212] [.false_],
+  .apply .arithPolyNorm [] [t130],
+  .apply .arithPolyNormRel [214] [t131],
+  .apply .eqResolve [184, 215] [],
+  .apply .contra [216, 213] [],
+  .scope t114 217,
+  .scope t52 218,
+  .scope t98 219,
+  .apply .processScope [220] [.false_],
+  .assume t98,
+  .assume t109,
+  .assume t52,
+  .assume t109,
+  .apply .cong [223] [t2],
+  .scope t109 226,
+  .apply .processScope [227] [t114],
+  .apply .modusPonens [223, 228] [],
+  .apply .andIntro [222, 55, 229] [],
+  .scope t52 230,
+  .scope t109 231,
+  .scope t98 232,
+  .apply .processScope [233] [t132],
+  .apply .impliesElim [234] [],
+  .apply .resolution [235, 221] [.true_, t132],
+  .apply .notAnd [236] [],
+  .apply .eqResolve [237, 181] [],
+  .apply .reordering [238] [t133],
+  .apply .chainMResolution [239, 55, 178, 175] [.false_, t134, t135]]
 
 /-- The checker accepts cvc5's proof that these assertions can't all hold. -/
-theorem accepted : accepts signature assertions .false_ proof = true := by
+theorem accepted : accepts signature [] assertions .false_ proof = true := by
   decide +kernel
 
 end Checker.Replay.OptionPayloadSum

@@ -17,8 +17,10 @@ namespace Head
 def resultSort (sig : Signature) : Head → List Ty → Option Ty
   | .not, [.bool] => some .bool
   | .and, tys | .or, tys => if tys.all (· == .bool) then some .bool else none
-  | .implies, [.bool, .bool] => some .bool
+  | .implies, [.bool, .bool] | .xor, [.bool, .bool] => some .bool
   | .eq, [a, b] => if a = b then some .bool else none
+  | .distinct, a :: tys => if tys.all (· == a) then some .bool else none
+  | .purify, [a] => some a
   | .ite, [.bool, a, b] => if a = b then some a else none
   | .add, tys | .mul, tys => if tys.all (· == .int) then some .int else none
   | .sub, [.int, .int] => some .int
@@ -122,6 +124,7 @@ theorem meaning_sorted (m : Model sig) {h : Head} {vs : List (Value m.carrier)}
   have sb (b : Bool) : HasSort sig (Value.ofBool b : Value m.carrier) .bool := .scalar (.bool b)
   have si (n : Int) : HasSort sig (Value.ofInt n : Value m.carrier) .int := .scalar (.int n)
   cases h with
+  | list => simp [Head.resultSort] at hr
   | symbol f =>
       simp only [Head.resultSort] at hr
       split at hr
@@ -157,7 +160,21 @@ theorem meaning_sorted (m : Model sig) {h : Head} {vs : List (Value m.carrier)}
           rename_i t
           cases t <;> simp [Head.resultSort] at hr
           subst hr; simp only [Head.meaning]; exact sb _
-  | implies | sub | lt | le | gt | ge =>
+  | distinct =>
+      match vs, tys, hv with
+      | [], _, .nil => simp [Head.resultSort] at hr
+      | _ :: _, _ :: _, _ =>
+          simp only [Head.resultSort] at hr
+          split at hr <;> simp at hr
+          subst hr; simp only [Head.meaning]; exact sb _
+  | purify =>
+      match vs, tys, hv with
+      | [a], [ta], .cons ha .nil =>
+          simp only [Head.resultSort, Option.some.injEq] at hr
+          subst hr; simp only [Head.meaning]; exact ha
+      | [], _, .nil => simp [Head.resultSort] at hr
+      | _ :: _ :: _, _ :: _ :: _, _ => simp [Head.resultSort] at hr
+  | implies | xor | sub | lt | le | gt | ge =>
       match vs, tys, hv with
       | [a, b], [ta, tb], _ =>
           cases ta <;> cases tb <;> simp [Head.resultSort] at hr <;> subst hr <;>

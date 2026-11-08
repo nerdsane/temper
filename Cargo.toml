@@ -15,13 +15,23 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 allow_attributes = "forbid"
+arithmetic_side_effects = "forbid"
+as_conversions = "forbid"
 dbg_macro = "forbid"
 expect_used = "forbid"
+let_underscore_must_use = "forbid"
+match_wildcard_for_single_variants = "forbid"
 panic = "forbid"
 todo = "forbid"
 unimplemented = "forbid"
 unwrap_used = "forbid"
+wildcard_enum_match_arm = "forbid"
 
 # The simulator runs SQLite under every step. Debug assertions and overflow checks stay on.
 [profile.dev]
 opt-level = 1
+
+# An overflow panics in the simulator's profile, so it must not wrap silently here: the two would
+# differ on values an app controls (C-03).
+[profile.release]
+overflow-checks = true
