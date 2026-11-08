@@ -116,6 +116,8 @@ static CRATES: &[(&str, &[Rule])] = &[
 /// a target's `rustflags` replace `build.rustflags`, and a build script or a `[env]` table
 /// can add to the environment but not take away from it.
 pub const GATE: &str = "DETERMINISM_STRUCTURE";
+/// The other lint group of this driver.
+const DETERMINISM: &str = "determinism";
 /// The prefix of the runtime's crate names, and where those crates are.
 const RUNTIME: (&str, &str) = ("temperd_", "vendor/temperd/");
 /// The only `cfg` names a crate on the list may ask after. A `cfg` that evaluates false
@@ -195,6 +197,8 @@ impl SetUp for Config {
             self.opts.lint_opts.retain(|(name, _)| !gate_owns(name));
             self.opts.lint_opts.extend(lints().map(|lint| (lint.name_lower(), Level::Forbid)));
             self.opts.lint_cap = None;
+            // This gate is not the one that judges determinism, which holds in fewer crates.
+            self.opts.lint_opts.push((DETERMINISM.to_owned(), Level::Allow));
         }
         let asked = |(name, set): &&(String, Level)| name == "structure" && *set != Level::Allow;
         let given = self.opts.lint_opts.iter().rev().find(asked).map(|(_, set)| *set);

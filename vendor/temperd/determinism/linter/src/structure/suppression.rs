@@ -1,5 +1,7 @@
 //! Lowering a lint.
 
+use std::env;
+
 use rustc_hir::attrs::AttributeKind;
 use rustc_hir::def_id::CRATE_DEF_ID;
 use rustc_hir::{Attribute, CRATE_HIR_ID};
@@ -7,7 +9,7 @@ use rustc_lint::{LateContext, LateLintPass, LintContext as _};
 use rustc_session::lint::Level;
 use rustc_span::sym;
 
-use super::{every_attribute, holds, report, Rule};
+use super::{every_attribute, holds, report, Rule, DETERMINISM, GATE};
 
 rustc_session::declare_lint! {
     /// ### What it does
@@ -51,13 +53,19 @@ impl<'tcx> LateLintPass<'tcx> for Suppression {
             }
         }
         let options = &cx.sess().opts;
+        let gate = env::var_os(GATE).is_some();
         let lowered = options.lint_opts.iter().filter(|(name, level)| {
             // A forced warning lowers a `forbid`, and these are the ones that switch a
-            // group of this linter on.
-            let switches_a_group_on =
-                name.starts_with("structure") || name.starts_with("nondeterministic") || name == "determinism" || name == "unexpected_cfgs";
-            matches!(level, Level::Allow | Level::Warn | Level::Expect)
-                || matches!(level, Level::ForceWarn) && !switches_a_group_on
+            // group of this linter on. A gate sets the other group aside itself.
+            let of_this_linter = name.starts_with("structure")
+                || name.starts_with("nondeterministic")
+                || name == DETERMINISM
+                || name == "unexpected_cfgs";
+            match level {
+                Level::Allow | Level::Warn | Level::Expect => !(gate && name == DETERMINISM),
+                Level::ForceWarn => !of_this_linter,
+                Level::Deny | Level::Forbid => false,
+            }
         });
         let at_the_crate = cx.tcx.def_span(CRATE_DEF_ID);
         for (name, level) in lowered {

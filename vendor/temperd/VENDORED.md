@@ -65,6 +65,7 @@ Each is one commit on this repo's history, small enough to offer back.
 | Determinism linter: reach goes by what a value holds and what an alias stands for | `determinism/linter`: `structure_harness_reach`, `structure_world_reach` | A listed path hands out a harness value, and a field, a function pointer, `.clone()`, an operator or a `for` loop runs it with no path to it. `pub type Mine = Harness` names it where no value shows |
 | Determinism linter: no lint lowered on any node, through any macro, or by a forced warning | `determinism/linter`: `structure_suppression` | rustc's lint pass never hands over an attribute on a generic parameter or a pattern field, `thread_local!` passes its input's `allow` on under its own span, and `--force-warn` lowers a `forbid` |
 | Determinism linter: the lists name what the simulator and the scenarios hold of the runtime | `determinism/linter`: `CRATES` | Reading values showed plain data the lists had not named: `View`, `Message`, `Activation`, `Owner`, `Process`, `RequestId` |
+| Determinism linter: a structure gate leaves determinism to its own | `determinism/linter`: `DETERMINISM_STRUCTURE` | The determinism lints deny by default, so a `--workspace` run stopped at the build's own tool, which holds no such rule |
 
 `CRATES` and the lists beside it in `determinism/linter/src/structure.rs` name this project's crates, and the fixtures in `tests/ui/structure` use the same names. The rest of the structure lints is generic, so offering them back means replacing those lists.
 
