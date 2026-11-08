@@ -141,6 +141,9 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
 
     let mut inputs: Vec<(&str, String)> = Vec::new();
     for one in &moves {
+        if !one.name.chars().next().is_some_and(char::is_lowercase) {
+            return Err(Refusal::at(module.text, one.span, Reason::MoveNotLowerCase, one.name));
+        }
         let mut apply = String::from(one.name);
         apply.push_str("_apply");
         let Some(definition) = module.definitions.get(apply.as_str()) else {
