@@ -166,7 +166,7 @@ impl Ownership {
             Ok(_) => {
                 self.out.push(Effect::Rechecked {
                     activation: activation.clone(),
-                    still_owner: true,
+                    still_owner: false,
                     control: None,
                 });
                 self.hit(probe::Probe::CheckFenced);
