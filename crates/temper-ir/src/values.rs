@@ -110,6 +110,20 @@ pub struct Int {
 
 /*~ } ~*/
 
+/*~ verus! { ~*/
+
+impl Int {
+    pub fn is_negative(&self) -> bool {
+        self.negative
+    }
+
+    pub fn magnitude(&self) -> &[u8] {
+        self.magnitude.as_slice()
+    }
+}
+
+/*~ } ~*/
+
 impl Int {
     pub fn from_i128(value: i128) -> Self {
         let bytes = value.unsigned_abs().to_be_bytes();
@@ -118,14 +132,6 @@ impl Int {
             negative: value < 0,
             magnitude,
         }
-    }
-
-    pub fn is_negative(&self) -> bool {
-        self.negative
-    }
-
-    pub fn magnitude(&self) -> &[u8] {
-        &self.magnitude
     }
 
     /// The one store encoding (S-IR-04): a sign byte, 0 for zero and above and 1 below zero, then the
