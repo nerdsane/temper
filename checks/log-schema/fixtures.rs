@@ -745,8 +745,8 @@ fn destroying_lists_the_id_and_deletes_the_object(rows: &mut Rows, broken: &mut 
     Ok(())
 }
 
-/// A KMS plugin, which the table can't tell from the root key. This one keeps a key's bytes turned over, which
-/// is enough to see that what it gives is what goes in the object, and what it says goes back to the caller.
+/// A KMS plugin, which the table can't tell from the root key. This one wraps by something it can't undo, which
+/// is enough to see that what it gives is what goes in the object, and that its failure reaches the caller.
 struct Plugin;
 
 impl KeyWrapper for Plugin {
