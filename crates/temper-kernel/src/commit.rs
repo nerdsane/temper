@@ -92,18 +92,34 @@ impl MoveRequest {
 pub enum RefusedFor {
     UndeclaredAction,
     /// The action's schema refused the input, before the step.
-    BadInput { why: String },
+    BadInput {
+        why: String,
+    },
     RecordExists,
     NoSuchRecord,
     WrongStatus,
-    Guard { sentence: Sentence },
-    NoSuchChild { record: Name },
-    ChildExists { record: Name },
+    Guard {
+        sentence: Sentence,
+    },
+    NoSuchChild {
+        record: Name,
+    },
+    ChildExists {
+        record: Name,
+    },
     /// The next records would break this rule (S-VERIFY-06).
-    RuleBroken { rule: Name, sentence: Sentence },
+    RuleBroken {
+        rule: Name,
+        sentence: Sentence,
+    },
     /// This rule could not be read on the next records, which never counts as holding.
-    RuleUnreadable { rule: Name, why: String },
-    CouldNotRun { why: String },
+    RuleUnreadable {
+        rule: Name,
+        why: String,
+    },
+    CouldNotRun {
+        why: String,
+    },
 }
 
 impl From<Refusal> for RefusedFor {
@@ -388,7 +404,9 @@ impl MoveMachine {
         let input = declared
             .input
             .check_request(&request.input, &server)
-            .map_err(|why| RefusedFor::BadInput { why: format!("{why:?}") })?;
+            .map_err(|why| RefusedFor::BadInput {
+                why: format!("{why:?}"),
+            })?;
         let one = Move {
             action: request.action.clone(),
             record: request.record.clone(),
