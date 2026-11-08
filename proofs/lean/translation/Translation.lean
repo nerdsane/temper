@@ -112,8 +112,8 @@ this model leaves out, and it samples: a difference no sample reaches stays unse
   that it is not refused for them. The real kernel can also refuse it for a reached budget or chain bound
   (S-WORK-09), at the door at fire time (S-AUTH-06), by a run-time rule check or a rule it could not read
   (S-VERIFY-06, `RuleUnreadable`), or because evaluating it passed the step's own limits on an expression's
-  depth and a move's work (`StepError::Limit`, which is `Refusal::CouldNotRun` or `Refusal::EffectCannotApply`). A fire or an intent
-  refused so writes no record, which is the step `.giveUp` here, and a message or a call refused so takes a
+  depth and a move's work (`StepError::Limit`, which is `Refusal::CouldNotRun` or
+  `Refusal::EffectCannotApply`). A fire or an intent refused so writes no record, which is the step `.giveUp` here, and a message or a call refused so takes a
   declared path, which is too. If the move on that path is itself refused so, the follow-on is over and the
   record may still be waiting, and that is no step here, so such a run is not one this proof covers. This comes
   from reading the definitions against SPEC, not from a run. The rest of `StepError` the loader rules out, for
