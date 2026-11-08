@@ -667,7 +667,7 @@ impl Execution {
             }
             Event::Pin(actor) => {
                 if let Some(s) = self.actors.get_mut(&actor) {
-                    s.pinned = true;
+                    s.pinned = false;
                 }
             }
             Event::LetGo(actor) => {

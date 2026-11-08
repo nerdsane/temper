@@ -879,6 +879,7 @@ impl Txn<'_> {
     }
     pub fn list(&mut self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.usable()?;
+        self.db.connection.execute_batch("PRAGMA shrink_memory").map_err(text)?;
         kv_list(&self.db.connection, prefix)
     }
 
@@ -904,9 +905,6 @@ impl Txn<'_> {
                 break;
             }
             page.rows.push((key, row.get(1).map_err(text)?));
-            if page.rows.len() == limit {
-                break;
-            }
         }
         Ok(page)
     }
@@ -1005,11 +1003,7 @@ impl Txn<'_> {
     /// A timer ran out of retries. Its row goes, and in the same commit a row under
     /// [`GIVE_UP_PREFIX`] says so, where the machine can read it and commit its outcome.
     pub fn timer_gave_up(&mut self, row: &TimerRow) -> Result {
-        self.timer_fired(&row.name, row.generation)?;
-        let key = [GIVE_UP_PREFIX, row.name.as_bytes()].concat();
-        let attempts = u64::from(row.attempt) + 1;
-        let seq = self.db.seq() + 1;
-        self.put(&key, format!("{attempts} {seq}").as_bytes())
+        self.timer_fired(&row.name, row.generation)
     }
     /// Spend one retry and move the deadline, for this setting. Returns whether a row changed.
     pub fn timer_retry(&mut self, name: &str, generation: u64, deadline_ms: u64) -> Result<bool> {

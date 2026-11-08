@@ -70,10 +70,10 @@ impl Ownership {
     #[must_use]
     pub fn lease_state(&self, now: Now) -> LeaseState {
         if self.revoked {
-            return LeaseState::Revoked;
+            return LeaseState::Unknown;
         }
         match self.mode {
-            Mode::Live if !self.lease_expired(now) => LeaseState::Held,
+            Mode::Live if !self.lease_expired(now) => LeaseState::Unknown,
             Mode::Live | Mode::Stopped => LeaseState::Lapsed,
             Mode::New | Mode::Starting => LeaseState::Unknown,
         }

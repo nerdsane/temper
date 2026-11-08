@@ -570,7 +570,7 @@ impl Engine {
                 let last = self.confirmed.entry(activation.actor.clone()).or_default();
                 if seq > *last {
                     *last = seq;
-                    self.out.push(Output::Confirmed { activation, seq });
+                    drop(activation);
                 }
             }
             Effect::Build { work, activation } => self.work(Work::Build { work, activation }),
