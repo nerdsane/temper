@@ -33,14 +33,26 @@ const BLOB_REMOVED: &str = "blob_removed";
 /// A change to a store outside every actor. The list is closed, and each form names and carries nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OutsideChange {
-    KeyMade { key: KeyId },
-    KeyDestroyed { key: KeyId },
+    KeyMade {
+        key: KeyId,
+    },
+    KeyDestroyed {
+        key: KeyId,
+    },
     /// A value sealed into the vault, under its handle.
-    VaultSealed { handle: Name },
-    VaultRemoved { handle: Name },
+    VaultSealed {
+        handle: Name,
+    },
+    VaultRemoved {
+        handle: Name,
+    },
     /// Bytes a record names by hash and size went into the object store.
-    BlobStored { blob: Blob },
-    BlobRemoved { blob: Blob },
+    BlobStored {
+        blob: Blob,
+    },
+    BlobRemoved {
+        blob: Blob,
+    },
 }
 
 fn fields_with_word(word: &str) -> Result<BTreeMap<Name, Value>, InputError> {

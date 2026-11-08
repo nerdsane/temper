@@ -157,7 +157,10 @@ fn times(h: Limbs, r: Limbs) -> Limbs {
         r4.wrapping_mul(5),
     );
     let sum = |one: u128, two: u128, three: u128, four: u128, five: u128| {
-        one.wrapping_add(two).wrapping_add(three).wrapping_add(four).wrapping_add(five)
+        one.wrapping_add(two)
+            .wrapping_add(three)
+            .wrapping_add(four)
+            .wrapping_add(five)
     };
     let d0 = sum(
         h0.wrapping_mul(r0),
@@ -230,7 +233,11 @@ fn low_bits_reduced(h: Limbs) -> u128 {
 
 /// Poly1305 of a message that is whole blocks, as an AEAD's always is, under a key of two halves.
 fn poly1305(key: &[u8; BLOCK_BYTES], message: &[u8]) -> [u8; TAG_BYTES] {
-    let mut halves = key.as_chunks::<TAG_BYTES>().0.iter().map(|half| u128::from_le_bytes(*half));
+    let mut halves = key
+        .as_chunks::<TAG_BYTES>()
+        .0
+        .iter()
+        .map(|half| u128::from_le_bytes(*half));
     let r = limbs_of(halves.next().unwrap_or(0) & 0x0ffffffc_0ffffffc_0ffffffc_0fffffff);
     let pad = halves.next().unwrap_or(0);
     let mut h: Limbs = (0, 0, 0, 0, 0);
