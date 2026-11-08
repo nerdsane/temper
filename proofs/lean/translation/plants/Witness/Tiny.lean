@@ -22,7 +22,7 @@ def setY (value : Int) : Effect := ⟨y, .literal value⟩
 /-- A first move on a record type. -/
 def firstMoveOn (recordType name : String) (effects : List Effect)
     (followOns : List FollowOn := []) : Action :=
-  ⟨name, recordType, .firstMove, .literal true, effects, followOns⟩
+  ⟨name, recordType, .firstMove blankRow, .literal true, effects, followOns⟩
 
 /-- A later move on the record type `T`. -/
 def laterMove (name : String) (statuses : List String) (effects : List Effect)
@@ -79,9 +79,9 @@ theorem no_one_acts_after_the_request (later : Nat) (atLeast : 1 ≤ later) :
     requestAndNoOneActs later = .idle :=
   run_of_steps_idles_after_them [call "request"] later atLeast
 
-/-- Nothing is queued on that run, so it is fair: fairness never asks a person to act. -/
-theorem no_one_acting_is_fair : Fair approvalApp requestAndNoOneActs := by
-  refine fair_if_nothing_is_ever_queued fun n => ?_
+/-- Nothing is queued on that run, so the liveness assumption holds: it never asks a person to act. -/
+theorem no_one_acting_leaves_nothing_queued : EverythingQueuedEnds approvalApp requestAndNoOneActs := by
+  refine everything_ends_if_nothing_is_ever_queued fun n => ?_
   match n with
   | 0 => rfl
   | n + 1 =>
@@ -103,7 +103,7 @@ theorem an_approval_with_no_timer_breaks (outline : Option LeadsToOutline) :
     ¬ (Rule.liveness "T" isWaiting isDone outline).HoldsOnEveryRun approvalApp := by
   intro holds
   obtain ⟨m, atLeast, later, stored, arrived⟩ :=
-    holds requestAndNoOneActs no_one_acting_is_fair 1 0 _ rfl (by decide)
+    holds requestAndNoOneActs no_one_acting_leaves_nothing_queued 1 0 _ rfl (by decide)
   rw [no_one_acting_never_arrives atLeast stored] at arrived
   simp at arrived
 

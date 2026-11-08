@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -258,7 +258,7 @@
+       stepRuleSays holds ofNewRecord ((worldAt app run n).records recordType move.target)
+         (applyEffects move.action.effects view (view .record)) = true
+   | .liveness recordType whenever eventually _ =>
+-    ∀ run, EverythingQueuedEnds app run → ∀ n id row,
++    ∀ run, EverythingQueuedEnds app run → ∀ n id row, n = 0 →
+       (worldAt app run n).records recordType id = some row →
+       whenever.eval (oneRecordView row) = true →
+       ∃ m, n ≤ m ∧ ∃ later, (worldAt app run m).records recordType id = some later ∧

@@ -3,19 +3,25 @@
 # The Verus proof of the verdict code; then real cvc5 proofs through the translation and the checker, with
 # Ethos and Logos judging what the solver wrote and Z3 giving its opinion of every question accepted, each
 # step of each accepted proof and each schema row; the mutation corpus, all of which the checker must
-# refuse; and a verdict from what those tools really answered. What needs questions from an app's rules
-# says "not yet". Exit 1 means a promise is broken, and exit 2 means this could not run.
+# refuse; hand-written proofs, each refused for its own reason, one for each rule's side condition; and a
+# verdict from what those tools really answered. What needs questions from an app's rules says "not yet".
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-VERIFY-03"]
 # route = "proven"
 set -uo pipefail
 
-# The pinned solver set, with the proof checkers and the calculus that ship beside it.
-tools="$HOME/dd/temper-v2-records/work/scratch/checker-design/proof-approach-1107/tools"
-cvc5="$tools/dl/cvc5/cvc5-Linux-x86_64-static/bin/cvc5"
-z3="$tools/z3/z3"
-ethos="$tools/dl/ethos/ethos"
-logos="$tools/src/logos/.lake/build/bin/logos"
-calculus="$tools/src/cvc5-1.4.2/proofs/eo/cpc/Cpc.eo"
+# The pinned solver set, with the proof checkers and the calculus that ship beside it, in the folder
+# TEMPER_V2_SOLVERS names: cvc5, z3, ethos, logos and cpc/, the calculus's rule files.
+tools="${TEMPER_V2_SOLVERS:-}"
+if [ -z "$tools" ]; then
+    echo "small-checker: TEMPER_V2_SOLVERS does not say where the solver tools are" >&2
+    exit 2
+fi
+cvc5="$tools/cvc5"
+z3="$tools/z3"
+ethos="$tools/ethos"
+logos="$tools/logos"
+calculus="$tools/cpc/Cpc.eo"
 verus="$(command -v verus || true)"
 for tool in "$cvc5" "$z3" "$ethos" "$logos" "$verus"; do
     if [ ! -x "$tool" ]; then
@@ -34,6 +40,12 @@ case "$("$cvc5" --version | head -1) / $("$z3" --version)" in
         exit 2
         ;;
 esac
+# A variable can name any folder. So that no judge can be swapped by naming another, their bytes are pinned.
+tools_pin=91719e24fc424e43d40a8f5df90576434f447768323beb16ed12f7c92ca9b57f
+if [ "$(cd "$tools" && { sha256sum cvc5 z3 ethos logos; find -L cpc -type f | LC_ALL=C sort | xargs sha256sum; } | sha256sum | cut -d' ' -f1)" != "$tools_pin" ]; then
+    echo "small-checker: the tools in $tools are not the pinned bytes" >&2
+    exit 2
+fi
 
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
@@ -93,9 +105,26 @@ case "$(tail -1 "$output")" in
     *) exit 2 ;;
 esac
 
-# A corpus that shrank would be a promise kept by testing less of it.
-accepted="$(grep -c 'checker=accepts' "$output")"
-if [ "$accepted" -lt 17 ]; then
-    echo "small-checker: only $accepted real proofs were accepted, and the corpus holds 17" >&2
-    exit 1
-fi
+# A corpus that shrank would be a promise kept by testing less of it. The pinned solver writes the same
+# proofs each run and mutants are made by position, so these are exactly what the corpus holds.
+at_least() {
+    if [ "${2:-0}" -lt "$3" ]; then
+        echo "small-checker: only ${2:-0} $1, and the corpus holds $3" >&2
+        exit 1
+    fi
+}
+number_after() {
+    sed -n "s/^$1: \([0-9]*\)\$/\1/p" "$output"
+}
+at_least "real proofs were accepted" "$(grep -c 'checker=accepts' "$output")" 17
+at_least "questions got a verdict" "$(grep -c 'verdict-once-explored=' "$output")" 25
+at_least "agent proofs were accepted" "$(grep -c "an agent's proof, accepted" "$output")" 3
+at_least "hand-written proofs were refused" "$(number_after 'hand-written proofs refused, each for its own reason')" 61
+at_least "verdicts came from a run" "$(number_after 'verdicts from a run the explorer found')" 2
+at_least "edited steps were refused" "$(number_after 'mutants refused: edited step')" 1242
+at_least "removed facts were refused" "$(number_after 'mutants refused: removed fact')" 2061
+at_least "cut-off proofs were refused" "$(number_after 'mutants refused: cut-off proof')" 157
+at_least "wrong rule names were refused" "$(number_after 'mutants refused: wrong rule name')" 3556
+at_least "swapped arguments were refused" "$(number_after 'mutants refused: swapped arguments')" 982
+# A mutant that a rule's own condition refuses is one that reached it, and not one that was only the wrong shape.
+at_least "mutants were refused by a side condition" "$(number_after 'mutants refused because: SideConditionFails')" 1574
