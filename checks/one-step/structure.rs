@@ -3,12 +3,16 @@
 //! a glob import or a macro hides nothing from it, and a comment or a string fakes nothing. The pinned
 //! toolchain fixes the dump's form, and a run that finds no function is an error, not a pass.
 //!
-//! `one-owner`:
+//! `one-owner`, over every target of every crate, each program included:
 //! - Only `temper-step`'s `interpret` gives the IR's effects, targets, follow-ons, expressions and
 //!   operators their meaning, with the obligation builder, which runs that step over solver terms. The
 //!   loader's checks read the effects and expressions, and no operator. `rule_checks` reads which
 //!   expressions read a record. A skin and the harness may write these kinds, and may not match on them.
 //!   Any other crate names none. To compute a next record from an effect, a program has to name one.
+//! - The IR defines these kinds, and in it only their definitions, what the compiler derives for them and
+//!   `Expr::parts`, which walks an expression's children, name them.
+//! - The step's `transition` and `evaluate` are named only in `temper-step` and the obligation builder.
+//!   Anything else that took next records from them, over a side of its own, would run no rule.
 //! - What holds next records and generated checks has no public way in: each program under
 //!   `must-not-compile/` must be refused by the compiler for privacy, and for nothing else.
 //! - No two blocks of kernel code are one syntax tree once names and literals are set aside.
@@ -21,8 +25,9 @@
 //!   program `step_takes_only_data.rs` holds the type of `step` itself and of all it takes.
 //!
 //! What this can't see: a second interpreter that names none of those kinds, which can only read them
-//! through their `Debug` text, and a block copied with its shape changed. The script's fixtures and
-//! S-VERIFY-05's differential are what catch a meaning that changed.
+//! through their `Debug` text, a block copied with its shape changed, and a macro in the IR that writes
+//! a function called what a derive writes. The script's fixtures and S-VERIFY-05's differential are what
+//! catch a meaning that changed.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check
 //! could not run, as in `reading.rs`.
@@ -55,7 +60,11 @@ const MEANINGS: [&str; 4] = [
     "kinds::action::FollowOn::",
     "kinds::expr::Expr::",
 ];
+/// What the compiler's derives write in an impl of the IR's kinds.
+const DERIVED: [&str; 7] = ["clone", "fmt", "eq", "assert_receiver_is_total_eq", "hash", "cmp", "partial_cmp"];
 const SKIN: &str = "temper-quint";
+/// The code that parses a skin, which only the checking crate may call, as it may the skin.
+const SKIN_PARSER: &str = "temper-quint-parser";
 const CHECKING: &str = "temper-check";
 const STEP: &str = "temper-step";
 const IR: &str = "temper-ir";
@@ -100,26 +109,61 @@ struct Place<'a> {
     span: &'a str,
 }
 
-/// Runs the compiler's dump of one crate and walks it, which for a big crate is far too much to hold.
-/// Returns how many functions it saw.
+/// What picks each of a crate's targets for `cargo rustc`: its library, each program and anything else
+/// the compiler reads in it. A build script is a target too, and the crate graph's check refuses those.
+fn targets_of(ws: &Workspace, krate: &Crate) -> Result<Vec<Vec<String>>> {
+    let metadata = metadata(ws)?;
+    let mut targets = Vec::new();
+    for package in metadata.get("packages").arr() {
+        if package.get("name").str() != Some(krate.name.as_str()) {
+            continue;
+        }
+        for target in package.get("targets").arr() {
+            let name = target.get("name").str().unwrap_or_default().to_string();
+            let kind = target.get("kind").arr().first().and_then(|kind| kind.str()).unwrap_or_default();
+            match kind {
+                "bin" | "test" | "bench" | "example" => targets.push(vec![format!("--{kind}"), name]),
+                "custom-build" => {}
+                _ => targets.push(vec!["--lib".to_string()]),
+            }
+        }
+    }
+    if targets.is_empty() {
+        return Err(format!("cargo metadata names no target of {}", krate.name));
+    }
+    Ok(targets)
+}
+
+/// Runs the compiler's dump of each of a crate's targets and walks it. Returns how many functions it saw.
 fn read_dump(ws: &Workspace, krate: &Crate, built: &Path, visit: &mut dyn FnMut(&Place<'_>)) -> Result<usize> {
+    let mut functions = 0;
+    for target in targets_of(ws, krate)? {
+        functions += read_target(ws, krate, &target, built, visit)?;
+    }
+    Ok(functions)
+}
+
+/// One target's dump, which for a big crate is far too much to hold.
+fn read_target(
+    ws: &Workspace,
+    krate: &Crate,
+    target: &[String],
+    built: &Path,
+    visit: &mut dyn FnMut(&Place<'_>),
+) -> Result<usize> {
     // In a file, since a pipe nobody reads while the dump comes out would stop the dump.
     let said = built.join("dump-said");
     let mut command = Command::new("cargo");
     command
         .args(["rustc", "-q", "--locked", "--profile", "check", "-p", &krate.name])
+        .args(target)
+        .args(["--", "-Zunpretty=hir-tree"])
         .current_dir(&ws.root)
         .env("RUSTC_BOOTSTRAP", "1")
         .env("CARGO_TARGET_DIR", built.join("dump"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(File::create(&said).map_err(|e| format!("{}: {e}", said.display()))?));
-    if krate.dir.join("src/lib.rs").exists() {
-        command.arg("--lib");
-    } else {
-        command.args(["--bin", &krate.name]);
-    }
-    command.args(["--", "-Zunpretty=hir-tree"]);
     let mut child = command.spawn().map_err(|e| format!("cargo rustc: {e}"))?;
     let stdout = child.stdout.take().ok_or("cargo rustc gave no output")?;
     let mut opened_patterns: Vec<usize> = Vec::new();
@@ -172,9 +216,9 @@ fn local_path(line: &str) -> Option<&str> {
     after.split(')').next()
 }
 
-/// The path into the IR this line names, if it names one: `kinds::action::Effect::Set`.
-fn into_the_ir(line: &str) -> Option<&str> {
-    let (_, after) = line.split_once(" ~ temper_ir[")?;
+/// The path into a crate this line names, if it names one: `kinds::action::Effect::Set`.
+fn into_crate<'a>(line: &'a str, krate: &str) -> Option<&'a str> {
+    let (_, after) = line.split_once(&format!(" ~ {krate}["))?;
     let (_, after) = after.split_once("]::")?;
     after.split(')').next()
 }
@@ -187,9 +231,12 @@ fn one_owner(built: &Path) -> Result<Vec<String>> {
     let mut functions = 0;
     for krate in read_crates(&ws) {
         functions += read_dump(&ws, krate, built, &mut |place| {
-            if let Some(path) = into_the_ir(place.line)
-                && let Some(why) = refused_here(krate, place, path)
-            {
+            let ir = into_crate(place.line, "temper_ir");
+            let step = into_crate(place.line, "temper_step");
+            let found = ir
+                .and_then(|path| Some((path, refused_here(krate, place, path)?)))
+                .or_else(|| step.and_then(|path| Some((path, past_the_rules(krate, place, path)?))));
+            if let Some((path, why)) = found {
                 let finding = format!("{}: {path}: {why}", place.span);
                 if !broken.contains(&finding) {
                     broken.push(finding);
@@ -213,14 +260,14 @@ fn refused_here(krate: &Crate, place: &Place<'_>, path: &str) -> Option<&'static
     if !is_operator && !is_meaning {
         return None;
     }
-    let in_module = |module: &str| place.owner.starts_with(module);
     match krate.name.as_str() {
-        IR => None,
-        STEP if in_module("interpret") => None,
-        STEP if in_module("rule_checks") && path.starts_with("kinds::expr::Expr::") => None,
+        IR if only_defines(place, path) => None,
+        IR => Some("the IR defines its kinds, and what they mean is the one step's"),
+        STEP if in_module(place, "interpret") => None,
+        STEP if in_module(place, "rule_checks") && path.starts_with("kinds::expr::Expr::") => None,
         STEP => Some("the one step's meaning is in its interpret module and nowhere else in its crate"),
-        CHECKING if in_module("obligation") => None,
-        CHECKING if in_module("loader_checks") && !is_operator => None,
+        CHECKING if in_module(place, "obligation") => None,
+        CHECKING if in_module(place, "loader_checks") && !is_operator => None,
         CHECKING => Some("in the checking crate, only the obligation builder reads what an operator means"),
         SKIN if !place.in_pattern => None,
         SKIN => Some("a skin writes the IR's kinds and reads none of them"),
@@ -228,6 +275,35 @@ fn refused_here(krate: &Crate, place: &Place<'_>, path: &str) -> Option<&'static
         _ if !krate.is_kernel() => Some("the harness may write an app in these kinds, and has no copy of what they mean"),
         _ => Some("only temper-step and the obligation builder interpret the IR's kinds, computing a next record or an obligation from them"),
     }
+}
+
+/// Is this place in this module, or in something inside it? A module whose name only starts the same is
+/// another module.
+fn in_module(place: &Place<'_>, module: &str) -> bool {
+    place.owner.strip_prefix(module).is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+}
+
+/// Does the IR name this kind only to say what it is: in its definition, in what a derive wrote for it,
+/// or in `Expr::parts`, which walks an expression's children and gives them no meaning?
+fn only_defines(place: &Place<'_>, path: &str) -> bool {
+    let in_a_definition = OPERATORS.iter().chain(&MEANINGS).any(|kind| {
+        place.owner.starts_with(kind) || kind.strip_suffix("::") == Some(place.owner)
+    });
+    // A derive's code sits in a macro's expansion, and code written by hand in context 0.
+    let derived = !place.span.ends_with("(#0)")
+        && place.owner.rsplit_once("::").is_some_and(|(_, method)| DERIVED.contains(&method));
+    let walks = place.owner.starts_with("kinds::expr::{impl#")
+        && place.owner.ends_with("}::parts")
+        && path.starts_with("kinds::expr::Expr::");
+    in_a_definition || derived || walks
+}
+
+/// Why a crate may not name this part of the step, if it may not: taking next records from `transition`,
+/// or a rule's truth from `evaluate`, is a move no rule checked (S-VERIFY-06).
+fn past_the_rules(krate: &Crate, place: &Place<'_>, path: &str) -> Option<&'static str> {
+    let is_the_step = path == "interpret::transition" || path == "interpret::evaluate";
+    let may = krate.name == STEP || (krate.name == CHECKING && in_module(place, "obligation"));
+    (is_the_step && !may).then_some("a move goes through temper_step::step, which checks every rule on it")
 }
 
 /// Each program under `must-not-compile/` against the real crate: refused for privacy is a pass, and it
@@ -357,13 +433,19 @@ fn who_calls_the_skin(ws: &Workspace) -> Result<Vec<String>> {
     for package in metadata.get("packages").arr() {
         let name = package.get("name").str().unwrap_or_default();
         let is_kernel = ws.crates.iter().any(|krate| krate.name == name && krate.is_kernel());
-        let uses_the_skin = package
+        let skin_used = package
             .get("dependencies")
             .arr()
             .iter()
-            .any(|dep| dep.get("name").str() == Some(SKIN));
-        if is_kernel && uses_the_skin && name != CHECKING {
-            broken.push(format!("{name} depends on {SKIN}: only the checking crate's one loader calls a skin"));
+            .filter_map(|dep| dep.get("name").str())
+            .find(|dep| *dep == SKIN || *dep == SKIN_PARSER);
+        if let Some(skin) = skin_used
+            && is_kernel
+            && name != CHECKING
+            && name != SKIN
+            && name != SKIN_PARSER
+        {
+            broken.push(format!("{name} depends on {skin}: only the checking crate's one loader calls a skin"));
         }
     }
     Ok(broken)

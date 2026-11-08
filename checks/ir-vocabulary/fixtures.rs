@@ -2132,6 +2132,12 @@ fn other_kind_breaks() -> Vec<Break> {
             problem: Problem::KeepsKeysItDoesNotHonour,
         },
         Break {
+            what: "how long a connection service keeps keys it does not honour",
+            change: |app| the_destination(app, "calendar").honours_keys = false,
+            kind: Kind::Door,
+            problem: Problem::KeepsKeysItDoesNotHonour,
+        },
+        Break {
             what: "a host that says more than a host",
             change: |app| the_endpoint(app, "payments").host = "pay.example.com/other@evil".to_string(),
             kind: Kind::Door,

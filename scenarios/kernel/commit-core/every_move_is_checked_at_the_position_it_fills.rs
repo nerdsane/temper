@@ -166,7 +166,7 @@ fn script(sim: &mut Sim<Orders>, checks: &mut Watching<CheckedAtItsPosition>, se
         ask(sim, checks, seed, (node, ORDER), &body)
     };
     let refused = |sim: &Sim<Orders>, what: &str, reply: &[u8]| match MoveReply::from_bytes(reply) {
-        Ok(MoveReply::Refused) => Ok(()),
+        Ok(MoveReply::Refused { .. }) => Ok(()),
         other => Err(stopped(sim, seed, format!("{what} answered {other:?}"))),
     };
     let reply = asked(sim, checks, 1, "Open", "held-1")?;

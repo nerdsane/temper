@@ -55,9 +55,11 @@ fn is_earlier(verdict: &Versions, own: &Versions) -> bool {
 pub fn decide_load(bundle: &str, own: &Versions, records: &[VerdictRecord]) -> Load {
     let for_bundle = || records.iter().filter(|record| record.key.bundle == bundle);
     let latest = |record: &&VerdictRecord| record.key.versions;
+    // An admitting one first, since a stored review stands: a refusal under a later reviewer takes nothing
+    // from a verdict under an earlier one (S-EVOLVE-12).
     let own_verdict = for_bundle()
         .filter(|record| is_own_version(&record.key.versions, own))
-        .max_by_key(latest);
+        .max_by_key(|record| (record.is_admitting(), record.key.versions));
     let previous = for_bundle()
         .filter(|record| record.is_admitting() && is_earlier(&record.key.versions, own))
         .max_by_key(latest);

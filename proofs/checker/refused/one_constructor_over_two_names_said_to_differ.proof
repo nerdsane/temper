@@ -1,0 +1,4 @@
+(proves @this)
+(assume @same (= (box a) (box b)))
+(step @differ distinct_values () ((box a) (box b)))
+(step @done contra (@same @differ) () false)

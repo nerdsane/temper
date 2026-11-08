@@ -1,0 +1,5 @@
+(declare-sort Text 0)
+(declare-sort Status 0)
+(declare-sort RecordId 0)
+(declare-const input.int.amount Int)
+(assert (not (=> (and true (and (< 0 input.int.amount) (not (< 1000 input.int.amount)))) (and (not (< 0 0)) (< 0 input.int.amount)))))
