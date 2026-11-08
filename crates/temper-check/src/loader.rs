@@ -2,17 +2,19 @@
 //!
 //! A bundle is one spec in one accepted skin plus exactly the Rust module sources it names by hash, and nothing
 //! else: a second spec, a rules file or any other authored file is refused, a named module that is missing is
-//! refused, and a module the spec does not name is refused (S-IR-01). The kernel computes the bundle's hash here
-//! (S-EVOLVE-08), and serve holds the bytes that hash names and reads them with the IR crate's one decoder.
+//! refused, and a module the spec does not name is refused (S-IR-01). A serving node links none of this.
+//!
+//! What this does not do yet: the kernel's hash over a bundle's canonical bytes, which needs the IR's encoder of
+//! its whole `App` (S-EVOLVE-08, S-IR-03). So `Admitted` holds what those bytes will, and nothing hashes it here.
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use temper_ir::bundle::{BundleContent, BundleHash};
-use temper_ir::errors::LimitReached;
-use temper_ir::hash::sha256;
+use temper_ir::kinds::App;
 use temper_quint::{Refusal, TemplateUse, read_spec, write_generated};
 
+use crate::checker::hash::sha256;
 use crate::loader_checks::{Ceilings, LoaderRefusal, check_app};
 
 /// What an accepted skin's spec file is called.
@@ -44,19 +46,20 @@ pub enum LoadRefusal {
     Spec(Refusal),
     /// What the loader's checks of the IR refused.
     Checks(LoaderRefusal),
-    /// What a value too deep to encode reached.
-    Limit(LimitReached),
 }
 
-/// A bundle the loader took: what its hash names, the hash, and what the sheet shows of its templates.
+/// A bundle the loader took: its one IR, the spec it came from, the hash of each module source the spec names and
+/// of each bundle it follows, and what the sheet shows of its templates.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Admitted {
-    pub content: BundleContent,
-    pub hash: BundleHash,
+    pub ir: App,
+    pub spec_source: String,
+    pub module_sources: BTreeSet<Vec<u8>>,
+    pub parents: BTreeSet<Vec<u8>>,
     pub templates: Vec<TemplateUse>,
 }
 
-/// Reads a bundle's files into the one IR through the one skin, checks it, and computes its hash.
+/// Reads a bundle's files into the one IR through the one skin, and checks it.
 pub fn load(files: &[BundleFile], ceilings: &Ceilings) -> Result<Admitted, LoadRefusal> {
     let mut spec: Option<&BundleFile> = None;
     let mut sources: Vec<(&BundleFile, Vec<u8>)> = Vec::new();
@@ -98,16 +101,11 @@ pub fn load(files: &[BundleFile], ceilings: &Ceilings) -> Result<Admitted, LoadR
         }
     }
     check_app(&read.app, ceilings).map_err(LoadRefusal::Checks)?;
-    let content = BundleContent {
+    Ok(Admitted {
         ir: read.app,
         spec_source: spec.text.clone(),
         module_sources: read.module_hashes.into_iter().collect(),
         parents: read.parents.into_iter().collect(),
-    };
-    let hash = content.hash().map_err(LoadRefusal::Limit)?;
-    Ok(Admitted {
-        content,
-        hash,
         templates: read.templates,
     })
 }

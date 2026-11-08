@@ -26,7 +26,7 @@
 mod apply;
 mod arith;
 pub mod basis;
-pub use temper_ir::hash;
+pub mod hash;
 pub mod schema;
 pub mod table;
 pub mod text;

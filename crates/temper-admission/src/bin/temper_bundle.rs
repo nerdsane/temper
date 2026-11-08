@@ -1,7 +1,7 @@
 //! `temper-bundle`: what an author runs on a bundle's files, before proposing it.
 //!
 //! `temper-bundle generate <spec file>` writes the spec file's marked part. `temper-bundle load <directory>` puts the
-//! directory's files through the one loader and prints the bundle's hash or why it was refused. It exits 0 for
+//! directory's files through the one loader and prints what it read or why it was refused. It exits 0 for
 //! a bundle taken and 1 for anything else, and its last line says which.
 
 use temper_check::loader::{BundleFile, generate_marked_part, load};
@@ -67,7 +67,12 @@ fn load_directory(directory: &str) -> ExitCode {
     };
     match load(&files, &ceilings) {
         Ok(admitted) => {
-            say(&format!("hash {}", admitted.hash.hex()));
+            say(&format!(
+                "loaded: {} record types, {} actions, {} rules",
+                admitted.ir.records.len(),
+                admitted.ir.actions.len(),
+                admitted.ir.rules.len()
+            ));
             ExitCode::SUCCESS
         }
         Err(refusal) => {

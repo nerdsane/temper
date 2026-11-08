@@ -17,9 +17,10 @@ case "$(node -p "require('$quint_package/package.json').version")" in
     *) echo "Quint is not the pinned 0.33.x"; exit 2 ;;
 esac
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
-CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-quint -p temper-quint-parser || exit 2
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-quint -p temper-quint-parser -p temper-ir || exit 2
 rustc --edition 2024 -o "$built/compare" -L "dependency=$built/target/debug/deps" \
     --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
     --extern "temper_quint_parser=$built/target/debug/libtemper_quint_parser.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
     checks/quint-skin/compare.rs || exit 2
 "$built/compare" "$PWD/checks/quint-skin" "$built" "$quint_package" "$PWD/checks/quint-skin/quint_types.js" "$@"

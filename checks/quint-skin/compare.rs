@@ -27,6 +27,9 @@ use temper_quint::typecheck::{Verdict, typecheck};
 use temper_quint::{BUILTIN_MODULE, Reason, Source, builtin_names, builtin_tree, builtins, read_spec, write_generated};
 use temper_quint_parser::{Spec, parse};
 
+/// What the library's first line says of its version, which the IR's encoding version also versions (S-IR-03).
+const LIBRARY_VERSION: &str = "the Temper library for Quint, version ";
+
 /// What the typechecker's own reasons are, as against a reason any stage may give.
 fn is_a_type_refusal(reason: &Reason) -> bool {
     matches!(
@@ -128,6 +131,12 @@ fn judge(mut run: Run, fixtures: &Path, corpus: Option<&Path>) -> Result<Vec<Str
 }
 
 fn closed_list_is_the_librarys(run: &mut Run) {
+    let first_line = LIBRARY.lines().next().unwrap_or_default();
+    let said = first_line.split_once(LIBRARY_VERSION).map(|(_, rest)| rest);
+    let version = said.and_then(|rest| rest.split_whitespace().next()).and_then(|word| word.parse::<u64>().ok());
+    if version != Some(temper_ir::encoding::IR_VERSION.0) {
+        run.broken.push(format!("the library's first line says it is {version:?}, and the IR's encoding version versions it"));
+    }
     let Ok(spec) = parse(LIBRARY) else {
         run.broken.push("the library does not parse".to_string());
         return;

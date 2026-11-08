@@ -4,7 +4,7 @@
 
 use temper_check::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use temper_check::checker::hash::sha256;
-use temper_check::loader::{Admitted, BundleFile, LoadRefusal, load};
+use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::encoding::to_ir_bytes;
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
@@ -29,14 +29,14 @@ const REFUSED_BY_THE_LOADER: &str = "parse and type-check into canonical IR";
 /// What a bundle file is to the one loader: one spec, with no module source until module review lands.
 const THE_SPEC: &str = "spec.qnt";
 
-/// The bytes' own hash, for a bundle the loader refused and so has no canonical bytes. It is taken over the
-/// IR's canonical form, which starts with the encoding's version.
+/// A bundle's content hash, in hex. It is taken over the IR's canonical form, which starts with the
+/// encoding's version, so the version, and the Temper library it versions, is inside the hash.
 pub fn bundle_hash(bundle: &[u8]) -> String {
     sha256(to_ir_bytes(&bundle.to_vec()).as_slice()).hex()
 }
 
 /// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate.
-fn load_bytes(bundle: &str) -> Result<Admitted, LoadRefusal> {
+fn load_bytes(bundle: &str) -> Result<(), LoadRefusal> {
     let files = [BundleFile {
         path: THE_SPEC.to_string(),
         text: bundle.to_string(),
@@ -44,13 +44,11 @@ fn load_bytes(bundle: &str) -> Result<Admitted, LoadRefusal> {
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
-    load(&files, &ceilings)
+    load(&files, &ceilings).map(|_| ())
 }
 
 /// What the steps made of these bytes.
 struct Judged {
-    /// The hash a verdict names: the kernel's over the bundle's canonical bytes, once the loader took it.
-    hash: String,
     refused_at: String,
     rules: Vec<RuleVerdict>,
     steps_not_run: Vec<String>,
@@ -77,7 +75,7 @@ pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord
     let list = |lines: &[&str]| lines.iter().map(ToString::to_string).collect();
     VerdictRecord {
         key: VerdictKey {
-            bundle: judged.hash,
+            bundle: bundle_hash(bundle),
             versions: THIS_RELEASE,
         },
         refused_at: Some(judged.refused_at),

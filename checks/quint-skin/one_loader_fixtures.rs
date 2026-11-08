@@ -148,7 +148,7 @@ fn said(outcome: &Result<Admitted, LoadRefusal>) -> String {
 
 /// What the one loader made of the whole form: one IR with every kind in it, from this spec's text.
 fn whole_bundle(admitted: &Admitted, spec: &str, broken: &mut Vec<String>) {
-    let ir = &admitted.content.ir;
+    let ir = &admitted.ir;
     let empty_kinds = [
         ("records", ir.records.is_empty()),
         ("actions", ir.actions.is_empty()),
@@ -167,11 +167,14 @@ fn whole_bundle(admitted: &Admitted, spec: &str, broken: &mut Vec<String>) {
             broken.push(format!("the whole-form bundle lowered to no {what}"));
         }
     }
-    if admitted.content.spec_source != spec {
+    if admitted.spec_source != spec {
         broken.push("the bundle does not hold the spec's text as it was admitted".to_string());
     }
-    if admitted.content.module_sources.len() != ir.module_contracts.len() {
+    if admitted.module_sources.len() != ir.module_contracts.len() {
         broken.push("the bundle does not hold each module source's hash".to_string());
+    }
+    if admitted.parents.is_empty() {
+        broken.push("the bundle does not hold the parents its spec names".to_string());
     }
     if !ir.rules.iter().any(|rule| !rule.proof_steps.is_empty() && !rule.helper_facts.is_empty()) {
         broken.push("an agent's helper facts and proof steps are not in the IR".to_string());

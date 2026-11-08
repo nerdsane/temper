@@ -3,7 +3,7 @@
 //!
 //! A spec enters through `read_spec`, which refuses at the first thing it does not enforce, with a reason
 //! naming it and its line and column, and there is no other way in: `temper-check`'s one loader calls it, and
-//! serve decodes stored IR bytes and links none of this (S-IR-01, S-EVOLVE-08). Quint's own tools never admit
+//! serve decodes stored IR bytes and links none of this (S-IR-01). Quint's own tools never admit
 //! or refuse a bundle. They hold this crate to their reading in the gate (`checks/49-quint-skin`).
 #![no_std]
 
