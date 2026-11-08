@@ -1182,6 +1182,7 @@ impl Tour {
             log_limit_frames: 1 << 40,
             scanner: false,
             wake_limit: None,
+            seam: false,
         }))?;
         c.step(Step::UseRouter(Some(MessagingTuning {
             refusal_limit: 3,
