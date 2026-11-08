@@ -8,3 +8,11 @@ pub use temperd_dst::Cluster as HandedOnByMistake;
 pub use temperd_dst::Step;
 
 pub fn run() {}
+
+pub type Mine = temperd_dst::Handle;
+
+pub fn hand() -> temperd_dst::Handle {
+    temperd_dst::Handle { nodes: 0, run: || {} }
+}
+
+pub const RUN: fn(&temperd_dst::Handle) = |_| {};

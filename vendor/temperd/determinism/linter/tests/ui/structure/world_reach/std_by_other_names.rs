@@ -16,42 +16,42 @@ use std::time::Duration;
 
 pub fn files(path: &Path) -> bool {
 //~^ ERROR: reaches `std::path::Path`
+//~| ERROR: reaches `std::path::Path`
     path.exists()
     //~^ ERROR: reaches `std::path::Path::exists`
-    //~| ERROR: reaches `std::path::Path`
 }
 
 pub fn directories(path: &Path) -> bool {
 //~^ ERROR: reaches `std::path::Path`
+//~| ERROR: reaches `std::path::Path`
     path.is_dir()
     //~^ ERROR: reaches `std::path::Path::is_dir`
-    //~| ERROR: reaches `std::path::Path`
 }
 
 pub fn links(path: &Path) -> bool {
 //~^ ERROR: reaches `std::path::Path`
+//~| ERROR: reaches `std::path::Path`
     path.read_link().is_ok()
-    //~^ ERROR: reaches `std::path::Path::read_link`
-    //~| ERROR: reaches `std::path::PathBuf`
+    //~^ ERROR: reaches `std::path::PathBuf`
     //~| ERROR: reaches `std::io::error::Error`
-    //~| ERROR: reaches `std::path::Path`
+    //~| ERROR: reaches `std::path::Path::read_link`
 }
 
 pub fn real_paths(path: &Path) -> bool {
 //~^ ERROR: reaches `std::path::Path`
+//~| ERROR: reaches `std::path::Path`
     path.canonicalize().is_ok()
-    //~^ ERROR: reaches `std::path::Path::canonicalize`
-    //~| ERROR: reaches `std::path::PathBuf`
+    //~^ ERROR: reaches `std::path::PathBuf`
     //~| ERROR: reaches `std::io::error::Error`
-    //~| ERROR: reaches `std::path::Path`
+    //~| ERROR: reaches `std::path::Path::canonicalize`
 }
 
 pub fn input() -> bool {
     std::io::stdin().read_line(&mut String::new()).is_ok()
-    //~^ ERROR: reaches `std::io::stdio::Stdin::read_line`
-    //~| ERROR: reaches `std::io::error::Error`
+    //~^ ERROR: reaches `std::io::error::Error`
     //~| ERROR: reaches `std::io::stdio::Stdin`
     //~| ERROR: reaches `std::io::stdio::stdin`
+    //~| ERROR: reaches `std::io::stdio::Stdin::read_line`
 }
 
 pub fn pipes() -> bool {
@@ -64,29 +64,26 @@ pub fn pipes() -> bool {
 
 pub fn a_clock_in_a_channel(receiver: &mpsc::Receiver<u8>) -> bool {
 //~^ ERROR: reaches `std::sync::mpsc::Receiver`
+//~| ERROR: reaches `std::sync::mpsc::Receiver`
     receiver.recv_timeout(Duration::from_millis(5)).is_ok()
-    //~^ ERROR: reaches `std::sync::mpsc::Receiver::recv_timeout`
-    //~| ERROR: reaches `std::sync::mpsc::RecvTimeoutError`
-    //~| ERROR: reaches `std::sync::mpsc::Receiver`
+    //~^ ERROR: reaches `std::sync::mpsc::RecvTimeoutError`
+    //~| ERROR: reaches `std::sync::mpsc::Receiver::recv_timeout`
 }
 
 pub fn a_clock_in_a_condvar(mutex: &Mutex<u8>, condvar: &Condvar) -> bool {
 //~^ ERROR: reaches `std::sync::poison::mutex::Mutex`
 //~| ERROR: reaches `std::sync::poison::condvar::Condvar`
+//~| ERROR: reaches `std::sync::poison::mutex::Mutex`
+//~| ERROR: reaches `std::sync::poison::condvar::Condvar`
     let Ok(guard) = mutex.lock() else {
-    //~^ ERROR: reaches `std::sync::poison::mutex::Mutex::lock`
-    //~| ERROR: reaches `std::sync::poison::mutex::MutexGuard`
+    //~^ ERROR: reaches `std::sync::poison::mutex::MutexGuard`
     //~| ERROR: reaches `std::sync::poison::PoisonError`
-    //~| ERROR: reaches `std::sync::poison::mutex::Mutex`
+    //~| ERROR: reaches `std::sync::poison::mutex::Mutex::lock`
         return false;
     };
     condvar.wait_timeout(guard, Duration::from_millis(5)).is_ok()
-    //~^ ERROR: reaches `std::sync::poison::condvar::Condvar::wait_timeout`
-    //~| ERROR: reaches `std::sync::poison::mutex::MutexGuard`
-    //~| ERROR: reaches `std::sync::WaitTimeoutResult`
-    //~| ERROR: reaches `std::sync::poison::PoisonError`
-    //~| ERROR: reaches `std::sync::poison::condvar::Condvar`
-    //~| ERROR: reaches `std::sync::poison::mutex::MutexGuard`
+    //~^ ERROR: reaches `std::sync::WaitTimeoutResult`
+    //~| ERROR: reaches `std::sync::poison::condvar::Condvar::wait_timeout`
 }
 
 pub fn the_environment() -> bool {
@@ -106,18 +103,17 @@ pub fn where_it_runs() -> bool {
     //~^ ERROR: reaches `std::path::PathBuf`
     //~| ERROR: reaches `std::io::error::Error`
     //~| ERROR: reaches `std::env::current_dir`
-    //~| ERROR: reaches `std::path::Path::exists`
-    //~| ERROR: reaches `std::path::PathBuf`
     //~| ERROR: reaches `std::env::temp_dir`
+    //~| ERROR: reaches `std::path::Path::exists`
 }
 
 pub fn hash_order() -> Vec<u8> {
     std::collections::HashMap::<u8, ()>::new().into_keys().collect()
-    //~^ ERROR: reaches `std::collections::hash::map::HashMap::into_keys`
-    //~| ERROR: reaches `std::collections::hash::map::IntoKeys`
+    //~^ ERROR: reaches `std::collections::hash::map::IntoKeys`
     //~| ERROR: reaches `std::collections::hash::map::HashMap`
     //~| ERROR: reaches `std::hash::random::RandomState`
     //~| ERROR: reaches `std::collections::hash::map::HashMap::new`
+    //~| ERROR: reaches `std::collections::hash::map::HashMap::into_keys`
     //~| ERROR: reaches `std::collections::hash::map::HashMap`
 }
 

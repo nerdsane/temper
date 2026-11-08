@@ -27,6 +27,7 @@ pub fn what_a_scenario_may_do(transaction: &impl Txn, schedule: &Schedule) -> St
 
 pub fn past_the_simulator(cluster: &HandedOnByMistake) {
 //~^ ERROR: reaches `temperd_dst::Cluster`
+//~| ERROR: reaches `temperd_dst::Cluster`
     cluster.run();
     //~^ ERROR: reaches `temperd_dst::Cluster::run`
     harness::Cluster.run();
@@ -51,6 +52,6 @@ macro_rules! from_a_macro {
 }
 pub fn in_a_macro() {
     from_a_macro!();
-    //~^ ERROR: reaches `temperd_dst::Cluster::run`
-    //~| ERROR: reaches `temperd_dst::Cluster`
+    //~^ ERROR: reaches `temperd_dst::Cluster`
+    //~| ERROR: reaches `temperd_dst::Cluster::run`
 }

@@ -13,11 +13,13 @@ pub fn uses_what_its_row_names() -> temperd_ownership::Now {
 pub fn uses_what_its_row_does_not(process: temperd_ownership::Process) -> temperd_ownership::Process {
 //~^ ERROR: reaches `temperd_ownership::Process`
 //~| ERROR: reaches `temperd_ownership::Process`
+//~| ERROR: reaches `temperd_ownership::Process`
     process
 }
 
 pub fn uses_the_harness(cluster: &temperd_dst::Cluster) {
 //~^ ERROR: reaches `temperd_dst::Cluster`
+//~| ERROR: reaches `temperd_dst::Cluster`
     cluster.run();
     //~^ ERROR: reaches `temperd_dst::Cluster::run`
 }

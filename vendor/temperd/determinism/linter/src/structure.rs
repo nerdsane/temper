@@ -18,11 +18,13 @@ pub mod world_reach;
 use std::sync::LazyLock;
 use std::{env, fs};
 
+use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
-use rustc_hir::{Expr, ExprKind, HirId};
+use rustc_hir::{Expr, ExprKind, HirId, Path};
 use rustc_interface::interface::Config;
 use rustc_lint::{LateContext, LintContext as _, LintId, LintStore};
 use rustc_middle::ty::print::{with_no_trimmed_paths, with_no_visible_paths};
+use rustc_middle::ty::{self, Ty};
 use rustc_session::lint::{Level, Lint};
 use rustc_span::{FileName, Span};
 
@@ -261,6 +263,45 @@ fn report(cx: &LateContext<'_>, lint: &'static Lint, hir_id: HirId, span: Span, 
     cx.tcx.node_span_lint(lint, hir_id, span.source_callsite(), |diag| {
         diag.primary_message(message);
     });
+}
+
+/// What a value of this type holds and can run, under any generics, whatever path it came by.
+fn definitions_in(held: Ty<'_>) -> impl Iterator<Item = DefId> + '_ {
+    let parts = held.walk().filter_map(|part| part.as_type());
+    parts.filter_map(|part| match *part.kind() {
+        ty::Adt(adt, _) => Some(adt.did()),
+        ty::FnDef(definition, _) | ty::Foreign(definition) => Some(definition),
+        ty::Alias(_, alias) => Some(alias.def_id),
+        ty::Dynamic(bounds, ..) => bounds.principal_def_id(),
+        _ => None,
+    })
+}
+
+/// Every definition held by a value of the body being linted, and where it first shows:
+/// every expression and pattern has a type, so a value reached by a field, an operator or
+/// a `for` loop shows.
+fn held_in_body(cx: &LateContext<'_>) -> Vec<(DefId, HirId, Span)> {
+    let results = cx.typeck_results();
+    let mut held: Vec<(DefId, HirId, Span)> = Vec::new();
+    for (local_id, value) in results.node_types().items_in_stable_order() {
+        let hir_id = HirId { owner: results.hir_owner, local_id };
+        for definition in definitions_in(*value) {
+            if !definition.is_local() && !held.iter().any(|(seen, ..)| *seen == definition) {
+                held.push((definition, hir_id, cx.tcx.hir_span(hir_id)));
+            }
+        }
+    }
+    held
+}
+
+/// What a path names, and if it names a type alias, what the alias stands for: `type Mine =
+/// Harness` lands on `Harness` in a signature, where no value is there to show it.
+fn named_by_path(cx: &LateContext<'_>, path: &Path<'_>) -> Vec<DefId> {
+    let mut named: Vec<DefId> = path.res.opt_def_id().into_iter().collect();
+    if let Res::Def(DefKind::TyAlias, alias) = path.res {
+        named.extend(definitions_in(cx.tcx.type_of(alias).skip_binder()));
+    }
+    named
 }
 
 /// The definition an expression calls or names, however it got there.

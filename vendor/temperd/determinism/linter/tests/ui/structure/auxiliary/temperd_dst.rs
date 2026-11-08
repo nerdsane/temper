@@ -17,3 +17,22 @@ pub mod schedule {
         pub fn choose(&self) {}
     }
 }
+
+// A value that runs the harness in every way that needs no path to it.
+#[derive(Clone)]
+pub struct Handle {
+    pub nodes: u8,
+    pub run: fn(),
+}
+impl Iterator for Handle {
+    type Item = u8;
+    fn next(&mut self) -> Option<u8> {
+        None
+    }
+}
+impl core::ops::Add<u8> for Handle {
+    type Output = u8;
+    fn add(self, _: u8) -> u8 {
+        0
+    }
+}

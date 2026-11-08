@@ -30,8 +30,8 @@ pub fn clocks() {
     //~| ERROR: reaches `std::time::Instant::now`
     //~| ERROR: reaches `std::time::Instant`
     let _ = std::time::SystemTime::UNIX_EPOCH;
-    //~^ ERROR: reaches `std::time::SystemTime::UNIX_EPOCH`
-    //~| ERROR: reaches `std::time::SystemTime`
+    //~^ ERROR: reaches `std::time::SystemTime`
+    //~| ERROR: reaches `std::time::SystemTime::UNIX_EPOCH`
     //~| ERROR: reaches `std::time::SystemTime`
 }
 
@@ -50,6 +50,7 @@ pub fn files() {
     //~| ERROR: reaches `std::fs::File`
     let _ = AlsoNotAFile::create::<&str>;
     //~^ ERROR: reaches `std::fs::File::create`
+    //~| ERROR: reaches `std::fs::File`
 }
 
 macro_rules! from_a_macro {
@@ -89,8 +90,6 @@ pub fn through_a_dependency() {
     //~^ ERROR: reaches `std::fs::File`
     let mut buffer = Vec::new();
     let _ = (&file).read_to_end(&mut buffer);
-    //~^ ERROR: reaches `std::io::Read::read_to_end`
-    //~| ERROR: reaches `std::io::error::Error`
-    //~| ERROR: reaches `std::fs::File`
-    //~| ERROR: reaches `std::fs::File`
+    //~^ ERROR: reaches `std::io::error::Error`
+    //~| ERROR: reaches `std::io::Read::read_to_end`
 }

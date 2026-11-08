@@ -14,6 +14,7 @@ fn plain() {}
 //~^ ERROR: a test function
 //~| ERROR: unexpected `cfg` condition name: `test`
 //~| ERROR: reaches `tokio::runtime::builder::Builder`
+//~| ERROR: reaches `tokio::runtime::runtime::Runtime`
 //~| ERROR: reaches `tokio::runtime::runtime::Runtime::block_on`
 //~| ERROR: reaches `tokio::runtime::builder::Builder::build`
 //~| ERROR: reaches `tokio::runtime::builder::Builder::enable_all`

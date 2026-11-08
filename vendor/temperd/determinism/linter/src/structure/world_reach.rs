@@ -1,12 +1,13 @@
 //! Reaching the world from code that runs under a seeded scheduler.
 
 use rustc_hir::def_id::DefId;
-use rustc_hir::{Expr, ExprKind, HirId, Item, ItemKind, Path};
+use rustc_hir::{Body, Expr, ExprKind, HirId, Item, ItemKind, Path};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty;
 use rustc_span::Span;
 
-use super::{in_a_sample_folder, may_reach_of_the_world, real_path, report, resolved, within};
+use super::{
+    held_in_body, in_a_sample_folder, may_reach_of_the_world, named_by_path, real_path, report, resolved, within,
+};
 
 /// What `std` itself defines and reaches nothing. The rest of it is the operating system
 /// or may be, so a new way to read a clock or a file is refused without anyone naming
@@ -65,7 +66,16 @@ impl WorldReach {
 }
 
 impl<'tcx> LateLintPass<'tcx> for WorldReach {
-    // Every call, and every value, named or not: its type says what it holds.
+    // Every value, named or not: its type says what it holds.
+    fn check_body(&mut self, cx: &LateContext<'tcx>, _: &Body<'tcx>) {
+        if may_reach_of_the_world().is_some() {
+            for (definition, hir_id, span) in held_in_body(cx) {
+                Self::check(cx, definition, hir_id, span);
+            }
+        }
+    }
+
+    // Every call.
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         if may_reach_of_the_world().is_none() {
             return;
@@ -75,12 +85,6 @@ impl<'tcx> LateLintPass<'tcx> for WorldReach {
         }
         if matches!(expr.kind, ExprKind::InlineAsm(_)) {
             Self::check_outside_the_language(cx, expr.hir_id, expr.span);
-        }
-        let held = cx.typeck_results().expr_ty_opt(expr);
-        for part in held.into_iter().flat_map(ty::Ty::walk) {
-            if let Some(ty::Adt(adt, _)) = part.as_type().map(ty::Ty::kind) {
-                Self::check(cx, adt.did(), expr.hir_id, expr.span);
-            }
         }
     }
 
@@ -93,7 +97,7 @@ impl<'tcx> LateLintPass<'tcx> for WorldReach {
 
     // Every path written: in a `use`, a type or a bound.
     fn check_path(&mut self, cx: &LateContext<'tcx>, path: &Path<'tcx>, hir_id: HirId) {
-        if let Some(definition) = path.res.opt_def_id() {
+        for definition in named_by_path(cx, path) {
             Self::check(cx, definition, hir_id, path.span);
         }
     }

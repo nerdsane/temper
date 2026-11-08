@@ -13,6 +13,7 @@ pub fn runs_the_harness(cluster: &temperd_dst::Cluster, process: temperd_ownersh
 
 pub fn a_real_clock() {
     let _ = temperd_ownership::Now::sample();
-    //~^ ERROR: reaches `temperd_ownership::Now::sample`
+    //~^ ERROR: reaches `temperd_ownership::Now`
+    //~| ERROR: reaches `temperd_ownership::Now::sample`
     //~| ERROR: reaches `temperd_ownership::Now`
 }

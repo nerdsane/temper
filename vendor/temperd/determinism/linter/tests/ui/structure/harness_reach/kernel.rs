@@ -18,16 +18,17 @@ pub fn a_number() -> u128 {
 
 pub fn a_function_pointer() -> u32 {
     (helper::PID)() + helper::PID_CONST() + helper::pid_function()()
-    //~^ ERROR: reaches `helper::PID`
+    //~^ ERROR: reaches `helper::pid_function`
+    //~| ERROR: reaches `helper::PID`
     //~| ERROR: reaches `helper::PID`
     //~| ERROR: reaches `helper::PID_CONST`
-    //~| ERROR: reaches `helper::pid_function`
 }
 
 pub fn a_hidden_file() -> bool {
     let mut read = Vec::new();
     helper::opened().read_to_end(&mut read).is_ok() && helper::boxed().read_to_end(&mut read).is_ok()
-    //~^ ERROR: reaches `helper::opened`
+    //~^ ERROR: reaches `helper::opened::{opaque#0}`
+    //~| ERROR: reaches `helper::opened`
     //~| ERROR: reaches `helper::boxed`
 }
 
@@ -43,6 +44,6 @@ pub fn production_that_does_io() {
 
 pub fn the_harness() {
     temperd_dst::Cluster.run();
-    //~^ ERROR: reaches `temperd_dst::Cluster::run`
-    //~| ERROR: reaches `temperd_dst::Cluster`
+    //~^ ERROR: reaches `temperd_dst::Cluster`
+    //~| ERROR: reaches `temperd_dst::Cluster::run`
 }

@@ -4,26 +4,28 @@ use std::env;
 use std::path::Path;
 
 use rustc_hir::def_id::{CrateNum, DefId, CRATE_DEF_ID};
-use rustc_hir::{Expr, HirId, Path as HirPath, CRATE_HIR_ID};
+use rustc_hir::{Body, Expr, HirId, Path as HirPath, CRATE_HIR_ID};
 use rustc_lint::{LateContext, LateLintPass, LintContext as _};
 use rustc_span::{FileName, RemapPathScopeComponents, Span};
 
-use super::{may_reach, real_path, report, resolved, within, Rule, CRATES, RUNTIME};
+use super::{
+    held_in_body, may_reach, named_by_path, real_path, report, resolved, within, Rule, CRATES, RUNTIME,
+};
 
 /// What any crate may call: the standard library, and what `--test` generates.
 const ANYONE: &[&str] = &["std", "core", "alloc", "compiler_builtins", "test"];
 
 rustc_session::declare_lint! {
     /// ### What it does
-    /// Flags a path or a call that lands anywhere but the production crates and what
-    /// the package's row names, and a dependency linked past that list when it is not
-    /// called at all. Flags a crate named as one of the project's or the standard
+    /// Flags a path, a call or a value that lands anywhere but the production crates and
+    /// what the package's row names, and a dependency linked past that list when it is
+    /// not called at all. Flags a crate named as one of the project's or the standard
     /// library's that is not it.
     ///
     /// ### Why this is bad
     /// One simulator means one way to run the real code, and scenarios that go around
-    /// it can drive a run by hand. It goes by what lands where, so a re-export is seen
-    /// through, and what the simulator hands on to scenarios has to be listed. A new
+    /// it can drive a run by hand. It goes by what lands where, so a re-export and an
+    /// alias are seen through, and what the simulator hands on has to be listed. A new
     /// dependency lands on nothing listed, so a helper crate can't carry the world in:
     /// whatever it does inside, its user names it. A macro or a proc macro leaves no
     /// path behind and ran while compiling, so the dependency itself counts.
@@ -84,6 +86,16 @@ impl HarnessReach {
 }
 
 impl<'tcx> LateLintPass<'tcx> for HarnessReach {
+    // Every value a listed path hands out: a field, a function pointer, `.clone()`, an
+    // operator and a `for` loop all run the harness with no path to it.
+    fn check_body(&mut self, cx: &LateContext<'tcx>, _: &Body<'tcx>) {
+        if may_reach().is_some() {
+            for (definition, hir_id, span) in held_in_body(cx) {
+                Self::check(cx, definition, hir_id, span);
+            }
+        }
+    }
+
     fn check_crate(&mut self, cx: &LateContext<'tcx>) {
         let Some(listed) = may_reach() else {
             return;
@@ -111,7 +123,7 @@ impl<'tcx> LateLintPass<'tcx> for HarnessReach {
     }
 
     fn check_path(&mut self, cx: &LateContext<'tcx>, path: &HirPath<'tcx>, hir_id: HirId) {
-        if let Some(definition) = path.res.opt_def_id() {
+        for definition in named_by_path(cx, path) {
             Self::check(cx, definition, hir_id, path.span);
         }
     }

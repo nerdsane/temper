@@ -6,9 +6,9 @@
 pub fn world() -> std::io::Result<Vec<u8>> {
 //~^ ERROR: reaches `std::io::error::Result`
 //~| ERROR: reaches `std::io::error::Error`
+//~| ERROR: reaches `std::io::error::Error`
     std::fs::read("x")
-    //~^ ERROR: reaches `std::io::error::Error`
-    //~| ERROR: reaches `std::fs::read`
+    //~^ ERROR: reaches `std::fs::read`
 }
 
 #[cfg(windows)]
