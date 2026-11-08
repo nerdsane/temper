@@ -10,10 +10,14 @@ set -euo pipefail
 
 state="$(git rev-parse --path-format=absolute --git-common-dir)/temper-v2"
 mkdir -p "$state"
+# Every worktree shares this build directory. When two trees build into it at once, cargo can take
+# one tree's crate for the other's, so one run holds it at a time, and this runs on its own build.
+exec 9>"$state/trace-canary.lock"
+flock 9
+export CARGO_TARGET_DIR="$state/trace-canary-target"
 work="$state/trace-canary-worktree-$$"
 git worktree add --quiet --detach "$work" HEAD
 trap 'git worktree remove --force "$work"' EXIT
-export CARGO_TARGET_DIR="$state/plant-target"
 seeds=8
 missed=0
 
