@@ -32,9 +32,9 @@ use temper_quint::library::TEXT as LIBRARY;
 
 /// Every version of the proof checker a release has named, with its rule table's hash, oldest first, and the
 /// same for B-04's budget and for the Temper library, whose version is the IR encoding's. A row never changes:
-/// new values take a new version, in `THIS_RELEASE` or `IR_VERSION`, and a new row here, so a new hash under an
-/// old version fails. A checker whose code moved with its table unchanged takes a new version too, under the
-/// same hash.
+/// new values take a new version, in `THIS_RELEASE` or `IR_VERSION`, which re-admits every app (S-EVOLVE-12),
+/// and a new row here, so a new hash under an old version fails. A checker whose code moved with its table
+/// unchanged takes a new version too, under the same hash.
 const CHECKER_RELEASES: [(u64, &str); 2] = [
     (1, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
     (2, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),

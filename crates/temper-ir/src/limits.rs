@@ -388,7 +388,7 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
     Count(2),
-    Reason::Spec("C-15: a verdict's key names the proof checker it was made by"),
+    Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
 /// How much work Z3 may spend on a second opinion, in its own deterministic resource count.

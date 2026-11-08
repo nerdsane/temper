@@ -361,3 +361,8 @@ no (let @t (forall ((u (Array Held Int))) true))
 ok (let @t (var u (Array Task Int)))
 ok (let @t (witness (forall ((u Int)) (> u 0)) 0)) (let @i (purify @t)) (let @j (+ @t @i))
 ok (let @t (distinct 1 2)) (let @i (- 5)) (let @j (and p)) (let @k (+ 1)) (let @l (* 2))
+
+; ---- what an audit of the gate found no case for ----
+no (suppose @about (> (var u Int) 5)) (suppose @other p) (step @e refl () ((> (var u Int) 0))) (step @s cong (@e) ((forall ((u Int)) (> u 0))))
+ok (suppose @f (forall ((d Status)) (is waiting d))) (step @s instantiate (@f) ((list s)) (is waiting s))
+ok (suppose @f (forall ((v Int)) (> (purify v) 0))) (step @s instantiate (@f) ((list x)) (> (purify x) 0))
