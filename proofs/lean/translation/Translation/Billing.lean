@@ -65,7 +65,7 @@ def raiseCeiling : Action where
 declared path, which leaves the charge lost. -/
 def bankCall : FollowOn where
   name := "bank"
-  kind := .call ⟨some "chargeDone", some "chargeLost", some "chargeLost", some "chargeLost"⟩
+  kind := .call ⟨.text, .literal "charge"⟩ ⟨some "chargeDone", some "chargeLost", some "chargeLost", some "chargeLost"⟩
   input := []
 
 def startCharge : Action where

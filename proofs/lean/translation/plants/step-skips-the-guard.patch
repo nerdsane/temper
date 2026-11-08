@@ -1,6 +1,6 @@
 --- a/Translation/Meaning.lean
 +++ b/Translation/Meaning.lean
-@@ -121,7 +121,7 @@
+@@ -122,7 +122,7 @@
  
  /-- Does a move that may start here go through? Its guard passes, and nothing it evaluates stops. -/
  def Action.goesThrough (action : Action) (view : MoveSlot → Row) : Bool :=
@@ -8,4 +8,4 @@
 +  !action.stops view
  
  /-- A follow-on waiting in a commit: its values are fixed when the commit that armed it runs, a timer's
- `wait` here holding its due time and a message's `to` the record it goes to. `sender` is the record whose
+ `wait` here holding its due time, a message's `to` the record it goes to and a call's request what it sends.

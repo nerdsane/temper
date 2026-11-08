@@ -8,8 +8,9 @@
 # holds each version of the budget and the proof checker with its hash, so a new hash under an old version
 # fails; a verdict under an earlier reviewer still counts, beside a refusal under a later one; and only a
 # bundle with an admitting verdict for this version loads or, while re-admission runs or once it rejects a
-# rule or a step refuses it, the previous verdict with those rules named. A verdict that names only the
-# bundle's hash, or a later version, loads nothing.
+# rule or a step refuses it, the previous verdict, naming each rule a verdict since then rejected until a later
+# one admits it. A verdict that names only the bundle's hash, or a later version, or no basis, or another
+# bundle, loads nothing, and neither does what the real gate wrote while it names a step not run.
 # covers = ["C-15"]
 # route = "structure"
 set -uo pipefail

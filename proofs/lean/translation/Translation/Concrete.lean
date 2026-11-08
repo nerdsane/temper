@@ -15,7 +15,7 @@ in one. Name the app's actions and facts in the brackets. -/
 macro "the_question_is_valid" "[" facts:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
   intro values
   simp [keepsFact, keepsPairOnLeft, keepsPairOnRight, keepsStepRule, staysWaitingOrArrives,
-    cannotStartWaiting, endingArrives, waiting, factAbout, assumingBefore, moveAllowed,
+    rearmingArrives, cannotStartWaiting, endingArrives, waiting, factAbout, assumingBefore, moveAllowed,
     moveGoesThrough, moveStops, effectsStopTerm, FollowOn.stopsTerm, anyHolds, Expr.stopsTerm,
     recordBefore, termsAfter, effectOn, moveReads, pairReads, beforeAndAfterReads, movedRecord,
     otherRecord, initialRecord, blankRow, blankValue, statusIsOneOf, nothingMore, Expr.toTerm,
@@ -83,7 +83,7 @@ theorem everything_ends_if_the_one_follow_on_ends {app : App} {run : Nat → Ste
     rw [armed] at isQueued
     have isTheOne : other = queued := by simpa using isQueued
     subst isTheOne
-    exact ⟨1, Nat.le_refl 1, ended⟩
+    exact ⟨1, Nat.le_refl 1, .inl ended⟩
   | n + 2, isQueued =>
     rw [idling_changes_nothing idles (n + 2) (by omega), emptied] at isQueued
     simp at isQueued

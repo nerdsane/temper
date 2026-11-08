@@ -81,7 +81,8 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   `accepted_proofs_mean_the_rule_holds` joins this proof to the translation's: if the translation asks
   questions of a rule and the checker accepts a proof of each, the rule holds on every run.
   `Link.Billing.paid_is_never_negative` does it for one real rule: the translation's three questions,
-  printed, proved by cvc5, accepted by both checkers.
+  printed, two proved by cvc5 and one by hand, since the checker refuses cvc5's proof of `open`
+  (`../link/README.md`), and all three accepted by both checkers.
 - **Planted bugs each break what they should** (`plants/run.py`, results in `plants.out`): a rule made
   wrong, a condition or case dropped, a meaning changed. Each must still compile as a definition and break
   the named theorem, so a typo can't pass as a catch. They include C-12's plant, a checker that accepts a
