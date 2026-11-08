@@ -9,11 +9,14 @@
 //! returned; another path handed to the one read each of two functions may make, or that read run twice
 //! through a loop or a local alias, since a call site is one mention; a flag or solver option whose name is
 //! not one literal or one piece of a format string; and a literal in a crate admission links, past its own.
-//! And today admission refuses every bundle at its first step, since the loader has not landed, so its runs
-//! here compare refusals. Records of rule verdicts are `fixtures.rs`'s until it lands. And the serving binary
-//! has no crate yet, so what binds it here binds the crates it will be built from, and binds it the moment it
-//! joins the workspace; then its code must name the load decision, though this can't see what it does with
-//! the answer.
+//! The verifier's and the kernel's versions in `THIS_RELEASE` are tied to no hash, unlike the proof checker's, the
+//! budget's and the library's, and a checker whose code moved with its table unchanged is not seen either: a
+//! change to any of these with no new version leaves old verdicts counting as this version's.
+//! And today admission refuses a bundle the loader takes at the next step, since the verifier has not landed,
+//! so its runs here compare that refusal, of `app.qnt`, and hold that it came past the first step. Records of
+//! rule verdicts are `fixtures.rs`'s until the verifier lands. And the serving binary has no crate yet, so what
+//! binds it here binds the crates it will be built from, and binds it the moment it joins the workspace; then
+//! its code must name the load decision, though this can't see what it does with the answer.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check
 //! could not run, as in `reading.rs`.
@@ -95,6 +98,9 @@ const NOT_IN_SERVE: [&str; 4] = [ADMISSION, "temper-check", "temper-quint", "tem
 const SERVE_BUILT_FROM: [&str; 2] = ["temper-kernel", "temper-host"];
 /// The crate that decides what a serving node loads.
 const DECIDES_LOAD: &str = "temper-kernel";
+/// An app the one loader takes, with its marked part left to the real generator, so what the real program
+/// writes for it comes from past its first step.
+const APP: &str = "checks/admission-binary/app.qnt";
 /// The linter, as `temper-v2 determinism` builds it.
 const LINTER: &str = "vendor/temperd/determinism/linter";
 const DRIVER: &str = "determinism-linter-driver";
@@ -482,7 +488,7 @@ fn past_the_names(root: &Path, built: &Path, broken: &mut Vec<String>) -> Result
     broken.extend(linter_findings(root, built)?);
     let debug = build_programs(root, built)?;
     broken.extend(run_fixtures(built, "no-modes")?);
-    broken.extend(runs(&debug, built)?);
+    broken.extend(runs(root, &debug, built)?);
     Ok(())
 }
 
@@ -611,7 +617,7 @@ fn build_programs(root: &Path, built: &Path) -> Result<PathBuf> {
     succeed(
         Command::new("cargo")
             .args(["build", "-q", "--locked", "-p", ADMISSION, "-p", DECIDES_LOAD])
-            .args(["-p", "temper-check", "-p", IO, "-p", IR])
+            .args(["-p", "temper-check", "-p", "temper-quint", "-p", IO, "-p", IR])
             .env("CARGO_TARGET_DIR", &target)
             .current_dir(root),
         "building the programs",
@@ -622,7 +628,7 @@ fn build_programs(root: &Path, built: &Path) -> Result<PathBuf> {
         .arg(built.join("fixtures"))
         .arg("-L")
         .arg(format!("dependency={}", debug.join("deps").display()));
-    for krate in ["temper_admission", "temper_check", "temper_io", "temper_ir", "temper_kernel"] {
+    for krate in ["temper_admission", "temper_check", "temper_io", "temper_ir", "temper_kernel", "temper_quint"] {
         let rlib = debug.join(format!("lib{krate}.rlib"));
         fixtures.arg("--extern").arg(format!("{krate}={}", rlib.display()));
     }
@@ -739,12 +745,15 @@ fn link_tools(tools: &[(&str, PathBuf)], directory: &Path) -> Result<()> {
 
 /// The real program, on anything it could be told and every search path that should stop it, and then, with
 /// the pinned tools, under whatever could change what it writes.
-fn runs(debug: &Path, built: &Path) -> Result<Vec<String>> {
+fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     let program = debug.join(ADMISSION);
     let mut broken = Vec::new();
     let work = new_dir(built.join("runs"))?;
     let bundle = work.join("bundle.qnt");
-    fs::write(&bundle, "module fixture { }\n").map_err(|e| format!("{}: {e}", bundle.display()))?;
+    succeed(
+        Command::new(built.join("fixtures")).arg("write-app").arg(root.join(APP)).arg(&bundle),
+        "writing the app's marked part",
+    )?;
     let bundle = bundle.to_string_lossy().into_owned();
     let store = work.join("store").to_string_lossy().into_owned();
     let empty = new_dir(work.join("empty"))?;
@@ -842,6 +851,22 @@ fn runs(debug: &Path, built: &Path) -> Result<Vec<String>> {
         broken.push(format!("admission journaled under {key}, and this release's key is {this_release}"));
     }
 
+    // Past its first step, or every comparison below compares a refusal at parse and reads none of the rest.
+    let bundle_hash = key.split('/').next().unwrap_or_default();
+    let past = Command::new(built.join("fixtures"))
+        .args(["past-first-step", store.as_str(), bundle_hash])
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|e| format!("the fixtures: {e}"))?;
+    match past.code() {
+        Some(0) => {}
+        Some(1) => broken.push(format!(
+            "admission did not get past its first step on an app the loader takes, so these runs compare only that: {}",
+            run.said.trim()
+        )),
+        _ => return Err(format!("the fixtures: {past}")),
+    }
+
     let elsewhere = new_dir(work.join("elsewhere"))?;
     let other_store = work.join("other-store").to_string_lossy().into_owned();
     let variables: [(&str, &str); 11] = [
@@ -923,8 +948,15 @@ fn runs(debug: &Path, built: &Path) -> Result<Vec<String>> {
         broken.push("another bundle's bytes did not give another key".to_string());
     }
 
+    // A step that can't run counts as failed, so a run that admits a bundle has run every step.
+    if run.succeeded && record.lines().any(|line| line.starts_with("step-not-run ")) {
+        broken.push(format!(
+            "admission admitted a bundle whose record names a step not run: {}",
+            run.said.trim()
+        ));
+    }
+
     // What it journaled is what a serving node decides on.
-    let bundle_hash = key.split('/').next().unwrap_or_default();
     let loads = Command::new(built.join("fixtures"))
         .args(["would-load", store.as_str(), bundle_hash])
         .stdin(Stdio::null())
