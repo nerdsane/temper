@@ -122,7 +122,7 @@ that belongs to a project.
 
 | Lint | Flags |
 | --- | --- |
-| `structure_test_code` | Test functions, however written |
+| `structure_test_code` | Test functions, however written, and code blocks in doc comments |
 | `structure_second_implementation` | An `impl` of a production seam trait outside production crates and the named sample folders |
 | `structure_world_reach` | A path, call or value that lands on a thread, task, clock, socket, file, process or source of randomness, `extern` or `asm!`, and all of `std` but what is known to reach nothing |
 | `structure_harness_reach` | A path or call that lands anywhere but production crates and what the package's row names, the runtime's harness among them, a dependency past that list, and a crate named as one of ours that is not it |

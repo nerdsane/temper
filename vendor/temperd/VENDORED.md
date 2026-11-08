@@ -66,6 +66,7 @@ Each is one commit on this repo's history, small enough to offer back.
 | Determinism linter: no lint lowered on any node, through any macro, or by a forced warning | `determinism/linter`: `structure_suppression` | rustc's lint pass never hands over an attribute on a generic parameter or a pattern field, `thread_local!` passes its input's `allow` on under its own span, and `--force-warn` lowers a `forbid` |
 | Determinism linter: the lists name what the simulator and the scenarios hold of the runtime | `determinism/linter`: `CRATES` | Reading values showed plain data the lists had not named: `View`, `Message`, `Activation`, `Owner`, `Process`, `RequestId` |
 | Determinism linter: a structure gate leaves determinism to its own | `determinism/linter`: `DETERMINISM_STRUCTURE` | The determinism lints deny by default, so a `--workspace` run stopped at the build's own tool, which holds no such rule |
+| Determinism linter: a code block in a doc comment is a test | `determinism/linter`: `structure_test_code` | `cargo test --doc` compiles and runs it, with no `#[test]` and no `--test` compile for a lint to see |
 
 `CRATES` and the lists beside it in `determinism/linter/src/structure.rs` name this project's crates, and the fixtures in `tests/ui/structure` use the same names. The rest of the structure lints is generic, so offering them back means replacing those lists.
 
