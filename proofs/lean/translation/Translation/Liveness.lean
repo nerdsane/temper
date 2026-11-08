@@ -224,9 +224,9 @@ theorem arming_queues_the_follow_on {world : World} {move : Attempt} {view : Mov
     (arms : move.action.arms outline = true) :
     ∃ queued ∈ (tryMove world move).pending, queued.IsOutlined outline move.target := by
   unfold Action.arms at arms
-  obtain ⟨followOn, isDeclared, matches'⟩ := List.any_eq_true.mp arms
-  simp only [Bool.and_eq_true, beq_iff_eq] at matches'
-  obtain ⟨⟨⟨_, firesAction⟩, givesUp⟩, ownRecord⟩ := matches'
+  obtain ⟨followOn, isDeclared, isTheOne⟩ := List.any_eq_true.mp arms
+  simp only [Bool.and_eq_true, beq_iff_eq] at isTheOne
+  obtain ⟨⟨⟨_, firesAction⟩, givesUp⟩, ownRecord⟩ := isTheOne
   refine ⟨arm view move.target followOn, ?_, ⟨firesAction, ?_, ?_⟩⟩
   · simp only [tryMove, allowed]
     exact List.mem_append_right _ (List.mem_map.mpr ⟨followOn, isDeclared, rfl⟩)
@@ -309,7 +309,8 @@ theorem ending_action_writes_arrival {world : World} {next : Step} {id : Nat} {r
 
 /-- A step that ends the outline's follow-on on a waiting record makes that record arrive, whether
 the follow-on was delivered or given up. -/
-theorem ending_the_follow_on_arrives (answers : LivenessAnswers app recordType whenever eventually outline fire giveUp)
+theorem ending_the_follow_on_arrives 
+    (answers : LivenessAnswers app recordType whenever eventually outline fire giveUp)
     {world : World} {next : Step} {queued : Queued} {id : Nat} {row : Row}
     (ended : Ends world next queued) (outlined : queued.IsOutlined outline id)
     (stored : world.records recordType id = some row)
@@ -335,7 +336,8 @@ theorem ending_the_follow_on_arrives (answers : LivenessAnswers app recordType w
       answers.giveUpArrives stored waitingNow
 
 /-- A waiting record, one step on: still waiting, or arrived. -/
-theorem waiting_record_one_step_on (answers : LivenessAnswers app recordType whenever eventually outline fire giveUp)
+theorem waiting_record_one_step_on 
+    (answers : LivenessAnswers app recordType whenever eventually outline fire giveUp)
     (world : World) (next : Step) {id : Nat} {row : Row}
     (stored : world.records recordType id = some row)
     (waitingNow : isWaiting whenever eventually row = true) :
@@ -372,7 +374,8 @@ theorem waiting_record_one_step_on (answers : LivenessAnswers app recordType whe
         Or.inl waitingNow⟩
 
 /-- One step keeps the fact that every waiting record has the outline's follow-on queued. -/
-theorem waiting_records_stay_armed (answers : LivenessAnswers app recordType whenever eventually outline fire giveUp)
+theorem waiting_records_stay_armed 
+    (answers : LivenessAnswers app recordType whenever eventually outline fire giveUp)
     (world : World) (next : Step)
     (armed : ∀ id row, world.records recordType id = some row →
       isWaiting whenever eventually row = true →
@@ -430,7 +433,8 @@ theorem waiting_records_stay_armed (answers : LivenessAnswers app recordType whe
         exact absurd ⟨row, stored, waitingNow⟩ wasWaiting
 
 /-- On every run, a waiting record has the outline's follow-on queued. -/
-theorem waiting_record_has_its_follow_on (answers : LivenessAnswers app recordType whenever eventually outline fire giveUp)
+theorem waiting_record_has_its_follow_on 
+    (answers : LivenessAnswers app recordType whenever eventually outline fire giveUp)
     (run : Nat → Step) (n id : Nat) (row : Row)
     (stored : (worldAt app run n).records recordType id = some row)
     (waitingNow : isWaiting whenever eventually row = true) :
