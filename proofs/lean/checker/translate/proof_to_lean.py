@@ -14,12 +14,22 @@ as Lean's kernel can't walk a term of 2^40 nodes.
 import hashlib
 import re
 import sys
+from pathlib import Path
 
 sys.setrecursionlimit(100000)
 
-# As crates/temper-ir/src/limits.rs has them. `both.py` fails if they differ.
-RECURSION = 128
-TERM_NODES = 1_048_576
+
+def limit(name):
+    """A limit's value, read from the one file that defines it (C-04), or no translation at all."""
+    limits = (Path(__file__).resolve().parents[4] / "crates/temper-ir/src/limits.rs").read_text()
+    found = re.search(rf'pub const {name}: Limit<\w+> = Limit::new\(\s*"[^"]*",\s*\w+\(([\d_]+)\)', limits)
+    if found is None:
+        raise SystemExit(f"limits.rs holds no plain number for {name}, so the reader has no limit to keep to")
+    return int(found.group(1).replace("_", ""))
+
+
+RECURSION = limit("RECURSION")
+TERM_NODES = limit("TERM_NODES")
 
 OPS = {"not": ".not", "and": ".and", "or": ".or", "=>": ".implies", "xor": ".xor", "=": ".eq",
        "distinct": ".distinct", "ite": ".ite", "+": ".add", "-": ".sub", "*": ".mul", "<": ".lt",

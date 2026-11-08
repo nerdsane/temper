@@ -13,7 +13,10 @@ use temper_step::explore::{
     RuleKind, Taken, run_is_fair,
 };
 
-use crate::budget::{compare_instructions, has_instruction_counter, heap_during, no_search_stops_at_a_silent_cap};
+use crate::budget::{
+    a_refused_send_spends_what_it_keeps, compare_instructions, has_instruction_counter, heap_during,
+    no_search_stops_at_a_silent_cap,
+};
 use crate::compare::{Log, compare, no_limits};
 use crate::fixtures::altered::{Altered, Lie};
 use crate::fixtures::approvals::{Approvals, Move as ApprovalMove};
@@ -49,6 +52,7 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     a_state_costs_what_b04_allows(Calls { journal_only: true }, log);
     a_state_costs_what_b04_allows(Approvals, log);
     a_state_costs_what_b04_allows(Quarantine, log);
+    a_refused_send_spends_what_it_keeps(log);
     each_budget_is_refused_by_name(log);
     an_action_past_its_budget_runs_nothing(log);
     no_search_stops_at_a_silent_cap(log);
@@ -561,7 +565,7 @@ fn the_one_fairness_predicate(log: &mut Log) {
 /// The real heap, at its highest, per explored state, on every search of an app's rules, a liveness walk's
 /// included. Reports can't understate this: the allocator counts it, and what the budget counts lies
 /// between the states' own bytes and that.
-fn a_state_costs_what_b04_allows<F: ExploreStep>(fixture: F, log: &mut Log) {
+pub fn a_state_costs_what_b04_allows<F: ExploreStep>(fixture: F, log: &mut Log) {
     let limit = BYTES_PER_EXPLORED_STATE.value().0;
     let facts = fixture.facts();
     for (index, rule) in facts.rules.iter().enumerate() {
