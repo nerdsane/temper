@@ -27,8 +27,8 @@ pub struct InputSchema {
     pub keys: Vec<InputKey>,
 }
 
-/// One key of an action's input. Every key is required: an optional one is a sum with a payload-free
-/// variant, as any other value that may be absent.
+/// One key of an action's input. A key of the library's optional type may be left out, meaning `None`,
+/// and every other is required.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputKey {
     pub name: Name,
@@ -184,7 +184,10 @@ impl InputSchema {
             match &declared.source {
                 InputSource::Caller => {
                     if !values.contains_key(&declared.name) {
-                        return refuse(key, InputRefusalReason::Missing);
+                        let Some(left_out) = declared.ty.left_out_value() else {
+                            return refuse(key, InputRefusalReason::Missing);
+                        };
+                        values.insert(declared.name.clone(), left_out);
                     }
                 }
                 InputSource::Server(source) => {

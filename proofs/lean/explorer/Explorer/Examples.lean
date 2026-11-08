@@ -2,10 +2,10 @@ import Explorer.AllTogether
 import Explorer.Footprints
 
 /-!
-# Examples: the assumptions can be met, and dropping one loses a violation
+# Examples: the assumptions can be met
 
-An assumption nothing can meet would make a theorem say nothing, so the first part meets all of them
-at once on a small system and counts the states each shortcut saves. The second part takes the
+An assumption nothing can meet would make a theorem say nothing, so this file meets them all, on one
+small system, and counts the states each shortcut saves. `Explorer/Counterexamples.lean` takes the
 assumptions one at a time and shows a real violation lost, or made up, without it.
 
 Everything here is computed by Lean's kernel (`decide`, with no compiled code): it runs the same
@@ -21,6 +21,16 @@ abbrev Flags := Bool × Bool × Bool
 inductive Flag
   | one | two | third
   deriving DecidableEq
+
+/-- What the app declares: one action for finishing a record of the first type, whichever record it
+is, and one for the third record. A move is an action on some records. -/
+inductive FlagAction
+  | finishOfTwo | finishThird
+  deriving DecidableEq
+
+def actionOfFlag : Flag → FlagAction
+  | .one | .two => .finishOfTwo
+  | .third => .finishThird
 
 def setFlag : Flags → Flag → Option Flags
   | (a, b, c), .one => if a then none else some (true, b, c)
@@ -44,10 +54,12 @@ def bothDone (state : Flags) : Bool := state.1 && state.2.1
 /-- A rule nothing breaks, to count every state a search stores. -/
 def nothingBad (_ : Flags) : Bool := false
 
-/-- A hash table where every state collides: the worst hash function there is. -/
-def worstTable : Store Flags (Nat → List Flags) := hashTable id fun _ => 0
+/-- A hash table where every state collides: the worst hash function there is. It counts no bytes, so
+only a state budget can stop a search over it. -/
+def worstTable : Store Flags (Nat → List Flags) := hashTable id (fun _ => 0) fun _ => 0
 
-theorem worstTable_is_lawful : worstTable.Lawful := hashTable_is_lawful _ fun _ _ same => same
+theorem worstTable_is_lawful : worstTable.Lawful :=
+  hashTable_is_lawful _ _ fun _ _ same => same
 
 /-- Swaps the two records of one type, or doesn't. -/
 def swapRecords (swap : Bool) (state : Flags) : Flags :=
@@ -61,6 +73,14 @@ def swapFlag (swap : Bool) : Flag → Flag
 /-- The canonical form: a done record comes second. -/
 def sorted (state : Flags) : Flags :=
   if state.1 && !state.2.1 then (state.2.1, state.1, state.2.2) else state
+
+/-- Everything the search needs to undo a swap: it undoes itself, and two swaps cancel. -/
+def swaps : RenamingKit Flags Flag Bool where
+  all := [false, true]
+  rename := swapRecords
+  renameMove := swapFlag
+  undo swap := swap
+  andThen one other := xor one other
 
 /-- One order: finish the third record, then the other two in either order. -/
 def thirdFirst (state : Flags) (move : Flag) : Bool := state.2.2 || move == .third
@@ -95,13 +115,36 @@ theorem flags_renamings_are_harmless :
     rintro swap ⟨a, b, c⟩
     cases swap <;> cases a <;> cases b <;> rfl
 
+theorem swaps_undo : RenamingsUndo swaps sorted where
+  undo_after := by
+    rintro swap ⟨a, b, c⟩
+    cases swap <;> rfl
+  undo_before := by
+    rintro swap ⟨a, b, c⟩
+    cases swap <;> rfl
+  andThen_renames := by
+    rintro one other ⟨a, b, c⟩
+    cases one <;> cases other <;> rfl
+  canon_is_listed := by
+    rintro ⟨a, b, c⟩
+    cases a <;> cases b
+    · exact ⟨false, by simp [swaps], rfl⟩
+    · exact ⟨false, by simp [swaps], rfl⟩
+    · exact ⟨true, by simp [swaps], rfl⟩
+    · exact ⟨false, by simp [swaps], rfl⟩
+
+theorem action_ignores_swaps (swap : Bool) (move : Flag) :
+    actionOfFlag (swapFlag swap move) = actionOfFlag move := by
+  cases swap <;> cases move <;> rfl
+
 theorem thirdFirst_ignores_renaming (swap : Bool) (state : Flags) (move : Flag) :
     thirdFirst (swapRecords swap state) (swapFlag swap move) = thirdFirst state move := by
   obtain ⟨a, b, c⟩ := state
   cases swap <;> cases move <;> rfl
 
-theorem third_is_independent (move : Flag) (notThird : move ≠ .third) :
-    Independent flags bothDone move .third where
+theorem third_is_independent {bad : Flags → Bool} (thirdUnseen : ∀ a b, bad (a, b, true) = bad (a, b, false))
+    (move : Flag) (notThird : move ≠ .third) :
+    Independent flags bad move .third where
   swap := by
     rintro ⟨a, b, c⟩ middle last first second
     rw [step_flags] at first second
@@ -126,16 +169,18 @@ theorem third_is_independent (move : Flag) (notThird : move ≠ .third) :
     rw [step_flags] at step
     cases c <;> simp [setFlag] at step
     subst step
-    rfl
+    exact thirdUnseen a b
 
-theorem flags_safe_to_defer : SafeToDefer flags bothDone thirdFirst thirdRank 1 where
+/-- `thirdFirst` is safe for any rule that doesn't read the third record. -/
+theorem thirdFirst_is_safe {bad : Flags → Bool} (thirdUnseen : ∀ a b, bad (a, b, true) = bad (a, b, false)) :
+    SafeToDefer flags bad thirdFirst thirdRank 1 where
   independent := by
     intro state _ _ _ deferred move member other isTried
     have moveDeferred := deferred move member
     simp only [thirdFirst, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at moveDeferred
     simp only [thirdFirst, moveDeferred.1, Bool.false_or, beq_iff_eq] at isTried
     subst isTried
-    exact third_is_independent move moveDeferred.2
+    exact third_is_independent thirdUnseen move moveDeferred.2
   triesSomething := by
     rintro ⟨a, b, c⟩ move after step
     cases c
@@ -156,13 +201,16 @@ theorem flags_safe_to_defer : SafeToDefer flags bothDone thirdFirst thirdRank 1 
     simp only [thirdRank]
     split <;> omega
 
+theorem flags_safe_to_defer : SafeToDefer flags bothDone thirdFirst thirdRank 1 :=
+  thirdFirst_is_safe fun _ _ => rfl
+
 /-! ## How a search ended -/
 
 variable {State Move : Type}
 
 /-- Which way a search ended, without its run. -/
 inductive Ended
-  | found | exhausted | hitDepthBound | ranOutOfBudget
+  | found | exhausted | hitDepthBound | ranOutOfStates | ranOutOfBytes | defect
   deriving DecidableEq
 
 def ended (report : Report State Move) : Ended :=
@@ -170,12 +218,29 @@ def ended (report : Report State Move) : Ended :=
   | .foundViolation _ => .found
   | .exhausted => .exhausted
   | .hitDepthBound => .hitDepthBound
-  | .ranOutOfBudget => .ranOutOfBudget
+  | .ranOutOfBudget (.states _) => .ranOutOfStates
+  | .ranOutOfBudget .bytesPerState => .ranOutOfBytes
+  | .checkerDefect _ => .defect
 
 def stored (report : Report State Move) : Nat := report.visited.length
 
-/-- Room for every state of these small systems, at any depth. -/
-def roomy : Bounds := ⟨10, 100⟩
+/-- The budget a report names, if it ran out of one. -/
+def budgetNamed (report : Report State Move) : Option BudgetKind :=
+  match report.ending with
+  | .ranOutOfBudget kind => some kind
+  | _ => none
+
+/-- The defect a report names, if it ended in one. -/
+def defectNamed (report : Report State Move) : Option Defect :=
+  match report.ending with
+  | .checkerDefect defect => some defect
+  | _ => none
+
+/-- A depth, and room for every state of these small systems. `worstTable` counts no bytes, so one
+byte per state is room enough. -/
+def upTo (depth : Nat) : Bounds := ⟨depth, 100, .perRule, 1⟩
+
+def roomy : Bounds := upTo 10
 
 /-! ## What each shortcut saves -/
 
@@ -193,14 +258,107 @@ theorem all_shortcuts_find_this_violation :
     ended (search (flags.withShortcuts thirdFirst sorted) worstTable bothDone roomy) = .found := by
   decide
 
+/-! ## The search's theorems, with their assumptions met -/
+
+def everyFlags : List Flags :=
+  [(false, false, false), (false, false, true), (false, true, false), (false, true, true),
+   (true, false, false), (true, false, true), (true, true, false), (true, true, true)]
+
+theorem every_flags_listed (state : Flags) : state ∈ everyFlags := by
+  obtain ⟨a, b, c⟩ := state
+  cases a <;> cases b <;> cases c <;> simp [everyFlags]
+
+/-- `worstTable` counts no bytes, so any state has room at one byte each. -/
+theorem worstTable_has_room (states : List Flags) : worstTable.RoomForBytes 1 states := by
+  intro chosen someStored _ _
+  have : 0 < chosen.length := List.length_pos_iff.mpr someStored
+  simpa [worstTable, hashTable] using this
+
+theorem both_done_within_two : WithinMoves flags 2 (true, true, false) :=
+  ⟨2, Nat.le_refl _, nothingDone, by simp [flags], [.one, .two], rfl, rfl⟩
+
+/-- `search_finds_a_violation_within_its_bounds`, every assumption met. -/
+theorem search_finds_this_violation :
+    ∃ trail, (search flags worstTable bothDone ⟨2, 8, .perRule, 1⟩).ending = .foundViolation trail :=
+  search_finds_a_violation_within_its_bounds worstTable_is_lawful both_done_within_two rfl
+    (Nat.le_refl _) (statesWithin := everyFlags) (fun other _ => every_flags_listed other) (by decide)
+    (worstTable_has_room _)
+
+/-- `search_decides_a_finite_system`, every assumption met. -/
+theorem search_decides_this_system :
+    (search flags worstTable nothingBad ⟨8, 8, .perRule, 1⟩).ending = .exhausted :=
+  (search_decides_a_finite_system (bad := nothingBad) worstTable_is_lawful (bounds := ⟨8, 8, .perRule, 1⟩)
+    (all := everyFlags) (fun state _ => every_flags_listed state) (by decide) (by decide)
+    (worstTable_has_room _)).2.mpr fun _ _ => rfl
+
+/-! ## What admission runs -/
+
+/-- With renaming on, every assumption of `explore_report_is_true` is met here. -/
+theorem explore_is_justified_here (bounds : Bounds) :
+    (explore flags worstTable bothDone bounds sorted swaps).IsTrueOfTheRealSystem flags worstTable bothDone
+      sorted bounds :=
+  explore_report_is_true worstTable_is_lawful flags_renamings_are_harmless swaps_undo bounds
+
+/-- `explore_finds_a_violation_within_its_bounds`, every assumption met. -/
+theorem explore_finds_this_violation :
+    ∃ trail, (explore flags worstTable bothDone ⟨2, 8, .perRule, 1⟩ sorted swaps).ending =
+      .foundViolation trail :=
+  explore_finds_a_violation_within_its_bounds worstTable_is_lawful flags_renamings_are_harmless
+    swaps_undo both_done_within_two rfl (Nat.le_refl _) (statesWithin := everyFlags)
+    (fun other _ => every_flags_listed other) (by decide) (worstTable_has_room _)
+
+/-- With renaming off, `explore_report_is_true` holds too, which is the search the gate cross-checks
+against. -/
+theorem explore_with_renaming_off_is_justified (bounds : Bounds) :
+    (explore flags worstTable bothDone bounds id noRenaming).IsTrueOfTheRealSystem flags worstTable
+      bothDone id bounds :=
+  explore_report_is_true worstTable_is_lawful noRenaming_is_harmless noRenaming_undoes bounds
+
+/-- **The run undoing the renamings gives is the real one.** The canonical search reaches the violation
+by `one`, then `one` again on the renamed state. The run `explore` prints is `one`, then `two`, and the
+real step takes it. `Examples.stored_trail_does_not_replay` is what happens without undoing them. -/
+theorem explore_prints_a_run_the_real_step_takes :
+    (match (explore flags worstTable bothDone roomy sorted swaps).ending with
+      | .foundViolation trail => (trail.run, replay flags trail.start trail.run)
+      | _ => ([], none)) = ([.one, .two], some (true, true, false)) := by
+  decide
+
+/-- The line of what admission runs, on the action each move belongs to. Nothing here is never enabled. -/
+theorem explore_prints_this_line :
+    (explore flags worstTable nothingBad roomy sorted swaps).neverEnabled flags actionOfFlag
+      [.finishOfTwo, .finishThird] = [] := by
+  decide
+
+/-! ## One order and all three at once -/
+
 /-- The assumptions of `all_shortcuts_report_truly`, all met at once on this system. -/
 theorem all_shortcuts_are_justified_here (bounds : Bounds) :
-    (search (flags.withShortcuts thirdFirst sorted) (hashTable id fun _ => 0) bothDone
+    (search (flags.withShortcuts thirdFirst sorted) (hashTable id (fun _ => 0) fun _ => 0) bothDone
       bounds).IsTrueWithAllShortcuts flags bothDone 1 :=
   all_shortcuts_report_truly (Renaming := Bool) (rename := swapRecords) (renameMove := swapFlag)
-    (encode := id) (hash := fun _ => 0) (fun _ _ same => same)
+    (encode := id) (hash := fun _ => 0) (bytes := fun _ => 0) (fun _ _ same => same)
     (harmless_trying_only flags_renamings_are_harmless thirdFirst_ignores_renaming)
     flags_safe_to_defer bounds
+
+/-- `all_shortcuts_find_a_violation`, every assumption met. -/
+theorem all_shortcuts_find_this_violation_by_theorem :
+    ∃ trail, (search (flags.withShortcuts thirdFirst sorted) (hashTable id (fun _ => 0) fun _ => 0)
+      bothDone ⟨4, 8, .perRule, 1⟩).ending = .foundViolation trail :=
+  all_shortcuts_find_a_violation (Renaming := Bool) (rename := swapRecords) (renameMove := swapFlag)
+    (encode := id) (hash := fun _ => 0) (bytes := fun _ => 0) (fun _ _ same => same)
+    (harmless_trying_only flags_renamings_are_harmless thirdFirst_ignores_renaming)
+    flags_safe_to_defer both_done_within_two rfl (by decide) (statesWithin := everyFlags)
+    (fun other _ => every_flags_listed other) (by decide) (worstTable_has_room _)
+
+theorem nothingBad_one_order_is_safe : SafeToDefer flags nothingBad thirdFirst thirdRank 1 :=
+  thirdFirst_is_safe fun _ _ => rfl
+
+/-- The line under one order, with `nothingBad_one_order_is_safe` meeting what
+`one_order_never_enabled_is_exact_when_exhausted` assumes. -/
+theorem one_order_prints_this_line :
+    (search (flags.tryingOnly thirdFirst) worstTable nothingBad roomy).neverEnabled flags actionOfFlag
+      [.finishOfTwo, .finishThird] = [] := by
+  decide
 
 /-! ## One order moves a violation deeper, even with every assumption met -/
 
@@ -209,131 +367,26 @@ end. Yet a real violation two moves away is found by a full search to depth 2, m
 search to depth 2, and found by a reduced search to depth 3. A report of "explored to depth 2" with
 this shortcut says nothing about two real moves. -/
 theorem one_order_moves_a_violation_deeper :
-    ended (search flags worstTable bothDone ⟨2, 100⟩) = .found ∧
-    ended (search (flags.tryingOnly thirdFirst) worstTable bothDone ⟨2, 100⟩) = .hitDepthBound ∧
-    ended (search (flags.tryingOnly thirdFirst) worstTable bothDone ⟨3, 100⟩) = .found := by
+    ended (search flags worstTable bothDone (upTo 2)) = .found ∧
+    ended (search (flags.tryingOnly thirdFirst) worstTable bothDone (upTo 2)) = .hitDepthBound ∧
+    ended (search (flags.tryingOnly thirdFirst) worstTable bothDone (upTo 3)) = .found := by
   decide
 
-/-! ## Dropping an assumption loses a violation -/
+/-- The rule: record `one` is not done. -/
+def oneDone (state : Flags) : Bool := state.1
 
-/-- A state with records `one` and `two` done, and a real run to it. -/
-theorem both_done_is_reachable : Reachable flags (true, true, false) :=
-  ⟨2, nothingDone, by simp [flags], [.one, .two], rfl, rfl⟩
+theorem oneDone_one_order_is_safe : SafeToDefer flags oneDone thirdFirst thirdRank 1 :=
+  thirdFirst_is_safe fun _ _ => rfl
 
-/-- A hash that puts every state breaking the rule in the bucket of the initial state. -/
-def collidesWithStart (state : Flags) : Nat :=
-  if bothDone state then 0
-  else (if state.1 then 4 else 0) + (if state.2.1 then 2 else 0) + (if state.2.2 then 1 else 0)
-
-/-- **Hashing: comparing fingerprints instead of states.** The same hash, two stores. The table finds
-the violation and the fingerprints report a clean, exhausted search, though a real run reaches it. -/
-theorem fingerprints_can_lose_a_violation :
-    ended (search flags (hashTable id collidesWithStart) bothDone roomy) = .found ∧
-    ended (search flags (fingerprints collidesWithStart) bothDone roomy) = .exhausted ∧
-    Reachable flags (true, true, false) ∧ bothDone (true, true, false) = true :=
-  ⟨by decide, by decide, both_done_is_reachable, rfl⟩
-
-/-- Record `one` done and record `two` not: this singles out a record. -/
-def oneButNotTwo (state : Flags) : Bool := state.1 && !state.2.1
-
-/-- **Renaming: a rule that singles out a record.** It fails `rule_ignores_renaming`. The canonical
-search never stores the state that breaks it, and ends clean and exhausted. -/
-theorem rule_that_singles_out_a_record_loses_a_violation :
-    ended (search (flags.canonically sorted) worstTable oneButNotTwo roomy) = .exhausted ∧
-    Reachable flags (true, false, false) ∧ oneButNotTwo (true, false, false) = true :=
-  ⟨by decide, ⟨1, nothingDone, by simp [flags], [.one], rfl, rfl⟩, rfl⟩
-
-/-- The same records, where the app never runs move `two`. -/
-def twoNeverRuns : System Flags Flag where
-  initial := [nothingDone]
-  moves _ := [.one, .third]
-  step := setFlag
-
-/-- Nothing ever finishes record `two` here. -/
-theorem two_never_done {count : Nat} {state : Flags} (reached : Reaches twoNeverRuns count state) :
-    state.2.1 = false := by
-  induction count generalizing state with
-  | zero =>
-    have := reaches_zero.mp reached
-    simp only [twoNeverRuns, nothingDone, List.mem_singleton] at this
-    subst this
-    rfl
-  | succ count ih =>
-    obtain ⟨⟨a, b, c⟩, move, reachedBefore, listed, step⟩ := reaches_succ.mp reached
-    have before : b = false := ih reachedBefore
-    subst before
-    simp only [twoNeverRuns] at step listed
-    cases move
-    · cases a <;> simp [setFlag] at step
-      subst step
-      rfl
-    · simp at listed
-    · cases c <;> simp [setFlag] at step
-      subst step
-      rfl
-
-/-- **Renaming: an app that singles out a record.** It fails `renamed_step`, and the canonical search
-makes up a violation: it reports one no real run reaches. -/
-theorem step_that_singles_out_a_record_makes_up_a_violation :
-    ended (search (twoNeverRuns.canonically sorted) worstTable bothDone roomy) = .found ∧
-    ∀ state, Reachable twoNeverRuns state → bothDone state = false := by
-  refine ⟨by decide, ?_⟩
-  rintro state ⟨count, reached⟩
-  simp [bothDone, two_never_done reached]
-
-/-- One order: record `one` before record `two`. -/
-def oneBeforeTwo (state : Flags) (move : Flag) : Bool := move != .two || state.1
-
-/-- Record `two` done before record `one`. -/
-def twoBeforeOne (state : Flags) : Bool := state.2.1 && !state.1
-
-/-- **One order: two moves that both write what the rule reads.** They fail `oneUnseen`, the clause
-"nor both write records that one rule reads". The order tried never passes through the state that
-breaks the rule, and ends clean and exhausted. -/
-theorem both_writing_what_the_rule_reads_loses_a_violation :
-    ended (search (flags.tryingOnly oneBeforeTwo) worstTable twoBeforeOne roomy) = .exhausted ∧
-    Reachable flags (false, true, false) ∧ twoBeforeOne (false, true, false) = true :=
-  ⟨by decide, ⟨1, nothingDone, by simp [flags], [.two], rfl, rfl⟩, rfl⟩
-
-/-- As `setFlag`, but move `two` reads record `one`: it runs only while `one` isn't done. -/
-def setFlagReadingOne : Flags → Flag → Option Flags
-  | (true, _, _), .two => none
-  | state, move => setFlag state move
-
-def twoReadsOne : System Flags Flag where
-  initial := [nothingDone]
-  moves _ := [.one, .two, .third]
-  step := setFlagReadingOne
-
-def twoDone (state : Flags) : Bool := state.2.1
-
-/-- **One order: a move that reads what the other writes.** They fail `swap`, the clause "neither write
-nor read each other's records". Running `one` first stops `two`, and the violation is lost. -/
-theorem reading_what_the_other_writes_loses_a_violation :
-    ended (search (twoReadsOne.tryingOnly oneBeforeTwo) worstTable twoDone roomy) = .exhausted ∧
-    Reachable twoReadsOne (false, true, false) ∧ twoDone (false, true, false) = true :=
-  ⟨by decide, ⟨1, nothingDone, by simp [twoReadsOne], [.two], rfl, rfl⟩, rfl⟩
-
-/-- As `setFlag`, but the third move does nothing and can always run. -/
-def setFlagWithTick : Flags → Flag → Option Flags
-  | state, .third => some state
-  | state, move => setFlag state move
-
-def ticking : System Flags Flag where
-  initial := [nothingDone]
-  moves _ := [.third, .two]
-  step := setFlagWithTick
-
-/-- Always tick, and put everything else off. -/
-def alwaysTick (_ : Flags) (move : Flag) : Bool := move == .third
-
-/-- **One order: deferring for ever.** A tick that always runs, tried ahead of everything, fails
-`deferringEnds`. The search sees nothing new after one tick and ends clean and exhausted, with the move
-that breaks the rule never tried. -/
-theorem deferring_for_ever_loses_a_violation :
-    ended (search (ticking.tryingOnly alwaysTick) worstTable twoDone roomy) = .exhausted ∧
-    Reachable ticking (false, true, false) ∧ twoDone (false, true, false) = true :=
-  ⟨by decide, ⟨1, nothingDone, by simp [ticking], [.two], rfl, rfl⟩, rfl⟩
+/-- **`count * (maxRank + 1)` can't be lowered in general.** With every assumption met, at `maxRank` 1, a
+violation one move away is missed by a reduced search to depth 1 and found by one to depth 2, which is
+`1 * (1 + 1)`. This shows the formula is reached here, and doesn't say it is reached at every `count`
+and `maxRank`. -/
+theorem one_order_moves_a_violation_one_level_deeper :
+    ended (search flags worstTable oneDone (upTo 1)) = .found ∧
+    ended (search (flags.tryingOnly thirdFirst) worstTable oneDone (upTo 1)) = .hitDepthBound ∧
+    ended (search (flags.tryingOnly thirdFirst) worstTable oneDone (upTo 2)) = .found := by
+  decide
 
 /-! ## S-VERIFY-04's rule about records can be met -/
 
@@ -387,5 +440,71 @@ theorem record_moves_are_independent :
       other_writes_not_read := by simp [ownRecord]
       no_shared_write := by simp [ownRecord]
       not_both_seen := Or.inr (by simp [ownRecord]) }
+
+/-- The rule: records `one` and `two` are not both done. -/
+def bothDoneOnRecords (state : Flag → Bool) : Bool := state .one && state .two
+
+def recordsTheRuleReads (record : Flag) : Prop := record = .one ∨ record = .two
+
+/-- One order on the map of records: the third record first. -/
+def thirdFirstOnRecords (state : Flag → Bool) (move : Flag) : Bool := state .third || move == .third
+
+theorem bothDoneOnRecords_reads : RuleReads bothDoneOnRecords recordsTheRuleReads := by
+  intro one other same
+  simp only [bothDoneOnRecords, same .one (Or.inl rfl), same .two (Or.inr rfl)]
+
+theorem thirdFirstOnRecords_allowed (state : Flag → Bool) (move other : Flag)
+    (deferred : thirdFirstOnRecords state move = false)
+    (isTried : thirdFirstOnRecords state other = true) :
+    MayTryOneOrder ownRecord recordsTheRuleReads move other := by
+  simp only [thirdFirstOnRecords, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at deferred
+  simp only [thirdFirstOnRecords, deferred.1, Bool.false_or, beq_iff_eq] at isTried
+  subst isTried
+  have different := deferred.2
+  exact {
+    one_writes_not_read := by
+      intro record written read
+      simp only [ownRecord] at written read
+      exact different (written.symm.trans read)
+    other_writes_not_read := by
+      intro record written read
+      simp only [ownRecord] at written read
+      exact different (read.symm.trans written)
+    no_shared_write := by
+      intro record written other
+      simp only [ownRecord] at written other
+      exact different (written.symm.trans other)
+    not_both_seen := Or.inr (by
+      intro record written seen
+      simp only [ownRecord] at written
+      subst written
+      rcases seen with h | h <;> cases h) }
+
+/-- **S-VERIFY-04's rule, all the way to a whole `SafeToDefer`.** Its first field comes from the rule
+about records, through `independent_runs_of_may_try_one_order`. -/
+theorem records_safe_to_defer :
+    SafeToDefer records bothDoneOnRecords thirdFirstOnRecords
+      (fun state => if state .third then 0 else 1) 1 where
+  independent := independent_runs_of_may_try_one_order records_keep_to_footprint
+    bothDoneOnRecords_reads thirdFirstOnRecords_allowed
+  triesSomething := by
+    intro state move after step
+    by_cases done : state .third
+    · exact ⟨move, after, by simp [thirdFirstOnRecords, done], step⟩
+    · exact ⟨.third, fun record => if record = .third then true else state record,
+        by simp [thirdFirstOnRecords], by simp [records], by simp [records, setRecord, done]⟩
+  deferringEnds := by
+    intro state other next move after isTried stepOther isDeferred _
+    simp only [thirdFirstOnRecords, Bool.or_eq_false_iff] at isDeferred
+    simp only [thirdFirstOnRecords, isDeferred.1, Bool.false_or, beq_iff_eq] at isTried
+    subst isTried
+    obtain ⟨_, step⟩ := stepOther
+    simp only [records, setRecord, isDeferred.1] at step
+    simp at step
+    subst step
+    simp [isDeferred.1]
+  rankBounded := by
+    intro state
+    split <;> omega
 
 end Explorer.Examples

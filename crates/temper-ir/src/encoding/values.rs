@@ -6,7 +6,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::encoding::{Canonical, forms_ascend, read_byte, read_u64, spent, write_u64};
+use crate::encoding::{Canonical, forms_ascend, read_byte, read_u64, spent, write_count};
 //@ use crate::encoding::{
 //@     form_less, highest_first, holds_at, joined, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
 //@     lemma_joined_step, lemma_part_holds, lemma_subrange_join,
@@ -2331,7 +2331,7 @@ pub(crate) fn encode_ty_entries(
     //@ }
     let below = spent(depth.deeper())?;
     //@ assert(((levels - 1) as nat) == below.left());
-    write_u64(list.len() as u64, out);
+    write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
     //@ proof {
@@ -2374,7 +2374,7 @@ pub(crate) fn encode_ty_entries(
         //@     assert(ty_entries_forms(*list)[done as int] == list@[done as int].0.encoded() + ty_form(list@[done as int].1));
         //@     assert(out@ =~= head + joined(ty_entries_forms(*list).take(done + 1)));
         //@ }
-        done += 1;
+        done = done.saturating_add(1);
     }
     //@ assert(ty_entries_forms(*list).take(done as int) =~= ty_entries_forms(*list));
     //@ assert(final(out)@ =~= old(out)@ + ty_entries_form(*list));
@@ -2501,7 +2501,7 @@ pub(crate) fn decode_ty_entries(
         key_from = next;
         key_to = after_key;
         next = after_value;
-        done += 1;
+        done = done.saturating_add(1);
         //@ proof {
         //@     lemma_ty_entries_form(items);
         //@     assert(items@ == before.push(pushed));
@@ -2563,7 +2563,7 @@ pub(crate) fn encode_variant_entries(
     //@ }
     let below = spent(depth.deeper())?;
     //@ assert(((levels - 1) as nat) == below.left());
-    write_u64(list.len() as u64, out);
+    write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
     //@ proof {
@@ -2602,7 +2602,7 @@ pub(crate) fn encode_variant_entries(
         //@     assert(variant_entries_forms(*list)[done as int] == list@[done as int].0.encoded() + ty_option_form(list@[done as int].1));
         //@     assert(out@ =~= head + joined(variant_entries_forms(*list).take(done + 1)));
         //@ }
-        done += 1;
+        done = done.saturating_add(1);
     }
     //@ assert(variant_entries_forms(*list).take(done as int) =~= variant_entries_forms(*list));
     //@ assert(final(out)@ =~= old(out)@ + variant_entries_form(*list));
@@ -2729,7 +2729,7 @@ pub(crate) fn decode_variant_entries(
         key_from = next;
         key_to = after_key;
         next = after_value;
-        done += 1;
+        done = done.saturating_add(1);
         //@ proof {
         //@     lemma_variant_entries_form(items);
         //@     assert(items@ == before.push(pushed));
@@ -2787,7 +2787,7 @@ pub(crate) fn encode_values(list: &Vec<Value>, out: &mut Vec<u8>, depth: DepthLe
     //@ }
     let below = spent(depth.deeper())?;
     //@ assert(((levels - 1) as nat) == below.left());
-    write_u64(list.len() as u64, out);
+    write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
     //@ proof {
@@ -2824,7 +2824,7 @@ pub(crate) fn encode_values(list: &Vec<Value>, out: &mut Vec<u8>, depth: DepthLe
         //@     assert(values_forms(*list)[done as int] == value_form(list@[done as int]));
         //@     assert(out@ =~= head + joined(values_forms(*list).take(done + 1)));
         //@ }
-        done += 1;
+        done = done.saturating_add(1);
     }
     //@ assert(values_forms(*list).take(done as int) =~= values_forms(*list));
     //@ assert(final(out)@ =~= old(out)@ + values_form(*list));
@@ -2925,7 +2925,7 @@ pub(crate) fn decode_values(input: &[u8], at: usize, depth: DepthLeft) -> Result
         //@ let ghost was_at = done as int;
         items.push(item);
         next = after_item;
-        done += 1;
+        done = done.saturating_add(1);
         //@ proof {
         //@     lemma_values_form(items);
         //@     assert(items@ == before.push(pushed));
@@ -2975,7 +2975,7 @@ pub(crate) fn encode_value_set(list: &Vec<Value>, out: &mut Vec<u8>, depth: Dept
     //@ }
     let below = spent(depth.deeper())?;
     //@ assert(((levels - 1) as nat) == below.left());
-    write_u64(list.len() as u64, out);
+    write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
     //@ proof {
@@ -3012,7 +3012,7 @@ pub(crate) fn encode_value_set(list: &Vec<Value>, out: &mut Vec<u8>, depth: Dept
         //@     assert(value_set_forms(*list)[done as int] == value_form(list@[done as int]));
         //@     assert(out@ =~= head + joined(value_set_forms(*list).take(done + 1)));
         //@ }
-        done += 1;
+        done = done.saturating_add(1);
     }
     //@ assert(value_set_forms(*list).take(done as int) =~= value_set_forms(*list));
     //@ assert(final(out)@ =~= old(out)@ + value_set_form(*list));
@@ -3128,7 +3128,7 @@ pub(crate) fn decode_value_set(input: &[u8], at: usize, depth: DepthLeft) -> Res
         key_from = next;
         key_to = after_item;
         next = after_item;
-        done += 1;
+        done = done.saturating_add(1);
         //@ proof {
         //@     lemma_value_set_form(items);
         //@     assert(items@ == before.push(pushed));
@@ -3190,7 +3190,7 @@ pub(crate) fn encode_value_entries(
     //@ }
     let below = spent(depth.deeper())?;
     //@ assert(((levels - 1) as nat) == below.left());
-    write_u64(list.len() as u64, out);
+    write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
     //@ proof {
@@ -3229,7 +3229,7 @@ pub(crate) fn encode_value_entries(
         //@     assert(value_entries_forms(*list)[done as int] == list@[done as int].0.encoded() + value_form(list@[done as int].1));
         //@     assert(out@ =~= head + joined(value_entries_forms(*list).take(done + 1)));
         //@ }
-        done += 1;
+        done = done.saturating_add(1);
     }
     //@ assert(value_entries_forms(*list).take(done as int) =~= value_entries_forms(*list));
     //@ assert(final(out)@ =~= old(out)@ + value_entries_form(*list));
@@ -3356,7 +3356,7 @@ pub(crate) fn decode_value_entries(
         key_from = next;
         key_to = after_key;
         next = after_value;
-        done += 1;
+        done = done.saturating_add(1);
         //@ proof {
         //@     lemma_value_entries_form(items);
         //@     assert(items@ == before.push(pushed));
@@ -3418,7 +3418,7 @@ pub(crate) fn encode_value_pairs(
     //@ }
     let below = spent(depth.deeper())?;
     //@ assert(((levels - 1) as nat) == below.left());
-    write_u64(list.len() as u64, out);
+    write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
     //@ proof {
@@ -3457,7 +3457,7 @@ pub(crate) fn encode_value_pairs(
         //@     assert(value_pairs_forms(*list)[done as int] == value_form(list@[done as int].0) + value_form(list@[done as int].1));
         //@     assert(out@ =~= head + joined(value_pairs_forms(*list).take(done + 1)));
         //@ }
-        done += 1;
+        done = done.saturating_add(1);
     }
     //@ assert(value_pairs_forms(*list).take(done as int) =~= value_pairs_forms(*list));
     //@ assert(final(out)@ =~= old(out)@ + value_pairs_form(*list));
@@ -3584,7 +3584,7 @@ pub(crate) fn decode_value_pairs(
         key_from = next;
         key_to = after_key;
         next = after_value;
-        done += 1;
+        done = done.saturating_add(1);
         //@ proof {
         //@     lemma_value_pairs_form(items);
         //@     assert(items@ == before.push(pushed));
@@ -3677,29 +3677,33 @@ impl Canonical for Blob {
 
 impl Canonical for Type {
     //@ open spec fn encoded(&self) -> Seq<u8> { ty_form(*self) }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { ty_ok(*self, levels) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { levels > 0 && ty_ok(*self, (levels - 1) as nat) }
     //@ open spec fn same(&self, other: &Self) -> bool { ty_same(*self, *other) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
-        encode_ty(self, out, depth)
+        let below = spent(depth.deeper())?;
+        encode_ty(self, out, below.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_ty(input, at, depth)
+        let below = spent(depth.deeper())?;
+        decode_ty(input, at, below.child())
     }
 }
 
 impl Canonical for Value {
     //@ open spec fn encoded(&self) -> Seq<u8> { value_form(*self) }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { value_ok(*self, levels) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { levels > 0 && value_ok(*self, (levels - 1) as nat) }
     //@ open spec fn same(&self, other: &Self) -> bool { value_same(*self, *other) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
-        encode_value(self, out, depth)
+        let below = spent(depth.deeper())?;
+        encode_value(self, out, below.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_value(input, at, depth)
+        let below = spent(depth.deeper())?;
+        decode_value(input, at, below.child())
     }
 }
 

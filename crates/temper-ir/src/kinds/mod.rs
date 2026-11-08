@@ -130,7 +130,7 @@ pub struct Sentence(pub Text);
 
 impl Sentence {
     pub fn is_blank(&self) -> bool {
-        self.0.trim().is_empty()
+        self.0.as_str().trim().is_empty()
     }
 }
 

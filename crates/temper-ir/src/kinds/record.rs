@@ -3,6 +3,9 @@
 
 use alloc::vec::Vec;
 
+use crate::ids::ActionName;
+use crate::kinds::Sentence;
+use crate::limits::Milliseconds;
 use crate::sorted::SortedMap;
 use crate::values::{Name, Type, Value};
 //@ use vstd::prelude::*;
@@ -17,6 +20,8 @@ pub struct Record {
     /// The mark that says which field is the status: a payload-free sum. A status no action leaves is
     /// final.
     pub status: Name,
+    /// The one sentence a status may carry, kept in the IR and read by no rule.
+    pub status_sentences: SortedMap<Name, Sentence>,
     /// Named sets of statuses, kept for the sheet.
     pub superstates: Vec<Superstate>,
     /// Its unique keys, enforced with a typed conflict, each value held by the kernel-run registry
@@ -40,6 +45,32 @@ pub struct Field {
     /// What a record that has no value for this field starts with: a new version's new field
     /// (S-EVOLVE-02), or a first move that sets no value.
     pub initial: Option<Value>,
+    /// For a list, the list of users of this record whose matching element owns each element, each
+    /// removed one at a time (S-LOG-08).
+    pub elements_owned_by: Option<Name>,
+    pub third_party: Option<ThirdParty>,
+    pub short_lived: Option<ShortLived>,
+    /// The one sentence a field may carry, kept in the IR and read by no rule.
+    pub sentence: Option<Sentence>,
+}
+
+/// A third party's value, sealed under a key of its own record, which the record's owner or a named
+/// move can destroy (S-LOG-08). The loader refuses one that names neither.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThirdParty {
+    /// The user field of this record that holds its owner.
+    pub owner: Option<Name>,
+    /// The action of this record type that destroys the key.
+    pub destroyed_by: Option<ActionName>,
+}
+
+/// A value sealed under a key a later move or a stated expiry destroys, with no columnar copy, whose
+/// history shows only that it changed. The loader refuses one that names neither.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortLived {
+    /// The action of this record type that destroys the key.
+    pub destroyed_by: Option<ActionName>,
+    pub expires_after: Option<Milliseconds>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

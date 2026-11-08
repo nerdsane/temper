@@ -12,3 +12,5 @@ pub mod schema;
 pub mod scope;
 pub mod sorted;
 pub mod values;
+pub mod verdict_record;
+pub mod views;

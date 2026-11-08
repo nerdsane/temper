@@ -1,0 +1,196 @@
+//! What a search costs, as B-04 counts it: bytes per explored state, read from the real heap, and
+//! executed instructions per generated state, beside Stateright's on the same protocol.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::fs::File;
+use std::io::Read;
+use std::os::fd::{FromRawFd, RawFd};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use temper_check::explorer::search::{Shortcut, search};
+use temper_step::explore::{Instance, RecordSlots};
+
+use crate::compare::{Log, no_limits};
+use crate::fixtures::registry::Registry;
+use crate::reference;
+
+/// Counts what is on the heap, so that no report can understate it.
+pub struct CountingAllocator;
+
+static ON_THE_HEAP: AtomicUsize = AtomicUsize::new(0);
+static HIGHEST: AtomicUsize = AtomicUsize::new(0);
+
+fn note_more(bytes: usize) {
+    let now = ON_THE_HEAP.fetch_add(bytes, Ordering::Relaxed) + bytes;
+    HIGHEST.fetch_max(now, Ordering::Relaxed);
+}
+
+// SAFETY: every call goes straight to the system allocator with the arguments it was given.
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        note_more(layout.size());
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        ON_THE_HEAP.fetch_sub(layout.size(), Ordering::Relaxed);
+        unsafe { System.dealloc(pointer, layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        note_more(layout.size());
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if new_size >= layout.size() {
+            note_more(new_size - layout.size());
+        } else {
+            ON_THE_HEAP.fetch_sub(layout.size() - new_size, Ordering::Relaxed);
+        }
+        unsafe { System.realloc(pointer, layout, new_size) }
+    }
+}
+
+/// What `work` adds to the heap at its highest, with what it returns still held.
+pub fn heap_during<T>(work: impl FnOnce() -> T) -> (T, u64) {
+    let before = ON_THE_HEAP.load(Ordering::Relaxed);
+    HIGHEST.store(before, Ordering::Relaxed);
+    let result = work();
+    let highest = HIGHEST.load(Ordering::Relaxed);
+    (result, highest.saturating_sub(before) as u64)
+}
+
+/// The protocol both are counted on: the registry with more records than a rule asks for, so that
+/// start-up is lost in the search.
+const RECORDS_FOR_THE_COUNT: usize = 8;
+
+fn count_instance() -> Instance<i64> {
+    Instance {
+        records: vec![RecordSlots {
+            record_type: 0,
+            first_slot: 0,
+            count: RECORDS_FOR_THE_COUNT,
+        }],
+        inputs: Vec::new(),
+    }
+}
+
+/// What `perf_event_open` takes, in the size kernels have known since Linux 4.8.
+#[repr(C)]
+#[derive(Default)]
+struct PerfEventAttr {
+    kind: u32,
+    size: u32,
+    config: u64,
+    sample_period: u64,
+    sample_type: u64,
+    read_format: u64,
+    flags: u64,
+    wakeup_events: u32,
+    bp_type: u32,
+    config1: u64,
+    config2: u64,
+    branch_sample_type: u64,
+    sample_regs_user: u64,
+    sample_stack_user: u32,
+    clockid: i32,
+    sample_regs_intr: u64,
+    aux_watermark: u32,
+    sample_max_stack: u16,
+    reserved: u16,
+}
+
+const PERF_EVENT_OPEN: i64 = 298;
+const HARDWARE: u32 = 0;
+const INSTRUCTIONS: u64 = 1;
+/// Follow threads this one starts, and leave out the kernel and the hypervisor.
+const INHERIT_USER_ONLY: u64 = (1 << 1) | (1 << 5) | (1 << 6);
+
+unsafe extern "C" {
+    fn syscall(number: i64, ...) -> i64;
+}
+
+/// What the kernel answers when this machine has no such counter, as on a VM: `ENOENT`, `ENODEV` and
+/// `EOPNOTSUPP`. Being refused the counter, by `perf_event_paranoid` say, is another matter.
+const NO_SUCH_COUNTER: [i32; 3] = [2, 19, 95];
+
+/// Whether this machine can count instructions at all.
+pub fn has_instruction_counter() -> Result<bool, String> {
+    match instruction_counter() {
+        Ok(_) => Ok(true),
+        Err(e) if e.raw_os_error().is_some_and(|code| NO_SUCH_COUNTER.contains(&code)) => Ok(false),
+        Err(e) => Err(format!("perf_event_open: {e}")),
+    }
+}
+
+/// A counter of the instructions this process executes from here on in user code, its threads included.
+fn instruction_counter() -> std::io::Result<File> {
+    let attr = PerfEventAttr {
+        kind: HARDWARE,
+        size: size_of::<PerfEventAttr>() as u32,
+        config: INSTRUCTIONS,
+        flags: INHERIT_USER_ONLY,
+        ..Default::default()
+    };
+    let this_process: i64 = 0;
+    let any_cpu: i64 = -1;
+    let no_group: i64 = -1;
+    let no_flags: u64 = 0;
+    // SAFETY: the kernel reads the attribute, whose size it is told, during the call and keeps nothing.
+    let fd = unsafe {
+        syscall(
+            PERF_EVENT_OPEN,
+            &attr as *const PerfEventAttr,
+            this_process,
+            any_cpu,
+            no_group,
+            no_flags,
+        )
+    };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the kernel just gave this descriptor to this process, and nothing else holds it.
+    Ok(unsafe { File::from_raw_fd(fd as RawFd) })
+}
+
+/// The instructions `work` executes in user code, its threads included.
+fn instructions_during<T>(work: impl FnOnce() -> T) -> Result<(T, u64), String> {
+    let mut counter = instruction_counter().map_err(|e| format!("perf_event_open: {e}"))?;
+    let result = work();
+    let mut count = [0; 8];
+    counter
+        .read_exact(&mut count)
+        .map_err(|e| format!("reading the instruction count: {e}"))?;
+    Ok((result, u64::from_ne_bytes(count)))
+}
+
+/// B-04's measure, on the gate: the explorer must beat Stateright on the same protocol, and both must
+/// reach the same states, so neither gets there by doing less.
+pub fn compare_instructions(log: &mut Log) -> Result<(), String> {
+    let instance = count_instance();
+    let (report, ours) =
+        instructions_during(|| search(&Registry, &instance, None, Shortcut::None, &no_limits()).report)?;
+    let ((their_generated, their_states), theirs) = instructions_during(|| reference::run_only(Registry, &instance))?;
+    let per_generated = |instructions: u64, generated: u64| instructions / generated.max(1);
+    let (our_rate, their_rate) = (
+        per_generated(ours, report.generated),
+        per_generated(theirs, their_generated as u64),
+    );
+    log.check(
+        report.states == their_states as u64,
+        format!(
+            "the registry with {RECORDS_FOR_THE_COUNT} records: the explorer and Stateright reach {} and {their_states} states",
+            report.states
+        ),
+    );
+    log.check(
+        our_rate < their_rate,
+        format!(
+            "the explorer's {our_rate} instructions per generated state, on {}, beat Stateright's {their_rate}, on {their_generated}",
+            report.generated
+        ),
+    );
+    Ok(())
+}

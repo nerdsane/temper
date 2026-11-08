@@ -2,7 +2,7 @@ wrong: states after a step are stored without being put in canonical form
 must-break: step_canonically
 --- a/Explorer/Symmetry.lean
 +++ b/Explorer/Symmetry.lean
-@@ -30,5 +30,5 @@
+@@ -34,5 +34,5 @@
    initial := sys.initial.map canon
    moves := sys.moves
 -  step state move := (sys.step state move).map canon

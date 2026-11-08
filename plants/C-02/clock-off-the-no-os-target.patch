@@ -2,11 +2,10 @@ check: 40-core-build
 why: no_std holds only on the no-OS target, and every hosted build reads the OS clock through a macro given std.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
-index 23374ed..a0f4ce2 100644
+index 7f3bb74..a3a432e 100644
 --- a/crates/temper-step/src/lib.rs
 +++ b/crates/temper-step/src/lib.rs
-@@ -1,2 +1,14 @@
- //! The one interpreter of the transition table, written once over a value trait.
+@@ -12,2 +12,14 @@
 -#![no_std]
 +#![cfg_attr(target_os = "none", no_std)]
 +
@@ -21,3 +20,4 @@ index 23374ed..a0f4ce2 100644
 +    };
 +}
 +through!(std);
+ 

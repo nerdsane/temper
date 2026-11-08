@@ -33,6 +33,8 @@ pub struct Action {
     pub follow_ons: Vec<FollowOn>,
     /// May another app message this action (S-TENANT-02)? Off unless the spec says so.
     pub published: bool,
+    /// The one sentence an action may carry, kept in the IR and read by no rule.
+    pub sentence: Option<Sentence>,
 }
 
 /// Where a move of this action may start.

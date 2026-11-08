@@ -59,6 +59,10 @@ pub enum Problem {
     StatusNotPayloadFree(Name),
     /// A personal field names an owner that is not a user field.
     PersonalOwnerNotAUser(Name),
+    /// A list's element owners are not a list of users, or the field they own is no list.
+    ElementOwnersNotListsOfUsers(Name),
+    /// A sealed field names nothing that can destroy its key.
+    NothingDestroysItsKey(Name),
     /// An alternate id with no field.
     EmptyAlternateId(Name),
     /// A record type owns itself, by any number of steps.
@@ -257,23 +261,31 @@ impl<'a> Site<'a> {
         refuse(self.kind, self.within, problem)
     }
 
-    fn check_table(&self, record: &Name) -> Result<(), LoaderRefusal> {
-        must_declare(self.app.record(record).is_some(), self.kind, self.within, record)?;
-        let allowed = match self.tables {
+    fn tables_reach(&self, record: &Name) -> bool {
+        match self.tables {
             Tables::None => false,
             Tables::GroupOf(root) => self.app.same_group(root, record),
             Tables::Any => true,
-        };
-        if allowed {
+        }
+    }
+
+    fn check_table(&self, record: &Name) -> Result<(), LoaderRefusal> {
+        must_declare(self.app.record(record).is_some(), self.kind, self.within, record)?;
+        if self.tables_reach(record) {
             Ok(())
         } else {
             self.refuse(Problem::OutsideItsActor(record.clone()))
         }
     }
 
+    /// A field read is held to the same actor as a table read, since a reference can hold a record of
+    /// any type. Where no table is in reach, only the one record `This` reads is.
     fn check_field(&self, record: &Name, field: &Name) -> Result<(), LoaderRefusal> {
         let declared = self.app.record(record);
         must_declare(declared.is_some(), self.kind, self.within, record)?;
+        if self.this != Some(record) && !self.tables_reach(record) {
+            return self.refuse(Problem::OutsideItsActor(record.clone()));
+        }
         if !self.reads_old_version {
             let has_field = declared.is_some_and(|found| found.field(field).is_some());
             must_declare(has_field, self.kind, self.within, field)?;
@@ -658,6 +670,46 @@ fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), Lo
             Problem::PersonalOwnerNotAUser(owner.clone()),
         )?;
     }
+    if let Some(owners) = &field.elements_owned_by {
+        let Some(owners_field) = record.field(owners) else {
+            return refuse(kind, &record.name, Problem::Undeclared(owners.clone()));
+        };
+        let both_lists =
+            matches!(&field.ty, Type::List(_)) && matches!(&owners_field.ty, Type::List(item) if **item == Type::User);
+        refuse_if(
+            !both_lists,
+            kind,
+            &record.name,
+            Problem::ElementOwnersNotListsOfUsers(owners.clone()),
+        )?;
+    }
+    if let Some(third_party) = &field.third_party {
+        check_destroyed_by(
+            app,
+            record,
+            field,
+            third_party.owner.is_some(),
+            &third_party.destroyed_by,
+        )?;
+        if let Some(owner) = &third_party.owner {
+            let Some(owner_field) = record.field(owner) else {
+                return refuse(kind, &record.name, Problem::Undeclared(owner.clone()));
+            };
+            refuse_if(
+                owner_field.ty != Type::User,
+                kind,
+                &record.name,
+                Problem::PersonalOwnerNotAUser(owner.clone()),
+            )?;
+        }
+    }
+    if let Some(short_lived) = &field.short_lived {
+        let expires = short_lived.expires_after.is_some();
+        check_destroyed_by(app, record, field, expires, &short_lived.destroyed_by)?;
+    }
+    if let Some(sentence) = &field.sentence {
+        must_have_sentence(sentence.is_blank(), kind, &record.name)?;
+    }
     if let Some(initial) = &field.initial {
         let fits = initial.conforms_to(&field.ty, DepthLeft::of(RECURSION));
         match fits {
@@ -667,6 +719,34 @@ fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), Lo
         }
     }
     Ok(())
+}
+
+/// A sealed field's key has something that destroys it, and a move that does is one of this record's.
+fn check_destroyed_by(
+    app: &App,
+    record: &Record,
+    field: &Field,
+    destroyed_otherwise: bool,
+    destroyed_by: &Option<ActionName>,
+) -> Result<(), LoaderRefusal> {
+    let kind = Kind::Record;
+    let Some(action) = destroyed_by else {
+        return refuse_if(
+            !destroyed_otherwise,
+            kind,
+            &record.name,
+            Problem::NothingDestroysItsKey(field.name.clone()),
+        );
+    };
+    let Some(declared) = app.action(action) else {
+        return refuse(kind, &record.name, Problem::Undeclared(action.declared()));
+    };
+    refuse_if(
+        declared.record != record.name,
+        kind,
+        &record.name,
+        Problem::ActionOfAnotherRecord(action.declared()),
+    )
 }
 
 fn check_status(record: &Record) -> Result<(), LoaderRefusal> {
@@ -679,7 +759,13 @@ fn check_status(record: &Record) -> Result<(), LoaderRefusal> {
         kind,
         &record.name,
         Problem::StatusNotPayloadFree(record.status.clone()),
-    )
+    )?;
+    for (named, sentence) in &record.status_sentences {
+        let declared = record.statuses().is_some_and(|statuses| statuses.contains_key(named));
+        must_declare(declared, kind, &record.name, named)?;
+        must_have_sentence(sentence.is_blank(), kind, &record.name)?;
+    }
+    Ok(())
 }
 
 fn check_owner(app: &App, record: &Record) -> Result<(), LoaderRefusal> {
@@ -724,6 +810,9 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
         let Some(record) = app.record(&action.record) else {
             return refuse(kind, &action.name, Problem::Undeclared(action.record.clone()));
         };
+        if let Some(sentence) = &action.sentence {
+            must_have_sentence(sentence.is_blank(), kind, &action.name)?;
+        }
         check_sources(action, record)?;
         check_input_schema(app, action, record)?;
         let within = action.name.declared();
@@ -1014,7 +1103,8 @@ fn check_same_actor_action(app: &App, action: &Action, target: &ActionName) -> R
     )
 }
 
-/// A follow-on gives exactly the keys a caller would: its target's schema is as closed for it.
+/// A follow-on gives exactly the keys a caller would, so it may leave out an optional one: its target's
+/// schema is as closed for it.
 fn check_action_input(
     app: &App,
     action: &Action,
@@ -1038,7 +1128,9 @@ fn check_action_input(
     }
     for key in &declared.input.keys {
         refuse_if(
-            matches!(key.source, InputSource::Caller) && !input.contains_key(&key.name),
+            matches!(key.source, InputSource::Caller)
+                && !input.contains_key(&key.name)
+                && key.ty.left_out_value().is_none(),
             kind,
             &action.name,
             Problem::FollowOnLeavesKeyOut(key.name.clone()),
@@ -1214,7 +1306,7 @@ fn check_app_message(app: &App, action: &Action, message: &AppMessage) -> Result
     }
     for key in &published.keys {
         refuse_if(
-            !message.input.contains_key(&key.name),
+            !message.input.contains_key(&key.name) && key.ty.left_out_value().is_none(),
             kind,
             &action.name,
             Problem::FollowOnLeavesKeyOut(key.name.clone()),
@@ -1259,37 +1351,40 @@ fn check_destination(destination: &Destination, ceilings: &Ceilings) -> Result<(
         name,
         Problem::DeadlineOverCeiling,
     )?;
+    refuse_if(
+        destination.keeps_keys_for.is_some() && !destination.honours_keys,
+        kind,
+        name,
+        Problem::KeepsKeysItDoesNotHonour,
+    )?;
+    let query_is_plain = destination
+        .status_query
+        .as_ref()
+        .is_none_or(|query| is_plain_path(&query.path));
+    refuse_if(!query_is_plain, kind, name, Problem::PathPrefixNotFixed)?;
     match &destination.reach {
         Reach::ConnectionService { .. } => Ok(()),
         Reach::Endpoint(endpoint) => check_endpoint(name, endpoint),
     }
 }
 
+/// A path that starts at the root and says nothing but a path.
+fn is_plain_path(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.contains(['?', '#', '\\'])
+        && !path.split('/').any(|segment| segment == "." || segment == "..")
+}
+
 fn check_endpoint(name: &Name, endpoint: &Endpoint) -> Result<(), LoaderRefusal> {
     let kind = Kind::Door;
-    refuse_if(
-        endpoint.keeps_keys_for.is_some() && !endpoint.honours_keys,
-        kind,
-        name,
-        Problem::KeepsKeysItDoesNotHonour,
-    )?;
     let host_is_fixed = !endpoint.host.is_empty()
         && endpoint
             .host
             .chars()
             .all(|part| part.is_ascii_alphanumeric() || part == '.' || part == '-');
     refuse_if(!host_is_fixed, kind, name, Problem::HostNotFixed)?;
-    let is_plain_path = |path: &str| {
-        path.starts_with('/')
-            && !path.contains(['?', '#', '\\'])
-            && !path.split('/').any(|segment| segment == "." || segment == "..")
-    };
-    let query_is_plain = endpoint
-        .status_query
-        .as_ref()
-        .is_none_or(|query| is_plain_path(&query.path));
     refuse_if(
-        !is_plain_path(&endpoint.path_prefix) || !query_is_plain,
+        !is_plain_path(&endpoint.path_prefix),
         kind,
         name,
         Problem::PathPrefixNotFixed,

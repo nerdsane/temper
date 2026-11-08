@@ -54,7 +54,7 @@ pub(crate) fn name_text(text: &[u8], reading: &'static str) -> Result<Vec<u8>, I
             _ => return Err(InputError::Malformed { reading }),
         }
         //@ assert(copy@ =~= text@.take(done + 1));
-        done += 1;
+        done = done.saturating_add(1);
     }
     if done == 0 {
         return Err(InputError::Malformed { reading });

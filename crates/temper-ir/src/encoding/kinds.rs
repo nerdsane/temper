@@ -21,7 +21,7 @@ use crate::kinds::policy::{
     ActionRef, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
 };
 use crate::kinds::principal::{CallerKind, Cause};
-use crate::kinds::record::{AlternateId, Field, Record, Stamp, Superstate};
+use crate::kinds::record::{AlternateId, Field, Record, ShortLived, Stamp, Superstate, ThirdParty};
 use crate::kinds::rule::{HelperFact, ProofStep, Rule, RuleForm};
 use crate::kinds::timer::{Timer, TimerWhen};
 use crate::kinds::{App, BundleLimit, Sentence};
@@ -167,20 +167,82 @@ impl Canonical for AlternateId {
     }
 }
 
-impl Canonical for Field {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields3(self.name, self.ty, self.index) + fields3(self.server_derived, self.personal_to, self.initial) }
+impl Canonical for ThirdParty {
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields2(self.owner, self.destroyed_by) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.ty.is_value((levels - 2) as nat) && self.index.is_value((levels - 2) as nat) && self.server_derived.is_value((levels - 2) as nat) && self.personal_to.is_value((levels - 2) as nat) && self.initial.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.owner.is_value((levels - 2) as nat) && self.destroyed_by.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.ty.same(&other.ty) && self.index.same(&other.index) && self.server_derived.same(&other.server_derived) && self.personal_to.same(&other.personal_to) && self.initial.same(&other.initial) }
+    //@ open spec fn same(&self, other: &Self) -> bool { self.owner.same(&other.owner) && self.destroyed_by.same(&other.destroyed_by) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
-        write3(&self.name, &self.ty, &self.index, out, below.child())?;
-        write3(
+        write2(&self.owner, &self.destroyed_by, out, below.child())
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let below = spent(depth.deeper())?;
+        let ((got_owner, got_destroyed_by), next) =
+            read2::<Option<Name>, Option<ActionName>>(input, at, below.child())?;
+        Ok((
+            ThirdParty {
+                owner: got_owner,
+                destroyed_by: got_destroyed_by,
+            },
+            next,
+        ))
+    }
+}
+
+impl Canonical for ShortLived {
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields2(self.destroyed_by, self.expires_after) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool {
+    //@     levels > 1 && self.destroyed_by.is_value((levels - 2) as nat) && self.expires_after.is_value((levels - 2) as nat)
+    //@ }
+    //@ open spec fn same(&self, other: &Self) -> bool { self.destroyed_by.same(&other.destroyed_by) && self.expires_after.same(&other.expires_after) }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = spent(depth.deeper())?;
+        write2(&self.destroyed_by, &self.expires_after, out, below.child())
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let below = spent(depth.deeper())?;
+        let ((got_destroyed_by, got_expires_after), next) =
+            read2::<Option<ActionName>, Option<Milliseconds>>(input, at, below.child())?;
+        Ok((
+            ShortLived {
+                destroyed_by: got_destroyed_by,
+                expires_after: got_expires_after,
+            },
+            next,
+        ))
+    }
+}
+
+impl Canonical for Field {
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.name, self.ty, self.index, self.server_derived, self.personal_to) + fields5(self.initial, self.elements_owned_by, self.third_party, self.short_lived, self.sentence) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool {
+    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.ty.is_value((levels - 2) as nat) && self.index.is_value((levels - 2) as nat) && self.server_derived.is_value((levels - 2) as nat) && self.personal_to.is_value((levels - 2) as nat) && self.initial.is_value((levels - 2) as nat) && self.elements_owned_by.is_value((levels - 2) as nat) && self.third_party.is_value((levels - 2) as nat) && self.short_lived.is_value((levels - 2) as nat) && self.sentence.is_value((levels - 2) as nat)
+    //@ }
+    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.ty.same(&other.ty) && self.index.same(&other.index) && self.server_derived.same(&other.server_derived) && self.personal_to.same(&other.personal_to) && self.initial.same(&other.initial) && self.elements_owned_by.same(&other.elements_owned_by) && self.third_party.same(&other.third_party) && self.short_lived.same(&other.short_lived) && self.sentence.same(&other.sentence) }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = spent(depth.deeper())?;
+        write5(
+            &self.name,
+            &self.ty,
+            &self.index,
             &self.server_derived,
             &self.personal_to,
+            out,
+            below.child(),
+        )?;
+        write5(
             &self.initial,
+            &self.elements_owned_by,
+            &self.third_party,
+            &self.short_lived,
+            &self.sentence,
             out,
             below.child(),
         )?;
@@ -191,9 +253,14 @@ impl Canonical for Field {
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         //@ broadcast use lemma_holds_at_both;
         let below = spent(depth.deeper())?;
-        let ((got_name, got_ty, got_index), n1) = read3::<Name, Type, bool>(input, at, below.child())?;
-        let ((got_server_derived, got_personal_to, got_initial), next) =
-            read3::<bool, Option<Name>, Option<Value>>(input, n1, below.child())?;
+        let ((got_name, got_ty, got_index, got_server_derived, got_personal_to), n1) =
+            read5::<Name, Type, bool, bool, Option<Name>>(input, at, below.child())?;
+        let ((got_initial, got_elements_owned_by, got_third_party, got_short_lived, got_sentence), next) =
+            read5::<Option<Value>, Option<Name>, Option<ThirdParty>, Option<ShortLived>, Option<Sentence>>(
+                input,
+                n1,
+                below.child(),
+            )?;
         //@ proof { lemma_subrange_join(input@, at as int, n1 as int, next as int); }
         Ok((
             Field {
@@ -203,6 +270,10 @@ impl Canonical for Field {
                 server_derived: got_server_derived,
                 personal_to: got_personal_to,
                 initial: got_initial,
+                elements_owned_by: got_elements_owned_by,
+                third_party: got_third_party,
+                short_lived: got_short_lived,
+                sentence: got_sentence,
             },
             next,
         ))
@@ -210,15 +281,22 @@ impl Canonical for Field {
 }
 
 impl Canonical for Record {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields3(self.name, self.fields, self.status) + fields3(self.superstates, self.alternate_ids, self.parent) }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields4(self.name, self.fields, self.status, self.status_sentences) + fields3(self.superstates, self.alternate_ids, self.parent) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.fields.is_value((levels - 2) as nat) && self.status.is_value((levels - 2) as nat) && self.superstates.is_value((levels - 2) as nat) && self.alternate_ids.is_value((levels - 2) as nat) && self.parent.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.fields.is_value((levels - 2) as nat) && self.status.is_value((levels - 2) as nat) && self.status_sentences.is_value((levels - 2) as nat) && self.superstates.is_value((levels - 2) as nat) && self.alternate_ids.is_value((levels - 2) as nat) && self.parent.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.fields.same(&other.fields) && self.status.same(&other.status) && self.superstates.same(&other.superstates) && self.alternate_ids.same(&other.alternate_ids) && self.parent.same(&other.parent) }
+    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.fields.same(&other.fields) && self.status.same(&other.status) && self.status_sentences.same(&other.status_sentences) && self.superstates.same(&other.superstates) && self.alternate_ids.same(&other.alternate_ids) && self.parent.same(&other.parent) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
-        write3(&self.name, &self.fields, &self.status, out, below.child())?;
+        write4(
+            &self.name,
+            &self.fields,
+            &self.status,
+            &self.status_sentences,
+            out,
+            below.child(),
+        )?;
         write3(&self.superstates, &self.alternate_ids, &self.parent, out, below.child())?;
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
         Ok(())
@@ -227,7 +305,8 @@ impl Canonical for Record {
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         //@ broadcast use lemma_holds_at_both;
         let below = spent(depth.deeper())?;
-        let ((got_name, got_fields, got_status), n1) = read3::<Name, Vec<Field>, Name>(input, at, below.child())?;
+        let ((got_name, got_fields, got_status, got_status_sentences), n1) =
+            read4::<Name, Vec<Field>, Name, SortedMap<Name, Sentence>>(input, at, below.child())?;
         let ((got_superstates, got_alternate_ids, got_parent), next) =
             read3::<Vec<Superstate>, Vec<AlternateId>, Option<Name>>(input, n1, below.child())?;
         //@ proof { lemma_subrange_join(input@, at as int, n1 as int, next as int); }
@@ -236,6 +315,7 @@ impl Canonical for Record {
                 name: got_name,
                 fields: got_fields,
                 status: got_status,
+                status_sentences: got_status_sentences,
                 superstates: got_superstates,
                 alternate_ids: got_alternate_ids,
                 parent: got_parent,
@@ -395,20 +475,28 @@ impl Canonical for GrantChange {
 }
 
 impl Canonical for Action {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields4(self.name, self.record, self.sources, self.input) + fields4(self.guard, self.effects, self.follow_ons, self.published) }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.name, self.record, self.sources, self.input, self.guard) + fields4(self.effects, self.follow_ons, self.published, self.sentence) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.record.is_value((levels - 2) as nat) && self.sources.is_value((levels - 2) as nat) && self.input.is_value((levels - 2) as nat) && self.guard.is_value((levels - 2) as nat) && self.effects.is_value((levels - 2) as nat) && self.follow_ons.is_value((levels - 2) as nat) && self.published.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.record.is_value((levels - 2) as nat) && self.sources.is_value((levels - 2) as nat) && self.input.is_value((levels - 2) as nat) && self.guard.is_value((levels - 2) as nat) && self.effects.is_value((levels - 2) as nat) && self.follow_ons.is_value((levels - 2) as nat) && self.published.is_value((levels - 2) as nat) && self.sentence.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.record.same(&other.record) && self.sources.same(&other.sources) && self.input.same(&other.input) && self.guard.same(&other.guard) && self.effects.same(&other.effects) && self.follow_ons.same(&other.follow_ons) && self.published.same(&other.published) }
+    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.record.same(&other.record) && self.sources.same(&other.sources) && self.input.same(&other.input) && self.guard.same(&other.guard) && self.effects.same(&other.effects) && self.follow_ons.same(&other.follow_ons) && self.published.same(&other.published) && self.sentence.same(&other.sentence) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
-        write4(&self.name, &self.record, &self.sources, &self.input, out, below.child())?;
-        write4(
+        write5(
+            &self.name,
+            &self.record,
+            &self.sources,
+            &self.input,
             &self.guard,
+            out,
+            below.child(),
+        )?;
+        write4(
             &self.effects,
             &self.follow_ons,
             &self.published,
+            &self.sentence,
             out,
             below.child(),
         )?;
@@ -419,10 +507,10 @@ impl Canonical for Action {
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         //@ broadcast use lemma_holds_at_both;
         let below = spent(depth.deeper())?;
-        let ((got_name, got_record, got_sources, got_input), n1) =
-            read4::<ActionName, Name, Sources, InputSchema>(input, at, below.child())?;
-        let ((got_guard, got_effects, got_follow_ons, got_published), next) =
-            read4::<Vec<Require>, Vec<Effect>, Vec<FollowOn>, bool>(input, n1, below.child())?;
+        let ((got_name, got_record, got_sources, got_input, got_guard), n1) =
+            read5::<ActionName, Name, Sources, InputSchema, Vec<Require>>(input, at, below.child())?;
+        let ((got_effects, got_follow_ons, got_published, got_sentence), next) =
+            read4::<Vec<Effect>, Vec<FollowOn>, bool, Option<Sentence>>(input, n1, below.child())?;
         //@ proof { lemma_subrange_join(input@, at as int, n1 as int, next as int); }
         Ok((
             Action {
@@ -434,6 +522,7 @@ impl Canonical for Action {
                 effects: got_effects,
                 follow_ons: got_follow_ons,
                 published: got_published,
+                sentence: got_sentence,
             },
             next,
         ))
@@ -796,11 +885,11 @@ impl Canonical for StatusQuery {
 }
 
 impl Canonical for Endpoint {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.scheme, self.host, self.port, self.path_prefix, self.honours_keys) + fields5(self.may_carry_personal_data, self.keeps_keys_for, self.status_query, self.at_most_once, self.streamed) }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.scheme, self.host, self.port, self.path_prefix, self.streamed) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.scheme.is_value((levels - 2) as nat) && self.host.is_value((levels - 2) as nat) && self.port.is_value((levels - 2) as nat) && self.path_prefix.is_value((levels - 2) as nat) && self.honours_keys.is_value((levels - 2) as nat) && self.may_carry_personal_data.is_value((levels - 2) as nat) && self.keeps_keys_for.is_value((levels - 2) as nat) && self.status_query.is_value((levels - 2) as nat) && self.at_most_once.is_value((levels - 2) as nat) && self.streamed.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.scheme.is_value((levels - 2) as nat) && self.host.is_value((levels - 2) as nat) && self.port.is_value((levels - 2) as nat) && self.path_prefix.is_value((levels - 2) as nat) && self.streamed.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.scheme.same(&other.scheme) && self.host.same(&other.host) && self.port.same(&other.port) && self.path_prefix.same(&other.path_prefix) && self.honours_keys.same(&other.honours_keys) && self.may_carry_personal_data.same(&other.may_carry_personal_data) && self.keeps_keys_for.same(&other.keeps_keys_for) && self.status_query.same(&other.status_query) && self.at_most_once.same(&other.at_most_once) && self.streamed.same(&other.streamed) }
+    //@ open spec fn same(&self, other: &Self) -> bool { self.scheme.same(&other.scheme) && self.host.same(&other.host) && self.port.same(&other.port) && self.path_prefix.same(&other.path_prefix) && self.streamed.same(&other.streamed) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -809,16 +898,51 @@ impl Canonical for Endpoint {
             &self.host,
             &self.port,
             &self.path_prefix,
+            &self.streamed,
+            out,
+            below.child(),
+        )
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let below = spent(depth.deeper())?;
+        let ((got_scheme, got_host, got_port, got_path_prefix, got_streamed), next) =
+            read5::<Scheme, Text, u16, Text, Option<StreamDecoder>>(input, at, below.child())?;
+        Ok((
+            Endpoint {
+                scheme: got_scheme,
+                host: got_host,
+                port: got_port,
+                path_prefix: got_path_prefix,
+                streamed: got_streamed,
+            },
+            next,
+        ))
+    }
+}
+
+impl Canonical for Destination {
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields4(self.name, self.deadline, self.honours_keys, self.may_carry_personal_data) + fields4(self.keeps_keys_for, self.status_query, self.at_most_once, self.reach) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool {
+    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.deadline.is_value((levels - 2) as nat) && self.honours_keys.is_value((levels - 2) as nat) && self.may_carry_personal_data.is_value((levels - 2) as nat) && self.keeps_keys_for.is_value((levels - 2) as nat) && self.status_query.is_value((levels - 2) as nat) && self.at_most_once.is_value((levels - 2) as nat) && self.reach.is_value((levels - 2) as nat)
+    //@ }
+    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.deadline.same(&other.deadline) && self.honours_keys.same(&other.honours_keys) && self.may_carry_personal_data.same(&other.may_carry_personal_data) && self.keeps_keys_for.same(&other.keeps_keys_for) && self.status_query.same(&other.status_query) && self.at_most_once.same(&other.at_most_once) && self.reach.same(&other.reach) }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = spent(depth.deeper())?;
+        write4(
+            &self.name,
+            &self.deadline,
             &self.honours_keys,
+            &self.may_carry_personal_data,
             out,
             below.child(),
         )?;
-        write5(
-            &self.may_carry_personal_data,
+        write4(
             &self.keeps_keys_for,
             &self.status_query,
             &self.at_most_once,
-            &self.streamed,
+            &self.reach,
             out,
             below.child(),
         )?;
@@ -829,52 +953,20 @@ impl Canonical for Endpoint {
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         //@ broadcast use lemma_holds_at_both;
         let below = spent(depth.deeper())?;
-        let ((got_scheme, got_host, got_port, got_path_prefix, got_honours_keys), n1) =
-            read5::<Scheme, Text, u16, Text, bool>(input, at, below.child())?;
-        let ((got_may_carry_personal_data, got_keeps_keys_for, got_status_query, got_at_most_once, got_streamed), next) =
-            read5::<bool, Option<Milliseconds>, Option<StatusQuery>, bool, Option<StreamDecoder>>(
-                input,
-                n1,
-                below.child(),
-            )?;
+        let ((got_name, got_deadline, got_honours_keys, got_may_carry_personal_data), n1) =
+            read4::<Name, Milliseconds, bool, bool>(input, at, below.child())?;
+        let ((got_keeps_keys_for, got_status_query, got_at_most_once, got_reach), next) =
+            read4::<Option<Milliseconds>, Option<StatusQuery>, bool, Reach>(input, n1, below.child())?;
         //@ proof { lemma_subrange_join(input@, at as int, n1 as int, next as int); }
         Ok((
-            Endpoint {
-                scheme: got_scheme,
-                host: got_host,
-                port: got_port,
-                path_prefix: got_path_prefix,
+            Destination {
+                name: got_name,
+                deadline: got_deadline,
                 honours_keys: got_honours_keys,
                 may_carry_personal_data: got_may_carry_personal_data,
                 keeps_keys_for: got_keeps_keys_for,
                 status_query: got_status_query,
                 at_most_once: got_at_most_once,
-                streamed: got_streamed,
-            },
-            next,
-        ))
-    }
-}
-
-impl Canonical for Destination {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields3(self.name, self.deadline, self.reach) }
-    //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.deadline.is_value((levels - 2) as nat) && self.reach.is_value((levels - 2) as nat)
-    //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.deadline.same(&other.deadline) && self.reach.same(&other.reach) }
-
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
-        let below = spent(depth.deeper())?;
-        write3(&self.name, &self.deadline, &self.reach, out, below.child())
-    }
-
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        let below = spent(depth.deeper())?;
-        let ((got_name, got_deadline, got_reach), next) = read3::<Name, Milliseconds, Reach>(input, at, below.child())?;
-        Ok((
-            Destination {
-                name: got_name,
-                deadline: got_deadline,
                 reach: got_reach,
             },
             next,

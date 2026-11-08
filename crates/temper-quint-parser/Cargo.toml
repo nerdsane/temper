@@ -1,0 +1,13 @@
+[package]
+name = "temper-quint-parser"
+version = "0.1.0"
+description = "Our own parser for Quint: text to a typed syntax tree, as the pinned Quint's parser reads it"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+temper-ir = { path = "../temper-ir" }
+
+[lints]
+workspace = true

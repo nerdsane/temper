@@ -183,6 +183,15 @@ pub const RECURSION: Limit<Levels> = Limit::new(
     Reason::Resource("a thread's default 2 MiB stack, at up to 16 KiB a level"),
 );
 
+/// How much one move may evaluate over values, counted in the things it touches. A small spec can ask for
+/// far more than its size: a fold that doubles a list or squares an integer takes a node's memory in a few
+/// dozen items.
+pub const MOVE_WORK: Limit<Count> = Limit::new(
+    "evaluation per move",
+    Count(16_777_216),
+    Reason::Attack("a spec whose fold doubles a value until the node runs out of memory"),
+);
+
 impl DepthLeft {
     /// All of a limit's levels, for the outermost call.
     pub const fn of(limit: Limit<Levels>) -> Self {
@@ -192,3 +201,78 @@ impl DepthLeft {
         }
     }
 }
+
+/// How many records of a type one search holds, when its rule mentions the type.
+pub const RECORDS_A_RULE_MENTIONS: Limit<Count> = Limit::new(
+    "records of each type a rule mentions, in one search",
+    Count(2),
+    Reason::Spec("S-VERIFY-04: at least 2 records of each type a rule mentions"),
+);
+
+/// How many records of a type one search holds, when its rule compares records of that type.
+pub const RECORDS_A_RULE_COMPARES: Limit<Count> = Limit::new(
+    "records of a type a rule compares, in one search",
+    Count(3),
+    Reason::Spec("S-VERIFY-04: 3 when the rule compares records of one type"),
+);
+
+/// How many records of a type one search holds, when only messages connect it to what the rule names.
+pub const RECORDS_MESSAGES_CONNECT: Limit<Count> = Limit::new(
+    "records of a type connected by messages to what a rule names, in one search",
+    Count(1),
+    Reason::Spec("S-VERIFY-04: 1 record of every other type connected by messages"),
+);
+
+/// What one explored state may cost. A search that reaches this per state has run out of its budget.
+pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
+    "bytes per explored state",
+    Bytes(12_700),
+    Reason::Spec("B-04: bytes per explored state below v1's 12.7 KB"),
+);
+
+/// How many renamings of a state the search tries to find its one canonical form. It takes as many as
+/// the types' records can be ordered in, three records in each of three types here. A rule that needs
+/// more leaves the types past this unrenamed, which only costs states, and its report prints which.
+pub const RENAMINGS_PER_STATE: Limit<Count> = Limit::new(
+    "renamings tried per generated state",
+    Count(216),
+    Reason::Attack("a rule naming many record types, to make its renamings the product of their factorials"),
+);
+
+/// How many terms a polynomial may have while the checker normalizes one. Each product of sums multiplies
+/// what it holds, so without this a short proof text could ask for more terms than the machine has room.
+pub const POLYNOMIAL_TERMS: Limit<Count> = Limit::new(
+    "terms of one polynomial in a proof step",
+    Count(4096),
+    Reason::Attack("a proof whose products of sums grow a polynomial exponentially"),
+);
+
+/// How many nodes one term of a proof may have, written out in full. The arena shares what repeats, so a
+/// few lines of `let` can name a term whose full form has more nodes than there are atoms, and a walk over
+/// a term costs its full form.
+pub const TERM_NODES: Limit<Count> = Limit::new(
+    "nodes of one term in a proof, written out in full",
+    Count(1_048_576),
+    Reason::Attack("a proof that shares a term with itself until walking it would never end"),
+);
+
+/// How much work cvc5 may spend on one question, in its own deterministic resource count and never a clock.
+pub const CVC5_WORK: Limit<Count> = Limit::new(
+    "cvc5 resource units per question",
+    Count(2_000_000),
+    Reason::Attack("a question built to keep a solver working forever, which would hold the install gate"),
+);
+
+/// How much work Z3 may spend on a second opinion, in its own deterministic resource count.
+pub const Z3_WORK: Limit<Count> = Limit::new(
+    "z3 resource units per question",
+    Count(5_000_000),
+    Reason::Attack("a question built to keep a solver working forever, which would hold the install gate"),
+);
+
+/// What a question gets that asks to see what running out does, so that it does.
+pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
+    "resource units of a question that asks to run out",
+    Count(5),
+    Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
+);

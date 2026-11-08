@@ -276,7 +276,7 @@ impl From<String> for Text {
 
 impl fmt::Debug for Text {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self.as_str(), out)
+        out.write_str(self.as_str())
     }
 }
 
@@ -294,6 +294,13 @@ impl Name {
     }
 }
 
+/// A name reads the same as the text it was parsed from.
+impl PartialEq<str> for Name {
+    fn eq(&self, text: &str) -> bool {
+        self.as_str() == text
+    }
+}
+
 impl From<&crate::ids::ActionName> for Name {
     /// An action named where any declaration can be, as in a loader's refusal. Both hold the same bytes
     /// by the same rule, and no text goes through a string operation on the way.
@@ -306,7 +313,7 @@ impl From<&crate::ids::ActionName> for Name {
 
 impl fmt::Debug for Name {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.debug_tuple("Name").field(&self.as_str()).finish()
+        out.write_str(self.as_str())
     }
 }
 
@@ -341,8 +348,7 @@ impl Int {
     /// The one store encoding (S-IR-04): a sign byte, 0 for zero and above and 1 below zero, then the
     /// magnitude's bytes.
     pub fn to_store_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(self.magnitude.len().saturating_add(1));
-        bytes.push(u8::from(self.negative));
+        let mut bytes = vec![u8::from(self.negative)];
         bytes.extend_from_slice(&self.magnitude);
         bytes
     }
@@ -374,7 +380,16 @@ impl Int {
 /// By the numbers' order, so that a set or a map of integers keeps it.
 impl Ord for Int {
     fn cmp(&self, other: &Self) -> Ordering {
-        let by_magnitude = |one: &[u8], two: &[u8]| one.len().cmp(&two.len()).then_with(|| one.cmp(two));
+        // With no leading zero byte, a longer magnitude is the larger, and then the first byte that differs says.
+        let by_magnitude = |one: &[u8], two: &[u8]| {
+            if one == two {
+                Ordering::Equal
+            } else if (one.len(), one) < (two.len(), two) {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            }
+        };
         match (self.negative, other.negative) {
             (false, true) => Ordering::Greater,
             (true, false) => Ordering::Less,
@@ -417,7 +432,7 @@ impl Type {
         let mut next = 0;
         while let Some(current) = found.get(next).copied() {
             found.extend(current.parts());
-            next += 1;
+            next = next.saturating_add(1);
         }
         found
     }
@@ -425,6 +440,26 @@ impl Type {
     /// The form a status or a region takes: at least one variant, and no payload on any.
     pub fn is_payload_free_sum(&self) -> bool {
         matches!(self, Type::Sum(variants) if !variants.is_empty() && variants.values().all(Option::is_none))
+    }
+
+    /// What an input key of this type holds when it is left out: `None`, if this is the library's
+    /// optional type, exactly a payload-free `None` and a `Some` with a payload (S-IR-06). Any other
+    /// key has to be given.
+    pub fn left_out_value(&self) -> Option<Value> {
+        let Type::Sum(variants) = self else {
+            return None;
+        };
+        let mut in_order = variants.iter();
+        let (none, some) = (in_order.next()?, in_order.next()?);
+        let is_optional = in_order.next().is_none()
+            && none.0.as_str() == "None"
+            && none.1.is_none()
+            && some.0.as_str() == "Some"
+            && some.1.is_some();
+        is_optional.then(|| Value::Sum {
+            variant: none.0.clone(),
+            payload: None,
+        })
     }
 
     /// Does a value of this type hold what no caller may give: stored bytes' hash and size, or a
@@ -496,7 +531,7 @@ impl Value {
                 if values.len() != fields.len() {
                     return Ok(false);
                 }
-                for (name, field_type) in fields {
+                for (name, field_type) in fields.iter() {
                     let Some(value) = values.get(name) else {
                         return Ok(false);
                     };
@@ -532,7 +567,7 @@ impl Value {
                 let Value::Map(entries) = self else {
                     return Ok(false);
                 };
-                for (key, value) in entries {
+                for (key, value) in entries.iter() {
                     if !key.conforms_to(key_type, below.child())? || !value.conforms_to(value_type, below.child())? {
                         return Ok(false);
                     }

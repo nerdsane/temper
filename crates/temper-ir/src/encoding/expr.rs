@@ -4,7 +4,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::encoding::{Canonical, forms_ascend, read_byte, read_u64, spent, write_u64};
+use crate::encoding::{Canonical, forms_ascend, read_byte, read_u64, spent, write_count};
 //@ use crate::encoding::{
 //@     form_less, highest_first, holds_at, joined, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
 //@     lemma_joined_step, lemma_part_holds, lemma_subrange_join,
@@ -131,15 +131,15 @@ use crate::values::{Name, Text, Value};
 //@     decreases v,
 //@ {
 //@     levels > 0 && match v {
-//@         Expr::Literal(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::Bound(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::This => true,
-//@         Expr::Table(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::NextTable(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::Input(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::Context(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::CausedBy(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::CallerIs(p0) => p0.is_value((levels - 1) as nat),
+//@         Expr::Literal(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::Bound(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::This => levels > 1,
+//@         Expr::Table(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::NextTable(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::Input(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::Context(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::CausedBy(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::CallerIs(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::Field { of, record, field } => expr_ok(*of, (levels - 1) as nat) && record.is_value((levels - 1) as nat) && field.is_value((levels - 1) as nat),
 //@         Expr::Stamp { of, which } => levels > 1 && expr_ok(*of, (levels - 2) as nat) && which.is_value((levels - 2) as nat),
 //@         Expr::Unary(p0, p1) => p0.is_value((levels - 1) as nat) && expr_ok(*p1, (levels - 1) as nat),
@@ -319,15 +319,15 @@ use crate::values::{Name, Text, Value};
 //@ /// What a Expr at a place says: its tag, then each part after the last.
 //@ pub open(crate) spec fn expr_at(input: Seq<u8>, at: int, v: Expr, levels: nat) -> bool {
 //@     match v {
-//@         Expr::Literal(p0) => input[at] == 0u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && expr_form(v).len() == 1 + (p0.encoded()).len(),
-//@         Expr::Bound(p0) => input[at] == 1u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && expr_form(v).len() == 1 + (p0.encoded()).len(),
-//@         Expr::This => input[at] == 2u8 && expr_form(v).len() == 1,
-//@         Expr::Table(p0) => input[at] == 3u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && expr_form(v).len() == 1 + (p0.encoded()).len(),
-//@         Expr::NextTable(p0) => input[at] == 4u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && expr_form(v).len() == 1 + (p0.encoded()).len(),
-//@         Expr::Input(p0) => input[at] == 5u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && expr_form(v).len() == 1 + (p0.encoded()).len(),
-//@         Expr::Context(p0) => input[at] == 6u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && expr_form(v).len() == 1 + (p0.encoded()).len(),
-//@         Expr::CausedBy(p0) => input[at] == 7u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && expr_form(v).len() == 1 + (p0.encoded()).len(),
-//@         Expr::CallerIs(p0) => input[at] == 8u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && expr_form(v).len() == 1 + (p0.encoded()).len(),
+//@         Expr::Literal(p0) => input[at] == 0u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
+//@         Expr::Bound(p0) => input[at] == 1u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
+//@         Expr::This => input[at] == 2u8 && levels > 0 && expr_form(v).len() == 1,
+//@         Expr::Table(p0) => input[at] == 3u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
+//@         Expr::NextTable(p0) => input[at] == 4u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
+//@         Expr::Input(p0) => input[at] == 5u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
+//@         Expr::Context(p0) => input[at] == 6u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
+//@         Expr::CausedBy(p0) => input[at] == 7u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
+//@         Expr::CallerIs(p0) => input[at] == 8u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Expr::Field { of, record, field } => input[at] == 9u8 && holds_at(input, at + 1, expr_form(*of)) && holds_at(input, at + 1 + (expr_form(*of)).len(), record.encoded()) && holds_at(input, at + 1 + (expr_form(*of)).len() + (record.encoded()).len(), field.encoded()) && expr_ok(*of, levels) && record.is_value(levels) && field.is_value(levels) && expr_form(v).len() == 1 + (expr_form(*of)).len() + (record.encoded()).len() + (field.encoded()).len(),
 //@         Expr::Stamp { of, which } => input[at] == 10u8 && holds_at(input, at + 1, expr_form(*of)) && holds_at(input, at + 1 + (expr_form(*of)).len(), which.encoded()) && levels > 0 && expr_ok(*of, (levels - 1) as nat) && which.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (expr_form(*of)).len() + (which.encoded()).len(),
 //@         Expr::Unary(p0, p1) => input[at] == 11u8 && holds_at(input, at + 1, p0.encoded()) && holds_at(input, at + 1 + (p0.encoded()).len(), expr_form(*p1)) && p0.is_value(levels) && expr_ok(*p1, levels) && expr_form(v).len() == 1 + (p0.encoded()).len() + (expr_form(*p1)).len(),
@@ -524,15 +524,15 @@ use crate::values::{Name, Text, Value};
 
 //@ pub(crate) proof fn lemma_expr_ok(v: Expr, levels: nat)
 //@     ensures expr_ok(v, levels) == (levels > 0 && match v {
-//@         Expr::Literal(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::Bound(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::This => true,
-//@         Expr::Table(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::NextTable(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::Input(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::Context(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::CausedBy(p0) => p0.is_value((levels - 1) as nat),
-//@         Expr::CallerIs(p0) => p0.is_value((levels - 1) as nat),
+//@         Expr::Literal(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::Bound(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::This => levels > 1,
+//@         Expr::Table(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::NextTable(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::Input(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::Context(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::CausedBy(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::CallerIs(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::Field { of, record, field } => expr_ok(*of, (levels - 1) as nat) && record.is_value((levels - 1) as nat) && field.is_value((levels - 1) as nat),
 //@         Expr::Stamp { of, which } => levels > 1 && expr_ok(*of, (levels - 2) as nat) && which.is_value((levels - 2) as nat),
 //@         Expr::Unary(p0, p1) => p0.is_value((levels - 1) as nat) && expr_ok(*p1, (levels - 1) as nat),
@@ -1073,51 +1073,53 @@ pub(crate) fn encode_expr(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> 
 //@     match value { Expr::Literal(..) => true, Expr::Bound(..) => true, Expr::This => true, Expr::Table(..) => true, Expr::NextTable(..) => true, Expr::Input(..) => true, Expr::Context(..) => true, Expr::CausedBy(..) => true, Expr::CallerIs(..) => true, _ => false }
 //@ }
 
-/// The forms that hold no expression: no recursion, and no level of their own.
+/// The forms that hold no expression, apart from the rest.
 fn encode_expr_leaf(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ requires expr_is_leaf(*value),
 //@ ensures
 //@     expr_ok(*value, depth.left() + 1) ==> result is Ok,
 //@     result is Ok ==> final(out)@ == old(out)@ + expr_form(*value),
+//@ decreases depth.left(),
 {
     //@ let ghost levels = depth.left() + 1;
     //@ proof { lemma_expr_ok(*value, levels); lemma_expr_form(*value); }
-    //@ assert(((levels - 1) as nat) == depth.left());
+    let below = spent(depth.deeper())?;
+    //@ assert(((levels - 2) as nat) == below.left());
     match value {
         Expr::Literal(p0) => {
             out.push(b'\x00');
-            p0.encode(out, depth)?;
+            p0.encode(out, below.child())?;
         }
         Expr::Bound(p0) => {
             out.push(b'\x01');
-            p0.encode(out, depth)?;
+            p0.encode(out, below.child())?;
         }
         Expr::This => {
             out.push(b'\x02');
         }
         Expr::Table(p0) => {
             out.push(b'\x03');
-            p0.encode(out, depth)?;
+            p0.encode(out, below.child())?;
         }
         Expr::NextTable(p0) => {
             out.push(b'\x04');
-            p0.encode(out, depth)?;
+            p0.encode(out, below.child())?;
         }
         Expr::Input(p0) => {
             out.push(b'\x05');
-            p0.encode(out, depth)?;
+            p0.encode(out, below.child())?;
         }
         Expr::Context(p0) => {
             out.push(b'\x06');
-            p0.encode(out, depth)?;
+            p0.encode(out, below.child())?;
         }
         Expr::CausedBy(p0) => {
             out.push(b'\x07');
-            p0.encode(out, depth)?;
+            p0.encode(out, below.child())?;
         }
         Expr::CallerIs(p0) => {
             out.push(b'\x08');
-            p0.encode(out, depth)?;
+            p0.encode(out, below.child())?;
         }
         Expr::Field { .. }
         | Expr::Stamp { .. }
@@ -1397,10 +1399,10 @@ pub(crate) fn decode_expr(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
             Ok((found, n3))
         }
         b'\x00' | b'\x01' | b'\x02' | b'\x03' | b'\x04' | b'\x05' | b'\x06' | b'\x07' | b'\x08' => {
-            decode_expr_leaf(tag, input, at, below.child())
+            decode_expr_leaf(input, at, below.child())
         }
         b'\x0a' | b'\x0f' | b'\x10' | b'\x11' | b'\x12' | b'\x13' | b'\x14' | b'\x15' | b'\x16' | b'\x17' | b'\x18' => {
-            decode_expr_far(tag, input, at, below.child())
+            decode_expr_far(input, at, below.child())
         }
         _ => {
             //@ proof {
@@ -1416,9 +1418,9 @@ pub(crate) fn decode_expr(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
     }
 }
 
-/// The forms that hold no expression: no recursion, and no level of their own.
-fn decode_expr_leaf(tag: u8, input: &[u8], at: usize, depth: DepthLeft) -> Result<(Expr, usize), InputError>
-//@ requires at < input@.len() <= usize::MAX, tag == input@[at as int], tag == 0u8 || tag == 1u8 || tag == 2u8 || tag == 3u8 || tag == 4u8 || tag == 5u8 || tag == 6u8 || tag == 7u8 || tag == 8u8,
+/// The forms that hold no expression, apart from the rest.
+fn decode_expr_leaf(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Expr, usize), InputError>
+//@ requires at < input@.len() <= usize::MAX, input@[at as int] == 0u8 || input@[at as int] == 1u8 || input@[at as int] == 2u8 || input@[at as int] == 3u8 || input@[at as int] == 4u8 || input@[at as int] == 5u8 || input@[at as int] == 6u8 || input@[at as int] == 7u8 || input@[at as int] == 8u8,
 //@ ensures
 //@     result matches Ok((found, next)) ==> at < next <= input@.len() && expr_ok(found, depth.left() + 1)
 //@         && input@.subrange(at as int, next as int) == expr_form(found),
@@ -1427,18 +1429,25 @@ fn decode_expr_leaf(tag: u8, input: &[u8], at: usize, depth: DepthLeft) -> Resul
 //@ decreases depth.left(),
 {
     //@ let ghost levels = depth.left() + 1;
+    //@ proof {
+    //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
+    //@         implies levels > 1 by {
+    //@         lemma_expr_at(input@, at as int, other, levels);
+    //@     }
+    //@ }
+    let below = spent(depth.deeper())?;
+    //@ assert(((levels - 2) as nat) == below.left());
+    let (tag, n0) = read_byte(input, at)?;
     //@ proof { lemma_byte_form(input@, at as int); }
-    let n0 = at + 1;
-    //@ assert(((levels - 1) as nat) == depth.left());
     match tag {
         b'\x00' => {
             //@ proof {
             //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
-            //@         implies match other { Expr::Literal(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 1) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
+            //@         implies match other { Expr::Literal(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 2) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
             //@         lemma_expr_at(input@, at as int, other, levels);
             //@     }
             //@ }
-            let (got_p0, n1) = Value::decode(input, n0, depth)?;
+            let (got_p0, n1) = Value::decode(input, n0, below.child())?;
             let found = Expr::Literal(got_p0);
             //@ proof {
             //@     lemma_expr_form(found);
@@ -1454,11 +1463,11 @@ fn decode_expr_leaf(tag: u8, input: &[u8], at: usize, depth: DepthLeft) -> Resul
         b'\x01' => {
             //@ proof {
             //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
-            //@         implies match other { Expr::Bound(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 1) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
+            //@         implies match other { Expr::Bound(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 2) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
             //@         lemma_expr_at(input@, at as int, other, levels);
             //@     }
             //@ }
-            let (got_p0, n1) = Name::decode(input, n0, depth)?;
+            let (got_p0, n1) = Name::decode(input, n0, below.child())?;
             let found = Expr::Bound(got_p0);
             //@ proof {
             //@     lemma_expr_form(found);
@@ -1492,11 +1501,11 @@ fn decode_expr_leaf(tag: u8, input: &[u8], at: usize, depth: DepthLeft) -> Resul
         b'\x03' => {
             //@ proof {
             //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
-            //@         implies match other { Expr::Table(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 1) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
+            //@         implies match other { Expr::Table(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 2) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
             //@         lemma_expr_at(input@, at as int, other, levels);
             //@     }
             //@ }
-            let (got_p0, n1) = Name::decode(input, n0, depth)?;
+            let (got_p0, n1) = Name::decode(input, n0, below.child())?;
             let found = Expr::Table(got_p0);
             //@ proof {
             //@     lemma_expr_form(found);
@@ -1512,11 +1521,11 @@ fn decode_expr_leaf(tag: u8, input: &[u8], at: usize, depth: DepthLeft) -> Resul
         b'\x04' => {
             //@ proof {
             //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
-            //@         implies match other { Expr::NextTable(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 1) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
+            //@         implies match other { Expr::NextTable(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 2) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
             //@         lemma_expr_at(input@, at as int, other, levels);
             //@     }
             //@ }
-            let (got_p0, n1) = Name::decode(input, n0, depth)?;
+            let (got_p0, n1) = Name::decode(input, n0, below.child())?;
             let found = Expr::NextTable(got_p0);
             //@ proof {
             //@     lemma_expr_form(found);
@@ -1532,11 +1541,11 @@ fn decode_expr_leaf(tag: u8, input: &[u8], at: usize, depth: DepthLeft) -> Resul
         b'\x05' => {
             //@ proof {
             //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
-            //@         implies match other { Expr::Input(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 1) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
+            //@         implies match other { Expr::Input(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 2) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
             //@         lemma_expr_at(input@, at as int, other, levels);
             //@     }
             //@ }
-            let (got_p0, n1) = Name::decode(input, n0, depth)?;
+            let (got_p0, n1) = Name::decode(input, n0, below.child())?;
             let found = Expr::Input(got_p0);
             //@ proof {
             //@     lemma_expr_form(found);
@@ -1552,11 +1561,11 @@ fn decode_expr_leaf(tag: u8, input: &[u8], at: usize, depth: DepthLeft) -> Resul
         b'\x06' => {
             //@ proof {
             //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
-            //@         implies match other { Expr::Context(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 1) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
+            //@         implies match other { Expr::Context(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 2) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
             //@         lemma_expr_at(input@, at as int, other, levels);
             //@     }
             //@ }
-            let (got_p0, n1) = Context::decode(input, n0, depth)?;
+            let (got_p0, n1) = Context::decode(input, n0, below.child())?;
             let found = Expr::Context(got_p0);
             //@ proof {
             //@     lemma_expr_form(found);
@@ -1572,11 +1581,11 @@ fn decode_expr_leaf(tag: u8, input: &[u8], at: usize, depth: DepthLeft) -> Resul
         b'\x07' => {
             //@ proof {
             //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
-            //@         implies match other { Expr::CausedBy(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 1) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
+            //@         implies match other { Expr::CausedBy(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 2) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
             //@         lemma_expr_at(input@, at as int, other, levels);
             //@     }
             //@ }
-            let (got_p0, n1) = Cause::decode(input, n0, depth)?;
+            let (got_p0, n1) = Cause::decode(input, n0, below.child())?;
             let found = Expr::CausedBy(got_p0);
             //@ proof {
             //@     lemma_expr_form(found);
@@ -1592,11 +1601,11 @@ fn decode_expr_leaf(tag: u8, input: &[u8], at: usize, depth: DepthLeft) -> Resul
         b'\x08' => {
             //@ proof {
             //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
-            //@         implies match other { Expr::CallerIs(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 1) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
+            //@         implies match other { Expr::CallerIs(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 2) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
             //@         lemma_expr_at(input@, at as int, other, levels);
             //@     }
             //@ }
-            let (got_p0, n1) = CallerKind::decode(input, n0, depth)?;
+            let (got_p0, n1) = CallerKind::decode(input, n0, below.child())?;
             let found = Expr::CallerIs(got_p0);
             //@ proof {
             //@     lemma_expr_form(found);
@@ -1616,8 +1625,8 @@ fn decode_expr_leaf(tag: u8, input: &[u8], at: usize, depth: DepthLeft) -> Resul
 }
 
 /// What keeps `decode_expr` small enough to prove. It spends a level of its own.
-fn decode_expr_far(tag: u8, input: &[u8], at: usize, depth: DepthLeft) -> Result<(Expr, usize), InputError>
-//@ requires at < input@.len() <= usize::MAX, tag == input@[at as int], tag == 10u8 || tag == 15u8 || tag == 16u8 || tag == 17u8 || tag == 18u8 || tag == 19u8 || tag == 20u8 || tag == 21u8 || tag == 22u8 || tag == 23u8 || tag == 24u8,
+fn decode_expr_far(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Expr, usize), InputError>
+//@ requires at < input@.len() <= usize::MAX, input@[at as int] == 10u8 || input@[at as int] == 15u8 || input@[at as int] == 16u8 || input@[at as int] == 17u8 || input@[at as int] == 18u8 || input@[at as int] == 19u8 || input@[at as int] == 20u8 || input@[at as int] == 21u8 || input@[at as int] == 22u8 || input@[at as int] == 23u8 || input@[at as int] == 24u8,
 //@ ensures
 //@     result matches Ok((found, next)) ==> at < next <= input@.len() && expr_ok(found, depth.left() + 1)
 //@         && input@.subrange(at as int, next as int) == expr_form(found),
@@ -1626,8 +1635,6 @@ fn decode_expr_far(tag: u8, input: &[u8], at: usize, depth: DepthLeft) -> Result
 //@ decreases depth.left(),
 {
     //@ let ghost levels = depth.left() + 1;
-    //@ proof { lemma_byte_form(input@, at as int); }
-    let n0 = at + 1;
     //@ proof {
     //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
     //@         implies levels > 1 by {
@@ -1636,6 +1643,8 @@ fn decode_expr_far(tag: u8, input: &[u8], at: usize, depth: DepthLeft) -> Result
     //@ }
     let below = spent(depth.deeper())?;
     //@ assert(((levels - 2) as nat) == below.left());
+    let (tag, n0) = read_byte(input, at)?;
+    //@ proof { lemma_byte_form(input@, at as int); }
     match tag {
         b'\x0a' => {
             //@ proof {
@@ -2102,7 +2111,7 @@ pub(crate) fn encode_exprs(list: &Vec<Expr>, out: &mut Vec<u8>, depth: DepthLeft
     //@ }
     let below = spent(depth.deeper())?;
     //@ assert(((levels - 1) as nat) == below.left());
-    write_u64(list.len() as u64, out);
+    write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
     //@ proof {
@@ -2143,7 +2152,7 @@ pub(crate) fn encode_exprs(list: &Vec<Expr>, out: &mut Vec<u8>, depth: DepthLeft
         //@     assert(exprs_forms(*list)[done as int] == expr_form(list@[done as int]));
         //@     assert(out@ =~= head + joined(exprs_forms(*list).take(done + 1)));
         //@ }
-        done += 1;
+        done = done.saturating_add(1);
     }
     //@ assert(exprs_forms(*list).take(done as int) =~= exprs_forms(*list));
     //@ assert(final(out)@ =~= old(out)@ + exprs_form(*list));
@@ -2244,7 +2253,7 @@ pub(crate) fn decode_exprs(input: &[u8], at: usize, depth: DepthLeft) -> Result<
         //@ let ghost was_at = done as int;
         items.push(item);
         next = after_item;
-        done += 1;
+        done = done.saturating_add(1);
         //@ proof {
         //@     lemma_exprs_form(items);
         //@     assert(items@ == before.push(pushed));
@@ -2298,7 +2307,7 @@ pub(crate) fn encode_expr_entries(
     //@ }
     let below = spent(depth.deeper())?;
     //@ assert(((levels - 1) as nat) == below.left());
-    write_u64(list.len() as u64, out);
+    write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
     //@ proof {
@@ -2341,7 +2350,7 @@ pub(crate) fn encode_expr_entries(
         //@     assert(expr_entries_forms(*list)[done as int] == list@[done as int].0.encoded() + expr_form(list@[done as int].1));
         //@     assert(out@ =~= head + joined(expr_entries_forms(*list).take(done + 1)));
         //@ }
-        done += 1;
+        done = done.saturating_add(1);
     }
     //@ assert(expr_entries_forms(*list).take(done as int) =~= expr_entries_forms(*list));
     //@ assert(final(out)@ =~= old(out)@ + expr_entries_form(*list));
@@ -2468,7 +2477,7 @@ pub(crate) fn decode_expr_entries(
         key_from = next;
         key_to = after_key;
         next = after_value;
-        done += 1;
+        done = done.saturating_add(1);
         //@ proof {
         //@     lemma_expr_entries_form(items);
         //@     assert(items@ == before.push(pushed));
@@ -2530,7 +2539,7 @@ pub(crate) fn encode_expr_pairs(
     //@ }
     let below = spent(depth.deeper())?;
     //@ assert(((levels - 1) as nat) == below.left());
-    write_u64(list.len() as u64, out);
+    write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
     //@ proof {
@@ -2573,7 +2582,7 @@ pub(crate) fn encode_expr_pairs(
         //@     assert(expr_pairs_forms(*list)[done as int] == expr_form(list@[done as int].0) + expr_form(list@[done as int].1));
         //@     assert(out@ =~= head + joined(expr_pairs_forms(*list).take(done + 1)));
         //@ }
-        done += 1;
+        done = done.saturating_add(1);
     }
     //@ assert(expr_pairs_forms(*list).take(done as int) =~= expr_pairs_forms(*list));
     //@ assert(final(out)@ =~= old(out)@ + expr_pairs_form(*list));
@@ -2685,7 +2694,7 @@ pub(crate) fn decode_expr_pairs(
         //@ let ghost was_at = done as int;
         items.push((key, value));
         next = after_value;
-        done += 1;
+        done = done.saturating_add(1);
         //@ proof {
         //@     lemma_expr_pairs_form(items);
         //@     assert(items@ == before.push(pushed));
@@ -2735,7 +2744,7 @@ pub(crate) fn encode_arms(list: &Vec<MatchArm>, out: &mut Vec<u8>, depth: DepthL
     //@ }
     let below = spent(depth.deeper())?;
     //@ assert(((levels - 1) as nat) == below.left());
-    write_u64(list.len() as u64, out);
+    write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
     //@ proof {
@@ -2776,7 +2785,7 @@ pub(crate) fn encode_arms(list: &Vec<MatchArm>, out: &mut Vec<u8>, depth: DepthL
         //@     assert(arms_forms(*list)[done as int] == arm_form(list@[done as int]));
         //@     assert(out@ =~= head + joined(arms_forms(*list).take(done + 1)));
         //@ }
-        done += 1;
+        done = done.saturating_add(1);
     }
     //@ assert(arms_forms(*list).take(done as int) =~= arms_forms(*list));
     //@ assert(final(out)@ =~= old(out)@ + arms_form(*list));
@@ -2877,7 +2886,7 @@ pub(crate) fn decode_arms(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
         //@ let ghost was_at = done as int;
         items.push(item);
         next = after_item;
-        done += 1;
+        done = done.saturating_add(1);
         //@ proof {
         //@     lemma_arms_form(items);
         //@     assert(items@ == before.push(pushed));
@@ -2916,15 +2925,17 @@ pub(crate) fn decode_arms(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
 
 impl Canonical for Expr {
     //@ open spec fn encoded(&self) -> Seq<u8> { expr_form(*self) }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { expr_ok(*self, levels) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { levels > 0 && expr_ok(*self, (levels - 1) as nat) }
     //@ open spec fn same(&self, other: &Self) -> bool { expr_same(*self, *other) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
-        encode_expr(self, out, depth)
+        let below = spent(depth.deeper())?;
+        encode_expr(self, out, below.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_expr(input, at, depth)
+        let below = spent(depth.deeper())?;
+        decode_expr(input, at, below.child())
     }
 }
 

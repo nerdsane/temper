@@ -1,0 +1,92 @@
+//! `temper-admission --bundle <file> --store <directory>`: the install gate as its own program (C-15).
+//!
+//! It has these two inputs and no modes (S-VERIFY-07). Before anything else it compares its tools with the
+//! lock and its proof checker with this release's key, and a difference stops it, naming what differs.
+//! Otherwise it journals its verdict and says what it was. Its exit code says whether the bundle was admitted,
+//! and its last line says the rest: `admission: admitted`, `admission: refused` or `admission: will not run`.
+
+use temper_admission::gate::verdict_on;
+use temper_admission::store::journal;
+use temper_admission::tool_lock::compare_with_path;
+use temper_check::checker::table::this_checker;
+use temper_io::{ExitCode, arguments, read_bytes, say};
+use temper_ir::verdict_record::{PROOF_CHECKER_TABLE, THIS_RELEASE};
+
+/// Why a run gave no verdict.
+enum WillNotRun {
+    Usage,
+    Tool(temper_admission::tool_lock::ToolRefusal),
+    OtherChecker,
+    Bundle(temper_io::IoFailure),
+    Store(temper_admission::store::JournalFailure),
+}
+
+/// What a run is given. There is nothing else it can be told.
+struct Inputs<'a> {
+    bundle: &'a str,
+    store: &'a str,
+}
+
+fn inputs(args: &[String]) -> Result<Inputs<'_>, WillNotRun> {
+    match args {
+        [first, bundle, second, store] if first == "--bundle" && second == "--store" => Ok(Inputs { bundle, store }),
+        _ => Err(WillNotRun::Usage),
+    }
+}
+
+/// Whether this binary's checker is the one this release's key names.
+fn is_this_releases_checker() -> bool {
+    let checker = this_checker();
+    checker.version == format!("small-checker-{}", THIS_RELEASE.proof_checker)
+        && checker.table.hex() == PROOF_CHECKER_TABLE
+}
+
+fn run(args: &[String]) -> Result<bool, WillNotRun> {
+    let inputs = inputs(args)?;
+    let tools = compare_with_path().map_err(WillNotRun::Tool)?;
+    if !is_this_releases_checker() {
+        return Err(WillNotRun::OtherChecker);
+    }
+    let bundle = read_bytes(inputs.bundle).map_err(WillNotRun::Bundle)?;
+    let pinned = tools.iter().map(|tool| tool.pinned()).collect();
+    let record = verdict_on(&bundle, pinned);
+    let path = journal(inputs.store, &record).map_err(WillNotRun::Store)?;
+    match &record.refused_at {
+        Some(step) => say(&format!("admission: refused {}: {step}: {path}", record.key.bundle)),
+        None if !record.is_admitting() => {
+            let rules = record.rejected_rules().join(" ");
+            say(&format!(
+                "admission: refused {}: rejected {rules}: {path}",
+                record.key.bundle
+            ));
+        }
+        None => say(&format!("admission: admitted {}: {path}", record.key.bundle)),
+    }
+    Ok(record.is_admitting())
+}
+
+fn main() -> ExitCode {
+    match run(&arguments()) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(why) => {
+            match why {
+                WillNotRun::Usage => {
+                    say("admission: will not run: usage: temper-admission --bundle <file> --store <directory>")
+                }
+                WillNotRun::Tool(refusal) => say(&format!("admission: will not run: {refusal}")),
+                WillNotRun::OtherChecker => {
+                    say("admission: will not run: the proof checker is not the one this release's key names")
+                }
+                WillNotRun::Bundle(failure) => {
+                    say(&format!(
+                        "admission: will not run: the bundle: {} ({})",
+                        failure.doing, failure.kind
+                    ));
+                }
+                WillNotRun::Store(failure) => say(&format!("admission: will not run: the store: {failure:?}")),
+            }
+            ExitCode::FAILURE
+        }
+    }
+}

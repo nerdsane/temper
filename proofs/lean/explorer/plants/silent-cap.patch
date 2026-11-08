@@ -2,10 +2,10 @@ wrong: S-VERIFY-04's plant: the search stops at a silent cap while its report pr
 must-break: searchLevels_is_true
 --- a/Explorer/Search.lean
 +++ b/Explorer/Search.lean
-@@ -105,5 +105,5 @@
+@@ -162,5 +162,5 @@
        | levelsLeft + 1 =>
-         if maxStates < visited.length + (nextLevel sys store seen frontier).2.length then
--          ⟨.ranOutOfBudget, depth, visited⟩
-+          ⟨.hitDepthBound, depth + levelsLeft + 1, visited⟩
-         else
-           searchLevels sys store bad maxStates levelsLeft (depth + 1)
+         match budgetRunOut store bounds visited.length (nextLevel sys store seen frontier) with
+-        | some kind => ⟨.ranOutOfBudget kind, depth, visited⟩
++        | some kind => ⟨.hitDepthBound, depth + levelsLeft + 1, visited⟩
+         | none =>
+           searchLevels sys store bad bounds levelsLeft (depth + 1)

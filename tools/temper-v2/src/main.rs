@@ -108,7 +108,7 @@ pub const IN_PLANT: &str = "TEMPER_V2_IN_PLANT";
 pub const STOP_AT_RED: &str = "TEMPER_V2_STOP_AT_RED";
 /// All that a check or a build inherits. Any other variable stays out: one could swap the tool a
 /// script runs, lower every lint (`RUSTFLAGS`) or wrap the compiler (`RUSTC_WRAPPER`).
-const INHERITED: [&str; 25] = [
+const INHERITED: [&str; 26] = [
     "PATH",
     "HOME",
     "USER",
@@ -131,6 +131,8 @@ const INHERITED: [&str; 25] = [
     "JAVA_HOME",
     "TEMPER_V2_SPEC",
     "TEMPER_V2_MEM",
+    // Where checks/43-small-checker finds the solvers, whose bytes it pins, so this swaps no tool.
+    "TEMPER_V2_SOLVERS",
     IN_BOX,
     IN_PLANT,
     STOP_AT_RED,
@@ -437,6 +439,11 @@ fn run_checks(tree: &Path, stop_at_red: bool) -> Result<Vec<CheckRun>> {
         println!("{} ({secs:.1}s)", if ok { "ok" } else { "FAIL" });
         if !ok {
             println!("{tail}");
+        } else {
+            // A check that passes says nothing here, but for what it left another machine to judge.
+            for line in lines.iter().filter(|line| line.starts_with("judged elsewhere: ")) {
+                println!("{line}");
+            }
         }
         runs.push(CheckRun {
             name,

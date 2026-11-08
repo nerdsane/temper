@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Admission stays out of serve. From the crate graph: admission is a program of its own, the crates serve
+# is built from link no solver, verifier, Verus, module compiler or admission and share its one IR crate, and
+# nothing else links admission. From the compiler, once the serving binary's crate exists: it is a program,
+# and its code can read the store and can't write it or run a program. Through the real journal and the
+# real load decision on fixture verdicts: each record keeps its whole key and its basis, the pinned solver
+# set included; the real gate's goes in under this release's key, whose budget version moves with the
+# budget; a verdict under an earlier reviewer still counts, beside a refusal under a later one; and only a
+# bundle with an admitting verdict for this version loads or, while re-admission runs or once it rejects a
+# rule or a step refuses it, the previous verdict with those rules named. A verdict that names only the
+# bundle's hash, or a later version, loads nothing.
+# covers = ["C-15"]
+# route = "structure"
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -o "$built/structure" checks/admission-binary/structure.rs || exit 2
+"$built/structure" out-of-serve "$built"

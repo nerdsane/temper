@@ -9,8 +9,9 @@
 //! The operator lists hold the starting set until the Temper library's normative file lands with the
 //! parser (S-IR-02). That file, once it is in the tree, is the list to hold them to.
 //!
-//! What this can't see: dispatch written as `if` and `==`, which the fixtures run against instead, and
-//! a type renamed by a `type` alias.
+//! What this can't see: dispatch written as `if` and `==`, which the fixtures run against instead, a
+//! type renamed by a `type` alias, and a tuple pattern with `..` before the item it means, whose later
+//! items it counts from the wrong end.
 //!
 //! The script builds this file alone, as a program.
 
@@ -266,6 +267,7 @@ const CLOSED_STRUCTS: [(&str, &[&str]); 6] = [
             "effects",
             "follow_ons",
             "published",
+            "sentence",
         ],
     ),
     ("InputSchema", &["keys"]),
@@ -286,7 +288,7 @@ fn main() -> ExitCode {
 fn check() -> Result<Vec<String>> {
     let workspace = workspace()?;
     let root = &workspace.root;
-    let mut broken = Vec::new();
+    let mut broken = rule_reads_each_shape();
     let mut scanned_ir = false;
     for member in workspace.crates.iter().filter(|member| member.is_kernel()) {
         let files = scans(root, &member.dir);
@@ -639,7 +641,8 @@ fn arms(tokens: &[String], open: usize, close: usize) -> Vec<Arm> {
     arms
 }
 
-/// A `match` whose arms name a closed enum and which also has an arm that takes whatever is left.
+/// A `match` whose arms name a closed enum in some place of the pattern, and which also has an arm that
+/// takes whatever is left in that place: the whole pattern, a tuple's item or a wrapper's content.
 fn catch_alls(tokens: &[String]) -> Vec<String> {
     let self_type = self_types(tokens);
     let mut found = Vec::new();
@@ -662,15 +665,25 @@ fn catch_alls(tokens: &[String]) -> Vec<String> {
         }
         let Some(open) = open else { continue };
         let Some(close) = closer(tokens, open) else { continue };
-        let arms = arms(tokens, open, close);
-        let named = arms.iter().find_map(|arm| names_closed_enum(tokens, arm, &self_type));
-        let catches_all = arms.iter().any(|arm| {
-            let pattern = &tokens[arm.start..arm.end];
-            let plain = pattern.first().map(String::as_str);
-            let is_binding = plain.is_some_and(|word| word == "_" || word.starts_with(|c: char| c.is_lowercase()));
-            !arm.guarded && pattern.len() == 1 && is_binding
-        });
-        if let (Some(name), true) = (named, catches_all) {
+        let mut named: Vec<(Place, String)> = Vec::new();
+        let mut takes_all: Vec<Place> = Vec::new();
+        for arm in arms(tokens, open, close) {
+            let mut reading = Reading {
+                tokens,
+                self_type: &self_type,
+                named: Vec::new(),
+                takes_all: Vec::new(),
+            };
+            reading.pattern(arm.start, arm.end, &Vec::new());
+            named.extend(reading.named);
+            if !arm.guarded {
+                takes_all.extend(reading.takes_all);
+            }
+        }
+        let caught = named
+            .iter()
+            .find(|(place, _)| takes_all.iter().any(|all| place.starts_with(all)));
+        if let Some((_, name)) = caught {
             found.push(format!(
                 "a match on {name} has a catch-all arm, so a new case would pass it unchecked: name every case"
             ));
@@ -679,30 +692,156 @@ fn catch_alls(tokens: &[String]) -> Vec<String> {
     found
 }
 
-/// The closed enum a pattern names, at its top or under the one wrapper that keeps it there.
-fn names_closed_enum(tokens: &[String], arm: &Arm, self_type: &[Option<String>]) -> Option<String> {
-    let pattern = &tokens[arm.start..arm.end];
-    let wrapped = pattern
-        .first()
-        .is_some_and(|first| matches!(first.as_str(), "Some" | "Ok" | "Err"));
-    let allowed_depth = if wrapped { 1 } else { 0 };
+/// Where in a pattern a value is read: the tuple items and wrappers that lead to it.
+type Place = Vec<String>;
+
+/// What the arms of one `match` read, place by place.
+struct Reading<'a> {
+    tokens: &'a [String],
+    self_type: &'a [Option<String>],
+    named: Vec<(Place, String)>,
+    takes_all: Vec<Place>,
+}
+
+impl Reading<'_> {
+    /// Reads the pattern from `start` up to `end`, which is at this place.
+    fn pattern(&mut self, start: usize, end: usize, place: &Place) {
+        let tokens = self.tokens;
+        let alternatives = split_at(tokens, start, end, "|");
+        if alternatives.len() > 1 {
+            for (from, to) in alternatives {
+                self.pattern(from, to, place);
+            }
+            return;
+        }
+        // A reference or a binding mode says nothing about what is read.
+        let mut start = start;
+        while start < end && matches!(tokens[start].as_str(), "&" | "ref" | "mut") {
+            start += 1;
+        }
+        if start >= end {
+            return;
+        }
+        // A wrapper keeps its content at the top, under a place of its own.
+        let first = tokens[start].as_str();
+        if matches!(first, "Some" | "Ok" | "Err")
+            && tokens.get(start + 1).is_some_and(|next| next == "(")
+            && closer(tokens, start + 1) == Some(end - 1)
+        {
+            let inside = [place.as_slice(), &[first.to_string()]].concat();
+            self.pattern(start + 2, end - 1, &inside);
+            return;
+        }
+        // A tuple is several values read at once, each in its own place.
+        if matches!(first, "(" | "[") && closer(tokens, start) == Some(end - 1) {
+            for (item, (from, to)) in split_at(tokens, start + 1, end - 1, ",").into_iter().enumerate() {
+                let inside = [place.as_slice(), &[item.to_string()]].concat();
+                self.pattern(from, to, &inside);
+            }
+            return;
+        }
+        if end - start == 1 {
+            let is_binding =
+                first == "_" || (first.starts_with(|c: char| c.is_lowercase()) && !matches!(first, "true" | "false"));
+            if is_binding {
+                self.takes_all.push(place.clone());
+            }
+            return;
+        }
+        if let Some(name) = self.closed_enum(start, end) {
+            self.named.push((place.clone(), name));
+        }
+    }
+
+    /// The closed enum this one value's pattern names, outside anything it holds. What `Foo::Bar(..)`
+    /// holds is not read here, since this match is on `Foo`.
+    fn closed_enum(&self, start: usize, end: usize) -> Option<String> {
+        let tokens = self.tokens;
+        let mut depth = 0;
+        for at in start..end {
+            match tokens[at].as_str() {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth -= 1,
+                name if depth == 0 && tokens.get(at + 1).is_some_and(|next| next == "::") => {
+                    let resolved = if name == "Self" {
+                        self.self_type[at].as_deref()
+                    } else {
+                        Some(name)
+                    };
+                    if let Some(resolved) = resolved.filter(|resolved| NO_CATCH_ALL.contains(resolved)) {
+                        return Some(resolved.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+}
+
+/// The stretches of a pattern between each `separator` outside any bracket.
+fn split_at(tokens: &[String], start: usize, end: usize, separator: &str) -> Vec<(usize, usize)> {
+    let mut stretches = Vec::new();
+    let mut from = start;
     let mut depth = 0;
-    for (at, word) in pattern.iter().enumerate() {
-        match word.as_str() {
+    for at in start..end {
+        match tokens[at].as_str() {
             "(" | "[" | "{" => depth += 1,
             ")" | "]" | "}" => depth -= 1,
-            name if depth <= allowed_depth && pattern.get(at + 1).is_some_and(|next| next == "::") => {
-                let resolved = if name == "Self" {
-                    self_type[arm.start + at].as_deref()
-                } else {
-                    Some(name)
-                };
-                if let Some(resolved) = resolved.filter(|resolved| NO_CATCH_ALL.contains(resolved)) {
-                    return Some(resolved.to_string());
-                }
+            word if depth == 0 && word == separator => {
+                stretches.push((from, at));
+                from = at + 1;
             }
             _ => {}
         }
     }
-    None
+    stretches.push((from, end));
+    stretches
+}
+
+// ---- the rule itself ----
+
+/// What the catch-all rule must say of each shape of match, tried on its own text, so that a rule
+/// switched off shows up whatever the tree holds today.
+const SHAPES: [(&str, bool); 17] = [
+    ("match k { Kind::Record => 1, _ => 2 }", true),
+    ("match k { Kind::Record => 1, other => 2 }", true),
+    ("match k { Self::Record => 1, _ => 2 }", false),
+    (
+        "impl Kind { fn f(k: K) { match k { Self::Record => 1, _ => 2 } } }",
+        true,
+    ),
+    ("match (k, d) { (Kind::Record, _) => 1, _ => 2 }", true),
+    ("match (k, d) { (Kind::Record, _) => 1, other => 2 }", true),
+    ("match (k, d) { (Kind::Record, _) => 1, (_, _) => 2 }", true),
+    (
+        "match (k, d) { (Kind::Record, true) => 1, (_, false) => 2, (other, true) => 3 }",
+        true,
+    ),
+    (
+        "match (d, (k, e)) { (_, (Kind::Record, _)) => 1, (_, (_, x)) => 2 }",
+        true,
+    ),
+    ("match o { Some(Kind::Record) => 1, Some(_) => 2, None => 3 }", true),
+    ("match o { Some((Kind::Record, _)) => 1, _ => 2 }", true),
+    ("match r { &(Kind::Record | Kind::Action, _) => 1, _ => 2 }", true),
+    ("match k { Kind::Record => 1, Kind::Action => 2 }", false),
+    ("match (k, d) { (Kind::Record, _) => 1, (Kind::Action, _) => 2 }", false),
+    (
+        "match (k, d) { (Kind::Record, true) => 1, (Kind::Record, false) => 2, (Kind::Action, x) => 3 }",
+        false,
+    ),
+    ("match f { Foo::Bar(Kind::Record) => 1, _ => 2 }", false),
+    ("match k { Kind::Record => 1, _ if d => 2, Kind::Action => 3 }", false),
+];
+
+fn rule_reads_each_shape() -> Vec<String> {
+    let mut broken = Vec::new();
+    for (shape, caught) in SHAPES {
+        if catch_alls(&reading::scan(shape).tokens).is_empty() == caught {
+            let says = if caught { "misses" } else { "wrongly refuses" };
+            broken.push(format!("the catch-all rule {says} `{shape}`"));
+        }
+    }
+    broken
 }

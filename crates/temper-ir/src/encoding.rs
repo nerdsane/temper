@@ -201,35 +201,55 @@ pub trait Canonical: Sized {
 }
 
 /// The byte at `at`, and where the next one is.
-pub(crate) fn read_byte(input: &[u8], at: usize) -> Result<(u8, usize), InputError>
+pub fn read_byte(input: &[u8], at: usize) -> Result<(u8, usize), InputError>
 //@ requires input@.len() <= usize::MAX,
 //@ ensures
 //@     result matches Ok((byte, next)) ==> at < input@.len() && byte == input@[at as int] && next == at + 1,
 //@     at < input@.len() ==> result is Ok,
 {
-    match input.get(at) {
-        Some(byte) => Ok((*byte, at + 1)),
-        None => Err(InputError::Malformed { reading: "a byte" }),
+    match (input.get(at), at.checked_add(1)) {
+        (Some(byte), Some(next)) => Ok((*byte, next)),
+        _ => Err(InputError::Malformed { reading: "a byte" }),
+    }
+}
+
+/// Appends a value's lowest byte, which is how the form of a `u64` is cut up.
+fn push_lowest_byte(value: u64, out: &mut Vec<u8>)
+//@ ensures final(out)@ == old(out)@.push(value as u8),
+{
+    //@ assert(value & 0xffu64 <= 0xffu64 && (value & 0xffu64) as u8 == value as u8) by (bit_vector);
+    if let Ok(byte) = u8::try_from(value & 0xff) {
+        out.push(byte);
     }
 }
 
 /// Appends a `u64`'s form.
-pub(crate) fn write_u64(value: u64, out: &mut Vec<u8>)
+pub fn write_u64(value: u64, out: &mut Vec<u8>)
 //@ ensures final(out)@ == old(out)@ + highest_first(value),
 {
-    out.push((value >> 56) as u8);
-    out.push((value >> 48) as u8);
-    out.push((value >> 40) as u8);
-    out.push((value >> 32) as u8);
-    out.push((value >> 24) as u8);
-    out.push((value >> 16) as u8);
-    out.push((value >> 8) as u8);
-    out.push(value as u8);
+    push_lowest_byte(value >> 56, out);
+    push_lowest_byte(value >> 48, out);
+    push_lowest_byte(value >> 40, out);
+    push_lowest_byte(value >> 32, out);
+    push_lowest_byte(value >> 24, out);
+    push_lowest_byte(value >> 16, out);
+    push_lowest_byte(value >> 8, out);
+    push_lowest_byte(value, out);
     //@ assert(final(out)@ =~= old(out)@ + highest_first(value));
 }
 
+/// Appends a list's count. A `usize` is at most 64 bits on every target Rust has, so this does not skip it:
+/// the proof says so.
+pub(crate) fn write_count(length: usize, out: &mut Vec<u8>)
+//@ ensures final(out)@ == old(out)@ + highest_first(length as u64),
+{
+    if let Ok(count) = u64::try_from(length) {
+        write_u64(count, out);
+    }
+}
+
 /// Reads a `u64`'s form.
-pub(crate) fn read_u64(input: &[u8], at: usize) -> Result<(u64, usize), InputError>
+pub fn read_u64(input: &[u8], at: usize) -> Result<(u64, usize), InputError>
 //@ requires at <= input@.len() <= usize::MAX,
 //@ ensures
 //@     result matches Ok((value, next)) ==> next == at + 8 && next <= input@.len()
@@ -245,14 +265,14 @@ pub(crate) fn read_u64(input: &[u8], at: usize) -> Result<(u64, usize), InputErr
     let (b5, next) = read_byte(input, next)?;
     let (b6, next) = read_byte(input, next)?;
     let (b7, next) = read_byte(input, next)?;
-    let value = ((b0 as u64) << 56)
-        | ((b1 as u64) << 48)
-        | ((b2 as u64) << 40)
-        | ((b3 as u64) << 32)
-        | ((b4 as u64) << 24)
-        | ((b5 as u64) << 16)
-        | ((b6 as u64) << 8)
-        | (b7 as u64);
+    let value = (u64::from(b0) << 56)
+        | (u64::from(b1) << 48)
+        | (u64::from(b2) << 40)
+        | (u64::from(b3) << 32)
+        | (u64::from(b4) << 24)
+        | (u64::from(b5) << 16)
+        | (u64::from(b6) << 8)
+        | u64::from(b7);
     //@ proof {
     //@     assert(highest_first(value) =~= seq![b0, b1, b2, b3, b4, b5, b6, b7]) by {
     //@         assert((value >> 56u64) as u8 == b0 && (value >> 48u64) as u8 == b1
@@ -283,16 +303,16 @@ pub(crate) fn read_u64(input: &[u8], at: usize) -> Result<(u64, usize), InputErr
 }
 
 /// Appends some bytes' form.
-pub(crate) fn write_bytes(bytes: &[u8], out: &mut Vec<u8>)
+pub fn write_bytes(bytes: &[u8], out: &mut Vec<u8>)
 //@ ensures final(out)@ == old(out)@ + counted(bytes@),
 {
-    write_u64(bytes.len() as u64, out);
+    write_count(bytes.len(), out);
     out.extend_from_slice(bytes);
     //@ assert(final(out)@ =~= old(out)@ + counted(bytes@));
 }
 
 /// Reads some bytes' form.
-pub(crate) fn read_bytes(input: &[u8], at: usize) -> Result<(Vec<u8>, usize), InputError>
+pub fn read_bytes(input: &[u8], at: usize) -> Result<(Vec<u8>, usize), InputError>
 //@ requires at <= input@.len() <= usize::MAX,
 //@ ensures
 //@     result matches Ok((bytes, next)) ==> at < next <= input@.len()
@@ -327,7 +347,7 @@ pub(crate) fn read_bytes(input: &[u8], at: usize) -> Result<(Vec<u8>, usize), In
         //@     =~= input@.subrange(start as int, next as int).push(byte));
         bytes.push(byte);
         next = after;
-        done += 1;
+        done = done.saturating_add(1);
     }
     //@ proof {
     //@     lemma_subrange_join(input@, at as int, start as int, next as int);
@@ -349,26 +369,24 @@ pub(crate) fn forms_ascend(input: &[u8], one_from: usize, one_to: usize, two_fro
 {
     //@ let ghost one = input@.subrange(one_from as int, one_to as int);
     //@ let ghost two = input@.subrange(two_from as int, two_to as int);
-    let mut seen: usize = 0;
+    let (mut one_at, mut two_at) = (one_from, two_from);
     loop
     //@ invariant
-    //@     one_from <= one_to <= input@.len(), two_from <= two_to <= input@.len(),
+    //@     one_from <= one_at <= one_to <= input@.len(), two_from <= two_at <= two_to <= input@.len(),
     //@     one == input@.subrange(one_from as int, one_to as int),
     //@     two == input@.subrange(two_from as int, two_to as int),
-    //@     seen <= one.len(), seen <= two.len(),
+    //@     one_at - one_from == two_at - two_from,
     //@     input@.len() <= usize::MAX,
-    //@     form_less(one, two) == less_from(one, two, seen as int),
-    //@ decreases one.len() - seen,
+    //@     form_less(one, two) == less_from(one, two, one_at - one_from),
+    //@ decreases one_to - one_at,
     {
-        let left = one_to - one_from - seen;
-        let right = two_to - two_from - seen;
-        if left == 0 {
-            return right != 0;
+        if one_at == one_to {
+            return two_at != two_to;
         }
-        if right == 0 {
+        if two_at == two_to {
             return false;
         }
-        match (input.get(one_from + seen), input.get(two_from + seen)) {
+        match (input.get(one_at), input.get(two_at)) {
             (Some(first), Some(second)) => {
                 if *first != *second {
                     return *first < *second;
@@ -376,7 +394,8 @@ pub(crate) fn forms_ascend(input: &[u8], one_from: usize, one_to: usize, two_fro
             }
             _ => return false,
         }
-        seen += 1;
+        one_at = one_at.saturating_add(1);
+        two_at = two_at.saturating_add(1);
     }
 }
 
@@ -432,8 +451,8 @@ fn past_byte(text: &[u8], at: usize, low: u8, high: u8) -> Option<usize>
 //@     result matches Some(next) ==> at < text@.len() && low <= text@[at as int] <= high && next == at + 1,
 //@     at < text@.len() && low <= text@[at as int] <= high ==> result is Some,
 {
-    match text.get(at) {
-        Some(byte) if low <= *byte && *byte <= high => Some(at + 1),
+    match (text.get(at), at.checked_add(1)) {
+        (Some(byte), Some(next)) if low <= *byte && *byte <= high => Some(next),
         _ => None,
     }
 }
@@ -471,7 +490,7 @@ fn past_character(text: &[u8], at: usize) -> Option<usize>
 //@     character_at(text@, at as int) > 0 ==> result is Some,
 {
     let first = *text.get(at)?;
-    let next = at + 1;
+    let next = at.checked_add(1)?;
     match first {
         0x00..=0x7f => Some(next),
         0xc2..=0xdf => past_byte(text, next, b'\x80', b'\xbf'),
@@ -554,8 +573,12 @@ impl Canonical for u16 {
     //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push((*self >> 8) as u8);
-        out.push(*self as u8);
+        let value = u64::from(*self);
+        //@ let ghost held = *self;
+        //@ assert((value >> 8u64) as u8 == (held >> 8u16) as u8 && value as u8 == held as u8) by (bit_vector)
+        //@     requires value == held as u64;
+        push_lowest_byte(value >> 8, out);
+        push_lowest_byte(value, out);
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
         Ok(())
     }
@@ -563,7 +586,7 @@ impl Canonical for u16 {
     fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
         let (b0, next) = read_byte(input, at)?;
         let (b1, next) = read_byte(input, next)?;
-        let value = ((b0 as u16) << 8) | (b1 as u16);
+        let value = (u16::from(b0) << 8) | u16::from(b1);
         //@ proof {
         //@     assert((value >> 8u16) as u8 == b0 && value as u8 == b1) by (bit_vector)
         //@         requires value == ((b0 as u16) << 8u16) | (b1 as u16);
@@ -614,7 +637,7 @@ impl<T: Canonical> Canonical for Vec<T> {
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         //@ let ghost levels = depth.left();
         let below = spent(depth.deeper())?;
-        write_u64(self.len() as u64, out);
+        write_count(self.len(), out);
         //@ let ghost head = out@;
         let mut done: usize = 0;
         while done < self.len()
@@ -642,7 +665,7 @@ impl<T: Canonical> Canonical for Vec<T> {
             //@     assert(item_forms(self@.take(done + 1)).drop_last() =~= item_forms(self@.take(done as int)));
             //@     assert(item_forms(self@.take(done + 1)).last() == self@[done as int].encoded());
             //@ }
-            done += 1;
+            done = done.saturating_add(1);
         }
         //@ assert(self@.take(done as int) =~= self@);
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
@@ -715,7 +738,7 @@ impl<T: Canonical> Canonical for Vec<T> {
             //@ let ghost before = items@;
             items.push(item);
             next = after;
-            done += 1;
+            done = done.saturating_add(1);
             //@ proof {
             //@     assert forall|value: Vec<T>, i: int| value.is_value(levels) && #[trigger] holds_at(input@, at as int, value.encoded()) && 0 <= i < done
             //@         implies #[trigger] items@[i].same(&value@[i]) by {
@@ -816,6 +839,18 @@ pub fn to_ir_bytes<T: Canonical>(value: &T, depth: DepthLeft) -> Result<IrBytes,
     value.encode(&mut bytes, depth)?;
     //@ assert(bytes@ =~= highest_first(IR_VERSION.0) + value.encoded());
     Ok(IrBytes { bytes })
+}
+
+/// The whole canonical form of some bytes: the version, how many, then the bytes. Over a bundle's own
+/// bytes this is what its hash takes, and it can't be refused.
+pub fn bytes_to_ir_bytes(value: &[u8]) -> IrBytes
+//@ ensures result.view() == highest_first(IR_VERSION.0) + counted(value@),
+{
+    let mut bytes = Vec::new();
+    write_u64(IR_VERSION.0, &mut bytes);
+    write_bytes(value, &mut bytes);
+    //@ assert(bytes@ =~= highest_first(IR_VERSION.0) + counted(value@));
+    IrBytes { bytes }
 }
 
 /// The value these bytes are the canonical form of, in this version. Any other bytes are refused:

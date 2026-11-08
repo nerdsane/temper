@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use core::slice;
 
 //@ use crate::encoding::{form_less, highest_first, holds_at, joined, lemma_holds_at_both, lemma_joined_step, lemma_part_holds, lemma_subrange_join};
-use crate::encoding::{Canonical, forms_ascend, read_u64, spent, write_u64};
+use crate::encoding::{Canonical, forms_ascend, read_u64, spent, write_count};
 use crate::errors::InputError;
 use crate::limits::{DepthLeft, RECURSION};
 //@ use vstd::prelude::*;
@@ -67,7 +67,7 @@ impl<K: Canonical, V: Canonical> Canonical for SortedMap<K, V> {
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         //@ let ghost levels = depth.left();
         let below = spent(depth.deeper())?;
-        write_u64(self.entries.len() as u64, out);
+        write_count(self.entries.len(), out);
         //@ let ghost head = out@;
         let mut done: usize = 0;
         while done < self.entries.len()
@@ -96,7 +96,7 @@ impl<K: Canonical, V: Canonical> Canonical for SortedMap<K, V> {
             //@     assert(entry_forms(self@.take(done + 1)).drop_last() =~= entry_forms(self@.take(done as int)));
             //@     assert(entry_forms(self@.take(done + 1)).last() == self@[done as int].0.encoded() + self@[done as int].1.encoded());
             //@ }
-            done += 1;
+            done = done.saturating_add(1);
         }
         //@ assert(self@.take(done as int) =~= self@);
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
@@ -191,7 +191,7 @@ impl<K: Canonical, V: Canonical> Canonical for SortedMap<K, V> {
             key_from = next;
             key_to = after_key;
             next = after;
-            done += 1;
+            done = done.saturating_add(1);
             //@ proof {
             //@     assert(entries@ == before.push(pushed));
             //@     assert forall|i: int| #![trigger entries@[i]] 0 < i < entries@.len()
@@ -334,6 +334,15 @@ impl<K: Canonical + PartialEq, V, const N: usize> From<[(K, V); N]> for SortedMa
     }
 }
 
+impl<K, V> IntoIterator for SortedMap<K, V> {
+    type Item = (K, V);
+    type IntoIter = alloc::vec::IntoIter<(K, V)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
+    }
+}
+
 impl<'a, K, V> IntoIterator for &'a SortedMap<K, V> {
     type Item = (&'a K, &'a V);
     type IntoIter = Entries<'a, K, V>;
@@ -364,6 +373,25 @@ impl<T> SortedSet<T> {
 impl<T: PartialEq> SortedSet<T> {
     pub fn contains(&self, item: &T) -> bool {
         self.items.contains(item)
+    }
+
+    /// What is in either.
+    pub fn union<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = &'a T> {
+        self.iter().chain(other.iter().filter(|item| !self.contains(item)))
+    }
+
+    /// What is in both.
+    pub fn intersection<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = &'a T> {
+        self.iter().filter(|item| other.contains(item))
+    }
+
+    /// What is in this one and not the other.
+    pub fn difference<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = &'a T> {
+        self.iter().filter(|item| !other.contains(item))
+    }
+
+    pub fn is_subset(&self, other: &Self) -> bool {
+        self.iter().all(|item| other.contains(item))
     }
 }
 

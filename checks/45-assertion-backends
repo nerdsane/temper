@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# One assertion library with two backends. Real runs of the simulator with every fault landing evaluate
+# every registered property with no scenario asking, each property can say broken through each backend,
+# and hyp hears nothing the simulator did not. In the source, every way to the guest socket starts from
+# the one loop over the one list of properties, the simulator shows every kind of sighting, and there
+# is no third backend. Nothing that gates a change and no core crate names hyp, and no file in the tree
+# names Antithesis, in its text or its path.
+# Exit 1 means a rule is broken, and exit 2 that this could not tell.
+# covers = ["C-10"]
+# route = "structure"
+set -euo pipefail
+
+library=crates/temper-sim/src/assertions
+this_check=checks/45-assertion-backends
+broken=0
+
+rule_broken() {
+    echo "assertion-backends: $*"
+    broken=1
+}
+
+cannot_tell() {
+    echo "assertion-backends: $*" >&2
+    exit 2
+}
+
+# Rust source under these paths, committed or not, each line led by its file and with its line
+# comment gone, so that a comment adds nothing to a count.
+code() {
+    local file
+    git ls-files --cached --others --exclude-standard -- "$@" | while read -r file; do
+        if [ -f "$file" ]; then
+            sed -e 's://.*$::' -e "s|^|$file:|" "$file"
+        fi
+    done
+}
+
+# exactly <n> <files> <what> <pattern>: the source on stdin says this n times, only in those files.
+# Each search keeps what it finds and reads to its end: under pipefail a reader that leaves early
+# fails its writer, which would turn a rule's answer into a race.
+exactly() {
+    local n="$1" files="$2" what="$3" pattern="$4" lines count elsewhere
+    lines="$(grep -E "$pattern" || true)"
+    count="$({ grep -oE "$pattern" <<<"$lines" || true; } | wc -l)"
+    elsewhere="$({ grep . <<<"$lines" || true; } | { grep -vE "^$files:" || true; })"
+    if [ "$count" != "$n" ] || [ -n "$elsewhere" ]; then
+        rule_broken "$what: expected $n, in $files, and the source has $count: ${lines:-none}"
+    fi
+}
+
+# The lines a search of the tree finds. A search that fails must never read as nothing found.
+search() {
+    local code=0 found
+    found="$(git grep --untracked -nI "$@")" || code=$?
+    case "$code" in
+        0) printf '%s\n' "$found" ;;
+        1) ;;
+        *) cannot_tell "git grep could not search: $*" ;;
+    esac
+}
+
+# Only the harness can name the library's types, since no core or kernel crate links it, and a kernel
+# crate is free to have a `Property` of its own. A frame is plain text, so it is looked for everywhere.
+everywhere="$(code 'crates/*.rs' 'scenarios/*.rs')"
+harness="$(code 'crates/temper-sim/*.rs' 'crates/temper-scenarios/*.rs' 'scenarios/*.rs')"
+# What makes a property or a judgement is a struct literal, so a definition does not count.
+literals="$(grep -vE '\b(struct|impl)\b[^{]*\b(Property|Judged)\b' <<<"$harness" || true)"
+
+# ---- the only backends, and every way to the guest socket ----
+exactly 2 "$library/(hyp|simulator)\.rs" "backends" '\bBackend[[:space:]]+(for|as)\b' <<<"$harness"
+exactly 1 "$library/mod\.rs" "calls of a backend's assert" '[.:]assert\b[[:space:]]*[^![:space:]]' <<<"$harness"
+exactly 1 "$library/properties\.rs" "places that make a judgement" '\bJudged[[:space:]]*\{' <<<"$literals"
+exactly 2 "$library/hyp\.rs" "writes to the guest socket" '\b(write|writeln)!|\.write(_all|_fmt|_vectored)?\(' \
+    <<<"$(code "$library/*.rs")"
+exactly 2 "$library/hyp\.rs" "frames of an assertion" '"assert [^"]*(held|broken)' <<<"$everywhere"
+
+# ---- nothing is shown only to hyp ----
+sightings="$(code "$library/properties.rs" | cut -d: -f2- | awk '
+    /enum Sighting/ { inside = 1; next }
+    /^}/ { inside = 0 }
+    inside && $1 ~ /^[A-Z]/ { sub(/[^[:alnum:]].*/, "", $1); print $1 }')"
+if [ -z "$sightings" ]; then
+    rule_broken "$library/properties.rs has no kind of sighting"
+fi
+shown_by_simulator="$(code "$library/simulator.rs")"
+for sighting in $sightings; do
+    if ! grep -qE "\bSighting::$sighting\b" <<<"$shown_by_simulator"; then
+        rule_broken "the simulator never shows a sighting of the kind $sighting, so its properties are hyp's alone"
+    fi
+done
+
+# ---- only the simulator gates, and hyp stays out of the core ----
+core_crates="$(awk '$1 == "crate" && $3 == "core" { print "crates/" $2 }' checks/crates.txt)"
+if [ -z "$core_crates" ]; then
+    cannot_tell "checks/crates.txt names no core crate"
+fi
+# Hyp as any word of a name: hyp_rig_ready, temper_hyp, HYP_READY, HypRig, hypRig, rigHyp. Hyper and
+# hypothesis are other words. Case matters only for the names that say where a word ends by its case.
+any_case='(^|[^[:alpha:]])hyp([^[:alpha:]]|$)'
+by_case='Hyp[[:upper:]]|[[:lower:][:digit:]]Hyp([^[:lower:]]|$)|(^|[^[:alpha:]])hyp[[:upper:]]'
+# shellcheck disable=SC2086 # One path per word.
+gates="checks tools scenarios crates/temper-scenarios crates/temper-sim $core_crates"
+# shellcheck disable=SC2086
+named="$(search -iE "$any_case" -- $gates ":!$this_check" ":!$library")$(search -E "$by_case" -- $gates ":!$this_check" ":!$library")"
+if [ -n "$named" ]; then
+    rule_broken "what gates a change and the core crates do not name hyp: $named"
+fi
+
+# ---- no Antithesis, by any name, in any crate or lock ----
+named="$(search -i antithesis -- . ':!plants/' ":!$this_check")"
+if [ -n "$named" ]; then
+    rule_broken "Antithesis is not in v2: $named"
+fi
+named="$(git ls-files --cached --others --exclude-standard -- . ':!plants/' | { grep -i antithesis || true; })"
+if [ -n "$named" ]; then
+    rule_broken "Antithesis is not in v2, and these paths name it: $named"
+fi
+
+# ---- the real runs ----
+run_code=0
+report="$(cargo run -q --locked -p temper-sim --bin assertion-report 2>&1)" || run_code=$?
+case "$run_code" in
+    0) ;;
+    1)
+        printf '%s\n' "$report"
+        broken=1
+        ;;
+    *)
+        printf '%s\n' "$report" >&2
+        # A rule already broken stands, whatever this could not answer.
+        if [ "$broken" = 1 ]; then
+            exit 1
+        fi
+        cannot_tell "the report did not run (exit $run_code)"
+        ;;
+esac
+registered="$(grep -c '^property ' <<<"$report" || true)"
+if [ "$registered" = 0 ]; then
+    rule_broken "no property is registered"
+fi
+exactly "$registered" "$library/properties\.rs" "properties written, one for each registered" \
+    '\bProperty[[:space:]]*\{' <<<"$literals"
+
+if [ "$broken" = 0 ]; then
+    echo "assertion-backends: ok ($registered properties)"
+fi
+exit "$broken"

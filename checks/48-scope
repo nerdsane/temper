@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # All state the kernel keeps for a tenant or an app is keyed by a scope type and reached through a handle
-# only the kernel mints: a kernel crate keeps no static, shared value or node-level type keyed by less than
-# its full scope, the scope types carry what they must, and nothing but the one door makes a handle, from
-# the name the runtime holds the actor under.
+# only the kernel mints: a kernel crate keeps no static or shared value keyed by less than its full scope,
+# the scope types carry what they must, and nothing but the one door makes a handle, from the name the
+# runtime holds the actor under. It reads every kernel crate's source, and compiles and runs small programs
+# against the real temper-kernel.
 # covers = ["S-TENANT-01"]
 # route = "structure"
 set -euo pipefail
@@ -13,32 +14,62 @@ trap 'rm -rf "$built"' EXIT
 sed -e '1,/^# ---- the program ----$/d' -e "s|ROOT/tools/|$root/tools/|" "$0" >"$built/scope.rs"
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
 rustc --edition 2024 -o "$built/scope" "$built/scope.rs" || exit 2
-"$built/scope"
+"$built/scope" "$built"
 exit 0
 # ---- the program ----
 //! `checks/48-scope` (S-TENANT-01). It reads every file of every kernel crate as tokens, so a comment or
 //! a string can't hide or fake what a rule looks for, and `static` in a macro's input is still `static`.
 //!
-//! Process-wide state:
+//! Process-wide state is what a static or a shared holder reaches, so a value made and dropped within one
+//! run may hold what it likes:
 //! - A `static`, `thread_local!` included, holds plain constants, or a `ScopedMap` behind locks.
-//! - A shared holder (`Arc`, `Mutex`, `RwLock`, `OnceLock`, `LazyLock`, `Weak`, or a type of ours that
+//! - A shared holder (`Arc`, `Rc`, `Mutex`, `RwLock`, `OnceLock`, `LazyLock`, `Weak`, or a type of ours that
 //!   holds one) holds no map, set, cache, queue or list unless a `ScopedMap` keeps it, and that goes
 //!   through the kernel's own types, aliases and renames, and through one `let`.
-//! - A type in a crate above the core holds no map, set, cache or queue in its fields. Those crates run
-//!   the process, and a field there may be the only copy on the node.
 //! - Nothing is leaked into a process-wide value.
 //!
-//! A type that says which scope keys it (`impl Scoped for`) is what a `ScopedMap` keeps, so what it holds
-//! inside sits under its scope and these rules pass over it. A map keyed by the runtime's `Activation`
-//! passes too: that key is the runtime's own holder of one actor, under the name the kernel minted from.
+//! Only sitting in a `ScopedMap` keeps a value under its scope. `impl Scoped for` says which scope that
+//! is and exempts nothing. A map keyed by the runtime's `Activation` passes too: that key is the runtime's
+//! own holder of one actor, under the name the kernel minted from.
 //!
-//! The types themselves: each scope carries what SPEC says, a handle's scope is private, nothing but the
-//! one door and the two widenings makes a handle, the door is called only with the runtime's name for the
-//! running actor, a `ScopedMap` is reached only through a handle, and key text keeps its one form.
+//! A type's name means what its own crate says, or else what the kernel crates it depends on say, so two
+//! crates can each have a `Node`.
 //!
-//! What this can't see: a map a long-lived task keeps in a local variable, a map that reaches a holder by
-//! more than one `let`, whether a type's `impl Scoped` names the right scope, and a bare name given to
-//! `Txn::send`. S-TENANT-07's run with two tenants is what catches those.
+//! The types themselves, from the tokens: each scope carries what SPEC says, a handle's scope is private,
+//! nothing but the one door and the two widenings makes a handle, in a `fn` or outside one, the door is
+//! called only with the runtime's name for the running actor, a `ScopedMap` has only the methods listed
+//! here and nothing else reads its entries, key text keeps its one form, and only the host's two bucket
+//! prefixes hand the runtime's path builders a name, each from a handle. In a crate that holds the runtime,
+//! no literal spells a path. Outside the kernel's scope file, no literal in a kernel crate writes an id as a
+//! key does, with `:032x}`: the door would mint whatever scope that text named.
+//!
+//! By compiling against the real crate: a value can't become a handle, a handle reaches no sibling or
+//! narrower scope, and a `ScopedMap` can't be walked or reached with anything but its scope's handle.
+//!
+//! By running the real crate: every name the door takes comes back the same from its handle, distinct
+//! names give distinct scopes, one scope's prefix never starts another's, what is not a name the kernel
+//! wrote is refused, an actor id stays one segment, and a `ScopedMap` keeps each scope's entry apart.
+//!
+//! What this can't see, which S-TENANT-07's run with two tenants has to catch:
+//! - A map or a struct holding one that a long-lived task owns outright, in a local variable and behind no
+//!   holder, and so reaches over a channel.
+//! - A map that reaches a holder by more than one `let` or through a parameter, or sits behind a trait
+//!   object or a generic parameter.
+//! - Whether a type's `impl Scoped` names the right scope.
+//! - A bare name given to `Txn::send`.
+//! - Key text written from a bare name with no path in a literal, or in a crate that hands it to the host:
+//!   `format!("apps/{app_name}/blobs/{blob}")` in the host is seen, and the same `format!` in another crate,
+//!   with its result passed down, is not. Nor is an id written at key width some other way, as `:0>32x}`.
+//! - A one-slot cache behind a holder: `Arc<Mutex<Option<(String, Vec<u8>)>>>`, or `Arc<Mutex<Option<Bundle>>>`
+//!   where `Bundle` holds only `Vec<u8>`. A slot is no named collection and `Vec<u8>` is exempt, so one value
+//!   every tenant resolves passes, and flagging every lock would be too broad.
+//!
+//! What this doesn't hold yet, so `promises/held.txt` keeps the row from counting: that the door is on a real
+//! path. `running_scope` has no caller, `Hosted` and `HandlerTxn` reach all state through `ctx` and never mint
+//! a handle, an actor named outside the minted form is served, and a machine built on `Txn` never needs a
+//! handle. This check requires only that the door's call exists. SPEC and the model's `mint_scope_handle` have
+//! the host mint one for each move, with every read and write through it, and the simulator's scenarios run
+//! `Hosted` on bare names, so this waits for the machine, and then this check must require that call.
 
 #[allow(dead_code)]
 #[path = "ROOT/tools/temper-v2/src/structure/reading.rs"]
@@ -47,10 +78,12 @@ mod reading;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::ops::Range;
-use std::process::ExitCode;
+use std::path::Path;
+use std::process::{Command, ExitCode, Stdio};
 
-use reading::source::{scan, source_files};
-use reading::{Result, finish, string_literals, workspace};
+use reading::json::Json;
+use reading::source::source_files;
+use reading::{Result, constant_items, finish, scan, string_literals, workspace};
 
 const IR_FILE: &str = "crates/temper-ir/src/scope.rs";
 const KERNEL_FILE: &str = "crates/temper-kernel/src/scope.rs";
@@ -59,13 +92,12 @@ const HOST_FILE: &str = "crates/temper-host/src/scope.rs";
 const HANDLE: &str = "ScopeHandle";
 const RUNNING: &str = "RunningScope";
 const MAP: &str = "ScopedMap";
-const DECLARES: &str = "Scoped";
 const DOOR: &str = "mint_running";
 const RUNTIME_HOLDER: &str = "Activation";
 const SCOPES: [&str; 3] = ["TenantScope", "AppScope", "ActorScope"];
 
 /// What one value is shared through.
-const HOLDERS: [&str; 6] = ["Arc", "Mutex", "RwLock", "OnceLock", "LazyLock", "Weak"];
+const HOLDERS: [&str; 7] = ["Arc", "Rc", "Mutex", "RwLock", "OnceLock", "LazyLock", "Weak"];
 /// What a `ScopedMap` in a static may sit behind.
 const LOCKS: [&str; 4] = ["Mutex", "RwLock", "OnceLock", "LazyLock"];
 /// What makes a static more than a constant. Any `Atomic` type or collection counts too.
@@ -145,23 +177,60 @@ const KEY_FORMS: [(&str, &str, &str, &str); 4] = [
         "{}/",
     ),
 ];
+/// All a `ScopedMap` can do, each through the handle of its scope. The name, the parameters and the body.
+const MAP_METHODS: [(&str, &str, &str); 5] = [
+    ("new", "", "Self { entries : BTreeMap :: new ( ) , }"),
+    (
+        "get",
+        "& self , scope : & ScopeHandle < V :: Scope >",
+        "self . entries . get ( & scope . scope )",
+    ),
+    (
+        "get_mut",
+        "& mut self , scope : & ScopeHandle < V :: Scope >",
+        "self . entries . get_mut ( & scope . scope )",
+    ),
+    (
+        "insert",
+        "& mut self , scope : & ScopeHandle < V :: Scope > , value : V",
+        "self . entries . insert ( scope . scope . clone ( ) , value )",
+    ),
+    (
+        "remove",
+        "& mut self , scope : & ScopeHandle < V :: Scope >",
+        "self . entries . remove ( & scope . scope )",
+    ),
+];
+/// A `ScopedMap`'s private field: named once where it is defined, and once in each method above.
+const ENTRIES: &str = "entries";
 const DOOR_PARAMS: &str = "runtime_name : & str";
 const DOOR_RETURNS: &str = "Result < RunningScope , InputError >";
 const HOST_DOOR_CALL: [&str; 8] = [DOOR, "(", "ctx", ".", "actor", "(", ")", ")"];
 const HOST_CTX_TYPE: &str = "Ctx";
 const HOST_RUNNING: &str = "fn running_scope ( ctx : & Ctx )";
 const HOST_CTX: &str = "use temperd_execution :: actor :: Ctx ;";
+/// What the runtime builds a path in the bucket from. Only the host's two prefixes below may call one.
+const RUNTIME_PATHS: [&str; 3] = ["actor_prefix", "actor_segment", "owner_key"];
+const HOST_PATH: &str = "actor_prefix";
+const HOST_PREFIXES: [(&str, &str); 2] = [
+    ("tenant_bucket_prefix", "actor_prefix ( & tenant . tenant_key_prefix ( ) )"),
+    ("app_bucket_prefix", "actor_prefix ( & app . app_key_prefix ( ) )"),
+];
+/// How a key writes an id, in any literal that writes one: `{:032x}`, `{tenant:032x}`.
+const KEY_ID: &str = ":032x}";
 
 fn main() -> ExitCode {
-    finish("scope", check())
+    let built = std::env::args().nth(1).unwrap_or_default();
+    finish("scope", check(Path::new(&built)))
 }
 
-fn check() -> Result<Vec<String>> {
-    let sources = read_sources()?;
+fn check(built: &Path) -> Result<Vec<String>> {
+    let workspace = workspace()?;
+    let sources = read_sources(&workspace)?;
     if sources.is_empty() {
         return Err("no kernel crate has a source file, so there is nothing to read".to_string());
     }
-    let types = Types::read(&sources);
+    let types = Types::read(&sources, crates_below(&workspace.root)?);
     let mut broken = Vec::new();
     for source in &sources {
         let mut found = statics(source, &types);
@@ -169,24 +238,11 @@ fn check() -> Result<Vec<String>> {
         found.extend(leaks(source));
         found.extend(forged_impls(source));
         found.extend(door_uses(source));
-        if source.above_core {
-            found.extend(node_level_types(source, &types));
-        }
+        found.extend(hand_written_paths(source));
+        found.extend(other_names(source));
         broken.extend(found.into_iter().map(|line| format!("{}: {line}", source.file)));
     }
     broken.extend(definitions_in_place(&sources));
-    for (name, stands_for) in types.aliased.iter() {
-        if stands_for.iter().flatten().any(|token| token == HANDLE) {
-            broken.push(format!(
-                "{name} is another name for {HANDLE}, which this check can't follow"
-            ));
-        }
-    }
-    if types.names(HOST_CTX_TYPE) {
-        broken.push(format!(
-            "{HOST_FILE}: {HOST_CTX_TYPE} must be the runtime's, and a kernel crate defines one"
-        ));
-    }
     for (file, rules) in [
         (IR_FILE, scope_types as fn(&Source) -> Vec<String>),
         (KERNEL_FILE, handle_rules),
@@ -197,6 +253,14 @@ fn check() -> Result<Vec<String>> {
             None => broken.push(format!("{file}: it is gone, and the scope's rules live there")),
         }
     }
+    if let Some(source) = sources.iter().find(|source| source.file == HOST_FILE) {
+        if !types.find(&source.krate, HOST_CTX_TYPE).is_empty() {
+            broken.push(format!(
+                "{HOST_FILE}: {HOST_CTX_TYPE} must be the runtime's, and the host's crate or one below it defines one"
+            ));
+        }
+    }
+    broken.extend(against_the_real_crate(&workspace.root, built)?);
     Ok(broken)
 }
 
@@ -204,36 +268,60 @@ fn check() -> Result<Vec<String>> {
 
 struct Source {
     file: String,
+    /// The crate it belongs to.
+    krate: String,
+    /// That crate holds the pinned runtime.
+    runtime: bool,
     text: String,
     tokens: Vec<String>,
-    above_core: bool,
 }
 
-fn read_sources() -> Result<Vec<Source>> {
-    let workspace = workspace()?;
+fn read_sources(workspace: &reading::Workspace) -> Result<Vec<Source>> {
     let root = &workspace.root;
-    let listed = fs::read_to_string(root.join("checks/crates.txt")).map_err(|e| format!("checks/crates.txt: {e}"))?;
-    let core: BTreeSet<&str> = listed
-        .lines()
-        .map(|line| line.split_whitespace().collect::<Vec<_>>())
-        .filter(|words| words.first() == Some(&"crate") && words.get(2) == Some(&"core"))
-        .filter_map(|words| words.get(1).copied())
-        .collect();
     let mut sources = Vec::new();
     for member in workspace.crates.iter().filter(|member| member.is_kernel()) {
         for path in source_files(&member.dir, root) {
             let Ok(bytes) = fs::read(&path) else { continue };
-            // `scan` keeps a lifetime's word and drops its quote, and here `static` must mean the item.
-            let text = String::from_utf8_lossy(&bytes).replace("'static", "'a");
+            let text = String::from_utf8_lossy(&bytes).to_string();
             sources.push(Source {
                 file: path.strip_prefix(root).unwrap_or(&path).display().to_string(),
+                krate: member.name.clone(),
+                runtime: member.may("runtime"),
                 tokens: scan(&text).tokens,
                 text,
-                above_core: !core.contains(member.name.as_str()),
             });
         }
     }
     Ok(sources)
+}
+
+/// The workspace crates each crate depends on, directly or through another.
+fn crates_below(root: &Path) -> Result<BTreeMap<String, BTreeSet<String>>> {
+    let metadata = Command::new("cargo")
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cargo metadata: {e}"))?;
+    let metadata = Json::parse(&String::from_utf8_lossy(&metadata.stdout)).map_err(|e| format!("cargo metadata: {e}"))?;
+    let name_of = |json: &Json| json.get("name").str().unwrap_or_default().to_string();
+    let mut direct = BTreeMap::new();
+    for package in metadata.get("packages").arr() {
+        let on: Vec<String> = package.get("dependencies").arr().iter().map(name_of).collect();
+        direct.insert(name_of(package), on);
+    }
+    let mut below = BTreeMap::new();
+    for (name, on) in &direct {
+        let mut found = BTreeSet::new();
+        let mut waiting = on.clone();
+        while let Some(next) = waiting.pop() {
+            if found.insert(next.clone()) {
+                waiting.extend(direct.get(&next).into_iter().flatten().cloned());
+            }
+        }
+        below.insert(name.clone(), found);
+    }
+    Ok(below)
 }
 
 fn word(tokens: &[String], at: usize) -> &str {
@@ -274,10 +362,24 @@ fn closer(tokens: &[String], open: usize) -> Option<usize> {
     None
 }
 
-/// What closes the `<` at `open`. The `>` of `->` closes nothing.
+/// Where the item at `at` ends: its first `;` that is not the one inside a `[T; N]`.
+fn item_end(tokens: &[String], at: usize) -> usize {
+    let mut in_brackets = 0_usize;
+    for (at, token) in tokens.iter().enumerate().skip(at) {
+        match token.as_str() {
+            "[" => in_brackets += 1,
+            "]" => in_brackets = in_brackets.saturating_sub(1),
+            ";" if in_brackets == 0 => return at,
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+/// What closes the `<` at `open`, within its item. The `>` of `->` closes nothing.
 fn angle_closer(tokens: &[String], open: usize) -> Option<usize> {
     let mut depth = 0_usize;
-    for (at, token) in tokens.iter().enumerate().skip(open) {
+    for (at, token) in tokens.iter().enumerate().take(item_end(tokens, open)).skip(open) {
         match token.as_str() {
             "<" => depth += 1,
             ">" if word(tokens, at.wrapping_sub(1)) != "-" => {
@@ -286,7 +388,6 @@ fn angle_closer(tokens: &[String], open: usize) -> Option<usize> {
                     return Some(at);
                 }
             }
-            ";" => return None,
             _ => {}
         }
     }
@@ -340,7 +441,7 @@ fn aliases(tokens: &[String]) -> Vec<(String, Vec<String>)> {
     let mut found = Vec::new();
     for (at, token) in tokens.iter().enumerate() {
         if token == "type" && is_name(word(tokens, at + 1)) {
-            let end = (at..tokens.len()).find(|&i| tokens[i] == ";").unwrap_or(tokens.len());
+            let end = item_end(tokens, at);
             found.push((tokens[at + 1].clone(), tokens[at + 2..end].to_vec()));
         }
         if token == "use" {
@@ -356,66 +457,49 @@ fn aliases(tokens: &[String]) -> Vec<(String, Vec<String>)> {
     found
 }
 
-/// Which way a search for an unkeyed collection goes.
-#[derive(Clone, Copy, PartialEq)]
-enum Reach {
-    /// What a holder shares: through named types, and a list counts.
-    Shared,
-    /// What a type's own fields say: not through other types, and a list is only a list.
-    Fields,
-    /// What an alias in a field stands for, which can't be an enum's variant.
-    FieldAlias,
-}
-
-fn is_collection(name: &str, reach: Reach) -> bool {
+fn is_collection(name: &str) -> bool {
     let ends_with = |kinds: &[&str]| kinds.iter().any(|kind| name.ends_with(kind));
-    is_type_name(name) && name != MAP && (ends_with(&KEYED_KINDS) || (reach == Reach::Shared && ends_with(&LIST_KINDS)))
+    is_type_name(name) && name != MAP && (ends_with(&KEYED_KINDS) || ends_with(&LIST_KINDS))
 }
 
-/// What the kernel's own sources say about its types, across all of them.
+/// What the kernel's own sources say about its types. A name means what its crate says, or else what the
+/// crates below it say.
 #[derive(Default)]
 struct Types {
-    defined: BTreeMap<String, Vec<Vec<String>>>,
-    aliased: BTreeMap<String, Vec<Vec<String>>>,
-    /// Types that say which scope keys them.
-    declared: BTreeSet<String>,
-    /// Holders, and types of ours that hold one.
-    holders: BTreeSet<String>,
+    /// By crate and name: the body of each type, and what each alias stands for.
+    bodies: BTreeMap<String, BTreeMap<String, Vec<Vec<String>>>>,
+    below: BTreeMap<String, BTreeSet<String>>,
+    /// The types of ours, by crate and name, that hold a holder.
+    holders: BTreeSet<(String, String)>,
 }
 
 impl Types {
-    fn read(sources: &[Source]) -> Types {
-        let mut types = Types::default();
+    fn read(sources: &[Source], below: BTreeMap<String, BTreeSet<String>>) -> Types {
+        let mut types = Types {
+            below,
+            ..Types::default()
+        };
         for source in sources {
             let tokens = &source.tokens;
+            let bodies = types.bodies.entry(source.krate.clone()).or_default();
             for definition in type_definitions(tokens) {
                 let body = tokens[definition.body].to_vec();
-                types.defined.entry(definition.name).or_default().push(body);
+                bodies.entry(definition.name).or_default().push(body);
             }
             for (name, stands_for) in aliases(tokens) {
-                types.aliased.entry(name).or_default().push(stands_for);
-            }
-            for at in (0..tokens.len()).filter(|&at| tokens[at] == DECLARES && word(tokens, at + 1) == "for") {
-                let mut named = at + 2;
-                while word(tokens, named + 1) == "::" {
-                    named += 2;
-                }
-                types.declared.insert(word(tokens, named).to_string());
+                bodies.entry(name).or_default().push(stands_for);
             }
         }
-        types.holders = HOLDERS.iter().map(ToString::to_string).collect();
         loop {
+            let mut found = Vec::new();
+            for (krate, names) in &types.bodies {
+                for (name, bodies) in names {
+                    if bodies.iter().flatten().any(|token| types.is_holder(krate, token)) {
+                        found.push((krate.clone(), name.clone()));
+                    }
+                }
+            }
             let before = types.holders.len();
-            let found: Vec<String> = types
-                .defined
-                .iter()
-                .chain(&types.aliased)
-                .filter(|(name, bodies)| {
-                    !types.declared.contains(*name)
-                        && bodies.iter().flatten().any(|token| types.holders.contains(token))
-                })
-                .map(|(name, _)| name.clone())
-                .collect();
             types.holders.extend(found);
             if types.holders.len() == before {
                 return types;
@@ -423,21 +507,28 @@ impl Types {
         }
     }
 
-    fn names(&self, name: &str) -> bool {
-        self.defined.contains_key(name) || self.aliased.contains_key(name)
+    /// What `name` means in this crate: each body, with the crate that wrote it.
+    fn find<'a>(&'a self, krate: &'a str, name: &str) -> Vec<(&'a str, &'a Vec<String>)> {
+        let written_in = |krate: &'a str| {
+            let bodies = self.bodies.get(krate).and_then(|names| names.get(name));
+            bodies.into_iter().flatten().map(move |body| (krate, body)).collect::<Vec<_>>()
+        };
+        let own = written_in(krate);
+        if !own.is_empty() {
+            return own;
+        }
+        let below = self.below.get(krate).into_iter().flatten();
+        below.flat_map(|krate| written_in(krate)).collect()
     }
 
-    fn bodies(&self, name: &str, reach: Reach) -> Vec<&Vec<String>> {
-        let mut bodies: Vec<&Vec<String>> = self.aliased.get(name).into_iter().flatten().collect();
-        if reach == Reach::Shared {
-            bodies.extend(self.defined.get(name).into_iter().flatten());
-        }
-        bodies
+    fn is_holder(&self, krate: &str, name: &str) -> bool {
+        let holds = |(owner, _): &(&str, &Vec<String>)| self.holders.contains(&(owner.to_string(), name.to_string()));
+        HOLDERS.contains(&name) || self.find(krate, name).iter().any(holds)
     }
 
     /// Is the collection named at `at` keyed by the runtime's own holder of one actor?
-    fn keyed_by_runtime_holder(&self, tokens: &[String], at: usize) -> bool {
-        if word(tokens, at + 1) != "<" || self.names(RUNTIME_HOLDER) {
+    fn keyed_by_runtime_holder(&self, krate: &str, tokens: &[String], at: usize) -> bool {
+        if word(tokens, at + 1) != "<" || !self.find(krate, RUNTIME_HOLDER).is_empty() {
             return false;
         }
         let mut depth = 0_usize;
@@ -454,32 +545,27 @@ impl Types {
         false
     }
 
-    /// The first map, set, cache, queue or list these tokens hold that no scope keeps.
-    fn unkeyed(&self, tokens: &[String], reach: Reach, seen: &mut BTreeSet<String>) -> Option<String> {
+    /// The first map, set, cache, queue or list these tokens hold that no `ScopedMap` keeps.
+    fn unkeyed(&self, krate: &str, tokens: &[String], seen: &mut BTreeSet<(String, String)>) -> Option<String> {
         let mut at = 0;
         while at < tokens.len() {
             let name = tokens[at].as_str();
-            if name == MAP || self.declared.contains(name) {
+            if name == MAP {
                 at = past_generics(tokens, at + 1);
                 continue;
             }
-            if is_collection(name, reach) && (reach != Reach::Fields || word(tokens, at + 1) == "<") {
+            if is_collection(name) {
                 let holds_bytes =
                     word(tokens, at + 1) == "<" && word(tokens, at + 2) == "u8" && word(tokens, at + 3) == ">";
-                if !holds_bytes && !self.keyed_by_runtime_holder(tokens, at) {
+                if !holds_bytes && !self.keyed_by_runtime_holder(krate, tokens, at) {
                     return Some(name.to_string());
                 }
                 at = past_generics(tokens, at + 1);
                 continue;
             }
-            if !self.bodies(name, reach).is_empty() && seen.insert(name.to_string()) {
-                let inner = if reach == Reach::Fields {
-                    Reach::FieldAlias
-                } else {
-                    reach
-                };
-                for body in self.bodies(name, reach) {
-                    if let Some(found) = self.unkeyed(body, inner, seen) {
+            for (owner, body) in self.find(krate, name) {
+                if seen.insert((owner.to_string(), name.to_string())) {
+                    if let Some(found) = self.unkeyed(owner, body, seen) {
                         return Some(found);
                     }
                 }
@@ -490,23 +576,25 @@ impl Types {
     }
 
     /// What in a constant's type could hold state, or can't be read.
-    fn state_in(&self, tokens: &[String], top: bool, seen: &mut BTreeSet<String>) -> Option<String> {
+    fn state_in(&self, krate: &str, tokens: &[String], top: bool, seen: &mut BTreeSet<(String, String)>) -> Option<String> {
         for (at, token) in tokens.iter().enumerate() {
             if !is_type_name(token) || word(tokens, at + 1) == "::" {
                 continue;
             }
-            if STATE.contains(&token.as_str()) || token.starts_with("Atomic") || is_collection(token, Reach::Shared) {
+            if STATE.contains(&token.as_str()) || token.starts_with("Atomic") || is_collection(token) {
                 return Some(token.clone());
             }
-            let bodies = self.bodies(token, Reach::Shared);
+            let bodies = self.find(krate, token);
             if bodies.is_empty() {
                 if top && !PLAIN.contains(&token.as_str()) {
                     return Some(format!("{token}, a type this check can't read"));
                 }
-            } else if seen.insert(token.clone()) {
-                for body in bodies {
-                    if let Some(found) = self.state_in(body, false, seen) {
-                        return Some(found);
+            } else {
+                for (owner, body) in bodies {
+                    if seen.insert((owner.to_string(), token.clone())) {
+                        if let Some(found) = self.state_in(owner, body, false, seen) {
+                            return Some(found);
+                        }
                     }
                 }
             }
@@ -515,7 +603,7 @@ impl Types {
     }
 
     /// What is wrong with a static of this type, if anything.
-    fn wrong_static(&self, ty: &[String]) -> Option<String> {
+    fn wrong_static(&self, krate: &str, ty: &[String]) -> Option<String> {
         let mut at = 0;
         loop {
             while word(ty, at + 1) == "::" {
@@ -526,7 +614,7 @@ impl Types {
                 return None;
             }
             if !LOCKS.contains(&name) || word(ty, at + 1) != "<" {
-                return self.state_in(ty, true, &mut BTreeSet::new());
+                return self.state_in(krate, ty, true, &mut BTreeSet::new());
             }
             at += 2;
         }
@@ -565,7 +653,7 @@ fn statics(source: &Source, types: &Types) -> Vec<String> {
             ));
             continue;
         };
-        if let Some(what) = types.wrong_static(&ty[..end]) {
+        if let Some(what) = types.wrong_static(&source.krate, &ty[..end]) {
             found.push(format!(
                 "static {name} holds {what}: a static keyed by less than its full scope fails the build, so keep \
                  it in a ScopedMap (temper_kernel::scope) or don't keep it"
@@ -575,19 +663,9 @@ fn statics(source: &Source, types: &Types) -> Vec<String> {
     found
 }
 
-/// Which tokens sit in the definition of a type that says which scope keys it.
-fn in_declared_types(tokens: &[String], types: &Types) -> Vec<bool> {
-    let mut marked = vec![false; tokens.len()];
-    for definition in type_definitions(tokens) {
-        if types.declared.contains(&definition.name) {
-            marked[definition.body].fill(true);
-        }
-    }
-    marked
-}
-
 /// The names this file binds with `let` to something holding an unkeyed collection.
-fn bound_collections(tokens: &[String], types: &Types) -> BTreeSet<String> {
+fn bound_collections(source: &Source, types: &Types) -> BTreeSet<String> {
+    let tokens = &source.tokens;
     let mut bound = BTreeSet::new();
     for keyword in (0..tokens.len()).filter(|&at| tokens[at] == "let") {
         let name_at = if word(tokens, keyword + 1) == "mut" {
@@ -605,7 +683,7 @@ fn bound_collections(tokens: &[String], types: &Types) -> BTreeSet<String> {
             }
             end += 1;
         }
-        let holds = types.unkeyed(&tokens[name_at + 1..end], Reach::Shared, &mut BTreeSet::new());
+        let holds = types.unkeyed(&source.krate, &tokens[name_at + 1..end], &mut BTreeSet::new());
         if holds.is_some() && is_name(word(tokens, name_at)) {
             bound.insert(tokens[name_at].clone());
         }
@@ -615,11 +693,10 @@ fn bound_collections(tokens: &[String], types: &Types) -> BTreeSet<String> {
 
 fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
     let tokens = &source.tokens;
-    let exempt = in_declared_types(tokens, types);
-    let bound = bound_collections(tokens, types);
+    let bound = bound_collections(source, types);
     let mut found = Vec::new();
     for (at, holder) in tokens.iter().enumerate() {
-        if !types.holders.contains(holder) || exempt[at] {
+        if !types.is_holder(&source.krate, holder) {
             continue;
         }
         // `Arc<..>`, `Arc::<..>::new(..)` and `Arc::new(..)`: what it holds is what follows.
@@ -632,7 +709,7 @@ fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
         let Some(held) = held else { continue };
         let held = &tokens[held];
         let what = types
-            .unkeyed(held, Reach::Shared, &mut BTreeSet::new())
+            .unkeyed(&source.krate, held, &mut BTreeSet::new())
             .or_else(|| held.iter().find(|token| bound.contains(*token)).cloned())
             .or_else(|| {
                 held.iter()
@@ -658,21 +735,49 @@ fn leaks(source: &Source) -> Vec<String> {
         .collect()
 }
 
-/// A type in a crate that runs the process holds no keyed collection in its fields.
-fn node_level_types(source: &Source, types: &Types) -> Vec<String> {
-    let tokens = &source.tokens;
+/// Key text comes from a handle, so a crate that holds the runtime spells no path, only the host's scope
+/// file calls the runtime's path builders, and only the kernel's scope file writes an id as a key does.
+fn hand_written_paths(source: &Source) -> Vec<String> {
     let mut found = Vec::new();
-    for definition in type_definitions(tokens) {
-        if types.declared.contains(&definition.name) {
-            continue;
-        }
-        let what = types.unkeyed(&tokens[definition.body], Reach::Fields, &mut BTreeSet::new());
-        if let Some(what) = what {
+    if source.file != KERNEL_FILE {
+        for literal in string_literals(&source.text).iter().filter(|literal| literal.text.contains(KEY_ID)) {
             found.push(format!(
-                "{} holds a {what} above the core, where a process-wide map would sit: use a ScopedMap, say which \
-                 scope keys this type with `impl Scoped for {}`, or hold a list of pairs",
-                definition.name, definition.name
+                "{:?} writes an id as a key does: key text comes only from a handle, in {KERNEL_FILE}, and the \
+                 door would mint whatever scope this text named",
+                literal.text
             ));
+        }
+    }
+    if source.file != HOST_FILE {
+        for name in source.tokens.iter().filter(|token| RUNTIME_PATHS.contains(&token.as_str())) {
+            found.push(format!(
+                "{name} here: a path in the bucket comes from a handle, through {HOST_FILE} and nothing else"
+            ));
+        }
+    }
+    if source.runtime {
+        let spells_a_path = |text: &str| {
+            text.starts_with('/') || text.ends_with('/') || (text.contains('/') && text.contains('{'))
+        };
+        for literal in string_literals(&source.text).iter().filter(|literal| spells_a_path(&literal.text)) {
+            found.push(format!(
+                "{:?} writes key text by hand: a key comes from a handle, so that it carries the whole scope",
+                literal.text
+            ));
+        }
+    }
+    found
+}
+
+/// Nothing goes by the name of a type this check stops at, or stands for the handle: it couldn't follow them.
+fn other_names(source: &Source) -> Vec<String> {
+    let mut found = Vec::new();
+    for (name, stands_for) in aliases(&source.tokens) {
+        if name == MAP || name == HANDLE || SCOPES.contains(&name.as_str()) {
+            found.push(format!("{name} here is an alias, and it must be the kernel's own"));
+        }
+        if stands_for.iter().any(|token| token == HANDLE) {
+            found.push(format!("{name} is another name for {HANDLE}, which this check can't follow"));
         }
     }
     found
@@ -680,11 +785,15 @@ fn node_level_types(source: &Source, types: &Types) -> Vec<String> {
 
 // ---- the types ----
 
-/// Is this name, with any path before it, what an `impl .. for` is for?
+/// Is this name, with any path or reference before it, what an `impl .. for` is for? The scan drops a
+/// lifetime, so `for &'a` reads as `for &`.
 fn after_for(tokens: &[String], at: usize) -> bool {
     let mut at = at;
     while at >= 2 && tokens[at - 1] == "::" {
         at -= 2;
+    }
+    while at >= 1 && matches!(tokens[at - 1].as_str(), "&" | "mut") {
+        at -= 1;
     }
     at >= 1 && tokens[at - 1] == "for"
 }
@@ -886,8 +995,9 @@ fn scope_types(source: &Source) -> Vec<String> {
     broken
 }
 
-/// A handle's scope is private, and nothing but the door and the two widenings makes one. A `ScopedMap`
-/// is reached only through a handle. Key text keeps its one form.
+/// A handle's scope is private, and nothing but the door and the two widenings makes one, in a `fn` or
+/// outside one. A `ScopedMap` is reached only through a handle, by the methods listed. Key text keeps its
+/// one form.
 fn handle_rules(source: &Source) -> Vec<String> {
     let tokens = &source.tokens;
     let definitions = type_definitions(tokens);
@@ -932,23 +1042,43 @@ fn handle_rules(source: &Source) -> Vec<String> {
     }
 
     // Only this file reads a handle's private field, and only what the list below can read may do it.
-    for hidden in ["mod", "macro_rules"] {
+    for hidden in ["mod", "macro_rules", "include"] {
         if tokens.iter().any(|token| token == hidden) {
             broken.push(format!(
                 "{hidden} here: what makes a handle must be a plain fn in this file"
             ));
         }
     }
+    // A constant's value is made with no fn around it.
+    for item in constant_items(tokens) {
+        let says = |name: &str| tokens[item.keyword..item.end].iter().any(|token| token == name);
+        if says(HANDLE) || says(RUNNING) || says("Self") {
+            broken.push(format!(
+                "{} makes a handle outside any fn, and only {DOOR} and the widenings to a handle's app and tenant may",
+                item.name
+            ));
+        }
+    }
+    let reads_entries = tokens.iter().filter(|token| *token == ENTRIES).count();
+    if reads_entries != MAP_METHODS.len() + 1 {
+        broken.push(format!(
+            "{ENTRIES} is named {reads_entries} times, and only {MAP}'s definition and its {} methods may name it: \
+             anything else could serve one tenant another's entries",
+            MAP_METHODS.len()
+        ));
+    }
 
     let functions = functions(tokens);
     for function in &functions {
         broken.extend(wrong_maker(function));
         if function.header.contains(MAP) && !function.header.contains(" for ") {
-            let takes_a_handle = function.params.contains("ScopeHandle < V :: Scope >");
-            let is_new = function.name == "new" && function.params.is_empty();
-            if !takes_a_handle && !is_new {
+            let listed = MAP_METHODS.iter().any(|(name, params, body)| {
+                function.name == *name && function.params == *params && function.body == *body
+            });
+            if !listed {
                 broken.push(format!(
-                    "{MAP}::{} takes no handle: a map of scopes is reached only through one",
+                    "{MAP}::{} is not one of its methods as this check lists them: a map of scopes is reached one \
+                     scope at a time, through that scope's handle",
                     function.name
                 ));
             }
@@ -1026,5 +1156,392 @@ fn host_rules(source: &Source) -> Vec<String> {
     if !text.contains(HOST_CTX) {
         broken.push(format!("`ctx` must be the runtime's: `{HOST_CTX}`"));
     }
+    let functions = functions(tokens);
+    for (name, body) in HOST_PREFIXES {
+        if !functions.iter().any(|function| function.name == name && function.body == body) {
+            broken.push(format!("{name} must build its prefix from its handle's own, as `{body}`"));
+        }
+    }
+    // Its import, and one call in each prefix above.
+    let calls = tokens.iter().filter(|token| *token == HOST_PATH).count();
+    if calls != HOST_PREFIXES.len() + 1 {
+        broken.push(format!(
+            "{HOST_PATH} is named {calls} times, and only the import and {HOST_PREFIXES:?} may name it"
+        ));
+    }
+    for name in RUNTIME_PATHS.iter().filter(|name| **name != HOST_PATH) {
+        if tokens.iter().any(|token| token == name) {
+            broken.push(format!("{name} here: a path in the bucket comes only from the prefixes listed"));
+        }
+    }
     broken
+}
+
+// ---- against the real crate ----
+
+/// What must not compile, with the error that says why. Each body runs in a function that has
+/// `tenant`, `app` and `actor` handles, an app's `scope` and a `map` of app state in hand.
+const MUST_NOT_COMPILE: [(&str, &str, &str); 13] = [
+    ("a handle is built from a scope", "let _ = ScopeHandle { scope };", "E0451"),
+    ("a scope becomes a handle by Into", "let _: ScopeHandle<AppScope> = scope.into();", "E0277"),
+    ("a handle comes from Default", "let _: ScopeHandle<AppScope> = Default::default();", "E0277"),
+    ("a tenant's handle gives an app's", "let _ = tenant.app();", "E0599"),
+    ("an app's handle gives an actor's", "let _ = app.actor();", "E0599"),
+    ("a map's entries are read", "let _ = &map.entries;", "E0616"),
+    ("a map is walked by for", "for _ in &map {}", "E0277"),
+    ("a map is walked by iter", "let _ = map.iter();", "E0599"),
+    ("a map is walked by values", "let _ = map.values();", "E0599"),
+    ("a map is walked by keys", "let _ = map.keys();", "E0599"),
+    ("a map is read with a bare scope", "let _ = map.get(&scope);", "E0308"),
+    ("a map of app state is read with a tenant's handle", "let _ = map.get(&tenant);", "E0308"),
+    ("a map of app state is read with an actor's handle", "let _ = map.get(&actor);", "E0308"),
+];
+const PROBE_HEAD: &str = "#![allow(unused)]\nuse temper_kernel::scope::*;\n\
+    struct Kept;\nimpl Scoped for Kept { type Scope = AppScope; }\n\
+    fn probe(tenant: ScopeHandle<TenantScope>, app: ScopeHandle<AppScope>, actor: ScopeHandle<ActorScope>, \
+    scope: AppScope, map: ScopedMap<Kept>) {\n";
+/// What must compile, so a refusal above is about the rule and not about a name that moved.
+const MUST_COMPILE: &str = "let _ = map.get(&app); let _ = actor.app(); let _ = app.tenant(); \
+    let _ = app.scope() == &scope; let _ = mint_running(\"\");";
+/// What must hold when it runs.
+const RUNS: &str = r#"
+use std::collections::BTreeSet;
+
+use temper_kernel::scope::{
+    ActorId, ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap, TenantScope, mint_running,
+};
+
+const IDS: [u128; 5] = [0, 1, 0x10, 0xabc_def, u128::MAX];
+const ACTORS: [&str; 6] = ["x", "order-1", "order_1", "a-b-c", "platform", "a00000000000000000000000000000000-x"];
+
+struct Kept(u32);
+impl Scoped for Kept {
+    type Scope = AppScope;
+}
+
+fn tenant_text(tenant: u128) -> String {
+    format!("t{tenant:032x}-")
+}
+
+fn app_text(tenant: u128, app: u128) -> String {
+    format!("{}a{app:032x}-", tenant_text(tenant))
+}
+
+fn actor_handle(tenant: u128, app: u128, actor: &str) -> Option<ScopeHandle<ActorScope>> {
+    match mint_running(&format!("{}{actor}", app_text(tenant, app))) {
+        Ok(RunningScope::Actor(handle)) => Some(handle),
+        _ => None,
+    }
+}
+
+fn app_handle(tenant: u128, app: u128) -> Option<ScopeHandle<AppScope>> {
+    actor_handle(tenant, app, "x").map(|handle| handle.app())
+}
+
+/// The door gives each name back as it read it, whole.
+fn names_come_back(say: &mut dyn FnMut(String)) {
+    let mut scopes = BTreeSet::new();
+    let mut tried = 0_usize;
+    for tenant in IDS {
+        let log = format!("{}platform", tenant_text(tenant));
+        match mint_running(&log) {
+            Ok(RunningScope::PlatformLog(handle)) => {
+                if handle.scope().tenant().bits() != tenant {
+                    say(format!("the door gives {log} the tenant {:x}", handle.scope().tenant().bits()));
+                }
+                if handle.platform_log_name() != log {
+                    say(format!("{log} comes back from its handle as {}", handle.platform_log_name()));
+                }
+                if handle.tenant_key_prefix() != tenant_text(tenant) {
+                    say(format!("the tenant {tenant:x} writes its prefix as {}", handle.tenant_key_prefix()));
+                }
+            }
+            _ => say(format!("the door does not give {log} a tenant's platform log")),
+        }
+        for app in IDS {
+            for actor in ACTORS {
+                let name = format!("{}{actor}", app_text(tenant, app));
+                let Some(handle) = actor_handle(tenant, app, actor) else {
+                    say(format!("the door does not give {name} an actor"));
+                    continue;
+                };
+                let scope = handle.scope().clone();
+                if scope.app_scope().tenant_scope().tenant().bits() != tenant {
+                    say(format!("the door loses the tenant of {name}"));
+                }
+                if scope.app_scope().app().bits() != app {
+                    say(format!("the door loses the app of {name}"));
+                }
+                if scope.actor().as_str() != actor {
+                    say(format!("the door loses the actor of {name}"));
+                }
+                if handle.runtime_name() != name {
+                    say(format!("{name} comes back from its handle as {}", handle.runtime_name()));
+                }
+                if handle.actor_key_prefix() != format!("{name}/") {
+                    say(format!("{name} keeps its keys under {}", handle.actor_key_prefix()));
+                }
+                if handle.app().scope() != &scope.app_scope() || handle.app().tenant().scope() != &scope.app_scope().tenant_scope() {
+                    say(format!("what holds {name} is not what its scope says"));
+                }
+                if handle.app().app_key_prefix() != app_text(tenant, app) {
+                    say(format!("the app of {name} writes its prefix as {}", handle.app().app_key_prefix()));
+                }
+                if handle.app().tenant().tenant_key_prefix() != tenant_text(tenant) {
+                    say(format!("the tenant of {name} writes its prefix as {}", handle.app().tenant().tenant_key_prefix()));
+                }
+                scopes.insert(scope);
+                tried += 1;
+            }
+        }
+    }
+    if scopes.len() != tried {
+        say(format!("{tried} names give only {} scopes, so some share one", scopes.len()));
+    }
+}
+
+/// One scope's prefix starts only what sits under it, and a platform log is under its tenant and no app.
+fn prefixes_keep_apart(say: &mut dyn FnMut(String)) {
+    let mut apps = Vec::new();
+    for tenant in IDS {
+        for app in IDS {
+            if let Some(handle) = app_handle(tenant, app) {
+                apps.push((tenant, handle));
+            }
+        }
+    }
+    for (tenant, one) in &apps {
+        let prefix = one.app_key_prefix();
+        for (other_tenant, other) in &apps {
+            let same = one.scope() == other.scope();
+            if other.app_key_prefix().starts_with(&prefix) != same {
+                say(format!("{prefix} and {} don't keep two apps apart", other.app_key_prefix()));
+            }
+            let held = other_tenant == tenant;
+            if other.app_key_prefix().starts_with(&one.tenant().tenant_key_prefix()) != held {
+                say(format!("the tenant prefix {} and the app {} disagree", one.tenant().tenant_key_prefix(), other.app_key_prefix()));
+            }
+            let log = other.tenant().platform_log_name();
+            if log.starts_with(&prefix) {
+                say(format!("the platform log {log} sits under the app {prefix}"));
+            }
+            if log.starts_with(&one.tenant().tenant_key_prefix()) != held {
+                say(format!("the platform log {log} and the tenant {} disagree", one.tenant().tenant_key_prefix()));
+            }
+        }
+    }
+    let actor = |name| actor_handle(1, 1, name).map(|handle| handle.actor_key_prefix());
+    if let (Some(short), Some(long)) = (actor("a"), actor("ab")) {
+        if long.starts_with(&short) {
+            say(format!("the actor prefix {short} starts {long}"));
+        }
+    }
+}
+
+/// What the kernel did not write is no name.
+fn bad_names_refused(say: &mut dyn FnMut(String)) {
+    let zero = "0".repeat(32);
+    let hex = format!("{:032x}", 0xabc_def_u128);
+    let upper = hex.to_uppercase();
+    let short = "1".to_string();
+    let long = format!("0{zero}");
+    let plus = format!("+{}", "0".repeat(31));
+    let mut bad = vec![
+        String::new(),
+        "t".to_string(),
+        "-".to_string(),
+        "t-".to_string(),
+        "platform".to_string(),
+        format!("t{zero}"),
+        format!("t{zero}-"),
+        format!("x{zero}-platform"),
+        format!("T{zero}-platform"),
+        format!("t{zero}-platformx"),
+        format!("t{zero}-Platform"),
+        format!("t{zero}-a{zero}"),
+        format!("t{zero}-a{zero}-"),
+        format!("t{zero}-b{zero}-x"),
+        format!("t{zero}-A{zero}-x"),
+    ];
+    for id in [&upper, &short, &long, &plus, &String::new(), &"g".repeat(32), &"-".repeat(32)] {
+        bad.push(format!("t{id}-platform"));
+        bad.push(format!("t{id}-a{zero}-x"));
+        bad.push(format!("t{zero}-a{id}-x"));
+    }
+    for actor in ["x/y", "x.y", "..", ".", "/", "../x", "x/../y", "x y", "%2e", "\u{e9}"] {
+        bad.push(format!("t{zero}-a{zero}-{actor}"));
+    }
+    for name in &bad {
+        if let Ok(minted) = mint_running(name) {
+            say(format!("the door takes {name:?}, which no handle writes, and gives {minted:?}"));
+        }
+    }
+}
+
+/// An actor's id stays one segment in every key.
+fn actor_ids_stay_one_segment(say: &mut dyn FnMut(String)) {
+    if ActorId::new("").is_ok() {
+        say("an actor id can be empty".to_string());
+    }
+    for byte in 0..=u8::MAX {
+        let c = char::from(byte);
+        let stays = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+        let text = format!("a{c}b");
+        if ActorId::new(&text).is_ok() != stays {
+            say(format!("an actor id goes wrong on the character {c:?}"));
+        }
+        if stays && ActorId::new(&text).map(|id| id.as_str() == text) != Ok(true) {
+            say(format!("the actor id {text:?} does not read back the same"));
+        }
+    }
+}
+
+/// Each scope sees its own entry and no other, through every method.
+fn the_map_keeps_scopes_apart(say: &mut dyn FnMut(String)) {
+    let (Some(first), Some(sibling), Some(stranger)) = (app_handle(1, 1), app_handle(1, 2), app_handle(2, 1)) else {
+        say("the door gives no app to try the map with".to_string());
+        return;
+    };
+    let mut map = ScopedMap::<Kept>::new();
+    let read = |map: &ScopedMap<Kept>, handle: &ScopeHandle<AppScope>| map.get(handle).map(|kept| kept.0);
+    if map.insert(&first, Kept(1)).is_some() || read(&map, &first) != Some(1) {
+        say("a map does not keep what its scope put in".to_string());
+    }
+    if read(&map, &sibling).is_some() || read(&map, &stranger).is_some() {
+        say("a map serves one scope's entry to a sibling app or another tenant's app".to_string());
+    }
+    if map.get_mut(&sibling).is_some() || map.remove(&stranger).is_some() {
+        say("a map changes one scope's entry through another's handle".to_string());
+    }
+    map.insert(&sibling, Kept(2));
+    map.insert(&stranger, Kept(3));
+    if map.insert(&sibling, Kept(4)).map(|kept| kept.0) != Some(2) {
+        say("a map's insert does not give back what its own scope held".to_string());
+    }
+    if let Some(kept) = map.get_mut(&sibling) {
+        kept.0 = 5;
+    }
+    if (read(&map, &first), read(&map, &sibling), read(&map, &stranger)) != (Some(1), Some(5), Some(3)) {
+        say("three scopes' entries in one map don't stay each its own".to_string());
+    }
+    if map.remove(&first).map(|kept| kept.0) != Some(1) || read(&map, &first).is_some() {
+        say("a map's remove does not take its own scope's entry".to_string());
+    }
+    if (read(&map, &sibling), read(&map, &stranger)) != (Some(5), Some(3)) {
+        say("removing one scope's entry changes another's".to_string());
+    }
+}
+
+fn main() {
+    let mut failed = false;
+    let mut say = |line: String| {
+        println!("{line}");
+        failed = true;
+    };
+    names_come_back(&mut say);
+    prefixes_keep_apart(&mut say);
+    bad_names_refused(&mut say);
+    actor_ids_stay_one_segment(&mut say);
+    the_map_keeps_scopes_apart(&mut say);
+    std::process::exit(i32::from(failed));
+}
+"#;
+
+fn rustc(root: &Path, args: &[&str]) -> Result<std::process::Output> {
+    Command::new("rustc")
+        .args(["--edition", "2024", "--cap-lints", "allow"])
+        .args(args)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("rustc: {e}"))
+}
+
+fn against_the_real_crate(root: &Path, built: &Path) -> Result<Vec<String>> {
+    let dependency = format!("dependency={}", built.display());
+    let ir = built.join("libtemper_ir.rlib").display().to_string();
+    let step = built.join("libtemper_step.rlib").display().to_string();
+    let kernel = built.join("libtemper_kernel.rlib").display().to_string();
+    let extern_ir = format!("temper_ir={ir}");
+    let extern_step = format!("temper_step={step}");
+    let extern_kernel = format!("temper_kernel={kernel}");
+    let kernel_links = [extern_ir.as_str(), extern_step.as_str()];
+    for (name, output, source, with) in [
+        ("temper_ir", &ir, "crates/temper-ir/src/lib.rs", &kernel_links[..0]),
+        ("temper_step", &step, "crates/temper-step/src/lib.rs", &kernel_links[..1]),
+        ("temper_kernel", &kernel, "crates/temper-kernel/src/lib.rs", &kernel_links[..]),
+    ] {
+        let mut args = vec!["--crate-type", "rlib", "--crate-name", name, "-o", output, source];
+        for with in with {
+            args.extend(["--extern", *with]);
+        }
+        let compiled = rustc(root, &args)?;
+        if !compiled.status.success() {
+            return Err(format!("{name} does not build: {}", String::from_utf8_lossy(&compiled.stderr)));
+        }
+    }
+    let compile = |body: &str, emit: &str, output: &Path| -> Result<std::process::Output> {
+        let file = output.with_extension("rs");
+        fs::write(&file, body).map_err(|e| e.to_string())?;
+        let file_text = file.display().to_string();
+        let output_text = output.display().to_string();
+        let args = [
+            "--error-format=short",
+            emit,
+            "--extern",
+            &extern_kernel,
+            "-L",
+            &dependency,
+            "-o",
+            &output_text,
+            &file_text,
+        ];
+        rustc(root, &args)
+    };
+
+    let probe = built.join("probe");
+    let control = format!("{PROBE_HEAD}{MUST_COMPILE}\n}}\nfn main() {{}}\n");
+    let compiled = compile(&control, "--emit=metadata", &probe)?;
+    if !compiled.status.success() {
+        return Err(format!(
+            "the probes' own head does not compile, so a refusal would say nothing: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        ));
+    }
+    let mut broken = Vec::new();
+    for (what, body, error) in MUST_NOT_COMPILE {
+        let text = format!("{PROBE_HEAD}{body}\n}}\nfn main() {{}}\n");
+        let compiled = compile(&text, "--emit=metadata", &probe)?;
+        let stderr = String::from_utf8_lossy(&compiled.stderr);
+        if compiled.status.success() {
+            broken.push(format!("{what}, and it compiles: {body}"));
+        } else if !stderr.contains(error) {
+            broken.push(format!("{what} is refused for another reason than {error}: {body}: {stderr}"));
+        }
+    }
+
+    let runner = built.join("runner");
+    let compiled = compile(RUNS, "--emit=link", &runner)?;
+    if !compiled.status.success() {
+        return Err(format!(
+            "the run against temper-kernel does not build: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        ));
+    }
+    let ran = Command::new(&runner)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("the run against temper-kernel: {e}"))?;
+    match ran.status.code() {
+        Some(0) => {}
+        Some(1) if !ran.stdout.is_empty() => broken.extend(String::from_utf8_lossy(&ran.stdout).lines().map(str::to_string)),
+        _ => {
+            return Err(format!(
+                "the run against temper-kernel crashed: {}",
+                String::from_utf8_lossy(&ran.stderr)
+            ));
+        }
+    }
+    Ok(broken)
 }
