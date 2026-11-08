@@ -113,7 +113,8 @@ inductive Start where
 
 /-- The moves a follow-on's typed outcome goes on to (`OutcomePaths` in `temper-ir`). Each names an action
 of the sender's actor and runs on the sender's record, whichever record the follow-on went to (S-WORK-05,
-S-WORK-09). A path left out means that outcome moves nothing. -/
+S-WORK-09). A path left out means that outcome moves nothing. SPEC's form is an ordered list of candidates
+(S-MODULE-06) and the IR holds one, so this holds one: `Translation.lean`, "Findings". -/
 structure OutcomePaths where
   applied : Option String
   failed : Option String

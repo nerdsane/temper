@@ -5,10 +5,11 @@
 //! source. It runs the steps through the real `temper_step::step` and prints what happens, and writes a Lean
 //! file that prints the same through `Meaning`. The script compares the two.
 //!
-//! The Rust step runs one move. No Rust delivers a follow-on yet, so `deliver` and `give_up` here stand in
-//! for the kernel: which move a row's end leads to is this file's reading of S-WORK-05, S-WORK-07 and
-//! S-WORK-09, written once more to match `Meaning`, and the comparison says nothing about whether the
-//! kernel will do that. What a row holds comes from the real step, and so does each move it leads to.
+//! The Rust step runs one move. Of the follow-ons, only a timer's fire reaches a Rust move so far, so `deliver`
+//! and `give_up` here stand in for the kernel: which move a row's end leads to is this file's reading of
+//! S-WORK-05, S-WORK-07 and S-WORK-09, written once more to match `Meaning`, and the comparison says nothing
+//! about whether the kernel will do that. What a row holds comes from the real step, and so does each move it
+//! leads to.
 //!
 //! A message's outcome carries no values, and the real input check has no lenient mode (S-IR-06). So what a
 //! message's paths name is an action with no input keys, the `heard` moves. A path whose action needs keys is

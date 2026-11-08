@@ -73,10 +73,10 @@ every gate run.
 `checks/49-lean-meaning` is decision 51's comparison. Apps in this model's part of the IR, which the real
 loader admits, and steps on them go through the real Rust step and through `Meaning`, and after every step
 the two must print the same records, the same queued follow-ons and the same moves that could not run. Eight
-bugs planted in `Meaning` must each make them differ. It compares one move at a time. No Rust delivers a follow-on
-yet, so which move a row's end leads to is the sample program's reading of SPEC, written once more, and that half
-compares two readings. It says nothing of what this model leaves out, and it samples: a difference no sample
-reaches stays unseen.
+bugs planted in `Meaning` must each make them differ. It compares one move at a time. Of the follow-ons, only a
+timer's fire reaches a Rust move so far (`fire_of` in `temper-kernel`), so which move a row's end leads to is the
+sample program's reading of SPEC, written once more, and that half compares two readings. It says nothing of what
+this model leaves out, and it samples: a difference no sample reaches stays unseen.
 
 ## What is assumed
 
@@ -157,6 +157,7 @@ value, even where it would stop on a count below zero: the real rule check would
   - A leads-to outline there is a list of states. Here it names one follow-on and the actions that arrive.
   - A liveness rule there is any expression over whole tables. Here it is one "there is" or "every" over
     one record type, and only the first gets questions.
+  - An outcome's path is one move here, as in `OutcomePaths`, and SPEC's form is an ordered list: see "Findings".
   - A message's outcome here returns as a later move with a blank input, which means nothing was given. No Rust
     delivers one yet, so that is a reading of S-WORK-05 and S-MODULE-06. The real input check has no lenient mode
     (S-IR-06): given nothing, it refuses an action that declares a key as `Missing`, so the blank row is right
@@ -179,6 +180,17 @@ value, even where it would stop on a count below zero: the real rule check would
   `without_its_helper_the_rule_has_an_invalid_question` shows one that is true.
 
 ## Findings, and a reading to confirm
+
+Here the Rust is behind SPEC, and this model follows the Rust. S-MODULE-06 has each outcome map to an ordered list
+of candidate moves, the kernel taking the first whose guard holds, and S-WORK-05 puts a message's outcome in that
+form. `OutcomePaths` in `temper-ir` holds one `Option<Name>` per outcome, and `check_paths` in `loader_checks.rs`,
+`read_paths` in `temper-quint` and a commit's encoding in `temper-kernel` all read it so, which leaves an app no way
+to write a second candidate. This comes from reading, and no sample can show it, since the IR can't hold one. A list
+of at most one behaves as SPEC says: its move is taken if its guard holds, and otherwise nothing moves. So on this
+the model and the IR say the same. When the IR takes a list, `OutcomePaths.on`, `Queued.delivery` and
+`returnedOutcome` take the first candidate that goes through, and `endingArrives` asks that one of an outcome's
+candidates does, which is one more form of question. The units `messages-between-actors` and `module-answers` hold
+S-WORK-05 and S-MODULE-06, so the change to the IR belongs with them. It is not made here.
 
 A rule resting on a timer alone can't be proven under SPEC as written, and that is the model following
 SPEC and not a limit of it. S-VERIFY-03 says a liveness rule must hold on each kernel path, a timer's give-up
