@@ -2,7 +2,8 @@
 //@ rustc-env: CARGO_PKG_NAME=temper-kernel
 //@ check-pass
 //
-// Derives write these for themselves, and raising a lint lowers nothing.
+// Derives write these for themselves, the compiler writes one when it lowers `?`, and
+// raising a lint lowers nothing.
 #![deny(unused_mut)]
 #![forbid(unsafe_code)]
 
@@ -13,4 +14,8 @@ pub struct Plain;
 pub enum Kinds {
     One(u8),
     Two { value: u8 },
+}
+
+pub fn asks(given: Option<u8>) -> Option<u8> {
+    Some(given?)
 }

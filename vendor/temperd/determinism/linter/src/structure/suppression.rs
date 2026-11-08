@@ -7,7 +7,7 @@ use rustc_hir::def_id::CRATE_DEF_ID;
 use rustc_hir::{Attribute, CRATE_HIR_ID};
 use rustc_lint::{LateContext, LateLintPass, LintContext as _};
 use rustc_session::lint::Level;
-use rustc_span::sym;
+use rustc_span::{sym, ExpnKind};
 
 use super::{every_attribute, holds, report, Rule, DETERMINISM, GATE};
 
@@ -45,15 +45,19 @@ impl<'tcx> LateLintPass<'tcx> for Suppression {
                 }
                 Attribute::Parsed(_) | Attribute::Unparsed(_) => continue,
             };
-            // What a derive writes for itself does not count.
-            let written_by = named_at.ctxt().outer_expn_data().macro_def_id;
-            let by_the_standard_library = written_by.is_some_and(|by| {
+            // What a derive writes for itself does not count, nor what the compiler writes
+            // when it lowers `?` or a test build's `main`: no source can give an attribute that
+            // mark.
+            let written = named_at.ctxt().outer_expn_data();
+            let by_the_compiler =
+                matches!(written.kind, ExpnKind::Desugaring(_) | ExpnKind::AstPass(_));
+            let by_the_standard_library = written.macro_def_id.is_some_and(|by| {
                 matches!(
                     cx.tcx.crate_name(by.krate).as_str(),
                     "core" | "alloc" | "std"
                 )
             });
-            if !by_the_standard_library {
+            if !by_the_compiler && !by_the_standard_library {
                 let message =
                     "lowers a lint, in a crate that holds every rule without exception".to_owned();
                 report(cx, STRUCTURE_SUPPRESSION, hir_id, span, message);
