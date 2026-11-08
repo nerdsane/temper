@@ -843,16 +843,17 @@ pub fn write_read_back<T: Canonical>(value: &T, out: &mut Vec<u8>, depth: DepthL
     //@ let ghost before = out@;
     let from = out.len();
     value.encode(out, depth)?;
-    let (_found, next) = T::decode(out.as_slice(), from, check)?;
-    if next != out.len() {
+    //@ assert(out@ == before + value.encoded());
+    let written = out.as_slice();
+    let end = written.len();
+    //@ assert(written@.subrange(from as int, end as int) =~= value.encoded());
+    let (_found, next) = T::decode(written, from, check)?;
+    if next != end {
         return Err(InputError::Malformed {
             reading: "a value's form",
         });
     }
-    //@ proof {
-    //@     assert(out@.subrange(from as int, next as int) =~= value.encoded());
-    //@     assert(_found.is_value(levels) && _found.encoded() == value.encoded());
-    //@ }
+    //@ assert(_found.is_value(levels) && _found.encoded() == value.encoded());
     Ok(())
 }
 

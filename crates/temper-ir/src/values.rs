@@ -299,6 +299,7 @@ impl Canonical for OpaqueId {
         if !id_text(self.0.utf8.as_slice()) {
             return Err(InputError::Malformed { reading: "an id" });
         }
+        //@ proof { reveal(is_id_text); }
         self.0.encode(out, depth)
     }
 

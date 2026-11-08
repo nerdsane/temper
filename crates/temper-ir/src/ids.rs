@@ -101,6 +101,7 @@ pub(crate) fn id_text(text: &[u8]) -> bool
         let opens_a_control = byte == b'\xc2' && matches!(after, Some(following) if *following < b'\xa0');
         if byte < b' ' || byte == b'\x7f' || opens_a_control {
             //@ assert(control_at(text@, done as int));
+            //@ assert(!is_id_text(text@));
             return false;
         }
         done = next;

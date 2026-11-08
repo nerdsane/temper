@@ -718,8 +718,9 @@ pub mod encoding_theorems {
     proof fn pins_of_the_rule_of_an_id()
         ensures
             forall|text: Seq<u8>| #[trigger] is_id_text(text) == (text.len() > 0 && text.len() <= 1024 && is_utf8(text)
-                && forall|i: int| 0 <= i < text.len() ==> !(#[trigger] text[i] < 0x20 || text[i] == 0x7f
-                    || (text[i] == 0xc2 && i + 1 < text.len() && text[i + 1] < 0xa0))),
+                && forall|i: int| 0 <= i < text.len() ==> !#[trigger] control_at(text, i)),
+            forall|text: Seq<u8>, at: int| #[trigger] control_at(text, at) == (text[at] < 0x20 || text[at] == 0x7f
+                || (text[at] == 0xc2 && at + 1 < text.len() && text[at + 1] < 0xa0)),
     {
         reveal(is_id_text);
     }
