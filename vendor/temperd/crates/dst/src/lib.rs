@@ -383,8 +383,6 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     config: temperd_storage::Config,
     /// When each object landed, in steps.
     landed_at: BTreeMap<String, usize>,
-    /// When each claim landed, in steps, by owner record and epoch.
-    claimed_at: BTreeMap<(String, u64), usize>,
     /// Uploads whose last attempt reported a failure, and ones that met a conflict.
     failed_puts: BTreeSet<(Process, String)>,
     conflicted: BTreeSet<(Process, String)>,
@@ -487,7 +485,6 @@ impl<A: Actor> Cluster<A> {
             fault: None,
             config: temperd_storage::Config::default(),
             landed_at: BTreeMap::new(),
-            claimed_at: BTreeMap::new(),
             failed_puts: BTreeSet::new(),
             conflicted: BTreeSet::new(),
             built_seq: BTreeMap::new(),
@@ -1296,33 +1293,9 @@ impl<A: Actor> Cluster<A> {
         if f.result.is_some() {
             return Err("request already applied".into());
         }
-        let response = match &f.op {
-            Operation::List { prefix, token } if prefix.ends_with("/e") => {
-                let owner = format!("{}/owner.json", prefix.trim_end_matches("/e"));
-                let current = self.bucket.peek::<Owner>(&owner).map_or(0, |owner| owner.epoch);
-                let claims = &self.claimed_at;
-                let hidden: Vec<String> = self
-                    .landed_at
-                    .range(prefix.clone()..)
-                    .take_while(|(key, _)| key.starts_with(prefix.as_str()))
-                    .filter(|(key, at)| {
-                        let epoch = replay::parse_file_key(key).map_or(0, |file| file.epoch);
-                        current >= epoch + 2
-                            && claims.get(&(owner.clone(), epoch + 1)).is_some_and(|claimed| *at > claimed)
-                    })
-                    .map(|(key, _)| key.clone())
-                    .collect();
-                self.bucket.list_hiding(prefix, token.as_deref(), &hidden)
-            }
-            _ => self.bucket.execute(&f.op),
-        };
+        let response = self.bucket.execute(&f.op);
         if let (Operation::Put { key, .. }, Response::Stored { .. }) = (&f.op, &response) {
             self.landed_at.insert(key.clone(), self.trace.len());
-        }
-        if let (Operation::Put { key, bytes, .. }, Response::Stored { .. }) = (&f.op, &response)
-            && let Ok(claim) = serde_json::from_slice::<Owner>(bytes)
-        {
-            self.claimed_at.insert((key.clone(), claim.epoch), self.trace.len());
         }
         if let (Operation::Delete { key }, Response::Deleted) = (&f.op, &response) {
             self.landed_at.remove(key);
