@@ -466,14 +466,14 @@ pub fn up_nodes(sim: &Sim<Tickets>) -> Vec<u64> {
     sim.world().nodes().iter().map(NodeView::id).collect()
 }
 
-/// A request, with no faults drawn and no time passing unless the work needs it, and its answer.
-pub fn ask(
+/// A request, with no faults drawn and no time passing unless the work needs it, and its answer or what was
+/// said in place of one. An `Err` outside is a rule broken on the way.
+fn answer_to(
     sim: &mut Sim<Tickets>,
     checks: &mut Watching,
-    seed: u64,
     (from, actor): (u64, &str),
     body: &[u8],
-) -> Result<Vec<u8>, Failure> {
+) -> Result<Result<Vec<u8>, String>, Failure> {
     checks.reply = None;
     checks.not_answered = None;
     sim.send(from, actor, body, checks)?;
@@ -483,14 +483,21 @@ pub fn ask(
         sim.pass(PAST_ANY_LEASE_MS, &up, checks)?;
     }
     if let Some(reply) = checks.reply.take() {
-        return Ok(reply);
+        return Ok(Ok(reply));
     }
     let said = checks.not_answered.take().unwrap_or_else(|| "nothing".to_owned());
-    Err(stopped(
-        sim,
-        seed,
-        format!("{actor} was asked from node {from} and said {said}"),
-    ))
+    Ok(Err(format!("{actor} was asked from node {from} and said {said}")))
+}
+
+/// A request a script needs answered.
+pub fn ask(
+    sim: &mut Sim<Tickets>,
+    checks: &mut Watching,
+    seed: u64,
+    to: (u64, &str),
+    body: &[u8],
+) -> Result<Vec<u8>, Failure> {
+    answer_to(sim, checks, to, body)?.map_err(|said| stopped(sim, seed, said))
 }
 
 /// A move a script needs, which must commit, from this node. Returns its position.
@@ -523,15 +530,15 @@ pub fn log_when_asked(
     ticket: &str,
 ) -> Result<Vec<CommitRecord>, Failure> {
     let mut said = String::new();
-    for _ in 0..LOOKS {
+    for look in 0..LOOKS {
         let key = checks.next_key();
         let up = up_nodes(sim);
-        let Some(from) = up.first().copied() else {
+        let Some(from) = up.get(look % up.len().max(1)).copied() else {
             return Err(stopped(sim, seed, "no node is up".to_owned()));
         };
-        match ask(sim, checks, seed, (from, ticket), &move_of("Look", ticket, &key)) {
+        match answer_to(sim, checks, (from, ticket), &move_of("Look", ticket, &key))? {
             Ok(_) => return log_where_it_ran(sim, checks, seed, ticket),
-            Err(failure) => said = failure.message,
+            Err(why) => said = why,
         }
         sim.pass(PAST_ANY_LEASE_MS, &up, checks)?;
     }
