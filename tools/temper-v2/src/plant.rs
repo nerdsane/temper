@@ -17,9 +17,10 @@ use std::process::{Command, Stdio};
 
 use crate::ledger::Tree;
 use crate::source::is_plain_name;
+use crate::dst::DstLine;
 use crate::{
-    IN_BOX, IN_PLANT, Result, Worktree, clean_env, git, git_paths, is_build_setting, now, repo_root, run_in_box,
-    state_dir, structure, toml, tree_hash,
+    IN_BOX, IN_PLANT, Result, STOP_AT_RED, Worktree, clean_env, git, git_paths, is_build_setting, now, repo_root,
+    run_in_box, state_dir, structure, toml, tree_hash,
 };
 
 /// A plant is a bug in the code, never a change to what judges it.
@@ -90,6 +91,8 @@ struct Bench<'a> {
     target: PathBuf,
     seeds: String,
     clean_runs: HashMap<String, bool>,
+    /// What `dst` found at this commit, on all its seeds, so no scenario need run clean twice.
+    results: Vec<DstLine>,
 }
 
 impl<'a> Bench<'a> {
@@ -109,6 +112,11 @@ impl<'a> Bench<'a> {
             target: build_output.join("plants"),
             seeds: seeds.trim().to_string(),
             clean_runs: HashMap::new(),
+            results: fs::read_to_string(state.join("dst").join(head))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(DstLine::parse)
+                .collect(),
         })
     }
 
@@ -129,7 +137,7 @@ impl<'a> Bench<'a> {
     }
 
     /// Runs a check in the worktree as it stands, and returns its exit code and output.
-    fn run_check(&self, check: &str) -> Result<(i32, String)> {
+    fn run_check(&self, check: &str, stop_at_red: bool) -> Result<(i32, String)> {
         let mut command = if self.is_script(check) {
             self.command(self.worktree.path.join("checks").join(check))
         } else {
@@ -138,6 +146,10 @@ impl<'a> Bench<'a> {
                 .args(["--seeds", &self.seeds, "--twice"]);
             dst
         };
+        // A plant is caught by the first seed that fails, and the rest would say nothing more.
+        if stop_at_red {
+            command.env(STOP_AT_RED, "1");
+        }
         let out = command.output().map_err(|e| format!("{check}: {e}"))?;
         let text = format!(
             "{}{}",
@@ -158,8 +170,16 @@ impl<'a> Bench<'a> {
         if let Some(&passed) = self.clean_runs.get(check) {
             return Ok(passed);
         }
+        let seeds_needed = self.seeds.parse().unwrap_or(u64::MAX);
+        let is_it = |l: &&DstLine| l.scenario == check && l.twice && l.seeds >= seeds_needed;
+        let found: Vec<&DstLine> = self.results.iter().filter(is_it).collect();
+        if !found.is_empty() {
+            let passed = found.iter().all(|l| l.clean());
+            self.clean_runs.insert(check.to_string(), passed);
+            return Ok(passed);
+        }
         self.reset()?;
-        let (code, _) = self.run_check(check)?;
+        let (code, _) = self.run_check(check, false)?;
         self.clean_runs.insert(check.to_string(), code == 0);
         Ok(code == 0)
     }
@@ -234,7 +254,7 @@ impl<'a> Bench<'a> {
         Ok(unread.map(|path| format!("no compiler reads {path}, so it catches nothing")))
     }
 
-    /// A patch names no versions, since every landing that changes the lock would break it: cargo
+    /// A patch names no versions, since every push that changes the lock would break it: cargo
     /// settles the lock here, from what is already fetched.
     fn settles(&self) -> Result<Option<String>> {
         let settled = self
@@ -283,7 +303,7 @@ impl<'a> Bench<'a> {
         if let Some(why) = self.compiles(&changed)? {
             return Ok(("error", why));
         }
-        let (code, text) = self.run_check(&plant.check)?;
+        let (code, text) = self.run_check(&plant.check, true)?;
         if tree_hash(&self.worktree.path)? != tree {
             return Ok(("error", "the tree changed while the plant built or ran".to_string()));
         }
@@ -314,7 +334,8 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     let head = git(&root, &["rev-parse", "HEAD"])?;
     let tree = Tree::At(head.clone());
     let plants = load(&root, &tree);
-    let chosen: Vec<&Plant> = plants.iter().filter(|p| target == "all" || p.id == target).collect();
+    let is_it = |p: &&Plant| target == "all" || p.id == target || format!("{}/{}", p.id, p.name) == target;
+    let chosen: Vec<&Plant> = plants.iter().filter(is_it).collect();
     let strays = if target == "all" {
         strays(&root, &tree)
     } else {

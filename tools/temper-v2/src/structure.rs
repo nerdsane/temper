@@ -2,7 +2,7 @@
 //!
 //! `core-build` (C-02), `crate-graph` (C-06) and `no-escapes` (C-16). `checks/crates.txt` is the
 //! one file that classifies crates. Exit 1 means a rule is broken; exit 2 means the check could
-//! not run. Both fail a landing, but only exit 1 catches a plant.
+//! not run. Both fail the gate, but only exit 1 catches a plant.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -252,6 +252,22 @@ pub fn members(root: &Path) -> Result<(Vec<Member>, PathBuf)> {
     Ok((members, PathBuf::from(target)))
 }
 
+/// The workspace's crates this one links, itself among them.
+pub fn linked_by(root: &Path, name: &str) -> Result<BTreeSet<String>> {
+    let (members, _) = members(root)?;
+    let mut linked = BTreeSet::from([name.to_string()]);
+    let mut left = vec![name.to_string()];
+    while let Some(next) = left.pop() {
+        let deps = members.iter().filter(|m| m.name == next).flat_map(|m| &m.deps);
+        for dep in deps.filter(|dep| members.iter().any(|m| m.name == dep.name)) {
+            if linked.insert(dep.name.clone()) {
+                left.push(dep.name.clone());
+            }
+        }
+    }
+    Ok(linked)
+}
+
 /// Reports each broken rule; exit 1 when there is any.
 fn verdict(check: &str, broken: &[String]) -> Result<bool> {
     for line in broken {
@@ -375,7 +391,7 @@ fn build_settings(root: &Path) -> Vec<String> {
 
 /// Code that would run while the tree builds, so before any check could judge it: a build script or
 /// a proc macro in a path crate outside the pinned runtime, unless `checks/crates.txt` lets it, or
-/// build settings in the tree. Everything `land` and `check` do after this runs code from the tree,
+/// build settings in the tree. Everything `push` and `check` do after this runs code from the tree,
 /// so this asks only what cargo can say without building. A crate with a build script is a protected
 /// change to `checks/crates.txt`.
 pub fn build_time_code(root: &Path) -> Result<Vec<String>> {

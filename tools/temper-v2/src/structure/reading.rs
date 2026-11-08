@@ -4,7 +4,7 @@
 //! `structure/app_input.rs` and `structure/limits.rs` are each a program of its own, which its script
 //! builds alone, so neither is a module of `temper-v2`. They share the tool's own scanner and JSON
 //! reader through this file. Exit 1 means a rule is broken; exit 2 means the check could not run. Both
-//! fail a landing, but only exit 1 catches a plant.
+//! fail the gate, but only exit 1 catches a plant.
 
 use std::fs;
 use std::ops::Range;

@@ -11,19 +11,25 @@
 //!   catches no plant.
 
 use std::collections::BTreeSet;
+use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::thread;
 
-use crate::ledger::{History, Tree, decls, red_seeds};
+use crate::ledger::{Tree, decls, red_seeds};
 use crate::source::is_plain_name;
-use crate::{Result, cargo, git, now, repo_root, run_in_box, state_dir, structure, tree_is_commit};
+use crate::{Result, STOP_AT_RED, cargo, git, now, repo_root, run_in_box, state_dir, structure, tree_is_commit};
 
 const BINARY: &str = "temper-scenarios";
-const WORKERS: usize = 4;
+
+/// Half the machine, and at least four: one run of many seeds shares one list of work.
+fn workers() -> usize {
+    thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(4))
+}
 
 /// One scenario's finished run at one commit. A stopped run writes nothing, so it is no result.
 pub struct DstLine {
@@ -115,7 +121,7 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
             other => return Err(format!("dst: unknown flag {other}")),
         }
     }
-    let target = target.ok_or("dst needs a scenario name or all")?;
+    let target = target.ok_or("dst needs a scenario name, names with commas, or all")?;
     if count == Some(0) {
         return Err("--seeds 0 runs nothing, which is no result".to_string());
     }
@@ -158,10 +164,12 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
             ok = false;
         }
         listed
-    } else if listed.contains(&target) {
-        vec![target]
     } else {
-        return Err(format!("{BINARY} does not list the scenario {target}"));
+        let asked: Vec<String> = target.split(',').map(str::to_string).collect();
+        if let Some(name) = asked.iter().find(|name| !listed.contains(name)) {
+            return Err(format!("{BINARY} does not list the scenario {name}"));
+        }
+        asked
     };
 
     let commit = git(&root, &["rev-parse", "HEAD"])?;
@@ -176,30 +184,29 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
             red_seeds(&root)
         },
         twice,
+        stop_at_red: env::var_os(STOP_AT_RED).is_some(),
     };
     let bench = Bench {
         root: &root,
         binary: &binary,
         cwd: &nowhere.0,
     };
-    let history = History::load(&root, &state)?;
     let mut crashed = false;
-    for scenario in &scenarios {
-        let line = run_scenario(&bench, scenario, &run, &commit, clean_tree);
+    let mut assertion = false;
+    let lines = run_scenarios(&bench, &scenarios, &run, &commit, clean_tree);
+    // A run stopped at a seed that failed did not try the others, so it is no result.
+    let finished = !run.stop_at_red || lines.iter().all(DstLine::clean);
+    for line in &lines {
         crashed |= !line.crash.is_empty();
-        if all && history.stays_red(&root, &line) {
-            println!(
-                "dst: {scenario} has never passed on main and is still red as RED.md says, so it counts for nothing yet"
-            );
-        } else {
-            ok &= line.clean();
-        }
-        if clean_tree {
-            record(&state, &commit, &line)?;
+        assertion |= !line.assertion.is_empty() || !line.mismatch.is_empty();
+        ok &= line.clean();
+        if clean_tree && finished {
+            record(&state, &commit, line)?;
         }
     }
     println!("dst: {} scenario(s), {} seed(s) each", scenarios.len(), run.count);
-    if crashed {
+    // Which seed a run stops at is a race, and any assertion is an answer: the crash beside it is no less wrong.
+    if crashed && !(run.stop_at_red && assertion) {
         return Err("a scenario crashed instead of finishing or failing an assertion".to_string());
     }
     Ok(ok)
@@ -320,6 +327,8 @@ struct SeedRun {
     count: u64,
     reds: Vec<(String, u64)>,
     twice: bool,
+    /// End at the first seed that fails, for a run that only needs to know one does.
+    stop_at_red: bool,
 }
 
 fn run_once(bench: &Bench, scenario: &str, seed: u64) -> Run {
@@ -362,68 +371,74 @@ fn run_seed(bench: &Bench, scenario: &str, seed: u64, twice: bool) -> Run {
     first
 }
 
-fn run_scenario(bench: &Bench, scenario: &str, run: &SeedRun, commit: &str, clean_tree: bool) -> DstLine {
+/// Every scenario on every seed, from one list of work.
+fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &str, clean_tree: bool) -> Vec<DstLine> {
     let range = run.first..run.first.saturating_add(run.count);
-    let also: BTreeSet<u64> = run
-        .reds
-        .iter()
-        .filter(|(name, seed)| name == scenario && !range.contains(seed))
-        .map(|(_, seed)| *seed)
-        .collect();
-    let seeds: Vec<u64> = range.clone().chain(also.iter().copied()).collect();
-    let twice = run.twice;
-    let next = AtomicUsize::new(0);
-    let mut runs: Vec<(u64, Run)> = thread::scope(|scope| {
-        let workers: Vec<_> = (0..WORKERS)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut done = Vec::new();
-                    while let Some(&seed) = seeds.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        done.push((seed, run_seed(bench, scenario, seed, twice)));
-                    }
-                    done
-                })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .flat_map(|worker| worker.join().unwrap_or_default())
-            .collect()
-    });
-    runs.sort_by_key(|(seed, _)| *seed);
-
-    let mut line = DstLine {
-        scenario: scenario.to_string(),
-        first: run.first,
-        seeds: run.count,
-        also: also.into_iter().collect(),
-        twice,
-        assertion: Vec::new(),
-        crash: Vec::new(),
-        mismatch: Vec::new(),
+    let also_of = |scenario: &str| -> BTreeSet<u64> {
+        let reds = run.reds.iter().filter(|(name, seed)| name == scenario && !range.contains(seed));
+        reds.map(|(_, seed)| *seed).collect()
     };
-    for (seed, run) in &runs {
-        let hash = run.hash.as_deref().unwrap_or("-");
-        match &run.outcome {
-            Outcome::Pass => println!("{scenario} seed {seed} trace {hash}"),
-            Outcome::Assertion(text) => {
-                println!("{scenario} seed {seed} trace {hash} FAILED: {text}");
-                line.assertion.push(*seed);
-                if clean_tree {
-                    println!("  RED.md line: scenario={scenario} seed={seed} commit={commit} assertion={text}");
+    let mut work = Vec::new();
+    for scenario in scenarios {
+        work.extend(range.clone().chain(also_of(scenario)).map(|seed| (scenario.as_str(), seed)));
+    }
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let done = Mutex::new(Vec::new());
+    thread::scope(|scope| {
+        for _ in 0..workers() {
+            scope.spawn(|| {
+                while let Some(&(scenario, seed)) = work.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let one = run_seed(bench, scenario, seed, run.twice);
+                    stop.fetch_or(run.stop_at_red && !matches!(one.outcome, Outcome::Pass), Ordering::Relaxed);
+                    if let Ok(mut done) = done.lock() {
+                        done.push((scenario, seed, one));
+                    }
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap_or_default();
+    done.sort_by_key(|(_, seed, _)| *seed);
+    let mut lines = Vec::new();
+    for scenario in scenarios {
+        let mut line = DstLine {
+            scenario: scenario.to_string(),
+            first: run.first,
+            seeds: run.count,
+            also: also_of(scenario).into_iter().collect(),
+            twice: run.twice,
+            assertion: Vec::new(),
+            crash: Vec::new(),
+            mismatch: Vec::new(),
+        };
+        for (_, seed, run) in done.iter().filter(|(of, ..)| *of == scenario.as_str()) {
+            let hash = run.hash.as_deref().unwrap_or("-");
+            match &run.outcome {
+                Outcome::Pass => println!("{scenario} seed {seed} trace {hash}"),
+                Outcome::Assertion(text) => {
+                    println!("{scenario} seed {seed} trace {hash} FAILED: {text}");
+                    line.assertion.push(*seed);
+                    if clean_tree {
+                        println!("  RED.md line: scenario={scenario} seed={seed} commit={commit} assertion={text}");
+                    }
+                }
+                Outcome::Crash(text) => {
+                    println!("{scenario} seed {seed} CRASHED, which is not red: {text}");
+                    line.crash.push(*seed);
+                }
+                Outcome::Mismatch(a, b) => {
+                    println!("{scenario} seed {seed} NOT DETERMINISTIC: trace {a} then trace {b}");
+                    line.mismatch.push(*seed);
                 }
             }
-            Outcome::Crash(text) => {
-                println!("{scenario} seed {seed} CRASHED, which is not red: {text}");
-                line.crash.push(*seed);
-            }
-            Outcome::Mismatch(a, b) => {
-                println!("{scenario} seed {seed} NOT DETERMINISTIC: trace {a} then trace {b}");
-                line.mismatch.push(*seed);
-            }
         }
+        lines.push(line);
     }
-    line
+    lines
 }
 
 fn record(state: &Path, commit: &str, line: &DstLine) -> Result<()> {

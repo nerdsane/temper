@@ -1,8 +1,8 @@
 //! The promise ledger: one row per SPEC ID, computed from git and the check results on main.
 //!
 //! A row counts as met only under docs/VERIFICATION.md's rule. Nothing here reads an agent's
-//! report, and everything but the history of red and green is read at main's tip alone: a tip with
-//! no landing of its own has no met row. A check that names an ID but never ran counts for nothing,
+//! report, and everything but the history of red and green is read at one commit alone, the last on
+//! main with a green gate. A check that names an ID but never ran counts for nothing,
 //! and so does a `RED.md` line that entered history after green, whose commit the simulator was never
 //! seen failing at, whose seed does not pass at the tip, or whose scenario changed or whose code did
 //! not between red and green.
@@ -19,7 +19,6 @@ use crate::source::{attributes, is_plain_name, scan, source_files};
 use crate::structure;
 use crate::{
     Record, Result, all_records, cargo, check_scripts, git, git_opt, git_paths, is_ancestor, is_executable, repo_root,
-    state_dir,
 };
 
 pub const ROUTES: [&str; 6] = ["proven", "runtime", "dst", "qa", "structure", "budget"];
@@ -498,17 +497,18 @@ pub struct Ledger {
     must_have: (usize, usize),
     apps: (usize, usize, usize),
     all: (usize, usize),
-    tip_landed: bool,
+    /// There is a green gate for these rows to stand on.
+    green: bool,
 }
 
 impl Ledger {
-    fn no_rows(tip_landed: bool) -> Ledger {
+    fn no_rows(green: bool) -> Ledger {
         Ledger {
             rows: Vec::new(),
             must_have: (0, 0),
             apps: (0, 0, 0),
             all: (0, 0),
-            tip_landed,
+            green,
         }
     }
 }
@@ -546,17 +546,15 @@ struct PlantState {
     commit: Option<String>,
 }
 
-/// Everything recorded at the commits on main, newest first.
-pub struct History {
+/// Everything recorded at a commit on main and its history, newest first.
+struct History {
     root: PathBuf,
     commits: Vec<String>,
-    /// Landings only: a `check` run proves nothing about how main got here.
-    landings: HashMap<String, Record>,
+    /// Gates only: a `check` run proves nothing about how main got here.
+    gates: HashMap<String, Record>,
     dst: HashMap<String, Vec<DstLine>>,
     /// The plant verdicts at the tip. An older verdict says nothing about this tree.
     plants: Vec<PlantLine>,
-    /// Every commit `land` rebased, and what it became.
-    rebased: Vec<(String, String)>,
     seeds_needed: u64,
 }
 
@@ -566,12 +564,6 @@ fn read_lines<T>(path: &Path, parse: impl Fn(&str) -> Option<T>) -> Vec<T> {
 }
 
 impl History {
-    /// What is recorded for main as it stands, which is nothing if there is no main.
-    pub fn load(root: &Path, state: &Path) -> Result<History> {
-        let main = git_opt(root, &["rev-parse", "--verify", "--quiet", "refs/heads/main"]);
-        History::at(root, state, main.as_deref().unwrap_or_default())
-    }
-
     fn at(root: &Path, state: &Path, main: &str) -> Result<History> {
         let at_main = Tree::At(main.to_string());
         let mut dst = HashMap::new();
@@ -588,20 +580,16 @@ impl History {
         } else {
             git(root, &["rev-list", main])?.lines().map(str::to_string).collect()
         };
-        let mut landings = HashMap::new();
-        for record in all_records(state).into_iter().filter(|r| r.landed) {
-            landings.insert(record.commit.clone(), record);
+        let mut gates = HashMap::new();
+        for record in all_records(state).into_iter().filter(|r| r.gate) {
+            gates.insert(record.commit.clone(), record);
         }
         Ok(History {
             root: root.to_path_buf(),
             commits,
-            landings,
+            gates,
             dst,
             plants: read_lines(&state.join("plants").join(main), PlantLine::parse),
-            rebased: read_lines(&state.join("rebased"), |line| {
-                let (old, new) = line.split_once(' ')?;
-                Some((old.to_string(), new.to_string()))
-            }),
             seeds_needed: at_main
                 .read(root, "checks/dst-seeds")
                 .and_then(|text| text.trim().parse().ok())
@@ -610,17 +598,16 @@ impl History {
         })
     }
 
-    /// The landing of main's tip, and only of its tip: a commit that reached main another way has
-    /// none, and its rows count for nothing until a landing passes.
-    fn tip_landing(&self) -> Option<&Record> {
-        self.landings.get(self.commits.first()?)
+    /// The gate of this commit, and only of this commit.
+    fn tip_gate(&self) -> Option<&Record> {
+        self.gates.get(self.commits.first()?)
     }
 
-    /// A script counts only if the landing of main's tip shows it passed.
+    /// A script counts only if the gate of this commit shows it passed.
     fn script(&self, decl: &Decl) -> Covering {
         let passed = |record: &Record| record.checks.iter().any(|c| c.0 == decl.check && c.1);
-        let ran = self.tip_landing().is_some_and(passed);
-        let last_pass = self.commits.iter().find(|c| self.landings.get(*c).is_some_and(passed));
+        let ran = self.tip_gate().is_some_and(passed);
+        let last_pass = self.commits.iter().find(|c| self.gates.get(*c).is_some_and(passed));
         Covering {
             name: decl.check.clone(),
             route: decl.route.clone(),
@@ -634,25 +621,19 @@ impl History {
         }
     }
 
-    /// What ran at this commit, or at what `land` rebased into it. A rebase forgets no earlier pass.
+    /// What ran at this commit.
     fn passed_at(&self, name: &str, commit: &str) -> bool {
-        let before = self
-            .rebased
-            .iter()
-            .filter(|(_, new)| new == commit)
-            .map(|(old, _)| old.as_str());
-        let forms = std::iter::once(commit).chain(before);
-        let lines = forms.filter_map(|form| self.dst.get(form)).flatten();
+        let lines = self.dst.get(commit).into_iter().flatten();
         let mut lines = lines.filter(|l| l.scenario == name).peekable();
         lines.peek().is_some() && lines.all(DstLine::clean)
     }
 
-    /// A scenario counts if the results at main's tip show it passing on the set number of seeds,
+    /// A scenario counts if the results at this commit show it passing on the set number of seeds,
     /// each run twice, after a red that meets `red_before` at a commit before its green one.
     fn scenario(&self, decl: &Decl) -> Covering {
         let name = decl.check.as_str();
-        // A tip with no landing has no results that count, whatever was run at it.
-        let tip = self.commits.first().filter(|_| self.tip_landing().is_some());
+        // A commit with no green gate has no results that count, whatever was run at it.
+        let tip = self.commits.first().filter(|_| self.tip_gate().is_some());
         let lines = tip.and_then(|tip| self.dst.get(tip)).into_iter().flatten();
         let at_tip: Vec<&DstLine> = lines.filter(|l| l.scenario == name).collect();
         let ran = !at_tip.is_empty() && at_tip.iter().all(|l| l.clean());
@@ -687,9 +668,9 @@ impl History {
         let passes_now = |seed: u64| at_tip.iter().any(|l| l.clean() && l.ran(seed));
         let mut reds = reds.filter(|red| red.scenario == name && self.seen_failing(red) && passes_now(red.seed));
         reds.find_map(|red| {
-            let on_main = self.on_main_before(&red.commit, green)?;
-            let same = self.same_scenario(name, file, &on_main, green) && self.same_file(file, &on_main, tip);
-            (same && self.code_changed(&on_main, green)).then(|| red.commit.clone())
+            let before = red.commit != green && is_ancestor(&self.root, &red.commit, green);
+            let same = before && self.same_scenario(name, file, &red.commit, green) && self.same_file(file, &red.commit, tip);
+            (same && self.code_changed(&red.commit, green)).then(|| red.commit.clone())
         })
     }
 
@@ -744,23 +725,6 @@ impl History {
         code.any(|path| !path.ends_with(".rs") || tokens(from, path) != tokens(to, path))
     }
 
-    /// May this failing run land? SPEC section 0: a unit can land before the machine its scenario
-    /// needs, and that scenario stays red until the machine exists. So a scenario may fail on an
-    /// assertion only if it never passed on main, and a `RED.md` line in this tree names a seed the
-    /// simulator saw fail and which still fails. Having passed on main, failing is a regression.
-    pub fn stays_red(&self, root: &Path, line: &DstLine) -> bool {
-        if line.assertion.is_empty() || !line.crash.is_empty() || !line.mismatch.is_empty() {
-            return false;
-        }
-        if self.commits.iter().any(|commit| self.passed_at(&line.scenario, commit)) {
-            return false;
-        }
-        let lines = red_lines(root, &Tree::Work);
-        let reds = lines.iter().filter_map(|text| parse_red(text));
-        let mut reds = reds.map(|red| red.with_full_commit(root));
-        reds.any(|red| red.scenario == line.scenario && line.assertion.contains(&red.seed) && self.seen_failing(&red))
-    }
-
     /// A `RED.md` line alone is only text: the simulator must have failed this seed at this commit.
     fn seen_failing(&self, red: &Red) -> bool {
         let lines = self.dst.get(&red.commit).into_iter().flatten();
@@ -769,23 +733,10 @@ impl History {
             .any(|l| l.assertion.contains(&red.seed))
     }
 
-    /// This commit, or what `land` rebased it into, if that is an ancestor of green.
-    fn on_main_before(&self, commit: &str, green: &str) -> Option<String> {
-        let rebased = self
-            .rebased
-            .iter()
-            .filter(|(old, _)| old == commit)
-            .map(|(_, new)| new.as_str());
-        let mut forms = std::iter::once(commit).chain(rebased);
-        let before = forms.find(|form| *form != green && is_ancestor(&self.root, form, green));
-        before.map(str::to_string)
-    }
-
-    /// The verdict for a plant at main's tip, by the check its header names now. A tip with no landing
-    /// has none.
+    /// The verdict for a plant at this commit, by the check its header names now. With no gate there is none.
     fn plant(&self, plant: &plant::Plant) -> PlantState {
         let key = format!("{}/{}", plant.id, plant.name);
-        let verdicts = self.plants.iter().rev().filter(|_| self.tip_landing().is_some());
+        let verdicts = self.plants.iter().rev().filter(|_| self.tip_gate().is_some());
         let found = verdicts.into_iter().find(|l| l.key == key && l.check == plant.check);
         PlantState {
             name: plant.name.clone(),
@@ -803,7 +754,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
     let on_main = History::at(root, state, main)?;
     let tree = Tree::At(main.to_string());
     let Some(ids) = tree.read(root, "promises/ids.txt") else {
-        return Ok(Ledger::no_rows(on_main.tip_landing().is_some()));
+        return Ok(Ledger::no_rows(true));
     };
     let must_have = list_lines(&tree.read(root, "promises/must-have.txt").unwrap_or_default());
     let route_of = routes_in(root, &tree);
@@ -848,7 +799,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
     let passed = |prefix: &str, app: &String| {
         let name = format!("{prefix}-{app}");
         on_main
-            .tip_landing()
+            .tip_gate()
             .is_some_and(|r| r.checks.iter().any(|c| c.0 == name && c.1))
     };
     let admitted = apps.iter().filter(|app| passed("admit", app)).count();
@@ -859,7 +810,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
         must_have: (must_met, must_have.len()),
         apps: (admitted, parity, apps.len()),
         all: (met, rows.len()),
-        tip_landed: on_main.tip_landing().is_some(),
+        green: true,
         rows,
     })
 }
@@ -884,11 +835,10 @@ impl Ledger {
             no_list(apps)
         );
         println!("  3. all promises met: {met} of {all}");
-        if !self.tip_landed {
-            println!("main's tip has no landing of its own, so no row counts until land passes");
-        }
-        if self.rows.is_empty() {
-            println!("main's tip has no promises/ids.txt, so there are no rows");
+        if !self.green {
+            println!("no gate has been green on main yet, so no row counts");
+        } else if self.rows.is_empty() {
+            println!("the last green gate's tree has no promises/ids.txt, so there are no rows");
         }
         println!("rows with a check or a plant:");
         for row in self
@@ -906,8 +856,8 @@ impl Ledger {
                 let mut line = format!("    {} [{}]", check.name, check.route);
                 line.push_str(match (check.ran, check.failing) {
                     (true, _) => " ran",
-                    (_, true) => " red at the tip",
-                    _ => " no result at the tip",
+                    (_, true) => " red at the gate",
+                    _ => " no result at the gate",
                 });
                 if let Some(commit) = &check.last_pass {
                     line.push_str(&format!(", last pass {}", short(commit)));
@@ -996,8 +946,8 @@ impl Ledger {
             })
             .collect();
         format!(
-            "\"numbers\":{{\"must_have\":{{\"met\":{must_met},\"of\":{must_of}}},\"apps\":{{\"admitted\":{admitted},\"parity\":{parity},\"of\":{apps}}},\"all\":{{\"met\":{met},\"of\":{all}}}}},\"tip_landed\":{},\"rows\":[{}]",
-            self.tip_landed,
+            "\"numbers\":{{\"must_have\":{{\"met\":{must_met},\"of\":{must_of}}},\"apps\":{{\"admitted\":{admitted},\"parity\":{parity},\"of\":{apps}}},\"all\":{{\"met\":{met},\"of\":{all}}}}},\"gate_green\":{},\"rows\":[{}]",
+            self.green,
             rows.join(",")
         )
     }
@@ -1008,34 +958,4 @@ pub fn only_adds_lines(root: &Path, path: &str, from: &str, to: &str) -> bool {
     let literal = format!(":(literal){path}");
     let numbers = git(root, &["diff", "--numstat", "--no-renames", from, to, "--", &literal]);
     numbers.is_ok_and(|text| text.split_whitespace().nth(1) == Some("0"))
-}
-
-/// Used by `land`: a commit that was rebased keeps its red, under its new id.
-pub fn record_rebase(root: &Path, main: &str, old_tip: &str, new_tip: &str) -> Result<()> {
-    if old_tip == new_tip {
-        return Ok(());
-    }
-    let state = state_dir(root)?;
-    let key = "--format=%H %at %s";
-    let listed = |range: String| git(root, &["log", key, &range]);
-    let new = listed(format!("{main}..{new_tip}"))?;
-    let base = git(root, &["merge-base", main, old_tip])?;
-    let old = listed(format!("{base}..{old_tip}"))?;
-    let mut lines = String::new();
-    let mut unmatched: Vec<&str> = new.lines().collect();
-    for line in old.lines() {
-        let Some((old_sha, what)) = line.split_once(' ') else {
-            continue;
-        };
-        let same = unmatched
-            .iter()
-            .position(|l| l.split_once(' ').is_some_and(|(_, w)| w == what));
-        if let Some((new_sha, _)) = same.and_then(|at| unmatched.remove(at).split_once(' ')) {
-            lines.push_str(&format!("{old_sha} {new_sha}\n"));
-        }
-    }
-    let path = state.join("rebased");
-    let mut text = fs::read_to_string(&path).unwrap_or_default();
-    text.push_str(&lines);
-    fs::write(path, text).map_err(|e| e.to_string())
 }
