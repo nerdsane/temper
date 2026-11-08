@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use temper_ir::kinds::App;
 use temper_ir::kinds::Sentence;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Require, Sources, Target};
-use temper_ir::kinds::expr::{BinaryOp, Context, Expr};
+use temper_ir::kinds::expr::{BinaryOp, Expr};
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, ReadFields, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::{Field, Record};
