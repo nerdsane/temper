@@ -97,16 +97,16 @@ theorem allowed_view_is_the_moves_view {world : World} {move : Attempt} {view : 
     (allowed : allowedView world move = some view) :
     ∃ before, startingRow move.action (world.records move.action.recordType move.target) = some before ∧
       view = moveView before move.input move.context ∧
-      move.action.guard.eval (moveView before move.input move.context) = true := by
+      move.action.goesThrough (moveView before move.input move.context) = true := by
   unfold allowedView at allowed
   split at allowed
   · simp at allowed
   · rename_i before starts
     simp only at allowed
     split at allowed
-    · rename_i guardPasses
+    · rename_i goes
       simp only [Option.some.injEq] at allowed
-      exact ⟨before, starts, allowed.symm, guardPasses⟩
+      exact ⟨before, starts, allowed.symm, goes⟩
     · simp at allowed
 
 /-- A move that starts on an existing record read the stored row. -/
