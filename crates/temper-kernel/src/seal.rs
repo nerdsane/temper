@@ -149,7 +149,7 @@ fn limbs_of(number: u128) -> Limbs {
 
 /// `(h * r) mod 2^130 - 5`, its limbs carried back under 26 bits but for the second, as Poly1305 needs.
 fn times(h: Limbs, r: Limbs) -> Limbs {
-    let (h0, h1, h2, h3, h4) = h;
+    let (held0, held1, held2, held3, held4) = h;
     let (r0, r1, r2, r3, r4) = r;
     let (s1, s2, s3, s4) = (
         r1.wrapping_mul(5),
@@ -164,72 +164,72 @@ fn times(h: Limbs, r: Limbs) -> Limbs {
             .wrapping_add(five)
     };
     let d0 = sum(
-        h0.wrapping_mul(r0),
-        h1.wrapping_mul(s4),
-        h2.wrapping_mul(s3),
-        h3.wrapping_mul(s2),
-        h4.wrapping_mul(s1),
+        held0.wrapping_mul(r0),
+        held1.wrapping_mul(s4),
+        held2.wrapping_mul(s3),
+        held3.wrapping_mul(s2),
+        held4.wrapping_mul(s1),
     );
     let d1 = sum(
-        h0.wrapping_mul(r1),
-        h1.wrapping_mul(r0),
-        h2.wrapping_mul(s4),
-        h3.wrapping_mul(s3),
-        h4.wrapping_mul(s2),
+        held0.wrapping_mul(r1),
+        held1.wrapping_mul(r0),
+        held2.wrapping_mul(s4),
+        held3.wrapping_mul(s3),
+        held4.wrapping_mul(s2),
     );
     let d2 = sum(
-        h0.wrapping_mul(r2),
-        h1.wrapping_mul(r1),
-        h2.wrapping_mul(r0),
-        h3.wrapping_mul(s4),
-        h4.wrapping_mul(s3),
+        held0.wrapping_mul(r2),
+        held1.wrapping_mul(r1),
+        held2.wrapping_mul(r0),
+        held3.wrapping_mul(s4),
+        held4.wrapping_mul(s3),
     );
     let d3 = sum(
-        h0.wrapping_mul(r3),
-        h1.wrapping_mul(r2),
-        h2.wrapping_mul(r1),
-        h3.wrapping_mul(r0),
-        h4.wrapping_mul(s4),
+        held0.wrapping_mul(r3),
+        held1.wrapping_mul(r2),
+        held2.wrapping_mul(r1),
+        held3.wrapping_mul(r0),
+        held4.wrapping_mul(s4),
     );
     let d4 = sum(
-        h0.wrapping_mul(r4),
-        h1.wrapping_mul(r3),
-        h2.wrapping_mul(r2),
-        h3.wrapping_mul(r1),
-        h4.wrapping_mul(r0),
+        held0.wrapping_mul(r4),
+        held1.wrapping_mul(r3),
+        held2.wrapping_mul(r2),
+        held3.wrapping_mul(r1),
+        held4.wrapping_mul(r0),
     );
     let d1 = d1.wrapping_add(d0 >> 26);
     let d2 = d2.wrapping_add(d1 >> 26);
     let d3 = d3.wrapping_add(d2 >> 26);
     let d4 = d4.wrapping_add(d3 >> 26);
-    let h0 = limb(d0).wrapping_add((d4 >> 26).wrapping_mul(5));
-    let h1 = limb(d1).wrapping_add(h0 >> 26);
-    (limb(h0), h1, limb(d2), limb(d3), limb(d4))
+    let held0 = limb(d0).wrapping_add((d4 >> 26).wrapping_mul(5));
+    let held1 = limb(d1).wrapping_add(held0 >> 26);
+    (limb(held0), held1, limb(d2), limb(d3), limb(d4))
 }
 
 /// The low 128 bits of `h mod 2^130 - 5`.
 fn low_bits_reduced(h: Limbs) -> u128 {
-    let (h0, h1, h2, h3, h4) = h;
-    let h2 = h2.wrapping_add(h1 >> 26);
-    let h3 = h3.wrapping_add(h2 >> 26);
-    let h4 = h4.wrapping_add(h3 >> 26);
-    let h0 = h0.wrapping_add((h4 >> 26).wrapping_mul(5));
-    let h1 = limb(h1).wrapping_add(h0 >> 26);
-    let (h0, h2, h3, h4) = (limb(h0), limb(h2), limb(h3), limb(h4));
+    let (held0, held1, held2, held3, held4) = h;
+    let held2 = held2.wrapping_add(held1 >> 26);
+    let held3 = held3.wrapping_add(held2 >> 26);
+    let held4 = held4.wrapping_add(held3 >> 26);
+    let held0 = held0.wrapping_add((held4 >> 26).wrapping_mul(5));
+    let held1 = limb(held1).wrapping_add(held0 >> 26);
+    let (held0, held2, held3, held4) = (limb(held0), limb(held2), limb(held3), limb(held4));
     // h + 5, and whether that passes 2^130, which says h is at or past the modulus. Chosen by a mask, so
     // the time this takes does not depend on which it is.
-    let g0 = h0.wrapping_add(1_u128.wrapping_mul(5));
-    let g1 = h1.wrapping_add(g0 >> 26);
-    let g2 = h2.wrapping_add(g1 >> 26);
-    let g3 = h3.wrapping_add(g2 >> 26);
-    let g4 = h4.wrapping_add(g3 >> 26);
+    let g0 = held0.wrapping_add(1_u128.wrapping_mul(5));
+    let g1 = held1.wrapping_add(g0 >> 26);
+    let g2 = held2.wrapping_add(g1 >> 26);
+    let g3 = held3.wrapping_add(g2 >> 26);
+    let g4 = held4.wrapping_add(g3 >> 26);
     let past = (g4 >> 26).wrapping_neg();
     let chosen = |h: u128, g: u128| (h & !past) | (limb(g) & past);
-    chosen(h0, g0)
-        .wrapping_add(chosen(h1, g1) << 26)
-        .wrapping_add(chosen(h2, g2) << 52)
-        .wrapping_add(chosen(h3, g3) << 78)
-        .wrapping_add(chosen(h4, g4) << 104)
+    chosen(held0, g0)
+        .wrapping_add(chosen(held1, g1) << 26)
+        .wrapping_add(chosen(held2, g2) << 52)
+        .wrapping_add(chosen(held3, g3) << 78)
+        .wrapping_add(chosen(held4, g4) << 104)
 }
 
 /// Poly1305 of a message that is whole blocks, as an AEAD's always is, under a key of two halves.
@@ -246,14 +246,14 @@ fn poly1305(key: &Block, message: &[u8]) -> Tag {
         let (m0, m1, m2, m3, m4) = limbs_of(u128::from_le_bytes(*one));
         // The bit past a whole block's end, which goes on top of the fifth limb.
         let m4 = m4 | 0x1000000;
-        let (h0, h1, h2, h3, h4) = h;
+        let (held0, held1, held2, held3, held4) = h;
         h = times(
             (
-                h0.wrapping_add(m0),
-                h1.wrapping_add(m1),
-                h2.wrapping_add(m2),
-                h3.wrapping_add(m3),
-                h4.wrapping_add(m4),
+                held0.wrapping_add(m0),
+                held1.wrapping_add(m1),
+                held2.wrapping_add(m2),
+                held3.wrapping_add(m3),
+                held4.wrapping_add(m4),
             ),
             r,
         );
