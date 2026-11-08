@@ -314,6 +314,7 @@ struct Slot {
     reconcile: bool,
     cleanups: VecDeque<String>,
     last_turn: Turn,
+    last_seq: u64,
 }
 
 impl Slot {
@@ -341,6 +342,7 @@ impl Slot {
             reconcile: false,
             cleanups: VecDeque::new(),
             last_turn: Turn::None,
+            last_seq: 0,
         }
     }
     /// Nothing about timers carries over to another activation.
@@ -1206,6 +1208,18 @@ impl Execution {
         };
         let (reply, sends) = run.returned.unwrap_or_default();
         let message = run.message;
+        let wrote_nothing = seq == s.last_seq && sends.is_empty();
+        s.last_seq = seq;
+        if wrote_nothing && let Some(message) = message {
+            s.idle_since_ms = now_ms;
+            self.out.push(Effect::Reply {
+                message,
+                outcome: Outcome::Ok(reply),
+            });
+            self.finish_part(now_ms, work, Part::Disk);
+            self.try_start(now_ms, &actor);
+            return;
+        }
         if log_frames != s.log_frames {
             s.log_resettable = false;
         }
