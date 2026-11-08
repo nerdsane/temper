@@ -18,7 +18,7 @@ pub struct Versions {
     pub proof_checker: u64,
     pub reviewer: u64,
     /// B-04's budget.
-    pub budget: u64,
+    pub budget_version: u64,
 }
 
 /// This release's versions. A serving node links no verifier, so it reads here what admission is keyed by.
@@ -29,7 +29,7 @@ pub const THIS_RELEASE: Versions = Versions {
     verifier: 1,
     proof_checker: 1,
     reviewer: 0,
-    budget: 1,
+    budget_version: 1,
 };
 
 /// The hash of this release's rule table. Admission won't run unless it is its checker's, so a table that
@@ -52,9 +52,9 @@ impl VerdictKey {
             verifier,
             proof_checker,
             reviewer,
-            budget,
+            budget_version,
         } = self.versions;
-        format!("{kernel}-{verifier}-{proof_checker}-{reviewer}-{budget}.verdict")
+        format!("{kernel}-{verifier}-{proof_checker}-{reviewer}-{budget_version}.verdict")
     }
 }
 
@@ -171,7 +171,7 @@ impl VerdictRecord {
             verifier: version_of(lines.next(), "verifier")?,
             proof_checker: version_of(lines.next(), "proof-checker")?,
             reviewer: version_of(lines.next(), "reviewer")?,
-            budget: version_of(lines.next(), "budget")?,
+            budget_version: version_of(lines.next(), "budget")?,
         };
         let mut record = VerdictRecord {
             key: VerdictKey { bundle, versions },

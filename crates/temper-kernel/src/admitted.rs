@@ -22,7 +22,10 @@ pub enum Standing {
 /// What a serving node does with a bundle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Load {
-    Serve { under: VerdictKey, standing: Standing },
+    Serve {
+        under: VerdictKey,
+        standing: Standing,
+    },
     /// It holds no admitting verdict this node may use.
     Refused,
 }
@@ -33,7 +36,7 @@ fn is_own_version(verdict: &Versions, own: &Versions) -> bool {
     verdict.kernel == own.kernel
         && verdict.verifier == own.verifier
         && verdict.proof_checker == own.proof_checker
-        && verdict.budget == own.budget
+        && verdict.budget_version == own.budget_version
         && verdict.reviewer <= own.reviewer
 }
 
@@ -42,7 +45,7 @@ fn is_earlier(verdict: &Versions, own: &Versions) -> bool {
     verdict.kernel <= own.kernel
         && verdict.verifier <= own.verifier
         && verdict.proof_checker <= own.proof_checker
-        && verdict.budget <= own.budget
+        && verdict.budget_version <= own.budget_version
         && verdict.reviewer <= own.reviewer
         && !is_own_version(verdict, own)
 }
