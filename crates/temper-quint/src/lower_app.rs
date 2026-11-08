@@ -940,7 +940,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                     };
                     from.push(self.lowering.wire(index, label, status.span)?);
                 }
-                Sources::Statuses(from)
+                if one.opening {
+                    Sources::Opening(from)
+                } else {
+                    Sources::Statuses(from)
+                }
             }
         };
         let guard_definition = self.part_of_move(index, module, one, "_guard")?;

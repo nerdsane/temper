@@ -28,7 +28,7 @@ use std::fmt::{self, Debug, Write};
 use protocol::{Protocol, ProtocolStep};
 use recording::Recording;
 pub use temper_host::Hosted;
-use temper_kernel::{ActorMachine, Row};
+use temper_kernel::{MakesMachine, Row};
 pub use temperd_dst::exec::JobKind;
 use temperd_dst::exec::{ExecTuning, Op};
 use temperd_dst::messaging::MessagingTuning;
@@ -719,7 +719,7 @@ pub const fn node_of(step: &Step) -> Option<u64> {
 
 /// One run of one seed.
 #[derive(Debug)]
-pub struct Sim<M: ActorMachine + Default + Send + 'static> {
+pub struct Sim<M: MakesMachine> {
     cluster: Cluster<Hosted<M>>,
     seed: u64,
     options: Options,
@@ -827,7 +827,7 @@ const ORDINARY: [(Move, u32); 9] = [
     (Move::Resume, 400),
 ];
 
-impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+impl<M: MakesMachine> Sim<M> {
     /// Boot the nodes, and let them take their leases.
     pub fn start(seed: u64, options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
         let mut sim = Self {
