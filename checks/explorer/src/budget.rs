@@ -12,7 +12,9 @@ use temper_check::explorer::search::{Shortcut, search};
 use temper_step::explore::{Instance, RecordSlots};
 
 use crate::compare::{Log, no_limits};
-use crate::fixtures::registry::{ASK, ASKING, Asker, DENY, GRANT, HOLDING, IDLE, Move, NO_REPLY, RELEASE, Registry, State};
+use crate::fixtures::registry::{
+    ASK, ASKING, Asker, DENY, GRANT, HOLDING, IDLE, Move, NO_REPLY, RELEASE, Registry, State,
+};
 use crate::reference;
 
 /// Counts what is on the heap, so that no report can understate it.

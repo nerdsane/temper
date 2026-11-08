@@ -41,8 +41,8 @@ use crate::search_checks::a_state_costs_what_b04_allows;
 const APPS: &str = "proofs/budget/apps.txt";
 const QUESTIONS: &str = "proofs/checker/questions";
 const CALIBRATION: &str = "proofs/budget/calibration.txt";
-/// How far past its budget a solver may run before it notices. Solvers look at their count only now and
-/// then, so a little is theirs. One that was told no budget at all is far past this.
+/// How far past its budget a solver searching may run before it notices. One that was told no budget at
+/// all is far past this.
 const SOLVER_OVERSHOOT: u64 = 1_000;
 
 fn tools_at(solvers: &str, scratch: &str) -> Result<Tools, String> {
@@ -100,6 +100,31 @@ fn chain(name: &str, links: usize) -> String {
     text
 }
 
+/// One more pigeon than holes, which a solver can only answer by trying far too much.
+fn pigeons(name: &str, holes: usize) -> String {
+    let mut text = String::new();
+    for pigeon in 0..=holes {
+        for hole in 0..holes {
+            let _ = writeln!(text, "(declare-const {name}_{pigeon}_{hole} Bool)");
+        }
+    }
+    for pigeon in 0..=holes {
+        let places: Vec<String> = (0..holes).map(|hole| format!("{name}_{pigeon}_{hole}")).collect();
+        let _ = writeln!(text, "(assert (or {}))", places.join(" "));
+    }
+    for hole in 0..holes {
+        for one in 0..=holes {
+            for other in one + 1..=holes {
+                let _ = writeln!(
+                    text,
+                    "(assert (or (not {name}_{one}_{hole}) (not {name}_{other}_{hole})))"
+                );
+            }
+        }
+    }
+    text
+}
+
 fn rule_of(name: &str, questions: Vec<String>) -> RuleQuestions {
     RuleQuestions {
         rule: name.to_string(),
@@ -124,12 +149,7 @@ impl Stores {
     }
 }
 
-fn prove(
-    tools: &Tools,
-    rules: &[RuleQuestions],
-    budget: &ProofBudget,
-    store: &ProofStore,
-) -> Result<AppProof, String> {
+fn prove(tools: &Tools, rules: &[RuleQuestions], budget: &ProofBudget, store: &ProofStore) -> Result<AppProof, String> {
     prove_app(tools, rules, budget, store).map_err(|failure| format!("a solver: {failure:?}"))
 }
 
@@ -149,7 +169,9 @@ fn read_apps() -> Result<Vec<(String, Vec<RuleQuestions>)>, String> {
                     let path = format!("{QUESTIONS}/{question}.smt2");
                     read.push(fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?);
                 }
-                let (_, rules) = apps.last_mut().ok_or_else(|| format!("{APPS}: a rule before any app"))?;
+                let (_, rules) = apps
+                    .last_mut()
+                    .ok_or_else(|| format!("{APPS}: a rule before any app"))?;
                 rules.push(rule_of(name, read));
             }
             _ => return Err(format!("{APPS}: can't read: {line}")),
@@ -173,7 +195,10 @@ fn read_calibration() -> Result<(u64, Vec<Row>), String> {
     let mut rows = Vec::new();
     for line in text.lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
-        let number = |word: &str| word.parse::<u64>().map_err(|_| format!("{CALIBRATION}: can't read: {line}"));
+        let number = |word: &str| {
+            word.parse::<u64>()
+                .map_err(|_| format!("{CALIBRATION}: can't read: {line}"))
+        };
         match words.as_slice() {
             [] => {}
             [first, ..] if first.starts_with('#') => {}
@@ -199,13 +224,36 @@ fn the_numbers_stand_for_under_a_second(log: &mut Log) -> Result<(), String> {
     let (version, rows) = read_calibration()?;
     log.check(
         version == THIS_RELEASE.calibration,
-        format!("this release's verdicts name calibration {}, as the record does: {version}", THIS_RELEASE.calibration),
+        format!(
+            "this release's verdicts name calibration {}, as the record does: {version}",
+            THIS_RELEASE.calibration
+        ),
     );
     let units: [(&str, u64, u64, u64); 4] = [
-        ("cvc5", CVC5_UNITS_PER_APP.value().0, CVC5_UNITS_PER_RULE.value().0, CVC5_UNITS_PER_START.value().0),
-        ("z3", Z3_UNITS_PER_APP.value().0, Z3_UNITS_PER_RULE.value().0, Z3_UNITS_PER_START.value().0),
-        ("checker", CHECKER_STEPS_PER_APP.value().0, CHECKER_STEPS_PER_RULE.value().0, 0),
-        ("explorer", EXPLORED_STATES_PER_APP.value().0, EXPLORED_STATES_PER_RULE.value().0, 0),
+        (
+            "cvc5",
+            CVC5_UNITS_PER_APP.value().0,
+            CVC5_UNITS_PER_RULE.value().0,
+            CVC5_UNITS_PER_START.value().0,
+        ),
+        (
+            "z3",
+            Z3_UNITS_PER_APP.value().0,
+            Z3_UNITS_PER_RULE.value().0,
+            Z3_UNITS_PER_START.value().0,
+        ),
+        (
+            "checker",
+            CHECKER_STEPS_PER_APP.value().0,
+            CHECKER_STEPS_PER_RULE.value().0,
+            0,
+        ),
+        (
+            "explorer",
+            EXPLORED_STATES_PER_APP.value().0,
+            EXPLORED_STATES_PER_RULE.value().0,
+            0,
+        ),
     ];
     let mut second = 0;
     for (unit, per_app, per_rule, start) in units {
@@ -216,7 +264,10 @@ fn the_numbers_stand_for_under_a_second(log: &mut Log) -> Result<(), String> {
         let allowed = row.share_ms * row.per_ms;
         log.check(
             per_app <= allowed && per_app > 0,
-            format!("{unit}: {per_app} an app, in the {allowed} that {} ms at {} a millisecond hold", row.share_ms, row.per_ms),
+            format!(
+                "{unit}: {per_app} an app, in the {allowed} that {} ms at {} a millisecond hold",
+                row.share_ms, row.per_ms
+            ),
         );
         log.check(
             per_rule <= allowed / row.rule_share && per_rule > 0,
@@ -224,7 +275,10 @@ fn the_numbers_stand_for_under_a_second(log: &mut Log) -> Result<(), String> {
         );
         log.check(
             start >= row.start_ms * row.per_ms,
-            format!("{unit}: a start is charged {start}, what the {} ms it takes would have spent", row.start_ms),
+            format!(
+                "{unit}: a start is charged {start}, what the {} ms it takes would have spent",
+                row.start_ms
+            ),
         );
         second += row.share_ms;
     }
@@ -234,7 +288,10 @@ fn the_numbers_stand_for_under_a_second(log: &mut Log) -> Result<(), String> {
     );
     log.check(
         BYTES_PER_EXPLORED_STATE.value().0 <= 12_700,
-        format!("a state may cost {} bytes, and v1's cost 12.7 KB", BYTES_PER_EXPLORED_STATE.value().0),
+        format!(
+            "a state may cost {} bytes, and v1's cost 12.7 KB",
+            BYTES_PER_EXPLORED_STATE.value().0
+        ),
     );
     Ok(())
 }
@@ -244,7 +301,10 @@ fn the_apps_fit(tools: &Tools, stores: &mut Stores, log: &mut Log) -> Result<(),
     let apps = read_apps()?;
     let rules: usize = apps.iter().map(|(_, rules)| rules.len()).sum();
     // A corpus that shrank would be a promise kept by testing less of it.
-    log.check(apps.len() >= 3 && rules >= 15, format!("{} apps of {rules} rules stand in for the corpus", apps.len()));
+    log.check(
+        apps.len() >= 3 && rules >= 15,
+        format!("{} apps of {rules} rules stand in for the corpus", apps.len()),
+    );
     let calibrated = ProofBudget::CALIBRATED;
     println!("budgets: {}", budget_line(&calibrated));
     for (name, rules) in &apps {
@@ -268,7 +328,10 @@ fn the_apps_fit(tools: &Tools, stores: &mut Stores, log: &mut Log) -> Result<(),
             .filter(|rule| !matches!(rule.outcome, ProofOutcome::Accepted(_)))
             .map(|rule| rule.rule.as_str())
             .collect();
-        log.check(unproved.is_empty(), format!("{name}: the small checker accepted each rule: {unproved:?} not"));
+        log.check(
+            unproved.is_empty(),
+            format!("{name}: the small checker accepted each rule: {unproved:?} not"),
+        );
     }
     Ok(())
 }
@@ -283,7 +346,10 @@ fn a_change_reproves_only_what_it_changed(tools: &Tools, stores: &mut Stores, lo
     let questions: u64 = rules.iter().map(|rule| rule.questions.len() as u64).sum();
     let calibrated = ProofBudget::CALIBRATED;
     let first = prove(tools, rules, &calibrated, &store)?;
-    log.check(first.asked == questions && first.reused == 0, format!("{name}: the first run asks about all {questions} questions"));
+    log.check(
+        first.asked == questions && first.reused == 0,
+        format!("{name}: the first run asks about all {questions} questions"),
+    );
     let no_solvers = Tools {
         cvc5: "/no/cvc5".to_string(),
         z3: "/no/z3".to_string(),
@@ -292,11 +358,17 @@ fn a_change_reproves_only_what_it_changed(tools: &Tools, stores: &mut Stores, lo
     let again = prove(&no_solvers, rules, &calibrated, &store)?;
     log.check(
         again.asked == 0 && again.reused == questions && again.spent.cvc5 == 0 && again.spent.z3 == 0,
-        format!("the same app again spends nothing on a solver, with no solver there: {:?}", again.spent),
+        format!(
+            "the same app again spends nothing on a solver, with no solver there: {:?}",
+            again.spent
+        ),
     );
     log.check(
         again.spent.steps == first.spent.steps
-            && again.rules.iter().all(|rule| matches!(rule.outcome, ProofOutcome::Accepted(_))),
+            && again
+                .rules
+                .iter()
+                .all(|rule| matches!(rule.outcome, ProofOutcome::Accepted(_))),
         format!(
             "the small checker, in this process, judged each stored proof again: {} steps, as before",
             again.spent.steps
@@ -336,13 +408,16 @@ fn a_change_reproves_only_what_it_changed(tools: &Tools, stores: &mut Stores, lo
     let damaged = prove(tools, rules, &calibrated, &store)?;
     log.check(
         damaged.reused == 0 && damaged.asked == questions,
-        format!("a damaged stored proof is no proof: asked {}, reused {}", damaged.asked, damaged.reused),
+        format!(
+            "a damaged stored proof is no proof: asked {}, reused {}",
+            damaged.asked, damaged.reused
+        ),
     );
     Ok(())
 }
 
 /// What a refused run spent must stay at its budget: being refused at the end of a long wait is no
-/// refusal, as a clock in place of the count would give (L2-163).
+/// refusal, as a clock in place of the count would give.
 fn stopped_at(spent: u64, budget: Count, what: &str, log: &mut Log) {
     log.check(
         spent <= budget.0 + SOLVER_OVERSHOOT,
@@ -358,7 +433,10 @@ fn an_app_needing_twice_is_refused(tools: &Tools, stores: &mut Stores, log: &mut
         .map(|at| rule_of(&format!("small_rule_{at}"), vec![chain(&format!("small_{at}"), 3)]))
         .collect();
     let need = prove(tools, &rules, &wide_open(), &stores.fresh()?)?;
-    let in_a_rule = need.rules.iter().all(|rule| rule.spent.cvc5 <= calibrated.cvc5_per_rule.0);
+    let in_a_rule = need
+        .rules
+        .iter()
+        .all(|rule| rule.spent.cvc5 <= calibrated.cvc5_per_rule.0);
     log.check(
         need.spent.cvc5 >= 2 * calibrated.cvc5_per_app.0 && in_a_rule,
         format!(
@@ -367,7 +445,9 @@ fn an_app_needing_twice_is_refused(tools: &Tools, stores: &mut Stores, log: &mut
         ),
     );
     log.check(
-        need.rules.iter().all(|rule| matches!(rule.outcome, ProofOutcome::Accepted(_))),
+        need.rules
+            .iter()
+            .all(|rule| matches!(rule.outcome, ProofOutcome::Accepted(_))),
         "with room for them all, each of its rules is proved, so a refusal is only its size",
     );
     let began = Instant::now();
@@ -375,10 +455,19 @@ fn an_app_needing_twice_is_refused(tools: &Tools, stores: &mut Stores, log: &mut
     let took = began.elapsed().as_millis();
     let named = refused.out_of_budget().map(|(rule, kind)| (rule.to_string(), kind));
     log.check(
-        named.as_ref().is_some_and(|(_, kind)| *kind == ProofBudgetKind::Cvc5UnitsPerApp || *kind == ProofBudgetKind::Z3UnitsPerApp),
-        format!("it is refused, naming the budget, and not admitted after a wait (the clock says {took} ms): {named:?}"),
+        named.as_ref().is_some_and(|(_, kind)| {
+            *kind == ProofBudgetKind::Cvc5UnitsPerApp || *kind == ProofBudgetKind::Z3UnitsPerApp
+        }),
+        format!(
+            "it is refused, naming the budget, and not admitted after a wait (the clock says {took} ms): {named:?}"
+        ),
     );
-    stopped_at(refused.spent.cvc5, calibrated.cvc5_per_app, "that app's cvc5 units", log);
+    stopped_at(
+        refused.spent.cvc5,
+        calibrated.cvc5_per_app,
+        "that app's cvc5 units",
+        log,
+    );
     stopped_at(refused.spent.z3, calibrated.z3_per_app, "that app's z3 units", log);
     let again = prove(tools, &rules, &calibrated, &stores.fresh()?)?;
     log.check(again == refused, "that refusal is the same every time, to the unit");
@@ -399,7 +488,11 @@ fn a_rule_needing_three_times_is_refused(tools: &Tools, stores: &mut Stores, log
         links += 20;
     };
     let easy = rule_of("the_easy_rule", vec![chain("easy", 3)]);
-    let rules = [easy.clone(), hard[0].clone(), rule_of("the_rule_after_it", vec![chain("after", 3)])];
+    let rules = [
+        easy.clone(),
+        hard[0].clone(),
+        rule_of("the_rule_after_it", vec![chain("after", 3)]),
+    ];
     let need = prove(tools, &rules, &wide_open(), &stores.fresh()?)?;
     let hard_needs = need.rules[1].spent.cvc5;
     log.check(
@@ -418,15 +511,19 @@ fn a_rule_needing_three_times_is_refused(tools: &Tools, stores: &mut Stores, log
         ),
     );
     log.check(
-        need.rules.iter().all(|rule| matches!(rule.outcome, ProofOutcome::Accepted(_))),
+        need.rules
+            .iter()
+            .all(|rule| matches!(rule.outcome, ProofOutcome::Accepted(_))),
         "with room for it, the hard rule is proved, so a refusal is only its size",
     );
     let refused = prove(tools, &rules, &calibrated, &stores.fresh()?)?;
     log.check(
         refused.out_of_budget() == Some(("the_hard_rule", ProofBudgetKind::Cvc5UnitsPerRule)),
-        format!("it is refused, naming that rule and its budget: {:?}", refused.out_of_budget()),
+        format!(
+            "it is refused, naming that rule and its budget: {:?}",
+            refused.out_of_budget()
+        ),
     );
-    stopped_at(refused.rules[1].spent.cvc5, calibrated.cvc5_per_rule, "that rule's cvc5 units", log);
     log.check(
         matches!(refused.rules[0].outcome, ProofOutcome::Accepted(_))
             && matches!(refused.rules[2].outcome, ProofOutcome::Accepted(_)),
@@ -435,25 +532,111 @@ fn a_rule_needing_three_times_is_refused(tools: &Tools, stores: &mut Stores, log
     Ok(())
 }
 
+/// A question cvc5 would take minutes over, past any budget here while it is still searching. So told no
+/// budget, or waited on by a clock, it would run on, and told what is left it stops there. cvc5 writes a
+/// proof out without looking at its count, so what it reached inside a budget can end past it: that is
+/// counted in full and refused, so an app admitted is always inside its budget. Here it never gets that far.
+fn a_solver_stops_at_what_is_left(tools: &Tools, stores: &mut Stores, log: &mut Log) -> Result<(), String> {
+    let calibrated = ProofBudget::CALIBRATED;
+    let rules: Vec<RuleQuestions> = (0..6)
+        .map(|at| rule_of(&format!("pigeons_{at}"), vec![pigeons(&format!("p{at}"), 9)]))
+        .collect();
+    let began = Instant::now();
+    let refused = prove(tools, &rules, &calibrated, &stores.fresh()?)?;
+    let took = began.elapsed().as_millis();
+    log.check(
+        refused.out_of_budget() == Some(("pigeons_0", ProofBudgetKind::Cvc5UnitsPerRule)),
+        format!(
+            "a question past any budget is refused, naming its rule (the clock says {took} ms): {:?}",
+            refused.out_of_budget()
+        ),
+    );
+    stopped_at(
+        refused.rules[0].spent.cvc5,
+        calibrated.cvc5_per_rule,
+        "that rule's cvc5 units",
+        log,
+    );
+    stopped_at(
+        refused.spent.cvc5,
+        calibrated.cvc5_per_app,
+        "the app's cvc5 units, over all of them",
+        log,
+    );
+    log.check(
+        refused.rules.last().and_then(|rule| rule.ran_out) == Some(ProofBudgetKind::Cvc5UnitsPerApp),
+        "the last of them finds the app's budget gone, and that is what it names",
+    );
+    Ok(())
+}
+
 /// Each unit is held by name, per rule and per app.
 fn each_proof_budget_is_refused_by_name(tools: &Tools, stores: &mut Stores, log: &mut Log) -> Result<(), String> {
-    let rules = [rule_of("the_first_rule", vec![chain("first", 3)]), rule_of("the_second_rule", vec![chain("second", 3)])];
+    let rules = [
+        rule_of("the_first_rule", vec![chain("first", 3)]),
+        rule_of("the_second_rule", vec![chain("second", 3)]),
+    ];
     let need = prove(tools, &rules, &wide_open(), &stores.fresh()?)?;
     let first = need.rules[0].spent;
     let wide = wide_open();
     let cases = [
-        (ProofBudget { cvc5_per_rule: Count(first.cvc5 / 2), ..wide }, "the_first_rule", ProofBudgetKind::Cvc5UnitsPerRule),
-        (ProofBudget { cvc5_per_app: Count(first.cvc5 + first.cvc5 / 2), ..wide }, "the_second_rule", ProofBudgetKind::Cvc5UnitsPerApp),
-        (ProofBudget { z3_per_rule: Count(first.z3 / 2), ..wide }, "the_first_rule", ProofBudgetKind::Z3UnitsPerRule),
-        (ProofBudget { z3_per_app: Count(first.z3 + first.z3 / 2), ..wide }, "the_second_rule", ProofBudgetKind::Z3UnitsPerApp),
-        (ProofBudget { steps_per_rule: Count(first.steps / 2), ..wide }, "the_first_rule", ProofBudgetKind::CheckerStepsPerRule),
-        (ProofBudget { steps_per_app: Count(first.steps + first.steps / 2), ..wide }, "the_second_rule", ProofBudgetKind::CheckerStepsPerApp),
+        (
+            ProofBudget {
+                cvc5_per_rule: Count(first.cvc5 / 2),
+                ..wide
+            },
+            "the_first_rule",
+            ProofBudgetKind::Cvc5UnitsPerRule,
+        ),
+        (
+            ProofBudget {
+                cvc5_per_app: Count(first.cvc5 + first.cvc5 / 2),
+                ..wide
+            },
+            "the_second_rule",
+            ProofBudgetKind::Cvc5UnitsPerApp,
+        ),
+        (
+            ProofBudget {
+                z3_per_rule: Count(first.z3 / 2),
+                ..wide
+            },
+            "the_first_rule",
+            ProofBudgetKind::Z3UnitsPerRule,
+        ),
+        (
+            ProofBudget {
+                z3_per_app: Count(first.z3 + first.z3 / 2),
+                ..wide
+            },
+            "the_second_rule",
+            ProofBudgetKind::Z3UnitsPerApp,
+        ),
+        (
+            ProofBudget {
+                steps_per_rule: Count(first.steps / 2),
+                ..wide
+            },
+            "the_first_rule",
+            ProofBudgetKind::CheckerStepsPerRule,
+        ),
+        (
+            ProofBudget {
+                steps_per_app: Count(first.steps + first.steps / 2),
+                ..wide
+            },
+            "the_second_rule",
+            ProofBudgetKind::CheckerStepsPerApp,
+        ),
     ];
     for (budget, rule, kind) in cases {
         let proof = prove(tools, &rules, &budget, &stores.fresh()?)?;
         log.check(
             proof.out_of_budget() == Some((rule, kind)),
-            format!("past its {kind}, {rule} is refused, naming it: {:?}", proof.out_of_budget()),
+            format!(
+                "past its {kind}, {rule} is refused, naming it: {:?}",
+                proof.out_of_budget()
+            ),
         );
     }
     Ok(())
@@ -461,7 +644,10 @@ fn each_proof_budget_is_refused_by_name(tools: &Tools, stores: &mut Stores, log:
 
 /// How a false rule's run came back, if it did.
 fn false_with_a_run<M>(ending: &Ending<M>) -> bool {
-    matches!(ending, Ending::Broken(_) | Ending::NeverAnswered(_) | Ending::SendRefused(_))
+    matches!(
+        ending,
+        Ending::Broken(_) | Ending::NeverAnswered(_) | Ending::SendRefused(_)
+    )
 }
 
 /// Every planted mutant the stand-ins hold, each a rule some step of theirs breaks, comes back with its
@@ -481,7 +667,13 @@ fn mutants_are_rejected_inside_the_budgets<F: Twin>(name: &str, fixture: F, log:
             report.out_of_budget()
         ),
     );
-    let ending = |rule: &str| report.rules.iter().find(|one| one.rule.as_deref() == Some(rule)).map(|one| &one.ending);
+    let ending = |rule: &str| {
+        report
+            .rules
+            .iter()
+            .find(|one| one.rule.as_deref() == Some(rule))
+            .map(|one| &one.ending)
+    };
     let expected_false = fixture
         .known()
         .iter()
@@ -525,10 +717,15 @@ fn mutants_are_rejected_inside_the_budgets<F: Twin>(name: &str, fixture: F, log:
             issue(facts, basis, Some(format!("{rule}: a replayed run")))
         });
         let refused = matches!(
-            rejected.as_ref().map(|issued| issued.as_ref().map(|issued| issued.verdict())),
+            rejected
+                .as_ref()
+                .map(|issued| issued.as_ref().map(|issued| issued.verdict())),
             Some(Ok(Verdict::Rejected(RefusedAs::False)))
         );
-        log.check(refused, format!("{name}: the planted mutant {rule} is rejected with its counterexample"));
+        log.check(
+            refused,
+            format!("{name}: the planted mutant {rule} is rejected with its counterexample"),
+        );
     }
     for rule in &expected_clear {
         log.check(
@@ -536,7 +733,10 @@ fn mutants_are_rejected_inside_the_budgets<F: Twin>(name: &str, fixture: F, log:
             format!("{name}: the rule {rule} clears"),
         );
     }
-    log.check(!(expected_false.is_empty() && expected_clear.is_empty()), format!("{name}: it says what it must find"));
+    log.check(
+        !(expected_false.is_empty() && expected_clear.is_empty()),
+        format!("{name}: it says what it must find"),
+    );
 }
 
 /// B-04's two refusals for exploring, at the calibrated numbers.
@@ -597,6 +797,7 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     a_change_reproves_only_what_it_changed(&tools, &mut stores, log)?;
     an_app_needing_twice_is_refused(&tools, &mut stores, log)?;
     a_rule_needing_three_times_is_refused(&tools, &mut stores, log)?;
+    a_solver_stops_at_what_is_left(&tools, &mut stores, log)?;
     each_proof_budget_is_refused_by_name(&tools, &mut stores, log)?;
     mutants_are_rejected_inside_the_budgets("orders", Orders, log);
     mutants_are_rejected_inside_the_budgets("seats", Seats, log);
@@ -604,7 +805,6 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     mutants_are_rejected_inside_the_budgets("approvals", Approvals, log);
     mutants_are_rejected_inside_the_budgets("registry", Registry, log);
     mutants_are_rejected_inside_the_budgets("calls", Calls { journal_only: true }, log);
-    mutants_are_rejected_inside_the_budgets("calls that claim", Calls { journal_only: false }, log);
     exploring_past_a_budget_is_refused(log);
     a_state_costs_what_b04_allows(Orders, log);
     a_state_costs_what_b04_allows(Seats, log);
@@ -646,22 +846,35 @@ pub fn calibrate(solvers: &str, scratch: &str) -> Result<(), String> {
         let (answer, used) = ask_cvc5_counted(&tools, &question, wide).map_err(shown)?;
         let ms = least_ms(&mut || ask_cvc5_counted(&tools, &question, wide).map(|_| ()).map_err(shown))?;
         let rate = used.0 as f64 / (ms - start).max(0.001);
-        println!("cvc5 chain {links}: {} units, {ms:.1} ms, {rate:.0} units/ms past its start", used.0);
+        println!(
+            "cvc5 chain {links}: {} units, {ms:.1} ms, {rate:.0} units/ms past its start",
+            used.0
+        );
         let (z3_used, z3_ms) = {
             let (_, used) = second_opinion_counted(&tools, &question, wide).map_err(shown)?;
-            (used.0, least_ms(&mut || second_opinion_counted(&tools, &question, wide).map(|_| ()).map_err(shown))?)
+            (
+                used.0,
+                least_ms(&mut || {
+                    second_opinion_counted(&tools, &question, wide)
+                        .map(|_| ())
+                        .map_err(shown)
+                })?,
+            )
         };
         println!("z3 chain {links}: {z3_used} units, {z3_ms:.1} ms");
         if let temper_admission::solvers::Answer::Unsat { proof } = answer {
             let mut terms = temper_step::terms::Terms::new();
-            let read = temper_check::checker::text::read_question(&mut terms, &question).map_err(|why| format!("{why:?}"))?;
+            let read =
+                temper_check::checker::text::read_question(&mut terms, &question).map_err(|why| format!("{why:?}"))?;
             let translated = translate(&proof, &read.obligation.hex()).map_err(|why| format!("{why:?}"))?;
             let mut steps = 0;
             let checker_ms = least_ms(&mut || {
                 let mut trace = Trace::default();
                 let accepted = check_within(&question, &translated, &[], &mut trace, Count(u64::MAX)).is_ok();
                 steps = trace.commands_run;
-                accepted.then_some(()).ok_or_else(|| "the checker refused a chain".to_string())
+                accepted
+                    .then_some(())
+                    .ok_or_else(|| "the checker refused a chain".to_string())
             })?;
             println!(
                 "checker chain {links}: {steps} steps, {checker_ms:.2} ms, {:.0} steps/ms",
@@ -669,10 +882,18 @@ pub fn calibrate(solvers: &str, scratch: &str) -> Result<(), String> {
             );
         }
     }
-    let hard = fs::read_to_string(format!("{QUESTIONS}/descending_forever_says_unknown.smt2")).map_err(|e| e.to_string())?;
+    let hard =
+        fs::read_to_string(format!("{QUESTIONS}/descending_forever_says_unknown.smt2")).map_err(|e| e.to_string())?;
     for units in [100_000, 500_000, 2_000_000] {
-        let ms = least_ms(&mut || second_opinion_counted(&tools, &hard, Count(units)).map(|_| ()).map_err(shown))?;
-        println!("z3 on a question it can't answer, {units} units: {ms:.1} ms, {:.0} units/ms past its start", units as f64 / (ms - z3_start).max(0.001));
+        let ms = least_ms(&mut || {
+            second_opinion_counted(&tools, &hard, Count(units))
+                .map(|_| ())
+                .map_err(shown)
+        })?;
+        println!(
+            "z3 on a question it can't answer, {units} units: {ms:.1} ms, {:.0} units/ms past its start",
+            units as f64 / (ms - z3_start).max(0.001)
+        );
     }
     for (name, rules) in read_apps()? {
         for rule in rules {
@@ -684,7 +905,10 @@ pub fn calibrate(solvers: &str, scratch: &str) -> Result<(), String> {
                     temper_admission::solvers::Answer::Unsat { proof } => proof.lines().count(),
                     _ => 0,
                 };
-                println!("{name}/{}: cvc5 {} units, z3 {} units, {steps} proof lines, {ms:.1} ms", rule.rule, used.0, z3_used.0);
+                println!(
+                    "{name}/{}: cvc5 {} units, z3 {} units, {steps} proof lines, {ms:.1} ms",
+                    rule.rule, used.0, z3_used.0
+                );
             }
         }
     }

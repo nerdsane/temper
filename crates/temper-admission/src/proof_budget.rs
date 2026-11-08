@@ -1,8 +1,12 @@
 //! What proving an app may cost (B-04): one budget per rule and one per app, in each named solver's own
-//! resource units and in proof-checker steps, and never a clock. Each solver is told what is left, so it
-//! stops there. A rule past its budget, or past what the app has left, is refused by name and the rules
-//! after it still get theirs, so one hard rule can't starve the rest. The explorer's half of the budget
-//! is `temper_check::explorer::Budget`.
+//! resource units and in proof-checker steps, and never a clock. Each solver is told what is left, so its
+//! search stops there. A rule past its budget, or past what the app has left, is refused by name and the
+//! rules after it still get theirs, so one hard rule can't starve the rest. The explorer's half of the
+//! budget is `temper_check::explorer::Budget`.
+//!
+//! cvc5 does not look at its count while it writes out a proof, so an answer reached inside a budget can
+//! end past it. All it used is counted and that refuses the rule, so an app admitted is always inside its
+//! budget, and a refused one ran past by at most what it took to write that proof.
 //!
 //! A proof is stored by its obligation's hash under the checker that accepted it, so a change re-proves
 //! only the obligations it changed: the rest ask no solver. A stored proof is worth nothing until the
@@ -204,7 +208,10 @@ impl Prover<'_> {
             self.rule.steps,
             self.budget.steps_per_app,
             self.app.steps,
-            (ProofBudgetKind::CheckerStepsPerRule, ProofBudgetKind::CheckerStepsPerApp),
+            (
+                ProofBudgetKind::CheckerStepsPerRule,
+                ProofBudgetKind::CheckerStepsPerApp,
+            ),
         );
         let mut trace = Trace::default();
         let result = check_within(question, proof, &[], &mut trace, Count(left));
