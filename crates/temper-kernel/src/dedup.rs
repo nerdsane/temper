@@ -1,21 +1,30 @@
 //! Retries return the first receipt (S-COMMIT-03): the dedup index of an actor's log, and the keys the kernel
 //! makes for what a commit leaves for later.
 //!
-//! An index row holds one [`DedupEntry`], under [`DEDUP_PREFIX`], then the kind of key it holds, so a caller's
-//! key and the kernel's stay apart. A repeat is answered from its entry, in the transaction it runs in.
-//!
-//! Not built yet: the machine writes no entry and reads none, so every repeat runs again.
+//! The index is what folding the log gives, as the kernel's model has it (`fold`'s `seen`): each commit holds its
+//! own [`DedupEntry`], so nothing about a move is written beside its one append (S-COMMIT-01). The fold reads the
+//! commits in order, so a key that committed again past its window answers from its later commit. A repeat is
+//! answered from its entry, in the transaction it runs in.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use temper_ir::values::Time;
+use temper_ir::encoding::Canonical;
+use temper_ir::hash::sha256;
+use temper_ir::kinds::principal::Principal;
+use temper_ir::limits::HISTORY_WINDOW;
+use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_step::integers::add;
 
 use crate::MachineError;
-use crate::commit::{CommitKey, RefusedFor};
+use crate::commit::{CommitKey, CommitRecord, KernelMove, MoveReply, RefusedFor};
+use crate::log::{LOG_PREFIX, put_bytes, put_count, put_text, write_value};
 
-/// Every row of the dedup index starts with this.
-pub const DEDUP_PREFIX: &[u8] = b"dedup/";
+/// Every row of the dedup index starts with this: its rows are the log's, each holding its commit's entry.
+pub const DEDUP_PREFIX: &[u8] = LOG_PREFIX;
+
+/// What a follow-on's digest starts with. A kernel move's starts with its own form's kind, so the two never meet.
+const FOLLOW_ON_DIGEST: u8 = b'f';
 
 /// What a record settled, which an entry keeps so a holder whose view starts past the record can answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,20 +47,87 @@ pub struct DedupEntry {
     pub settled: Settled,
 }
 
+/// Which answer a receipt is: all the first answer and a repeat differ by.
+#[derive(Clone, Copy)]
+pub(crate) enum Mark {
+    Recorded,
+    Replayed,
+}
+
 impl DedupEntry {
-    /// The value of this entry's row.
-    pub fn to_row(&self) -> Result<Vec<u8>, MachineError> {
-        Err(MachineError(String::from("a dedup entry has no row yet")))
+    /// The entry a commit holds.
+    pub fn of(commit: &CommitRecord) -> Result<Self, MachineError> {
+        Ok(Self {
+            key: commit.key.clone(),
+            position: commit.position,
+            fingerprint: fingerprint(&commit.action, &commit.params_digest, &commit.principal)?,
+            time: commit.commit_time.clone(),
+            settled: commit.refused.clone().map_or(Settled::Applied, Settled::Refused),
+        })
     }
 
-    /// Reads an entry from its row's value.
-    pub fn from_row(_row: &[u8]) -> Result<Self, MachineError> {
-        Err(MachineError(String::from("a dedup entry has no row yet")))
+    /// Reads an entry from its row's value, which is its commit's.
+    pub fn from_row(row: &[u8]) -> Result<Self, MachineError> {
+        Self::of(&CommitRecord::from_row(row)?)
     }
+
+    /// Whether a move at this time is inside the entry's window. Stored times decide it, and no clock does: past
+    /// the window (S-LOG-10) a repeat is treated as new, and may apply again.
+    pub(crate) fn answers_at(&self, now: &Time) -> Result<bool, MachineError> {
+        let window = Int::from_i128(i128::from(HISTORY_WINDOW.value().0));
+        Ok(Time(add(&self.time.0, &window)?) > *now)
+    }
+
+    /// The one answer a commit's key ever gets: the first answer and every repeat are this, a mark aside.
+    pub(crate) fn receipt(&self, mark: Mark) -> MoveReply {
+        let position = self.position;
+        match (&self.settled, mark) {
+            (Settled::Refused(reason), Mark::Recorded | Mark::Replayed) => MoveReply::Refused {
+                reason: reason.clone(),
+            },
+            (Settled::Applied, Mark::Recorded) => MoveReply::Applied { position },
+            (Settled::Applied, Mark::Replayed) => MoveReply::Replayed { position },
+        }
+    }
+}
+
+/// A digest of the params of a write, in one order however they came, with the record they are for. It takes them
+/// as sent, since a repeat must match its first attempt under whatever bundle serves by then, and no schema of a
+/// later version can read what an earlier one took.
+pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Result<Vec<u8>, MachineError> {
+    let mut ordered: Vec<_> = input.iter().collect();
+    ordered.sort_by(|one, two| one.0.cmp(&two.0));
+    let mut fed = Vec::new();
+    put_text(record.as_str(), &mut fed);
+    put_count(ordered.len(), &mut fed);
+    for (key, value) in ordered {
+        put_text(key, &mut fed);
+        write_value(value, &mut fed)?;
+    }
+    Ok(sha256(&fed).0.to_vec())
+}
+
+/// What a repeat is compared by: the action, the digest of the params and the principal.
+pub(crate) fn fingerprint(action: &Name, params: &[u8], principal: &Principal) -> Result<Vec<u8>, MachineError> {
+    let mut fed = Vec::new();
+    put_text(action.as_str(), &mut fed);
+    put_bytes(params, &mut fed);
+    write_value(&Value::Principal(principal.clone()), &mut fed)?;
+    Ok(sha256(&fed).0.to_vec())
 }
 
 /// The key of a commit's follow-on at this step: a fixed-size digest of the sending actor, the commit's own key
 /// and its position in that actor's log, and the step. A commit stores it, and nothing derives it again.
-pub fn follow_on_key(_sender: &str, _parent: &CommitKey, _position: u64, _step: u64) -> CommitKey {
-    CommitKey::Kernel(Vec::new())
+pub fn follow_on_key(sender: &str, parent: &CommitKey, position: u64, step: u64) -> CommitKey {
+    let mut fed = alloc::vec![FOLLOW_ON_DIGEST];
+    put_text(sender, &mut fed);
+    parent.put(&mut fed);
+    position.encode(&mut fed);
+    step.encode(&mut fed);
+    CommitKey::Kernel(sha256(&fed).0.to_vec())
+}
+
+/// The key of a move the kernel makes on its own: a fixed-size digest of its cause.
+pub(crate) fn kernel_move_key(asked: &KernelMove) -> CommitKey {
+    CommitKey::Kernel(sha256(&asked.to_bytes()).0.to_vec())
 }
