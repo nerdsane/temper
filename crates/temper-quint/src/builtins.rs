@@ -71,8 +71,6 @@ pub const SIGNATURES: &str = r#"module temper_builtins {
   pure def orKeep(x: bool, y: a): bool
   pure def mustChange(x: bool, y: a): bool
   pure def enabled(x: bool): bool
-  pure def weakFair(x: bool, y: a): bool
-  pure def strongFair(x: bool, y: a): bool
   pure def ite(c: bool, x: a, y: a): a
 }
 "#;
@@ -110,5 +108,7 @@ pub fn is_builtin_form(name: &str) -> bool {
             | "reps"
             | "fail"
             | "assert"
+            | "weakFair"
+            | "strongFair"
     )
 }

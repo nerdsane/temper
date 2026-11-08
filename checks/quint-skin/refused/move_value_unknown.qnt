@@ -26,7 +26,7 @@ module thing_record {
   pure def go_guard(t: Row, i: GoIn, c: Ctx): bool = true
   pure def go_apply(t: Row, i: GoIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: t,
-    follow: [SendToRecord({ to: t.other, msg: DoNothingDeclared({ a: 1 }), paths: no_paths })] // here,
+    follow: [SendToRecord({ to: t.other, msg: DoNothingDeclared({ a: 1 }), paths: no_paths })], // here
   }
 }
 

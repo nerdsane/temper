@@ -256,11 +256,14 @@ fn named_refusals(run: &mut Run, fixtures: &Path, tree: &Path) -> Result<Vec<Pat
         let Some(reason) = text.lines().next().and_then(|line| line.strip_prefix("// refused: ")) else {
             return Err(format!("{shown} does not say what it is refused for"));
         };
-        let here = text
+        let generated = write_generated(&text);
+        // The generated part stands before later modules, so the line is the line of what is read.
+        let here = generated
+            .as_ref()
+            .unwrap_or(&text)
             .lines()
             .position(|line| line.ends_with("// here"))
             .map(|at| at + 1);
-        let generated = write_generated(&text);
         let outcome = generated.as_ref().map_or_else(|refusal| Err(refusal.clone()), |ready| read_spec(ready).map(|_| ()));
         match outcome {
             Ok(()) => run.broken.push(format!("{shown} is accepted, and must be refused as {reason}")),

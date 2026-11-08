@@ -1,0 +1,182 @@
+//! `checks/49-one-loader`, second half (S-IR-01): the real loader on fixture bundles.
+//!
+//! The whole-form fixture is `shop/`. Each break is what a bundle must not be, and is refused for its own
+//! reason, so a loader that takes one more file shows up here. The script builds this against the real crates.
+
+use std::fs;
+use std::path::Path;
+use std::process::ExitCode;
+
+use temper_check::loader::{Admitted, BundleFile, LoadRefusal, load};
+use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem};
+use temper_ir::limits::Milliseconds;
+use temper_quint::{Reason, Refusal};
+
+const CEILINGS: Ceilings = Ceilings {
+    destination_deadline: Milliseconds(30_000),
+};
+
+fn file(path: &str, text: &str) -> BundleFile {
+    BundleFile {
+        path: path.to_string(),
+        text: text.to_string(),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(fixtures) = args.get(1) else {
+        eprintln!("one-loader: needs the fixtures");
+        return ExitCode::from(2);
+    };
+    let dir = Path::new(fixtures).join("shop");
+    let read = |name: &str| fs::read_to_string(dir.join(name));
+    let (Ok(spec), Ok(score), Ok(charge)) = (read("shop.qnt"), read("score.rs"), read("charge.rs")) else {
+        eprintln!("one-loader: the whole-form fixture is not there");
+        return ExitCode::from(2);
+    };
+    let mut broken = Vec::new();
+    let bundle = vec![file("shop.qnt", &spec), file("score.rs", &score), file("charge.rs", &charge)];
+    let with = |extra: BundleFile| {
+        let mut files = bundle.clone();
+        files.push(extra);
+        files
+    };
+    let spec_is = |text: String| vec![file("shop.qnt", &text), file("score.rs", &score), file("charge.rs", &charge)];
+
+    match load(&bundle, &CEILINGS) {
+        Ok(admitted) => whole_bundle(&admitted, &spec, &mut broken),
+        Err(refusal) => broken.push(format!("the whole-form bundle is refused: {refusal:?}")),
+    }
+
+    // A second file the runtime could read and the prover does not.
+    let is_not_of_a_bundle = |path: &str, what: &str, broken: &mut Vec<String>| match load(&with(file(path, "x")), &CEILINGS) {
+        Err(LoadRefusal::NotOfABundle { path: named }) if named == path => {}
+        other => broken.push(format!("a bundle with {what} beside the spec: {}", said(&other))),
+    };
+    is_not_of_a_bundle("cross-invariants.toml", "a second rules file", &mut broken);
+    is_not_of_a_bundle("rules.txt", "a rules file", &mut broken);
+    is_not_of_a_bundle("model.csdl.xml", "CSDL", &mut broken);
+    is_not_of_a_bundle("order.ioa.toml", "TOML", &mut broken);
+    is_not_of_a_bundle("policy.cedar", "Cedar", &mut broken);
+    match load(&with(file("second.qnt", &spec)), &CEILINGS) {
+        Err(LoadRefusal::SecondSpec { path }) if path == "second.qnt" => {}
+        other => broken.push(format!("a bundle with a second spec: {}", said(&other))),
+    }
+    // The library that ships is no part of a bundle, and any other file called so is a second spec.
+    match load(&with(file("temper.qnt", temper_quint::library::TEXT)), &CEILINGS) {
+        Ok(_) => {}
+        other => broken.push(format!("the library beside a spec is no second spec: {}", said(&other))),
+    }
+    match load(&with(file("temper.qnt", "module temper { }")), &CEILINGS) {
+        Err(LoadRefusal::SecondSpec { .. }) => {}
+        other => broken.push(format!("a library that is not the one that ships: {}", said(&other))),
+    }
+    match load(&[file("score.rs", &score)], &CEILINGS) {
+        Err(LoadRefusal::NoSpec) => {}
+        other => broken.push(format!("a bundle with no spec: {}", said(&other))),
+    }
+    // Exactly the modules it names.
+    match load(&[file("shop.qnt", &spec), file("score.rs", &score)], &CEILINGS) {
+        Err(LoadRefusal::ModuleMissing { .. }) => {}
+        other => broken.push(format!("a bundle missing a module it names: {}", said(&other))),
+    }
+    match load(&with(file("other.rs", "pub fn other() {}\n")), &CEILINGS) {
+        Err(LoadRefusal::ModuleNotNamed { path }) if path == "other.rs" => {}
+        other => broken.push(format!("a bundle with a module it does not name: {}", said(&other))),
+    }
+
+    // A template from outside, and code from outside.
+    let import_line = "  import temper.* from \"./temper\"\n";
+    for (what, line) in [
+        ("a template from outside the bundle", "  import member.* from \"../templates/member\"\n"),
+        ("a template by a path beside the spec", "  import member.* from \"./member\"\n"),
+    ] {
+        let edited = spec.replacen(import_line, &format!("{import_line}{line}"), 1);
+        match load(&spec_is(edited), &CEILINGS) {
+            Err(LoadRefusal::Spec(Refusal { reason: Reason::ImportFromOutsideTheBundle, .. })) => {}
+            other => broken.push(format!("{what}: {}", said(&other))),
+        }
+    }
+
+    // A template pasted with no prefix, whose names take the app's own. The tool owns the prefix, and the
+    // loader refuses the duplicate wherever it falls: in one module, or as a module or a record of the file.
+    let row = spec.replacen("  type ChangeIn = {", "  type Row = { pasted: int }\n  type ChangeIn = {", 1);
+    match load(&spec_is(row), &CEILINGS) {
+        Err(LoadRefusal::Spec(Refusal { reason: Reason::RepeatedName, .. })) => {}
+        other => broken.push(format!("a pasted type that takes the app's own name: {}", said(&other))),
+    }
+    let module = spec.replacen("module customer_record {", "module item_record { }\n\nmodule customer_record {", 1);
+    match load(&spec_is(module), &CEILINGS) {
+        Err(LoadRefusal::Spec(Refusal { reason: Reason::RepeatedName, .. })) => {}
+        other => broken.push(format!("a pasted module that takes the app's own name: {}", said(&other))),
+    }
+    let record = spec.replacen("{ name: \"Customer\", status: \"status\" }", "{ name: \"Item\", status: \"status\" }", 1);
+    match load(&spec_is(record), &CEILINGS) {
+        Err(LoadRefusal::Spec(_)) => {}
+        Err(LoadRefusal::Checks(LoaderRefusal { problem: Problem::Repeated(_), .. })) => {}
+        other => broken.push(format!("a pasted record that takes the app's own name: {}", said(&other))),
+    }
+
+    // Membership lives in records: a spec has no way to write a person.
+    let member = spec.replacen(
+        "pure val groups: List[str] = [\"staff\"]",
+        "pure val groups: List[str] = [\"staff\"]\n  pure val owner: User = UserOf(\"sesh\")",
+        1,
+    );
+    match load(&spec_is(member), &CEILINGS) {
+        Err(LoadRefusal::Spec(Refusal { reason: Reason::OpaqueConstructor, .. })) => {}
+        other => broken.push(format!("a person written in a spec: {}", said(&other))),
+    }
+
+    if broken.is_empty() {
+        println!("one-loader: fixtures ok");
+        return ExitCode::SUCCESS;
+    }
+    for line in &broken {
+        println!("one-loader: {line}");
+    }
+    ExitCode::FAILURE
+}
+
+fn said(outcome: &Result<Admitted, LoadRefusal>) -> String {
+    match outcome {
+        Ok(_) => "it loads".to_string(),
+        Err(refusal) => format!("refused as {refusal:?}"),
+    }
+}
+
+/// What the one loader made of the whole form: one IR with every kind in it, from this spec's text.
+fn whole_bundle(admitted: &Admitted, spec: &str, broken: &mut Vec<String>) {
+    let ir = &admitted.content.ir;
+    let empty_kinds = [
+        ("records", ir.records.is_empty()),
+        ("actions", ir.actions.is_empty()),
+        ("rules", ir.rules.is_empty()),
+        ("timers", ir.timers.is_empty()),
+        ("imports", ir.imports.is_empty()),
+        ("doors", ir.doors.is_empty()),
+        ("module contracts", ir.module_contracts.is_empty()),
+        ("converters", ir.converters.is_empty()),
+        ("policy statements", ir.policy.statements.is_empty()),
+        ("limits", ir.limits.is_empty()),
+        ("template provenance", admitted.templates.is_empty()),
+    ];
+    for (what, is_empty) in empty_kinds {
+        if is_empty {
+            broken.push(format!("the whole-form bundle lowered to no {what}"));
+        }
+    }
+    if admitted.content.spec_source != spec {
+        broken.push("the bundle does not hold the spec's text as it was admitted".to_string());
+    }
+    if admitted.content.module_sources.len() != ir.module_contracts.len() {
+        broken.push("the bundle does not hold each module source's hash".to_string());
+    }
+    if !ir.rules.iter().any(|rule| !rule.proof_steps.is_empty() && !rule.helper_facts.is_empty()) {
+        broken.push("an agent's helper facts and proof steps are not in the IR".to_string());
+    }
+    if !ir.rules.iter().any(|rule| !rule.leads_to_outline.is_empty()) {
+        broken.push("a liveness outline is not in the IR".to_string());
+    }
+}
