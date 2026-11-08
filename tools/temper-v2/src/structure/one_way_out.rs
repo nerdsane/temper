@@ -808,7 +808,9 @@ fn refused_calls(root: &Path, crates: &[String], settings: &str) -> Result<Vec<S
         return Err(format!("{} is missing, so no call was read", settings.display()));
     }
     let mut lint = Command::new("cargo");
-    lint.args(["clippy", "--quiet", "--locked", "--all-targets", "--message-format=json"]);
+    // Only these crates: the door's own calls of the client are the door's business.
+    let only_these = "--no-deps";
+    lint.args(["clippy", "--quiet", "--locked", "--all-targets", "--message-format=json", only_these]);
     for name in crates {
         lint.args(["-p", name]);
     }
