@@ -35,8 +35,8 @@ use alloc::vec::Vec;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
-use temper_ir::kinds::{App, Sentence};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::kinds::{App, Sentence};
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
@@ -728,7 +728,10 @@ struct ArmedTimer {
 /// reads it stops, never reading it as some other value.
 fn under_this_bundle(app: &App, written: &WrittenRecord) -> BTreeMap<Name, Value> {
     let mut fields = written.fields.clone();
-    let declared = app.record(&written.record).into_iter().flat_map(|record| &record.fields);
+    let declared = app
+        .record(&written.record)
+        .into_iter()
+        .flat_map(|record| &record.fields);
     for field in declared {
         if let (Some(initial), false) = (&field.initial, fields.contains_key(&field.name)) {
             fields.insert(field.name.clone(), initial.clone());
@@ -749,9 +752,8 @@ impl LogSoFar {
                 .position
                 .checked_add(1)
                 .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
-            let changes = timer_changes(&commit.follow_ons).map_err(|_| {
-                MachineError(format!("the commit at {} holds a timer no seam takes", commit.position))
-            })?;
+            let changes = timer_changes(&commit.follow_ons)
+                .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
             log.spend_arming(commit.fired.as_ref());
             log.follow_timers(&changes, commit.position);
             for written in &commit.written {

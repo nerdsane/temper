@@ -121,7 +121,9 @@ pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
                 reflects: reflects(position),
             },
             // A handler ran, and what it did can't be read from this.
-            Err(_) => WriteOutcome::Unknown { reflects: reflects(None) },
+            Err(_) => WriteOutcome::Unknown {
+                reflects: reflects(None),
+            },
         },
         CallEnded::HandlerFailed => WriteOutcome::Failed {
             code: FailureCode::Store,
@@ -131,7 +133,9 @@ pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
             code: FailureCode::Runtime,
             reflects: reflects(None),
         },
-        CallEnded::MayHaveRun => WriteOutcome::Unknown { reflects: reflects(None) },
+        CallEnded::MayHaveRun => WriteOutcome::Unknown {
+            reflects: reflects(None),
+        },
     }
 }
 
