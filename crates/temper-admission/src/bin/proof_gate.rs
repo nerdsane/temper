@@ -426,7 +426,7 @@ fn run_question(
     let mut ethos_word = "-";
     let mut logos_word = "-";
     let mut z3_word = "-";
-    let mutants_before = mutants_tried(&report);
+    let mutants_before = mutants_tried(report);
     let proof = match (&answer, &obligation) {
         (Answer::Unsat { proof }, Some(hash)) => {
             let translated = translate(proof, hash);
@@ -549,7 +549,7 @@ fn run_question(
     if matches!(issued.verdict, Verdict::Rejected(_)) && issued.suggested_fix.is_none() {
         report.fail(format!("{name}: its refusal suggests no fix"));
     }
-    let new_mutants = mutants_tried(&report).saturating_sub(mutants_before);
+    let new_mutants = mutants_tried(report).saturating_sub(mutants_before);
     say(&format!(
         "{name}: cvc5={answer_word} checker={checker_word} ethos={ethos_word} logos={logos_word} z3={z3_word} \
          mutants={new_mutants} verdict-once-explored={verdict}"
