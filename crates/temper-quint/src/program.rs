@@ -91,7 +91,13 @@ impl<'a> Program<'a> {
         let mut modules: Vec<Indexed<'a>> = Vec::new();
         for source in sources {
             for module in &source.spec.modules {
-                let indexed = index_module(source, module, &modules, builtin)?;
+                // The builtins' own module is what keeps these names.
+                let keeps_names = name_of(&module.name) == crate::BUILTIN_MODULE;
+                let indexed = if keeps_names {
+                    index_module(source, module, &modules, &|_| false)?
+                } else {
+                    index_module(source, module, &modules, builtin)?
+                };
                 let name = indexed.name;
                 if modules.iter().any(|earlier| earlier.name == name) {
                     return Err(Refusal::at(source.text, module.span, Reason::RepeatedName, name));
