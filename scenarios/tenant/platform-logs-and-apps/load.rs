@@ -23,7 +23,7 @@ const MOST_OUT: usize = 3;
 /// How many turns it waits with that many out before it stops counting the oldest, which may never end.
 const MOST_TURNS_WAITING: u64 = 100;
 /// How many steps a run of the look takes, for its asks to go out a few at a time and be answered.
-pub const LOOK_STEPS: usize = 20_000;
+pub const LOOK_STEPS: usize = 8_000;
 /// A look runs at least this many seeds, and goes on to the most for as long as it has not seen enough.
 const LEAST_SEEDS: u64 = 2;
 const MOST_SEEDS: u64 = 32;
