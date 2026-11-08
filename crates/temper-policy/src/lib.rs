@@ -29,8 +29,29 @@ use temper_step::TransitionTable;
 
 use statements::{ACTING_FOR, CAUSE, INPUT, NOW, PERSON, Types, Weight, attributes, policy_of, record_of, value_of};
 
-/// What a request's principal, acting_for, cause, action and resource count for, beside the values they hold.
-const VALUES_OF_ITS_OWN: usize = 5;
+/// Why the app's policy reached no decision. Each is an answer of its own, never a permit, and holds no value of
+/// the request, since a caller may hear it (C-03).
+#[derive(Clone, Debug)]
+enum Undecided {
+    /// The door's own types did not read.
+    TypesUnread,
+    /// A statement did not become Cedar's policy.
+    StatementUnbuilt { at: usize },
+    /// The request is past what may reach the evaluator.
+    Limit(LimitReached),
+    /// Evaluating it would spend more than the app's budget.
+    PastTheBudget { work: u64, budget: u64 },
+    /// The request could not be put in Cedar's form.
+    RequestUnbuilt,
+    /// Cedar could not evaluate this statement, and it is never skipped.
+    Evaluation(cedar::PolicyID),
+}
+
+impl From<LimitReached> for Undecided {
+    fn from(limit: LimitReached) -> Self {
+        Self::Limit(limit)
+    }
+}
 
 /// One app's policy as Cedar holds it. Nothing here came from text.
 #[derive(Debug)]
@@ -41,14 +62,14 @@ struct Compiled {
 }
 
 impl Compiled {
-    fn of(app: &App) -> Result<Self, String> {
-        let types = Types::new().ok_or_else(|| "the door's own types did not read".to_owned())?;
+    fn of(app: &App) -> Result<Self, Undecided> {
+        let types = Types::new().ok_or(Undecided::TypesUnread)?;
         let mut set = cedar::PolicySet::new();
         let mut weights = Vec::new();
         for (at, statement) in app.policy.statements.iter().enumerate() {
-            let broken = |what: &str| format!("statement-{at} {what}");
-            let (policy, weight) = policy_of(&types, app, at, statement).map_err(|_| broken("holds a slot"))?;
-            set.add_static(policy).map_err(|_| broken("repeats a name"))?;
+            let unbuilt = |_| Undecided::StatementUnbuilt { at };
+            let (policy, weight) = policy_of(&types, app, at, statement).map_err(unbuilt)?;
+            set.add_static(policy).map_err(|_| Undecided::StatementUnbuilt { at })?;
             weights.push(weight);
         }
         Ok(Self { types, set, weights })
@@ -70,7 +91,7 @@ impl Compiled {
 /// the request, and never past the ceiling, `temper_ir::limits::POLICY_WORK`.
 #[derive(Debug)]
 pub struct CedarDoor {
-    compiled: Result<Compiled, String>,
+    compiled: Result<Compiled, Undecided>,
     budget: Count,
 }
 
@@ -88,12 +109,7 @@ impl Asked<'_> {
     /// How many values this request holds, stopping at the first limit it passes, so what passes one never reaches
     /// the evaluator and walking it costs no more than the limit.
     fn values(&self) -> Result<u64, LimitReached> {
-        let identity = [
-            self.principal.groups.len(),
-            self.principal.roles.len(),
-            VALUES_OF_ITS_OWN,
-        ];
-        let identity = identity.iter().fold(0_usize, |total, one| total.saturating_add(*one));
+        let identity = self.principal.groups.len().saturating_add(self.principal.roles.len());
         let mut counted = u64::try_from(identity).unwrap_or(u64::MAX);
         POLICY_REQUEST_VALUES.within(Count(counted))?;
         let input = self.input.into_iter().flat_map(BTreeMap::values);
@@ -193,12 +209,6 @@ fn count_values(value: &Value, depth: DepthLeft, counted: &mut u64) -> Result<()
     Ok(())
 }
 
-fn passed(limit: LimitReached) -> String {
-    format!("{limit:?}")
-}
-
-const NOT_BUILT: &str = "the request could not be built for the evaluator";
-
 impl CedarDoor {
     pub fn new(app: &App, budget: Count) -> Self {
         Self {
@@ -208,18 +218,18 @@ impl CedarDoor {
     }
 
     /// Would this much work stay inside the app's budget, and under the ceiling?
-    fn afford(&self, work: u64) -> Result<(), String> {
-        POLICY_WORK.within(Count(work)).map_err(passed)?;
+    fn afford(&self, work: u64) -> Result<(), Undecided> {
+        POLICY_WORK.within(Count(work))?;
         if work > self.budget.0 {
-            return Err(format!(
-                "one evaluation would spend {work}, past the app's budget of {}",
-                self.budget.0
-            ));
+            return Err(Undecided::PastTheBudget {
+                work,
+                budget: self.budget.0,
+            });
         }
         Ok(())
     }
 
-    fn decide_move(&self, request: &PolicyRequest) -> Result<bool, String> {
+    fn decide_move(&self, request: &PolicyRequest) -> Result<bool, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
         let asked = Asked {
             principal: &request.principal,
@@ -229,14 +239,14 @@ impl CedarDoor {
             resource: &request.resource,
             input: Some(&request.input),
         };
-        let values = asked.values().map_err(passed)?;
+        let values = asked.values()?;
         let action = compiled.types.action(&request.action.0);
         self.afford(compiled.work(&action, values))?;
-        let (principal, resource, context, entities) = asked.parts(&compiled.types).ok_or(NOT_BUILT)?;
+        let (principal, resource, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
         permitted(compiled, (principal, action, resource), context, &entities)
     }
 
-    fn fields_readable(&self, request: &ReadRequest) -> Result<Vec<Name>, String> {
+    fn fields_readable(&self, request: &ReadRequest) -> Result<Vec<Name>, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
         let asked = Asked {
             principal: &request.principal,
@@ -246,7 +256,7 @@ impl CedarDoor {
             resource: &request.resource,
             input: None,
         };
-        let values = asked.values().map_err(passed)?;
+        let values = asked.values()?;
         let record = &request.resource.record;
         let each_field = request.resource.fields.keys();
         let reads: Vec<(&Name, cedar::EntityUID)> = each_field
@@ -256,7 +266,7 @@ impl CedarDoor {
             total.saturating_add(compiled.work(read, values))
         });
         self.afford(work)?;
-        let (principal, resource, context, entities) = asked.parts(&compiled.types).ok_or(NOT_BUILT)?;
+        let (principal, resource, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
         let mut readable = Vec::new();
         for (field, read) in reads {
             let parts = (principal.clone(), read, resource.clone());
@@ -276,12 +286,12 @@ fn permitted(
     (principal, action, resource): (cedar::EntityUID, cedar::EntityUID, cedar::EntityUID),
     context: cedar::Context,
     entities: &Entities,
-) -> Result<bool, String> {
+) -> Result<bool, Undecided> {
     let known = |uid| cedar::EntityUIDEntry::known(uid, None);
     let request = cedar::Request::new_unchecked(known(principal), known(action), known(resource), Some(context));
     let response = Authorizer::new().is_authorized(request, &compiled.set, entities);
     if let Some(AuthorizationError::PolicyEvaluationError { id, .. }) = response.diagnostics.errors.first() {
-        return Err(format!("{id} could not be evaluated"));
+        return Err(Undecided::Evaluation(id.clone()));
     }
     match response.decision {
         Decision::Allow => Ok(true),
@@ -294,14 +304,18 @@ impl PolicyDoor for CedarDoor {
         match self.decide_move(request) {
             Ok(true) => PolicyAnswer::Permit,
             Ok(false) => PolicyAnswer::Refuse,
-            Err(why) => PolicyAnswer::EngineError { why },
+            Err(undecided) => PolicyAnswer::EngineError {
+                why: format!("{undecided:?}"),
+            },
         }
     }
 
     fn readable(&self, request: &ReadRequest) -> ReadAnswer {
         match self.fields_readable(request) {
             Ok(fields) => ReadAnswer::Fields(fields),
-            Err(why) => ReadAnswer::EngineError { why },
+            Err(undecided) => ReadAnswer::EngineError {
+                why: format!("{undecided:?}"),
+            },
         }
     }
 }

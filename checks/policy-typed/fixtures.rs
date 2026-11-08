@@ -1,0 +1,665 @@
+//! `checks/49-policy-typed`, second half (S-POLICY-02): the real loader and the real door, on fixture apps, with
+//! no mock.
+//!
+//! One app with statements of every kind loads, and each way of naming what it does not declare is refused for its
+//! own reason, so a check switched off shows up here even when another would have caught the same bundle. The door
+//! is the one a host makes, handed requests of the form the kernel builds.
+//!
+//! The script builds this file against the real crates and runs it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::process::ExitCode;
+
+use temper_check::loader_checks::{Ceilings, Problem, check_app};
+use temper_ir::kinds::App;
+use temper_ir::kinds::action::{Action, Effect, Sources, Target};
+use temper_ir::kinds::expr::{BinaryOp, Context, Expr, ManyOp, UnaryOp};
+use temper_ir::kinds::message::{Import, PinnedContract};
+use temper_ir::kinds::policy::{
+    ActionRef, Decision, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+};
+use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::kinds::record::{Field, Record, Stamp};
+use temper_ir::limits::{Bytes, Count, Milliseconds, POLICY_WORK};
+use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
+use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
+use temper_kernel::policy::{
+    ActingFor, Authority, HeldGrant, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
+    RequestPrincipal, RequestResource,
+};
+use temper_policy::CedarDoor;
+
+const CEILINGS: Ceilings = Ceilings {
+    destination_deadline: Milliseconds(30_000),
+};
+
+const NOTE: &str = "Note";
+const OTHER: &str = "Other";
+const LIVE: &str = "Live";
+const OPEN: &str = "NoteOpen";
+const STAMP: &str = "NoteStamp";
+const LABEL: &str = "NoteLabel";
+const BANNED: &str = "NoteBanned";
+const OTHER_OPEN: &str = "OtherOpen";
+const KEY: &str = "label";
+const TITLE: &str = "title";
+const SECRET: &str = "secret";
+const STAFF: &str = "staff";
+const REVIEWER: &str = "reviewer";
+const PARTNER: &str = "partner";
+const PARTNER_ID: &str = "partner-app";
+
+fn name(text: &str) -> Name {
+    Name::parse(text).expect("a name in this fixture is a name")
+}
+
+fn id(text: &str) -> OpaqueId {
+    OpaqueId::new(text.to_owned())
+}
+
+fn text(value: &str) -> Value {
+    Value::Text(value.to_owned())
+}
+
+fn number(value: i128) -> Value {
+    Value::Int(Int::from_i128(value))
+}
+
+fn literal(value: Value) -> Expr {
+    Expr::Literal(value)
+}
+
+fn field(called: &str, ty: Type) -> Field {
+    Field {
+        name: name(called),
+        ty,
+        index: false,
+        server_derived: false,
+        personal_to: None,
+        initial: None,
+        elements_owned_by: None,
+        third_party: None,
+        short_lived: None,
+        sentence: None,
+    }
+}
+
+fn record_type(called: &str, more: Vec<Field>) -> Record {
+    let live: BTreeMap<Name, Option<Type>> = [(name(LIVE), None)].into();
+    let mut fields = vec![field("status", Type::Sum(live)), field("owner", Type::User)];
+    fields.extend(more);
+    Record {
+        name: name(called),
+        fields,
+        status: name("status"),
+        status_sentences: BTreeMap::new(),
+        superstates: vec![],
+        alternate_ids: vec![],
+        parent: None,
+    }
+}
+
+fn a_move(called: &str, of: &str, keys: Vec<InputKey>) -> Action {
+    Action {
+        name: name(called),
+        record: name(of),
+        sources: Sources::Statuses(vec![name(LIVE)]),
+        input: InputSchema { keys },
+        guard: vec![],
+        effects: vec![],
+        follow_ons: vec![],
+        published: false,
+        sentence: None,
+    }
+}
+
+fn set(called: &str, value: Expr) -> Effect {
+    Effect::Set {
+        on: Target::This,
+        field: name(called),
+        value,
+    }
+}
+
+fn opening(called: &str, of: &str, more: Vec<Effect>) -> Action {
+    let opener = InputKey {
+        name: name("opener"),
+        ty: Type::User,
+        source: InputSource::Server(ServerSource::ActingFor),
+    };
+    let status = Expr::Variant {
+        name: name(LIVE),
+        payload: None,
+    };
+    let mut effects = vec![set("status", status), set("owner", Expr::Input(name("opener")))];
+    effects.extend(more);
+    Action {
+        sources: Sources::Absent,
+        effects,
+        ..a_move(called, of, vec![opener])
+    }
+}
+
+fn moves(decision: Decision, who: Who, of: &str, actions: &[&str], condition: Option<Expr>) -> Statement {
+    Statement {
+        decision,
+        who,
+        what: What::Moves {
+            record: RecordRef(name(of)),
+            actions: actions.iter().map(|action| ActionRef(name(action))).collect(),
+        },
+        condition,
+    }
+}
+
+fn reads(decision: Decision, who: Who, of: &str, fields: ReadFields, condition: Option<Expr>) -> Statement {
+    Statement {
+        decision,
+        who,
+        what: What::Reads {
+            record: RecordRef(name(of)),
+            fields,
+        },
+        condition,
+    }
+}
+
+fn only(fields: &[&str]) -> ReadFields {
+    ReadFields::Only(fields.iter().map(|field| name(field)).collect())
+}
+
+fn equal(one: Expr, two: Expr) -> Expr {
+    Expr::Binary(BinaryOp::Equal, Box::new(one), Box::new(two))
+}
+
+fn person_kind() -> Who {
+    Who::Caller(CallerKind::Person)
+}
+
+fn staff() -> Who {
+    Who::Group(GroupRef(name(STAFF)))
+}
+
+fn reviewer() -> Who {
+    Who::Role(RoleRef(name(REVIEWER)))
+}
+
+fn partner() -> Who {
+    Who::ImportedApp(name(PARTNER))
+}
+
+fn statements() -> Vec<Statement> {
+    use Decision::{Forbid, Permit};
+    let label_is_ok = equal(Expr::Input(name(KEY)), literal(text("ok")));
+    vec![
+        moves(Permit, person_kind(), NOTE, &[OPEN], None),
+        moves(Permit, person_kind(), NOTE, &[STAMP], Some(Expr::CausedBy(Cause::Request))),
+        moves(Permit, partner(), NOTE, &[STAMP], None),
+        moves(Permit, staff(), NOTE, &[BANNED], None),
+        moves(Forbid, reviewer(), NOTE, &[BANNED], None),
+        moves(Permit, reviewer(), NOTE, &[BANNED], None),
+        moves(Permit, person_kind(), NOTE, &[LABEL], Some(label_is_ok)),
+        reads(Permit, person_kind(), NOTE, only(&[TITLE]), None),
+        reads(Permit, staff(), NOTE, ReadFields::All, None),
+        reads(Permit, reviewer(), NOTE, ReadFields::All, None),
+        reads(Forbid, reviewer(), NOTE, only(&[SECRET]), None),
+    ]
+}
+
+/// The app the loader admits, and the door decides under.
+fn app() -> App {
+    let note_fields = vec![field(TITLE, Type::Text), field(SECRET, Type::Text)];
+    let label_key = InputKey {
+        name: name(KEY),
+        ty: Type::Text,
+        source: InputSource::Caller,
+    };
+    App {
+        records: vec![record_type(NOTE, note_fields), record_type(OTHER, vec![])],
+        actions: vec![
+            opening(OPEN, NOTE, vec![]),
+            a_move(STAMP, NOTE, vec![]),
+            a_move(BANNED, NOTE, vec![]),
+            a_move(LABEL, NOTE, vec![label_key]),
+            opening(OTHER_OPEN, OTHER, vec![]),
+        ],
+        rules: vec![],
+        timers: vec![],
+        imports: vec![Import {
+            alias: name(PARTNER),
+            app_id: id(PARTNER_ID),
+            contract: PinnedContract { inputs: vec![] },
+        }],
+        doors: vec![],
+        module_contracts: vec![],
+        converters: vec![],
+        policy: Policy {
+            groups: vec![name(STAFF)],
+            roles: vec![name(REVIEWER)],
+            statements: statements(),
+        },
+        limits: vec![],
+    }
+}
+
+// ---- the loader ----
+
+fn with(statement: Statement) -> App {
+    let mut broken = app();
+    broken.policy.statements.push(statement);
+    broken
+}
+
+/// A statement naming what is not declared must be refused, naming that.
+fn must_refuse(said: &str, statement: Statement, names: &str, broken: &mut Vec<String>) {
+    match check_app(&with(statement), &CEILINGS) {
+        Ok(()) => broken.push(format!("the loader admits {said}")),
+        Err(refusal) if refusal.problem == Problem::Undeclared(name(names)) => {}
+        Err(refusal) => broken.push(format!("the loader refuses {said} for {:?}", refusal.problem)),
+    }
+}
+
+fn the_loader(broken: &mut Vec<String>) {
+    use Decision::Permit;
+    if let Err(refusal) = check_app(&app(), &CEILINGS) {
+        broken.push(format!("the whole app does not load: {refusal:?}"));
+    }
+    let on_stamp = |who, condition| moves(Permit, who, NOTE, &[STAMP], condition);
+    let list = [
+        ("an action no one declared", moves(Permit, person_kind(), NOTE, &["NoteGone"], None), "NoteGone"),
+        ("a record no one declared", moves(Permit, person_kind(), "Gone", &[STAMP], None), "Gone"),
+        ("a read of a record no one declared", reads(Permit, person_kind(), "Gone", ReadFields::All, None), "Gone"),
+        ("a read of a field no one declared", reads(Permit, person_kind(), NOTE, only(&["gone"]), None), "gone"),
+        ("a group no one declared", on_stamp(Who::Group(GroupRef(name("gone"))), None), "gone"),
+        ("a role no one declared", on_stamp(Who::Role(RoleRef(name("gone"))), None), "gone"),
+        ("an import no one declared", on_stamp(Who::ImportedApp(name("gone")), None), "gone"),
+        (
+            "an input key the action does not declare",
+            on_stamp(person_kind(), Some(equal(Expr::Input(name(KEY)), literal(text("ok"))))),
+            KEY,
+        ),
+    ];
+    for (said, statement, names) in list {
+        must_refuse(said, statement, names, broken);
+    }
+    let of_another = moves(Permit, person_kind(), NOTE, &[OTHER_OPEN], None);
+    match check_app(&with(of_another), &CEILINGS) {
+        Err(refusal) if refusal.problem == Problem::ActionOfAnotherRecord(name(OTHER_OPEN)) => {}
+        other => broken.push(format!("a statement on another record's action: {other:?}")),
+    }
+    let field_gone = Expr::Field {
+        of: Box::new(Expr::This),
+        record: name(NOTE),
+        field: name("gone"),
+    };
+    let reads_a_field = on_stamp(person_kind(), Some(equal(field_gone, literal(text("ok")))));
+    if check_app(&with(reads_a_field), &CEILINGS).is_ok() {
+        broken.push("the loader admits a condition reading a field no one declared".to_owned());
+    }
+    // The one spelling: nothing but a plain name can be an action's name at all.
+    for spelled in ["Note.NoteStamp", "Action::\"NoteStamp\"", "App::Action::NoteStamp", "Note Stamp", ""] {
+        if Name::parse(spelled).is_ok() {
+            broken.push(format!("{spelled:?} can be an action's name"));
+        }
+    }
+}
+
+// ---- the door ----
+
+fn the_grants() -> Authority {
+    Authority::of(vec![
+        HeldGrant {
+            holder: id("bob"),
+            gives: temper_ir::kinds::policy::Grantable::Group(GroupRef(name(STAFF))),
+        },
+        HeldGrant {
+            holder: id("carol"),
+            gives: temper_ir::kinds::policy::Grantable::Role(RoleRef(name(REVIEWER))),
+        },
+    ])
+}
+
+fn at_noon() -> Time {
+    Time(Int::from_i128(1_000))
+}
+
+fn note() -> RequestResource {
+    let fields = [
+        ("status", Value::Sum { variant: name(LIVE), payload: None }),
+        ("owner", Value::User(id("alice"))),
+        (TITLE, text("the title")),
+        (SECRET, text("the secret")),
+        ("created", Value::Time(at_noon())),
+        ("updated", Value::Time(at_noon())),
+    ];
+    RequestResource {
+        record: name(NOTE),
+        id: id("n0"),
+        fields: fields.into_iter().map(|(key, value)| (name(key), value)).collect(),
+    }
+}
+
+fn principal_of(who: &Principal, groups: &[&str], roles: &[&str]) -> RequestPrincipal {
+    RequestPrincipal {
+        kind: who.kind(),
+        id: who.id().clone(),
+        groups: groups.iter().map(|group| name(group)).collect(),
+        roles: roles.iter().map(|role| name(role)).collect(),
+    }
+}
+
+fn request(who: &Principal, groups: &[&str], roles: &[&str], action: &str, input: Vec<(&str, Value)>) -> PolicyRequest {
+    PolicyRequest {
+        principal: principal_of(who, groups, roles),
+        acting_for: who.acting_for().map_or(ActingFor::NoPerson, |one| ActingFor::Person(one.clone())),
+        cause: Cause::Request,
+        now: at_noon(),
+        action: ActionRef(name(action)),
+        resource: note(),
+        input: input.into_iter().map(|(key, value)| (name(key), value)).collect(),
+    }
+}
+
+fn person(called: &str) -> Principal {
+    Principal::verified(CallerKind::Person, id(called), Some(id(called)))
+}
+
+fn moves_decide(broken: &mut Vec<String>) {
+    let door = CedarDoor::new(&app(), POLICY_WORK.value());
+    let alice = person("alice");
+    let ok = || vec![(KEY, text("ok"))];
+    let partner_app = Principal::verified(CallerKind::App, id(PARTNER_ID), None);
+    let stranger_app = Principal::verified(CallerKind::App, id("stranger-app"), None);
+    let list = [
+        ("a permit lets its action through", request(&alice, &[], &[], STAMP, vec![]), PolicyAnswer::Permit),
+        ("a statement of one action says nothing of another", request(&alice, &[], &[], OPEN, vec![]), PolicyAnswer::Permit),
+        ("no statement refuses", request(&alice, &[], &[], BANNED, vec![]), PolicyAnswer::Refuse),
+        ("a condition reads the input under its key", request(&alice, &[], &[], LABEL, ok()), PolicyAnswer::Permit),
+        (
+            "a condition that does not hold refuses",
+            request(&alice, &[], &[], LABEL, vec![(KEY, text("no"))]),
+            PolicyAnswer::Refuse,
+        ),
+        ("a group from a grant permits", request(&alice, &[STAFF], &[], BANNED, vec![]), PolicyAnswer::Permit),
+        ("a forbid wins over a permit", request(&alice, &[], &[REVIEWER], BANNED, vec![]), PolicyAnswer::Refuse),
+        ("the sender an import names permits", request(&partner_app, &[], &[], STAMP, vec![]), PolicyAnswer::Permit),
+        ("another app does not", request(&stranger_app, &[], &[], STAMP, vec![]), PolicyAnswer::Refuse),
+    ];
+    for (said, asked, must) in list {
+        let answered = door.decide(&asked);
+        if answered != must {
+            broken.push(format!("{said}: it answered {answered:?}"));
+        }
+    }
+    // A spelling of the action that names no statement's action decides nothing: Name is all an action's id is.
+    for spelled in ["Stamp", "Note_NoteStamp", "notestamp", "NOTESTAMP", "NoteStamp_"] {
+        let answered = door.decide(&request(&alice, &[], &[], spelled, vec![]));
+        if answered != PolicyAnswer::Refuse {
+            broken.push(format!("the spelling {spelled} answered {answered:?}"));
+        }
+    }
+}
+
+fn readable_by(door: &CedarDoor, who: &Principal, authority: &Authority) -> ReadAnswer {
+    door.readable(&ReadRequest::for_record(who, Cause::Request, at_noon(), note(), authority))
+}
+
+fn field_set(fields: &[&str]) -> BTreeSet<Name> {
+    fields.iter().map(|field| name(field)).collect()
+}
+
+fn reads_decide(broken: &mut Vec<String>) {
+    let authority = the_grants();
+    let door = CedarDoor::new(&app(), POLICY_WORK.value());
+    let every = ["status", "owner", TITLE, SECRET, "created", "updated"];
+    let but_secret = ["status", "owner", TITLE, "created", "updated"];
+    let bob = person("bob");
+    let carol = person("carol");
+    let alice = person("alice");
+    let nobody = Principal::verified(CallerKind::Anonymous, id("nobody"), None);
+    let list: [(&str, &Principal, &[&str]); 4] = [
+        ("a statement's fields and no others", &alice, &[TITLE]),
+        ("reading every field, as a statement says", &bob, &every),
+        ("a forbid withholds its field from every field", &carol, &but_secret),
+        ("no statement gives nothing", &nobody, &[]),
+    ];
+    for (said, who, must) in list {
+        match readable_by(&door, who, &authority) {
+            ReadAnswer::Fields(fields) => {
+                let fields: BTreeSet<Name> = fields.into_iter().collect();
+                if fields != field_set(must) {
+                    broken.push(format!("{said}: it gave {fields:?}"));
+                }
+            }
+            other @ ReadAnswer::EngineError { .. } => broken.push(format!("{said}: it answered {other:?}")),
+        }
+    }
+    let mut erring = app();
+    let reads_no_input = equal(Expr::Input(name(KEY)), literal(text("ok")));
+    erring.policy.statements.push(reads(
+        Decision::Forbid,
+        person_kind(),
+        NOTE,
+        only(&[TITLE]),
+        Some(reads_no_input),
+    ));
+    let door = CedarDoor::new(&erring, POLICY_WORK.value());
+    if !matches!(readable_by(&door, &alice, &authority), ReadAnswer::EngineError { .. }) {
+        broken.push("a read statement that errors was skipped".to_owned());
+    }
+    let tight = CedarDoor::new(&app(), Count(1));
+    if !matches!(readable_by(&tight, &alice, &authority), ReadAnswer::EngineError { .. }) {
+        broken.push("a read past its budget was decided".to_owned());
+    }
+}
+
+/// Permits this condition alone, on an app of no other statement.
+fn holds(condition: Expr, input: Vec<(&str, Value)>) -> PolicyAnswer {
+    let mut only_this = app();
+    only_this.policy.statements = vec![moves(Decision::Permit, person_kind(), NOTE, &[STAMP], Some(condition))];
+    let door = CedarDoor::new(&only_this, POLICY_WORK.value());
+    door.decide(&request(&person("alice"), &[], &[], STAMP, input))
+}
+
+fn binary(op: BinaryOp, one: Expr, two: Expr) -> Expr {
+    Expr::Binary(op, Box::new(one), Box::new(two))
+}
+
+fn int(value: i128) -> Expr {
+    literal(number(value))
+}
+
+fn set_of(items: Vec<Expr>) -> Expr {
+    Expr::Many(ManyOp::MakeSet, items)
+}
+
+/// Each form a condition can take in Cedar, by a condition that holds only if the form means what the IR says.
+fn conditions(broken: &mut Vec<String>) {
+    let this_field = |called: &str| Expr::Field {
+        of: Box::new(Expr::This),
+        record: name(NOTE),
+        field: name(called),
+    };
+    let not = |one: Expr| Expr::Unary(UnaryOp::Not, Box::new(one));
+    let truth = || literal(Value::Bool(true));
+    let falsity = || literal(Value::Bool(false));
+    let live = Expr::Variant {
+        name: name(LIVE),
+        payload: None,
+    };
+    let carrying = |value: Expr| Expr::Variant {
+        name: name(LIVE),
+        payload: Some(Box::new(value)),
+    };
+    let record_of = |value: Expr| Expr::MakeRecord([(name("one"), value)].into());
+    let list = Expr::Many(ManyOp::MakeList, vec![int(1), int(2)]);
+    let backwards = Expr::Many(ManyOp::MakeList, vec![int(2), int(1)]);
+    let stamp = |which| Expr::Stamp {
+        of: Box::new(Expr::This),
+        which,
+    };
+    let if_then = Expr::If {
+        condition: Box::new(falsity()),
+        then: Box::new(falsity()),
+        otherwise: Box::new(truth()),
+    };
+    let all = [
+        ("not", not(falsity())),
+        ("negate", equal(Expr::Unary(UnaryOp::Negate, Box::new(int(2))), int(-2))),
+        ("person of", equal(Expr::Unary(UnaryOp::PersonOf, Box::new(Expr::Context(Context::Principal))), this_field("owner"))),
+        ("acting for", equal(Expr::Context(Context::ActingFor), this_field("owner"))),
+        ("now", equal(Expr::Context(Context::Now), literal(Value::Time(at_noon())))),
+        ("caller is", Expr::CallerIs(CallerKind::Person)),
+        ("caused by", Expr::CausedBy(Cause::Request)),
+        ("a status", equal(this_field("status"), live.clone())),
+        ("a payload", not(equal(carrying(int(1)), live))),
+        ("if", if_then),
+        ("and", Expr::Many(ManyOp::And, vec![truth(), truth()])),
+        ("no and", Expr::Many(ManyOp::And, vec![])),
+        ("or", Expr::Many(ManyOp::Or, vec![falsity(), truth()])),
+        ("no or", not(Expr::Many(ManyOp::Or, vec![]))),
+        ("implies", binary(BinaryOp::Implies, falsity(), falsity())),
+        ("iff", binary(BinaryOp::Iff, falsity(), falsity())),
+        ("not equal", binary(BinaryOp::NotEqual, int(1), int(2))),
+        ("add", equal(binary(BinaryOp::Add, int(1), int(2)), int(3))),
+        ("subtract", equal(binary(BinaryOp::Subtract, int(1), int(2)), int(-1))),
+        ("multiply", equal(binary(BinaryOp::Multiply, int(2), int(3)), int(6))),
+        ("less", binary(BinaryOp::Less, int(1), int(2))),
+        ("at most", binary(BinaryOp::LessOrEqual, int(2), int(2))),
+        ("more", binary(BinaryOp::Greater, int(2), int(1))),
+        ("at least", binary(BinaryOp::GreaterOrEqual, int(2), int(2))),
+        ("a time plus", equal(binary(BinaryOp::TimePlus, stamp(Stamp::Created), int(1)), int(1_001))),
+        ("a time between", equal(binary(BinaryOp::TimeBetween, stamp(Stamp::Updated), stamp(Stamp::Created)), int(0))),
+        ("holds", binary(BinaryOp::Contains, set_of(vec![int(1)]), int(1))),
+        ("a subset", binary(BinaryOp::IsSubset, set_of(vec![int(1)]), set_of(vec![int(1), int(2)]))),
+        ("a record", equal(record_of(int(1)), record_of(int(1)))),
+        ("a list's order", not(equal(list, backwards))),
+    ];
+    for (said, condition) in all {
+        let answered = holds(condition, vec![]);
+        if answered != PolicyAnswer::Permit {
+            broken.push(format!("the form {said} does not hold: {answered:?}"));
+        }
+    }
+    values_as_read(broken);
+    no_form_is_never_skipped(broken);
+}
+
+/// A value the kernel hands in reads as the same value a condition writes, whatever its type, and a value Cedar
+/// can't hold errors the statement that reads it.
+fn values_as_read(broken: &mut Vec<String>) {
+    let blob = Value::Blob(Blob {
+        hash: vec![1, 2],
+        size: Bytes(3),
+    });
+    let sum = Value::Sum {
+        variant: name(LIVE),
+        payload: Some(Box::new(number(1))),
+    };
+    let values = [
+        number(1),
+        Value::Bool(true),
+        text("text"),
+        Value::Milliseconds(Int::from_i128(2)),
+        blob,
+        Value::Record([(name("one"), number(1))].into()),
+        Value::List(vec![number(1), number(2)]),
+        Value::Set([number(1)].into()),
+        Value::Map([(text("key"), number(1))].into()),
+        sum,
+        Value::Id {
+            record: name(NOTE),
+            id: id("n0"),
+        },
+        Value::ForeignId {
+            alias: name(PARTNER),
+            id: id("f0"),
+        },
+        Value::User(id("alice")),
+        Value::Principal(person("alice")),
+    ];
+    for value in values {
+        let same = equal(Expr::Input(name(KEY)), literal(value.clone()));
+        let answered = holds(same, vec![(KEY, value.clone())]);
+        if answered != PolicyAnswer::Permit {
+            broken.push(format!("{value:?} does not read as itself: {answered:?}"));
+        }
+    }
+    let past = number(1 << 70);
+    let reads_it = equal(Expr::Input(name(KEY)), int(1));
+    if !matches!(holds(reads_it, vec![(KEY, past.clone())]), PolicyAnswer::EngineError { .. }) {
+        broken.push("a statement reading a number Cedar can't hold did not error".to_owned());
+    }
+    let nested = Value::List(vec![past.clone()]);
+    let reads_it = equal(Expr::Input(name(KEY)), int(1));
+    if !matches!(holds(reads_it, vec![(KEY, nested)]), PolicyAnswer::EngineError { .. }) {
+        broken.push("a statement reading a list holding a number Cedar can't hold did not error".to_owned());
+    }
+    let reads_other = Expr::CausedBy(Cause::Request);
+    if holds(reads_other, vec![(KEY, past)]) != PolicyAnswer::Permit {
+        broken.push("a number Cedar can't hold stopped a statement that does not read it".to_owned());
+    }
+}
+
+/// Each part of a statement Cedar has no form for errors the statement when it is reached, under a permit that
+/// matches, so it can never be skipped as if it did not apply.
+fn no_form_is_never_skipped(broken: &mut Vec<String>) {
+    let one = || Box::new(int(1));
+    let bound = || Expr::Bound(name("item"));
+    let forms = [
+        ("a binder", bound()),
+        ("a table", Expr::Table(name(NOTE))),
+        ("a next table", Expr::NextTable(name(NOTE))),
+        ("division", Expr::Binary(BinaryOp::Divide, one(), one())),
+        ("remainder", Expr::Binary(BinaryOp::Remainder, one(), one())),
+        ("a union", Expr::Binary(BinaryOp::Union, one(), one())),
+        ("an intersection", Expr::Binary(BinaryOp::Intersection, one(), one())),
+        ("a difference", Expr::Binary(BinaryOp::Difference, one(), one())),
+        ("an append", Expr::Binary(BinaryOp::Append, one(), one())),
+        ("a concat", Expr::Binary(BinaryOp::Concat, one(), one())),
+        ("a position", Expr::Binary(BinaryOp::At, one(), one())),
+        ("a map's value", Expr::Binary(BinaryOp::Get, one(), one())),
+        ("a child's id", Expr::Binary(BinaryOp::ChildId, one(), one())),
+        ("a size", Expr::Unary(UnaryOp::Size, one())),
+        ("a length", Expr::Unary(UnaryOp::Length, one())),
+        ("a head", Expr::Unary(UnaryOp::Head, one())),
+        ("a tail", Expr::Unary(UnaryOp::Tail, one())),
+        ("a map's keys", Expr::Unary(UnaryOp::Keys, one())),
+    ];
+    for (said, form) in forms {
+        let mut app_with = app();
+        app_with.policy.statements = vec![
+            moves(Decision::Permit, person_kind(), NOTE, &[STAMP], None),
+            moves(Decision::Forbid, person_kind(), NOTE, &[STAMP], Some(form)),
+        ];
+        let door = CedarDoor::new(&app_with, POLICY_WORK.value());
+        let answered = door.decide(&request(&person("alice"), &[], &[], STAMP, vec![]));
+        if !matches!(answered, PolicyAnswer::EngineError { .. }) {
+            broken.push(format!("a forbid holding {said} answered {answered:?}"));
+        }
+    }
+    // A statement whose sender can't be resolved says nothing of anyone, and is never skipped.
+    let mut no_sender = app();
+    no_sender.policy.statements = vec![moves(Decision::Forbid, Who::ImportedApp(name("gone")), NOTE, &[STAMP], None)];
+    let door = CedarDoor::new(&no_sender, POLICY_WORK.value());
+    let answered = door.decide(&request(&person("alice"), &[], &[], STAMP, vec![]));
+    if !matches!(answered, PolicyAnswer::EngineError { .. }) {
+        broken.push(format!("a forbid naming no sender answered {answered:?}"));
+    }
+}
+
+fn main() -> ExitCode {
+    let mut broken = Vec::new();
+    the_loader(&mut broken);
+    moves_decide(&mut broken);
+    reads_decide(&mut broken);
+    conditions(&mut broken);
+    if broken.is_empty() {
+        println!("policy-typed fixtures: ok");
+        return ExitCode::SUCCESS;
+    }
+    for line in broken {
+        println!("policy-typed fixtures: {line}");
+    }
+    ExitCode::FAILURE
+}

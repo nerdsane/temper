@@ -1512,12 +1512,30 @@ fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal
         Who::ImportedApp(alias) => must_declare(app.import(alias).is_some(), kind, record, alias)?,
     }
     if let Some(condition) = &statement.condition {
-        let site = Site {
-            this: Some(record),
-            context: true,
-            ..Site::new(app, kind, record)
-        };
-        site.check(condition)?;
+        check_statement_condition(app, statement, record, condition)?;
+    }
+    Ok(())
+}
+
+/// A statement's condition reads the record and the move, and the input of each action it covers, so a key it
+/// reads must be declared on every one of them (S-POLICY-02, S-AUTH-04).
+fn check_statement_condition(
+    app: &App,
+    statement: &Statement,
+    record: &Name,
+    condition: &Expr,
+) -> Result<(), LoaderRefusal> {
+    let site = Site {
+        this: Some(record),
+        context: true,
+        ..Site::new(app, Kind::Policy, record)
+    };
+    let What::Moves { actions, .. } = &statement.what else {
+        return site.check(condition);
+    };
+    for action in actions {
+        let input = app.action(&action.0).map(|declared| &declared.input);
+        Site { input, ..site }.check(condition)?;
     }
     Ok(())
 }

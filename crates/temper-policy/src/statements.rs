@@ -259,9 +259,7 @@ fn condition(types: &Types, expr: &Expr, depth: DepthLeft) -> cedar::Expr {
     };
     let say = |part: &Expr| condition(types, part, below.child());
     match expr {
-        Expr::Literal(value) => {
-            value_of(types, value, DepthLeft::of(RECURSION)).map_or_else(no_form_in_cedar, Into::into)
-        }
+        Expr::Literal(value) => value_of(types, value, below.child()).map_or_else(no_form_in_cedar, Into::into),
         Expr::This => variable(cedar::Var::Resource),
         Expr::Input(key) => {
             let input = in_context(INPUT);
