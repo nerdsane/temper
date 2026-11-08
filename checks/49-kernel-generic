@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# The kernel keeps only the generic mechanisms of the closed vocabulary and keys on no name an app chose.
+# From the crate graph: a store or any other outside crate needs a line in checks/crates.txt, and none that
+# is a capability v2 drops is linked at any depth. From the compiler's MIR of every kernel crate: nothing
+# compares a literal with a value at run time or makes a name from one, but where a crate reads the words of
+# a language or a wire, each named in the program with why. From every file of theirs as tokens: no name or
+# literal says a product model v1 special-cased or a capability v2 drops. Through the real loader: a TLA+,
+# TOML or CSDL file is refused, and the IR's kinds are the closed set. Through the real skin, loader, step
+# and machine: every declared name of a fixture app and of the whole-form fixture renamed, the trace of a
+# seeded walk of moves is the same apart from names, whatever order the new names sort in. The fixture app
+# declares what v1 special-cased, Repository, Ref, ToolDefinition, a status Deleted and a field Owner.
+# covers = ["C-05"]
+# route = "structure"
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- crate-graph
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/structure" checks/kernel-generic/structure.rs || exit 2
+"$built/structure" generic
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-check -p temper-quint -p temper-ir -p temper-step -p temper-kernel || exit 2
+rustc --edition 2024 -o "$built/run" -L "dependency=$built/target/debug/deps" \
+    --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
+    --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    --extern "temper_step=$built/target/debug/libtemper_step.rlib" \
+    --extern "temper_kernel=$built/target/debug/libtemper_kernel.rlib" \
+    checks/kernel-generic/rename.rs || exit 2
+"$built/run" rename "$PWD/checks/kernel-generic/registry" "$PWD/checks/quint-skin/shop"

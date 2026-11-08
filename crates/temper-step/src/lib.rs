@@ -13,6 +13,7 @@
 
 extern crate alloc;
 
+mod calendar;
 pub mod explore;
 pub mod integers;
 pub mod interpret;

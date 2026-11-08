@@ -19,7 +19,9 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 1
 //   type <Name>Id = Id                                   this record's id: a field of this type is a reference to it
 //   type Msg = ...    type Ask = ...                     what its moves send and ask, or NoMsgs and NoAsks
 //   pure val record: RecordDecl                          its wire name and which field is its status, a payload-free sum
-//   pure val moves: List[MoveDecl[Status]]               its transition table: each action's source statuses
+//   pure val moves: List[MoveDecl[Status]]               its transition table: each action's source statuses, or `Opening`'s,
+//                                                        for one wire name that also runs on an absent id from `initial`,
+//                                                        which then gives every field
 //   pure def <move>_guard(t: Row, i: In, c: Ctx): bool   a chain of require(condition, sentence), or `true`
 //   pure def <move>_apply(t: Row, i: In, c: Ctx): Move[Row, Do, Msg, Ask]  { next: ..., follow: [ ... ] }
 //                                                        A first move takes (i: In, c: Ctx). A record that owns children takes
@@ -53,6 +55,7 @@ module temper {
     "Map", "keys", "get", "put", "set", "setBy", "mapBy", "field", "with",
     "after", "between", "milliseconds", "seconds", "minutes", "hours", "whole_days",
     "format", "as_text", "child_id", "person_of", "acting_for", "created_at", "updated_at", "cron_next",
+    "digest", "utc_year", "utc_month", "utc_day", "utc_hour", "utc_minute", "utc_second", "utc_weekday",
     "is_person", "is_agent", "is_app", "is_platform", "is_anonymous",
     "by_request", "by_timer", "by_intent", "by_message", "by_module_answer", "by_effect_answer",
     "require", "rule", "rule_proved", "step_rule", "leads_to", "leads_to_by",
@@ -155,6 +158,19 @@ module temper {
   pure def format(template: str, args: List[str]): str = template
   /// A value as text, for `format`.
   pure def as_text(v: a): str = "{}"
+  /// The lower-case hex of a text's SHA-256, in the kernel's own code and opaque like `format`. In Quint it returns the text.
+  pure def digest(text: str): str = text
+
+  // ---- A time's parts in UTC: in the kernel's own code and opaque like `format`, so in Quint each is a stand-in.
+
+  pure def utc_year(t: Time): int = 1970
+  pure def utc_month(t: Time): int = 1
+  pure def utc_day(t: Time): int = 1
+  pure def utc_hour(t: Time): int = 0
+  pure def utc_minute(t: Time): int = 0
+  pure def utc_second(t: Time): int = 0
+  /// 1 for Monday to 7 for Sunday.
+  pure def utc_weekday(t: Time): int = 4
 
   // ---- Guards and rules
 
@@ -214,7 +230,7 @@ module temper {
   // ---- Declarations of a record module
 
   type RecordDecl = { name: str, status: str }
-  type From[s] = Statuses(List[s]) | FirstMove
+  type From[s] = Statuses(List[s]) | FirstMove | Opening(List[s])
   type MoveDecl[s] = { name: str, from: From[s] }
   type WireName = { quint: str, wire: str }
 

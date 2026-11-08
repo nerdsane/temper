@@ -15,7 +15,7 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | IR | Closed kinds and value types, canonical encoding, content hash. The transition table lives here: per action, its source statuses, guard, effects and follow-ons | `temper-ir` |
 | Step | The one interpreter of the table, written once over a value trait. Values for the runtime, simulator and explorer; solver terms for the prover | `temper-step` |
 | Checking | Loader checks, explorer, obligation builder, the small proof checker, the verdict | `temper-check` |
-| Actor machine | Decide and fold for one actor: commits with keys and receipts, dedup, timers, messages, claims, the calls journal, grants; the kernel-run actors (control, registry, index). Pure over a small transaction interface | `temper-kernel` |
+| Actor machine | Decide and fold for one actor: commits with keys and receipts, dedup, timers, messages, claims, the calls journal, grants; the kernel-run actors (control, registry, index). Pure over a small transaction interface. The log's one schema, sealing and the key table's decisions live here too; a shell moves the table's bytes | `temper-kernel` |
 | Host | Runs the actor machine on the runtime: maps its transaction interface onto the runtime's handler context; apps, pointers, node start | `temper-host` |
 | Runtime | Ownership, leases, takeover, one handler at a time, SQLite per actor, change files on a bucket, reply gate, messaging, timers, its simulated bucket, disk and network. A pinned copy in `vendor/` | `vendor/temperd` |
 | API | Pure request handling: routes, OData subset, tokens, policy request, offered moves, typed refusals. HTTP framing lives in the shell | `temper-api` |
@@ -50,6 +50,7 @@ The scenarios also cover the node part. They count in the ledger only at a green
 
 - Only `temper-step` and the obligation builder in `temper-check` may interpret IR kinds, computing a next record or an obligation from them. The loader's checks, the encoder, the API generator, the policy sheet and the check generator only read the IR's typed lists. One loader function in `temper-check` calls the skin.
 - Only `temper-egress` depends on an HTTP client, apart from the pinned runtime's own bucket client and node transport.
+- Only `crates/temper-io/src/net.rs` dials. What takes a connection lives in `crates/temper-io/src/listen.rs`, and what serves calls that and names no socket.
 - Only `temper-io` calls files, the environment or processes.
 - `temper-serve` links no solver, verifier or module compiler.
 - `temper-check` depends on no runtime, store or serving crate.

@@ -14,17 +14,28 @@ as Lean's kernel can't walk a term of 2^40 nodes.
 import hashlib
 import re
 import sys
+from pathlib import Path
 
 sys.setrecursionlimit(100000)
 
-# As crates/temper-ir/src/limits.rs has them. `both.py` fails if they differ.
-RECURSION = 128
-TERM_NODES = 1_048_576
+
+def limit(name):
+    """A limit's value, read from the one file that defines it (C-04), or no translation at all."""
+    limits = (Path(__file__).resolve().parents[4] / "crates/temper-ir/src/limits.rs").read_text()
+    found = re.search(rf'pub const {name}: Limit<\w+> = Limit::new\(\s*"[^"]*",\s*\w+\(([\d_]+)\)', limits)
+    if found is None:
+        raise SystemExit(f"limits.rs holds no plain number for {name}, so the reader has no limit to keep to")
+    return int(found.group(1).replace("_", ""))
+
+
+RECURSION = limit("RECURSION")
+TERM_NODES = limit("TERM_NODES")
 
 OPS = {"not": ".not", "and": ".and", "or": ".or", "=>": ".implies", "xor": ".xor", "=": ".eq",
        "distinct": ".distinct", "ite": ".ite", "+": ".add", "-": ".sub", "*": ".mul", "<": ".lt",
        "<=": ".le", ">": ".gt", ">=": ".ge", "select": ".select", "store": ".store"}
 RESERVED = {"true", "false", "forall", "exists", "var", "is", "purify", "witness", "list", "_"}
+BUILTIN_SORTS = {"Bool", "Int", "Array", "Real", "String", "RegLan"}
 RULE_WORD = re.compile(r"[-_]")
 
 
@@ -109,6 +120,7 @@ class Reader:
         self.sorts = []
         self.symbols = []
         self.datatypes = []
+        self.datatype_texts = {}
         self.names = {}
         self.defs = []
         self.seen = {}
@@ -145,7 +157,7 @@ class Reader:
                 raise Refuse("Malformed")
             match command:
                 case ["declare-sort", str(name), "0"]:
-                    self.refuse_reserved(name)
+                    self.refuse_reserved_sort(name)
                     if any(d == name for d, _ in self.datatypes):
                         raise Refuse("Term")
                     if name not in self.sorts:
@@ -155,7 +167,7 @@ class Reader:
                 case ["declare-fun", str(name), list(params), result]:
                     self.function(name, params, result)
                 case ["declare-datatype", str(name), list(ctors)]:
-                    self.refuse_reserved(name)
+                    self.refuse_reserved_sort(name)
                     self.datatype(name, ctors)
                 case ["assert", fact]:
                     facts.append(self.term(fact, [], {}, True))
@@ -167,6 +179,11 @@ class Reader:
         if is_reserved(name):
             raise Refuse("ReservedName")
 
+    def refuse_reserved_sort(self, name):
+        if name in BUILTIN_SORTS:
+            raise Refuse("ReservedName")
+        self.refuse_reserved(name)
+
     def function(self, name, params, result):
         self.refuse_reserved(name)
         entry = (name, [self.sort(p) for p in params], self.sort(result))
@@ -175,10 +192,16 @@ class Reader:
             self.symbols.append(entry)
 
     def datatype(self, name, ctors):
+        """A selector said twice is refused here: `Signature` holds a field by its position, so it can't say
+        that one name reads two fields. A datatype said again must be what it was, since a lemma's question
+        can declare what this one does. What else a signature can get wrong, Lean's `wellFormed` refuses."""
         if name in self.sorts:
             raise Refuse("Term")
-        if any(d == name for d, _ in self.datatypes):
+        if name in self.datatype_texts:
+            if self.datatype_texts[name] != write_sexp(ctors):
+                raise Refuse("Term")
             return
+        self.datatype_texts[name] = write_sexp(ctors)
         written = []
         self.datatypes.append((name, written))
         for ctor in ctors:
@@ -274,6 +297,8 @@ class Reader:
                     if not (isinstance(binding, list) and len(binding) == 2
                             and isinstance(binding[0], str)):
                         raise Refuse("Malformed")
+                    if in_question:
+                        self.refuse_reserved(binding[0])
                     sort = self.sort(binding[1])
                     var = self.var(binding[0], sort)
                     written.append(f"⟨{lean_string(binding[0])}, {sort}⟩")
