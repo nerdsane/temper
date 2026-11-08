@@ -46,8 +46,6 @@ impl Crate {
 
 pub struct Workspace {
     pub root: PathBuf,
-    /// Where the workspace builds.
-    pub target: PathBuf,
     pub crates: Vec<Crate>,
 }
 
@@ -85,12 +83,7 @@ pub fn workspace() -> Result<Workspace> {
                 .collect(),
         });
     }
-    let target = metadata.get("target_directory").str().unwrap_or("target");
-    Ok(Workspace {
-        root,
-        target: PathBuf::from(target),
-        crates,
-    })
+    Ok(Workspace { root, crates })
 }
 
 pub fn real_path(path: &Path) -> PathBuf {
@@ -225,6 +218,24 @@ fn end_of_type(tokens: &[String], start: usize) -> Option<usize> {
             ">" | ")" | "]" if inner > 0 => inner -= 1,
             "=" if inner == 0 => return Some(i),
             ";" | "," | ">" | ")" | "]" | "{" | "}" if inner == 0 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The bracket that closes the one at `open`.
+pub fn closer(tokens: &[String], open: usize) -> Option<usize> {
+    let mut depth = 0;
+    for (i, token) in tokens.iter().enumerate().skip(open) {
+        match token.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
             _ => {}
         }
     }
