@@ -128,12 +128,9 @@ pub struct ReadRequest {
     pub principal: Principal,
 }
 
-/// What a [`ReadRequest`]'s form starts with.
-const READ_REQUEST: &[u8] = b"r";
-
 impl ReadRequest {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
-        let mut out = READ_REQUEST.to_vec();
+        let mut out = alloc::vec![b'r'];
         put_text(self.record.as_str(), &mut out);
         put_text(self.id.as_str(), &mut out);
         write_value(&Value::Principal(self.principal.clone()), &mut out)?;
@@ -142,10 +139,10 @@ impl ReadRequest {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let malformed = |reading| MachineError::from(InputError::Malformed { reading });
-        let Some(form) = bytes.strip_prefix(READ_REQUEST) else {
+        let mut reader = Reader::over(bytes);
+        let b'r' = reader.byte()? else {
             return Err(malformed("a read request's kind"));
         };
-        let mut reader = Reader::over(form);
         let record = reader.name()?;
         let id = reader.id()?;
         let Value::Principal(principal) = read_value(&mut reader)? else {
