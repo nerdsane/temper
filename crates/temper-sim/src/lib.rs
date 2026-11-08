@@ -886,8 +886,11 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         Ok(())
     }
 
-    /// Send a message now, from this node.
+    /// Send a message now, from this node. A node lost for good has no callers left, so they call from
+    /// the first node up.
     pub fn send(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
+        let up = self.up().first().copied();
+        let from = up.filter(|_| self.gone.contains(&from)).unwrap_or(from);
         let request = Request {
             actor: actor.to_owned(),
             body: body.to_vec(),
@@ -1672,14 +1675,14 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             step => step,
         }
     }
-    /// The machine is gone. The seed says whether a blank one takes its number, while enough others
-    /// are left for a cluster.
+    /// The machine is gone. As a fault, the seed says whether a blank one takes its number, while enough
+    /// others are left for a cluster. A script that loses a node says for itself what comes next.
     fn note_disk_lost(&mut self, node: u64) {
         self.full.remove(&node);
         self.booted_full.remove(&node);
         self.freed.remove(&node);
         let out = self.gone.len() + self.options.stay_dead.len();
-        let can_go = out + 2 < self.options.nodes.len();
+        let can_go = self.options.faults.contains(&FaultKind::NodeLost) && out + 2 < self.options.nodes.len();
         let returns = !self.options.stay_dead.contains(&node) && !(can_go && self.fault.choose(3) == 0);
         if returns {
             self.blank.insert(node);

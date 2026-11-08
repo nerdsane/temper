@@ -13,7 +13,7 @@ use temper_step::explore::{
     RuleKind, Taken, run_is_fair,
 };
 
-use crate::budget::{compare_instructions, heap_during};
+use crate::budget::{compare_instructions, has_instruction_counter, heap_during};
 use crate::compare::{Log, compare, no_limits};
 use crate::fixtures::approvals::Approvals;
 use crate::fixtures::calls::Calls;
@@ -41,7 +41,16 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     a_state_costs_what_b04_allows(Wide, log);
     each_budget_is_refused_by_name(log);
     an_action_past_its_budget_runs_nothing(log);
-    compare_instructions(log)?;
+    // B-04 counts this one in executed instructions, since Stateright counts no unit of ours and the two
+    // generate the same states, so no count of our own work can stand in for it.
+    if has_instruction_counter()? {
+        compare_instructions(log)?;
+    } else {
+        println!(
+            "judged elsewhere: B-04's instructions per generated state beside Stateright's. This machine has no \
+             hardware counter, so the laptop judges them hourly, and its result is in run/corpus-latest"
+        );
+    }
     println!(
         "not yet, so S-VERIFY-04 is not met in full: admission and its proof engine, the proof cache by obligation \
          hash, real apps through the one step, the corpus budgets calibrated on the reference machine, the known \
