@@ -54,6 +54,8 @@ pub enum Op {
     Spill,
     /// Choose what the activation hook does from now on. Saved like any other write.
     SetHook(HookMode),
+    /// The message's whole body, for an actor that is not the test actor.
+    Body(Vec<u8>),
     /// Set a timer. `setting` names this setting everywhere the audit looks.
     SetTimer {
         name: String,
@@ -207,6 +209,7 @@ impl Actor for TestActor {
                     let bytes = serde_json::to_vec(&mode).map_err(|e| e.to_string())?;
                     ctx.put(HOOK_KEY, &bytes)?;
                 }
+                Op::Body(_) => return Err("the test actor takes programs".into()),
                 Op::SetTimer { .. } | Op::CancelTimer { .. } => set_or_cancel(ctx, &op)?,
             }
         }
@@ -274,6 +277,9 @@ pub(super) fn read_reply(body: &[u8]) -> Result<Vec<u64>, String> {
 /// A message for the test actor.
 #[must_use]
 pub fn program_body(id: u64, ops: &[Op]) -> Vec<u8> {
+    if let [Op::Body(body)] = ops {
+        return body.clone();
+    }
     serde_json::to_vec(&Body {
         id,
         ops: ops.to_vec(),
