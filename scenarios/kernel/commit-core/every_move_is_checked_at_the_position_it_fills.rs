@@ -161,7 +161,7 @@ impl LogRule for CheckedAtItsPosition {
 }
 
 fn script(sim: &mut Sim<Orders>, checks: &mut Watching<CheckedAtItsPosition>, seed: u64) -> Result<(), Failure> {
-    let mut asked = |sim: &mut Sim<Orders>, checks: &mut Watching<CheckedAtItsPosition>, node, action, key| {
+    let asked = |sim: &mut Sim<Orders>, checks: &mut Watching<CheckedAtItsPosition>, node, action, key| {
         let body = body_of(&move_of(action, ORDER, key));
         ask(sim, checks, seed, (node, ORDER), &body)
     };
