@@ -136,7 +136,8 @@ pub struct Report<M> {
     /// How many moves it tried, refused ones included: each assignment of an action's inputs counts as
     /// one explored state, wherever it leads.
     pub tried: u64,
-    /// What the budget counted as stored, at the end.
+    /// What the budget counted as stored, at the end: the states, a liveness search's graph, and each kept
+    /// refused send with its run.
     pub stored_bytes: u64,
     pub bounds: Bounds,
     /// The actions no state it stored enables.
