@@ -2,7 +2,7 @@
 //!
 //! No bundle, record or request can crash kernel code. What can't go on gets one of these, and the
 //! caller hands it back to the one app whose input it read. These hold no text from that input, so
-//! showing one can't be read as code. `temper-v2 app-input` refuses what would panic instead.
+//! showing one can't be read as code. `checks/45-app-input` refuses what would panic instead.
 
 use crate::limits::Unit;
 

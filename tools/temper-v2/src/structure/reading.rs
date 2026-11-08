@@ -146,6 +146,7 @@ pub fn finish(check: &str, outcome: Result<Vec<String>>) -> ExitCode {
 /// One `const` or `static` item with a value.
 pub struct Item {
     pub keyword: usize,
+    pub name_at: usize,
     pub name: String,
     pub ty: Range<usize>,
     pub init: Range<usize>,
@@ -167,6 +168,16 @@ pub fn constant_items(tokens: &[String]) -> Vec<Item> {
         }
     }
     items
+}
+
+/// Which tokens sit in a `const _` item. What one asserts holds when the build runs, and no input ever
+/// reaches it, so it is how a relation SPEC states between two limits fails the build.
+pub fn build_time_checks(tokens: &[String]) -> Vec<bool> {
+    let mut marked = vec![false; tokens.len()];
+    for item in constant_items(tokens).iter().filter(|item| item.name == "_") {
+        marked[item.keyword..item.end].fill(true);
+    }
+    marked
 }
 
 fn constant_item(tokens: &[String], keyword: usize, depth: usize) -> Option<Item> {
@@ -195,6 +206,7 @@ fn constant_item(tokens: &[String], keyword: usize, depth: usize) -> Option<Item
     }
     Some(Item {
         keyword,
+        name_at,
         name: word(name_at).to_string(),
         ty: ty_start..equals,
         init: equals + 1..end,

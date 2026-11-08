@@ -7,13 +7,14 @@
 //! emits for each kernel crate, in a build directory of its own, since `RUSTFLAGS` would rebuild the
 //! others. The pinned toolchain fixes that text's form, and a run that finds no function is an error.
 //!
-//! What this can't see: a call through a function pointer, recursion through another crate, recursion
-//! in code the compiler writes, such as `drop` and derived traits, and a panic inside a call to `std`.
-//! C-03's simulator run with bad bundles, corrupt rows and deep inputs is what catches those.
+//! What this can't see: a call through a function pointer kept in data, recursion through another
+//! crate, recursion in code the compiler writes, such as `drop` and derived traits, and a panic inside
+//! a call to `std` that has no checked form. C-03's simulator run with bad bundles, corrupt rows and
+//! deep inputs is what catches those, and that run needs a kernel that reads them, which comes later.
 //!
 //! The script builds this file alone, as a program (see `reading.rs`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,9 @@ mod reading;
 
 use reading::json::Json;
 use reading::source::{Scan, std_uses};
-use reading::{Crate, Result, constant_items, finish, number, real_path, scans, string_literals, workspace};
+use reading::{
+    Crate, Result, build_time_checks, constant_items, finish, number, real_path, scans, string_literals, workspace,
+};
 
 /// Names that panic or take the program down when an input reaches them. Comments and strings don't
 /// count, and `unwrap_or` is another word.
@@ -52,6 +55,18 @@ const PANICS: [&str; 20] = [
 ];
 /// What ends the process, under `std`.
 const ENDS_THE_PROCESS: [&str; 2] = ["process::exit", "process::abort"];
+/// What the compiler calls for a panic, whatever macro or name in the source asked for it.
+const PANIC_CALLS: [&str; 3] = ["panicking", "begin_panic", "panic_fmt"];
+/// Calls into `std` that panic when they miss and have a form that doesn't: the type or module, the
+/// call and that form.
+const CHECKED_FORMS: [(&str, &str, &str); 6] = [
+    ("slice", "split_at", "split_at_checked"),
+    ("slice", "split_at_mut", "split_at_mut_checked"),
+    ("str", "split_at", "split_at_checked"),
+    ("str", "split_at_mut", "split_at_mut_checked"),
+    ("RefCell", "borrow", "try_borrow"),
+    ("RefCell", "borrow_mut", "try_borrow_mut"),
+];
 /// Calls that read their first argument as a query. Only a literal or a named constant may go there,
 /// with the data beside it as bound values. A typed kernel function picks another name.
 const QUERY_DOORS: [&str; 9] = [
@@ -98,19 +113,22 @@ fn check() -> Result<Vec<String>> {
     if kernel.is_empty() {
         return Err("no kernel crate is in the workspace, so there is nothing to read".to_string());
     }
+    let sources = read_sources(root, &kernel)?;
+    let query_constants: BTreeSet<&str> = sources
+        .iter()
+        .flat_map(|(_, _, scanned, source)| query_constants(source, &scanned.tokens))
+        .collect();
     let mut broken = Vec::new();
-    for member in &kernel {
-        for (file, scanned) in scans(root, &member.dir) {
-            let mut found = crashes(&scanned);
-            // A crate on the pinned runtime answers its traits, which say `Result<_, String>`.
-            if !member.may("runtime") {
-                found.extend(untyped_errors(&scanned.tokens));
-            }
-            found.extend(text_doors(&scanned.tokens));
-            let source = fs::read(root.join(&file)).map_err(|e| format!("{file}: {e}"))?;
-            found.extend(query_text(&String::from_utf8_lossy(&source), &scanned.tokens));
-            broken.extend(found.into_iter().map(|line| format!("{file}: {line}")));
+    for (member, file, scanned, source) in &sources {
+        let mut found = crashes(scanned);
+        // A crate on the pinned runtime answers its traits, which say `Result<_, String>`.
+        if !member.may("runtime") {
+            found.extend(untyped_errors(&scanned.tokens));
         }
+        found.extend(text_doors(&scanned.tokens));
+        found.extend(query_text(source, &scanned.tokens));
+        found.extend(query_constants_used(source, &scanned.tokens, &query_constants));
+        broken.extend(found.into_iter().map(|line| format!("{file}: {line}")));
     }
     let mut functions_read = 0;
     for (name, mir) in compile_to_mir(root, &kernel, &workspace.target)? {
@@ -129,15 +147,28 @@ fn check() -> Result<Vec<String>> {
     Ok(broken)
 }
 
+/// Every kernel file with its crate, its tokens and its text.
+fn read_sources<'a>(root: &Path, kernel: &[&'a Crate]) -> Result<Vec<(&'a Crate, String, Scan, String)>> {
+    let mut sources = Vec::new();
+    for member in kernel {
+        for (file, scanned) in scans(root, &member.dir) {
+            let source = fs::read(root.join(&file)).map_err(|e| format!("{file}: {e}"))?;
+            sources.push((*member, file, scanned, String::from_utf8_lossy(&source).to_string()));
+        }
+    }
+    Ok(sources)
+}
+
 // ---- from the tokens ----
 
 /// What names a panic, ends the process, divides by something that may be zero, or is unsafe.
 fn crashes(scanned: &Scan) -> Vec<String> {
     let tokens = &scanned.tokens;
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let at_build_time = build_time_checks(tokens);
     let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
-        if PANICS.contains(&token.as_str()) {
+        if PANICS.contains(&token.as_str()) && !at_build_time[i] {
             found.push(format!(
                 "{token} panics on what an app gave it: return a typed error (temper_ir::errors)"
             ));
@@ -266,6 +297,55 @@ fn is_fixed_text(tokens: &[String], start: usize) -> bool {
     }
     let is_constant = !last.is_empty() && last.chars().all(|c| c.is_uppercase() || c.is_ascii_digit() || c == '_');
     is_constant && matches!(word(i), "," | ")")
+}
+
+/// The constants that are all query or policy text.
+fn query_constants<'a>(source: &str, tokens: &'a [String]) -> Vec<&'a str> {
+    let literals = string_literals(source);
+    let query_text_at = |at: usize| {
+        literals
+            .iter()
+            .any(|l| reads_as_query(&l.text) && l.tokens_before(source) == at)
+    };
+    constant_items(tokens)
+        .into_iter()
+        .filter(|item| item.init.is_empty() && query_text_at(item.init.start))
+        .map(|item| tokens[item.name_at].as_str())
+        .collect()
+}
+
+/// A constant of query text goes to a query door whole. Anywhere else, it is on its way to being text
+/// built from data, whether a token names it or a format string does.
+fn query_constants_used(source: &str, tokens: &[String], constants: &BTreeSet<&str>) -> Vec<String> {
+    let in_a_door = |name_at: usize| {
+        let mut i = name_at;
+        while i >= 2 && tokens[i - 1] == "::" {
+            i -= 2;
+        }
+        if i >= 1 && tokens[i - 1] == "&" {
+            i -= 1;
+        }
+        i >= 2 && tokens[i - 1] == "(" && QUERY_DOORS.contains(&tokens[i - 2].as_str())
+    };
+    let definitions: Vec<usize> = constant_items(tokens).iter().map(|item| item.name_at).collect();
+    let mut found = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if constants.contains(token.as_str()) && !definitions.contains(&i) && !in_a_door(i) {
+            found.push(format!(
+                "{token} is query or policy text used outside a query door: hand the store and the policy engine typed values"
+            ));
+        }
+    }
+    for literal in string_literals(source) {
+        for constant in constants {
+            if literal.text.contains(&format!("{{{constant}}}")) || literal.text.contains(&format!("{{{constant}:")) {
+                found.push(format!(
+                    "{constant} is query or policy text built into a string: hand the store and the policy engine typed values"
+                ));
+            }
+        }
+    }
+    found
 }
 
 /// A string that reads as a query or as policy, unless it is a query door's first argument or all of
@@ -403,6 +483,8 @@ struct Function {
     /// Its signature's parameters.
     parameters: String,
     calls: Vec<Callee>,
+    /// The functions it names without calling them, which what it hands them to can call.
+    named: Vec<Callee>,
     indexes: bool,
 }
 
@@ -454,6 +536,7 @@ fn read_functions(root: &Path, mir: &str) -> Result<Vec<Function>> {
                 }
                 function.calls.push(callee);
             }
+            function.named.extend(named_as_values(line));
         }
     }
     Ok(functions.into_values().collect())
@@ -565,6 +648,32 @@ fn callee_of(line: &str) -> Option<Callee> {
         return None;
     }
     Some(parse_callee(name))
+}
+
+/// The functions a line of MIR names as values. A function's type prints its path in braces after its
+/// signature, `fn(&'a N) -> u64 {depth}`, and a cast to a pointer starts from its path,
+/// `walk as fn(&N) -> u64 (PointerCoercion(ReifyFnPointer(Safe), Implicit))`.
+fn named_as_values(line: &str) -> Vec<Callee> {
+    let mut named = Vec::new();
+    let mut rest = line;
+    while let Some(signature) = rest.find("fn(") {
+        rest = &rest[signature..];
+        let Some(open) = rest.find('{') else { break };
+        let Some(close) = rest[open..].find('}') else { break };
+        let inside = &rest[open + 1..open + close];
+        // What the compiler made has no path: `{closure@src/lib.rs:7:1}` or `{constant#0}`.
+        if !rest[..open].contains(';') && !inside.contains(['@', '#']) {
+            named.push(parse_callee(inside));
+        }
+        rest = &rest[open + close + 1..];
+    }
+    if line.contains("ReifyFnPointer")
+        && let Some((_, value)) = line.split_once(" = ")
+        && let Some(at) = top_level_as(value)
+    {
+        named.push(parse_callee(&value[..at]));
+    }
+    named
 }
 
 fn parse_callee(name: &str) -> Callee {
@@ -681,11 +790,8 @@ fn judge_functions(functions: &[Function]) -> Vec<String> {
     let edges: Vec<Vec<usize>> = functions
         .iter()
         .map(|function| {
-            function
-                .calls
-                .iter()
-                .flat_map(|call| targets(functions, call))
-                .collect()
+            let reached = function.calls.iter().chain(&function.named);
+            reached.flat_map(|call| targets(functions, call)).collect()
         })
         .collect();
     let mut found = Vec::new();
@@ -696,6 +802,11 @@ fn judge_functions(functions: &[Function]) -> Vec<String> {
                 function.name
             ));
         }
+        for call in &function.calls {
+            if let Callee::Path(path) = call {
+                found.extend(crash_in_a_call(path, functions).map(|what| format!("{}: {what}", function.name)));
+            }
+        }
         if !reaches_itself(&edges, index) {
             continue;
         }
@@ -703,9 +814,12 @@ fn judge_functions(functions: &[Function]) -> Vec<String> {
             .parameters
             .split(|c: char| !c.is_alphanumeric())
             .any(|word| word == DEPTH);
-        let spends_depth = function.calls.iter().any(|call| {
-            matches!(call, Callee::Path(path) if path.len() >= 2 && path[path.len() - 2] == DEPTH && path[path.len() - 1] == "deeper")
-        });
+        let calls_depth = |method: &str| {
+            function.calls.iter().any(|call| {
+                matches!(call, Callee::Path(path) if path.len() >= 2 && path[path.len() - 2] == DEPTH && path[path.len() - 1] == method)
+            })
+        };
+        let spends_depth = calls_depth("deeper");
         if !takes_depth {
             found.push(format!(
                 "{} is recursive and takes no {DEPTH}: give it the typed depth limit",
@@ -717,8 +831,34 @@ fn judge_functions(functions: &[Function]) -> Vec<String> {
                 function.name
             ));
         }
+        if calls_depth("of") {
+            found.push(format!(
+                "{} is recursive and calls {DEPTH}::of, which starts its limit again",
+                function.name
+            ));
+        }
     }
     found
+}
+
+/// What a call ends in, if it can only crash. The compiler prints a path as short as it can tell apart
+/// from every other, so `std::process::exit` can be just `exit`, unless this crate has one of its own.
+fn crash_in_a_call(path: &[String], functions: &[Function]) -> Option<String> {
+    let last = path.last()?.as_str();
+    let owner = path.iter().rev().nth(1).map_or("", String::as_str);
+    if path.iter().any(|segment| PANIC_CALLS.contains(&segment.as_str())) {
+        return Some("it panics on what an app gave it: return a typed error (temper_ir::errors)".to_string());
+    }
+    let is_ending = matches!(last, "exit" | "abort");
+    let is_own = functions.iter().any(|function| names_function(path, function));
+    if is_ending && (matches!(owner, "process" | "intrinsics") || (path.len() == 1 && !is_own)) {
+        return Some(format!("{last} ends the process for every tenant on it"));
+    }
+    let checked = CHECKED_FORMS.iter().find(|form| form.0 == owner && form.1 == last)?;
+    Some(format!(
+        "{owner}::{last} panics when it misses: use {}, and return a typed error",
+        checked.2
+    ))
 }
 
 fn reaches_itself(edges: &[Vec<usize>], start: usize) -> bool {

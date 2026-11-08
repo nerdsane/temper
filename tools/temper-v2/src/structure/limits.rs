@@ -3,8 +3,13 @@
 //!
 //! Outside that file a number in a kernel crate counts as a limit until its shape says otherwise. What
 //! stands is 0 and 1, a tuple's field, a shift or a bit pattern, a multiplier of something that is not
-//! a number, a match arm's pattern, an enum's discriminant, what a call such as `rotate_left` takes,
-//! and a table of hex values. Anything else moves to that file with a reason, or goes away.
+//! a number, a match arm's exact value or range of hex values, an enum's discriminant, what a call such
+//! as `rotate_left` takes, and a table of hex values with its length. Anything else moves to that file
+//! with a reason, or goes away. A decimal range in a match arm is a limit like any other: `0..=8 =>`.
+//!
+//! Two entries are one resource when, in one unit, what one says it is holds nothing the other doesn't,
+//! by its resource or by its name. Words differ, so this can't see two names for one thing, and whether
+//! a value read at run time is a setting that stands in for a limit is for a reader to see.
 //!
 //! In the other layers (the simulator, the scenarios and the models) this holds only a limit's name: a
 //! model's own search sizes are not limits, so a copy there is what shares a name with one.
@@ -62,11 +67,12 @@ const ARITHMETIC_CALLS: [&str; 23] = [
     "wrapping_shl",
     "wrapping_shr",
 ];
-/// Words of a resource's name that say where it sits or how it is held, and not what it is: "the
-/// module's secret buffer" and "the vault's secret budget" are one resource, a secret.
-const NOT_THE_RESOURCE: [&str; 21] = [
-    "a", "an", "app", "budget", "buffer", "bound", "cap", "ceiling", "door", "each", "host", "in", "kernel", "limit",
-    "max", "module", "of", "on", "per", "the", "vault",
+/// Words of a resource's name that say where it sits, how it is held or how it is measured, and not
+/// what it is: "the module's secret buffer" and "the vault's secret value" are one resource, a secret.
+const NOT_THE_RESOURCE: [&str; 33] = [
+    "a", "an", "app", "budget", "buffer", "bound", "byte", "cap", "ceiling", "count", "door", "each", "for", "host",
+    "in", "kernel", "length", "limit", "max", "maximum", "module", "most", "number", "of", "on", "per", "size", "the",
+    "to", "total", "value", "vault", "with",
 ];
 /// A reason needs this many words to say anything.
 const FEWEST_WORDS: usize = 3;
@@ -104,6 +110,16 @@ fn check() -> Result<Vec<String>> {
     }
     for line in bare_numbers(&tokens, &in_an_entry) {
         broken.push(format!("{LIMITS_FILE}: {line}, outside any limit"));
+    }
+    let outside_entries: Vec<String> = tokens
+        .iter()
+        .zip(&in_an_entry)
+        .map(|(token, in_an_entry)| if *in_an_entry { String::new() } else { token.clone() })
+        .collect();
+    for line in made_here(&outside_entries) {
+        broken.push(format!(
+            "{LIMITS_FILE}: {line}, as an entry of its own and not from a call"
+        ));
     }
 
     let names: BTreeSet<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
@@ -176,7 +192,8 @@ fn read_entries(text: &str, tokens: &[String]) -> (Vec<Entry>, Vec<String>) {
         .collect();
     let mut entries = Vec::new();
     let mut broken = Vec::new();
-    for item in constant_items(tokens).iter().filter(|item| item.depth == 0) {
+    let is_entry = |item: &&Item| item.depth == 0 && item.name != "_";
+    for item in constant_items(tokens).iter().filter(is_entry) {
         match read_entry(item, tokens, &at) {
             Ok(entry) => entries.push(entry),
             Err(why) => broken.push(format!("{LIMITS_FILE}: {}: {why}", item.name)),
@@ -251,9 +268,11 @@ fn judge_entries(entries: &[Entry], ids: &BTreeSet<&str>) -> Vec<String> {
     }
     for (i, entry) in entries.iter().enumerate() {
         for other in &entries[i + 1..] {
-            if entry.unit == other.unit && resource_words(&entry.resource) == resource_words(&other.resource) {
+            let one_resource = one_thing(&resource_words(&entry.resource), &resource_words(&other.resource))
+                || one_thing(&resource_words(&entry.name), &resource_words(&other.name));
+            if entry.unit == other.unit && one_resource {
                 broken.push(format!(
-                    "{LIMITS_FILE}: {} and {} are two values for one resource, {:?} and {:?}",
+                    "{LIMITS_FILE}: {} and {} are two values for one resource, {:?} and {:?}: keep one, or say in each what differs",
                     entry.name, other.name, entry.resource, other.resource
                 ));
             }
@@ -298,14 +317,23 @@ fn judge_reason(kind: &str, reason: &str, ids: &BTreeSet<&str>) -> std::result::
     Ok(())
 }
 
-/// The words that say what a resource is.
+/// The words that say what a resource is, each in the singular. A constant's name counts as words too.
 fn resource_words(resource: &str) -> BTreeSet<String> {
     let lower = resource.to_lowercase();
     let words = lower
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty());
-    let words = words.filter(|word| !NOT_THE_RESOURCE.contains(word));
+    let singular = words.map(|word| match word.strip_suffix('s') {
+        Some(stem) if !stem.ends_with('s') && !stem.is_empty() => stem,
+        _ => word,
+    });
+    let words = singular.filter(|word| !NOT_THE_RESOURCE.contains(word));
     words.map(str::to_string).collect()
+}
+
+/// Does one of these hold nothing the other doesn't? A name with no words of its own says nothing.
+fn one_thing(one: &BTreeSet<String>, other: &BTreeSet<String>) -> bool {
+    !one.is_empty() && !other.is_empty() && (one.is_subset(other) || other.is_subset(one))
 }
 
 // ---- constants and numbers elsewhere ----
@@ -396,13 +424,30 @@ fn opener(tokens: &[String], i: usize) -> Option<usize> {
     None
 }
 
+/// Which tokens are the length in the type of a constant whose value lists its items, so that the
+/// compiler holds the two equal.
+fn table_lengths(tokens: &[String]) -> Vec<bool> {
+    let mut lengths = vec![false; tokens.len()];
+    for item in constant_items(tokens) {
+        let lists_its_items = tokens
+            .get(item.init.start)
+            .is_some_and(|first| first == "[" || first == "&")
+            && !tokens[item.init.clone()].iter().any(|token| token == ";");
+        if lists_its_items {
+            lengths[item.ty.clone()].fill(true);
+        }
+    }
+    lengths
+}
+
 /// Every number that may be a limit, unless `skip` marks it.
 fn bare_numbers(tokens: &[String], skip: &[bool]) -> Vec<String> {
     let (attributes, enums) = marked_spans(tokens);
+    let tables = table_lengths(tokens);
     let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         let Some(value) = number(token) else { continue };
-        if skip[i] || attributes[i] {
+        if skip[i] || attributes[i] || tables[i] {
             continue;
         }
         let call = opener(tokens, i)
@@ -467,12 +512,17 @@ fn stands(tokens: &[String], i: usize, in_enum: bool) -> bool {
     matches!(after(1), "*" | "/" | "%") && !is_number(after(2))
 }
 
-/// `8 =>`, `2 | 3 =>` and `2..=5 =>`, but not the guard in `n if n > 8 =>`.
+/// `8 =>`, `2 | 3 =>` and `0x80..=0xbf =>`, but not the guard in `n if n > 8 =>` or the limit in
+/// `0..=8 =>`.
 fn is_arm_pattern(tokens: &[String], i: usize) -> bool {
     let word = |j: usize| tokens.get(j).map_or("", String::as_str);
     let before = i.checked_sub(1).map_or("", |j| tokens[j].as_str());
     let before_that = i.checked_sub(2).map_or("", |j| tokens[j].as_str());
     if matches!(before, "<" | ">") || (before == "=" && before_that != ".") {
+        return false;
+    }
+    let in_a_range = before == "." || before == "=" || word(i + 1) == ".";
+    if in_a_range && !is_hex_or_bits(&tokens[i]) {
         return false;
     }
     let mut j = i + 1;
@@ -514,7 +564,9 @@ fn copies(tokens: &[String], names: &BTreeSet<&str>) -> Vec<String> {
         }
         let before = i.checked_sub(1).map_or("", |j| tokens[j].as_str());
         let defines = matches!(before, "const" | "static" | "val" | "def" | "var" | "let" | "mut");
-        let sets_a_number = word(i + 1) == "=" && number(word(i + 2)).is_some();
+        // `NAME = 8` in a model's settings, `NAME == 8` in TLA+.
+        let after_equals = if word(i + 2) == "=" { i + 3 } else { i + 2 };
+        let sets_a_number = word(i + 1) == "=" && number(word(after_equals)).is_some();
         let keyword = i.saturating_sub(if before == "mut" { 2 } else { 1 });
         if (defines || sets_a_number) && !is_read.contains(&keyword) {
             found.push(format!(

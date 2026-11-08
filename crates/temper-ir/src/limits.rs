@@ -4,11 +4,12 @@
 //! provider or a resource can hold, a named attack, or the SPEC entry whose promise sets it. Every
 //! layer reads it from here, the kernel model's constants included.
 //!
-//! `Limit::new` is private to this file, so no other file can make one. `temper-v2 limits` refuses a
+//! `Limit::new` is private to this file, so no other file can make one. `checks/46-limits` refuses a
 //! bare number anywhere else in kernel code, a second entry for one resource and an entry whose reason
 //! is none of these. An invented limit is removed, never turned into a setting.
 //!
-//! A number SPEC calls stated is added here, with its reason, by the unit that builds its promise.
+//! A number SPEC calls stated is added here, with its reason, by the unit that builds its promise. A
+//! relation SPEC states between two of them is a `const _: () = assert!(...)` here, so it fails the build.
 
 use crate::errors::LimitReached;
 
@@ -124,8 +125,8 @@ pub const RECURSION: Limit<Levels> = Limit::new(
 );
 
 /// How many more levels a recursive function may go. Every recursive function in kernel code takes one
-/// and spends it, so that no input can take it past its limit (C-03). Spending one gives it up, so a
-/// recursive call can't go on with the levels it started from.
+/// and spends it, so that no input can take it past its limit (C-03). It can't be copied or kept after
+/// spending it, so the only levels a recursive call can go on with are those spending it gave.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DepthLeft {
     limit: Limit<Levels>,
@@ -141,10 +142,10 @@ impl DepthLeft {
         }
     }
 
-    /// The levels left below this one, or the typed refusal once none are.
-    pub fn deeper(self) -> Result<Self, LimitReached> {
+    /// Spends one level, and gives what is below it, or the typed refusal once no level is left.
+    pub fn deeper(self) -> Result<Below, LimitReached> {
         match self.left.checked_sub(1) {
-            Some(left) => Ok(Self { left, ..self }),
+            Some(left) => Ok(Below(Self { left, ..self })),
             None => Err(LimitReached {
                 resource: self.limit.resource,
                 unit: Unit::Levels,
@@ -153,12 +154,18 @@ impl DepthLeft {
             }),
         }
     }
+}
 
-    /// These same levels again, for the next of several children at one level.
-    pub const fn again(&self) -> Self {
-        Self {
-            limit: self.limit,
-            left: self.left,
+/// The levels below one call, for as many children as it has.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Below(DepthLeft);
+
+impl Below {
+    /// One child's levels.
+    pub const fn child(&self) -> DepthLeft {
+        DepthLeft {
+            limit: self.0.limit,
+            left: self.0.left,
         }
     }
 }
