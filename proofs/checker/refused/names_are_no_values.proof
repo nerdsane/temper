@@ -1,0 +1,2 @@
+(proves @this)
+(step @differ distinct_values () (a b))
