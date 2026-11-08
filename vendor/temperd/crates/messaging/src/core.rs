@@ -215,8 +215,8 @@ impl Payload {
             Self::Wake(entry) => envelope::Kind::Wake(entry.clone().into_bytes()),
         }
     }
-    /// What arrived, if it is something this build runs. An entry that names another actor, or
-    /// no entry at all, is not: Execution would delete whatever key a wake names, if no run wants it.
+    /// What arrived, if it is something this build runs. An entry that names another actor, or no
+    /// entry at all, is not, because a wake's cleanup deletes any key it names but the actor's current.
     fn arrived(kind: Option<envelope::Kind>, actor: &str) -> Option<Self> {
         match kind? {
             envelope::Kind::Body(body) => Some(Self::Body(body)),
