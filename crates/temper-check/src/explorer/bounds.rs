@@ -1,12 +1,15 @@
 //! What one search runs over: S-VERIFY-04's bounds, worked out from a rule and shared with the
 //! reference checkers.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use temper_ir::limits::{
     RECORDS_A_RULE_COMPARES, RECORDS_A_RULE_MENTIONS, RECORDS_MESSAGES_CONNECT, RENAMINGS_PER_STATE,
 };
-use temper_step::explore::{AppFacts, InputKind, InputValue, InputValues, Instance, RecordSlots, Renaming, RuleFacts};
+use temper_step::explore::{
+    AppFacts, InputKind, InputValue, InputValues, Instance, RecordSlots, Renaming, RuleFacts, RuleKind,
+};
 
 /// For an unbounded input: the constants that guards and rules compare it with, each plus and minus
 /// one, and one fresh value, in order. The fresh value is one that nothing compares it with.
@@ -65,6 +68,41 @@ fn types_of<V>(facts: &AppFacts<V>, rule: &RuleFacts) -> Vec<usize> {
     }
     types.sort_unstable();
     types
+}
+
+/// A send with no path claims its receiver never refuses it, whether or not any rule's search gets to it
+/// (S-WORK-12). So each set of types that messages connect and that no rule's search holds is searched
+/// as a rule naming them all would be, named for them.
+pub fn sends_no_rule_reaches<V>(facts: &AppFacts<V>) -> Vec<RuleFacts> {
+    let mut reached: Vec<usize> = Vec::new();
+    for rule in &facts.rules {
+        reached.extend(types_of(facts, rule));
+    }
+    let mut unreached = Vec::new();
+    for (from, _) in &facts.messages {
+        if reached.contains(from) {
+            continue;
+        }
+        let sender = RuleFacts {
+            name: String::new(),
+            kind: RuleKind::Safety,
+            mentions: alloc::vec![*from],
+            compares: Vec::new(),
+        };
+        let mentions = types_of(facts, &sender);
+        reached.extend(&mentions);
+        let names = mentions
+            .iter()
+            .filter_map(|record_type| facts.record_types.get(*record_type));
+        let names: Vec<&str> = names.map(String::as_str).collect();
+        unreached.push(RuleFacts {
+            name: alloc::format!("the sends of {}", names.join(", ")),
+            kind: RuleKind::Safety,
+            mentions,
+            compares: Vec::new(),
+        });
+    }
+    unreached
 }
 
 /// The records and input values of one rule's search: at least 2 records of each type it mentions, 3

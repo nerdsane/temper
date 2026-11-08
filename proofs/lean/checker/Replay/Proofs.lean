@@ -18,5 +18,7 @@ import Replay.ApprovalWaitsForAPerson
 import Replay.AgentNoNumberIsBoth
 import Replay.AgentCitesALemma
 import Replay.AgentEveryRowNoSolverReaches
+import Replay.AgentEachOperatorEvaluated
+import Replay.AgentThreeTruthsCannotDiffer
 import Replay.RefusedCorpus
 import Replay.Steps

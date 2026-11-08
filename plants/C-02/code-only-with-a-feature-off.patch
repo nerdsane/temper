@@ -1,0 +1,26 @@
+check: 47-determinism
+why: every feature is on under the linter, so this function is out there and in in a normal build.
+The map in it decides by hash order, unread.
+
+diff --git a/crates/temper-sim/Cargo.toml b/crates/temper-sim/Cargo.toml
+index 2c5a9cc..6f7d1c2 100644
+--- a/crates/temper-sim/Cargo.toml
++++ b/crates/temper-sim/Cargo.toml
+@@ -8,2 +8,5 @@ publish.workspace = true
+ 
++[features]
++audit = []
++
+ [dependencies]
+diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
+index b423363..a81e77f 100644
+--- a/crates/temper-sim/src/lib.rs
++++ b/crates/temper-sim/src/lib.rs
+@@ -15,2 +15,7 @@
+ 
++#[cfg(not(feature = "audit"))]
++pub fn audit_read(m: &std::collections::HashMap<u64, u64>) -> Option<u64> {
++    m.keys().next().copied()
++}
++
+ pub mod assertions;

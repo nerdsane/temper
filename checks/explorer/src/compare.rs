@@ -8,7 +8,9 @@ use temper_check::explorer::liveness::search_liveness;
 use temper_check::explorer::report::{BudgetKind, Ending, Report};
 use temper_check::explorer::search::{SearchLimits, Searched, Shortcut, search};
 use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, Count, Levels};
-use temper_step::explore::{ExploreStep, Instance, PendingRow, Renaming, RuleAt, RuleKind, Taken, offered_moves};
+use temper_step::explore::{
+    ExploreStep, FollowOn, Instance, PendingRow, Renaming, RuleAt, RuleKind, Taken, offered_moves,
+};
 
 use crate::fixtures::{Known, KnownLiveness, Twin};
 use crate::reference::{self, Drivable};
@@ -94,16 +96,18 @@ fn orders_of(slots: &[usize]) -> Vec<Vec<usize>> {
 }
 
 /// The levels of the state graph, by a plain walk over the step with nothing shared with the search.
-struct LevelGraph {
+struct LevelGraph<F: ExploreStep> {
     /// `sizes[d]` holds how many states a run of at most `d` moves can reach.
     sizes: Vec<usize>,
     /// `tried[d]` holds how many moves it takes to find those: every move offered at each state before level `d`.
     tried: Vec<u64>,
     /// How many moves it takes to go through every state.
     all_tried: u64,
+    /// Every state, level by level, so the first `sizes[d]` of them are what those runs can reach.
+    states: Vec<F::State>,
 }
 
-fn level_sizes<F: Drivable>(fixture: &F, instance: &Instance<F::Value>) -> LevelGraph {
+fn level_sizes<F: Drivable>(fixture: &F, instance: &Instance<F::Value>) -> LevelGraph<F> {
     let branches = fixture.facts().branches.len();
     let mut seen: HashSet<F::State> = HashSet::new();
     let mut frontier: Vec<F::State> = Vec::new();
@@ -112,6 +116,7 @@ fn level_sizes<F: Drivable>(fixture: &F, instance: &Instance<F::Value>) -> Level
             frontier.push(state);
         }
     }
+    let mut states = frontier.clone();
     let mut sizes = vec![seen.len()];
     let mut tried = vec![0];
     let mut all_tried = 0;
@@ -133,12 +138,14 @@ fn level_sizes<F: Drivable>(fixture: &F, instance: &Instance<F::Value>) -> Level
             sizes.push(seen.len());
             tried.push(all_tried);
         }
+        states.extend(next_level.iter().cloned());
         frontier = next_level;
     }
     LevelGraph {
         sizes,
         tried,
         all_tried,
+        states,
     }
 }
 
@@ -353,6 +360,10 @@ pub fn compare<F: Twin + Drivable>(fixture: F, tlc: &Tlc, log: &mut Log) -> Resu
                         && searched.report.to_string() == again.report.to_string(),
                     format!("{at} ({shortcut:?}): two searches give one report and one state set"),
                 );
+                log.check(
+                    reaches_what_it_claims(&fixture, &instance, &searched),
+                    format!("{at} ({shortcut:?}): what it says it never reached is exactly true of what it stored"),
+                );
                 match &searched.report.ending {
                     Ending::Broken(run) => {
                         let depth = run.moves.len() as u64;
@@ -400,7 +411,22 @@ pub fn compare<F: Twin + Drivable>(fixture: F, tlc: &Tlc, log: &mut Log) -> Resu
     compare_liveness(fixture, tlc, log)
 }
 
-/// A report's depth, state count and ending are exactly true however the search was cut short.
+/// What a report says it never reached, read from the states it claims with none of the search's code.
+fn reaches_what_it_claims<F: ExploreStep>(
+    fixture: &F,
+    instance: &Instance<F::Value>,
+    searched: &Searched<F::Move>,
+) -> bool {
+    let states = claimed_states(searched);
+    let states: Vec<F::State> = states.iter().filter_map(|bytes| fixture.decode(bytes)).collect();
+    never_reached(fixture, instance, &states)
+        == (
+            searched.report.never_enabled.clone(),
+            searched.report.never_taken.clone(),
+        )
+}
+
+/// A report's depth, state count, ending and coverage are exactly true however the search was cut short.
 fn check_coverage_claim<F: Drivable>(
     fixture: &F,
     instance: &Instance<F::Value>,
@@ -412,7 +438,13 @@ fn check_coverage_claim<F: Drivable>(
         sizes,
         tried,
         all_tried,
+        states,
     } = level_sizes(fixture, instance);
+    // Exactly what those states reach, with nothing of the search's in it.
+    let reaches = |report: &Report<F::Move>| {
+        let claimed = states.get(..report.states as usize).unwrap_or_default();
+        never_reached(fixture, instance, claimed) == (report.never_enabled.clone(), report.never_taken.clone())
+    };
     let total = sizes.last().copied().unwrap_or(0) as u64;
     log.check(
         total == full.states,
@@ -432,11 +464,18 @@ fn check_coverage_claim<F: Drivable>(
         let holds = report.states == sizes[depth] as u64
             && report.depth_reached == depth as u64
             && (report.ending == Ending::HitDepthBound || sizes.len() == depth);
-        if !holds {
+        if !holds || !reaches(&report) {
             wrong.push(format!(
-                "depth bound {depth}: {} states, {:?}",
-                report.states, report.ending
+                "depth bound {depth}: {} states, {:?}, never enabled {:?}, never taken {:?}",
+                report.states, report.ending, report.never_enabled, report.never_taken
             ));
+        }
+        if !reaches_what_it_claims(
+            fixture,
+            instance,
+            &search(fixture, instance, None, Shortcut::Renaming, &limits),
+        ) {
+            wrong.push(format!("depth bound {depth}, renamed: what it never reached"));
         }
     }
     let most = most_assignments(fixture, instance);
@@ -456,10 +495,19 @@ fn check_coverage_claim<F: Drivable>(
                 && report.depth_reached == finished as u64
                 && report.ending == Ending::RanOutOfBudget(BudgetKind::StatesPerRule)
         };
-        if !holds {
+        if !holds || !reaches(&report) {
             wrong.push(format!(
-                "at most {states_at_most} states: {} states at depth {}, {:?}",
-                report.states, report.depth_reached, report.ending
+                "at most {states_at_most} states: {} states at depth {}, {:?}, never enabled {:?}, never taken {:?}",
+                report.states, report.depth_reached, report.ending, report.never_enabled, report.never_taken
+            ));
+        }
+        if !reaches_what_it_claims(
+            fixture,
+            instance,
+            &search(fixture, instance, None, Shortcut::Renaming, &limits),
+        ) {
+            wrong.push(format!(
+                "at most {states_at_most} states, renamed: what it never reached"
             ));
         }
     }
@@ -564,10 +612,20 @@ fn lasso_stands<F: ExploreStep>(
         fixture.pending(state, &mut rows);
         rows
     };
-    let every_row_leaves = rows_of(&entry).iter().filter(|row| !row.held).all(|row| {
-        round
-            .iter()
-            .any(|state| !rows_of(state).iter().any(|other| other.delivers == row.delivers))
-    });
-    waiting && never_answered && same(&last, &entry) && every_row_leaves
+    // The predicate, stated again here: a row is owed if it can go in every state the run keeps coming
+    // back to, and it can go unless it is held or an older row of its lane is still there.
+    let goes_in = |state: &F::State, row_is: &F::Move| {
+        let rows = rows_of(state);
+        rows.iter().any(|row| {
+            let waits = matches!(row.follow_on, FollowOn::Queued { .. })
+                && rows
+                    .iter()
+                    .any(|older| older.follow_on == row.follow_on && older.position < row.position);
+            row.delivers == *row_is && !row.held && !waits
+        })
+    };
+    let owes_nothing = !rows_of(&entry)
+        .iter()
+        .any(|row| round.iter().all(|state| goes_in(state, &row.delivers)));
+    waiting && never_answered && same(&last, &entry) && owes_nothing
 }

@@ -1819,4 +1819,313 @@ example : accepts signature [] facts commands = false := by decide +kernel
 
 end ADatatypeWithNoConstructorAnyway
 
+namespace InstantiatingAtAnotherSort
+
+def signature : Signature where
+  sorts := ["S"]
+  symbols := []
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.var ⟨"x", (.sort "S")⟩)
+def t1 : Term := (.var ⟨"y", (.sort "S")⟩)
+def t2 : Term := (.app .eq [t0, t1])
+def t3 : Term := (.quant .forall_ [⟨"x", (.sort "S")⟩, ⟨"y", (.sort "S")⟩] t2)
+def facts : List Term := [t3]
+def commands : List Command := [
+  .assume t3,
+  .step .instantiate [0] [(.list [(.int (0)), (.int (1))])] none,
+  .step .distinctValues [] [(.int (0)), (.int (1))] none,
+  .step .contra [1, 2] [] (some .false_)]
+
+/-- Rust: refused at command 2, ArgumentsDoNotFit. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 1 := by
+  decide +kernel
+
+end InstantiatingAtAnotherSort
+
+namespace RenamingToAnotherSort
+
+def signature : Signature where
+  sorts := ["S"]
+  symbols := []
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.var ⟨"x", (.sort "S")⟩)
+def t1 : Term := (.var ⟨"y", (.sort "S")⟩)
+def t2 : Term := (.app .eq [t0, t1])
+def t3 : Term := (.quant .forall_ [⟨"x", (.sort "S")⟩, ⟨"y", (.sort "S")⟩] t2)
+def t4 : Term := (.var ⟨"a", .int⟩)
+def t5 : Term := (.var ⟨"b", .int⟩)
+def facts : List Term := [t3]
+def commands : List Command := [
+  .assume t3,
+  .step .alphaEquiv [] [t3, (.list [t0, t1]), (.list [t4, t5])] none,
+  .step .eqResolve [0, 1] [] none,
+  .step .instantiate [2] [(.list [(.int (0)), (.int (1))])] none,
+  .step .distinctValues [] [(.int (0)), (.int (1))] none,
+  .step .contra [3, 4] [] (some .false_)]
+
+/-- Rust: refused at command 2, ArgumentsDoNotFit. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 1 := by
+  decide +kernel
+
+end RenamingToAnotherSort
+
+namespace OneConstructorOverTwoNamesSaidToDiffer
+
+def signature : Signature where
+  sorts := []
+  symbols := [("a", [], .int), ("b", [], .int)]
+  datatypes := [("Box", [("box", [.int])])]
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "a") [])
+def t1 : Term := (.app (.ctor "Box" "box") [t0])
+def t2 : Term := (.app (.symbol "b") [])
+def t3 : Term := (.app (.ctor "Box" "box") [t2])
+def t4 : Term := (.app .eq [t1, t3])
+def facts : List Term := [t4]
+def commands : List Command := [
+  .assume t4,
+  .step .distinctValues [] [t1, t3] none,
+  .step .contra [0, 1] [] (some .false_)]
+
+/-- Rust: refused at command 2, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 1 := by
+  decide +kernel
+
+end OneConstructorOverTwoNamesSaidToDiffer
+
+namespace ASumOfATruthValue
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .add [t0, (.int (1))])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .refl [] [t3] none]
+
+/-- Rust: refused at command 1, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end ASumOfATruthValue
+
+namespace ADifferenceOfATruthValue
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .sub [t0, (.int (1))])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .refl [] [t3] none]
+
+/-- Rust: refused at command 1, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end ADifferenceOfATruthValue
+
+namespace AProductOfATruthValue
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .mul [t0, (.int (1))])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .refl [] [t3] none]
+
+/-- Rust: refused at command 1, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end AProductOfATruthValue
+
+namespace ANegatedTruthValue
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .neg [t0])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .refl [] [t3] none]
+
+/-- Rust: refused at command 1, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end ANegatedTruthValue
+
+namespace ATruthValueComparedAsANumber
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .lt [t0, (.int (1))])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .refl [] [t3] none]
+
+/-- Rust: refused at command 1, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end ATruthValueComparedAsANumber
+
+namespace ACallWithAnArgumentOfAnotherSort
+
+def signature : Signature where
+  sorts := []
+  symbols := [("f", [.int], .int), ("p", [], .bool)]
+  datatypes := [("Slot", [("held", [.int]), ("empty", [])])]
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app .or [t0, t0])
+def t2 : Term := (.app (.symbol "f") [t0])
+def facts : List Term := [t1]
+def commands : List Command := [
+  .step .refl [] [t2] none]
+
+/-- Rust: refused at command 1, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end ACallWithAnArgumentOfAnotherSort
+
+namespace ACallWithTooManyArguments
+
+def signature : Signature where
+  sorts := []
+  symbols := [("f", [.int], .int), ("p", [], .bool)]
+  datatypes := [("Slot", [("held", [.int]), ("empty", [])])]
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app .or [t0, t0])
+def t2 : Term := (.app (.symbol "f") [(.int (1)), (.int (2))])
+def facts : List Term := [t1]
+def commands : List Command := [
+  .step .refl [] [t2] none]
+
+/-- Rust: refused at command 1, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end ACallWithTooManyArguments
+
+namespace AConstructorWithAFieldOfAnotherSort
+
+def signature : Signature where
+  sorts := []
+  symbols := [("f", [.int], .int), ("p", [], .bool)]
+  datatypes := [("Slot", [("held", [.int]), ("empty", [])])]
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app .or [t0, t0])
+def t2 : Term := (.app (.ctor "Slot" "held") [t0])
+def facts : List Term := [t1]
+def commands : List Command := [
+  .step .refl [] [t2] none]
+
+/-- Rust: refused at command 1, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end AConstructorWithAFieldOfAnotherSort
+
+namespace ASelectorOfAnotherSort
+
+def signature : Signature where
+  sorts := []
+  symbols := [("f", [.int], .int), ("p", [], .bool)]
+  datatypes := [("Slot", [("held", [.int]), ("empty", [])])]
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app .or [t0, t0])
+def t2 : Term := (.app (.field "Slot" "held" 0) [t0])
+def facts : List Term := [t1]
+def commands : List Command := [
+  .step .refl [] [t2] none]
+
+/-- Rust: refused at command 1, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end ASelectorOfAnotherSort
+
 end Checker.Replay.RefusedCorpus
