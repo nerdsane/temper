@@ -1,3 +1,5 @@
+# Writes the random systems of this directory: python3 gen.py 7 6000 <bytes|plain|sym> > <set>.systems
+# Agreement.lean and checks/explorer/src/lean_agreement.rs read the lines this prints.
 import random, sys
 seed=int(sys.argv[1]); N=int(sys.argv[2]); mode=sys.argv[3]
 r=random.Random(seed)

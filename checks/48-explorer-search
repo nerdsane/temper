@@ -5,8 +5,10 @@
 # bad run. The report's bounds, coverage and depth must be exactly true however the search was cut short,
 # a run that does not replay must refuse as a checker defect, and fairness must read as TLC reads it.
 # Its budgets are refused by name, and it must stay under B-04's numbers: bytes per explored state on the
-# real heap, and instructions per generated state beside Stateright's. What waits on admission and on
-# real apps, it prints as not yet.
+# real heap, and instructions per generated state beside Stateright's. On random systems the explorer must
+# end as Lean's model of the search does, with the difference that is known counted (checks/explorer/src/
+# lean_agreement.rs), and seeing a state again must spend no bytes. What waits on admission and on real apps,
+# it prints as not yet.
 # Only a hardware counter can count those instructions, and the gate's VMs have none. There this says
 # "judged elsewhere", and the laptop judges them hourly, by `checks/48-explorer-search instructions`, which
 # fails where there is no counter, and writes the result to run/corpus-latest.

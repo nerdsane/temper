@@ -2,7 +2,8 @@
 # What the explorer runs on: any step function
 
 The explorer knows an app only through a `System`. Nothing here says what a state or a move is, and
-`step` can be any function at all, so every theorem in this directory holds for every app.
+`step` can be any function at all. So the search's theorems hold for every app, and each shortcut's holds
+for every app that meets what that shortcut assumes, which nothing yet shows of a real app.
 -/
 
 namespace Explorer

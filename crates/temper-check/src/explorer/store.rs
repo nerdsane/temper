@@ -110,8 +110,33 @@ impl StateStore {
         u64::try_from(bytes).unwrap_or(u64::MAX)
     }
 
-    /// Puts in a state unless a state with these exact bytes is here already.
+    /// The state with these exact bytes, if it is here. A table of 1 or 2 slots can be full, with no empty
+    /// slot to end on, so this reads each slot once at most.
+    fn find(&self, tag: u32, bytes: &[u8]) -> Option<u32> {
+        let mask = self.table.len().saturating_sub(1);
+        let mut place = place_of(tag) & mask;
+        for _ in 0..self.table.len() {
+            let slot = self.table.get(place)?;
+            if slot.index_plus_one == 0 {
+                return None;
+            }
+            let found = slot.index_plus_one.saturating_sub(1);
+            if slot.tag == tag && self.state(found) == Some(bytes) {
+                return Some(found);
+            }
+            place = place.wrapping_add(1) & mask;
+        }
+        None
+    }
+
+    /// Puts in a state unless a state with these exact bytes is here already. It looks first, so seeing a
+    /// state again spends nothing: what `stored_bytes` says, and so where a budget stops, depends only on
+    /// what is stored.
     pub fn insert(&mut self, bytes: &[u8], parent: Option<u32>, ordinal: u32) -> Inserted {
+        let tag = hash_of(bytes);
+        if let Some(found) = self.find(tag, bytes) {
+            return Inserted::Seen(found);
+        }
         let index = self.len();
         let Some(index_plus_one) = index.checked_add(1) else {
             return Inserted::Full;
@@ -121,24 +146,17 @@ impl StateStore {
                 return Inserted::Full;
             };
         }
-        let tag = hash_of(bytes);
         let mask = self.table.len().saturating_sub(1);
         let mut place = place_of(tag) & mask;
         loop {
-            let Some(slot) = self.table.get(place).copied() else {
+            let Some(slot) = self.table.get_mut(place) else {
                 return Inserted::Full;
             };
             if slot.index_plus_one == 0 {
+                *slot = Slot { tag, index_plus_one };
                 break;
             }
-            let found = slot.index_plus_one.saturating_sub(1);
-            if slot.tag == tag && self.state(found) == Some(bytes) {
-                return Inserted::Seen(found);
-            }
             place = place.wrapping_add(1) & mask;
-        }
-        if let Some(slot) = self.table.get_mut(place) {
-            *slot = Slot { tag, index_plus_one };
         }
         self.bytes.extend_from_slice(bytes);
         self.entries.push(Entry {

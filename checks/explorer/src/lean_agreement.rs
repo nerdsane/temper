@@ -3,6 +3,12 @@
 //! `.endings` file is what Lean's `explore` says of it: how it ended, the depth, the states, the actions
 //! never enabled, and a violation's real run. `proofs/lean/explorer/check.sh` holds Lean to that file and
 //! this holds the explorer to it, so the gate needs no Lean.
+//!
+//! One difference is known, and it is counted here and not hidden. Each move tried counts as an explored
+//! state in the explorer (S-VERIFY-04), and Lean has no count of moves, or any ending for an action past its
+//! budget. So a search those stop can end sooner than Lean's. `CUT_SHORT_BY_MOVES` says how many do, and
+//! such a search must claim no more than Lean's does. Anything else that differs fails, and so does a change
+//! in that count, up or down. When Lean counts moves, these go to none.
 
 use std::collections::BTreeMap;
 use std::fmt::Debug;
@@ -21,6 +27,10 @@ const KEPT: &str = "proofs/lean/explorer/agreement";
 /// `Agreement.lean` reads the same number for a system that has no bytes budget of its own.
 const NO_BYTES_BUDGET: u64 = 1 << 40;
 
+/// Each set of systems, and how many of them end sooner than Lean's only because moves tried are counted.
+/// The bytes set has room for every move, so there it is none, and all 6,000 must end as Lean's do.
+const CUT_SHORT_BY_MOVES: [(&str, usize); 3] = [("bytes", 0), ("plain", 1_356), ("sym", 2_783)];
+
 /// States with no record in them, and one move for each edge.
 struct Plain {
     states: u8,
@@ -33,7 +43,7 @@ fn facts(record_types: Vec<String>, mentions: Vec<usize>, compares: Vec<usize>) 
     AppFacts {
         record_types,
         messages: vec![],
-        actions: (0..4).map(|action| action.to_string()).collect(),
+        actions: (0..4).map(|action| format!("a{action}")).collect(),
         action_inputs: vec![],
         branches: vec![],
         inputs: vec![],
@@ -120,7 +130,9 @@ fn holding(state: &[u8; 3]) -> usize {
     ];
     let mut sorted = *state;
     sorted.sort();
-    WAYS.iter().position(|way| *way == sorted).expect("values are 0, 1 or 2")
+    WAYS.iter()
+        .position(|way| *way == sorted)
+        .expect("values are 0, 1 or 2")
 }
 
 impl ExploreStep for Records {
@@ -200,27 +212,70 @@ fn line<M: Debug>(report: &Report<M>) -> String {
         Ending::RanOutOfBudget(_) => "RanOutOfStates".to_string(),
         other => format!("{other:?}"),
     };
+    let never: Vec<&str> = report
+        .never_enabled
+        .iter()
+        .map(|name| name.trim_start_matches('a'))
+        .collect();
     format!(
-        "{ending} depth={} states={} never={:?}",
-        report.depth_reached, report.states, report.never_enabled
+        "{ending} depth={} states={} never={never:?}",
+        report.depth_reached, report.states
     )
     .replace('"', "")
     .replace(", ", ",")
 }
 
+/// What the explorer said of one system.
+struct Said {
+    line: String,
+    /// A budget of explored states stopped it, as only moves tried could have, or an action was past it.
+    by_moves: bool,
+}
+
+fn run_one<S: ExploreStep>(step: &S, instance: &Instance<S::Value>, shortcut: Shortcut, limits: &SearchLimits) -> Said {
+    let report = search(step, instance, Some(0), shortcut, limits).report;
+    let by_moves = match report.ending {
+        Ending::RanOutOfBudget(BudgetKind::StatesPerRule) => report.tried >= limits.max_states.0,
+        Ending::AssignmentsPastBudget { .. } => true,
+        _ => false,
+    };
+    Said {
+        line: line(&report),
+        by_moves,
+    }
+}
+
+/// The number after this label in a printed line.
+fn number_after(line: &str, label: &str) -> Option<u64> {
+    line.split(' ').find_map(|word| word.strip_prefix(label)?.parse().ok())
+}
+
+/// Whether a search claims no more than another: no deeper, and no more states.
+fn claims_no_more(line: &str, than: &str) -> bool {
+    let at_most = |label| match (number_after(line, label), number_after(than, label)) {
+        (Some(mine), Some(theirs)) => mine <= theirs,
+        _ => false,
+    };
+    at_most("depth=") && at_most("states=")
+}
+
 /// What the explorer says of one system, as `Agreement.lean` prints it.
-fn explore(system: &str) -> Result<String, String> {
+fn explore(system: &str) -> Result<Said, String> {
     let mut words = system.split(' ');
     let kind = words.next();
     let mut number = || -> Result<u64, String> {
-        let word = words.next().ok_or_else(|| format!("a system ends too soon: {system}"))?;
+        let word = words
+            .next()
+            .ok_or_else(|| format!("a system ends too soon: {system}"))?;
         word.parse().map_err(|_| format!("not a number, {word}, in: {system}"))
     };
     match kind {
         Some("P") => {
             let (depth, max_states, bytes, states) = (number()?, number()?, number()?, number()? as u8);
             let starts = number()?;
-            let starts = (0..starts).map(|_| Ok(number()? as u8)).collect::<Result<_, String>>()?;
+            let starts = (0..starts)
+                .map(|_| Ok(number()? as u8))
+                .collect::<Result<_, String>>()?;
             let edges = number()?;
             let edges = (0..edges)
                 .map(|_| Ok((number()? as u8, number()? as u8)))
@@ -238,7 +293,7 @@ fn explore(system: &str) -> Result<String, String> {
                 inputs: vec![],
             };
             let limits = limits(depth, max_states, bytes);
-            Ok(line(&search(&system, &instance, Some(0), Shortcut::None, &limits).report))
+            Ok(run_one(&system, &instance, Shortcut::None, &limits))
         }
         Some("S") => {
             let (depth, max_states) = (number()?, number()?);
@@ -258,14 +313,14 @@ fn explore(system: &str) -> Result<String, String> {
                 inputs: vec![],
             };
             let limits = limits(depth, max_states, NO_BYTES_BUDGET);
-            Ok(line(&search(&system, &instance, Some(0), Shortcut::Renaming, &limits).report))
+            Ok(run_one(&system, &instance, Shortcut::Renaming, &limits))
         }
         _ => Err(format!("not a system: {system}")),
     }
 }
 
 /// Holds one set of systems to what Lean says of them.
-fn one_set(set: &str, log: &mut Log) -> Result<(), String> {
+fn one_set(set: &str, cut_short_allowed: usize, log: &mut Log) -> Result<(), String> {
     let read = |file: String| std::fs::read_to_string(&file).map_err(|why| format!("{file}: {why}"));
     let systems = read(format!("{KEPT}/{set}.systems"))?;
     let endings = read(format!("{KEPT}/{set}.endings"))?;
@@ -278,32 +333,47 @@ fn one_set(set: &str, log: &mut Log) -> Result<(), String> {
             endings.len()
         ));
     }
-    let mut seen = BTreeMap::new();
-    let mut differ = 0_usize;
+    let mut same = BTreeMap::new();
+    let (mut differ, mut cut_short) = (0_usize, 0_usize);
     for (nth, (system, lean)) in systems.iter().zip(&endings).enumerate() {
-        let rust = explore(system)?;
-        let first_word = |text: &str| text.split(' ').next().unwrap_or_default().to_string();
-        *seen.entry(first_word(lean)).or_insert(0_usize) += 1;
-        if rust != *lean {
+        let said = explore(system)?;
+        if said.line == *lean {
+            let ending = lean.split(' ').next().unwrap_or_default().to_string();
+            *same.entry(ending).or_insert(0_usize) += 1;
+        } else if said.by_moves && claims_no_more(&said.line, lean) {
+            cut_short += 1;
+        } else {
             differ += 1;
             if differ <= 3 {
-                println!("{set} system {nth}: {system}\n  explorer: {rust}\n  lean:     {lean}");
+                println!(
+                    "{set} system {nth}: {system}\n  explorer: {}\n  lean:     {lean}",
+                    said.line
+                );
             }
         }
     }
     log.check(
         differ == 0,
         format!(
-            "{set}: on {} random systems the explorer ends as Lean does, {differ} differ. Lean's endings: {seen:?}",
-            systems.len()
+            "{set}: of {} random systems, {} end as Lean's do, {same:?}, and {differ} differ otherwise than by \
+             moves tried",
+            systems.len(),
+            same.values().sum::<usize>()
+        ),
+    );
+    log.check(
+        cut_short == cut_short_allowed,
+        format!(
+            "{set}: {cut_short} end sooner than Lean's, claiming no more, because Lean doesn't count moves \
+             tried, and {cut_short_allowed} are known to"
         ),
     );
     Ok(())
 }
 
 pub fn run(log: &mut Log) -> Result<(), String> {
-    one_set("bytes", log)?;
-    one_set("plain", log)?;
-    one_set("sym", log)?;
+    for (set, cut_short) in CUT_SHORT_BY_MOVES {
+        one_set(set, cut_short, log)?;
+    }
     Ok(())
 }
