@@ -837,22 +837,21 @@ fn run_found_a_run(report: &mut Report, settings: &Settings, rows: &[FoundARunRo
     say(&format!("verdicts from a run the explorer found: {}", rows.len()));
 }
 
-/// Every verdict with no proof accepted and no run, for any rule. Verus proves that a run gives a verdict
-/// of false, and not the other way round, and nothing it proves reads which refusal the rest get. So this
-/// holds them to what each kind of refusal means: false only with a run, and coordination only for a
-/// rule that reads across actors with nothing covering it.
-fn run_every_refusal(report: &mut Report) {
-    let no_proof = || {
-        [
-            ProofOutcome::CheckerRefused,
-            ProofOutcome::SolverSaidUnsatWithNoProof,
-            ProofOutcome::SolverSaidUnknown,
-            ProofOutcome::SolverFoundAModel,
-            ProofOutcome::Unsupported,
-            ProofOutcome::BudgetExhausted,
-            ProofOutcome::NotTried,
-        ]
-    };
+/// A real acceptance, of a question that states `false` outright, for the verdict code to read.
+fn an_acceptance() -> ProofOutcome {
+    let question = "(assert false)\n";
+    let hash = obligation_of(question).unwrap_or_default();
+    match check(question, &format!("(proves {hash})\n(assume @itself false)\n"), &[]) {
+        Ok(acceptance) => accepted_token(acceptance, &hash),
+        Err(_) => ProofOutcome::NotTried,
+    }
+}
+
+/// Every verdict with no run, for any rule. Verus proves that a run gives a verdict of false, and not the
+/// other way round, and nothing it proves reads which refusal the rest get. So this holds them to what each
+/// kind of refusal means: false only with a run, and coordination only for a rule that reads across actors
+/// with nothing covering it.
+fn run_every_verdict_with_no_run(report: &mut Report) {
     for kind in [RuleKind::Safety, RuleKind::Liveness] {
         for reach in [
             Reach::OneActor,
@@ -860,13 +859,30 @@ fn run_every_refusal(report: &mut Report) {
             Reach::AcrossActorsUncovered,
         ] {
             for exploration in [Exploration::NoRunWithinItsBounds, Exploration::DidNotFinish] {
-                let expected = match (kind, reach, exploration) {
-                    (_, Reach::AcrossActorsUncovered, _) => Verdict::Rejected(RefusedAs::NeedsCoordination),
-                    (RuleKind::Safety, Reach::OneActor, Exploration::NoRunWithinItsBounds) => Verdict::RuntimeEnforced,
+                let explored = matches!(exploration, Exploration::NoRunWithinItsBounds);
+                let no_proof_gives = match (kind, reach) {
+                    (_, Reach::AcrossActorsUncovered) => Verdict::Rejected(RefusedAs::NeedsCoordination),
+                    (RuleKind::Safety, Reach::OneActor) if explored => Verdict::RuntimeEnforced,
                     _ => Verdict::Rejected(RefusedAs::NotYetProven),
                 };
                 for assumes in [Assumes::OnlyWhatTheKernelDoes, Assumes::SomeoneActs] {
-                    for proof in no_proof() {
+                    let may_assume =
+                        matches!(kind, RuleKind::Safety) || matches!(assumes, Assumes::OnlyWhatTheKernelDoes);
+                    let accepted_gives = if explored && may_assume {
+                        Verdict::Proven
+                    } else {
+                        Verdict::Rejected(RefusedAs::NotYetProven)
+                    };
+                    for (proof, expected) in [
+                        (ProofOutcome::CheckerRefused, no_proof_gives),
+                        (ProofOutcome::SolverSaidUnsatWithNoProof, no_proof_gives),
+                        (ProofOutcome::SolverSaidUnknown, no_proof_gives),
+                        (ProofOutcome::SolverFoundAModel, no_proof_gives),
+                        (ProofOutcome::Unsupported, no_proof_gives),
+                        (ProofOutcome::BudgetExhausted, no_proof_gives),
+                        (ProofOutcome::NotTried, no_proof_gives),
+                        (an_acceptance(), accepted_gives),
+                    ] {
                         let facts = Facts {
                             kind,
                             reach,
@@ -1049,7 +1065,7 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
     run_refused_proofs(&mut report, &settings, &refused, &refused_rows)?;
     run_lemmas_not_held(&mut report, &settings, &refused, &not_held_rows, &held)?;
     run_found_a_run(&mut report, &settings, &found_a_run_rows);
-    run_every_refusal(&mut report);
+    run_every_verdict_with_no_run(&mut report);
     run_refusal_evidence(&mut report, &settings);
     run_judges_say_no(&mut report, &settings)?;
     judge_schema_rows(&mut report, &settings)?;
