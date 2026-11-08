@@ -58,6 +58,23 @@ for crate in "${core[@]}"; do
     find "$scratch/crates/$crate/src" -name '*.rs' -print0 | xargs -0 "${marks[@]}" open || exit 1
 done
 
+# What a core crate uses from outside the core, which C-02's list allows and the trusted base names, Verus reads
+# as cargo builds it.
+outside_of() {
+    awk -v crate="$1" '$1 == "uses" && $2 == crate { for (i = 3; i <= NF; i++) print $i }' checks/crates.txt
+}
+built_outside() {
+    cargo build -q --locked -p "$1" --message-format=json | python3 -I -c '
+import json, sys
+wanted = sys.argv[1].replace("-", "_")
+for line in sys.stdin:
+    said = json.loads(line)
+    if said.get("reason") == "compiler-artifact" and said["target"]["name"] == wanted:
+        print(*[name for name in said["filenames"] if name.endswith(".rlib")])
+' "$2"
+}
+deps="$(cd "${CARGO_TARGET_DIR:-target}" 2>/dev/null && pwd || echo "$PWD/target")/debug/deps"
+
 # Each core crate with what it uses from the core, in the order they build.
 uses_of() {
     sed -n 's/^\(temper-[a-z-]*\) *=.*/\1/p' "crates/$1/Cargo.toml"
@@ -90,8 +107,16 @@ while [ "${#left[@]}" -gt 0 ]; do
             used="${used//-/_}"
             args+=(--import "$used=$scratch/built/$used.vir" --extern "$used=$scratch/built/lib$used.rlib")
         done
+        for outside in $(outside_of "$crate"); do
+            rlib="$(built_outside "$crate" "$outside")"
+            if [ ! -r "$rlib" ]; then
+                echo "core-proofs: cargo gave no library of $outside for $crate" >&2
+                exit 2
+            fi
+            args+=(--extern "${outside//-/_}=$rlib")
+        done
         said="$(cd "$scratch" && timeout 900 "$verus" --no-cheating --num-threads 4 --crate-type=lib \
-            --crate-name "$name" --edition=2024 --compile --out-dir built -L built \
+            --crate-name "$name" --edition=2024 --compile --out-dir built -L built -L "dependency=$deps" \
             --export "built/$name.vir" "${args[@]}" "crates/$crate/src/lib.rs" 2>&1)"
         code=$?
         result="$(printf '%s\n' "$said" | grep -E '^verification results:: ' | tail -1)"

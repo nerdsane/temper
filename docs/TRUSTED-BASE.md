@@ -9,7 +9,8 @@ Trusting a part means: if it is wrong, a proof here can be wrong with it, and no
 | Part | Why it is trusted |
 |---|---|
 | every kernel crate outside the core | They hold what can't be proved: async shells, sockets, files, and calls into the runtime, wasmtime and Cedar. They decide nothing about a verdict's meaning by the rule of C-02, and simulation and QA check them. Each has its row below. |
-| the crates on C-02's list | Outside no_std crates a core crate may depend on. Each `uses` line in `checks/crates.txt` needs its own row below. There are none today, so no proof rests on one. |
+| the crates on C-02's list | Outside no_std crates a core crate may depend on. Each `uses` line in `checks/crates.txt` needs its own row below. |
+| chacha20poly1305 | RustCrypto's AEAD, on C-02's list for `temper-kernel`'s sealing, and its dependencies with it. No proof here says what it computes: `checks/49-one-log-schema` holds it to the RFC's vector, and a proof of a move says nothing of what a sealed value holds. |
 | the pinned runtime | `vendor/temperd` gives ownership, leases, takeover, one handler at a time, durable commits and timers, and it is not ours to prove. The machine relies only on the nine host facts in SPEC section 0, and S-LOG-06's kit checks each. C-13 and B-13 hold what it may carry. |
 | Verus with its bundled solver | It says every Verus proof here holds, and it trusts Z3 for that, unlike the small checker, which trusts no solver. Its version is pinned by `checks/49-core-proofs`, and the check runs with `--no-cheating`. |
 | rustc | Verus reads Rust through rustc, and the release build is rustc's output: a miscompile breaks what was proved. That includes its derived `Ord` on names, which `names_are_ordered` in the step's proof takes to be a lawful order, and its derived `PartialEq`. The toolchain is pinned in `rust-toolchain.toml`. |
