@@ -1704,21 +1704,7 @@ impl<A: Actor> Cluster<A> {
         if f.result.is_some() {
             return Err("request already applied".into());
         }
-        let response = match &f.op {
-            Operation::List { prefix, token } if prefix.ends_with("/e") => {
-                let owner = format!("{}/owner.json", prefix.trim_end_matches("/e"));
-                let claimed = self.landed_at.get(&owner).copied().unwrap_or(0);
-                let hidden: Vec<String> = self
-                    .landed_at
-                    .range(prefix.clone()..)
-                    .take_while(|(key, _)| key.starts_with(prefix.as_str()))
-                    .filter(|(_, at)| **at > claimed)
-                    .map(|(key, _)| key.clone())
-                    .collect();
-                self.bucket.list_hiding(prefix, token.as_deref(), &hidden)
-            }
-            _ => self.bucket.execute(&f.op),
-        };
+        let response = self.bucket.execute(&f.op);
         if let (Operation::Put { key, .. }, Response::Stored { .. }) = (&f.op, &response) {
             self.landed_at.insert(key.clone(), self.trace.len());
         }
