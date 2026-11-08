@@ -58,6 +58,14 @@ pub const SCENARIOS: &[Entry] = &[
         run: restore_after_first_snapshot_excludes_replaced_work::run,
     },
     Entry {
+        name: "timer_runs_with_no_faults_at_all",
+        run: timer_runs_with_no_faults_at_all::run,
+    },
+    Entry {
+        name: "timer_is_delivered_while_set",
+        run: timer_is_delivered_while_set::run,
+    },
+    Entry {
         name: "timer_is_delivered_on_one_node",
         run: timer_is_delivered_on_one_node::run,
     },
@@ -143,28 +151,12 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         description: "no such signal exists, and a node whose lease ran out on every other clock answers if it runs a message before its next look at its timers",
     },
     KnownFailing {
-        scenario: "timer_is_delivered_while_set",
-        run: timer_is_delivered_while_set::run,
-        fact: "a timer is delivered at least once while set, even on an unloaded actor",
-        seed: 163,
-        fails_with: "never ran",
-        description: "on some seeds only, since faults move ownership about: the same as timer_runs_with_no_faults_at_all",
-    },
-    KnownFailing {
         scenario: "corrupted_disk_keeps_answered_writes",
         run: corrupted_disk_keeps_answered_writes::run,
         fact: "every answered write is in every later restore, on a disk that returns what no one wrote",
-        seed: 35,
-        fails_with: "without write",
-        description: "on some seeds: a byte changed on a node's disk goes unnoticed, and a later restore lacks a write that was answered",
-    },
-    KnownFailing {
-        scenario: "timer_runs_with_no_faults_at_all",
-        run: timer_runs_with_no_faults_at_all::run,
-        fact: "a timer is delivered at least once while set, even on an unloaded actor",
-        seed: 0,
-        fails_with: "with no fault at all",
-        description: "on every seed tried, with no fault: a wake goes back to the scanner's node and a route from a refused load reaches nobody, so a timer on an unloaded actor runs only if the scanner's node owns it",
+        seed: 78,
+        fails_with: "rows hash to",
+        description: "on some seeds: a byte changed on a node's disk goes unnoticed, and what a file rebuilds to differs from what its owner holds",
     },
     KnownFailing {
         scenario: "lost_ownership_is_signalled",

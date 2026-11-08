@@ -1,10 +1,11 @@
-//! Known failing on the pinned runtime, so it declares no covers line until the lead rules on it.
+//! covers = ["S-LOG-06", "C-09"]
+//! route = "dst"
 //! fact = "a timer is delivered at least once while set, even on an unloaded actor"
 //!
 //! The plainest case of the fact, with no fault at all. Each node sets a timer on an actor of its own and
 //! the actor goes idle until it unloads. The owner records still name those nodes, all of them up. One
-//! node's scan finds all three entries, and the wakes go back to that node, as in the release runtime.
-//! Every timer must run.
+//! node's scan finds all three entries, and each wake has to reach the node the record names. Every timer
+//! must run.
 use crate::Ending;
 use crate::sample::Sample;
 use crate::workload::ending;

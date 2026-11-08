@@ -441,7 +441,6 @@ pub const fn node_of(step: &Step) -> Option<u64> {
         | Step::Report(n, _)
         | Step::NetOpen(n, _)
         | Step::NetBreak(n, _) => Some(*n),
-        Step::DeliverWake { node, .. } => Some(*node),
         _ => None,
     }
 }
@@ -472,8 +471,6 @@ pub struct Sim<M: ActorMachine + Default + Send + 'static> {
     losing_syncs: BTreeSet<u64>,
     /// Where each node's skew has put its wall clock.
     skews: BTreeMap<u64, i64>,
-    /// Wakes on their way, with the node each loops back to. The node's death takes it.
-    wakes: Vec<(Option<u64>, String, String)>,
     /// What a fault with a length still has to do, and when on the run's clock.
     later: Vec<(u64, Step)>,
     /// Until when, on the run's clock, a fault wants time to pass.
@@ -491,18 +488,16 @@ enum Move {
     Store,
     Net,
     Timer,
-    Wake,
     Advance,
     Request,
     Revive,
     Resume,
 }
-const ORDINARY: [(Move, u32); 9] = [
+const ORDINARY: [(Move, u32); 8] = [
     (Move::Executor, 4_000),
     (Move::Store, 2_400),
     (Move::Net, 800),
     (Move::Timer, 500),
-    (Move::Wake, 300),
     (Move::Advance, 200),
     (Move::Request, 400),
     (Move::Revive, 1_000),
@@ -529,7 +524,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             deaths: 0,
             losing_syncs: BTreeSet::new(),
             skews: BTreeMap::new(),
-            wakes: vec![],
             later: vec![],
             pace_until_ms: 0,
             creep_wanted: None,
@@ -821,7 +815,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             Move::Store => self.cluster.io_steps(),
             Move::Net => self.cluster.net_steps(),
             Move::Timer => self.timer_steps(),
-            Move::Wake => self.wake_steps(),
             Move::Advance => vec![Step::Advance(50 + self.fault.choose(300) as u64)],
             Move::Request => self.request_steps(scenario),
             Move::Revive => self.revive_steps(),
@@ -841,7 +834,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             steps.extend(self.cluster.executor_steps(node));
         }
         steps.extend(self.cluster.net_steps());
-        steps.extend(self.wake_steps());
         steps
     }
     /// A node's timer when it is due. With nothing else to do, time jumps to the next one due.
@@ -866,24 +858,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             .map(Step::Advance)
             .into_iter()
             .collect()
-    }
-    /// As the release runtime has it: a wake goes back to the node whose scan found it, where it waits
-    /// while that node stalls and is gone if that node dies. A route from a refused load reaches nobody.
-    fn wake_steps(&self) -> Vec<Step> {
-        let mut steps = vec![];
-        for (origin, actor, entry) in &self.wakes {
-            let (actor, entry) = (actor.clone(), entry.clone());
-            match origin {
-                Some(node) if self.cluster.paused(*node) => {}
-                Some(node) => steps.push(Step::DeliverWake {
-                    node: *node,
-                    actor,
-                    entry,
-                }),
-                None => steps.push(Step::LoseWake { actor, entry }),
-            }
-        }
-        steps
     }
     fn request_steps(&mut self, scenario: &mut impl Scenario) -> Vec<Step> {
         let from = self.admitting();
@@ -1128,9 +1102,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             Step::Crash(n) | Step::LoseNode(n) | Step::PowerLoss(n, _) | Step::CrashInWork(n, ..) => {
                 self.deaths += 1;
                 self.losing_syncs.remove(n);
-                for (origin, ..) in &mut self.wakes {
-                    origin.take_if(|node| node == n);
-                }
                 // A clock ahead goes back with its process.
                 self.later
                     .retain(|(_, step)| !matches!(step, Step::ClockAhead(node, _) if node == n));
@@ -1143,12 +1114,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             }
             Step::SkewWall(n, delta) => {
                 *self.skews.entry(*n).or_default() += delta;
-            }
-            Step::DeliverWake { actor, entry, .. } | Step::LoseWake { actor, entry } => {
-                let at = self.wakes.iter().position(|(_, a, e)| a == actor && e == entry);
-                if let Some(at) = at {
-                    self.wakes.remove(at);
-                }
             }
             _ => {}
         }
@@ -1282,10 +1247,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 to: message.to,
                 id: message.id,
             }),
-            Output::Engine(EngineOutput::Wake { actor, entry }) => {
-                self.wakes.push((Some(node), actor, entry));
-                None
-            }
             Output::Transmit { peer, envelope } => Some(match envelope.kind {
                 Some(Kind::Wake(entry)) => Event::WakeSent {
                     from: node,
