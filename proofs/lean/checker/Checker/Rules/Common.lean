@@ -7,6 +7,9 @@ A rule is a function from a step's premises and arguments to its conclusion, or 
 does not apply. It is sound when its conclusion is true wherever its premises are, in every
 model and for any values of the free variables. The checker only ever gives a rule Bool-sorted
 premises and only keeps a Bool-sorted conclusion, so a rule may rely on both.
+
+Each rule here says what the Rust row says, shape for shape: what it reads, and what it ignores, a rule
+of no arguments ignoring whatever arguments it is given, as `apply.rs` does.
 -/
 
 namespace Checker
@@ -38,6 +41,16 @@ theorem alwaysBool_andOf_of {es : List Term} (h : ∀ e ∈ es, alwaysBool e = t
   · rfl
   · exact h _ (by simp)
   · rfl
+
+/-- The item at an index a step gives, which is no index if it is negative. -/
+def itemAt (fs : List Term) (i : Int) : Option Term :=
+  if i < 0 then none else fs[i.toNat]?
+
+theorem mem_of_itemAt {fs : List Term} {i : Int} {f : Term} (h : itemAt fs i = some f) : f ∈ fs := by
+  unfold itemAt at h
+  split at h
+  · simp at h
+  · exact List.mem_of_getElem? h
 
 set_option hygiene false in
 /-- Opens a soundness proof: names everything, splits on the rule's cases and drops the ones

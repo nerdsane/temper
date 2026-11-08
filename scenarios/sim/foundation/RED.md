@@ -62,3 +62,7 @@ scenario=fence_holds_under_the_fault_list seed=1 commit=60f4c7ebd83f26c72df6250a
 The same scenario, asking for the same things with one actor each, more rolls and more takeovers, so that its 16 seeds reach them. It ran at the commit below, where the harness's audit kept only the last run to send each message, and took a released send for one still waiting when a frame had arrived twice and run a relay twice.
 
 scenario=faults_stay_on_through_an_install_and_a_roll seed=53 commit=12a1b097f8c509e480e82b73b77eb3ffd760745b assertion=seed 59 transition 2994: message 170 left before its run's reply was released
+
+The first full run of 200 seeds. The simulator drew from the seed whether a node a script lost for its own purposes had gone for good, and a third of seeds said it had, so the script's boot of it was refused.
+
+scenario=machine_faults_outlast_a_restart seed=4 commit=257e97c6b5794c983a5c18ce390aaa609e7d01b0 assertion=node 1 was lost for good, and it booted

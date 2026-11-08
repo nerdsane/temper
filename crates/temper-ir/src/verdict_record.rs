@@ -36,6 +36,11 @@ pub const THIS_RELEASE: Versions = Versions {
 /// changes can't keep the old key: move `proof_checker` with this.
 pub const PROOF_CHECKER_TABLE: &str = "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674";
 
+/// The hash of B-04's work limits as `limits.rs` holds them, as the admission check takes it. A verdict's key
+/// names the budget it was worked out under, so values that change can't keep the old key: move `calibration`
+/// with this.
+pub const CALIBRATED_VALUES: &str = "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5";
+
 /// What a verdict is held under.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerdictKey {
@@ -116,6 +121,13 @@ pub struct PinnedTool {
     pub sha256: String,
 }
 
+/// One actor's log, and the position of it the evolution check read (S-VERIFY-07).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogPosition {
+    pub actor: String,
+    pub position: u64,
+}
+
 /// What a verdict rests on (S-VERIFY-03, S-VERIFY-01).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Basis {
@@ -134,6 +146,8 @@ pub struct VerdictRecord {
     /// The gate step that refused the bundle, if one did, and why.
     pub refused_at: Option<String>,
     pub rules: Vec<RuleVerdict>,
+    /// What the evolution result also depends on: one position per actor it read.
+    pub log_positions: Vec<LogPosition>,
     pub basis: Basis,
 }
 
@@ -177,6 +191,7 @@ impl VerdictRecord {
             key: VerdictKey { bundle, versions },
             refused_at: None,
             rules: Vec::new(),
+            log_positions: Vec::new(),
             basis: Basis::default(),
         };
         let mut whole = false;
@@ -197,6 +212,13 @@ impl VerdictRecord {
                     record.rules.push(RuleVerdict {
                         rule: rule.to_string(),
                         outcome: RuleOutcome::from_word(outcome)?,
+                    });
+                }
+                "log-position" => {
+                    let (actor, position) = value.rsplit_once(' ')?;
+                    record.log_positions.push(LogPosition {
+                        actor: actor.to_string(),
+                        position: position.parse().ok()?,
                     });
                 }
                 "tool" => {

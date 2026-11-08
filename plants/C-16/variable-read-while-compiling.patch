@@ -2,10 +2,10 @@ check: 42-no-escapes
 why: a core crate takes a value from the build machine's environment.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
-index 23374ed..7f3f17f 100644
+index 7f3bb74..5a2a45c 100644
 --- a/crates/temper-step/src/lib.rs
 +++ b/crates/temper-step/src/lib.rs
-@@ -1,2 +1,3 @@
- //! The one interpreter of the transition table, written once over a value trait.
+@@ -12,2 +12,3 @@
  #![no_std]
 +pub const BUILT_BY: Option<&str> = option_env!("HOME");
+ 
