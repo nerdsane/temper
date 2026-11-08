@@ -267,6 +267,7 @@ const CLOSED_STRUCTS: [(&str, &[&str]); 6] = [
             "effects",
             "follow_ons",
             "published",
+            "sentence",
         ],
     ),
     ("InputSchema", &["keys"]),
