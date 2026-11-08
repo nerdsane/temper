@@ -162,11 +162,9 @@ fn located(text: &str, span: Span, refusal: Refusal) -> Refusal {
 /// A top-level `val` is a rule: this library's forms over the generated tables, and nothing else.
 fn check_rule_form(program: &Program<'_>, index: usize, definition: &OperatorDefinition<'_>) -> Result<(), Refusal> {
     let text = program.module(index).map_or("", |module| module.text);
-    let is_rule = definition.body.as_ref().is_some_and(|body| match &body.kind {
-        ExprKind::Call { operator, .. } => {
-            matches!(operator.last().text, "rule" | "rule_proved" | "leads_to" | "leads_to_by")
-        }
-        _ => false,
+    let is_rule = definition.body.as_ref().is_some_and(|body| {
+        matches!(&body.kind, ExprKind::Call { operator, .. }
+            if matches!(operator.last().text, "rule" | "rule_proved" | "leads_to" | "leads_to_by"))
     });
     if is_rule {
         Ok(())

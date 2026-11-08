@@ -83,43 +83,34 @@ impl Wire for bool {
     }
 }
 
-impl Wire for u64 {
-    fn put(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), LimitReached> {
-        depth.deeper()?;
-        out.extend_from_slice(&self.to_be_bytes());
-        Ok(())
-    }
+/// A number's form: its bytes, highest first.
+macro_rules! wire_number {
+    ($($number:ident, $reading:literal);* $(;)?) => {
+        $(
+            impl Wire for $number {
+                fn put(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), LimitReached> {
+                    depth.deeper()?;
+                    out.extend_from_slice(&self.to_be_bytes());
+                    Ok(())
+                }
 
-    fn take(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        depth.deeper()?;
-        let Some(end) = at.checked_add(size_of::<u64>()) else {
-            return malformed("a number");
-        };
-        let Some(bytes) = input.get(at..end).and_then(|bytes| <[u8; size_of::<u64>()]>::try_from(bytes).ok()) else {
-            return malformed("a number");
-        };
-        Ok((u64::from_be_bytes(bytes), end))
-    }
+                fn take(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+                    depth.deeper()?;
+                    let end = at.checked_add(size_of::<$number>());
+                    let bytes = end
+                        .and_then(|end| input.get(at..end))
+                        .and_then(|bytes| <[u8; size_of::<$number>()]>::try_from(bytes).ok());
+                    match (bytes, end) {
+                        (Some(bytes), Some(end)) => Ok(($number::from_be_bytes(bytes), end)),
+                        _ => malformed($reading),
+                    }
+                }
+            }
+        )*
+    };
 }
 
-impl Wire for u16 {
-    fn put(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), LimitReached> {
-        depth.deeper()?;
-        out.extend_from_slice(&self.to_be_bytes());
-        Ok(())
-    }
-
-    fn take(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        depth.deeper()?;
-        let Some(end) = at.checked_add(size_of::<u16>()) else {
-            return malformed("a port");
-        };
-        let Some(bytes) = input.get(at..end).and_then(|bytes| <[u8; size_of::<u16>()]>::try_from(bytes).ok()) else {
-            return malformed("a port");
-        };
-        Ok((u16::from_be_bytes(bytes), end))
-    }
-}
+wire_number!(u64, "a number"; u16, "a port");
 
 /// The count of a list, or of what a text holds.
 fn put_count(count: usize, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), LimitReached> {

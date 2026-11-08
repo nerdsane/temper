@@ -11,6 +11,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
+use temper_ir::errors::LimitReached;
 use temper_ir::limits::{Below, DepthLeft, RECURSION};
 use temper_quint_parser::{
     ArmPattern, ArmPayload, BinaryOperator, Binder, Definition, Expr, ExprKind, MatchArm, OperatorDefinition, Pattern,
@@ -113,7 +114,10 @@ pub fn typecheck<'a>(program: &Program<'a>, builtins: usize, nominal: bool) -> T
                 definitions.push((module, name, verdict));
             }
         }
-        Err((module, name, refusal)) => definitions.push((module, name, Verdict::Refused(refusal))),
+        Err(cyclic) => {
+            let (module, name, refusal) = *cyclic;
+            definitions.push((module, name, Verdict::Refused(refusal)));
+        }
     }
     let plain = checker.plain_types();
     Typed { definitions, plain }
@@ -135,12 +139,7 @@ fn body_names<'a>(definition: &'a OperatorDefinition<'a>, name: &str) -> bool {
     };
     let mut found = false;
     let mut visit = |at: At<'_, 'a>| -> Result<(), Refusal> {
-        let named = match &at.expr.kind {
-            ExprKind::Name(named) => Some(named),
-            ExprKind::Call { operator, .. } | ExprKind::MethodCall { operator, .. } => Some(operator),
-            _ => None,
-        };
-        if let Some(named) = named
+        if let Some(named) = named_in(at.expr)
             && !is_bound(at.binders, named)
             && named.as_plain().is_some_and(|plain| plain.text == name)
         {
@@ -152,11 +151,22 @@ fn body_names<'a>(definition: &'a OperatorDefinition<'a>, name: &str) -> bool {
     found || walked.is_err()
 }
 
+/// The name an expression reads, if it reads one by name.
+fn named_in<'e, 'a>(expr: &'e Expr<'a>) -> Option<&'e QualifiedName<'a>> {
+    if let ExprKind::Name(name) = &expr.kind {
+        return Some(name);
+    }
+    if let ExprKind::Call { operator, .. } | ExprKind::MethodCall { operator, .. } = &expr.kind {
+        return Some(operator);
+    }
+    None
+}
+
 /// A definition, by its module and name.
 type DefinitionAt<'a> = (usize, &'a str, &'a OperatorDefinition<'a>);
 
 /// Each definition after what it reads. A definition that reaches itself is refused, as Quint refuses it.
-fn reading_order<'a>(program: &Program<'a>) -> Result<Vec<DefinitionAt<'a>>, (usize, &'a str, Refusal)> {
+fn reading_order<'a>(program: &Program<'a>) -> Result<Vec<DefinitionAt<'a>>, Box<(usize, &'a str, Refusal)>> {
     let mut order = Vec::new();
     let mut state: BTreeMap<(usize, &'a str), bool> = BTreeMap::new();
     for (index, module) in program.modules.iter().enumerate() {
@@ -176,7 +186,7 @@ fn reading_order<'a>(program: &Program<'a>) -> Result<Vec<DefinitionAt<'a>>, (us
                             Some(false) => {
                                 let text = program.module(at).map_or("", |found| found.text);
                                 let refusal = Refusal::at(text, at_definition.span, Reason::Cyclic, at_name);
-                                return Err((at, at_name, refusal));
+                                return Err(Box::new((at, at_name, refusal)));
                             }
                             None => {
                                 state.insert((module_read, name_read), false);
@@ -184,7 +194,7 @@ fn reading_order<'a>(program: &Program<'a>) -> Result<Vec<DefinitionAt<'a>>, (us
                                 stack.push((module_read, name_read, definition_read, their_reads));
                             }
                         },
-                        Err(refusal) => return Err((at, at_name, refusal)),
+                        Err(refusal) => return Err(Box::new((at, at_name, refusal))),
                     },
                     None => {
                         state.insert((at, at_name), true);
@@ -210,12 +220,7 @@ fn reads_of<'a>(
     };
     let mut binders: Vec<&'a str> = parameter_names(definition).into_iter().flatten().collect();
     let mut visit = |at: At<'_, 'a>| -> Result<(), Refusal> {
-        let named = match &at.expr.kind {
-            ExprKind::Name(name) => Some(name),
-            ExprKind::Call { operator, .. } | ExprKind::MethodCall { operator, .. } => Some(operator),
-            _ => None,
-        };
-        if let Some(name) = named
+        if let Some(name) = named_in(at.expr)
             && !is_bound(at.binders, name)
             && let Some(Found::Definition { module: behind, definition: read }) = program.find_value(module, name)
         {
@@ -307,11 +312,14 @@ impl<'p, 'a> Checker<'p, 'a> {
         }
     }
 
-    fn deeper(&self, module: usize, span: Span, depth: DepthLeft) -> Types<Below> {
-        match depth.deeper() {
-            Ok(below) => Ok(below),
-            Err(reached) => self.refuse(module, span, reached),
-        }
+    fn limit_at(&self, module: usize, span: Span, reached: LimitReached) -> Refusal {
+        Refusal::plain(self.text_of(module), span, Reason::Limit(reached))
+    }
+
+    /// A limit reached where no one expression stands: at the module.
+    fn limit_in(&self, module: usize, reached: LimitReached) -> Refusal {
+        let span = self.program.module(module).map_or(Span { start: 0, end: 0 }, |found| found.module.span);
+        self.limit_at(module, span, reached)
     }
 
     /// What each library type is to Quint's tools, read with no type of its own.
@@ -353,7 +361,7 @@ impl<'p, 'a> Checker<'p, 'a> {
 
     /// The type a declared name stands for, with these arguments for its parameters.
     fn declared_type(&mut self, module: usize, name: &'a str, arguments: &[Ty], span: Span, depth: DepthLeft) -> Types<Ty> {
-        let below = self.deeper(module, span, depth)?;
+        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
         if arguments.is_empty()
             && let Some(known) = self.aliases.get(&(module, name))
         {
@@ -372,7 +380,7 @@ impl<'p, 'a> Checker<'p, 'a> {
             return self.refuse_named(module, span, Reason::Cyclic, name);
         }
         self.expanding.push((module, name));
-        let made = self.expand(module, name, declared, arguments, span, &below);
+        let made = self.expand(module, name, declared, arguments, span, below.child());
         self.expanding.pop();
         let made = made?;
         if arguments.is_empty() {
@@ -388,8 +396,9 @@ impl<'p, 'a> Checker<'p, 'a> {
         declared: TypeDeclared<'a>,
         arguments: &[Ty],
         span: Span,
-        below: &Below,
+        depth: DepthLeft,
     ) -> Types<Ty> {
+        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
         match declared {
             TypeDeclared::Abstract => Ok(Ty::Constant(name.to_string())),
             TypeDeclared::Alias { head, aliased } => {
@@ -403,12 +412,10 @@ impl<'p, 'a> Checker<'p, 'a> {
                     return self.refuse_named(module, target.span, Reason::UnknownType, target.text);
                 };
                 let made = self.declared_type(behind, target.text, &[], target.span, below.child())?;
-                Ok(match made {
-                    Ty::Nominal(kind @ (Nominal::Id | Nominal::ForeignId), None) => {
-                        Ty::Nominal(kind, Some(name.to_string()))
-                    }
-                    other => other,
-                })
+                if let Ty::Nominal(kind @ (Nominal::Id | Nominal::ForeignId), None) = made {
+                    return Ok(Ty::Nominal(kind, Some(name.to_string())));
+                }
+                Ok(made)
             }
             TypeDeclared::Sum { head, variants } => {
                 let mut held = self.parameters_of(module, head, arguments, span)?;
@@ -450,7 +457,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         held: &mut BTreeMap<&'a str, Ty>,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = self.deeper(module, ty.span, depth)?;
+        let below = depth.deeper().map_err(|reached| self.limit_at(module, ty.span, reached))?;
         Ok(match &ty.kind {
             TypeKind::Int => Ty::Int,
             TypeKind::Str => Ty::Str,
@@ -463,7 +470,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                     named
                 }
             },
-            TypeKind::Named(name) => self.named_type(module, name, &[], ty.span, &below)?,
+            TypeKind::Named(name) => self.named_type(module, name, &[], ty.span, below.child())?,
             TypeKind::Set(item) => Ty::Set(Box::new(self.annotation(module, item, held, below.child())?)),
             TypeKind::List(item) => Ty::List(Box::new(self.annotation(module, item, held, below.child())?)),
             TypeKind::Function { argument, result } => Ty::Map(
@@ -502,7 +509,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 for argument in arguments {
                     made.push(self.annotation(module, argument, held, below.child())?);
                 }
-                self.named_type(module, constructor, &made, ty.span, &below)?
+                self.named_type(module, constructor, &made, ty.span, below.child())?
             }
         })
     }
@@ -513,8 +520,9 @@ impl<'p, 'a> Checker<'p, 'a> {
         name: &QualifiedName<'a>,
         arguments: &[Ty],
         span: Span,
-        below: &Below,
+        depth: DepthLeft,
     ) -> Types<Ty> {
+        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
         let Some((behind, _)) = self.program.find_type(module, name) else {
             return self.refuse_named(module, span, Reason::UnknownType, name.last().text);
         };
@@ -586,7 +594,7 @@ impl<'p, 'a> Checker<'p, 'a> {
 
     /// What a fully typed definition's signature says, with no look at its body.
     fn signature_type(&mut self, module: usize, definition: &'a OperatorDefinition<'a>, depth: DepthLeft) -> Types<Ty> {
-        let below = self.deeper(module, definition.span, depth)?;
+        let below = depth.deeper().map_err(|reached| self.limit_at(module, definition.span, reached))?;
         let mut held = BTreeMap::new();
         match &definition.signature {
             Signature::Annotated { parameters, result } => {
@@ -614,7 +622,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         env: Env<'a>,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = self.deeper(module, definition.span, depth)?;
+        let below = depth.deeper().map_err(|reached| self.limit_at(module, definition.span, reached))?;
         let mut held = BTreeMap::new();
         let top_level = env.is_empty();
         let mut env = env;
@@ -666,7 +674,7 @@ impl<'p, 'a> Checker<'p, 'a> {
 
     fn infer(&mut self, module: usize, expr: &'a Expr<'a>, env: &mut Env<'a>, depth: DepthLeft) -> Types<Ty> {
         let span = expr.span;
-        let below = self.deeper(module, span, depth)?;
+        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
         match &expr.kind {
             ExprKind::Name(name) => self.name_type(module, name, env, span, &below),
             ExprKind::Integer(_) => Ok(Ty::Int),
@@ -674,12 +682,12 @@ impl<'p, 'a> Checker<'p, 'a> {
             ExprKind::Text(_) => Ok(Ty::Str),
             ExprKind::Call { operator, arguments } => {
                 let arguments: Vec<&'a Expr<'a>> = arguments.iter().collect();
-                self.infer_call(module, operator, &arguments, span, env, &below)
+                self.infer_call(module, operator, &arguments, span, env, below.child())
             }
             ExprKind::MethodCall { receiver, operator, arguments } => {
                 let mut all: Vec<&'a Expr<'a>> = vec![&**receiver];
                 all.extend(arguments.iter());
-                self.infer_call(module, operator, &all, span, env, &below)
+                self.infer_call(module, operator, &all, span, env, below.child())
             }
             ExprKind::Field { record, field } => {
                 let of = self.infer(module, record, env, below.child())?;
@@ -735,7 +743,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 }
                 Ok(Ty::Bool)
             }
-            ExprKind::Match { scrutinee, arms } => self.infer_match(module, scrutinee, arms, span, env, &below),
+            ExprKind::Match { scrutinee, arms } => self.infer_match(module, scrutinee, arms, span, env, below.child()),
             ExprKind::Unit => Ok(Ty::Tuple(Vec::new())),
             ExprKind::Tuple(items) => {
                 let mut made = Vec::new();
@@ -784,7 +792,7 @@ impl<'p, 'a> Checker<'p, 'a> {
             ExprKind::Let { definitions, body } => {
                 let bound = env.len();
                 for definition in definitions {
-                    self.infer_let(module, definition, env, &below)?;
+                    self.infer_let(module, definition, env, below.child())?;
                 }
                 let found = self.infer(module, body, env, below.child());
                 env.truncate(bound);
@@ -821,10 +829,11 @@ impl<'p, 'a> Checker<'p, 'a> {
         }
     }
 
-    fn infer_let(&mut self, module: usize, definition: &'a Definition<'a>, env: &mut Env<'a>, below: &Below) -> Types<()> {
+    fn infer_let(&mut self, module: usize, definition: &'a Definition<'a>, env: &mut Env<'a>, depth: DepthLeft) -> Types<()> {
+        let below = depth.deeper().map_err(|reached| self.limit_in(module, reached))?;
         // What a definition in front of an expression reads is read where its name is, and not otherwise.
         let outer = core::mem::take(&mut self.effects);
-        let done = self.infer_let_binding(module, definition, env, below);
+        let done = self.infer_let_binding(module, definition, env, below.child());
         let effects = core::mem::replace(&mut self.effects, outer);
         let bound = done?;
         for (name, ty) in bound {
@@ -838,8 +847,9 @@ impl<'p, 'a> Checker<'p, 'a> {
         module: usize,
         definition: &'a Definition<'a>,
         env: &mut Env<'a>,
-        below: &Below,
+        depth: DepthLeft,
     ) -> Types<Vec<(&'a str, Ty)>> {
+        let below = depth.deeper().map_err(|reached| self.limit_in(module, reached))?;
         match definition {
             Definition::Operator(inner) => {
                 let ty = self.definition_type(module, inner, env.clone(), below.child())?;
@@ -858,11 +868,11 @@ impl<'p, 'a> Checker<'p, 'a> {
                             }
                             types.push(ty);
                         }
-                        self.unify(module, taken_apart.span, &Ty::Tuple(types), &of, below)?;
+                        self.unify(module, taken_apart.span, &Ty::Tuple(types), &of, &below)?;
                     }
                     Pattern::Record(names) => {
                         for name in names {
-                            let ty = self.field_type(module, &of, name.text, name.span, below)?;
+                            let ty = self.field_type(module, &of, name.text, name.span, &below)?;
                             bound.push((name.text, ty));
                         }
                     }
@@ -908,10 +918,10 @@ impl<'p, 'a> Checker<'p, 'a> {
                 self.annotation(behind, annotation, &mut BTreeMap::new(), below.child())
             }
             Some(Found::Constructor { module: behind, constructor }) => {
-                self.constructor_type(behind, constructor, span, below)
+                self.constructor_type(behind, constructor, span, &below)
             }
             Some(Found::Definition { module: behind, definition }) => {
-                self.definition_use(module, behind, definition, name.last().text, span, below)
+                self.definition_use(module, behind, definition, name.last().text, span, &below)
             }
         }
     }
@@ -983,7 +993,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         let mut fields = BTreeMap::new();
         fields.insert(field.to_string(), held.clone());
         let tail = self.unifier.fresh_tail();
-        self.unify(module, span, of, &Ty::Record(Row { fields, tail }), below)?;
+        self.unify(module, span, of, &Ty::Record(Row { fields, tail }), &below)?;
         Ok(held)
     }
 
@@ -1003,8 +1013,9 @@ impl<'p, 'a> Checker<'p, 'a> {
         module: usize,
         arguments: &[&'a Expr<'a>],
         env: &mut Env<'a>,
-        below: &Below,
+        depth: DepthLeft,
     ) -> Types<Vec<Ty>> {
+        let below = depth.deeper().map_err(|reached| self.limit_in(module, reached))?;
         let mut types = Vec::new();
         for argument in arguments {
             types.push(self.infer(module, argument, env, below.child())?);
@@ -1019,16 +1030,17 @@ impl<'p, 'a> Checker<'p, 'a> {
         arguments: &[&'a Expr<'a>],
         span: Span,
         env: &mut Env<'a>,
-        below: &Below,
+        depth: DepthLeft,
     ) -> Types<Ty> {
+        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
         let plain = operator.as_plain().map(|plain| plain.text);
         let is_local = plain.is_some_and(|plain| env.iter().any(|bound| bound.name == plain));
         if let (Some(plain), false) = (plain, is_local)
             && is_builtin_form(plain)
         {
-            return self.infer_form(module, plain, arguments, span, env, below);
+            return self.infer_form(module, plain, arguments, span, env, below.child());
         }
-        let callee = self.name_type(module, operator, env, span, below)?;
+        let callee = self.name_type(module, operator, env, span, &below)?;
         let flows = if is_local { None } else { self.flows_of(module, operator) };
         let mut given = Vec::new();
         for (at, argument) in arguments.iter().enumerate() {
@@ -1042,7 +1054,7 @@ impl<'p, 'a> Checker<'p, 'a> {
             }
         }
         let result = self.unifier.fresh();
-        self.unify(module, span, &callee, &Ty::Oper(given, Box::new(result.clone())), below)?;
+        self.unify(module, span, &callee, &Ty::Oper(given, Box::new(result.clone())), &below)?;
         Ok(result)
     }
 
@@ -1054,14 +1066,15 @@ impl<'p, 'a> Checker<'p, 'a> {
         arguments: &[&'a Expr<'a>],
         span: Span,
         env: &mut Env<'a>,
-        below: &Below,
+        depth: DepthLeft,
     ) -> Types<Ty> {
-        let given = self.infer_arguments(module, arguments, env, below)?;
+        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
+        let given = self.infer_arguments(module, arguments, env, below.child())?;
         match form {
             "Set" | "List" => {
                 let item = self.unifier.fresh();
                 for ty in &given {
-                    self.unify(module, span, &item, ty, below)?;
+                    self.unify(module, span, &item, ty, &below)?;
                 }
                 let item = Box::new(item);
                 Ok(if form == "Set" { Ty::Set(item) } else { Ty::List(item) })
@@ -1069,28 +1082,28 @@ impl<'p, 'a> Checker<'p, 'a> {
             "Map" => {
                 let (key, value) = (self.unifier.fresh(), self.unifier.fresh());
                 for ty in &given {
-                    self.unify(module, span, &Ty::Tuple(vec![key.clone(), value.clone()]), ty, below)?;
+                    self.unify(module, span, &Ty::Tuple(vec![key.clone(), value.clone()]), ty, &below)?;
                 }
                 Ok(Ty::Map(Box::new(key), Box::new(value)))
             }
             "and" | "or" | "actionAll" | "actionAny" => {
                 for ty in &given {
-                    self.unify(module, span, &Ty::Bool, ty, below)?;
+                    self.unify(module, span, &Ty::Bool, ty, &below)?;
                 }
                 Ok(Ty::Bool)
             }
             "iff" | "implies" => match given.as_slice() {
                 [one, two] => {
-                    self.unify(module, span, &Ty::Bool, one, below)?;
-                    self.unify(module, span, &Ty::Bool, two, below)?;
+                    self.unify(module, span, &Ty::Bool, one, &below)?;
+                    self.unify(module, span, &Ty::Bool, two, &below)?;
                     Ok(Ty::Bool)
                 }
                 _ => self.refuse(module, span, Reason::WrongArgumentCount),
             },
             "ite" => match given.as_slice() {
                 [condition, then, otherwise] => {
-                    self.unify(module, span, &Ty::Bool, condition, below)?;
-                    self.unify(module, span, then, otherwise, below)?;
+                    self.unify(module, span, &Ty::Bool, condition, &below)?;
+                    self.unify(module, span, then, otherwise, &below)?;
                     Ok(then.clone())
                 }
                 _ => self.refuse(module, span, Reason::WrongArgumentCount),
@@ -1100,26 +1113,29 @@ impl<'p, 'a> Checker<'p, 'a> {
                 let mut items = Vec::new();
                 for ty in &given {
                     let item = self.unifier.fresh();
-                    self.unify(module, span, &Ty::Set(Box::new(item.clone())), ty, below)?;
+                    self.unify(module, span, &Ty::Set(Box::new(item.clone())), ty, &below)?;
                     items.push(item);
                 }
                 Ok(Ty::Set(Box::new(Ty::Tuple(items))))
             }
             "with" | "field" => {
-                let (of, label) = match (given.first(), arguments.get(1).map(|argument| &argument.kind)) {
-                    (Some(of), Some(ExprKind::Text(label))) => (of.clone(), label.text),
-                    _ => return self.refuse(module, span, Reason::FormNotTyped),
+                let Some(ExprKind::Text(label)) = arguments.get(1).map(|argument| &argument.kind) else {
+                    return self.refuse(module, span, Reason::FormNotTyped);
                 };
-                let held = self.field_type(module, &of, label, span, below)?;
+                let label = label.text;
+                let Some(of) = given.first().cloned() else {
+                    return self.refuse(module, span, Reason::FormNotTyped);
+                };
+                let held = self.field_type(module, &of, label, span, &below)?;
                 if form == "field" {
                     return Ok(held);
                 }
-                match given.get(2) {
-                    Some(value) => {
-                        self.unify(module, span, &held, value, below)?;
+                match given.as_slice() {
+                    [_, _, value] => {
+                        self.unify(module, span, &held, value, &below)?;
                         Ok(of)
                     }
-                    None => self.refuse(module, span, Reason::WrongArgumentCount),
+                    _ => self.refuse(module, span, Reason::WrongArgumentCount),
                 }
             }
             _ => self.refuse_named(module, span, Reason::FormNotTyped, form),
@@ -1153,18 +1169,18 @@ impl<'p, 'a> Checker<'p, 'a> {
             | BinaryOperator::Less
             | BinaryOperator::GreaterOrEqual
             | BinaryOperator::LessOrEqual => {
-                self.unify(module, span, left, right, below)?;
+                self.unify(module, span, left, right, &below)?;
                 let is_a_moment = matches!(
                     self.unifier.shallow(left),
                     Ty::Nominal(Nominal::Time | Nominal::Millis, _)
                 );
                 if !is_a_moment {
-                    self.unify(module, span, &Ty::Int, left, below)?;
+                    self.unify(module, span, &Ty::Int, left, &below)?;
                 }
                 Ok(Ty::Bool)
             }
             BinaryOperator::NotEqual | BinaryOperator::Equal => {
-                self.unify(module, span, left, right, below)?;
+                self.unify(module, span, left, right, &below)?;
                 Ok(Ty::Bool)
             }
             BinaryOperator::And
@@ -1186,8 +1202,9 @@ impl<'p, 'a> Checker<'p, 'a> {
         arms: &'a [MatchArm<'a>],
         span: Span,
         env: &mut Env<'a>,
-        below: &Below,
+        depth: DepthLeft,
     ) -> Types<Ty> {
+        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
         let of = self.infer(module, scrutinee, env, below.child())?;
         let result = self.unifier.fresh();
         let mut fields = BTreeMap::new();
@@ -1202,7 +1219,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                         env.push(Bound::plain(name.text, held.clone()));
                     }
                     if matches!(payload, ArmPayload::None) {
-                        self.unify(module, label.span, &Ty::Tuple(Vec::new()), &held, below)?;
+                        self.unify(module, label.span, &Ty::Tuple(Vec::new()), &held, &below)?;
                     }
                     if fields.insert(label.text.to_string(), held).is_some() {
                         env.truncate(bound);
@@ -1213,10 +1230,10 @@ impl<'p, 'a> Checker<'p, 'a> {
             let found = self.infer(module, &arm.body, env, below.child());
             env.truncate(bound);
             let found = found?;
-            self.unify(module, arm.body.span, &result, &found, below)?;
+            self.unify(module, arm.body.span, &result, &found, &below)?;
         }
         let tail = if has_wildcard { self.unifier.fresh_tail() } else { Tail::Closed };
-        self.unify(module, span, &of, &Ty::Sum(Row { fields, tail }), below)?;
+        self.unify(module, span, &of, &Ty::Sum(Row { fields, tail }), &below)?;
         Ok(result)
     }
 }

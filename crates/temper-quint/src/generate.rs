@@ -7,7 +7,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use temper_ir::limits::{Below, DepthLeft, RECURSION};
+use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_quint_parser::{Location, Span, Type, TypeKind};
 
 use crate::forms::{annotated, moves_of, parent_of, record_of};
@@ -73,7 +73,7 @@ fn refuse_missing<T>(module: &Indexed<'_>, named: &str) -> Result<T, Refusal> {
 }
 
 /// A stretch of text, as written.
-fn written<'a>(text: &'a str, span: Span) -> &'a str {
+fn written(text: &str, span: Span) -> &str {
     text.get(span.start..span.end).unwrap_or_default()
 }
 
@@ -157,12 +157,7 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
             out.push_str("    ");
             out.push_str(child.name);
             out.push_str("_rows: ");
-            out.push_str(child.name);
-            out.push_str("::");
-            out.push_str(child_wire);
-            out.push_str("Id -> ");
-            out.push_str(child.name);
-            out.push_str("::Row,\n");
+            out.extend([child.name, "::", child_wire, "Id -> ", child.name, "::Row,\n"]);
         }
         out.push_str("  }\n");
     }
@@ -224,13 +219,7 @@ fn write_template(
             out.push_str(table);
             out.push_str("_rows.get(id),\n");
             for child in children {
-                out.push_str("      ");
-                out.push_str(child.name);
-                out.push_str("_rows: children_of(");
-                out.push_str(child.name);
-                out.push_str("::");
-                out.push_str(child.name);
-                out.push_str("_rows, id),\n");
+                out.extend(["      ", child.name, "_rows: children_of(", child.name, "::", child.name, "_rows, id),\n"]);
             }
             out.push_str("    }\n");
             "v".to_string()
@@ -271,9 +260,7 @@ fn write_template(
             } else {
                 out.push_str(&view);
             }
-            out.push('.');
-            out.push_str(status);
-            out.push_str("),\n      ");
+            out.extend([".", status, "),\n      "]);
             out.push_str(name);
             out.push_str("_guard(");
             out.push_str(&view);
@@ -303,32 +290,13 @@ fn write_template(
     out.push_str(&call);
     out.push_str(".follow,\n");
     for child in children {
-        out.push_str("      ");
-        out.push_str(child.name);
-        out.push_str("::");
-        out.push_str(child.name);
-        out.push_str("_rows' = ");
+        out.extend(["      ", child.name, "::", child.name, "_rows' = "]);
         if has_view {
-            out.push_str("written_over(");
-            out.push_str(child.name);
-            out.push_str("::");
-            out.push_str(child.name);
-            out.push_str("_rows, ");
-            out.push_str(&call);
-            out.push_str(".next.");
-            out.push_str(child.name);
-            out.push_str("_rows),\n");
+            out.extend(["written_over(", child.name, "::", child.name, "_rows, ", &call, ".next.", child.name, "_rows),\n"]);
         } else {
-            out.push_str(child.name);
-            out.push_str("::");
-            out.push_str(child.name);
-            out.push_str("_rows,\n");
+            out.extend([child.name, "::", child.name, "_rows,\n"]);
         }
-        out.push_str("      ");
-        out.push_str(child.name);
-        out.push_str("::");
-        out.push_str(child.name);
-        out.push_str("_out' = [],\n");
+        out.extend(["      ", child.name, "::", child.name, "_out' = [],\n"]);
     }
     out.push_str("    }\n  }\n");
 }
@@ -372,33 +340,34 @@ fn write_move_pick(
     let parameter = module.definitions.get(apply.as_str()).and_then(|definition| annotated(definition));
     let input = parameter.as_ref().and_then(|(parameters, _)| parameters.iter().rev().nth(1).copied());
     out.push_str("      { ");
-    let mut literal = String::new();
-    match input.map(|ty| &ty.kind) {
-        Some(TypeKind::Named(named)) => {
-            let declared = program.find_type(index, named);
-            match declared {
-                Some((_, TypeDeclared::Alias { aliased, .. })) => match &aliased.kind {
-                    TypeKind::Record(row) => {
-                        literal.push_str("{ ");
-                        for field in &row.fields {
-                            out.push_str("nondet k_");
-                            out.push_str(field.label.text);
-                            out.push_str(" = oneOf(");
-                            out.push_str(&samples(program, index, &field.field_type, DepthLeft::of(RECURSION)));
-                            out.push_str(") ");
-                            literal.push_str(field.label.text);
-                            literal.push_str(": k_");
-                            literal.push_str(field.label.text);
-                            literal.push_str(", ");
-                        }
-                        literal.push('}');
-                    }
-                    _ => literal.push_str("Nothing"),
-                },
-                Some(_) | None => literal.push_str("Nothing"),
-            }
+    let mut literal = String::from("Nothing");
+    let named = input.and_then(|ty| match &ty.kind {
+        TypeKind::Named(named) => Some(named),
+        TypeKind::Int
+        | TypeKind::Str
+        | TypeKind::Bool
+        | TypeKind::Variable(_)
+        | TypeKind::Set(_)
+        | TypeKind::List(_)
+        | TypeKind::Function { .. }
+        | TypeKind::Operator { .. }
+        | TypeKind::Unit
+        | TypeKind::Tuple(_)
+        | TypeKind::Record(_)
+        | TypeKind::Application { .. } => None,
+    });
+    if let Some(named) = named
+        && let Some((_, TypeDeclared::Alias { aliased, .. })) = program.find_type(index, named)
+        && let TypeKind::Record(row) = &aliased.kind
+    {
+        literal = String::from("{ ");
+        for field in &row.fields {
+            out.extend(["nondet k_", field.label.text, " = oneOf("]);
+            out.push_str(&samples(program, index, &field.field_type, DepthLeft::of(RECURSION)));
+            out.push_str(") ");
+            literal.extend([field.label.text, ": k_", field.label.text, ", "]);
         }
-        Some(_) | None => literal.push_str("Nothing"),
+        literal.push('}');
     }
     out.push_str("do_");
     out.push_str(name);
@@ -427,7 +396,7 @@ fn samples(program: &Program<'_>, index: usize, ty: &Type<'_>, depth: DepthLeft)
         TypeKind::Function { .. } => String::from("Set(Map())"),
         TypeKind::Application { constructor, .. } if constructor.last().text == "Opt" => String::from("Set(None)"),
         TypeKind::Named(named) => match program.find_type(index, named) {
-            Some((behind, _)) => sample_of_name(program, behind, named.last().text, &below),
+            Some((behind, _)) => sample_of_name(program, behind, named.last().text, below.child()),
             None => String::from("Set()"),
         },
         TypeKind::Variable(_)
@@ -439,7 +408,10 @@ fn samples(program: &Program<'_>, index: usize, ty: &Type<'_>, depth: DepthLeft)
     }
 }
 
-fn sample_of_name(program: &Program<'_>, index: usize, name: &str, below: &Below) -> String {
+fn sample_of_name(program: &Program<'_>, index: usize, name: &str, depth: DepthLeft) -> String {
+    let Ok(below) = depth.deeper() else {
+        return String::from("Set()");
+    };
     let Some((behind, declared)) = program.find_plain_type(index, name) else {
         return String::from("Set()");
     };
@@ -457,10 +429,7 @@ fn sample_of_name(program: &Program<'_>, index: usize, name: &str, below: &Below
     }
     match declared {
         TypeDeclared::Alias { aliased, .. } => samples(program, behind, aliased, below.child()),
-        TypeDeclared::Bare { target, .. } => match below.child().deeper() {
-            Ok(further) => sample_of_name(program, behind, target.text, &further),
-            Err(_) => String::from("Set()"),
-        },
+        TypeDeclared::Bare { target, .. } => sample_of_name(program, behind, target.text, below.child()),
         TypeDeclared::Sum { variants, .. } => {
             let mut made = String::from("Set(");
             let mut first = true;
@@ -487,11 +456,7 @@ fn write_app_part(program: &Program<'_>, out: &mut String) {
         .collect();
     out.push_str("  var now: Time\n  action init: bool = all {\n    now' = wrapper_start,\n");
     for record in &records {
-        out.push_str("    ");
-        out.push_str(record.name);
-        out.push_str("::");
-        out.push_str(record.name);
-        out.push_str("_init,\n");
+        out.extend(["    ", record.name, "::", record.name, "_init,\n"]);
     }
     out.push_str("  }\n");
     out.push_str("  action step: bool = {\n    nondet principal = oneOf(wrapper_people)\n");
@@ -500,19 +465,11 @@ fn write_app_part(program: &Program<'_>, out: &mut String) {
     for moved in &records {
         let wire_name = record_of(moved).map_or("", |(wire_name, _)| wire_name);
         let children = children_of(program, wire_name);
-        out.push_str("        all {\n          ");
-        out.push_str(moved.name);
-        out.push_str("::");
-        out.push_str(moved.name);
-        out.push_str("_step(c),\n");
+        out.extend(["        all {\n          ", moved.name, "::", moved.name, "_step(c),\n"]);
         for other in &records {
             let takes_it = other.name == moved.name || children.iter().any(|child| child.name == other.name);
             if !takes_it {
-                out.push_str("          ");
-                out.push_str(other.name);
-                out.push_str("::");
-                out.push_str(other.name);
-                out.push_str("_keep,\n");
+                out.extend(["          ", other.name, "::", other.name, "_keep,\n"]);
             }
         }
         out.push_str("        },\n");

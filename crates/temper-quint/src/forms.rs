@@ -14,47 +14,46 @@ pub fn value_of<'a>(module: &Indexed<'a>, name: &str) -> Option<&'a Expr<'a>> {
 
 /// The items of a literal list: `[a, b]` or `List(a, b)`.
 pub fn list_items<'a>(expr: &'a Expr<'a>) -> Option<&'a [Expr<'a>]> {
-    match &expr.kind {
-        ExprKind::List(items) => Some(items),
-        ExprKind::Call { operator, arguments } if operator.as_plain().is_some_and(|plain| plain.text == "List") => {
-            Some(arguments)
-        }
-        _ => None,
+    if let ExprKind::List(items) = &expr.kind {
+        return Some(items);
     }
+    if let ExprKind::Call { operator, arguments } = &expr.kind
+        && operator.as_plain().is_some_and(|plain| plain.text == "List")
+    {
+        return Some(arguments);
+    }
+    None
 }
 
 /// One field of a literal record: `{ label: this }`.
 pub fn field_of<'a>(expr: &'a Expr<'a>, label: &str) -> Option<&'a Expr<'a>> {
-    match &expr.kind {
-        ExprKind::Record { spread: None, fields } => fields
-            .iter()
-            .find(|field| field.label.text == label)
-            .map(|field| &field.value),
-        _ => None,
-    }
+    let ExprKind::Record { spread: None, fields } = &expr.kind else {
+        return None;
+    };
+    fields.iter().find(|field| field.label.text == label).map(|field| &field.value)
 }
 
 /// Literal text.
 pub fn text_of<'a>(expr: &Expr<'a>) -> Option<&'a str> {
-    match &expr.kind {
-        ExprKind::Text(text) => Some(text.text),
-        _ => None,
+    if let ExprKind::Text(text) = &expr.kind {
+        return Some(text.text);
     }
+    None
 }
 
 /// A literal constructor: `Name`, or `Name(payload)`.
 pub fn constructor_of<'a>(expr: &'a Expr<'a>) -> Option<(&'a str, Option<&'a Expr<'a>>)> {
-    match &expr.kind {
-        ExprKind::Name(name) => name.as_plain().map(|plain| (plain.text, None)),
-        ExprKind::Call { operator, arguments } => {
-            let plain = operator.as_plain()?;
-            match arguments.as_slice() {
-                [payload] => Some((plain.text, Some(payload))),
-                _ => None,
-            }
-        }
-        _ => None,
+    if let ExprKind::Name(name) = &expr.kind {
+        return name.as_plain().map(|plain| (plain.text, None));
     }
+    let ExprKind::Call { operator, arguments } = &expr.kind else {
+        return None;
+    };
+    let plain = operator.as_plain()?;
+    let [payload] = arguments.as_slice() else {
+        return None;
+    };
+    Some((plain.text, Some(payload)))
 }
 
 /// The items of a literal list of literal text.

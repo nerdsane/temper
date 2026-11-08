@@ -1,8 +1,8 @@
 //! `temper-bundle`: what an author runs on a bundle's files, before proposing it.
 //!
 //! `temper-bundle generate <spec file>` writes the spec file's marked part. `temper-bundle load <directory>` puts the
-//! directory's files through the one loader and prints the bundle's hash or why it was refused. Exit 0 is
-//! a bundle taken, exit 1 one refused, and exit 2 a run that could not read its files.
+//! directory's files through the one loader and prints the bundle's hash or why it was refused. It exits 0 for
+//! a bundle taken and 1 for anything else, and its last line says which.
 
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
@@ -16,7 +16,7 @@ fn main() -> ExitCode {
         ["load", directory] => load_directory(directory),
         _ => {
             say("usage: temper-bundle generate <spec file> | temper-bundle load <directory>");
-            ExitCode::from(2)
+            ExitCode::FAILURE
         }
     }
 }
@@ -26,7 +26,7 @@ fn generate(file: &str) -> ExitCode {
         Ok(text) => text,
         Err(failure) => {
             say(&format!("could not run: {} ({})", failure.doing, failure.kind));
-            return ExitCode::from(2);
+            return ExitCode::FAILURE;
         }
     };
     match generate_marked_part(&text) {
@@ -34,12 +34,12 @@ fn generate(file: &str) -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(failure) => {
                 say(&format!("could not run: {} ({})", failure.doing, failure.kind));
-                ExitCode::from(2)
+                ExitCode::FAILURE
             }
         },
         Err(refusal) => {
             say(&format!("refused: {refusal:?}"));
-            ExitCode::from(1)
+            ExitCode::FAILURE
         }
     }
 }
@@ -49,7 +49,7 @@ fn load_directory(directory: &str) -> ExitCode {
         Ok(paths) => paths,
         Err(failure) => {
             say(&format!("could not run: {} ({})", failure.doing, failure.kind));
-            return ExitCode::from(2);
+            return ExitCode::FAILURE;
         }
     };
     let mut files = Vec::new();
@@ -58,7 +58,7 @@ fn load_directory(directory: &str) -> ExitCode {
             Ok(text) => files.push(BundleFile { path, text }),
             Err(failure) => {
                 say(&format!("could not run: {} ({})", failure.doing, failure.kind));
-                return ExitCode::from(2);
+                return ExitCode::FAILURE;
             }
         }
     }
@@ -72,7 +72,7 @@ fn load_directory(directory: &str) -> ExitCode {
         }
         Err(refusal) => {
             say(&format!("refused: {refusal:?}"));
-            ExitCode::from(1)
+            ExitCode::FAILURE
         }
     }
 }

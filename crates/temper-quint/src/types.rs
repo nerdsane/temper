@@ -262,7 +262,7 @@ impl Unifier {
                 self.unify(result_one, result_two, below.child())
             }
             (Ty::Record(first), Ty::Record(second)) | (Ty::Sum(first), Ty::Sum(second)) => {
-                self.unify_rows(first, second, below)
+                self.unify_rows(first, second, below.child())
             }
             (Ty::Nominal(first, said_one), Ty::Nominal(second, said_two))
                 if first == second && (said_one.is_none() || said_two.is_none() || said_one == said_two) =>
@@ -280,7 +280,8 @@ impl Unifier {
         }
     }
 
-    fn unify_rows(&mut self, one: &Row, two: &Row, below: temper_ir::limits::Below) -> Result<(), Clash> {
+    fn unify_rows(&mut self, one: &Row, two: &Row, depth: DepthLeft) -> Result<(), Clash> {
+        let below = depth.deeper()?;
         let (one, two) = (self.flat_row(one), self.flat_row(two));
         let mut only_one = BTreeMap::new();
         for (label, ty) in &one.fields {
@@ -356,8 +357,8 @@ impl Unifier {
                 }
                 Ty::Tuple(resolved)
             }
-            Ty::Record(row) => Ty::Record(self.resolve_row(&row, &below)?),
-            Ty::Sum(row) => Ty::Sum(self.resolve_row(&row, &below)?),
+            Ty::Record(row) => Ty::Record(self.resolve_row(&row, below.child())?),
+            Ty::Sum(row) => Ty::Sum(self.resolve_row(&row, below.child())?),
             Ty::Oper(arguments, result) => {
                 let mut resolved = Vec::new();
                 for argument in &arguments {
@@ -368,7 +369,8 @@ impl Unifier {
         })
     }
 
-    fn resolve_row(&self, row: &Row, below: &temper_ir::limits::Below) -> Result<Row, LimitReached> {
+    fn resolve_row(&self, row: &Row, depth: DepthLeft) -> Result<Row, LimitReached> {
+        let below = depth.deeper()?;
         let flat = self.flat_row(row);
         let mut fields = BTreeMap::new();
         for (label, ty) in &flat.fields {
@@ -397,8 +399,8 @@ pub fn generalize(ty: &Ty, depth: DepthLeft) -> Result<Ty, LimitReached> {
             }
             Ty::Tuple(general)
         }
-        Ty::Record(row) => Ty::Record(generalize_row(row, &below)?),
-        Ty::Sum(row) => Ty::Sum(generalize_row(row, &below)?),
+        Ty::Record(row) => Ty::Record(generalize_row(row, below.child())?),
+        Ty::Sum(row) => Ty::Sum(generalize_row(row, below.child())?),
         Ty::Oper(arguments, result) => {
             let mut general = Vec::new();
             for argument in arguments {
@@ -409,7 +411,8 @@ pub fn generalize(ty: &Ty, depth: DepthLeft) -> Result<Ty, LimitReached> {
     })
 }
 
-fn generalize_row(row: &Row, below: &temper_ir::limits::Below) -> Result<Row, LimitReached> {
+fn generalize_row(row: &Row, depth: DepthLeft) -> Result<Row, LimitReached> {
+        let below = depth.deeper()?;
     let mut fields = BTreeMap::new();
     for (label, field) in &row.fields {
         fields.insert(label.clone(), generalize(field, below.child())?);
@@ -507,7 +510,7 @@ pub fn show(ty: &Ty, plain: &BTreeMap<Nominal, Ty>, depth: DepthLeft) -> Result<
     Ok(out)
 }
 
-fn named_by_first_use<'n>(key: String, names: &'n mut BTreeMap<String, String>) -> &'n str {
+fn named_by_first_use(key: String, names: &mut BTreeMap<String, String>) -> &str {
     let next = names.len();
     names.entry(key).or_insert_with(|| {
         let mut name = String::from("v");
@@ -550,22 +553,22 @@ fn write_type(
         }
         Ty::Tuple(items) => {
             out.push('(');
-            write_list(items, plain, &below, names, out)?;
+            write_list(items, plain, below.child(), names, out)?;
             out.push(')');
         }
         Ty::Record(row) => {
             out.push('{');
-            write_row(row, plain, &below, names, out)?;
+            write_row(row, plain, below.child(), names, out)?;
             out.push('}');
         }
         Ty::Sum(row) => {
             out.push('<');
-            write_row(row, plain, &below, names, out)?;
+            write_row(row, plain, below.child(), names, out)?;
             out.push('>');
         }
         Ty::Oper(arguments, result) => {
             out.push('(');
-            write_list(arguments, plain, &below, names, out)?;
+            write_list(arguments, plain, below.child(), names, out)?;
             out.push_str(")=>");
             write_type(result, plain, below.child(), names, out)?;
         }
@@ -587,10 +590,11 @@ fn nominal_name(kind: Nominal) -> &'static str {
 fn write_list(
     items: &[Ty],
     plain: &BTreeMap<Nominal, Ty>,
-    below: &temper_ir::limits::Below,
+    depth: DepthLeft,
     names: &mut BTreeMap<String, String>,
     out: &mut String,
 ) -> Result<(), LimitReached> {
+        let below = depth.deeper()?;
     let mut first = true;
     for item in items {
         if !first {
@@ -605,10 +609,11 @@ fn write_list(
 fn write_row(
     row: &Row,
     plain: &BTreeMap<Nominal, Ty>,
-    below: &temper_ir::limits::Below,
+    depth: DepthLeft,
     names: &mut BTreeMap<String, String>,
     out: &mut String,
 ) -> Result<(), LimitReached> {
+        let below = depth.deeper()?;
     let mut first = true;
     for (label, ty) in &row.fields {
         if !first {
