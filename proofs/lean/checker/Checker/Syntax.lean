@@ -239,11 +239,18 @@ def valuesGrow (sig : Signature) (known : List Name) : List Name :=
 def datatypesWithValues (sig : Signature) : List Name :=
   Nat.repeat sig.valuesGrow sig.datatypes.length []
 
-/-- Whether this signature has a model. -/
+/-- Whether a list says no name twice. -/
+def noRepeats : List Name → Bool
+  | [] => true
+  | n :: ns => !ns.contains n && noRepeats ns
+
+/-- A signature the checker takes: one with a model, by `model_exists`, and no constructor said twice in a
+datatype, which cvc5 and Z3 refuse. A selector said twice can't be said here at all, as a field is its
+position, so what reads a question must refuse one, and `translate/proof_to_lean.py` and the Rust reader do. -/
 def wellFormed (sig : Signature) : Bool :=
   (sig.datatypes.all fun d =>
     !(sig.ctorsOf d.1).isEmpty && sig.datatypesWithValues.contains d.1 &&
-      (sig.ctorsOf d.1).all fun c => c.2.all sig.declared) &&
+      ((sig.ctorsOf d.1).all fun c => c.2.all sig.declared) && noRepeats (d.2.map (·.1))) &&
   sig.symbols.all fun s => s.2.1.all sig.declared && sig.declared s.2.2
 
 end Signature
