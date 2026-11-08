@@ -546,21 +546,33 @@ fn new_dir(path: PathBuf) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Where the pinned tools are on this machine: the same place `checks/43-small-checker` runs the solvers
-/// from, and for Verus and the toolchain what is installed.
+/// Where the pinned tools are on this machine. Whichever these find, the lock decides whether it is one.
 fn pinned_tools() -> Option<Vec<(&'static str, PathBuf)>> {
     let home = PathBuf::from(env::var_os("HOME")?);
-    let tools = home.join("dd/temper-v2-records/work/scratch/checker-design/proof-approach-1107/tools");
+    let solvers = home.join("opt/solvers");
+    let small_checker = home.join("dd/temper-v2-records/work/scratch/checker-design/proof-approach-1107/tools");
     let search_path = env::var_os("PATH")?;
-    let verus = env::split_paths(&search_path)
-        .map(|directory| directory.join("verus"))
-        .find(|file| file.is_file())?;
+    let on_path = |name: &str| env::split_paths(&search_path).map(|directory| directory.join(name)).collect::<Vec<_>>();
+    let first_file = |mut candidates: Vec<PathBuf>, name: &str| {
+        candidates.extend(on_path(name));
+        candidates.into_iter().find(|file| file.is_file())
+    };
+    let verus = "verus-0.2026.10.26/verus-x86-linux/verus";
     let rustc = Command::new("rustup").args(["which", "rustc"]).stdin(Stdio::null()).output().ok()?;
     let rustc = PathBuf::from(String::from_utf8_lossy(&rustc.stdout).trim());
     let found = vec![
-        ("cvc5", tools.join("dl/cvc5/cvc5-Linux-x86_64-static/bin/cvc5")),
-        ("z3", tools.join("z3/z3")),
-        ("verus", verus),
+        (
+            "cvc5",
+            first_file(
+                vec![solvers.join("cvc5"), small_checker.join("dl/cvc5/cvc5-Linux-x86_64-static/bin/cvc5")],
+                "cvc5",
+            )?,
+        ),
+        ("z3", first_file(vec![solvers.join("z3"), small_checker.join("z3/z3")], "z3")?),
+        (
+            "verus",
+            first_file(vec![home.join("opt").join(verus), home.join(".local/opt").join(verus)], "verus")?,
+        ),
         ("rustc", rustc),
     ];
     found.iter().all(|(_, path)| path.is_file()).then_some(found)
@@ -669,8 +681,7 @@ fn runs(debug: &Path, built: &Path) -> Result<Vec<String>> {
     link_tools(&tools, &pinned)?;
     let run = admission(&program, &told_right, &pinned, &[], &work)?;
     if run.said.contains("will not run") {
-        broken.push(format!("admission with the pinned tools would not run: {}", run.said.trim()));
-        return Ok(broken);
+        return Err(format!("admission would not run with what this machine holds: {}", run.said.trim()));
     }
     let written = files_under(Path::new(&store))?;
     let [(key, first)] = written.as_slice() else {
