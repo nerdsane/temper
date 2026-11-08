@@ -174,8 +174,11 @@ const V1_NAMES_EXACTLY: [&str; 3] = ["Deleted", "Owner", "Ref"];
 
 /// Names no app can declare, so the kernel keys on none an app chose by knowing them: the variants of the
 /// library's optional type, which `rename.rs` holds the skin refuses, and each record's two times, which the
-/// loader's field check refuses and `checks/49-ir-vocabulary` holds.
-const NO_APP_DECLARES: [&str; 4] = ["None", "Some", "created", "updated"];
+/// loader's field check refuses and `checks/49-ir-vocabulary` holds. And the names the kernel writes itself: what a
+/// kernel commit's action says, and the record type of an outside change with its two fields (Sesh, 8 November:
+/// "yes to scope handles and kernel names"). `checks/49-ir-vocabulary` holds that the loader refuses every name here.
+const NO_APP_DECLARES: [&str; 8] =
+    ["None", "Some", "blob", "change", "created", "kernel_commit", "kernel_outside_change", "updated"];
 
 /// What a call that compares does, by the method's name.
 const COMPARING: [&str; 18] = [
@@ -422,7 +425,7 @@ fn door(qualifier: &'static str, method: &str) -> Door {
 fn read_and_write_doors(mirs: &[Mir]) -> Doors {
     let mut doors = Doors {
         reads: vec![door("Txn", "get"), door("Txn", "list")],
-        writes: vec![door("Txn", "put"), door("Txn", "delete")],
+        writes: vec![door("Txn", "put"), door("Txn", "delete"), door("JournalWriter", "at")],
     };
     grow(mirs, &mut doors.reads);
     grow(mirs, &mut doors.writes);

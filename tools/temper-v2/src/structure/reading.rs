@@ -41,6 +41,8 @@ pub type Result<T> = std::result::Result<T, String>;
 pub struct Crate {
     pub name: String,
     pub dir: PathBuf,
+    /// The packages it links, past those only its tests or its build use.
+    pub dependencies: Vec<String>,
     class: Option<String>,
     may: Vec<String>,
 }
@@ -89,9 +91,13 @@ pub fn workspace() -> Result<Workspace> {
             .lines()
             .map(|line| line.split_whitespace().collect::<Vec<_>>())
             .find(|words| words.first() == Some(&"crate") && words.get(1) == Some(&name.as_str()));
+        let is_linked = |dep: &&Json| dep.get("kind").str().is_none();
+        let dependencies = package.get("dependencies").arr().iter().filter(is_linked);
+        let dependencies = dependencies.filter_map(|dep| dep.get("name").str()).map(str::to_string).collect();
         crates.push(Crate {
             name,
             dir,
+            dependencies,
             class: line
                 .as_ref()
                 .and_then(|words| words.get(2))

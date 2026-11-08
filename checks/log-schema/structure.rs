@@ -3,17 +3,20 @@
 //! it is imported as, under the settings this writes for itself.
 //!
 //! - An actor's rows: the only writes to one are the commit line, in the machine's file, and the read models'
-//!   one line, in theirs, which stores what `rows_of` gives a commit and so what folding the log gives. Nothing
-//!   may take the runtime's transaction whole.
+//!   one line, in theirs, which stores what `rows_of` gives a commit and so what folding the log gives. The
+//!   journal writer writes a row of its own form, so nothing may call it, and nothing may take the runtime's
+//!   transaction whole.
 //! - The host's one row writer is the seam's `put` and writes what it is given.
-//! - Files: only admission's verdict store and its solvers' scratch, and an author's bundle tool, which runs on
-//!   the author's own files, write through the I/O crate, each in the one file named below. The I/O crate's own
-//!   writers are the two it has.
+//! - Files: only admission's verdict store and its solvers' scratch write through the I/O crate, each in the one
+//!   file named below. The I/O crate's own writers are the two it has: every way it has of writing a file sits in
+//!   one of those two functions, and each has a caller, so one renamed, or a third beside them, is found.
 //!
 //! What this can't see: bytes sent out through the egress door's client, which is door traffic to clippy and
 //! reaches whatever store a destination names (S-DOOR-01 holds the door); a read model that is not in rows; a
 //! store a future crate writes by a path these settings don't name; what a name in a pinned line is bound to,
-//! so a local `commit` or `rows_of` above one passes; and what one of the named files writes.
+//! so a local `commit` or `rows_of` above one passes; what one of the named files writes; and a path nothing
+//! may call that was renamed, since a path that resolves to nothing says nothing, which is why what must have
+//! a caller is named below.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check could
 //! not run, as in `reading.rs`.
@@ -21,6 +24,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
+use std::ops::Range;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
@@ -29,10 +33,11 @@ use std::process::{Command, ExitCode, Stdio};
 mod reading;
 
 use reading::json::Json;
-use reading::{Result, finish, workspace};
+use reading::{Result, closer, finish, scan, workspace};
 
 const REFUSED_CALL: &str = "clippy::disallowed_methods";
 const ROW_WRITE: &str = "temper_kernel::Txn::put";
+const JOURNAL_WRITER: &str = "temper_kernel::journal::JournalWriter::at";
 const RUNTIME_ROW_WRITE: &str = "temperd_execution::actor::Ctx::put";
 const RUNTIME_TRANSACTION: &str = "temperd_execution::actor::Ctx::with";
 const DURABLE_FILE: &str = "temper_io::write_durably";
@@ -47,6 +52,11 @@ const IO_WRITERS: [(&str, usize); 7] = [
     ("std::fs::File::create_new", 0),
     ("std::fs::hard_link", 0),
 ];
+/// The functions of the I/O crate's own file that every call in `IO_WRITERS` must sit in.
+const IO_WRITER_FUNCTIONS: [&str; 2] = ["write_text", "write_durably"];
+/// The paths that must have a caller, beside the commit line. A path the settings name and nothing resolves to
+/// says nothing, so without this a writer renamed and called from anywhere would pass.
+const MUST_BE_FOUND: [&str; 3] = [PLAIN_FILE, DURABLE_FILE, RUNTIME_ROW_WRITE];
 const COMMIT_FILE: &str = "crates/temper-kernel/src/commit.rs";
 /// The one line that appends to an actor's log, wherever in that file it stands: this commit's row at this
 /// commit's position. It takes both from the record, so it can write nothing else.
@@ -56,14 +66,15 @@ const READ_MODELS_FILE: &str = "crates/temper-kernel/src/read_models.rs";
 /// commit. It takes key and value from that fold, so it can write nothing else. No read model is kept in rows
 /// yet, so unlike the commit line this one need not be there.
 const READ_MODELS_LINE: &str = "rows_of(commit).iter().try_for_each(|(key, value)| txn.put(key, value))";
+const JOURNAL_FILE: &str = "crates/temper-kernel/src/journal.rs";
+const JOURNAL_LINE: &str = "self.txn.put(self.row, &view.encoded())";
 const HOST_FILE: &str = "crates/temper-host/src/lib.rs";
 const HOST_LINE: &str = "self.ctx.put(key, value).map_err(MachineError)";
 const IO_FILE: &str = "crates/temper-io/src/lib.rs";
 /// The files that may write a file through the I/O crate.
-const FILE_WRITERS: [&str; 3] = [
+const FILE_WRITERS: [&str; 2] = [
     "crates/temper-admission/src/store.rs",
     "crates/temper-admission/src/solvers.rs",
-    "crates/temper-bundle/src/bin/temper_bundle.rs",
 ];
 
 fn main() -> ExitCode {
@@ -95,13 +106,14 @@ fn check() -> Result<Vec<String>> {
         match call.path.as_str() {
             ROW_WRITE if in_file(COMMIT_FILE) && line == COMMIT_LINE => commit_lines += 1,
             ROW_WRITE if in_file(READ_MODELS_FILE) && line == READ_MODELS_LINE => {}
+            ROW_WRITE if in_file(JOURNAL_FILE) && line == JOURNAL_LINE => {}
             ROW_WRITE => broken.push(format!(
                 "{at}: an actor's rows hold its log and its read models, so this is a second journal: put the fact \
                  in the commit, and derive any row of it in `rows_of` in {READ_MODELS_FILE}, which stores it by \
                  `{READ_MODELS_LINE}` and no other line"
             )),
             RUNTIME_ROW_WRITE if in_file(HOST_FILE) && line == HOST_LINE => {}
-            RUNTIME_ROW_WRITE | RUNTIME_TRANSACTION => broken.push(format!(
+            JOURNAL_WRITER | RUNTIME_ROW_WRITE | RUNTIME_TRANSACTION => broken.push(format!(
                 "{at}: this writes an actor's rows in a form of its own, beside the commit"
             )),
             DURABLE_FILE | PLAIN_FILE => {
@@ -112,15 +124,31 @@ fn check() -> Result<Vec<String>> {
                 }
             }
             path => match io_writes.get_mut(path) {
-                Some(count) if in_file(IO_FILE) => *count += 1,
+                Some(count) if in_file(IO_FILE) => {
+                    *count += 1;
+                    if !in_an_io_writer(&text, call.line) {
+                        broken.push(format!(
+                            "{at}: this is outside {IO_WRITER_FUNCTIONS:?}, the I/O crate's only writers: another \
+                             way to write a file is another store"
+                        ));
+                    }
+                }
                 _ => broken.push(format!("{at}: only the I/O crate writes a file")),
             },
         }
     }
-    if commit_lines == 0 {
+    if commit_lines != 1 {
         broken.push(format!(
-            "{COMMIT_FILE} has no `{COMMIT_LINE}`, so nothing here says what appends to a log"
+            "{COMMIT_FILE} has `{COMMIT_LINE}` {commit_lines} times, and one line says what appends to a log"
         ));
+    }
+    for path in MUST_BE_FOUND {
+        if !found.iter().any(|call| call.path == path) {
+            broken.push(format!(
+                "nothing calls {path}, so this check no longer sees that writer: under another name, it could be \
+                 called from anywhere"
+            ));
+        }
     }
     for (path, most) in IO_WRITERS {
         let count = io_writes.get(path).copied().unwrap_or_default();
@@ -134,12 +162,30 @@ fn check() -> Result<Vec<String>> {
     Ok(broken)
 }
 
+/// Whether this line of the I/O crate's file sits in the body of one of its writers. Clippy says which line a
+/// call is on, and the tool's scanner, which no comment or string can fool, says what encloses that line.
+fn in_an_io_writer(text: &str, line: usize) -> bool {
+    let above: Vec<&str> = text.lines().take(line.saturating_sub(1)).collect();
+    let at = scan(&above.join("\n")).tokens.len();
+    let tokens = scan(text).tokens;
+    let mut bodies = IO_WRITER_FUNCTIONS.iter().filter_map(|function| body_of(&tokens, function));
+    bodies.any(|body| body.contains(&at))
+}
+
+/// Which tokens are the body of the function of this name.
+fn body_of(tokens: &[String], function: &str) -> Option<Range<usize>> {
+    let named = tokens.windows(2).position(|pair| pair[0] == "fn" && pair[1] == function)?;
+    let open = named + tokens[named..].iter().position(|token| token == "{")?;
+    Some(open..closer(tokens, open)?)
+}
+
 /// Every call of the paths above in these crates. A forced level stays whatever a crate says, and every other
 /// lint is capped below an error, since what they find is `checks/20-lint`'s. A crate that does not build is
 /// no finding.
 fn refused_calls(root: &Path, crates: &[String], built: &Path) -> Result<Vec<Found>> {
     let mut paths = vec![
         ROW_WRITE,
+        JOURNAL_WRITER,
         RUNTIME_ROW_WRITE,
         RUNTIME_TRANSACTION,
         DURABLE_FILE,

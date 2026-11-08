@@ -1,5 +1,6 @@
-//! What the telemetry and log writers take: typed views, in which a secret is its handle (S-DOOR-09). The
-//! journal is the commit line, whose typed record names a secret the same way, by its handle.
+//! What the journal, telemetry and log writers take: typed views, in which a secret is its handle
+//! (S-DOOR-09). The journal a move reaches is the commit line, whose typed record names a secret the same
+//! way, by its handle.
 //!
 //! A writer takes a [`View`] and nothing else, so no text or bytes reach one. A view's words are written
 //! in the code, and its fields are typed. This crate can't name the secret type, which sits above it in
@@ -31,7 +32,7 @@ pub struct View<'a> {
 }
 
 impl View<'_> {
-    /// The bytes a writer that sends bytes sends: each word as bytes are in the IR's encoding, and the
+    /// The bytes a writer that keeps bytes keeps: each word as bytes are in the IR's encoding, and the
     /// count of fields before them.
     pub fn encoded(&self) -> Vec<u8> {
         let mut out = Vec::new();
@@ -77,7 +78,7 @@ impl fmt::Display for View<'_> {
     }
 }
 
-/// A telemetry or log writer.
+/// A journal, telemetry or log writer.
 pub trait ViewWriter {
     type Failed;
     fn write(&mut self, view: &View<'_>) -> Result<(), Self::Failed>;
