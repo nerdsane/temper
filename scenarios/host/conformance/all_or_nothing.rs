@@ -31,7 +31,7 @@ impl Scenario for AllOrNothing {
             Event::Started { actor, .. } if actor == DOOMED_ACTOR => {
                 return Err("a message sent by a failed run reached its actor".to_owned());
             }
-            Event::Answered { body, .. } if body.starts_with(b"add") => self.answered += 1,
+            Event::Answered { body, .. } if !body.starts_with(b"fail") => self.answered += 1,
             Event::NotAnswered { body, may_have_run, .. } if body.starts_with(b"fail") => {
                 self.failed.extend(request_id(body));
                 self.failures_heard += u64::from(!*may_have_run);
@@ -122,7 +122,7 @@ pub fn run(seed: u64) -> Ending {
         timers_ran: 0,
     };
     let options = Options {
-        steps: 5_000,
+        steps: 8_000,
         ..Options::default()
     };
     let (sim, failure) = run_seed::<Sample>(seed, options, &mut checks);

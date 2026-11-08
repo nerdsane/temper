@@ -73,7 +73,7 @@ pub mod faults {
         FaultKind::DiskFull,
         FaultKind::ClockSkew,
     ];
-    const SEEDS: u64 = 16;
+    const SEEDS: u64 = 24;
 
     struct Load(Writes);
     impl Scenario for Load {

@@ -1,12 +1,13 @@
 //! covers = ["C-09"]
 //! route = "dst"
 //!
-//! The hook runs on every transition, inside each node, and sees what lasts one transition.
+//! The hook runs on every transition, inside each node, and sees what lasts for a moment.
 //!
-//! An actor breaks a rule in one commit and heals it in the next. The script holds that state open for
-//! exactly one transition, many times over, and each must be seen. Beside it the check counts: every
-//! transition the harness took must reach the hook, once per node up. Then a run under faults must end
-//! on the same rule, since a hook's error ends a run as a failure.
+//! An actor breaks a rule in one commit and heals it in the next. A database can be read only between
+//! one handler's commit and the start of the next, and the script keeps that to the two transitions it
+//! must be: the commit, and the first of its reports. Both must be seen, many times over.
+//! Beside it the check counts: every transition the harness took must reach the hook, once per node up.
+//! Then a run under faults must end on the same rule, since a hook's error ends a run as a failure.
 use crate::Ending;
 use crate::workload::{Writes, run_seed};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
@@ -14,8 +15,9 @@ use temper_sim::{Failure, NodeView, Options, Request, Scenario, Schedule, Sim, S
 
 const BROKEN: &[u8] = b"broken";
 const ACTOR: &str = "a";
-/// How many moments a run holds, each of one transition.
+/// How many moments a run holds, and how many transitions each lasts.
 const MOMENTS: usize = 8;
+const TRANSITIONS_IN_A_MOMENT: usize = 2;
 
 /// Every commit flips the broken row.
 #[derive(Debug, Default)]
@@ -72,8 +74,8 @@ impl Scenario for Moments {
     }
 }
 
-/// Node 1 runs requests one after another, with no other step between a commit and the report that
-/// starts the next run, so what a commit shows lasts one transition.
+/// Node 1 runs requests one after another, with no other step between a commit and the reports that
+/// start the next run, so what a commit shows lasts for as short as it can.
 fn moments(seed: u64, checks: &mut Moments) -> Result<Sim<Flicker>, Failure> {
     let options = Options {
         faults: vec![],
@@ -89,7 +91,7 @@ fn moments(seed: u64, checks: &mut Moments) -> Result<Sim<Flicker>, Failure> {
             break;
         };
         sim.apply(Step::Work(1, work), checks)?;
-        sim.apply(Step::Report(1, work), checks)?;
+        sim.drive(checks, |step| *step == Step::Report(1, work), |_| false)?;
     }
     Ok(sim)
 }
@@ -120,12 +122,11 @@ pub fn run(seed: u64) -> Ending {
     if let Some(gap) = checks.gap {
         return Ending::failed(trace, gap);
     }
-    if checks.seen_at.len() != MOMENTS {
+    if checks.seen_at.len() != MOMENTS * TRANSITIONS_IN_A_MOMENT {
         return Ending::failed(
             trace,
             format!(
-                "of {MOMENTS} moments of one transition the hook saw {}: {:?}",
-                checks.seen_at.len(),
+                "of {MOMENTS} moments of {TRANSITIONS_IN_A_MOMENT} transitions each, the hook saw these transitions: {:?}",
                 checks.seen_at
             ),
         );

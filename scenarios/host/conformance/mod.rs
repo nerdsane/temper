@@ -7,6 +7,7 @@ mod all_or_nothing;
 mod answered_writes_are_in_every_later_restore;
 mod any_node_reaches_the_holder;
 mod barrier_can_tell_a_node_can_no_longer_reply;
+mod corrupted_disk_keeps_answered_writes;
 mod drain_hands_actors_off;
 mod idle_actor_unloads_and_comes_back;
 mod known_failing_facts_still_fail;
@@ -113,9 +114,17 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         scenario: "timer_is_delivered_while_set",
         run: timer_is_delivered_while_set::run,
         fact: "a timer is delivered at least once while set, even on an unloaded actor",
-        seed: 53,
+        seed: 36,
         fails_with: "never ran",
-        description: "a wake loops back to the scanner's node, and a route from a refused load reaches nobody, so a timer of an actor another node's owner record names waits",
+        description: "on some seeds: a wake loops back to the scanner's node and a route from a refused load reaches nobody, so a timer of an actor whose owner record names another live node never runs",
+    },
+    KnownFailing {
+        scenario: "corrupted_disk_keeps_answered_writes",
+        run: corrupted_disk_keeps_answered_writes::run,
+        fact: "every answered write is in every later restore, on a disk that returns what no one wrote",
+        seed: 35,
+        fails_with: "without write",
+        description: "on some seeds: a byte changed on a node's disk goes unnoticed, and a later restore lacks a write that was answered",
     },
     KnownFailing {
         scenario: "lost_ownership_is_signalled",

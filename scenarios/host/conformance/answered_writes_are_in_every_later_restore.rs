@@ -8,7 +8,7 @@ use crate::Ending;
 use crate::sample::{Sample, ids, request, request_id};
 use crate::workload::{Writes, ending, run_seed};
 use std::collections::BTreeMap;
-use temper_sim::{Event, Options, Request, Scenario, Schedule, Step, World};
+use temper_sim::{Event, FaultKind, Options, Request, Scenario, Schedule, Step, World};
 
 #[derive(Default)]
 struct Answered {
@@ -78,13 +78,18 @@ impl Scenario for Survive {
 }
 
 pub fn run(seed: u64) -> Ending {
-    let mut checks = Survive {
-        writes: Some(Writes::new()),
-        answered: Answered::default(),
-    };
     let options = Options {
         steps: 5_000,
         ..Options::default()
+    };
+    under(seed, options, None)
+}
+
+/// The fact under these faults, with this kind of fault having to land.
+pub fn under(seed: u64, options: Options, must_land: Option<FaultKind>) -> Ending {
+    let mut checks = Survive {
+        writes: Some(Writes::new()),
+        answered: Answered::default(),
     };
     let (mut sim, failure) = run_seed::<Sample>(seed, options, &mut checks);
     if failure.is_some() {
@@ -107,8 +112,11 @@ pub fn run(seed: u64) -> Ending {
         actors,
         next: 1_000_000,
     });
-    let result = if checks.answered.answered.is_empty() {
-        Err("no write was answered: nothing tested".to_owned())
+    let landed = must_land.is_none_or(|kind| sim.landed().contains_key(&kind));
+    let result = if checks.answered.answered.is_empty() || !landed {
+        Err(format!(
+            "{must_land:?} landed {landed}, and no write was answered: nothing tested"
+        ))
     } else if checks.answered.checked == 0 {
         Err("no restore looked for an answered write".to_owned())
     } else {
