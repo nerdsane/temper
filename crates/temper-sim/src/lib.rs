@@ -1324,10 +1324,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         }
     }
     fn take(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        // Red: no step reaches the harness yet, so no transition has ever happened.
-        if self.transitions == 0 {
-            return Ok(());
-        }
         let step = self.crash_as_planted(step);
         self.note_step(&step);
         self.trace.absorb(&step);
