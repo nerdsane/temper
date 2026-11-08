@@ -174,7 +174,8 @@ impl Scenario for FixedList {
             let Ok(Some(rows)) = node.rows(&actor, LOG_PREFIX) else {
                 continue;
             };
-            let commits: Result<Vec<CommitRecord>, _> = rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect();
+            let commits: Result<Vec<CommitRecord>, _> =
+                rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect();
             let commits = commits.map_err(|why| format!("a row of {actor}'s log does not read: {why:?}"))?;
             let mut still = vec![];
             for (position, index) in std::mem::take(&mut self.unread) {
@@ -221,7 +222,10 @@ fn moves_of(lines: &[Line], table: &TransitionTable) -> Vec<(usize, Move)> {
     let mut moves = vec![];
     for (index, line) in lines.iter().enumerate() {
         let action = name(&line.action);
-        let schema = table.app().action(&action).map_or(&no_input, |declared| &declared.input);
+        let schema = table
+            .app()
+            .action(&action)
+            .map_or(&no_input, |declared| &declared.input);
         if let Ok(input) = schema.check_request(&line.input, &server) {
             moves.push((
                 index,

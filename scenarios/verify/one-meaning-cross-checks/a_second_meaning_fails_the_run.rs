@@ -5,7 +5,9 @@
 //! Here the program serves a spec that means something else than the one the terms read, one line apart, and the
 //! invariant must fail the run: once for a next record, a decrement that stops at 0, and once for a decision, a guard
 //! that refuses what the other reading applies.
-use super::fixture::{EveryMoveCompared, SPEC, app_of, both_readings, compared, parted, run_app, serving, start_counting};
+use super::fixture::{
+    EveryMoveCompared, SPEC, app_of, both_readings, compared, parted, run_app, serving, start_counting,
+};
 use crate::Ending;
 use crate::workload::folded;
 use std::fmt::Debug;
@@ -94,7 +96,9 @@ pub fn run(seed: u64) -> Ending {
     if !decision_caught {
         return Ending::failed(
             trace,
-            format!("a guard only one reading has went uncaught over {SEEDS} seeds from {seed}, {read_two} moves compared"),
+            format!(
+                "a guard only one reading has went uncaught over {SEEDS} seeds from {seed}, {read_two} moves compared"
+            ),
         );
     }
     Ending::passed(trace)
