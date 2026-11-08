@@ -183,6 +183,8 @@ pub enum Reason {
     FollowOnNotLiteral,
     /// A move value that names no action, or an input that is not a literal record.
     MoveValueNotLiteral,
+    /// An action is lower-case, and the move value that names it capitalised.
+    MoveNotLowerCase,
     /// The move's own id read other than as a child's parent.
     OwnIdRead,
     /// The whole input read as a value, and not one key.
