@@ -4,7 +4,7 @@
 //! A timer's firing is taken from the very table its row is in, so the row can't say a commit set it. So
 //! a firing is held against what was seen here: the settings that showed after a rollback, and did not
 //! show when that run began.
-use crate::Event;
+use crate::{Event, Plant};
 use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::Row;
 use temperd_dst::{Cluster, Step};
@@ -45,7 +45,7 @@ impl Runs {
     }
     /// What shows before a step runs and not after it: a commit on its way, and what a rollback left
     /// before the next run can begin.
-    pub fn before_step<A: Actor>(&mut self, step: &Step, cluster: &Cluster<A>, taken_as_failed: bool) -> Vec<Event> {
+    pub fn before_step<A: Actor>(&mut self, step: &Step, cluster: &Cluster<A>, plant: Option<Plant>) -> Vec<Event> {
         let event = match *step {
             Step::Work(node, work) => self.committing(node, work, cluster),
             Step::Report(node, work) => match cluster.report_on_its_way(node, work) {
@@ -56,7 +56,7 @@ impl Runs {
                     }
                     None
                 }
-                Some(Done::Committed { .. }) if !taken_as_failed => {
+                Some(Done::Committed { .. }) if !self.taken_as_failed(node, work, plant) => {
                     self.open.remove(&(node, work));
                     None
                 }
@@ -66,6 +66,16 @@ impl Runs {
             _ => None,
         };
         event.into_iter().collect()
+    }
+    /// Whether a plant reads this run's commit as a rollback.
+    fn taken_as_failed(&self, node: u64, work: u64, plant: Option<Plant>) -> bool {
+        match plant {
+            Some(Plant::RunsTakenAsFailed) => true,
+            Some(Plant::TimerRunsTakenAsFailed) => {
+                self.open.get(&(node, work)).is_some_and(|open| open.request.is_none())
+            }
+            _ => false,
+        }
     }
     /// A run has begun when its node says so, with nothing written yet.
     pub fn after_step<A: Actor>(&mut self, said: &[(u64, Output)], cluster: &Cluster<A>) {

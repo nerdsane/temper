@@ -28,7 +28,7 @@ use temper_step::TransitionTable;
 use super::properties::what_breaks_each;
 use super::simulator::{show_event, show_world};
 use super::{Hyp, Library, Sighting, Simulator, registered};
-use crate::{Event, Failure, FaultKind, Options, Plant, Request, Scenario, Schedule, Sim, World};
+use crate::{Event, Failure, FaultKind, NodeView, Options, Peek, Plant, Request, Scenario, Schedule, Sim, World};
 
 /// Seeds to run. Every one must boot and keep every property.
 const SEEDS: u64 = 64;
@@ -80,6 +80,30 @@ impl ActorMachine for TimersOnly {
     }
     fn on_timer(&mut self, _: &DueTimer, _: &mut impl Txn) -> Result<(), MachineError> {
         Ok(())
+    }
+}
+
+/// An actor whose requests only set timers and whose timers write, so a timer run has a row to leave.
+#[derive(Debug, Default)]
+struct WritesInItsTimers;
+impl ActorMachine for WritesInItsTimers {
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        TimersOnly.handle(request, txn)
+    }
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        txn.put(format!("row/{}", timer.name).as_bytes(), b"1")
+    }
+}
+
+/// An actor whose every timer run fails, so each has a real rollback and a library run after it.
+#[derive(Debug, Default)]
+struct TimersFail;
+impl ActorMachine for TimersFail {
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        TimersOnly.handle(request, txn)
+    }
+    fn on_timer(&mut self, timer: &DueTimer, _: &mut impl Txn) -> Result<(), MachineError> {
+        Err(MachineError(format!("timer {} fails", timer.name)))
     }
 }
 
@@ -252,45 +276,62 @@ fn as_it_was(event: &Event) -> Vec<Event> {
     vec![event.clone()]
 }
 
-/// Beside a holder's work, the same work on another node.
-fn on_a_second_node(event: &Event) -> Vec<Event> {
+/// Beside a holder's work this route shows, the same work changed.
+fn beside(event: &Event, route: fn(&Event) -> bool, change: fn(&mut u64, &mut u64)) -> Vec<Event> {
     let mut shown = as_it_was(event);
-    if let Event::Started {
-        node,
-        actor,
-        epoch,
-        body,
-    } = event
-    {
-        shown.push(Event::Started {
-            node: node + 1,
-            actor: actor.clone(),
-            epoch: *epoch,
-            body: body.clone(),
-        });
+    if route(event) {
+        let mut changed = event.clone();
+        if let Event::Started { node, epoch, .. }
+        | Event::Finished { node, epoch, .. }
+        | Event::Restored { node, epoch, .. } = &mut changed
+        {
+            change(node, epoch);
+        }
+        shown.push(changed);
     }
     shown
 }
 
-/// Beside a holder's work, the same work under the next epoch, which the real owner record has not named.
-fn under_the_next_epoch(event: &Event) -> Vec<Event> {
-    let mut shown = as_it_was(event);
-    if let Event::Started {
-        node,
-        actor,
-        epoch,
-        body,
-    } = event
-    {
-        shown.push(Event::Started {
-            node: *node,
-            actor: actor.clone(),
-            epoch: epoch + 1,
-            body: body.clone(),
-        });
-    }
-    shown
+fn a_message_run_starts(event: &Event) -> bool {
+    matches!(event, Event::Started { .. })
 }
+
+/// A run no message started has no `Started`, so its end is the first the library hears of its holder.
+fn a_timer_run_ends(event: &Event) -> bool {
+    matches!(event, Event::Finished { body: None, .. })
+}
+
+fn a_restore_ends(event: &Event) -> bool {
+    matches!(event, Event::Restored { .. })
+}
+
+fn on_a_second_node(node: &mut u64, _: &mut u64) {
+    *node += 1;
+}
+
+/// The next epoch, which the real owner record has not named.
+fn under_the_next_epoch(_: &mut u64, epoch: &mut u64) {
+    *epoch += 1;
+}
+
+/// How a run shows a holder's work, by what shows it, with a doctor for each way to change that work.
+const HOLDER_ROUTES: [(&str, Doctor, Doctor); 3] = [
+    (
+        "a message run's start",
+        |event| beside(event, a_message_run_starts, on_a_second_node),
+        |event| beside(event, a_message_run_starts, under_the_next_epoch),
+    ),
+    (
+        "a timer run's end",
+        |event| beside(event, a_timer_run_ends, on_a_second_node),
+        |event| beside(event, a_timer_run_ends, under_the_next_epoch),
+    ),
+    (
+        "a restore",
+        |event| beside(event, a_restore_ends, on_a_second_node),
+        |event| beside(event, a_restore_ends, under_the_next_epoch),
+    ),
+];
 
 /// After a run only a replaced holder finished, the reply the fence kept back.
 fn answered_though_replaced(event: &Event) -> Vec<Event> {
@@ -337,6 +378,11 @@ struct GuestListening {
     doctor: Doctor,
     /// Says its own failure on every rollback it hears of.
     says_at_a_rollback: bool,
+    /// Says its own failure, in each of its world's checks, once a node has a place for an actor that
+    /// has an owner record, which is what the library's own look at a world reads.
+    says_of_a_world: bool,
+    /// It did, which only a transition whose events the library let through can reach.
+    said_of_a_world: bool,
     hyp: Library<Hyp<Vec<u8>>>,
 }
 impl GuestListening {
@@ -346,6 +392,8 @@ impl GuestListening {
             body: |number| number.to_string().into_bytes(),
             doctor: as_it_was,
             says_at_a_rollback: false,
+            says_of_a_world: false,
+            said_of_a_world: false,
             hyp: Library::ready(Hyp::over(Vec::new())),
         }
     }
@@ -366,6 +414,13 @@ impl GuestListening {
         }
         guest
     }
+    fn say_of_a_world(&mut self, a_record_shows: bool) -> Result<(), String> {
+        if self.says_of_a_world && a_record_shows {
+            self.said_of_a_world = true;
+            return Err(SCENARIO_SAYS.to_owned());
+        }
+        Ok(())
+    }
 }
 impl Scenario for GuestListening {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
@@ -384,10 +439,20 @@ impl Scenario for GuestListening {
         }
         Ok(())
     }
+    fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
+        self.say_of_a_world(an_owner_record_shows(node))
+    }
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
         show_world(&mut self.hyp, world);
-        Ok(())
+        self.say_of_a_world(world.nodes().iter().any(an_owner_record_shows))
     }
+}
+
+/// This node has a place for an actor that has an owner record.
+fn an_owner_record_shows(node: &NodeView<'_>) -> bool {
+    node.actors()
+        .iter()
+        .any(|actor| node.cluster.owner_epoch(actor).is_some())
 }
 
 fn records_ahead() -> [Sighting<'static>; ACTORS.len()] {
@@ -471,6 +536,7 @@ pub fn run() -> Report {
     a_broken_property_fails_a_run_only_in_the_simulator(&mut report);
     the_kernels_machine_keeps_and_shows_every_write(&mut report);
     every_property_breaks_on_a_real_run(&mut report);
+    a_rollback_and_a_library_run_are_judged(&mut report);
     the_library_decides_before_a_scenario(&mut report);
     report
 }
@@ -628,8 +694,9 @@ fn breaks<M: ActorMachine + Default + Send + 'static>(
     })
 }
 
-/// Every property on the list breaks on a real run, by the route every run takes from the runtime to a
-/// sighting. A judge that only ever saw hand-written sightings says nothing of that route.
+/// Every property on the list breaks on a real run, by each route a run takes from the runtime to its
+/// sighting. A judge that only ever saw hand-written sightings says nothing of a route, and a case that
+/// breaks it by one route says nothing of the others.
 fn every_property_breaks_on_a_real_run(report: &mut Report) {
     let new = GuestListening::new;
     let moves = GuestListening::with_moves;
@@ -637,6 +704,10 @@ fn every_property_breaks_on_a_real_run(report: &mut Report) {
     let plain = Options::default();
     let plant = Options {
         plant: Some(Plant::RunsTakenAsFailed),
+        ..Options::default()
+    };
+    let timer_runs_plant = Options {
+        plant: Some(Plant::TimerRunsTakenAsFailed),
         ..Options::default()
     };
     let mut broke = BTreeSet::new();
@@ -650,20 +721,22 @@ fn every_property_breaks_on_a_real_run(report: &mut Report) {
                 .push(format!("{property} never broke on a real run: {how}"));
         }
     };
-    case(
-        "each_epoch_of_an_actor_has_one_holder",
-        "real holders with another node beside them",
-        &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(on_a_second_node)),
-    );
+    for (route, second_node, next_epoch) in HOLDER_ROUTES {
+        case(
+            "each_epoch_of_an_actor_has_one_holder",
+            &format!("{route} with another node beside it"),
+            &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(second_node)),
+        );
+        case(
+            "no_holder_runs_ahead_of_the_owner_record",
+            &format!("{route} under an epoch past the real record"),
+            &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(next_epoch)),
+        );
+    }
     case(
         "owner_epoch_never_goes_back",
         "real owner records after one no run can reach",
         &|p| breaks::<WritesAndTimers>(p, &plain, GuestListening::told_of_the_records_ahead),
-    );
-    case(
-        "no_holder_runs_ahead_of_the_owner_record",
-        "real work under an epoch past the real record",
-        &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(under_the_next_epoch)),
     );
     case(
         "a_reply_comes_only_from_a_current_holder",
@@ -699,6 +772,11 @@ fn every_property_breaks_on_a_real_run(report: &mut Report) {
         &|p| breaks::<WritesAndTimers>(p, &plant, new),
     );
     case(
+        "a_failed_run_leaves_nothing",
+        "a timer run's rows read as a rollback left them",
+        &|p| breaks::<WritesInItsTimers>(p, &timer_runs_plant, new),
+    );
+    case(
         "a_message_comes_only_from_a_current_holder",
         "a real message with its sender's end unheard",
         &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(no_run_finished)),
@@ -713,9 +791,46 @@ fn every_property_breaks_on_a_real_run(report: &mut Report) {
     }
 }
 
+/// A real rollback undoes what its run wrote, and a library run has no author code, so no machine can make
+/// either leave anything for a property to call broken. That each is read at all shows in how often the
+/// property that judges a rollback speaks: a run has real rollbacks, and the same seed with library runs
+/// read as rollbacks too, which changes nothing of what it does, has more.
+fn a_rollback_and_a_library_run_are_judged(report: &mut Report) {
+    let judged = |seed: u64, plant: Option<Plant>| {
+        let mut guest = GuestListening::new();
+        let options = Options {
+            plant,
+            ..Options::default()
+        };
+        // The run may end on its own library: all that counts is what hyp heard up to there.
+        drop(run_seed::<TimersFail>(seed, options, &[], &mut guest));
+        let frames = read_frames(guest.hyp.backend().socket(), &mut Vec::new());
+        frames.heard.get("a_failed_run_leaves_nothing").copied().unwrap_or(0)
+    };
+    let (mut a_real_rollback_read, mut a_library_run_read) = (false, false);
+    for seed in 0..SEEDS {
+        let real = judged(seed, None);
+        a_real_rollback_read |= real > 0;
+        a_library_run_read |= judged(seed, Some(Plant::TimerRunsTakenAsFailed)) > real;
+        if a_real_rollback_read && a_library_run_read {
+            break;
+        }
+    }
+    if !a_real_rollback_read {
+        report.broken.push("no real rollback of a run was judged".to_owned());
+    }
+    if !a_library_run_read {
+        report
+            .broken
+            .push("no library run read as failed was judged".to_owned());
+    }
+}
+
 /// What a scenario says of a transition comes second to what the library says of it, so a scenario's own
-/// copy of a property can't decide. A rollback is one event for both, with nothing before it to judge.
+/// copy of a property can't decide. A check has two halves, and each is held to it apart: an event, and
+/// a look at the world.
 fn the_library_decides_before_a_scenario(report: &mut Report) {
+    // A rollback is one event for both, with nothing before it to judge.
     let options = Options {
         plant: Some(Plant::RunsTakenAsFailed),
         ..Options::default()
@@ -733,6 +848,22 @@ fn the_library_decides_before_a_scenario(report: &mut Report) {
         Ok(_) => report
             .broken
             .push("a run of commits read as rollbacks went to its end".to_owned()),
+    }
+    // Told of owner records no run can reach, the library calls the first real one it reads broken, and a
+    // claim's record shows in a world before any holder's event shows it. The scenario speaks there too.
+    let mut guest = GuestListening {
+        says_of_a_world: true,
+        ..GuestListening::new()
+    };
+    match run_seed::<WritesAndTimers>(0, Options::default(), &records_ahead(), &mut guest) {
+        Err(failure) if guest.said_of_a_world && failure.message.starts_with("owner_epoch_never_goes_back ") => {}
+        Err(failure) => report.broken.push(format!(
+            "the library did not decide before a scenario in a look at the world, and the run said: {}",
+            failure.message
+        )),
+        Ok(_) => report
+            .broken
+            .push("a run told of owner records ahead of it went to its end".to_owned()),
     }
 }
 

@@ -203,6 +203,9 @@ pub enum Plant {
     /// Every commit is read as the rollback of a failed run, so what it wrote and the timers it set read
     /// as what a failed run left, which the assertion library must call broken.
     RunsTakenAsFailed,
+    /// Only a run no message started, a timer's or a library run, is read so. What a request set then
+    /// reads as set, so its timer can come due and be that run.
+    TimerRunsTakenAsFailed,
 }
 impl Debug for Plant {
     /// By name. A derive would print the function's address, which differs on every run.
@@ -214,6 +217,7 @@ impl Debug for Plant {
             Self::CrashesReturnedAsErrors(_) => "CrashesReturnedAsErrors",
             Self::LastingFaultsOffWhileANodeIsDown => "LastingFaultsOffWhileANodeIsDown",
             Self::RunsTakenAsFailed => "RunsTakenAsFailed",
+            Self::TimerRunsTakenAsFailed => "TimerRunsTakenAsFailed",
         })
     }
 }
@@ -1774,8 +1778,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         let up = self.options.nodes.iter().copied().filter(|n| self.cluster.booted(*n));
         let up: Vec<u64> = up.collect();
         let before = recording::before_step(&step, &self.cluster);
-        let taken_as_failed = matches!(self.options.plant, Some(Plant::RunsTakenAsFailed));
-        let transactions = self.runs.before_step(&step, &self.cluster, taken_as_failed);
+        let transactions = self.runs.before_step(&step, &self.cluster, self.options.plant);
         let ran = self.cluster.step(step);
         for node in up.into_iter().filter(|n| !self.cluster.booted(*n)) {
             self.deaths += 1;

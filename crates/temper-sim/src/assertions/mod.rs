@@ -12,6 +12,9 @@
 //! Every run of the simulator evaluates the whole list on every transition, whatever its scenario, and
 //! the library decides before the scenario does. So each property is held to break on a real run too: the
 //! simulator's own route from a run to a sighting is part of what it promises.
+//!
+//! A scenario's checks are its own code, so "written once" is held only of this list: a scenario may
+//! still copy a property, and that check's header says so.
 
 mod hyp;
 mod properties;
