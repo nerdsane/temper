@@ -8,8 +8,8 @@
 # does, the agent's proof above whose acceptance it cites, and the question handed in with that
 # acceptance, its own or this one, or its own held as another checker would hold it. A real acceptance must
 # still count for nothing here. A lemma-refused line names a proof in refused/, the question it tries to prove,
-# and a lemma's proof and question that the checker must refuse: a bad signature in a lemma must count for
-# nothing either, and the proof can't then hold it.
+# a lemma's proof and question that the checker must refuse, and why: a question it can't read must count for
+# nothing as a lemma either, and the proof can't then hold it.
 #
 # question                            cvc5    checker  kind     reach          assumes          verdict
 counter_stays_in_bound                unsat   accepts  safety   one-actor      only-the-kernel  proven
@@ -121,7 +121,7 @@ lemma-not-held a_lemma_read_from_a_question_it_did_not_prove at_least_one no_num
 lemma-not-held a_lemma_read_over_other_declarations three_numbers_can_differ three_truths_cannot_differ its-own-question
 lemma-not-held another_checkers_lemma_is_no_lemma another_checkers_lemma no_number_is_both another-checkers
 refused a_constructor_repeats_a_selector_to_prove_false a_constructor_repeats_a_selector Term
-lemma-refused a_rule_proven_through_that_helper a_rule_with_a_model a_helper_repeats_a_selector a_helper_repeats_a_selector
+lemma-refused a_rule_proven_through_that_helper a_rule_with_a_model a_helper_repeats_a_selector a_helper_repeats_a_selector Term
 refused a_selector_of_two_sorts_anyway                a_selector_of_two_sorts Term
 refused a_selector_in_two_constructors_anyway         a_selector_in_two_constructors Term
 refused a_constructor_said_twice_anyway               a_constructor_said_twice Term
@@ -139,3 +139,24 @@ refused a_datatype_named_as_a_builtin_anyway          a_datatype_named_as_a_buil
 refused a_binder_named_true_anyway                    a_binder_named_true ReservedName
 refused holds_a_witness_anyway                        holds_a_witness Unsupported
 refused a_fact_that_is_no_formula_anyway              a_fact_that_is_no_formula Term
+refused a_binder_quoted_true_anyway                   a_binder_quoted_true Unsupported
+refused a_binder_quoted_as_the_constant_anyway        a_binder_quoted_as_the_constant Unsupported
+refused a_fact_inside_a_quoted_name_anyway            a_fact_inside_a_quoted_name Unsupported
+refused a_fact_spaced_by_what_no_solver_spaces_anyway a_fact_spaced_by_what_no_solver_spaces Unsupported
+refused a_selector_said_plain_and_quoted_anyway       a_selector_said_plain_and_quoted Unsupported
+refused a_selector_in_two_constructors_quoted_anyway  a_selector_in_two_constructors_quoted Unsupported
+refused a_constructor_said_plain_and_quoted_anyway    a_constructor_said_plain_and_quoted Unsupported
+refused a_sort_named_bool_quoted_anyway               a_sort_named_bool_quoted Unsupported
+refused a_constant_declared_twice_anyway              a_constant_declared_twice Term
+refused a_datatype_declared_twice_anyway              a_datatype_declared_twice Term
+refused a_word_that_is_no_symbol_anyway               a_word_that_is_no_symbol Unsupported
+refused a_name_past_a_number_is_no_symbol_anyway      a_name_past_a_number_is_no_symbol Unsupported
+refused a_numeral_with_a_leading_zero_anyway          a_numeral_with_a_leading_zero Unsupported
+refused a_constant_named_let_anyway                   a_constant_named_let ReservedName
+refused a_constant_named_as_anyway                    a_constant_named_as ReservedName
+refused a_call_of_nothing_anyway                      a_call_of_nothing Unsupported
+refused a_function_hidden_by_a_binder_anyway          a_function_hidden_by_a_binder Unsupported
+refused a_tester_of_what_a_binder_hides_anyway        a_tester_of_what_a_binder_hides Unsupported
+refused a_tester_only_the_proof_language_writes_anyway a_tester_only_the_proof_language_writes Unsupported
+refused a_sort_a_solver_holds_for_itself_anyway       a_sort_a_solver_holds_for_itself ReservedName
+lemma-refused a_rule_proven_through_a_quoted_binder a_rule_with_a_model a_binder_quoted_true_anyway a_binder_quoted_true Unsupported
