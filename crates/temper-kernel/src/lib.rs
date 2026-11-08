@@ -25,6 +25,8 @@ pub mod seal;
 
 use alloc::{string::String, vec::Vec};
 
+use crate::scope::{InputError, RunningScope};
+
 /// Why a machine or its transaction could not go on. The run's changes roll back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MachineError(pub String);
@@ -78,6 +80,9 @@ impl<M: ActorMachine + Default + Send + 'static> MakesMachine for M {
 
 /// Decide and fold for one actor.
 pub trait ActorMachine {
+    /// Told, before it starts, the scope the host minted from the name the runtime holds this actor under
+    /// (S-TENANT-01), or why that name is in no scope. A machine that keeps nothing by scope needs nothing.
+    fn runs_in(&mut self, _running: Result<RunningScope, InputError>) {}
     /// Runs before this holder serves anything, with what a restore gave it.
     fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
         Ok(())

@@ -116,6 +116,23 @@ pub fn mint_running(runtime_name: &str) -> Result<RunningScope, InputError> {
     }))
 }
 
+/// The handle of a tenant whose id its create-tenant move has just drawn. No actor of that scope runs yet, so no
+/// name can come to the door. Only that move calls this, and only with the id it drew, never a value a request
+/// or a record supplies.
+pub(crate) fn mint_drawn_tenant(tenant: TenantId) -> ScopeHandle<TenantScope> {
+    ScopeHandle {
+        scope: TenantScope::new(tenant),
+    }
+}
+
+/// The handle of an app whose id its create-app move has just drawn in this tenant's platform log. Only that move
+/// calls this, and only with the id it drew.
+pub(crate) fn mint_drawn_app(tenant: &ScopeHandle<TenantScope>, app: AppId) -> ScopeHandle<AppScope> {
+    ScopeHandle {
+        scope: AppScope::new(tenant.scope, app),
+    }
+}
+
 /// An id's bits, only from the one text that writes them, so one scope has one name.
 pub(crate) fn id_bits(text: &str) -> Option<u128> {
     let bits = u128::from_str_radix(text, 16).ok()?;
