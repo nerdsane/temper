@@ -412,13 +412,12 @@ fn is_private(address: IpAddr) -> bool {
     }
 }
 
-/// Loopback, private, link-local, and the two ranges a host treats the same way: this network, and the shared
-/// space of a carrier's or a cloud's own network.
+/// Loopback, private, link-local, and the two ranges a host treats the same way: 0.0.0.0/8, this network, and
+/// 100.64.0.0/10, the shared space of a carrier's or a cloud's own network.
 fn is_private_v4(v4: Ipv4Addr) -> bool {
-    match v4.octets() {
-        [0x00, ..] | [0x64, 0x40..=0x7f, ..] => true,
-        _ => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
-    }
+    let [first, second, ..] = v4.octets();
+    let unrouted = first == 0 || (first ^ 0x64 == 0 && second >> 6 == 1);
+    unrouted || v4.is_loopback() || v4.is_private() || v4.is_link_local()
 }
 
 /// The IPv4 address this one writes: mapped, compatible, NAT64 or 6to4.
