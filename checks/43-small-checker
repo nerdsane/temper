@@ -10,14 +10,14 @@
 # route = "proven"
 set -uo pipefail
 
-# The pinned solver set, with the proof checkers and the calculus that ship beside it, kept beside Verus. The
-# gate passes on no variable, so it reads the one place; a run by hand on another machine can say another.
-tools="${TEMPER_V2_PROOF_TOOLS:-$HOME/opt/proof-tools}"
-cvc5="$tools/dl/cvc5/cvc5-Linux-x86_64-static/bin/cvc5"
-z3="$tools/z3/z3"
-ethos="$tools/dl/ethos/ethos"
-logos="$tools/src/logos/.lake/build/bin/logos"
-calculus="$tools/src/cvc5-1.4.2/proofs/eo/cpc/Cpc.eo"
+# The pinned solver set, with the proof checkers and the calculus that ship beside it, as each workspace
+# keeps them.
+tools="$HOME/opt/solvers"
+cvc5="$tools/cvc5"
+z3="$tools/z3"
+ethos="$tools/ethos"
+logos="$tools/logos"
+calculus="$tools/cpc/Cpc.eo"
 verus="$(command -v verus || true)"
 for tool in "$cvc5" "$z3" "$ethos" "$logos" "$verus"; do
     if [ ! -x "$tool" ]; then
