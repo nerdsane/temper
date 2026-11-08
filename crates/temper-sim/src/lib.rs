@@ -33,6 +33,8 @@ use recording::Recording;
 pub use temper_host::Hosted;
 use temper_kernel::commit::MoveRequest;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, read_outcome, write_outcome};
+use temper_kernel::platform::CLUSTER_LOG;
+use temper_kernel::scope::mint_running;
 use temper_kernel::{MakesMachine, Row};
 pub use temperd_dst::exec::JobKind;
 use temperd_dst::exec::{ExecTuning, Op};
@@ -90,9 +92,14 @@ const CREEPS: u64 = 4;
 /// name goes under this on its way to the runtime and comes off on its way back.
 const RUN_APP: &str = "t00000000000000000000000000000001-a00000000000000000000000000000001-";
 
-/// The name the runtime holds a scenario's actor under.
+/// The name the runtime holds a scenario's actor under. One the kernel wrote goes as it is, as does the
+/// cluster's log, which is in no scope, so a scenario can reach a tenant's platform log.
 fn runtime_name(actor: &str) -> String {
-    format!("{RUN_APP}{actor}")
+    if actor == CLUSTER_LOG || mint_running(actor).is_ok() {
+        actor.to_owned()
+    } else {
+        format!("{RUN_APP}{actor}")
+    }
 }
 
 /// The name a scenario knows a runtime's actor by.

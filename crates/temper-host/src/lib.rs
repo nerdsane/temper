@@ -8,6 +8,7 @@ use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
+use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{InputError, RunningScope};
 
 use crate::scope::{name_under, running_scope};
@@ -31,10 +32,15 @@ impl<'a> HandlerTxn<'a> {
         Self { ctx, scope, now_ms }
     }
 
-    /// This move's handle, which every read and write of the actor's state passes first. The runtime's
-    /// context is that actor's one database, so a handle has nothing to choose once it is passed.
-    fn handle(&self) -> Result<&RunningScope, MachineError> {
-        self.scope.as_ref().map_err(|why| MachineError::from(*why))
+    /// What every read and write of the actor's state passes first: this move's handle, since the runtime's
+    /// context is that actor's one database and there is nothing more for a handle to choose. The cluster's own
+    /// log is the one actor in no scope, since no tenant or app owns it (S-LOG-11), and any other name the door
+    /// refused reaches nothing.
+    fn handle(&self) -> Result<(), MachineError> {
+        match &self.scope {
+            Err(why) if self.ctx.actor() != CLUSTER_LOG => Err(MachineError::from(*why)),
+            _ => Ok(()),
+        }
     }
 }
 

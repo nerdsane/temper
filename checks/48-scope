@@ -52,8 +52,10 @@ exit 0
 //! only with the handle minted for its move, from the name the runtime holds the actor under, and a machine
 //! reaches state only through `Txn`. Every state op starts at the handle and a send's bare name stays under it.
 //! A handler's `ctx` goes nowhere else, nothing else in a kernel crate names `Ctx` or is an `Actor`, and an
-//! activation stops at a name the door refused, so such an actor serves nothing. No kernel code outside the two
-//! scope files builds a scope from values, which is the Rust form of the model's `scope_handle_from_the_request`.
+//! activation stops at a name the door refused, so such an actor serves nothing. The cluster's own log is the one
+//! exception: it holds no tenant's or app's state (S-LOG-11), and its name is one the door refuses. No kernel code
+//! outside the two scope files builds a scope from values, which is the Rust form of the model's
+//! `scope_handle_from_the_request`.
 //!
 //! A key's id comes from a handle too. It holds its scope's prefix privately, every way of making one but the
 //! read-back takes a handle and writes the prefix from it, and the read-back is `pub(crate)`, named only by the
@@ -278,7 +280,10 @@ const TXN_FNS: [(&str, &str); 2] = [
         "new",
         "let now_ms = Now :: sample ( ) . wall_ms ; let scope = running_scope ( ctx ) ; Self { ctx , scope , now_ms }",
     ),
-    ("handle", "self . scope . as_ref ( ) . map_err ( | why | MachineError :: from ( * why ) )"),
+    (
+        "handle",
+        "match & self . scope { Err ( why ) if self . ctx . actor ( ) ! = CLUSTER_LOG = > Err ( MachineError :: from ( * why ) ) , _ = > Ok ( ( ) ) , }",
+    ),
 ];
 const SEAM_HEADER: &str = "Txn for HandlerTxn < >";
 /// What in the seam is no read or write of the actor's state, and the send, which goes through the handle by name.
@@ -1655,6 +1660,7 @@ const RUNS: &str = r#"
 use std::collections::BTreeSet;
 
 use temper_kernel::keys::{KeyId, TenantKey};
+use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{
     ActorId, ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap, TenantScope, mint_running,
 };
@@ -1786,8 +1792,11 @@ fn prefixes_keep_apart(say: &mut dyn FnMut(String)) {
     }
 }
 
-/// What the kernel did not write is no name.
+/// What the kernel did not write is no name, the cluster's log included, which is in no scope.
 fn bad_names_refused(say: &mut dyn FnMut(String)) {
+    if mint_running(CLUSTER_LOG).is_ok() {
+        say(format!("the door takes {CLUSTER_LOG:?}, the one log in no scope, so what the host lets past it is a scope's"));
+    }
     let zero = "0".repeat(32);
     let hex = format!("{:032x}", 0xabc_def_u128);
     let upper = hex.to_uppercase();
