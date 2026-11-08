@@ -1,7 +1,8 @@
 //! A small actor for the simulator's own scenarios. It lives only here.
 //!
 //! A request is one line of text. `add 7` writes two rows, which only ever exist together.
-//! `read` lists what it finds. `fail 7` does what `add` does, then sets a timer, sends a message and
+//! `read` lists what it finds, and `epoch` says its holder's epoch. `relay 7 x` does what `add` does
+//! and sends `x` an `add 7`. `fail 7` does what `add` does, then sets a timer, sends a message and
 //! returns an error, so none of it may ever show. `timer t 5000 2 1` sets timer `t` due in 5 s, with
 //! 2 retries, whose first run fails. `cancel t` cancels it. A run of a timer writes `fired/<name>`.
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
@@ -69,6 +70,14 @@ impl ActorMachine for Sample {
                 seen(txn)
             }
             Some("read") => seen(txn),
+            Some("epoch") => Ok(txn.epoch().to_string().into_bytes()),
+            Some("relay") => {
+                let id = number(1)?;
+                put_both(txn, id)?;
+                let to = words.get(2).ok_or_else(|| err("a relay has a target"))?;
+                txn.send(to, id, self::request("add", id));
+                seen(txn)
+            }
             Some("fail") => {
                 let id = number(1)?;
                 put_both(txn, id)?;

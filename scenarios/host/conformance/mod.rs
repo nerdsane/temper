@@ -4,16 +4,28 @@ use crate::Entry;
 
 mod all_or_nothing;
 mod answered_writes_are_in_every_later_restore;
+mod barrier_can_tell_a_node_can_no_longer_reply;
 mod lost_node_actors_are_taken_over;
-mod one_handler_at_a_time;
-mod replaced_holder_work_stays_invisible;
+mod one_handler_at_a_time_per_node;
+mod replaced_holder_late_write_may_return;
+mod replaced_holder_reply_and_sends_never_leave;
+mod restore_after_first_snapshot_excludes_replaced_work;
+mod scripted;
 mod timer_give_up_is_recorded;
 mod timer_is_delivered_while_set;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
-        name: "one_handler_at_a_time",
-        run: one_handler_at_a_time::run,
+        name: "one_handler_at_a_time_per_node",
+        run: one_handler_at_a_time_per_node::run,
+    },
+    Entry {
+        name: "replaced_holder_reply_and_sends_never_leave",
+        run: replaced_holder_reply_and_sends_never_leave::run,
+    },
+    Entry {
+        name: "replaced_holder_late_write_may_return",
+        run: replaced_holder_late_write_may_return::run,
     },
     Entry {
         name: "all_or_nothing",
@@ -24,8 +36,8 @@ pub const SCENARIOS: &[Entry] = &[
         run: answered_writes_are_in_every_later_restore::run,
     },
     Entry {
-        name: "replaced_holder_work_stays_invisible",
-        run: replaced_holder_work_stays_invisible::run,
+        name: "restore_after_first_snapshot_excludes_replaced_work",
+        run: restore_after_first_snapshot_excludes_replaced_work::run,
     },
     Entry {
         name: "timer_is_delivered_while_set",
@@ -38,6 +50,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "lost_node_actors_are_taken_over",
         run: lost_node_actors_are_taken_over::run,
+    },
+    Entry {
+        name: "barrier_can_tell_a_node_can_no_longer_reply",
+        run: barrier_can_tell_a_node_can_no_longer_reply::run,
     },
 ];
 
@@ -53,21 +69,15 @@ pub struct KnownFailing {
 
 pub const KNOWN_FAILING: &[KnownFailing] = &[
     KnownFailing {
-        scenario: "one_handler_at_a_time",
-        fact: "one handler at a time per actor",
-        seed: 0,
-        description: "a holder stalled with a run open and its replacement both have a run open, each on its own copy",
-    },
-    KnownFailing {
-        scenario: "replaced_holder_work_stays_invisible",
-        fact: "a replaced holder's work never becomes visible",
-        seed: 0,
-        description: "a write committed after a newer claim landed is shown by a later restore, when the new holder died before storing anything",
-    },
-    KnownFailing {
         scenario: "timer_give_up_is_recorded",
         fact: "a give-up is recorded",
         seed: 0,
         description: "a timer out of retries is deleted with no record the actor or anyone else can read",
+    },
+    KnownFailing {
+        scenario: "barrier_can_tell_a_node_can_no_longer_reply",
+        fact: "a way to tell that every node has adopted a change or can no longer reply",
+        seed: 0,
+        description: "no such signal exists, and a node whose lease ran out on every other clock can still answer",
     },
 ];
