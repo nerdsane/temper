@@ -12,9 +12,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::limits::{DepthLeft, RECURSION};
-use temper_step::terms::{
-    ConstructorDeclaration, FieldDeclaration, Op, Quantifier, SortId, SortNode, TRUE, TermId, Terms,
-};
+use temper_step::terms::{ConstructorDeclaration, FieldDeclaration, Op, Quantifier, SortId, TRUE, TermId, Terms};
 
 use super::Why;
 use super::hash::{Hash, sha256};
@@ -131,6 +129,18 @@ fn is_reserved(word: &str) -> bool {
         )
         || Op::named(word).is_some()
         || word.parse::<i128>().is_ok()
+        || is_number_of_any_size(word)
+}
+
+/// Whether a word is written as a number, whether or not the checker's arithmetic can hold it.
+fn is_number_of_any_size(word: &str) -> bool {
+    let digits = word.strip_prefix('-').unwrap_or(word);
+    !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+}
+
+/// A sort's name a solver holds for itself. `(declare-sort Int 0)` is no sort the text could then name.
+fn is_builtin_sort(word: &str) -> bool {
+    matches!(word, "Bool" | "Int" | "Array" | "Real" | "String" | "RegLan")
 }
 
 /// A question as the checker holds it: its facts, and the hash that names it (S-VERIFY-04's obligation
@@ -151,7 +161,7 @@ pub fn read_question(terms: &mut Terms, text: &str) -> Result<Question, Why> {
         let items = command.list().ok_or(Why::Malformed)?;
         match items {
             [Sexp::Word("declare-sort"), Sexp::Word(name), Sexp::Word("0")] => {
-                refuse_reserved(name)?;
+                refuse_reserved_sort(name)?;
                 terms.declare_sort(name)?;
             }
             [Sexp::Word("declare-const"), Sexp::Word(name), sort] => {
@@ -173,7 +183,7 @@ pub fn read_question(terms: &mut Terms, text: &str) -> Result<Question, Why> {
                 Sexp::Word(name),
                 Sexp::List(constructors),
             ] => {
-                refuse_reserved(name)?;
+                refuse_reserved_sort(name)?;
                 declare_datatype(terms, name, constructors)?;
             }
             [Sexp::Word("assert"), fact] => {
@@ -203,6 +213,13 @@ fn refuse_reserved(name: &str) -> Result<(), Why> {
         return Err(Why::ReservedName);
     }
     Ok(())
+}
+
+fn refuse_reserved_sort(name: &str) -> Result<(), Why> {
+    if is_builtin_sort(name) {
+        return Err(Why::ReservedName);
+    }
+    refuse_reserved(name)
 }
 
 fn declare_datatype(terms: &mut Terms, name: &str, constructors: &[Sexp<'_>]) -> Result<(), Why> {
@@ -245,7 +262,7 @@ pub fn read_sort(terms: &mut Terms, sexp: &Sexp<'_>, depth: DepthLeft) -> Result
                 [Sexp::Word("Array"), index, element] => {
                     let index = read_sort(terms, index, below.child())?;
                     let element = read_sort(terms, element, below.child())?;
-                    Ok(terms.sort(SortNode::Array { index, element }))
+                    Ok(terms.array_sort(index, element)?)
                 }
                 _ => Err(Why::Unsupported),
             }
@@ -299,6 +316,11 @@ impl TermReader<'_> {
                             let Some([Sexp::Word(name), sort]) = binding.list() else {
                                 return Err(Why::Malformed);
                             };
+                            // A solver reads `true` under a binder of that name as the variable, and
+                            // the reader here as the constant. A question must mean one thing to both.
+                            if self.in_question {
+                                refuse_reserved(name)?;
+                            }
                             let sort = read_sort(self.terms, sort, below.child())?;
                             let var = self.terms.var(name, sort);
                             vars.push(var);

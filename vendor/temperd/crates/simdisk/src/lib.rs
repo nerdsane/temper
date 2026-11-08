@@ -80,8 +80,8 @@ struct State {
     refused_files: u64,
     /// Reads of a file fail, as a drive's can, until this is switched off.
     reads_fail: bool,
-    /// The next read of a file says what it read is damaged, as a drive's can.
-    next_read_damaged: bool,
+    /// The next read of a file is refused.
+    next_read_refused: bool,
     /// Reads that went wrong either way, since the last time someone asked.
     failed_reads: u64,
 }
@@ -283,10 +283,11 @@ impl SimDisk {
     pub fn fail_reads(&self, on: bool) {
         self.inner.lock().reads_fail = on;
     }
-    /// The next read of a file says what it read is damaged, or with `false` it no longer does. SQLite fails
-    /// that one statement and keeps no page, where an I/O error ends its whole transaction.
-    pub fn damage_next_read(&self, on: bool) {
-        self.inner.lock().next_read_damaged = on;
+    /// The next read of a file is refused, or with `false` it no longer is. SQLite fails that one statement,
+    /// keeps no page and leaves its transaction open, where an I/O error ends the transaction and a page found
+    /// damaged stops it writing.
+    pub fn refuse_next_read(&self, on: bool) {
+        self.inner.lock().next_read_refused = on;
     }
     /// How many reads went wrong either way since the last time someone asked.
     pub fn take_failed_reads(&self) -> u64 {
@@ -588,10 +589,10 @@ unsafe extern "C" fn x_read(
                 state.failed_reads += 1;
                 return ffi::SQLITE_IOERR_READ;
             }
-            if state.next_read_damaged {
-                state.next_read_damaged = false;
+            if state.next_read_refused {
+                state.next_read_refused = false;
                 state.failed_reads += 1;
-                return ffi::SQLITE_CORRUPT;
+                return ffi::SQLITE_PERM;
             }
             let Some(file) = state.files.get(path) else {
                 return ffi::SQLITE_IOERR;

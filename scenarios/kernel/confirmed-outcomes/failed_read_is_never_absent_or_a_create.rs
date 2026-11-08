@@ -7,8 +7,8 @@
 //! commit, and a holder that can read again finds the record as it was, at the position it was.
 //!
 //! It goes wrong two ways. An I/O error ends SQLite's whole transaction, and the runtime then fails the run
-//! whatever the machine said. The handler's first read found damaged fails the one statement and leaves the
-//! transaction open, so only what the machine makes of that error stands between it and absent.
+//! whatever the machine said. A refused read, the handler's first from the disk, fails the one statement and
+//! leaves the transaction open, so only what the machine makes of that error stands between it and absent.
 //!
 //! One record is written large enough to leave SQLite's page cache, since what SQLite holds it does not read. Only
 //! the handler's own run sees the fault, and the harness must say a read really went wrong.
@@ -97,8 +97,8 @@ fn an_io_error(run: &mut Run<Caller>) -> Result<(), Failure> {
     as_it_was(run, 1, &noted)
 }
 
-fn a_read_found_damaged(run: &mut Run<Caller>) -> Result<(), Failure> {
-    let noted = each_is_failed(run, Step::DamageNextRead)?;
+fn a_refused_read(run: &mut Run<Caller>) -> Result<(), Failure> {
+    let noted = each_is_failed(run, Step::RefuseNextRead)?;
     as_it_was(run, 1, &noted)
 }
 
@@ -109,7 +109,7 @@ pub fn run(seed: u64) -> Ending {
     };
     let paths: [(&str, fn(&mut Run<Caller>) -> Result<(), Failure>); 2] = [
         ("an I/O error", an_io_error),
-        ("a read found damaged", a_read_found_damaged),
+        ("a refused read", a_refused_read),
     ];
     each_path(seed, &options, &paths)
 }

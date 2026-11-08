@@ -225,8 +225,8 @@ pub enum Step {
     CorruptDiskBytes(u64, Vec<u8>),
     /// From now on reads of this node's disk fail, or they stop failing.
     FailReads(u64, bool),
-    /// The next read of this node's disk says what it read is damaged, or with `false` it no longer does.
-    DamageNextRead(u64, bool),
+    /// The next read of this node's disk is refused, or with `false` it no longer is.
+    RefuseNextRead(u64, bool),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -277,7 +277,7 @@ pub enum Harm {
     DiskFull,
     /// A byte of a node's disk changed where it lay.
     DiskCorrupted,
-    /// A read of a node's disk failed, or said what it read is damaged.
+    /// A read of a node's disk failed, or was refused.
     ReadFailed,
 }
 
@@ -1414,9 +1414,9 @@ impl<A: Actor> Cluster<A> {
                 self.note_reads_gone_wrong(n, &disk);
                 Ok(())
             }
-            Step::DamageNextRead(n, on) => {
+            Step::RefuseNextRead(n, on) => {
                 let disk = self.disks.get(&n).ok_or("node never booted")?.clone();
-                disk.damage_next_read(on);
+                disk.refuse_next_read(on);
                 self.note_reads_gone_wrong(n, &disk);
                 Ok(())
             }

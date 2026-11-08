@@ -32,7 +32,8 @@ use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Refusal, StepOutcome, TransitionTable, step};
 
-use crate::log::{LOG_PREFIX, Reader, log_key, put_count, put_text, read_value, write_value};
+use crate::log::{LOG_PREFIX, Reader, log_key, put_count, put_schema_version, put_text, read_value, write_value};
+use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// What a caller asks of an actor: one move on one of its records.
@@ -325,6 +326,7 @@ impl CommitRecord {
     /// The value of this commit's row.
     pub fn to_row(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
+        put_schema_version(&mut out);
         self.position.encode(&mut out);
         put_text(self.action.as_str(), &mut out);
         out.push(cause_tag(self.cause));
@@ -349,6 +351,7 @@ impl CommitRecord {
     /// Reads a commit from its row's value.
     pub fn from_row(row: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(row);
+        reader.schema_version()?;
         let position = reader.number()?;
         let action = reader.name()?;
         let cause = cause_from_tag(reader.byte()?)?;
@@ -485,6 +488,19 @@ impl MoveMachine {
                 (alloc::vec![written], None)
             }
         };
+        Self::append_commit(request, cause, now, position, written, refused, txn)
+    }
+
+    /// Appends one move's commit, at the position it was decided at, and says what its caller hears.
+    fn append_commit(
+        request: &MoveRequest,
+        cause: Cause,
+        now: Time,
+        position: u64,
+        written: Vec<WrittenRecord>,
+        refused: Option<RefusedFor>,
+        txn: &mut impl Txn,
+    ) -> Result<MoveReply, MachineError> {
         let reply = match refused.clone() {
             Some(reason) => MoveReply::Refused { reason },
             None => MoveReply::Applied { position },
@@ -500,6 +516,25 @@ impl MoveMachine {
         };
         txn.put(&log_key(position), &commit.to_row()?)?;
         Ok(reply)
+    }
+
+    /// One journaled move that changes stores outside every actor (S-LOG-04): a commit under this request's
+    /// action and principal that names each change and holds no value or bytes of it, and what those stores'
+    /// writers ask for. It runs no step, since it changes no record of the app's.
+    pub fn journal_outside(
+        &self,
+        request: &MoveRequest,
+        cause: Cause,
+        changes: &[OutsideChange],
+        txn: &mut impl Txn,
+    ) -> Result<Vec<Journaled>, MachineError> {
+        let now = Time(Int::from_i128(i128::from(txn.now())));
+        let (_, position) = fold_log(txn)?;
+        let written: Result<Vec<_>, InputError> = changes.iter().map(OutsideChange::to_written).collect();
+        let written = written?;
+        let journaled = journaled_in(position, &written)?;
+        Self::append_commit(request, cause, now, position, written, None, txn)?;
+        Ok(journaled)
     }
 }
 

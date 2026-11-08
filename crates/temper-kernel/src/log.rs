@@ -15,6 +15,11 @@ use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Value};
 
 use crate::MachineError;
 
+/// The version of the log's one schema (S-LOG-04), the first thing in every commit row. A row of any other
+/// version is refused, never read as this one. Every actor's log holds this form, a kernel-run actor's and a
+/// platform log's too, and what else a change needs goes in it, so there is never a second format to replay.
+pub const LOG_SCHEMA_VERSION: &[u8] = b"1";
+
 /// Every commit row's key starts with this, and sorts by position after it. It is not `log/`, since
 /// the pinned runtime's replay, which the simulator reads a stored file with, takes a row under `log/`
 /// for its own test actor's.
@@ -37,6 +42,11 @@ const fn malformed(reading: &'static str) -> InputError {
 
 fn put_bytes(bytes: &[u8], out: &mut Vec<u8>) {
     bytes.to_vec().encode(out);
+}
+
+/// What a commit row starts with.
+pub(crate) fn put_schema_version(out: &mut Vec<u8>) {
+    put_bytes(LOG_SCHEMA_VERSION, out);
 }
 
 pub(crate) fn put_text(text: &str, out: &mut Vec<u8>) {
@@ -173,6 +183,15 @@ impl<'a> Reader<'a> {
             Ok(())
         } else {
             Err(malformed("the end of a stored form"))
+        }
+    }
+
+    /// Reads what [`put_schema_version`] writes, and refuses any other version.
+    pub(crate) fn schema_version(&mut self) -> Result<(), InputError> {
+        if self.take::<Vec<u8>>()? == LOG_SCHEMA_VERSION {
+            Ok(())
+        } else {
+            Err(malformed("a commit row's schema version"))
         }
     }
 
