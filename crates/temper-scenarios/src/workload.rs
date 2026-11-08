@@ -25,6 +25,12 @@ impl Writes {
             other,
         }
     }
+    pub fn on_actor(actor: &str) -> Self {
+        Self {
+            actors: vec![actor.to_owned()],
+            ..Self::mixed("add", 2)
+        }
+    }
     pub fn next(&mut self, rng: &mut Schedule) -> Option<Request> {
         self.next += 1;
         let kind = if rng.choose(self.other_every) == 0 {
@@ -39,16 +45,16 @@ impl Writes {
     }
 }
 
-/// Run one seed to its end. A scenario's checks may stop it sooner.
+/// Run one seed to its end. A scenario's checks may stop it sooner. A seed that cannot even boot its
+/// nodes is a crash of the simulator, not a failed assertion.
 pub fn run_seed<M: ActorMachine + Default + Send + 'static>(
     seed: u64,
     options: Options,
     scenario: &mut impl Scenario,
 ) -> (Sim<M>, Option<Failure>) {
-    let started = Sim::<M>::start(seed, options);
-    let mut sim = match started {
+    let mut sim = match Sim::<M>::start(seed, options) {
         Ok(sim) => sim,
-        Err(failure) => panic!("seed {seed} did not start: {}", failure.message),
+        Err(failure) => panic!("seed {seed} did not boot: {}", failure.message),
     };
     let failure = sim.run(scenario).err();
     (sim, failure)

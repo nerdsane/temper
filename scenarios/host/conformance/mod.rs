@@ -12,41 +12,62 @@ mod timer_is_delivered_while_set;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
-        name: "host/conformance/one_handler_at_a_time",
+        name: "one_handler_at_a_time",
         run: one_handler_at_a_time::run,
     },
     Entry {
-        name: "host/conformance/all_or_nothing",
+        name: "all_or_nothing",
         run: all_or_nothing::run,
     },
     Entry {
-        name: "host/conformance/answered_writes_are_in_every_later_restore",
+        name: "answered_writes_are_in_every_later_restore",
         run: answered_writes_are_in_every_later_restore::run,
     },
     Entry {
-        name: "host/conformance/replaced_holder_work_stays_invisible",
+        name: "replaced_holder_work_stays_invisible",
         run: replaced_holder_work_stays_invisible::run,
     },
     Entry {
-        name: "host/conformance/timer_is_delivered_while_set",
+        name: "timer_is_delivered_while_set",
         run: timer_is_delivered_while_set::run,
     },
     Entry {
-        name: "host/conformance/timer_give_up_is_recorded",
+        name: "timer_give_up_is_recorded",
         run: timer_give_up_is_recorded::run,
     },
     Entry {
-        name: "host/conformance/lost_node_actors_are_taken_over",
+        name: "lost_node_actors_are_taken_over",
         run: lost_node_actors_are_taken_over::run,
     },
 ];
 
-/// A fact the pinned runtime does not keep, with a seed that shows it.
+/// A fact the pinned runtime does not keep. `--list` leaves these out, so that they are read as news
+/// and not as a broken build, and `--run` runs them as any other.
 pub struct KnownFailing {
     pub scenario: &'static str,
     pub fact: &'static str,
+    /// A seed it fails on, and it fails on every seed tried.
     pub seed: u64,
+    pub description: &'static str,
 }
 
-/// Filled in only by running the scenarios. See `KNOWN-FAILING.md`.
-pub const KNOWN_FAILING: &[KnownFailing] = &[];
+pub const KNOWN_FAILING: &[KnownFailing] = &[
+    KnownFailing {
+        scenario: "one_handler_at_a_time",
+        fact: "one handler at a time per actor",
+        seed: 0,
+        description: "a holder stalled with a run open and its replacement both have a run open, each on its own copy",
+    },
+    KnownFailing {
+        scenario: "replaced_holder_work_stays_invisible",
+        fact: "a replaced holder's work never becomes visible",
+        seed: 0,
+        description: "a write committed after a newer claim landed is shown by a later restore, when the new holder died before storing anything",
+    },
+    KnownFailing {
+        scenario: "timer_give_up_is_recorded",
+        fact: "a give-up is recorded",
+        seed: 0,
+        description: "a timer out of retries is deleted with no record the actor or anyone else can read",
+    },
+];

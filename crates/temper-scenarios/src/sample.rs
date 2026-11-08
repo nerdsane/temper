@@ -3,7 +3,7 @@
 //! A request is one line of text. `add 7` writes two rows, which only ever exist together.
 //! `read` lists what it finds. `fail 7` does what `add` does, then sets a timer, sends a message and
 //! returns an error, so none of it may ever show. `timer t 5000 2 1` sets timer `t` due in 5 s, with
-//! 2 retries, whose first run fails. A run of a timer writes `fired/<name>`.
+//! 2 retries, whose first run fails. `cancel t` cancels it. A run of a timer writes `fired/<name>`.
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
 
 pub const DOOMED_TIMER: &str = "doomed";
@@ -75,6 +75,11 @@ impl ActorMachine for Sample {
                 txn.set_timer(DOOMED_TIMER, txn.now(), b"0", 0)?;
                 txn.send(DOOMED_ACTOR, id, self::request("add", id));
                 Err(err("this request always fails"))
+            }
+            Some("cancel") => {
+                let name = words.get(1).ok_or_else(|| err("a timer has a name"))?;
+                txn.cancel_timer(name)?;
+                Ok(b"cancelled".to_vec())
             }
             Some("timer") => {
                 let name = words.get(1).ok_or_else(|| err("a timer has a name"))?;

@@ -1,5 +1,4 @@
-//! covers = ["C-09"]
-//! route = "dst"
+//! Known failing on the pinned runtime, so it declares no covers line until the lead rules on it.
 //! fact = "a replaced holder's work never becomes visible"
 //!
 //! A holder stalls and another claims the actor. The stalled holder wakes and commits a write, which
@@ -9,9 +8,11 @@ use crate::Ending;
 use crate::sample::{Sample, ids, request, request_id};
 use crate::workload::ending;
 use std::collections::BTreeSet;
-use temper_sim::{Event, IoId, Options, Scenario, Sim, Step, World};
+use temper_sim::{Event, IoId, Options, Scenario, Sim, Step, World, node_of};
 
 const ACTOR: &str = "a";
+/// Past the longest lease a seed can draw.
+const LEASE_PASSED_MS: u64 = 25_000;
 
 #[derive(Default)]
 struct Watch {
@@ -24,7 +25,7 @@ struct Watch {
 impl Scenario for Watch {
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         match event {
-            Event::Committed {
+            Event::Finished {
                 actor,
                 epoch,
                 body: Some(body),
@@ -58,15 +59,6 @@ impl Scenario for Watch {
     }
 }
 
-fn node_of(step: &Step) -> Option<u64> {
-    match step {
-        Step::Apply(id) | Step::Deliver(id) | Step::Lose(id) | Step::Drop(id) => Some(id.process().node),
-        Step::Poll(n, _) | Step::Wake(n, _) | Step::Work(n, _) | Step::Report(n, _) | Step::Timer(n) => Some(*n),
-        Step::NetOpen(n, _) | Step::NetBreak(n, _) => Some(*n),
-        _ => None,
-    }
-}
-
 /// A file on its way to the bucket from this node.
 fn file_upload(step: &Step, node: u64) -> bool {
     matches!(step, Step::Apply(IoId::Storage(request)) if request.process.node == node)
@@ -75,7 +67,6 @@ fn file_upload(step: &Step, node: u64) -> bool {
 fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, temper_sim::Failure> {
     let options = Options {
         faults: vec![],
-        revive: false,
         ..Options::default()
     };
     let mut sim = Sim::<Sample>::start(seed, options)?;
@@ -84,7 +75,7 @@ fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, temper_sim::Fa
     sim.drive(checks, |_| true, |_| false)?;
     // Node 1 stalls. Node 2's lease goes on, and it claims the actor.
     sim.apply(Step::Pause(1), checks)?;
-    sim.pass(15_000, &[2, 3], checks)?;
+    sim.pass(LEASE_PASSED_MS, &[2, 3], checks)?;
     sim.send(2, ACTOR, &request("add", 2))?;
     let not_node_1 = |step: &Step| node_of(step) != Some(1) && !file_upload(step, 2);
     sim.drive(checks, not_node_1, |w| w.owner_epoch(ACTOR).is_some_and(|e| e > 1))?;
@@ -95,6 +86,7 @@ fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, temper_sim::Fa
     sim.drive(checks, only_node_1, |_| false)?;
     // Node 2 dies with nothing stored, and node 3 restores what the bucket has.
     sim.apply(Step::Crash(2), checks)?;
+    sim.pass(LEASE_PASSED_MS, &[3], checks)?;
     sim.send(3, ACTOR, &request("read", 4))?;
     sim.drive(checks, |step| node_of(step) != Some(1), |_| false)?;
     Ok(sim)

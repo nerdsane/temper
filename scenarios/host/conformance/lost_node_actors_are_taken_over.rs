@@ -35,7 +35,7 @@ fn scripted(seed: u64, checks: &mut TakenOver) -> Result<Sim<Sample>, temper_sim
     let faults = vec![FaultKind::StoreReplyLost, FaultKind::MessageLost, FaultKind::ClockSkew];
     let options = Options {
         faults,
-        revive: false,
+        stay_dead: vec![1],
         steps: 60_000,
         ..Options::default()
     };

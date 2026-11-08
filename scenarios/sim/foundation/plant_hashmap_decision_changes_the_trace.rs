@@ -33,8 +33,13 @@ impl Scenario for Load {
     }
 }
 
+/// One actor and no faults, so its rows pile up and every decision has many to choose from.
 fn hash_of(seed: u64) -> String {
-    run_seed::<DecidesByHashOrder>(seed, Options::default(), &mut Load(Writes::new()))
+    let options = Options {
+        faults: vec![],
+        ..Options::default()
+    };
+    run_seed::<DecidesByHashOrder>(seed, options, &mut Load(Writes::on_actor("a")))
         .0
         .trace_hash()
 }
@@ -47,6 +52,7 @@ pub fn run(seed: u64) -> Ending {
             format!("seed {seed} gave one trace twice, with a decision in hash order"),
         )
     } else {
-        Ending::passed(format!("{first}{second}"))
+        // The plant's own traces differ by design, and this scenario's result does not.
+        Ending::passed(format!("{seed:016x}"))
     }
 }

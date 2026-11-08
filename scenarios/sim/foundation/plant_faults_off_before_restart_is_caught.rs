@@ -28,7 +28,10 @@ pub fn run(seed: u64) -> Ending {
         if looking.found || sim.fired_in_recovery() > 0 {
             return Ending::failed(folded(&hashes), format!("seed {s}: the plant went unnoticed"));
         }
-        deaths += sim.fired().get(&FaultKind::CrashRestart).copied().unwrap_or(0);
+        deaths += [FaultKind::CrashRestart, FaultKind::CrashInCommit]
+            .iter()
+            .filter_map(|kind| sim.fired().get(kind).copied())
+            .sum::<u64>();
     }
     if deaths == 0 {
         return Ending::failed(folded(&hashes), "the plant never ran: no node died");
