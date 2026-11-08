@@ -5,7 +5,8 @@ diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
 index 23374ed..48774a9 100644
 --- a/crates/temper-step/src/lib.rs
 +++ b/crates/temper-step/src/lib.rs
-@@ -2 +2,3 @@
+@@ -1,2 +1,4 @@
+ //! The one interpreter of the transition table, written once over a value trait.
  #![no_std]
 +#[test]
 +fn holds() {}

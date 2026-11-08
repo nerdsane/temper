@@ -1,8 +1,10 @@
 //! The promise ledger: one row per SPEC ID, computed from git and the check results on main.
 //!
 //! A row counts as met only under docs/VERIFICATION.md's rule. Nothing here reads an agent's
-//! report: a check that names an ID but never ran counts for nothing, and so does a `RED.md` whose
-//! commit the simulator was never seen failing at, or which is not an ancestor of the green commit.
+//! report, and everything but the history of red and green is read at main's tip alone: a tip with
+//! no landing of its own has no met row. A check that names an ID but never ran counts for nothing,
+//! and so does a `RED.md` line that entered history after green, whose commit the simulator was never
+//! seen failing at, or whose scenario changed or whose code did not between red and green.
 
 use std::collections::{BTreeSet, HashMap};
 use std::env;
@@ -12,12 +14,20 @@ use std::path::{Path, PathBuf};
 use crate::dst::DstLine;
 use crate::json::quote;
 use crate::plant::{self, PlantLine};
-use crate::source::{rust_files, scan};
-use crate::{Record, Result, all_records, git, git_opt, is_ancestor, is_executable, repo_root, state_dir};
+use crate::source::{attributes, is_plain_name, scan, source_files};
+use crate::structure;
+use crate::{
+    Record, Result, all_records, check_scripts, git, git_opt, is_ancestor, is_executable, repo_root, state_dir,
+};
 
 pub const ROUTES: [&str; 6] = ["proven", "runtime", "dst", "qa", "structure", "budget"];
-/// Where a check may declare what it covers.
-const DECLARED_IN: [&str; 4] = ["checks", "scenarios", "models", "crates"];
+/// Where a check may declare what it covers: a script in its own text, a scenario in its own source.
+const DECLARED_IN: [&str; 2] = ["checks", "scenarios"];
+/// Where a covers line would claim a check it is not part of.
+const NOT_DECLARED_IN: [&str; 2] = ["crates", "models"];
+/// The code behind a scenario is what lies here, apart from the scenarios crate itself.
+const CODE: [&str; 2] = ["crates", "vendor"];
+const SCENARIO_CRATE: &str = "crates/temper-scenarios/";
 const COVERS_LINE: &str = r"(^|[^A-Za-z0-9_])covers[[:space:]]*=[[:space:]]*\[";
 
 // ---- reading a tree ----
@@ -184,16 +194,16 @@ fn red_lines(root: &Path, tree: &Tree) -> Vec<String> {
 
 // ---- the IDs ----
 
-fn spec_path() -> PathBuf {
-    if let Some(path) = env::var_os("TEMPER_V2_SPEC") {
-        return PathBuf::from(path);
-    }
-    let home = env::var_os("HOME").unwrap_or_default();
-    PathBuf::from(home).join("dd/temper-v2-records/temper-v2-research/prep/SPEC.md")
+/// SPEC lives outside this repo, at the path in `TEMPER_V2_SPEC`. A check that can't read it can't
+/// answer, so a missing path is an error.
+fn spec_path() -> Result<PathBuf> {
+    env::var_os("TEMPER_V2_SPEC")
+        .map(PathBuf::from)
+        .ok_or_else(|| "TEMPER_V2_SPEC does not say where SPEC.md is".to_string())
 }
 
-/// The IDs in SPEC's `### <ID> <title>` headings, in SPEC's order.
-fn spec_ids(path: &Path) -> Result<Vec<String>> {
+/// Each `### <ID> <title>` heading in SPEC with its `- Route:` word, in SPEC's order.
+fn spec_entries(path: &Path) -> Result<Vec<(String, String)>> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let is_id = |word: &&str| {
         let digits = word.rsplit('-').next().unwrap_or_default();
@@ -202,9 +212,26 @@ fn spec_ids(path: &Path) -> Result<Vec<String>> {
             && word.starts_with(|c: char| c.is_ascii_uppercase())
             && word.contains('-')
     };
-    let headings = text.lines().filter_map(|line| line.strip_prefix("### "));
-    let ids = headings.filter_map(|heading| heading.split_whitespace().next().filter(is_id));
-    Ok(ids.map(str::to_string).collect())
+    let mut entries: Vec<(String, String)> = Vec::new();
+    let mut in_entry = false;
+    for line in text.lines() {
+        if line.starts_with("## ") {
+            in_entry = false;
+        } else if let Some(heading) = line.strip_prefix("### ") {
+            let id = heading.split_whitespace().next().filter(is_id);
+            in_entry = id.is_some();
+            entries.extend(id.map(|id| (id.to_string(), String::new())));
+        } else if let (true, Some(route)) = (in_entry, line.strip_prefix("- Route:"))
+            && let Some(entry) = entries.last_mut()
+            && entry.1.is_empty()
+        {
+            entry.1 = route.trim().to_string();
+        }
+    }
+    match entries.iter().find(|(_, route)| !ROUTES.contains(&route.as_str())) {
+        Some((id, route)) => Err(format!("SPEC gives {id} the route {route:?}")),
+        None => Ok(entries),
+    }
 }
 
 fn list_lines(text: &str) -> Vec<String> {
@@ -215,13 +242,27 @@ fn list_lines(text: &str) -> Vec<String> {
     lines.map(str::to_string).collect()
 }
 
-/// `temper-v2 ids [SPEC.md]`: prints the ID list, to regenerate `promises/ids.txt`.
+/// `temper-v2 ids [--routes] [SPEC.md]`: prints the lists, to regenerate `promises/ids.txt` and
+/// `promises/routes.txt`.
 pub fn ids_cmd(args: &[String]) -> Result<bool> {
-    let path = args.first().map_or_else(spec_path, PathBuf::from);
-    for id in spec_ids(&path)? {
-        println!("{id}");
+    let routes = args.iter().any(|a| a == "--routes");
+    let path = args.iter().find(|a| *a != "--routes").map(PathBuf::from);
+    let path = path.map_or_else(spec_path, Ok)?;
+    for (id, route) in spec_entries(&path)? {
+        if routes {
+            println!("{id} {route}");
+        } else {
+            println!("{id}");
+        }
     }
     Ok(true)
+}
+
+/// `ID route` lines as a map.
+fn routes_in(root: &Path, tree: &Tree) -> HashMap<String, String> {
+    let lines = list_lines(&tree.read(root, "promises/routes.txt").unwrap_or_default());
+    let pairs = lines.iter().filter_map(|l| l.split_once(' '));
+    pairs.map(|(id, route)| (id.to_string(), route.to_string())).collect()
 }
 
 // ---- ledger-check: the tree's lists agree with each other and with SPEC ----
@@ -230,9 +271,15 @@ pub fn check_cmd() -> Result<bool> {
     let root = repo_root()?;
     let tree = Tree::Work;
     let mut broken = Vec::new();
+    let entries = spec_entries(&spec_path()?)?;
     let ids = list_lines(&tree.read(&root, "promises/ids.txt").unwrap_or_default());
-    if ids != spec_ids(&spec_path())? {
+    if ids.iter().ne(entries.iter().map(|(id, _)| id)) {
         broken.push("promises/ids.txt differs from SPEC's headings: regenerate it with temper-v2 ids".to_string());
+    }
+    let routes = list_lines(&tree.read(&root, "promises/routes.txt").unwrap_or_default());
+    let spec_routes = entries.iter().map(|(id, route)| format!("{id} {route}"));
+    if routes.iter().cloned().ne(spec_routes) {
+        broken.push("promises/routes.txt differs from SPEC: regenerate it with temper-v2 ids --routes".to_string());
     }
     let known: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
     for id in list_lines(&tree.read(&root, "promises/must-have.txt").unwrap_or_default()) {
@@ -253,24 +300,54 @@ pub fn check_cmd() -> Result<bool> {
         for id in decl.ids.iter().filter(|id| !known.contains(id.as_str())) {
             broken.push(format!("{at}: {id} is not a SPEC ID"));
         }
-        // A dst check is a scenario, which `dst` holds to its list. Anything else is a script.
-        let is_script = is_executable(&root.join("checks").join(&decl.check));
-        if decl.route == "dst" && is_script {
-            broken.push(format!("{at}: a dst check must be a scenario, not a script"));
+        if decl.file.starts_with("checks/") {
+            // A script speaks for itself and for nothing else.
+            if decl.file != format!("checks/{}", decl.check) {
+                broken.push(format!("{at}: a script's covers line names the script itself"));
+            }
+            if decl.route == "dst" {
+                broken.push(format!("{at}: a dst check must be a scenario, not a script"));
+            }
+            if !is_executable(&root.join(&decl.file)) {
+                broken.push(format!("{at}: it is not executable"));
+            }
+        } else {
+            if decl.route != "dst" {
+                broken.push(format!(
+                    "{at}: a scenario's route is dst; any other route is a script in checks/"
+                ));
+            }
+            if !is_plain_name(&decl.check) {
+                broken.push(format!("{at}: a scenario's name is one plain word"));
+            }
         }
-        if decl.route != "dst" && !is_script {
-            broken.push(format!("{at}: no executable checks/{} runs it", decl.check));
+    }
+    for file in tree.grep(&root, COVERS_LINE, &NOT_DECLARED_IN) {
+        broken.push(format!(
+            "{file}: a covers line counts only in the script or scenario it speaks for"
+        ));
+    }
+    for script in check_scripts(&root)? {
+        let name = format!("checks/{}", script.file_name().unwrap_or_default().to_string_lossy());
+        if !decls.iter().any(|decl| decl.file == name) {
+            broken.push(format!("{name}: every check names an ID and a route"));
         }
     }
 
+    let route_of = routes_in(&root, &tree);
     for plant in plant::load(&root, &tree) {
         let at = format!("plants/{}/{}", plant.id, plant.name);
         if !known.contains(plant.id.as_str()) {
             broken.push(format!("{at}: {} is not a SPEC ID", plant.id));
         }
-        let covering = |d: &Decl| d.check == plant.check && d.ids.contains(&plant.id);
+        let route = route_of.get(&plant.id);
+        let covering = |d: &Decl| d.check == plant.check && d.ids.contains(&plant.id) && Some(&d.route) == route;
         if !decls.iter().any(covering) {
-            broken.push(format!("{at}: its check {:?} does not cover {}", plant.check, plant.id));
+            let shown = route.map_or("?", String::as_str);
+            broken.push(format!(
+                "{at}: its check {:?} does not cover {} by its route, {shown}",
+                plant.check, plant.id
+            ));
         }
     }
 
@@ -280,14 +357,28 @@ pub fn check_cmd() -> Result<bool> {
         }
     }
 
-    for dir in ["crates", "tools"] {
-        for path in rust_files(&root.join(dir)) {
-            let tokens = scan(&fs::read_to_string(&path).unwrap_or_default()).tokens;
+    for dir in ["crates", "tools", "scenarios"] {
+        for path in source_files(&root.join(dir), &root) {
+            let tokens = scan(&String::from_utf8_lossy(&fs::read(&path).unwrap_or_default())).tokens;
             if declares_unit_test(&tokens) {
                 let shown = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
                 broken.push(format!("{shown}: a unit test names no ID and does not land"));
             }
         }
+    }
+    let (members, _) = structure::members(&root)?;
+    for member in &members {
+        let test_like = |kind: &&String| matches!(kind.as_str(), "test" | "bench" | "example");
+        for kind in member.target_kinds.iter().filter(test_like) {
+            broken.push(format!(
+                "{}: a {kind} target names no ID and does not land",
+                member.name
+            ));
+        }
+    }
+    // Whatever a macro builds, the compiler still lists it.
+    for test in structure::compiled_unit_tests(&root)? {
+        broken.push(format!("a unit test names no ID and does not land: {test}"));
     }
 
     for line in &broken {
@@ -299,10 +390,11 @@ pub fn check_cmd() -> Result<bool> {
     Ok(broken.is_empty())
 }
 
-/// `#[test]`, `#[cfg(test)]` or `#[some::test]`.
+/// Any attribute that names `test`, by any path, and under any `cfg`.
 fn declares_unit_test(tokens: &[String]) -> bool {
-    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
-    (0..tokens.len()).any(|i| word(i) == "#" && word(i + 1) == "[" && (word(i + 2) == "test" || word(i + 4) == "test"))
+    attributes(tokens)
+        .iter()
+        .any(|attribute| attribute.iter().any(|t| t == "test"))
 }
 
 // ---- status ----
@@ -312,10 +404,12 @@ pub struct Ledger {
     must_have: (usize, usize),
     apps: (usize, usize, usize),
     all: (usize, usize),
+    tip_landed: bool,
 }
 
 struct Row {
     id: String,
+    route: String,
     must_have: bool,
     checks: Vec<Covering>,
     plants: Vec<PlantState>,
@@ -346,12 +440,13 @@ struct PlantState {
 struct OnMain {
     root: PathBuf,
     commits: Vec<String>,
-    records: HashMap<String, Record>,
+    /// Landings only: a `check` run proves nothing about how main got here.
+    landings: HashMap<String, Record>,
     dst: HashMap<String, Vec<DstLine>>,
-    plants: HashMap<String, Vec<PlantLine>>,
+    /// The plant verdicts at the tip. An older verdict says nothing about this tree.
+    plants: Vec<PlantLine>,
     /// Every commit `land` rebased, and what it became.
     rebased: Vec<(String, String)>,
-    reds: Vec<Red>,
     seeds_needed: u64,
 }
 
@@ -373,32 +468,20 @@ impl OnMain {
             dst.insert(commit, read_lines(&entry.path(), DstLine::parse));
         }
         let commits: Vec<String> = git(root, &["rev-list", main])?.lines().map(str::to_string).collect();
-        let mut plants = HashMap::new();
-        for commit in &commits {
-            let path = state.join("plants").join(commit);
-            if path.is_file() {
-                plants.insert(commit.clone(), read_lines(&path, PlantLine::parse));
-            }
-        }
-        let mut records = HashMap::new();
-        for record in all_records(state) {
-            records.insert(record.commit.clone(), record);
+        let mut landings = HashMap::new();
+        for record in all_records(state).into_iter().filter(|r| r.landed) {
+            landings.insert(record.commit.clone(), record);
         }
         Ok(OnMain {
             root: root.to_path_buf(),
             commits,
-            records,
+            landings,
             dst,
-            plants,
+            plants: read_lines(&state.join("plants").join(main), PlantLine::parse),
             rebased: read_lines(&state.join("rebased"), |line| {
                 let (old, new) = line.split_once(' ')?;
                 Some((old.to_string(), new.to_string()))
             }),
-            reds: red_lines(root, &at_main)
-                .iter()
-                .filter_map(|line| parse_red(line))
-                .map(|red| red.with_full_commit(root))
-                .collect(),
             seeds_needed: at_main
                 .read(root, "checks/dst-seeds")
                 .and_then(|text| text.trim().parse().ok())
@@ -406,15 +489,17 @@ impl OnMain {
         })
     }
 
-    fn tip_record(&self) -> Option<&Record> {
-        self.commits.iter().find_map(|commit| self.records.get(commit))
+    /// The landing of main's tip, and only of its tip: a commit that reached main another way has
+    /// none, and its rows count for nothing until a landing passes.
+    fn tip_landing(&self) -> Option<&Record> {
+        self.landings.get(self.commits.first()?)
     }
 
-    /// A script counts only if main's latest record shows it passed.
+    /// A script counts only if the landing of main's tip shows it passed.
     fn script(&self, decl: &Decl) -> Covering {
         let passed = |record: &Record| record.checks.iter().any(|c| c.0 == decl.check && c.1);
-        let ran = self.tip_record().is_some_and(passed);
-        let last_pass = self.commits.iter().find(|c| self.records.get(*c).is_some_and(passed));
+        let ran = self.tip_landing().is_some_and(passed);
+        let last_pass = self.commits.iter().find(|c| self.landings.get(*c).is_some_and(passed));
         Covering {
             name: decl.check.clone(),
             route: decl.route.clone(),
@@ -427,9 +512,8 @@ impl OnMain {
         }
     }
 
-    /// A scenario counts if main's latest simulator results show it passing on the set number of
-    /// seeds, each run twice, after the simulator was seen failing it on an assertion at a commit
-    /// before its green one.
+    /// A scenario counts if the results at main's tip show it passing on the set number of seeds,
+    /// each run twice, after a red that meets `red_before` at a commit before its green one.
     fn scenario(&self, decl: &Decl) -> Covering {
         let name = decl.check.as_str();
         let lines_at = |commit: &String| -> Vec<&DstLine> {
@@ -440,16 +524,12 @@ impl OnMain {
             let lines = lines_at(commit);
             !lines.is_empty() && lines.iter().all(|l| l.clean())
         };
-        let latest_run = self.commits.iter().find(|c| self.dst.contains_key(*c));
-        let ran = latest_run.is_some_and(|c| passed_at(&c));
-        let twice = latest_run.map_or(Vec::new(), lines_at);
-        let seeds = twice.iter().filter(|l| l.twice).map(|l| l.seeds).max();
+        let tip = self.commits.first();
+        let ran = tip.is_some_and(|c| passed_at(&c));
+        let at_tip = tip.map_or(Vec::new(), lines_at);
+        let seeds = at_tip.iter().filter(|l| l.twice).map(|l| l.seeds).max();
         let green = self.commits.iter().rev().find(passed_at);
-        let red = green.and_then(|green| {
-            let reds = self.reds.iter().filter(|r| r.scenario == name && self.seen_failing(r));
-            reds.map(|r| r.commit.clone())
-                .find(|commit| self.came_before(commit, green))
-        });
+        let red = green.and_then(|green| self.red_before(name, &decl.file, green));
         Covering {
             name: name.to_string(),
             route: decl.route.clone(),
@@ -462,6 +542,40 @@ impl OnMain {
         }
     }
 
+    /// The red that makes this green count. Its `RED.md` line must already be in history before
+    /// green, the simulator must have seen it fail, and between the two the scenario must be the same
+    /// and the code behind it must have changed: a scenario that passes without its unit's code, or
+    /// that passes because it was edited, proves nothing.
+    fn red_before(&self, name: &str, file: &str, green: &str) -> Option<String> {
+        let parent = git_opt(&self.root, &["rev-parse", "--verify", "--quiet", &format!("{green}^")])?;
+        let lines = red_lines(&self.root, &Tree::At(parent));
+        let reds = lines.iter().filter_map(|line| parse_red(line));
+        let reds = reds.map(|red| red.with_full_commit(&self.root));
+        let mut reds = reds.filter(|red| red.scenario == name && self.seen_failing(red));
+        reds.find_map(|red| {
+            let on_main = self.on_main_before(&red.commit, green)?;
+            let same = self.same_file(file, &on_main, green);
+            (same && self.code_changed(&on_main, green)).then(|| red.commit.clone())
+        })
+    }
+
+    fn same_file(&self, file: &str, a: &str, b: &str) -> bool {
+        let blob = |commit: &str| {
+            git_opt(
+                &self.root,
+                &["rev-parse", "--verify", "--quiet", &format!("{commit}:{file}")],
+            )
+        };
+        blob(a).is_some() && blob(a) == blob(b)
+    }
+
+    fn code_changed(&self, from: &str, to: &str) -> bool {
+        let mut args = vec!["diff", "--name-only", from, to, "--"];
+        args.extend(CODE);
+        let changed = git_opt(&self.root, &args).unwrap_or_default();
+        changed.lines().any(|path| !path.starts_with(SCENARIO_CRATE))
+    }
+
     /// A `RED.md` line alone is only text: the simulator must have failed this seed at this commit.
     fn seen_failing(&self, red: &Red) -> bool {
         let lines = self.dst.get(&red.commit).into_iter().flatten();
@@ -470,33 +584,31 @@ impl OnMain {
             .any(|l| l.assertion.contains(&red.seed))
     }
 
-    /// Is this commit, or what `land` rebased it into, an ancestor of green?
-    fn came_before(&self, commit: &str, green: &str) -> bool {
+    /// This commit, or what `land` rebased it into, if that is an ancestor of green.
+    fn on_main_before(&self, commit: &str, green: &str) -> Option<String> {
         let rebased = self
             .rebased
             .iter()
             .filter(|(old, _)| old == commit)
             .map(|(_, new)| new.as_str());
         let mut forms = std::iter::once(commit).chain(rebased);
-        forms.any(|form| form != green && is_ancestor(&self.root, form, green))
+        let before = forms.find(|form| *form != green && is_ancestor(&self.root, form, green));
+        before.map(str::to_string)
     }
 
-    /// The newest verdict for a plant at any commit on main, by the check its header names now.
+    /// The verdict for a plant at main's tip, by the check its header names now.
     fn plant(&self, plant: &plant::Plant) -> PlantState {
         let key = format!("{}/{}", plant.id, plant.name);
-        let found = self.commits.iter().find_map(|commit| {
-            let lines = self.plants.get(commit)?;
-            lines
-                .iter()
-                .rev()
-                .find(|l| l.key == key && l.check == plant.check)
-                .map(|l| (l, commit))
-        });
+        let found = self
+            .plants
+            .iter()
+            .rev()
+            .find(|l| l.key == key && l.check == plant.check);
         PlantState {
             name: plant.name.clone(),
             check: plant.check.clone(),
-            verdict: found.map_or("not run".to_string(), |(line, _)| line.verdict.clone()),
-            commit: found.map(|(_, commit)| commit.clone()),
+            verdict: found.map_or("not run".to_string(), |line| line.verdict.clone()),
+            commit: found.and(self.commits.first().cloned()),
         }
     }
 }
@@ -507,6 +619,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
         must_have: (0, 0),
         apps: (0, 0, 0),
         all: (0, 0),
+        tip_landed: false,
     };
     if main.is_empty() {
         return Ok(empty);
@@ -517,6 +630,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
     };
     let must_have = list_lines(&tree.read(root, "promises/must-have.txt").unwrap_or_default());
     let on_main = OnMain::load(root, state, main)?;
+    let route_of = routes_in(root, &tree);
     let decls = decls(root, &tree);
     let plants = plant::load(root, &tree);
 
@@ -534,11 +648,16 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
             .collect();
         let of_id = plants.iter().filter(|p| p.id == id);
         let plants: Vec<PlantState> = of_id.map(|p| on_main.plant(p)).collect();
-        // Met: a check that counts, and every planted bug caught by a check that counts.
-        let caught = |p: &PlantState| p.verdict == "caught" && checks.iter().any(|c| c.counts && c.name == p.check);
-        let met = checks.iter().any(|c| c.counts) && !plants.is_empty() && plants.iter().all(caught);
+        // Met: a check by the route SPEC gives this ID that counts, and every planted bug caught by
+        // one. Other checks may cover the ID too, but a route of one's own choosing proves nothing.
+        let route = route_of.get(&id).cloned().unwrap_or_default();
+        let by_route = |c: &&Covering| c.route == route && c.counts;
+        let caught =
+            |p: &PlantState| p.verdict == "caught" && checks.iter().filter(by_route).any(|c| c.name == p.check);
+        let met = checks.iter().any(|c| by_route(&c)) && !plants.is_empty() && plants.iter().all(caught);
         rows.push(Row {
             must_have: must_have.contains(&id),
+            route,
             id,
             checks,
             plants,
@@ -550,7 +669,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
     let passed = |prefix: &str, app: &String| {
         let name = format!("{prefix}-{app}");
         on_main
-            .tip_record()
+            .tip_landing()
             .is_some_and(|r| r.checks.iter().any(|c| c.0 == name && c.1))
     };
     let admitted = apps.iter().filter(|app| passed("admit", app)).count();
@@ -561,6 +680,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
         must_have: (must_met, must_have.len()),
         apps: (admitted, parity, apps.len()),
         all: (met, rows.len()),
+        tip_landed: on_main.tip_landing().is_some(),
         rows,
     })
 }
@@ -578,13 +698,21 @@ impl Ledger {
         println!("  1. UniKon must-have promises met: {must_met} of {must_of}");
         println!("  2. UniKon apps admitted on v2: {admitted} of {apps}, {parity} passed parity with v1");
         println!("  3. all promises met: {met} of {all}");
+        if !self.tip_landed {
+            println!("main's tip has no landing of its own, so no row counts until land passes");
+        }
         println!("rows with a check or a plant:");
         for row in self
             .rows
             .iter()
             .filter(|r| !r.checks.is_empty() || !r.plants.is_empty())
         {
-            println!("  {} {}", row.id, if row.met { "met" } else { "not met" });
+            println!(
+                "  {} [{}] {}",
+                row.id,
+                row.route,
+                if row.met { "met" } else { "not met" }
+            );
             for check in &row.checks {
                 let mut line = format!("    {} [{}]", check.name, check.route);
                 line.push_str(if check.ran { " ran" } else { " never ran on main" });
@@ -662,8 +790,9 @@ impl Ledger {
                     })
                     .collect();
                 format!(
-                    "{{\"id\":{},\"must_have\":{},\"met\":{},\"checks\":[{}],\"plants\":[{}]}}",
+                    "{{\"id\":{},\"route\":{},\"must_have\":{},\"met\":{},\"checks\":[{}],\"plants\":[{}]}}",
                     quote(&row.id),
+                    quote(&row.route),
                     row.must_have,
                     row.met,
                     checks.join(","),
@@ -672,7 +801,8 @@ impl Ledger {
             })
             .collect();
         format!(
-            "\"numbers\":{{\"must_have\":{{\"met\":{must_met},\"of\":{must_of}}},\"apps\":{{\"admitted\":{admitted},\"parity\":{parity},\"of\":{apps}}},\"all\":{{\"met\":{met},\"of\":{all}}}}},\"rows\":[{}]",
+            "\"numbers\":{{\"must_have\":{{\"met\":{must_met},\"of\":{must_of}}},\"apps\":{{\"admitted\":{admitted},\"parity\":{parity},\"of\":{apps}}},\"all\":{{\"met\":{met},\"of\":{all}}}}},\"tip_landed\":{},\"rows\":[{}]",
+            self.tip_landed,
             rows.join(",")
         )
     }

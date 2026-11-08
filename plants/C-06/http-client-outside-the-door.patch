@@ -1,12 +1,28 @@
 check: 41-crate-graph
 why: a crate other than the door depends on an HTTP client.
 
-diff --git a/crates/temper-step/Cargo.toml b/crates/temper-step/Cargo.toml
-index 501d8af..c0853e3 100644
---- a/crates/temper-step/Cargo.toml
-+++ b/crates/temper-step/Cargo.toml
-@@ -10 +10,4 @@ publish.workspace = true
- workspace = true
+diff --git a/crates/temper-api/Cargo.toml b/crates/temper-api/Cargo.toml
+new file mode 100644
+index 0000000..a50645d
+--- /dev/null
++++ b/crates/temper-api/Cargo.toml
+@@ -0,0 +1,12 @@
++[package]
++name = "temper-api"
++version = "0.1.0"
++edition.workspace = true
++license.workspace = true
++publish.workspace = true
++
++[lints]
++workspace = true
 +
 +[dependencies]
-+reqwest = "0.12"
++reqwest = { version = "0.12", default-features = false }
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+new file mode 100644
+index 0000000..b845aeb
+--- /dev/null
++++ b/crates/temper-api/src/lib.rs
+@@ -0,0 +1 @@
++//! A planted crate.

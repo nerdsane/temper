@@ -31,19 +31,29 @@ Core crates: `temper-ir`, `temper-step`, `temper-check`, `temper-kernel`, `tempe
 
 ## The seam
 
-The actor machine sees only this: run one request or one due timer in one transaction, with `now`, get, put, delete, list, send, set timer and cancel timer. Everything takes effect together, only if the machine returns Ok. A reply and its sends leave only once durable and only if the holder still owns the actor.
+The actor machine sees only this, in two parts. The transaction: run one request or one due timer in one transaction, with `now`, `epoch`, get, put, delete, list, send, set timer and cancel timer. A refused request returns Ok and writes nothing of its own; a refused message returns Ok and commits a record holding its key (S-COMMIT-02, S-WORK-05). Err means the machine could not run, and nothing commits. Writes and timers take effect together, only on Ok. A reply leaves only once they are durable and the holder still owns the actor, and a reply the runtime blocks reaches its caller as a typed unknown. Sends leave after that same check and may be lost, so the machine's outbox row is the durable copy. The node part: lease state and revocation; a start hook that can store the first snapshot, recheck ownership and read the app's pointer from the control actor's holder; membership and placement; drain, and unload or pin; the record of a give-up; the barrier's signal; a lost-ownership signal; and a way for a node-local task to ask an actor it holds through the transaction, which is how outside attempts and calling modules' runs journal and get their go-ahead.
 
-The machine relies on these facts from the host, each with a conformance scenario: one handler at a time per actor; all-or-nothing; every answered write is in every later restore; a replaced holder's work never becomes visible; a timer is delivered at least once while set, even on an unloaded actor, and a give-up is recorded; a lost node's actors with pending work are taken over with nothing else asking.
+What the machine relies on from the host, each with a conformance scenario:
+
+- One handler at a time per node. After a takeover an old handler may still run, but its replies and unconfirmed sends never leave; a copy of a confirmed message, or one attempt already journaled, that passed the check may still leave. Its late writes can be restored in two ways: if the next owner dies before its first snapshot, and, with no failure at all, if a file lands after the claim but before the new owner's listing. The machine must cope with both.
+- Writes and timers are all-or-nothing.
+- Every answered write is in every later restore, and no restore after a later owner's first snapshot holds what the replaced owner wrote after that snapshot.
+- A timer is delivered at least once while set, even on an unloaded actor, and a give-up is recorded.
+- A lost node's actors with pending work, idle ones included, are taken over with nothing else asking.
+- For one app, a way to tell that every node has adopted a change or can no longer reply for that app's actors.
+- The node transport keeps SPEC's mutual TLS, timeouts, caps and versioned protocol (S-CLUSTER-01).
+
+The scenarios also cover the node part. The scenarios have run on the unlanded harness branch: 8 pass, and 2 known-failing ones fail on every seed (a timer give-up, a node that can no longer reply). They count in the ledger only once landed, and each carries its state until it passes (S-LOG-06).
 
 ## Rules that the checks enforce
 
-- Only `temper-step` and the obligation builder in `temper-check` may match on IR kinds.
-- Only `temper-egress` depends on an HTTP client, apart from the pinned runtime's own bucket client.
+- Only `temper-step` and the obligation builder in `temper-check` may interpret IR kinds, computing a next record or an obligation from them. The loader's checks, the encoder, the API generator, the policy sheet and the check generator only read the IR's typed lists. One loader function in `temper-check` calls the skin.
+- Only `temper-egress` depends on an HTTP client, apart from the pinned runtime's own bucket client and node transport.
 - Only `temper-io` calls files, the environment or processes.
 - `temper-serve` links no solver, verifier or module compiler.
 - `temper-check` depends on no runtime, store or serving crate.
 - Node and the JVM run only in the build and the gate.
-- Kernel crates forbid unsafe code and lint suppressions.
+- Kernel crates, which mean v2's own crates and exclude `vendor/temperd`, forbid unsafe code and lint suppressions. The pinned runtime is held by the conformance kit, C-13 and B-13, and named in C-12's trusted base.
 - Every limit is one typed value with a unit and a reason.
 
 ## Names

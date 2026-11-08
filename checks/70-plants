@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The planted bugs of every ID this branch touches: each one's check must fail on an assertion.
+# Every planted bug, on every gate run: each one's check must fail on an assertion.
 # covers = ["C-07"]
 # route = "structure"
 set -euo pipefail
-${TEMPER_V2:-cargo run -q --locked -p temper-v2 --} plant touched
+cargo run -q --locked -p temper-v2 -- plant all
