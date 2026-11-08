@@ -24,7 +24,7 @@ exit 0
 //! run may hold what it likes:
 //! - A `static`, `thread_local!` included, holds plain constants, or a `ScopedMap` behind locks.
 //! - A shared holder (`Arc`, `Rc`, `Mutex`, `RwLock`, `OnceLock`, `LazyLock`, `Weak`, or a type of ours that
-//!   holds one) holds no map, set, cache, queue or list unless a `ScopedMap` keeps it, and that goes
+//!   holds one) holds no map, set, cache, queue, channel end or list unless a `ScopedMap` keeps it, and that goes
 //!   through the kernel's own types, aliases and renames, through what a plain fn of theirs gives, and
 //!   through one `let`. A slice and a `vec!` are lists too, and only bytes are exempt.
 //! - Nothing is leaked into a process-wide value.
@@ -37,16 +37,20 @@ exit 0
 //! crates can each have a `Node`.
 //!
 //! The types themselves, from the tokens: each scope carries what SPEC says, a handle's scope is private,
-//! nothing but the one door and the two widenings makes a handle, in a `fn` or outside one, the door is
-//! named only by its import and its one call, which is the whole of the host's `running_scope`, on the
-//! runtime's `Ctx`, a `ScopedMap` has only the methods listed here and nothing else reads its entries, key
-//! text keeps its one form, and only the host's two bucket prefixes hand the runtime's path builders a
-//! name, each from a handle. In a crate that holds the runtime, no literal holds a `/`, which is how a path
-//! is spelled. Outside the kernel's scope file, no literal in a kernel crate writes an id as a key does,
-//! with `:032x}`: the door would mint whatever scope that text named.
+//! and the kernel's scope file holds exactly the fns listed here, whole and with their literals. So nothing
+//! but the one door and the two widenings makes a handle, in a `fn` or outside one, nothing re-points one,
+//! the door reads a name as listed and takes no other way through, a `ScopedMap` has only its listed methods
+//! and nothing else reads its entries, and key text keeps its one form and comes only from a handle. The
+//! door is named only by its import and its one call, which is the whole of the host's `running_scope`, on
+//! the runtime's `Ctx`, that file is one the compiler reads, and only the host's two bucket prefixes hand the
+//! runtime's path builders a name, each from a handle. In a crate that holds the runtime, no literal, string
+//! or char, holds a `/`, which is how a path is spelled. Outside the kernel's scope file, no literal in a
+//! kernel crate writes an id as a key does, with `:032x}`, since the door would mint whatever scope that text
+//! named, and nothing calls `.bits()`, which is how a key would drop part of its scope.
 //!
-//! By compiling against the real crate: a value can't become a handle, a handle reaches no sibling or
-//! narrower scope, and a `ScopedMap` can't be walked or reached with anything but its scope's handle.
+//! By compiling against the real crate: a value can't become a handle, a handle can't be re-pointed and
+//! reaches no sibling or narrower scope, and a `ScopedMap` can't be walked or reached with anything but its
+//! scope's handle.
 //!
 //! By running the real crate: every name the door takes comes back the same from its handle, distinct
 //! names give distinct scopes, one scope's prefix never starts another's, what is not a name the kernel
@@ -56,7 +60,8 @@ exit 0
 //! - A map or a struct holding one that a long-lived task owns outright, in a local variable and behind no
 //!   holder, and so reaches over a channel.
 //! - A map that reaches a holder by more than one `let` or through a parameter, or sits behind a trait
-//!   object or a generic parameter.
+//!   object or a generic parameter. A channel's end is the same: `let (tx, rx) = mpsc::channel();` writes no
+//!   type, so `Arc::new(tx)` is not seen, and `Arc<mpsc::Sender<String>>` is.
 //! - A map that reaches a holder through a method's return, a fn outside the kernel's crates, or a fn under
 //!   a `use .. as ..`: `Arc::new(load_catalog())` is seen, and `Arc::new(store.load_catalog())` and
 //!   `Arc::new(Store::load_catalog())` are not, since a method's name says nothing without its receiver's type.
@@ -64,13 +69,18 @@ exit 0
 //! - A bare name given to `Txn::send`.
 //! - Key text written from a bare name with no path in a literal, or in a crate that hands it to the host:
 //!   `format!("apps/{app_name}/blobs/{blob}")` in the host is seen, and the same `format!` in another crate,
-//!   with its result passed down, is not. Nor is an id written at key width some other way, as `:0>32x}`.
+//!   with its result passed down, is not. Nor is an id written at key width some other way, as `:0>32x}`, or
+//!   through its `Debug`, as `format!("bundle-{:?}-{name}", scope.app())`, or a `/` that comes from a number,
+//!   as `char::from(47)`.
 //! - A fixed key with no `/` in it: `pub const CATALOG_KEY: &str = "catalog.json";` is one bucket object for
 //!   every tenant, and no literal's text can tell it from any other word.
 //! - A one-slot cache behind a holder: `Arc<Mutex<Option<(String, Vec<u8>)>>>`, or `Arc<Mutex<Option<Bundle>>>`
 //!   where `Bundle` holds only `Vec<u8>`, or an array of such slots with its length written,
 //!   `Arc<[(String, Vec<u8>); 2]>`. A slot is no named collection and `Vec<u8>` is exempt, so one value every
 //!   tenant resolves passes, and flagging every lock would be too broad.
+//! - A shared counter: `Arc<Metrics>` with an `AtomicU64` field. Telemetry is in the entry's list, but a node's
+//!   own counters are legitimate, and the type can't say which one it is. S-TENANT-07's run has to show no
+//!   count of one tenant's reaches another.
 //!
 //! What this doesn't hold yet, so `promises/held.txt` keeps the row from counting: that the door is on a real
 //! path. `running_scope` has no caller, `Hosted` and `HandlerTxn` reach all state through `ctx` and never mint
@@ -96,6 +106,7 @@ use reading::{Result, constant_items, finish, scan, string_literals, workspace};
 const IR_FILE: &str = "crates/temper-ir/src/scope.rs";
 const KERNEL_FILE: &str = "crates/temper-kernel/src/scope.rs";
 const HOST_FILE: &str = "crates/temper-host/src/scope.rs";
+const HOST_LIB: &str = "crates/temper-host/src/lib.rs";
 
 const HANDLE: &str = "ScopeHandle";
 const RUNNING: &str = "RunningScope";
@@ -130,8 +141,9 @@ const STATE: [&str; 17] = [
 ];
 /// Types a constant may name that the kernel does not define.
 const PLAIN: [&str; 4] = ["Duration", "Option", "PhantomData", "Result"];
-/// How the name of a keyed collection ends.
-const KEYED_KINDS: [&str; 8] = ["Cache", "Deque", "Heap", "Lru", "Map", "Queue", "Set", "Slab"];
+/// How the name of a keyed collection or a queue ends. `Sender` and `Receiver` are a channel's ends, so
+/// `SyncSender` and `UnboundedSender` count too.
+const KEYED_KINDS: [&str; 10] = ["Cache", "Deque", "Heap", "Lru", "Map", "Queue", "Receiver", "Sender", "Set", "Slab"];
 /// How the name of a list ends. A list behind a holder is a queue by another name.
 const LIST_KINDS: [&str; 2] = ["List", "Vec"];
 
@@ -141,84 +153,91 @@ const SCOPE_FIELDS: [(&str, &str); 3] = [
     ("AppScope", "{ tenant : TenantScope , app : AppId , }"),
     ("ActorScope", "{ app : AppScope , actor : ActorId , }"),
 ];
-/// The only ways from one handle to another: out to what holds it. The impl, the name, the type it gives
-/// and its body.
-const WIDENINGS: [(&str, &str, &str, &str); 2] = [
-    (
-        "ScopeHandle < AppScope >",
-        "tenant",
-        "ScopeHandle < TenantScope >",
-        "ScopeHandle { scope : self . scope . tenant_scope ( ) , }",
-    ),
-    (
-        "ScopeHandle < ActorScope >",
-        "app",
-        "ScopeHandle < AppScope >",
-        "ScopeHandle { scope : self . scope . app_scope ( ) , }",
-    ),
-];
-/// How key text is written, so that an app's sits under its tenant's and an actor's under its app's. The
-/// impl, the function and its body, and the text that body writes.
-const KEY_FORMS: [(&str, &str, &str, &str); 4] = [
+/// Every fn in the kernel's scope file, whole and with its literals: the `impl` it sits in, and the fn. So one
+/// more can't re-point a handle or write key text from a plain scope, and none of these can change what it does.
+const KERNEL_FNS: [(&str, &str); 16] = [
+    ("< S : Scope > ScopeHandle < S >", "pub const fn scope ( & self ) - > & S { & self . scope }"),
+    // How key text is written, so that an app's sits under its tenant's and an actor's under its app's.
     (
         "ScopeHandle < TenantScope >",
-        "tenant_key_prefix",
-        "format ! ( , self . scope . tenant ( ) . bits ( ) )",
-        "t{:032x}-",
+        r#"pub fn tenant_key_prefix ( & self ) - > String { format ! ( "t{:032x}-" , self . scope . tenant ( ) . bits ( ) ) }"#,
+    ),
+    (
+        "ScopeHandle < TenantScope >",
+        r#"pub fn platform_log_name ( & self ) - > String { format ! ( "{}{PLATFORM_LOG}" , self . tenant_key_prefix ( ) ) }"#,
     ),
     (
         "ScopeHandle < AppScope >",
-        "app_key_prefix",
-        "format ! ( , self . tenant ( ) . tenant_key_prefix ( ) , self . scope . app ( ) . bits ( ) )",
-        "{}a{:032x}-",
+        r#"pub fn app_key_prefix ( & self ) - > String { format ! ( "{}a{:032x}-" , self . tenant ( ) . tenant_key_prefix ( ) , self . scope . app ( ) . bits ( ) ) }"#,
     ),
     (
         "ScopeHandle < ActorScope >",
-        "runtime_name",
-        "format ! ( , self . app ( ) . app_key_prefix ( ) , self . scope . actor ( ) . as_str ( ) )",
-        "{}{}",
+        r#"pub fn runtime_name ( & self ) - > String { format ! ( "{}{}" , self . app ( ) . app_key_prefix ( ) , self . scope . actor ( ) . as_str ( ) ) }"#,
     ),
     (
         "ScopeHandle < ActorScope >",
-        "actor_key_prefix",
-        "format ! ( , self . runtime_name ( ) )",
-        "{}/",
+        r#"pub fn actor_key_prefix ( & self ) - > String { format ! ( "{}/" , self . runtime_name ( ) ) }"#,
     ),
+    // The only ways from one handle to another: out to what holds it.
+    (
+        "ScopeHandle < AppScope >",
+        "pub fn tenant ( & self ) - > ScopeHandle < TenantScope > { ScopeHandle { scope : self . scope . tenant_scope ( ) , } }",
+    ),
+    (
+        "ScopeHandle < ActorScope >",
+        "pub fn app ( & self ) - > ScopeHandle < AppScope > { ScopeHandle { scope : self . scope . app_scope ( ) , } }",
+    ),
+    // The door: the runtime's name and nothing else, read one way, and nothing but what a handle writes.
+    (
+        "",
+        concat!(
+            r#"pub fn mint_running ( runtime_name : & str ) - > Result < RunningScope , InputError > { "#,
+            r#"let malformed = InputError :: Malformed { reading : "a runtime actor name" , } ; "#,
+            r#"let ( tenant , rest ) = runtime_name . strip_prefix ( 't' ) . and_then ( | name | name . split_once ( '-' ) ) . ok_or ( malformed ) ? ; "#,
+            r#"let tenant = TenantScope :: new ( TenantId :: new ( id_bits ( tenant ) . ok_or ( malformed ) ? ) ) ; "#,
+            r#"if rest == PLATFORM_LOG { return Ok ( RunningScope :: PlatformLog ( ScopeHandle { scope : tenant } ) ) ; } "#,
+            r#"let ( app , actor ) = rest . strip_prefix ( 'a' ) . and_then ( | name | name . split_once ( '-' ) ) . ok_or ( malformed ) ? ; "#,
+            r#"let app = AppScope :: new ( tenant , AppId :: new ( id_bits ( app ) . ok_or ( malformed ) ? ) ) ; "#,
+            r#"Ok ( RunningScope :: Actor ( ScopeHandle { scope : ActorScope :: new ( app , ActorId :: new ( actor ) ? ) , } ) ) }"#,
+        ),
+    ),
+    (
+        "",
+        r#"pub ( crate ) fn id_bits ( text : & str ) - > Option < u128 > { let bits = u128 :: from_str_radix ( text , 16 ) . ok ( ) ? ; ( format ! ( "{bits:032x}" ) == text ) . then_some ( bits ) }"#,
+    ),
+    // All a `ScopedMap` can do, each through the handle of its scope.
+    (
+        "< V : Scoped > ScopedMap < V >",
+        "pub const fn new ( ) - > Self { Self { entries : BTreeMap :: new ( ) , } }",
+    ),
+    (
+        "< V : Scoped > ScopedMap < V >",
+        "pub fn get ( & self , scope : & ScopeHandle < V :: Scope > ) - > Option < & V > { self . entries . get ( & scope . scope ) }",
+    ),
+    (
+        "< V : Scoped > ScopedMap < V >",
+        "pub fn get_mut ( & mut self , scope : & ScopeHandle < V :: Scope > ) - > Option < & mut V > { self . entries . get_mut ( & scope . scope ) }",
+    ),
+    (
+        "< V : Scoped > ScopedMap < V >",
+        "pub fn insert ( & mut self , scope : & ScopeHandle < V :: Scope > , value : V ) - > Option < V > { self . entries . insert ( scope . scope . clone ( ) , value ) }",
+    ),
+    (
+        "< V : Scoped > ScopedMap < V >",
+        "pub fn remove ( & mut self , scope : & ScopeHandle < V :: Scope > ) - > Option < V > { self . entries . remove ( & scope . scope ) }",
+    ),
+    ("< V : Scoped > Default for ScopedMap < V >", "fn default ( ) - > Self { Self :: new ( ) }"),
 ];
-/// All a `ScopedMap` can do, each through the handle of its scope. The name, the parameters and the body.
-const MAP_METHODS: [(&str, &str, &str); 5] = [
-    ("new", "", "Self { entries : BTreeMap :: new ( ) , }"),
-    (
-        "get",
-        "& self , scope : & ScopeHandle < V :: Scope >",
-        "self . entries . get ( & scope . scope )",
-    ),
-    (
-        "get_mut",
-        "& mut self , scope : & ScopeHandle < V :: Scope >",
-        "self . entries . get_mut ( & scope . scope )",
-    ),
-    (
-        "insert",
-        "& mut self , scope : & ScopeHandle < V :: Scope > , value : V",
-        "self . entries . insert ( scope . scope . clone ( ) , value )",
-    ),
-    (
-        "remove",
-        "& mut self , scope : & ScopeHandle < V :: Scope >",
-        "self . entries . remove ( & scope . scope )",
-    ),
-];
-/// A `ScopedMap`'s private field: named once where it is defined, and once in each method above.
+/// A `ScopedMap`'s private field: named once where it is defined, and otherwise only in the fns above.
 const ENTRIES: &str = "entries";
-const DOOR_PARAMS: &str = "runtime_name : & str";
-const DOOR_RETURNS: &str = "Result < RunningScope , InputError >";
 const HOST_DOOR_CALL: [&str; 8] = [DOOR, "(", "ctx", ".", "actor", "(", ")", ")"];
 const HOST_CTX_TYPE: &str = "Ctx";
 /// The door's one call, as this whole fn: another body could make `ctx` something else, or never call it.
 const HOST_RUNNING: &str =
     "pub fn running_scope ( ctx : & Ctx ) - > Result < RunningScope , InputError > { mint_running ( ctx . actor ( ) ) }";
 const HOST_CTX: &str = "use temperd_execution :: actor :: Ctx ;";
+/// What makes the compiler read the host's scope file. Nothing calls `running_scope` yet, so nothing else would.
+const HOST_MOD: &str = "pub mod scope ;";
 /// What the runtime builds or reads a path in the bucket with. Only the host's two prefixes below may call one.
 const RUNTIME_PATHS: [&str; 6] = ["actor_prefix", "actor_segment", "list_prefix", "object_key", "owner_key", "parse_key"];
 const HOST_PATH: &str = "actor_prefix";
@@ -257,6 +276,7 @@ fn check(built: &Path) -> Result<Vec<String>> {
         (IR_FILE, scope_types as fn(&Source) -> Vec<String>),
         (KERNEL_FILE, handle_rules),
         (HOST_FILE, host_rules),
+        (HOST_LIB, host_module),
     ] {
         match sources.iter().find(|source| source.file == file) {
             Some(source) => broken.extend(rules(source).into_iter().map(|line| format!("{file}: {line}"))),
@@ -792,11 +812,35 @@ fn leaks(source: &Source) -> Vec<String> {
         .collect()
 }
 
+/// Does a literal's text hold a `/`, written as itself or as an escape?
+fn holds_slash(text: &str) -> bool {
+    let text = text.to_lowercase().replace('_', "");
+    text.contains('/')
+        || text.contains("\\x2f")
+        || text.split("\\u{").skip(1).any(|hex| hex.trim_start_matches('0').starts_with("2f}"))
+}
+
+/// Is this token a char literal? A lifetime has no closing quote.
+fn is_char_literal(token: &str) -> bool {
+    token.strip_prefix('b').unwrap_or(token).starts_with('\'') && token.len() > 2 && token.ends_with('\'')
+}
+
 /// Key text comes from a handle, so a crate that holds the runtime spells no path, only the host's scope
-/// file calls the runtime's path builders, and only the kernel's scope file writes an id as a key does.
+/// file calls the runtime's path builders, and only the kernel's scope file writes an id as a key does or
+/// reads an id's bits.
 fn hand_written_paths(source: &Source) -> Vec<String> {
     let mut found = Vec::new();
     if source.file != KERNEL_FILE {
+        let tokens = &source.tokens;
+        for at in (0..tokens.len()).filter(|&at| tokens[at] == "bits") {
+            let before = word(tokens, at.wrapping_sub(1));
+            if before == "::" || (before == "." && word(tokens, at + 1) == "(") {
+                found.push(format!(
+                    "an id's bits are read here: key text comes only from a handle, in {KERNEL_FILE}, and a key \
+                     written from a scope value can drop part of its scope"
+                ));
+            }
+        }
         for literal in string_literals(&source.text).iter().filter(|literal| literal.text.contains(KEY_ID)) {
             found.push(format!(
                 "{:?} writes an id as a key does: key text comes only from a handle, in {KERNEL_FILE}, and the \
@@ -813,11 +857,12 @@ fn hand_written_paths(source: &Source) -> Vec<String> {
         }
     }
     if source.runtime {
-        for literal in string_literals(&source.text).iter().filter(|literal| literal.text.contains('/')) {
+        let literals = string_literals(&source.text).into_iter().map(|literal| literal.text);
+        let chars = reading::source::scan(&source.text).tokens.into_iter().filter(|token| is_char_literal(token));
+        for text in literals.chain(chars).filter(|text| holds_slash(text)) {
             found.push(format!(
-                "{:?} writes key text by hand: a key comes from a handle, so that it carries the whole scope, and \
-                 in a crate that holds the runtime a `/` in a literal reads as a path",
-                literal.text
+                "{text:?} writes key text by hand: a key comes from a handle, so that it carries the whole scope, and \
+                 in a crate that holds the runtime a `/` in a literal reads as a path"
             ));
         }
     }
@@ -949,11 +994,11 @@ fn definitions_in_place(sources: &[Source]) -> Vec<String> {
 /// One `fn`, with the header of the `impl` it sits in.
 struct Function<'a> {
     name: &'a str,
-    params: String,
     returns: String,
     body: String,
     header: String,
-    is_pub: bool,
+    /// All of it, from what stands before its `fn` to its end.
+    whole: String,
 }
 
 /// The `impl` blocks that start an item: their headers, and where they run.
@@ -991,16 +1036,21 @@ fn functions(tokens: &[String]) -> Vec<Function<'_>> {
         let body = body_open
             .filter(|&open| tokens[open] == "{")
             .and_then(|open| Some(open + 1..closer(tokens, open)?));
+        let start = (0..keyword)
+            .rev()
+            .find(|&i| matches!(tokens[i].as_str(), ";" | "{" | "}"))
+            .map_or(0, |i| i + 1);
+        // Past the `}` that closes its body, or else past the `;` of a fn with none.
+        let end = body.as_ref().map_or(body_open.unwrap_or(tokens.len()), |body| body.end) + 1;
         found.push(Function {
             name: tokens[keyword + 1].as_str(),
-            params: spaced(&tokens[open + 1..close]),
             returns: spaced(&tokens[returns_at..body_at]),
             body: body.map_or(String::new(), |body| spaced(&tokens[body])),
             header: blocks
                 .iter()
                 .find(|(_, block)| block.contains(&keyword))
                 .map_or(String::new(), |(header, _)| header.clone()),
-            is_pub: word(tokens, keyword.wrapping_sub(1)) == "pub",
+            whole: spaced(&tokens[start..end.min(tokens.len())]),
         });
     }
     found
@@ -1051,8 +1101,7 @@ fn scope_types(source: &Source) -> Vec<String> {
 }
 
 /// A handle's scope is private, and nothing but the door and the two widenings makes one, in a `fn` or
-/// outside one. A `ScopedMap` is reached only through a handle, by the methods listed. Key text keeps its
-/// one form.
+/// outside one. Every fn here is one of those listed, as it is listed.
 fn handle_rules(source: &Source) -> Vec<String> {
     let tokens = &source.tokens;
     let definitions = type_definitions(tokens);
@@ -1114,87 +1163,45 @@ fn handle_rules(source: &Source) -> Vec<String> {
             ));
         }
     }
+    let named_in_list = |name: &str| {
+        let in_list = KERNEL_FNS.iter().flat_map(|(_, whole)| whole.split(' '));
+        in_list.filter(|token| *token == name).count()
+    };
     let reads_entries = tokens.iter().filter(|token| *token == ENTRIES).count();
-    if reads_entries != MAP_METHODS.len() + 1 {
+    if reads_entries != named_in_list(ENTRIES) + 1 {
         broken.push(format!(
-            "{ENTRIES} is named {reads_entries} times, and only {MAP}'s definition and its {} methods may name it: \
-             anything else could serve one tenant another's entries",
-            MAP_METHODS.len()
+            "{ENTRIES} is named {reads_entries} times, and only {MAP}'s definition and its listed methods may name \
+             it: anything else could serve one tenant another's entries"
+        ));
+    }
+    // A macro defined elsewhere, called here, could write a fn this check never reads.
+    if tokens.iter().filter(|token| *token == "!").count() != named_in_list("!") {
+        broken.push(format!(
+            "a `!` outside the listed fns: what writes a fn here must be plain code, in {KERNEL_FILE}"
         ));
     }
 
-    let functions = functions(tokens);
-    for function in &functions {
-        broken.extend(wrong_maker(function));
-        if function.header.contains(MAP) && !function.header.contains(" for ") {
-            let listed = MAP_METHODS.iter().any(|(name, params, body)| {
-                function.name == *name && function.params == *params && function.body == *body
-            });
-            if !listed {
-                broken.push(format!(
-                    "{MAP}::{} is not one of its methods as this check lists them: a map of scopes is reached one \
-                     scope at a time, through that scope's handle",
-                    function.name
-                ));
+    // Read with its literals, so that key text and what the door compares are listed too.
+    let with_literals = reading::source::scan(&source.text).tokens;
+    let mut waiting = KERNEL_FNS.to_vec();
+    for function in functions(&with_literals) {
+        let listed = |(header, whole): &(&str, &str)| function.header == *header && function.whole == *whole;
+        match waiting.iter().position(listed) {
+            Some(at) => {
+                waiting.remove(at);
             }
+            None => broken.push(format!(
+                "fn {} in `impl {}` is not in KERNEL_FNS as written: `{}`. A new or changed fn here could re-point a \
+                 handle, make one from a value, widen the door or write key text with no handle, so the list is \
+                 closed, and changing it needs the same words as loosening any check",
+                function.name, function.header, function.whole
+            )),
         }
     }
-    if !functions
-        .iter()
-        .any(|function| function.name == DOOR && function.is_pub)
-    {
-        broken.push(format!("{DOOR}, the door, is not here"));
-    }
-    let literals = string_literals(&source.text);
-    for (header, name, body, text) in KEY_FORMS {
-        let matches = |function: &&Function| function.name == name && function.header == header;
-        if !functions
-            .iter()
-            .find(matches)
-            .is_some_and(|function| function.body == body)
-        {
-            broken.push(format!(
-                "{header}::{name} must build its key from the whole scope, as `{body}`"
-            ));
-        }
-        if !literals.iter().any(|literal| literal.text == text) {
-            broken.push(format!("{header}::{name} must write its key as `{text}`"));
-        }
+    for (header, whole) in waiting {
+        broken.push(format!("KERNEL_FNS holds this in `impl {header}`, and the file does not: `{whole}`"));
     }
     broken
-}
-
-/// What is wrong with this function, if it makes a handle.
-fn wrong_maker(function: &Function) -> Option<String> {
-    let in_handle = function.header.contains(HANDLE) && !function.header.contains(" for ");
-    let says = |text: &str, word: &str| text.split(' ').any(|token| token == word);
-    let gives = says(&function.returns, HANDLE)
-        || says(&function.returns, RUNNING)
-        || (in_handle && says(&function.returns, "Self"));
-    let builds =
-        says(&function.body, HANDLE) || says(&function.body, RUNNING) || (in_handle && says(&function.body, "Self"));
-    if !gives && !builds {
-        return None;
-    }
-    if function.name == DOOR {
-        let right = function.header.is_empty() && function.params == DOOR_PARAMS && function.returns == DOOR_RETURNS;
-        return (!right).then(|| {
-            format!("{DOOR} must take the runtime's name and nothing else: `{DOOR_PARAMS}`, and give `{DOOR_RETURNS}`")
-        });
-    }
-    let widens = WIDENINGS.iter().any(|(header, name, returns, body)| {
-        function.header == *header
-            && function.name == *name
-            && function.params == "& self"
-            && function.returns == *returns
-            && function.body == *body
-    });
-    (!widens).then(|| {
-        format!(
-            "fn {} makes a handle, and only {DOOR} and the widenings to a handle's app and tenant may",
-            function.name
-        )
-    })
 }
 
 /// Is this item, as spaced tokens, in the file and in no block, `impl` or `mod`? There its names mean what
@@ -1252,14 +1259,25 @@ fn host_rules(source: &Source) -> Vec<String> {
     broken
 }
 
+/// The host's rules read a file no compiler would read if this line went, so they would hold nothing.
+fn host_module(source: &Source) -> Vec<String> {
+    if at_top_level(&spaced(&source.tokens), HOST_MOD) {
+        return Vec::new();
+    }
+    vec![format!("`{HOST_MOD}` must be here, or the compiler never reads {HOST_FILE} and its rules hold nothing")]
+}
+
 // ---- against the real crate ----
 
 /// What must not compile, with the error that says why. Each body runs in a function that has
 /// `tenant`, `app` and `actor` handles, an app's `scope` and a `map` of app state in hand.
-const MUST_NOT_COMPILE: [(&str, &str, &str); 13] = [
+const MUST_NOT_COMPILE: [(&str, &str, &str); 16] = [
     ("a handle is built from a scope", "let _ = ScopeHandle { scope };", "E0451"),
     ("a scope becomes a handle by Into", "let _: ScopeHandle<AppScope> = scope.into();", "E0277"),
     ("a handle comes from Default", "let _: ScopeHandle<AppScope> = Default::default();", "E0277"),
+    ("a handle's scope is written", "let mut app = app; app.scope = scope;", "E0616"),
+    ("a handle's scope is written through what reads it", "*app.scope() = scope;", "E0594"),
+    ("a handle is re-pointed", "let mut app = app; app.set_scope(scope);", "E0599"),
     ("a tenant's handle gives an app's", "let _ = tenant.app();", "E0599"),
     ("an app's handle gives an actor's", "let _ = app.actor();", "E0599"),
     ("a map's entries are read", "let _ = &map.entries;", "E0616"),
