@@ -345,7 +345,7 @@ theorem a_refused_follow_on_is_over :
 /-! ## A count of milliseconds never goes below zero -/
 
 /-- A count that would go below zero refuses the move, so the record stays as it was, the note is not
-written and nothing is armed (`StepError::NegativeMilliseconds`, `Refusal::CouldNotRun`). -/
+written and nothing is armed (`StepError::NegativeMilliseconds`, `Refusal::EffectCannotApply`). -/
 theorem a_count_below_zero_refuses_the_move :
     afterSteps [callJob "quiet", callJob "spendTooMuch"] = (some 3, some "On", 0) := by
   decide
