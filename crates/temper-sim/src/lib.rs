@@ -31,6 +31,7 @@ use std::task::{Context, Poll, Waker};
 use protocol::{Protocol, ProtocolStep};
 use recording::Recording;
 pub use temper_host::Hosted;
+use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, read_outcome, write_outcome};
 use temper_kernel::{MakesMachine, Row};
 pub use temperd_dst::exec::JobKind;
 use temperd_dst::exec::{ExecTuning, Op};
@@ -184,6 +185,7 @@ impl FaultKind {
             Harm::DiskError => Self::DiskError,
             Harm::DiskFull => Self::DiskFull,
             Harm::DiskCorrupted => Self::DiskCorrupted,
+            Harm::ReadFailed => Self::DiskError,
             Harm::Skewed => Self::ClockSkew,
         })
     }
@@ -393,6 +395,8 @@ pub enum Event {
         may_have_run: bool,
         /// What the caller was told, in the words of whatever told it.
         error: String,
+        /// What the caller was told, as the runtime typed it.
+        told: SendError,
     },
     /// A handler started on this holder.
     Started {
@@ -452,6 +456,36 @@ pub enum Event {
     },
     /// In a roll, this node came back on this version. Today every version is the same program.
     Upgraded { node: u64, version: u64 },
+}
+
+impl Event {
+    /// How this call ended, in the terms the kernel reads, if this is a call ending.
+    fn call_ended(&self) -> Option<(&str, CallEnded<'_>)> {
+        match self {
+            Self::Answered { actor, reply, .. } => Some((actor, CallEnded::Replied(reply))),
+            Self::NotAnswered { actor, told, .. } => Some((
+                actor,
+                match told {
+                    SendError::Handler(_) => CallEnded::HandlerFailed,
+                    SendError::NeverRan(_) => CallEnded::NeverRan,
+                    SendError::Unknown(_) => CallEnded::MayHaveRun,
+                },
+            )),
+            _ => None,
+        }
+    }
+    /// What a caller hears of this call if it was a write (S-COMMIT-02).
+    #[must_use]
+    pub fn write_outcome(&self) -> Option<WriteOutcome> {
+        let (actor, ended) = self.call_ended()?;
+        Some(write_outcome(actor, ended))
+    }
+    /// What a caller hears of this call if it was a read (S-COMMIT-02).
+    #[must_use]
+    pub fn read_outcome(&self) -> Option<ReadOutcome> {
+        let (actor, ended) = self.call_ended()?;
+        Some(read_outcome(actor, ended))
+    }
 }
 
 /// Committed rows under a prefix. `None` while a handler has the database open.
@@ -1930,6 +1964,7 @@ impl<M: MakesMachine> Sim<M> {
                     body,
                     may_have_run: true,
                     error: "the caller's node died".to_owned(),
+                    told: SendError::Unknown("the caller's node died".to_owned()),
                 })
             })
             .collect()
@@ -1957,6 +1992,7 @@ impl<M: MakesMachine> Sim<M> {
                             body,
                             may_have_run,
                             error: format!("{error:?}"),
+                            told: error,
                         }
                     }
                 })

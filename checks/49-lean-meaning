@@ -2,9 +2,9 @@
 # Lean's definition of what an app means is a model, and it must not drift into a second meaning (decision 51,
 # C-12). So sampled moves go through both: apps in the part of the IR Lean models, which the real loader
 # admits, and steps on them, through the real Rust step and through `Meaning`, each printing every record and
-# every queued follow-on after every step. They must print the same. No Rust delivers a follow-on yet, so what
-# a row's end leads to is the sample program's reading, and it says so. Then bugs planted in `Meaning` must
-# each make them differ, so a comparison that sees nothing can't pass.
+# every queued follow-on after every step. They must print the same. Of the follow-ons, only a timer's fire
+# reaches a Rust move so far, so what a row's end leads to is the sample program's reading, and it says so. Then
+# bugs planted in `Meaning` must each make them differ, so a comparison that sees nothing can't pass.
 # C-12 has no plant in the ledger, so its row stays not met.
 # Exit 1 means the two meanings differ or a planted bug went unseen, and exit 2 means this could not run.
 # covers = ["C-12"]
@@ -33,9 +33,9 @@ mkdir "$built/clean"
 
 # Prints what Lean makes of the sample in $built/$1, with the tree $2.
 meaning_says() {
-    (cd "$2" && lake build Translation.Trace >"$built/lake.log" 2>&1 &&
+    (cd "$2" && lake build Translation.Trace >lake.log 2>&1 &&
         lake env lean --run "$built/$1/Sample.lean") || {
-        cat "$built/lake.log" >&2
+        cat "$2/lake.log" >&2
         exit 2
     }
 }
@@ -51,18 +51,30 @@ if ! diff "$built/whole/rust.trace" "$built/whole/lean.trace" >"$built/differ"; 
 fi
 echo "lean-meaning: the two agree on every step"
 
-# A short one, enough for a planted bug to show. Each is in `plants/`, where a proof's check also runs it.
-mkdir "$built/short"
-"$built/compare" 1 15 60 "$built/short" >/dev/null || exit 2
-for plant in same-mistake-on-both-sides timer-due-is-read-before-the-move give-up-runs-on-the-target \
-    message-outcome-is-dropped timer-give-up-runs-its-fire; do
-    tree="$built/plant-$plant"
+# Each planted bug is in `plants/`, where a proof's check also runs it, and each must show on the same sample.
+# A shorter sample is a poor saving: it reaches a give-up on a message only by luck of the seed.
+plant_shows() {
+    tree="$built/plant-$1"
     cp -a "$built/clean" "$tree" || exit 2
-    (cd "$tree" && patch -p1 --quiet <"plants/$plant.patch") || exit 2
-    meaning_says short "$tree" >"$tree/lean.trace" || exit 2
-    if diff -q "$built/short/rust.trace" "$tree/lean.trace" >/dev/null; then
-        echo "lean-meaning: planted $plant, and the two still agree"
+    (cd "$tree" && patch -p1 --quiet <"plants/$1.patch") || exit 2
+    meaning_says whole "$tree" >"$tree/lean.trace" || exit 2
+    if diff -q "$built/whole/rust.trace" "$tree/lean.trace" >/dev/null; then
+        echo "lean-meaning: planted $1, and the two still agree"
         exit 1
     fi
-    echo "lean-meaning: planted $plant: seen"
+    echo "lean-meaning: planted $1: seen"
+}
+waiting=()
+for plant in same-mistake-on-both-sides timer-due-is-read-before-the-move give-up-runs-on-the-target \
+    a-count-goes-below-zero settled-sides-still-run timer-wait-stops-before-the-move \
+    message-outcome-is-dropped timer-give-up-runs-its-fire; do
+    plant_shows "$plant" &
+    waiting+=("$!")
 done
+worst=0
+for one in "${waiting[@]}"; do
+    wait "$one"
+    code=$?
+    [ "$code" -gt "$worst" ] && worst=$code
+done
+exit "$worst"

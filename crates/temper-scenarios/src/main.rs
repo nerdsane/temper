@@ -11,6 +11,8 @@ mod door_declared_destinations;
 mod host_conformance;
 #[path = "../../../scenarios/kernel/commit-core/mod.rs"]
 mod kernel_commit_core;
+#[path = "../../../scenarios/kernel/confirmed-outcomes/mod.rs"]
+mod kernel_confirmed_outcomes;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
@@ -49,6 +51,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(sim_trace_check::SCENARIOS)
         .chain(door_declared_destinations::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
+        .chain(kernel_confirmed_outcomes::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
