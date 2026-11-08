@@ -910,7 +910,10 @@ fn names_that_issue(
         }
         if matches!(token.as_str(), "const" | "static") && holds_key_bytes(tokens, i) {
             let name = tokens.get(i + 1).filter(|name| *name != "mut").or(tokens.get(i + 2));
-            found.insert(name.cloned().unwrap_or_default(), "holds the bytes of a key or a credential");
+            found.insert(
+                name.cloned().unwrap_or_default(),
+                "holds the bytes of a key or a credential",
+            );
         }
         if let Some(why) = breaks(&said).filter(|_| !may_sign(&said)) {
             found.insert(token.clone(), why);
