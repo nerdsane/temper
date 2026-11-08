@@ -1361,6 +1361,44 @@ fn a_stopped_owner_still_up_refuses_a_wake_and_another_node_runs_its_timer() {
     assert_ne!(run.c.owner_of(ACTOR).unwrap().holder.unwrap().node, owner);
 }
 
+/// A soak found this: with one slot on a peer, a poison actor's entry ahead in key order, and both backing
+/// off together, the poison actor took the slot on every scan and the other's timer never ran.
+#[test]
+fn a_poison_actors_wake_does_not_keep_anothers_from_a_full_peer_for_good() {
+    const POISON: &str = "aaa/poison";
+    let messaging = MessagingTuning {
+        peer_waiting_limit: 1,
+        ..MessagingTuning::default()
+    };
+    let mut run = Run::tuned(&[1, 2, 3], scanning(), messaging);
+    let (scanner, owner, _) = the_scanner_and_the_rest(&mut run);
+    let set = Op::SetTimer {
+        name: "p".into(),
+        deadline_ms: 3 * 60_000,
+        retries: 0,
+        setting: 2,
+        fail: 0,
+        then: vec![],
+    };
+    run.send(owner, POISON, 2, vec![set, Op::SetHook(HookMode::Fail)]);
+    run.settle();
+    assert!(run.reply_of(2).is_some(), "{:?}", run.c.sends.sent[&2]);
+    timer_on(&mut run, owner);
+    // Unloaded, so that a wake has to load it, and from now on the poison actor cannot load.
+    run.send(scanner, POISON, 3, vec![]);
+    run.settle();
+    run.send(scanner, ACTOR, 4, vec![]);
+    run.settle();
+    run.time_passes(5_000);
+    until_a_timer_runs(&mut run);
+    assert_eq!(run.c.timers_fired(), 1, "the other actor's timer never ran");
+    let left = run
+        .c
+        .restorable_timers(ACTOR)
+        .map(|timers| timers.rows.len());
+    assert_eq!(left, Some(0));
+}
+
 #[test]
 fn a_scan_finds_the_new_owner_after_a_takeover() {
     let mut run = Run::tuned(&[1, 2, 3], scanning(), MessagingTuning::default());

@@ -323,6 +323,10 @@ impl Router {
                     entry,
                 });
             }
+            Effect::WakeNotSent { entry } => {
+                self.todo
+                    .push_back(Todo::Engine(EngineInput::WakeNotSent { entry }));
+            }
             Effect::Finish { call, result } => match self.deliveries.remove(&call) {
                 Some((from, message)) => self.out.push(Output::DeliveryEnded {
                     from,

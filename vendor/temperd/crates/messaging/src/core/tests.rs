@@ -1825,9 +1825,14 @@ fn wakes_stop_at_half_of_a_peers_waiting_limit_and_callers_keep_the_rest() {
     let second = r.wake(NONE);
     assert_eq!(transmits(&second).len(), 1, "{second:?}");
     assert_eq!(r.m.sends_in_progress(), 2);
-    // Its entry stays for a later scan, and nobody is told.
+    // Its entry stays, and the scan hears it never left, so the next scan need not wait to send it.
     let third = r.wake(NONE);
-    assert!(third.is_empty(), "{third:?}");
+    assert_eq!(
+        third,
+        vec![Effect::WakeNotSent {
+            entry: ENTRY.into()
+        }]
+    );
     assert_eq!(r.m.sends_in_progress(), 2);
     assert_eq!(r.m.counts().wakes_ended, 1);
     // Callers still have the limit they were promised, with the wakes counted in it.

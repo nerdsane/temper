@@ -127,6 +127,10 @@ pub enum Effect {
         actor: String,
         entry: String,
     },
+    /// This wake met a peer's waiting limit and never left this node, so the scan need not back off.
+    WakeNotSent {
+        entry: String,
+    },
     /// Tell the code that sent this message how it ended.
     Finish {
         call: u64,
@@ -682,6 +686,10 @@ impl Messaging {
                 if waiting >= limit {
                     self.counts.over_peer_limit += 1;
                     self.reached.hit(Probe::PeerLimitReached);
+                    if let Payload::Wake(entry) = &y.payload {
+                        let entry = entry.clone();
+                        self.out.push(Effect::WakeNotSent { entry });
+                    }
                     self.finish(sequence, Err(SendError::NeverRan(NeverRan::TooManyWaiting)));
                     return;
                 }

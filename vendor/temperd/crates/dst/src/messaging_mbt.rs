@@ -211,7 +211,9 @@ impl World {
                 Effect::Finish { call, result } => {
                     self.finished.insert(call, result);
                 }
-                Effect::Wake { .. } => return Err("the model has no timers, so no wake".into()),
+                Effect::Wake { .. } | Effect::WakeNotSent { .. } => {
+                    return Err("the model has no timers, so no wake".into());
+                }
             }
         }
         Ok(())
