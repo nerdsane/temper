@@ -321,6 +321,13 @@ fn index_declaration<'a>(
             declare_type(text, span, into, type_name, TypeDeclared::Sum { head, variants })?;
             for variant in variants {
                 value_name(into, variant.label.text)?;
+                // The library's constructors are in every module that imports it, and the IR reads what its
+                // optional type's two mean (S-IR-06), so an app's own of that name would be keyed on (C-05).
+                let the_librarys =
+                    |module: &Indexed<'a>| module.is_library && module.constructors.contains_key(variant.label.text);
+                if !source.is_library && earlier.iter().any(the_librarys) {
+                    return Err(Refusal::at(text, span, Reason::RepeatedName, variant.label.text));
+                }
                 into.constructors
                     .insert(variant.label.text, Constructor { type_name, variant });
             }

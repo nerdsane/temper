@@ -1,5 +1,6 @@
 //! SHA-256, the obligation hash a proof names and a stored proof is held under (S-VERIFY-03,
-//! S-VERIFY-04). It takes bytes and gives a hash, with no state and no clock.
+//! S-VERIFY-04), and the library's digest (S-IR-02). It takes bytes and gives a hash, with no state and
+//! no clock.
 
 use alloc::string::String;
 use alloc::vec::Vec;

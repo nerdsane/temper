@@ -50,4 +50,4 @@ wanted=$(grep -c '^#print axioms' Axioms.lean)
 got=$(grep -oE "(depends on axioms|does not depend on any axioms)" <<< "$flat" | wc -l)
 [ "$wanted" = "$got" ] || { echo "$wanted theorems asked about, $got answers" >&2; exit 1; }
 echo "$got theorems, each resting on no more than propext, Classical.choice and Quot.sound"
-echo "$(grep -c '^accepted' both.out) proofs accepted by both checkers, $(grep -c '^refused' both.out) refused by both, $(grep -cE '^(ok|no|rust-only) ' both.out) step cases"
+echo "$(grep -c '^accepted' both.out) proofs accepted by both checkers, $(grep -c '^refused' both.out) refused by both, $(grep -cE '^(ok|no) ' both.out) step cases, $(grep -c '^whole ' both.out) whole proofs, $(grep -c '^signature ' both.out) signatures"

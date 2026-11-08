@@ -92,6 +92,10 @@ pub enum Stamp {
 /// The names of the times a record exposes.
 pub const STAMP_NAMES: [&str; 2] = ["created", "updated"];
 
+/// The record type of a commit's changes to the stores outside every actor (S-LOG-04). The kernel writes
+/// it, and no app may declare it, so nothing an app writes can read as such a change.
+pub const OUTSIDE_CHANGE_RECORD: &str = "kernel_outside_change";
+
 impl Record {
     pub fn field(&self, name: &Name) -> Option<&Field> {
         self.fields.iter().find(|field| field.name == *name)

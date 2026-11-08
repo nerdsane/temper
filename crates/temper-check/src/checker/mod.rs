@@ -27,7 +27,7 @@
 mod apply;
 mod arith;
 pub mod basis;
-pub mod hash;
+pub use temper_ir::hash;
 pub mod schema;
 pub mod table;
 pub mod text;
@@ -38,7 +38,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::limits::{Count, DepthLeft, RECURSION};
 use temper_step::terms::{BOOL, FALSE, TermError, TermId, Terms};
 
 use apply::{Context, apply_computed};
@@ -89,6 +89,8 @@ pub enum Why {
     DoesNotMatch,
     /// Went past a limit, a depth limit included.
     Limit(LimitReached),
+    /// The proof has more commands than its budget holds, so the rest were not run (B-04).
+    StepsPastBudget,
 }
 
 impl From<TermError> for Why {
@@ -144,6 +146,18 @@ impl Acceptance {
     pub fn token_for(self, obligation: Hash) -> Option<ProofAccepted> {
         (self.obligation == obligation && self.checker == this_checker()).then_some(self.token)
     }
+
+    /// This acceptance as another checker would hold it, for a gate to show it then counts for nothing:
+    /// no token and no lemma. It can only take an acceptance away, so it forges nothing.
+    pub fn as_another_checkers(self) -> Acceptance {
+        Acceptance {
+            checker: CheckerId {
+                version: "another checker",
+                ..self.checker
+            },
+            ..self
+        }
+    }
 }
 
 /// A lemma a proof may cite: a question, with what the checker said of a proof of it.
@@ -165,6 +179,8 @@ pub struct TracedStep {
 pub struct Trace {
     pub terms: Terms,
     pub steps: Vec<TracedStep>,
+    /// The proof's commands it ran, which is what B-04 counts as proof-checker steps.
+    pub commands_run: u64,
 }
 
 /// Checks a proof of a question, in a fresh arena. This is the only judge.
@@ -178,6 +194,18 @@ pub fn check_traced(
     proof: &str,
     lemmas: &[Lemma<'_>],
     trace: &mut Trace,
+) -> Result<Acceptance, Refusal> {
+    check_within(question, proof, lemmas, trace, Count(u64::MAX))
+}
+
+/// `check_traced`, stopping before the command past `most_steps` (B-04). This runs in the caller's process
+/// and starts nothing, and what it spent is `trace.commands_run`.
+pub fn check_within(
+    question: &str,
+    proof: &str,
+    lemmas: &[Lemma<'_>],
+    trace: &mut Trace,
+    most_steps: Count,
 ) -> Result<Acceptance, Refusal> {
     let at_start = |why: Why| Refusal { command: 0, why };
     let terms = &mut trace.terms;
@@ -205,8 +233,16 @@ pub fn check_traced(
         return Err(at_start(Why::ObligationDiffers));
     }
     for (index, command) in rest.iter().enumerate() {
+        let command_number = index.saturating_add(1);
+        if trace.commands_run >= most_steps.0 {
+            return Err(Refusal {
+                command: command_number,
+                why: Why::StepsPastBudget,
+            });
+        }
+        trace.commands_run = trace.commands_run.saturating_add(1);
         run.command(command).map_err(|why| Refusal {
-            command: index.saturating_add(1),
+            command: command_number,
             why,
         })?;
     }
@@ -375,6 +411,11 @@ impl<'t> Run<'t, '_> {
                 apply_computed(self.terms, rule, &given_premises, &given_args, &context)?
             }
         };
+        // `reordering` and `chain_m_resolution` return their argument, of any sort. What is no formula
+        // is no conclusion, as Lean's checker has it.
+        if self.terms.sort_of(concluded)? != BOOL {
+            return Err(Why::Term(TermError::IllSorted));
+        }
         self.steps.push(TracedStep {
             rule: row.name,
             premises: given_premises,
