@@ -298,7 +298,6 @@ struct Ticket {
     retire: Vec<String>,
     /// The commit this ticket stands on.
     seq: u64,
-    wrote_nothing: bool,
 }
 
 #[derive(Debug)]
@@ -1337,7 +1336,6 @@ impl Execution {
                 sends,
                 retire: retire.clone(),
                 seq,
-                wrote_nothing: false,
             },
         );
         self.out.push(Effect::Hold {
@@ -1459,7 +1457,6 @@ impl Execution {
                         sends: vec![],
                         retire: vec![],
                         seq,
-                        wrote_nothing: false,
                     },
                 );
                 self.out.push(Effect::Hold {
@@ -1489,12 +1486,6 @@ impl Execution {
 
     // ---- Leaving ----
 
-    /// This ticket's handler wrote nothing, so nothing checks that its holder still owns the actor.
-    pub fn wrote_nothing(&mut self, actor: &str, ticket: u64) {
-        if let Some(t) = self.actors.get_mut(actor).and_then(|s| s.tickets.get_mut(&ticket)) {
-            t.wrote_nothing = true;
-        }
-    }
     fn release(&mut self, now_ms: u64, a: &Activation, tickets: Vec<u64>) {
         let Some(s) = self.actors.get_mut(&a.actor).filter(|s| s.holds(a)) else {
             return;
@@ -1567,12 +1558,10 @@ impl Execution {
         }
         for t in tickets.into_values() {
             if let Some(message) = t.message {
-                let outcome = if t.wrote_nothing {
-                    t.outcome
-                } else {
-                    Outcome::Unknown("this node lost the actor".into())
-                };
-                self.out.push(Effect::Reply { message, outcome });
+                self.out.push(Effect::Reply {
+                    message,
+                    outcome: Outcome::Unknown("this node lost the actor".into()),
+                });
             }
         }
         if let Some(run) = run {

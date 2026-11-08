@@ -308,6 +308,9 @@ impl Audit {
             let reply = self.opaque_replies.get(&(process, id));
             let left = |failed: bool| reply.is_some_and(|r| r.released && r.failed == failed);
             return match outcome {
+                Outcome::Ok(_) if !left(false) => {
+                    self.reject(format!("message {id} got a reply that was never released"))
+                }
                 Outcome::HandlerError(_) if !left(true) => {
                     self.reject(format!("message {id} got an error that was never released"))
                 }
