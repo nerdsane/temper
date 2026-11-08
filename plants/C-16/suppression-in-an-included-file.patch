@@ -10,12 +10,12 @@ index 0000000..3eefa0e
 +#[expect(dead_code)]
 +fn nobody_calls_this() {}
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
-index 23374ed..198bd7f 100644
+index 7f3bb74..6cf376c 100644
 --- a/crates/temper-step/src/lib.rs
 +++ b/crates/temper-step/src/lib.rs
-@@ -1,2 +1,5 @@
- //! The one interpreter of the transition table, written once over a value trait.
+@@ -12,2 +12,5 @@
  #![no_std]
 +mod hidden {
 +    include!("hidden.inc");
 +}
+ 
