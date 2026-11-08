@@ -17,6 +17,7 @@ What goes through both:
 
 usage: both.py <path to proof-gate> [output directory]
 """
+import re
 import subprocess
 import sys
 import tempfile
@@ -244,15 +245,17 @@ def signatures_module(gate):
         line = line.strip()
         if not line or line.startswith(";"):
             continue
-        mark, _, text = line.partition(" ")
+        mark, _, written = line.partition(" ")
+        # A character a file's reader would fold, or take as a line's end, is written by its number.
+        text = re.sub(r"<U\+([0-9A-F]{4})>", lambda m: chr(int(m.group(1), 16)), written)
         with tempfile.TemporaryDirectory() as tmp:
             question_path, proof_path = Path(tmp) / "question", Path(tmp) / "proof"
-            question_path.write_text(text + "\n")
+            question_path.write_bytes((text + "\n").encode())
             proof_path.write_text("(proves @this)\n")
             verdict = judge(gate, question_path, proof_path)
         reads = verdict == ("refused", 1, "NoRefutation")
         if (mark == "reads") != reads or (not reads and verdict != ("refused", 0, mark)):
-            wrong.append(f"signatures.txt line {number + 1}: marked {mark}, and Rust said {verdict}: {text}")
+            wrong.append(f"signatures.txt line {number + 1}: marked {mark}, and Rust said {verdict}: {written}")
             continue
         reader = Reader()
         try:
@@ -260,15 +263,15 @@ def signatures_module(gate):
         except Refuse as refuse:
             if reads:
                 wrong.append(f"signatures.txt line {number + 1}: Rust reads it, and the reader refuses it "
-                             f"({refuse.why}): {text}")
+                             f"({refuse.why}): {written}")
                 continue
-            blocks.append(f"-- line {number + 1}, refused by the reader here ({refuse.why}): {text}\n")
+            blocks.append(f"-- line {number + 1}, refused by the reader here ({refuse.why}): {written}\n")
             table.append(f"signature {mark} line {number + 1}: Lean's reader refuses it, {refuse.why}")
             continue
         blocks.append("\n".join(
             [f"namespace Line{number + 1}", "", reader.signature()] + reader.defs +
             [f"def facts : List Term := [{', '.join(facts)}]", "",
-             f"/-- {mark}: {text.replace('-/', '- /')} -/",
+             f"/-- {mark}: {written.replace('-/', '- /')} -/",
              f"example : isQuestion signature facts = {'true' if reads else 'false'} := by decide +kernel",
              "", f"end Line{number + 1}", ""]))
         table.append(f"signature {mark} line {number + 1}: Lean's isQuestion says {'true' if reads else 'false'}")

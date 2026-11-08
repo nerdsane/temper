@@ -1,6 +1,8 @@
 ; Declarations and facts with no proof, one to a line, and what both checkers must make of them: `reads`, or
 ; the Rust checker's word for why it refuses them. So the Rust reader can't take a signature Lean's
-; `Signature` can't say, as far as these reach. What z3 4.15.4 and cvc5 1.4.2 say of each is above it.
+; `Signature` can't say, or read a text otherwise than a solver does, as far as these reach. What z3 4.15.4 and
+; cvc5 1.4.2 say of each is above it. <U+00A0> is that character, written by its number so that no file's reader
+; folds it or ends a line there.
 
 ; ---- a name said twice in a datatype: both solvers refuse each ----
 Term (declare-datatype D ((c (s Int) (s Int))))
@@ -75,7 +77,8 @@ Term (declare-sort T 0) (declare-sort T 0)
 
 ; ---- SMT-LIB's |x| is x, and a bar starts a quoted name that may hold anything. So the reader takes no bar:
 ; to read one as a letter is to read two names, or another text, where a solver reads one. Both solvers read the
-; first three, and find a model of each where the reader's reading had none. Both refuse the rest ----
+; first three, and the second and third have a model where a bar for a letter has none. Both read the last too,
+; as one name. They refuse the rest ----
 Unsupported (declare-const |x| Int)
 Unsupported (assert (not (forall ((|true| Bool)) true)))
 Unsupported (declare-const balance Int) (assert (= balance 5)) (assert (not (forall ((|balance| Int)) (= balance 5))))
@@ -88,8 +91,8 @@ Unsupported (declare-const a|b Int)
 Malformed (declare-const |(| Int) (declare-const y Int)
 
 ; ---- text a solver reads as something else. Rust's whitespace holds more than a solver's: Z3 reads the first
-; five as a word that is no command and goes on to say sat, and cvc5 refuses them. No question needs a character
-; past printable ASCII, a line's end and a tab, so none has one, even in a comment ----
+; five as a word that is no command and goes on to say sat, and cvc5 refuses them. Both read the rest. No question
+; needs a character past printable ASCII, a line's end and a tab, so none has one, even in a comment ----
 Unsupported (assert<U+00A0>false)
 Unsupported (assert<U+2003>false)
 Unsupported (assert<U+000B>false)
@@ -99,8 +102,8 @@ Unsupported (assert<U+000D>false)
 Unsupported ; <U+00E9>
 Unsupported ; <U+0000>
 
-; ---- a word that is no symbol of SMT-LIB's and no numeral. Both solvers refuse each, but for a,b and 007, which
-; cvc5 refuses ----
+; ---- a word that is no symbol of SMT-LIB's and no numeral. Both solvers refuse each, but for a,b and a numeral
+; with a leading zero, which only cvc5 refuses, and -1x, which only Z3 does ----
 Unsupported (declare-const 1x Int)
 Unsupported (declare-const -1x Int)
 Unsupported (declare-const 1.5 Int)
@@ -119,8 +122,9 @@ Unsupported (assert (= 007 7))
 Unsupported (assert (= 00 0))
 Unsupported (assert (= -05 -5))
 
-; ---- what SMT-LIB reserves, or a solver holds for itself. cvc5 refuses each of the first group. Z3 also refuses
-; `as`. Both read the second group, whose words the standard reserves, and Z3 reads a lambda ----
+; ---- what SMT-LIB reserves, or a solver holds for itself. cvc5 refuses each of the first group, and Z3 refuses
+; `as` as a constant or a sort. Both read the second group: the standard reserves those words, and lambda is a
+; binder to Z3 ----
 ReservedName (declare-const let Int)
 ReservedName (declare-const as Int)
 ReservedName (declare-const par Int)
@@ -150,6 +154,7 @@ ReservedName (declare-const DECIMAL Int)
 ReservedName (declare-const HEXADECIMAL Int)
 ReservedName (declare-const NUMERAL Int)
 ReservedName (declare-const STRING Int)
+ReservedName (declare-const +5 Int)
 
 ; ---- a sort's name a solver holds for itself. Both refuse the first group, and one of them the second ----
 ReservedName (declare-sort Float16 0)
