@@ -1,4 +1,4 @@
-//! covers = ["C-09"]
+//! covers = ["S-LOG-06", "C-09"]
 //! route = "dst"
 //! fact = "No restore after a later owner's first snapshot holds what the replaced owner wrote after that snapshot"
 //!

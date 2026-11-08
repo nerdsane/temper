@@ -3,16 +3,17 @@
 //!
 //! Outside that file a number in a kernel crate counts as a limit until its shape says otherwise. What
 //! stands is 0 and 1, a tuple's field, a shift or a bit pattern, a multiplier of something that is not
-//! a number, a match arm's exact value or range of hex values, an enum's discriminant, what a call such
-//! as `rotate_left` takes, and a table of hex values with its length. Anything else moves to that file
-//! with a reason, or goes away. A decimal range in a match arm is a limit like any other: `0..=8 =>`.
+//! a number, a match arm's range of hex values, or its exact value beside another arm's, an enum's
+//! discriminant, what a call such as `rotate_left` takes, and a table of hex values with its length.
+//! Anything else moves to that file with a reason, or goes away. A decimal range in a match arm is a
+//! limit like any other: `0..=8 =>`. So is the one number a match looks for: `8 => stop, _ => go`.
 //!
 //! Two entries are one resource when, in one unit, what one says it is holds nothing the other doesn't,
 //! by its resource or by its name. Words differ, so this can't see two names for one thing, and whether
 //! a value read at run time is a setting that stands in for a limit is for a reader to see.
 //!
-//! In the other layers (the simulator, the scenarios and the models) this holds only a limit's name: a
-//! model's own search sizes are not limits, so a copy there is what shares a name with one.
+//! In the other layers (the simulator, the scenarios and the models) a model's own search sizes are not
+//! limits, so a copy there is what defines a limit's own name, or the same words at the same number.
 //!
 //! The script builds this file alone, as a program (see `reading.rs`).
 
@@ -24,8 +25,10 @@ use std::process::ExitCode;
 #[allow(dead_code)]
 mod reading;
 
+use reading::source::source_files;
+use reading::{Item, Result, constant_items, finish, number, scan, scans, string_literals, workspace};
 use reading::source::{scan, source_files};
-use reading::{Item, Result, constant_items, finish, number, scans, string_literals, workspace};
+use reading::{Item, Result, closer, constant_items, finish, number, scans, string_literals, workspace};
 
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The types of a value that is only a number.
@@ -145,7 +148,7 @@ fn check() -> Result<Vec<String>> {
     {
         for (file, scanned) in scans(root, &member.dir) {
             broken.extend(
-                copies(&scanned.tokens, &names)
+                copies(&scanned.tokens, &entries)
                     .into_iter()
                     .map(|line| format!("{file}: {line}")),
             );
@@ -161,7 +164,7 @@ fn check() -> Result<Vec<String>> {
             let shown = path.strip_prefix(root).unwrap_or(&path).display().to_string();
             let tokens = scan(&String::from_utf8_lossy(&bytes)).tokens;
             broken.extend(
-                copies(&tokens, &names)
+                copies(&tokens, &entries)
                     .into_iter()
                     .map(|line| format!("{shown}: {line}")),
             );
@@ -317,9 +320,19 @@ fn judge_reason(kind: &str, reason: &str, ids: &BTreeSet<&str>) -> std::result::
     Ok(())
 }
 
-/// The words that say what a resource is, each in the singular. A constant's name counts as words too.
+/// The words that say what a resource is, each in the singular. A constant's name counts as words too,
+/// and a model's may run them together: `maxRecursion`.
 fn resource_words(resource: &str) -> BTreeSet<String> {
-    let lower = resource.to_lowercase();
+    let mut parted = String::new();
+    let mut previous = ' ';
+    for c in resource.chars() {
+        if previous.is_lowercase() && c.is_uppercase() {
+            parted.push(' ');
+        }
+        parted.push(c);
+        previous = c;
+    }
+    let lower = parted.to_lowercase();
     let words = lower
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty());
@@ -386,24 +399,6 @@ fn marked_spans(tokens: &[String]) -> (Vec<bool>, Vec<bool>) {
         }
     }
     (attributes, enums)
-}
-
-/// The bracket that closes the one at `open`.
-fn closer(tokens: &[String], open: usize) -> Option<usize> {
-    let mut depth = 0;
-    for (i, token) in tokens.iter().enumerate().skip(open) {
-        match token.as_str() {
-            "(" | "[" | "{" => depth += 1,
-            ")" | "]" | "}" => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
 }
 
 /// The bracket that holds token `i`.
@@ -487,7 +482,7 @@ fn stands(tokens: &[String], i: usize, in_enum: bool) -> bool {
         return true;
     }
     if is_arm_pattern(tokens, i) {
-        return true;
+        return is_hex_or_bits(&tokens[i]) || numbered_arms(tokens, i) > 1;
     }
     // A shift, or a compound assignment that is not a sum.
     let shift_at = |n: usize| matches!((before(n), before(n + 1)), ("<", "<") | (">", ">"));
@@ -536,6 +531,24 @@ fn is_arm_pattern(tokens: &[String], i: usize) -> bool {
     }
 }
 
+/// How many numbers head an arm of the match around token `i`. A match with one of them is `n == 8`
+/// written another way, while a match that takes several apart is reading a tag or a length.
+fn numbered_arms(tokens: &[String], i: usize) -> usize {
+    let Some(open) = opener(tokens, i) else { return 0 };
+    let Some(close) = closer(tokens, open) else { return 0 };
+    let mut depth = 0;
+    let mut arms = 0;
+    for j in open + 1..close {
+        match tokens[j].as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            token if depth == 0 && number(token).is_some() && is_arm_pattern(tokens, j) => arms += 1,
+            _ => {}
+        }
+    }
+    arms
+}
+
 /// `Limit::new` and `Limit { .. }` belong to one file, however its privacy may change.
 fn made_here(tokens: &[String]) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
@@ -548,9 +561,9 @@ fn made_here(tokens: &[String]) -> Vec<String> {
     found
 }
 
-/// What defines a limit's name again in another layer, rather than reading it.
-fn copies(tokens: &[String], names: &BTreeSet<&str>) -> Vec<String> {
-    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+/// What defines a limit again in another layer, rather than reading it: its own name at any number, or
+/// a name with the same words at the same number.
+fn copies(tokens: &[String], entries: &[Entry]) -> Vec<String> {
     let reads = |item: &Item| tokens[item.init.clone()].iter().any(|t| t == "limits");
     let is_read: Vec<usize> = constant_items(tokens)
         .iter()
@@ -559,20 +572,60 @@ fn copies(tokens: &[String], names: &BTreeSet<&str>) -> Vec<String> {
         .collect();
     let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
-        if !names.contains(token.as_str()) {
-            continue;
-        }
         let before = i.checked_sub(1).map_or("", |j| tokens[j].as_str());
         let defines = matches!(before, "const" | "static" | "val" | "def" | "var" | "let" | "mut");
-        // `NAME = 8` in a model's settings, `NAME == 8` in TLA+.
-        let after_equals = if word(i + 2) == "=" { i + 3 } else { i + 2 };
-        let sets_a_number = word(i + 1) == "=" && number(word(after_equals)).is_some();
+        let number = assigned_number(tokens, i);
         let keyword = i.saturating_sub(if before == "mut" { 2 } else { 1 });
-        if (defines || sets_a_number) && !is_read.contains(&keyword) {
+        if !(defines || number.is_some()) || is_read.contains(&keyword) {
+            continue;
+        }
+        let words = resource_words(token);
+        let is_copy = |entry: &&Entry| {
+            let same_words =
+                one_thing(&words, &resource_words(&entry.name)) || one_thing(&words, &resource_words(&entry.resource));
+            *token == entry.name || (same_words && number.is_some() && number == entry_number(entry))
+        };
+        if let Some(entry) = entries.iter().find(is_copy) {
             found.push(format!(
-                "{token} is a second copy of a limit: read it from {LIMITS_FILE}"
+                "{token} is a second copy of {}: read it from {LIMITS_FILE}",
+                entry.name
             ));
         }
     }
     found
+}
+
+/// The number the name at `i` is set to: `NAME = 8` in a model's settings, `NAME == 8` in TLA+, and
+/// `NAME: u64 = 8` in Rust or Quint.
+fn assigned_number(tokens: &[String], i: usize) -> Option<u128> {
+    let word = |j: usize| tokens.get(j).map_or("", String::as_str);
+    let mut at = i + 1;
+    if word(at) == ":" {
+        at += 1;
+        while !matches!(word(at), "=" | ";" | "{" | "}" | "") {
+            at += 1;
+        }
+    }
+    if word(at) != "=" {
+        return None;
+    }
+    at += if word(at + 1) == "=" { 2 } else { 1 };
+    product(tokens.get(at..)?)
+}
+
+/// `8` or `8 * 1024` at the start of these tokens.
+fn product(tokens: &[String]) -> Option<u128> {
+    let mut value = number(tokens.first()?)?;
+    let mut at = 1;
+    while tokens.get(at).is_some_and(|token| token == "*") {
+        value = value.saturating_mul(number(tokens.get(at + 1)?)?);
+        at += 2;
+    }
+    Some(value)
+}
+
+/// The number an entry holds, as `Levels(128)` or `Bytes(8 * 1024)` writes it.
+fn entry_number(entry: &Entry) -> Option<u128> {
+    let open = entry.value.iter().position(|token| token == "(")?;
+    product(entry.value.get(open + 1..)?)
 }

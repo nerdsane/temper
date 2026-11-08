@@ -64,10 +64,20 @@ struct State {
     next_temp: u64,
     /// Syncs say they worked and keep nothing.
     lose_syncs: bool,
-    /// How many have, since the last power loss.
+    /// How many have, with new bytes to keep, since the last power loss.
     lost_syncs: u64,
     /// The disk fails after this many more writes.
     writes_left: Option<u32>,
+    /// Since this was last asked, the disk failed a write for having run out of them.
+    ran_out: bool,
+    /// Every write that landed.
+    writes: u64,
+    /// How many more bytes fit, on a disk that has filled.
+    room: Option<usize>,
+    /// Writes it has refused for lack of room, since the last time someone asked.
+    refused: u64,
+    /// Those that were plain file writes, since the last time someone asked.
+    refused_files: u64,
 }
 
 /// What a power loss left behind.
@@ -173,7 +183,6 @@ impl SimDisk {
         let chooser = scope(Config::seeded(seed), rng);
         let mut state = self.inner.lock();
         fail_handles(&mut state);
-        state.lose_syncs = false;
         let mut loss = PowerLoss {
             torn_files: 0,
             lost_syncs: std::mem::take(&mut state.lost_syncs),
@@ -188,14 +197,124 @@ impl SimDisk {
         }
         loss
     }
-    /// From now on syncs say they worked and keep nothing, until this is switched off or the
-    /// power fails.
+    /// From now on syncs say they worked and keep nothing, until this is switched off. It belongs to
+    /// the disk, so it goes on through a restart and a power loss.
     pub fn lose_syncs(&self, on: bool) {
         self.inner.lock().lose_syncs = on;
     }
-    /// The disk fails after this many more writes, with every open handle, as at a crash.
+    /// The disk fails after this many more changes to it, with every open handle, as at a crash. A
+    /// change is a write, a truncate, a sync, a file made or replaced, or a file deleted.
     pub fn fail_after_writes(&self, writes: u32) {
         self.inner.lock().writes_left = Some(writes);
+    }
+    /// A change failed for having run out of them, since this was last asked. Any left are forgotten.
+    pub fn take_ran_out(&self) -> bool {
+        let mut state = self.inner.lock();
+        state.writes_left = None;
+        std::mem::take(&mut state.ran_out)
+    }
+    /// Every change that has landed on this disk.
+    #[must_use]
+    pub fn writes(&self) -> u64 {
+        self.inner.lock().writes
+    }
+    /// Spend one change, for work that reaches the disk outside SQLite. False if it has run out.
+    #[must_use]
+    pub fn spend_write(&self) -> bool {
+        spend_write(&mut self.inner.lock())
+    }
+    /// One byte of one file changes where it lies, chosen by `seed`, as a disk can return what no one
+    /// wrote. Returns whether there was a byte to change.
+    pub fn corrupt(&self, seed: u64) -> bool {
+        let chooser = scope(Config::seeded(seed), rng);
+        let mut state = self.inner.lock();
+        let files: Vec<String> = state
+            .files
+            .iter()
+            .filter(|(_, file)| !file.current.is_empty())
+            .map(|(path, _)| path.clone())
+            .collect();
+        if files.is_empty() {
+            return false;
+        }
+        let path = &files[chooser.below(files.len() as u64) as usize];
+        let Some(file) = state.files.get_mut(path) else {
+            return false;
+        };
+        let at = chooser.below(file.current.len() as u64) as usize;
+        file.current[at] ^= 1;
+        if let Some(byte) = file.synced.get_mut(at) {
+            *byte ^= 1;
+        }
+        true
+    }
+    /// The last of `bytes` changes where they first lie in each file but the logs, as a disk can return
+    /// what no one wrote. Returns how many files changed.
+    pub fn corrupt_bytes(&self, bytes: &[u8]) -> u64 {
+        let mut state = self.inner.lock();
+        let mut changed = 0;
+        for (_, file) in state
+            .files
+            .iter_mut()
+            .filter(|(path, _)| !path.ends_with("-wal"))
+        {
+            let at = file
+                .current
+                .windows(bytes.len())
+                .position(|lying| lying == bytes);
+            if let Some(at) = at.map(|at| at + bytes.len() - 1) {
+                file.current[at] ^= 1;
+                if let Some(byte) = file.synced.get_mut(at) {
+                    *byte ^= 1;
+                }
+                changed += 1;
+            }
+        }
+        changed
+    }
+    /// The disk is full but for `room` more bytes, or with `None` has all it wants again. Whatever
+    /// fills it is not the node's, so what the node frees gives no room back, and it stays so through
+    /// crashes and power losses. A write that does not fit keeps what fits and fails, as a write on a
+    /// full file system does, and SQLite hears `SQLITE_FULL`.
+    pub fn fill(&self, room: Option<usize>) {
+        self.inner.lock().room = room;
+    }
+    /// How many writes this disk has refused for lack of room since the last time someone asked.
+    pub fn take_refused(&self) -> u64 {
+        std::mem::take(&mut self.inner.lock().refused)
+    }
+    /// How many plain file writes this disk has refused for lack of room since the last time someone
+    /// asked. They count in [`Self::take_refused`] too.
+    pub fn take_refused_files(&self) -> u64 {
+        std::mem::take(&mut self.inner.lock().refused_files)
+    }
+    /// The disk has filled and has not got its room back.
+    #[must_use]
+    pub fn is_filled(&self) -> bool {
+        self.inner.lock().room.is_some()
+    }
+    /// Replace a file, durably, as `std::fs::write` would: if it does not all fit, what fits stays
+    /// and this fails with what the OS says.
+    pub fn write_if_room(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let mut state = self.inner.lock();
+        let held = state.files.get(path).map_or(0, |f| f.current.len());
+        let fits = state.room.map_or(bytes.len(), |room| room + held);
+        let kept = &bytes[..bytes.len().min(fits)];
+        let grew = kept.len().saturating_sub(held);
+        state.room = state.room.map(|room| room - grew);
+        state.files.insert(
+            path.to_owned(),
+            File {
+                current: kept.to_vec(),
+                synced: kept.to_vec(),
+            },
+        );
+        if kept.len() < bytes.len() {
+            state.refused += 1;
+            state.refused_files += 1;
+            return Err("No space left on device (os error 28)".to_owned());
+        }
+        Ok(())
     }
     /// A file's current image. Empty if it does not exist.
     #[must_use]
@@ -244,6 +363,26 @@ impl SimDisk {
             add(&file.current);
         }
         hash
+    }
+}
+
+/// One more change lands, if the disk has any left. The first it has not fails with every open handle,
+/// and so does any after that until someone hears of it.
+fn spend_write(state: &mut State) -> bool {
+    if state.ran_out {
+        return false;
+    }
+    match state.writes_left {
+        Some(0) => {
+            fail_handles(state);
+            state.ran_out = true;
+            false
+        }
+        left => {
+            state.writes_left = left.map(|left| left - 1);
+            state.writes += 1;
+            true
+        }
     }
 }
 
@@ -452,21 +591,29 @@ unsafe extern "C" fn x_write(
     let src = unsafe { std::slice::from_raw_parts(buf.cast::<u8>(), amount as usize) };
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
-            if let Some(left) = state.writes_left {
-                if left == 0 {
-                    fail_handles(state);
-                    return ffi::SQLITE_IOERR;
-                }
-                state.writes_left = Some(left - 1);
+            if !spend_write(state) {
+                return ffi::SQLITE_IOERR;
             }
+            let room = state.room;
             let Some(file) = state.files.get_mut(path) else {
                 return ffi::SQLITE_IOERR;
             };
-            let end = offset as usize + src.len();
-            if file.current.len() < end {
-                file.current.resize(end, 0);
+            let start = offset as usize;
+            let held = file.current.len();
+            let wanted = start + src.len();
+            let end = room.map_or(wanted, |room| wanted.min(held + room));
+            if end > start {
+                if held < end {
+                    file.current.resize(end, 0);
+                }
+                file.current[start..end].copy_from_slice(&src[..end - start]);
             }
-            file.current[offset as usize..end].copy_from_slice(src);
+            let grew = file.current.len() - held;
+            state.room = room.map(|room| room - grew);
+            if end < wanted {
+                state.refused += 1;
+                return ffi::SQLITE_FULL;
+            }
             ffi::SQLITE_OK
         })
     }
@@ -475,6 +622,9 @@ unsafe extern "C" fn x_write(
 unsafe extern "C" fn x_truncate(f: *mut ffi::sqlite3_file, size: i64) -> c_int {
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
+            if !spend_write(state) {
+                return ffi::SQLITE_IOERR;
+            }
             if let Some(file) = state.files.get_mut(path) {
                 file.current.truncate(size as usize);
             }
@@ -486,8 +636,12 @@ unsafe extern "C" fn x_truncate(f: *mut ffi::sqlite3_file, size: i64) -> c_int {
 unsafe extern "C" fn x_sync(f: *mut ffi::sqlite3_file, _flags: c_int) -> c_int {
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
+            if !spend_write(state) {
+                return ffi::SQLITE_IOERR;
+            }
             if state.lose_syncs {
-                state.lost_syncs += 1;
+                let new_bytes = state.files.get(path).is_some_and(|f| f.current != f.synced);
+                state.lost_syncs += u64::from(new_bytes);
             } else if let Some(file) = state.files.get_mut(path) {
                 file.synced.clone_from(&file.current);
             }
@@ -694,7 +848,11 @@ unsafe extern "C" fn v_open(
         } else {
             unsafe { path_arg(name) }
         };
-        if !state.files.contains_key(&path) && flags & ffi::SQLITE_OPEN_CREATE == 0 {
+        let exists = state.files.contains_key(&path);
+        if !exists && flags & ffi::SQLITE_OPEN_CREATE == 0 {
+            return ffi::SQLITE_CANTOPEN;
+        }
+        if !exists && !spend_write(&mut state) {
             return ffi::SQLITE_CANTOPEN;
         }
         state.files.entry(path.clone()).or_default();
@@ -725,7 +883,11 @@ unsafe extern "C" fn v_delete(
     _sync: c_int,
 ) -> c_int {
     if let Some(disk) = unsafe { slot_of(v) }.current() {
-        disk.lock().files.remove(&unsafe { path_arg(name) });
+        let mut state = disk.lock();
+        if !spend_write(&mut state) {
+            return ffi::SQLITE_IOERR_DELETE;
+        }
+        state.files.remove(&unsafe { path_arg(name) });
     }
     ffi::SQLITE_OK
 }

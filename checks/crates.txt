@@ -11,6 +11,8 @@
 # may:    http    depend on an HTTP client
 #         os      call files, the environment, processes, clocks, threads or sockets
 #         runtime depend on the pinned runtime, vendor/temperd
+#         entry   be a program: read its arguments and set its exit code, and no more of the OS
+#         build   have a build script or a proc macro, which runs code while the tree builds
 
 crate temper-ir core
 crate temper-step core
@@ -28,14 +30,17 @@ crate temper-serve kernel
 crate temper-admission kernel
 
 crate temper-sim harness runtime
-crate temper-scenarios harness os
+crate temper-scenarios harness entry
 
 crate temper-v2 tool
 
-# The outside crates the rules name wherever they are linked, through any dependency. What a core
-# or kernel crate depends on directly is held to its own "uses" line above, so no list has to be
-# complete: a new outside crate on one of them is refused until this file says otherwise.
-group http-client attohttpc awc curl hyper-rustls hyper-tls isahc minreq reqwest surf ureq
+# The outside crates the rules name wherever they are linked. What a core or kernel crate depends on
+# directly is held to its own "uses" line above, so no list has to be complete: a new outside crate
+# on one of them is refused until this file says otherwise. A crate answers for what it links itself
+# and through crates it uses from the workspace. What lies below a crate with the permission, or
+# below a "uses" line, is that crate's own business for "os"; an HTTP client is one at any depth,
+# unless it lies below the door. No solver or runtime rule stops anywhere.
+group http-client attohttpc awc curl h2 hyper hyper-rustls hyper-tls isahc minreq reqwest surf ureq
 group os-crate async-std dirs fs-err fs2 fs4 getrandom home libc mio nix notify rustix signal-hook smol socket2 sysinfo tempfile tokio walkdir which
 group no-serve cranelift-codegen cvc5 cvc5-sys temper-admission verus_builtin vstd wasmtime-cranelift z3 z3-sys
 group gate-only ethos logos stateright

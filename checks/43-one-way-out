@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Inside the kernel only the egress crate holds an HTTP client, apart from the pinned runtime's own,
+# and every outbound connection goes through its one parse and connect check: who links a client, from
+# the resolved crate graph; who can open a connection, from every file of every kernel crate. Modules
+# get none of the client, and no name or string in a kernel crate says adapter or names a service or a
+# host.
+# covers = ["S-DOOR-01"]
+# route = "structure"
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- crate-graph
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/one-way-out" tools/temper-v2/src/structure/one_way_out.rs || exit 2
+"$built/one-way-out"
