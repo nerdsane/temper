@@ -22,7 +22,7 @@ use temper_ir::errors::LimitReached;
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::Stamp;
-use temper_ir::values::{Name, Value};
+use temper_ir::values::{Name, Text, Value};
 
 /*@ data { @*/
 
@@ -65,6 +65,8 @@ pub enum StepError {
     NoPerson,
     /// A format's template and its values don't fit each other.
     FormatArguments,
+    /// A parent's id and a part make no child's id: the part is empty or holds a `.`, or the whole is no id.
+    NotAChildId,
     /// A cron's next time is S-WORK-10's, and that function has not landed. A cron timer's move is
     /// refused until it does.
     NoCronFunction,
@@ -188,7 +190,7 @@ pub trait ValueSide {
 
     // The library's opaque functions, which the checker reads as opaque.
     fn format(&mut self, template: &str, values: Vec<Self::Term>) -> Step<Self::Term>;
-    fn cron_next(&mut self, schedule: &str, zone: &str, after: &Self::Term) -> Step<Self::Term>;
+    fn cron_next(&mut self, schedule: &Text, zone: &Text, after: &Self::Term) -> Step<Self::Term>;
     fn digest(&mut self, text: &Self::Term) -> Step<Self::Term>;
     fn calendar(&mut self, part: CalendarPart, time: &Self::Term) -> Step<Self::Term>;
 }

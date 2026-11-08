@@ -31,7 +31,7 @@ use crate::sorted::{SortedMap, SortedSet};
 
 //@ verus! {
 
-/*~ data { ~*/
+/*~ verus! { ~*/
 
 /// Text, as its UTF-8 bytes. `Text::new` takes it from a `&str`, and the decoder checks it.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -499,6 +499,17 @@ impl PartialEq<str> for Name {
 }
 
 impl OpaqueId {
+    /// An id with no rule read, for a scenario's own fixed ids. `checks/48-typed-ids` refuses it in kernel code,
+    /// where an id comes through `parse` or the decoder, and an invalid one built here gets no bytes.
+    pub fn new(id: String) -> Self {
+        Self(Text::from(id))
+    }
+
+    /// Its text, for what a scenario says about it. `checks/48-typed-ids` refuses it in kernel code.
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+
     /// The one way in from text: not empty, within `crate::limits::RECORD_ID`, and with no control character.
     /// Anything else is opaque and stays as it came, `café 日本語`, `customer:one/two` and `a'b` among it.
     pub fn parse(text: &str) -> Result<Self, InputError> {

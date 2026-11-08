@@ -19,6 +19,7 @@ use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::record::{Record, Stamp};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, Value};
 
 use crate::value_side::{Step, StepError, ValueSide};
@@ -209,7 +210,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
         }
         Expr::MakeRecord(fields) => {
             let mut made = BTreeMap::new();
-            for (name, value) in fields {
+            for (name, value) in fields.iter() {
                 made.insert(name.clone(), eval(side, value, frame, below.child())?);
             }
             side.make_record(made)
@@ -876,14 +877,14 @@ fn apply_effect<S: Evaluates>(
 
 fn inputs<S: Evaluates>(
     side: &mut S,
-    input: &BTreeMap<Name, Expr>,
+    input: &SortedMap<Name, Expr>,
     frame: &Frame<'_, S::Term>,
 ) -> Step<BTreeMap<Name, S::Term>>
 /*@ requires names_are_ordered(), @*/
 {
     let mut made = BTreeMap::new();
-    for (key, value) in input.iter() {
-        made.insert(key.clone(), side.evaluated(value, frame)?);
+    for entry in /*@ it: @*/ input.entries().iter() {
+        made.insert(entry.0.clone(), side.evaluated(&entry.1, frame)?);
     }
     Ok(made)
 }
@@ -1010,7 +1011,7 @@ fn timer_due<S: Evaluates>(
             let after = side.evaluated(after, &frame)?;
             side.time_plus(&now, &after)
         }
-        TimerWhen::Cron { schedule, zone } => side.cron_next(schedule.as_str(), zone.as_str(), &now),
+        TimerWhen::Cron { schedule, zone } => side.cron_next(schedule, zone, &now),
     }
 }
 

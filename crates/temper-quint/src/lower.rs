@@ -239,7 +239,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 plain(self.node(module, span, Ir::Literal(Value::Bool(*value)), Shape::Plain, &[])?)
             }
             ExprKind::Text(text) => {
-                let made = Ir::Literal(Value::Text(text.text.to_string()));
+                let made = Ir::Literal(Value::Text(text.text.to_string().into()));
                 plain(self.node(module, span, made, Shape::Text(text.text.to_string()), &[])?)
             }
             ExprKind::Call { operator, arguments } => {
@@ -625,7 +625,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 }
                 self.charge(module, span, nodes)?;
                 Ok(Lowered {
-                    expr: Ir::MakeRecord(fields),
+                    expr: Ir::MakeRecord(fields.into()),
                     shape: Shape::Plain,
                     nodes,
                 })
@@ -1426,7 +1426,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
         let parts: Vec<&Lowered> = lowered.iter().collect();
         let made = Ir::Format {
-            template: template.to_string(),
+            template: template.to_string().into(),
             values: lowered.iter().map(|value| value.expr.clone()).collect(),
         };
         Ok(Held::Value(self.node(

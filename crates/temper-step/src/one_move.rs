@@ -14,6 +14,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::schema::CheckedInput;
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
 use crate::calendar::part_of;
@@ -67,15 +68,15 @@ impl ActorRecords {
         let table = self
             .tables
             .entry(record.clone())
-            .or_insert_with(|| Value::Map(BTreeMap::new()));
+            .or_insert_with(|| Value::Map(SortedMap::new()));
         if let Value::Map(rows) = table {
-            rows.insert(id_value(record, id), Value::Record(fields));
+            rows.insert(id_value(record, id), Value::Record(fields.into_iter().collect()));
         }
         self
     }
 
     /// One record's fields, its stamps among them, if it is there.
-    pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<&BTreeMap<Name, Value>> {
+    pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<&SortedMap<Name, Value>> {
         let Value::Map(rows) = self.tables.get(record)? else {
             return None;
         };
@@ -95,7 +96,7 @@ impl ActorRecords {
         {
             tables
                 .entry(declared.name.clone())
-                .or_insert_with(|| Value::Map(BTreeMap::new()));
+                .or_insert_with(|| Value::Map(SortedMap::new()));
         }
         tables
     }
