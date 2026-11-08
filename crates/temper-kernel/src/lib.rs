@@ -51,6 +51,10 @@ pub struct DueTimer {
 
 /// Decide and fold for one actor.
 pub trait ActorMachine {
+    /// Runs before this holder serves anything, with what a restore gave it.
+    fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
+        Ok(())
+    }
     /// Run one request, and return the reply.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;
     /// Run one due timer.

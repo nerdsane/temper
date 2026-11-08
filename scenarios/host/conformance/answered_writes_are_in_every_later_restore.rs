@@ -1,4 +1,4 @@
-//! covers = ["C-09"]
+//! covers = ["S-LOG-06", "C-09"]
 //! route = "dst"
 //! fact = "every answered write is in every later restore"
 //!

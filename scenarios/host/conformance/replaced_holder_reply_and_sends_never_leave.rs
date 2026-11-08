@@ -1,45 +1,71 @@
-//! covers = ["C-09"]
+//! covers = ["S-LOG-06", "C-09"]
 //! route = "dst"
 //! fact = "After a takeover an old handler may still run, but its replies and unconfirmed sends never leave"
 //!
-//! Node 1 stalls with a handler open, and another node takes the actor over. The old handler wakes and
-//! finishes. Its caller must hear that it may have run, and its message must never reach its target.
-use super::scripted::{ACTOR, held_by_node_1, node_1_stalls, not_on};
+//! A handler is open on node 1 when another node takes its actor over. The old handler finishes. Its
+//! caller must hear that it may have run, and its send must not leave node 1, let alone reach its target.
+//! This runs on two paths: node 1 stalled, and node 1 alive and serving, replaced because another node's
+//! clock crept past its lease. And a holder not replaced must send, or the watch says nothing.
+use super::scripted::{ACTOR, held_by_node_1, node_1_stalls, node_2_creeps_past_node_1, not_on};
 use crate::Ending;
 use crate::sample::{Sample, request};
-use crate::workload::ending;
+use crate::workload::{ending, folded};
 use temper_sim::{Event, Failure, Scenario, Sim, Step, World};
 
 const TARGET: &str = "target";
 
 #[derive(Default)]
 struct Watch {
+    /// A send or a start on the target ends the run as a failure.
+    expect_no_send: bool,
+    sent: bool,
+    target_started: bool,
     answered: bool,
     told_unknown: bool,
     replacement_answered: bool,
+    node_1_stopped: bool,
 }
 impl Scenario for Watch {
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         match event {
+            Event::SendLeft { node, from, to, .. } if to == TARGET => {
+                self.sent = true;
+                if self.expect_no_send {
+                    return Err(format!(
+                        "{from}'s replaced holder on node {node} sent a message to {to}"
+                    ));
+                }
+            }
             Event::Started { actor, .. } if actor == TARGET => {
-                return Err("a message from a replaced holder's handler reached its target".to_owned());
+                self.target_started = true;
+                if self.expect_no_send {
+                    return Err("a message from a replaced holder's handler reached its target".to_owned());
+                }
             }
             Event::Answered { body, .. } if body.starts_with(b"relay") => self.answered = true,
             Event::Answered { body, .. } if body.starts_with(b"add 3") => self.replacement_answered = true,
             Event::NotAnswered { body, may_have_run, .. } if body.starts_with(b"relay") => {
                 self.told_unknown = *may_have_run;
             }
+            Event::Stopped { node: 1, .. } => self.node_1_stopped = true,
             _ => {}
         }
         Ok(())
     }
 }
 
-fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, Failure> {
+/// Node 1's handler for the relay is open, and has not been polled to its end.
+fn relay_open(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, Failure> {
     let mut sim = held_by_node_1(seed, checks)?;
     sim.send(1, ACTOR, format!("relay 2 {TARGET}").as_bytes(), checks)?;
     let open = |world: &World<'_>| world.nodes().iter().any(|n| n.run_open(ACTOR));
     sim.drive(checks, |_| true, open)?;
+    Ok(sim)
+}
+
+fn stalled(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, Failure> {
+    checks.expect_no_send = true;
+    let mut sim = relay_open(seed, checks)?;
     node_1_stalls(&mut sim, checks)?;
     sim.send(2, ACTOR, &request("add", 3), checks)?;
     sim.drive(checks, not_on(1), |_| false)?;
@@ -48,20 +74,79 @@ fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, Failure> {
     Ok(sim)
 }
 
+/// Node 2's clock creeps past node 1's lease. Node 1 renews and serves throughout, with only its open
+/// handler held back until node 2 has claimed and answered.
+fn alive(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, Failure> {
+    checks.expect_no_send = true;
+    let mut sim = relay_open(seed, checks)?;
+    let hold = |step: &Step| !matches!(step, Step::Poll(1, _));
+    node_2_creeps_past_node_1(&mut sim, hold, checks)?;
+    sim.send(2, ACTOR, &request("add", 3), checks)?;
+    sim.drive(checks, hold, |_| false)?;
+    sim.apply(Step::ClockAhead(2, 0), checks)?;
+    sim.drive(checks, |_| true, |_| false)?;
+    Ok(sim)
+}
+
+fn not_replaced(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, Failure> {
+    let mut sim = relay_open(seed, checks)?;
+    sim.drive(checks, |_| true, |_| false)?;
+    Ok(sim)
+}
+
+fn verdict(path: &str, checks: &Watch) -> Result<(), String> {
+    if checks.answered {
+        Err(format!("{path}: a replaced holder's reply reached its caller"))
+    } else if !checks.replacement_answered {
+        Err(format!("{path}: the new holder never answered: nothing tested"))
+    } else if !checks.told_unknown {
+        Err(format!(
+            "{path}: the old handler's caller never heard that it may have run"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 pub fn run(seed: u64) -> Ending {
+    let mut hashes = vec![];
+    let paths: [(&str, fn(u64, &mut Watch) -> Result<Sim<Sample>, Failure>); 2] =
+        [("stalled holder", stalled), ("live holder", alive)];
+    for (path, script) in paths {
+        let mut checks = Watch::default();
+        let sim = match script(seed, &mut checks) {
+            Ok(sim) => sim,
+            Err(failure) => {
+                hashes.push(failure.trace);
+                return Ending::failed(folded(&hashes), format!("{path}: {}", failure.message));
+            }
+        };
+        hashes.push(sim.trace_hash());
+        if let Err(message) = verdict(path, &checks) {
+            return Ending::failed(folded(&hashes), message);
+        }
+        if path == "live holder" && (checks.node_1_stopped || !sim.world().nodes().iter().any(|n| n.id() == 1)) {
+            return Ending::failed(
+                folded(&hashes),
+                "live holder: node 1 stopped, so this was not the path it is for",
+            );
+        }
+    }
     let mut checks = Watch::default();
-    let sim = match scripted(seed, &mut checks) {
+    let sim = match not_replaced(seed, &mut checks) {
         Ok(sim) => sim,
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };
-    let last = if checks.answered {
-        Err("a replaced holder's reply reached its caller".to_owned())
-    } else if !checks.replacement_answered {
-        Err("the new holder never answered: nothing tested".to_owned())
-    } else if !checks.told_unknown {
-        Err("the old handler's caller never heard that it may have run".to_owned())
-    } else {
+    let last = if checks.sent && checks.target_started && checks.answered {
         Ok(())
+    } else {
+        Err(format!(
+            "a holder not replaced: sent {}, target started {}, answered {}: nothing tested",
+            checks.sent, checks.target_started, checks.answered
+        ))
     };
-    ending(&sim, None, last)
+    hashes.push(sim.trace_hash());
+    let mut end = ending(&sim, None, last);
+    end.trace = folded(&hashes);
+    end
 }

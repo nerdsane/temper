@@ -1,12 +1,13 @@
-//! covers = ["C-09"]
+//! covers = ["S-LOG-06", "C-09"]
 //! route = "dst"
 //! fact = "all-or-nothing"
 //!
-//! A request writes two rows, or fails after writing them, setting a timer and sending a message. On
-//! every transition, inside each node, a committed state holds both rows of a write or neither, and
+//! A request writes two rows, or writes two rows and sets a timer, or fails after writing them, setting
+//! a timer and sending a message. On every transition, inside each node, a committed state holds both
+//! rows of a write or neither, a row with a timer and that timer together until the timer has run, and
 //! nothing of a failed run. A crash inside a commit is among the faults.
 use crate::Ending;
-use crate::sample::{DOOMED_ACTOR, DOOMED_TIMER, Sample, ids, request_id};
+use crate::sample::{DOOMED_ACTOR, DOOMED_TIMER, Sample, TIMED, ids, request_id, timed_timer};
 use crate::workload::{Writes, ending, run_seed};
 use std::collections::BTreeSet;
 use temper_sim::{Event, NodeView, Options, Request, Scenario, Schedule, World};
@@ -17,6 +18,9 @@ struct AllOrNothing {
     /// How many failed runs a caller heard of, and how many writes were answered.
     failures_heard: u64,
     answered: u64,
+    /// Times the hook looked at a row with a timer, and timers it saw run.
+    timed_checked: u64,
+    timers_ran: u64,
 }
 impl Scenario for AllOrNothing {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
@@ -55,6 +59,54 @@ impl Scenario for AllOrNothing {
             if fired.is_some_and(|rows| !rows.is_empty()) {
                 return Err(format!("{actor} on node {} ran a timer set by a failed run", node.id()));
             }
+            self.timers_stay_with_their_rows(node, &actor)?;
+        }
+        Ok(())
+    }
+}
+impl AllOrNothing {
+    /// A row that says a timer was set with it has that timer, or that timer has run. A timer named
+    /// for a write has that write's row.
+    fn timers_stay_with_their_rows(&mut self, node: &NodeView<'_>, actor: &str) -> Result<(), String> {
+        let (Some(rows), Some(timers), Some(fired)) = (
+            node.rows(actor, b"row/")?,
+            node.timers(actor)?,
+            node.rows(actor, b"fired/")?,
+        ) else {
+            return Ok(());
+        };
+        if timers.iter().any(|name| name == DOOMED_TIMER) {
+            return Err(format!(
+                "{actor} on node {} holds a timer set by a failed run",
+                node.id()
+            ));
+        }
+        let ran = |name: &str| {
+            let key = format!("fired/{name}").into_bytes();
+            fired.iter().any(|(fired, _)| *fired == key)
+        };
+        for (key, value) in rows.iter().filter(|(_, value)| value == TIMED) {
+            let id = ids(std::slice::from_ref(&(key.clone(), value.clone())));
+            for name in id.iter().copied().map(timed_timer) {
+                self.timed_checked += 1;
+                self.timers_ran += u64::from(ran(&name));
+                if !timers.contains(&name) && !ran(&name) {
+                    return Err(format!(
+                        "{actor} on node {} holds the row of a write with no timer {name}, set in its run",
+                        node.id()
+                    ));
+                }
+            }
+        }
+        let timed: Vec<String> = ids(&rows).into_iter().map(timed_timer).collect();
+        if let Some(name) = timers
+            .iter()
+            .find(|name| name.starts_with('w') && !timed.contains(name))
+        {
+            return Err(format!(
+                "{actor} on node {} holds timer {name} with no row of its write",
+                node.id()
+            ));
         }
         Ok(())
     }
@@ -62,10 +114,12 @@ impl Scenario for AllOrNothing {
 
 pub fn run(seed: u64) -> Ending {
     let mut checks = AllOrNothing {
-        writes: Writes::mixed("fail", 3),
+        writes: Writes::of(&["add", "fail", "timed"]),
         failed: BTreeSet::new(),
         failures_heard: 0,
         answered: 0,
+        timed_checked: 0,
+        timers_ran: 0,
     };
     let options = Options {
         steps: 5_000,
@@ -76,6 +130,11 @@ pub fn run(seed: u64) -> Ending {
         Err(format!(
             "{} failures heard and {} writes answered: nothing tested",
             checks.failures_heard, checks.answered
+        ))
+    } else if checks.timed_checked == 0 || checks.timers_ran == 0 {
+        Err(format!(
+            "{} looks at a row with a timer, and {} at one whose timer ran: nothing tested",
+            checks.timed_checked, checks.timers_ran
         ))
     } else {
         Ok(())

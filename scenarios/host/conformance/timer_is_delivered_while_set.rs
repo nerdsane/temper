@@ -1,4 +1,4 @@
-//! covers = ["C-09"]
+//! covers = ["S-LOG-06", "C-09"]
 //! route = "dst"
 //! fact = "a timer is delivered at least once while set, even on an unloaded actor"
 //!

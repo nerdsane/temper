@@ -3,12 +3,21 @@
 //! A request is one line of text. `add 7` writes two rows, which only ever exist together.
 //! `read` lists what it finds, and `epoch` says its holder's epoch. `relay 7 x` does what `add` does
 //! and sends `x` an `add 7`. `fail 7` does what `add` does, then sets a timer, sends a message and
-//! returns an error, so none of it may ever show. `timer t 5000 2 1` sets timer `t` due in 5 s, with
-//! 2 retries, whose first run fails. `cancel t` cancels it. A run of a timer writes `fired/<name>`.
+//! returns an error, so none of it may ever show. `timed 7` does what `add` does and sets a timer
+//! named for the write, due soon, in one successful run, and its row says so. `bulk 7 40` writes 40
+//! such pairs from 7 on, large enough to span many pages. `timer t 5000 2 1` sets timer `t` due in
+//! 5 s, with 2 retries, whose first run fails. `cancel t` cancels it. A run of a timer writes
+//! `fired/<name>`.
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
 
 pub const DOOMED_TIMER: &str = "doomed";
 pub const DOOMED_ACTOR: &str = "doomed";
+/// How long after its run a `timed` write's timer comes due.
+const TIMED_DUE_IN_MS: u64 = 2_000;
+/// What a row says if a timer was set with it.
+pub const TIMED: &[u8] = b"timed";
+/// How long a `bulk` write's values are.
+const BULK_VALUE_BYTES: usize = 1_024;
 
 /// The row a write leaves.
 pub fn row_key(id: u64) -> Vec<u8> {
@@ -17,6 +26,10 @@ pub fn row_key(id: u64) -> Vec<u8> {
 /// The row that goes with it.
 pub fn pair_key(id: u64) -> Vec<u8> {
     format!("pair/{id:016}").into_bytes()
+}
+/// The timer a `timed` write sets.
+pub fn timed_timer(id: u64) -> String {
+    format!("w{id}")
 }
 /// The IDs under a prefix of rows as this actor's keys write them.
 pub fn ids(rows: &[(Vec<u8>, Vec<u8>)]) -> Vec<u64> {
@@ -42,8 +55,11 @@ fn err(text: impl Into<String>) -> MachineError {
     MachineError(text.into())
 }
 fn put_both(txn: &mut impl Txn, id: u64) -> Result<(), MachineError> {
-    txn.put(&row_key(id), b"1")?;
-    txn.put(&pair_key(id), b"1")
+    put_pair(txn, id, b"1")
+}
+fn put_pair(txn: &mut impl Txn, id: u64, value: &[u8]) -> Result<(), MachineError> {
+    txn.put(&row_key(id), value)?;
+    txn.put(&pair_key(id), value)
 }
 fn seen(txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
     let text: Vec<String> = ids(&txn.list(b"row/")?).iter().map(u64::to_string).collect();
@@ -84,6 +100,19 @@ impl ActorMachine for Sample {
                 txn.set_timer(DOOMED_TIMER, txn.now(), b"0", 0)?;
                 txn.send(DOOMED_ACTOR, id, self::request("add", id));
                 Err(err("this request always fails"))
+            }
+            Some("timed") => {
+                let id = number(1)?;
+                put_pair(txn, id, TIMED)?;
+                txn.set_timer(&timed_timer(id), txn.now() + TIMED_DUE_IN_MS, &0_u64.to_be_bytes(), 8)?;
+                seen(txn)
+            }
+            Some("bulk") => {
+                let (first, count) = (number(1)?, number(2)?);
+                for id in first..first.saturating_add(count) {
+                    put_pair(txn, id, &[b'b'; BULK_VALUE_BYTES])?;
+                }
+                seen(txn)
             }
             Some("cancel") => {
                 let name = words.get(1).ok_or_else(|| err("a timer has a name"))?;

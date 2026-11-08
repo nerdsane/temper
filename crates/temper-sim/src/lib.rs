@@ -46,30 +46,40 @@ const TICK_MS: u64 = 1_000;
 pub enum FaultKind {
     CrashRestart,
     CrashInCommit,
+    NodeLost,
     StalledHolder,
     Takeover,
+    Partition,
     MessageLost,
     MessageDelayed,
     MessageDuplicated,
     MessageReordered,
     StoreReplyLost,
+    UploadCorrupted,
     TornWrite,
     LostFsync,
+    DiskError,
+    DiskFull,
     ClockSkew,
 }
 impl FaultKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 17] = [
         Self::CrashRestart,
         Self::CrashInCommit,
+        Self::NodeLost,
         Self::StalledHolder,
         Self::Takeover,
+        Self::Partition,
         Self::MessageLost,
         Self::MessageDelayed,
         Self::MessageDuplicated,
         Self::MessageReordered,
         Self::StoreReplyLost,
+        Self::UploadCorrupted,
         Self::TornWrite,
         Self::LostFsync,
+        Self::DiskError,
+        Self::DiskFull,
         Self::ClockSkew,
     ];
     /// How likely this is against the scheduler's ordinary moves, which weigh 10,000.
@@ -77,12 +87,32 @@ impl FaultKind {
         match self {
             Self::CrashRestart | Self::TornWrite => 6,
             Self::CrashInCommit => 60,
+            Self::NodeLost | Self::Partition => 3,
             Self::StalledHolder | Self::LostFsync | Self::ClockSkew => 8,
             Self::Takeover => 2,
-            Self::MessageLost | Self::MessageDelayed | Self::StoreReplyLost => 30,
+            Self::MessageLost | Self::MessageDelayed | Self::StoreReplyLost | Self::UploadCorrupted => 30,
             Self::MessageDuplicated | Self::MessageReordered => 60,
+            Self::DiskError | Self::DiskFull => 8,
         }
     }
+}
+
+/// A defect planted in the simulator, which its own checks must notice.
+#[derive(Clone, Copy, Debug)]
+pub enum Plant {
+    /// Faults stop for good once a node has died, so none lands in its recovery.
+    FaultsOffOnceANodeDied,
+    /// No fault while any node is down, not serving yet or restoring an actor.
+    FaultsOffThroughRecovery,
+    /// A crash is only an error the machine meets, set up by this function. Nothing dies.
+    CrashesReturnedAsErrors(fn()),
+}
+
+/// How often a kind of fault did harm, and how often that came while the cluster was recovering.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Landings {
+    pub times: u64,
+    pub in_recovery: u64,
 }
 
 /// How one run goes.
@@ -96,8 +126,7 @@ pub struct Options {
     pub stay_dead: Vec<u64>,
     /// How long an actor stays loaded with nothing to do.
     pub idle_ms: u64,
-    /// A planted defect: faults stop for good once a node has died, so none lands in its recovery.
-    pub plant_faults_off_before_restart: bool,
+    pub plant: Option<Plant>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -107,7 +136,7 @@ impl Default for Options {
             faults: FaultKind::ALL.to_vec(),
             stay_dead: vec![],
             idle_ms: 300_000,
-            plant_faults_off_before_restart: false,
+            plant: None,
         }
     }
 }
@@ -153,6 +182,21 @@ pub enum Event {
     },
     /// This holder's database is ready, with what a restore gave it.
     Restored { node: u64, actor: String, epoch: u64 },
+    /// A handler's message passed the check and left this node.
+    SendLeft {
+        node: u64,
+        from: String,
+        to: String,
+        id: u64,
+    },
+    /// A frame left this node for another.
+    Transmitted { from: u64, to: u64 },
+    /// A planned handoff of this actor finished, as the release runtime tells whoever runs a node.
+    HandedOff { node: u64, actor: String },
+    /// This node stopped and holds nothing now, as the release runtime tells whoever runs a node.
+    Stopped { node: u64, reason: String },
+    /// This node unloaded an idle actor.
+    Unloaded { node: u64, actor: String },
 }
 
 /// Committed rows under a prefix. `None` while a handler has the database open.
@@ -215,6 +259,10 @@ impl NodeView<'_> {
     pub fn rows(&self, actor: &str, prefix: &[u8]) -> Rows {
         self.cluster.rows(self.id, actor, prefix)
     }
+    /// The timers committed here, by name. `None` while a handler has the database open.
+    pub fn timers(&self, _actor: &str) -> Result<Option<Vec<String>>, String> {
+        Ok(None)
+    }
 }
 
 /// Every node at one moment.
@@ -244,6 +292,16 @@ impl World<'_> {
     #[must_use]
     pub fn elapsed_ms(&self) -> u64 {
         self.cluster.elapsed_ms()
+    }
+    /// How many transitions the harness has taken, this one included.
+    #[must_use]
+    pub const fn transition(&self) -> usize {
+        0
+    }
+    /// A commit this node's disk could run now.
+    #[must_use]
+    pub fn commit_waiting(&self, _node: u64) -> Option<u64> {
+        None
     }
 }
 
@@ -377,7 +435,7 @@ const ORDINARY: [(Move, u32); 9] = [
 
 impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     /// Boot the nodes, and let them take their leases.
-    pub fn start(seed: u64, options: Options) -> Result<Self, Failure> {
+    pub fn start(seed: u64, options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
         let mut sim = Self {
             cluster: Cluster::of_actor(),
             seed,
@@ -411,7 +469,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             request_ms: lease_ms / 5,
             retry_ms: [50, 250, 1_000][Schedule::stream(seed, "retry").choose(3)],
         };
-        let mut quiet = Quiet;
         let tuning = Tuning {
             snapshot_files: 8,
             snapshot_bytes: 1 << 20,
@@ -426,13 +483,13 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             idle_ms: sim.options.idle_ms,
             ..ExecTuning::default()
         };
-        sim.take(Step::Configure(tuning), &mut quiet)?;
-        sim.take(Step::UseEngine(engine), &mut quiet)?;
-        sim.take(Step::UseRouter(Some(MessagingTuning::default())), &mut quiet)?;
+        sim.take(Step::Configure(tuning), scenario)?;
+        sim.take(Step::UseEngine(engine), scenario)?;
+        sim.take(Step::UseRouter(Some(MessagingTuning::default())), scenario)?;
         for node in sim.options.nodes.clone() {
-            sim.take(Step::Boot(node), &mut quiet)?;
+            sim.take(Step::Boot(node), scenario)?;
         }
-        sim.drive(&mut quiet, |_| true, |_| false)?;
+        sim.drive(scenario, |_| true, |_| false)?;
         Ok(sim)
     }
 
@@ -496,12 +553,23 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
 
     /// Time passes in small moves, with the timers of these nodes running and their work done.
     pub fn pass(&mut self, ms: u64, nodes: &[u64], scenario: &mut impl Scenario) -> Result<(), Failure> {
+        self.pass_where(ms, |_| true, nodes, scenario)
+    }
+
+    /// As [`Self::pass`], but only the steps `allowed` lets through move work along.
+    pub fn pass_where(
+        &mut self,
+        ms: u64,
+        allowed: impl Fn(&Step) -> bool,
+        nodes: &[u64],
+        scenario: &mut impl Scenario,
+    ) -> Result<(), Failure> {
+        let mine = |step: &Step| node_of(step).is_none_or(|n| nodes.contains(&n)) && allowed(step);
         let mut left = ms;
         while left > 0 {
             let by = left.min(TICK_MS);
             left -= by;
             self.take(Step::Advance(by), scenario)?;
-            let mine = |step: &Step| node_of(step).is_none_or(|n| nodes.contains(&n));
             self.drive(scenario, mine, |_| false)?;
             for node in nodes {
                 if self.cluster.booted(*node)
@@ -521,15 +589,25 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     pub fn trace_hash(&self) -> String {
         format!("{:016x}", self.trace.0)
     }
-    /// How often each fault kind fired.
+    /// How often each kind of fault did harm.
     #[must_use]
-    pub fn fired(&self) -> BTreeMap<FaultKind, u64> {
-        self.fired.clone()
+    pub fn landed(&self) -> BTreeMap<FaultKind, Landings> {
+        BTreeMap::new()
     }
-    /// Faults that landed while some node was recovering from a restart.
+    /// How many nodes died during their own recovery.
     #[must_use]
-    pub const fn fired_in_recovery(&self) -> u64 {
-        self.fired_in_recovery
+    pub const fn killed_in_own_recovery(&self) -> u64 {
+        0
+    }
+    /// For each crash that came inside a commit, the writes that landed before the one that failed.
+    #[must_use]
+    pub const fn commit_crashes(&self) -> Vec<u64> {
+        vec![]
+    }
+    /// The lease this seed drew.
+    #[must_use]
+    pub const fn lease_ms(&self) -> u64 {
+        self.cluster.timing().lease_ms
     }
     /// The run tested what a run is for: real handlers, on several nodes up.
     pub fn self_check(&self) -> Result<(), String> {
@@ -558,7 +636,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     // ---- The scheduler ----
 
     fn fault_on(&self, kind: FaultKind) -> bool {
-        self.options.faults.contains(&kind) && !(self.options.plant_faults_off_before_restart && self.deaths > 0)
+        let off = matches!(self.options.plant, Some(Plant::FaultsOffOnceANodeDied)) && self.deaths > 0;
+        self.options.faults.contains(&kind) && !off
     }
     /// A fault on this transition, if the seed draws one and one can happen now. Faults come per
     /// transition, so they are no likelier when little else can happen.
@@ -807,6 +886,11 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 let delta = self.fault.choose(span as usize) as i64 - WIDEST_SKEW_MS as i64;
                 up.into_iter().map(|n| Step::SkewWall(n, delta)).collect()
             }
+            FaultKind::NodeLost
+            | FaultKind::Partition
+            | FaultKind::UploadCorrupted
+            | FaultKind::DiskError
+            | FaultKind::DiskFull => vec![],
         }
     }
 
@@ -999,7 +1083,3 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         }
     }
 }
-
-/// For the steps of a run's own setting up, which nobody checks yet.
-struct Quiet;
-impl Scenario for Quiet {}

@@ -1,4 +1,4 @@
-//! covers = ["C-09"]
+//! covers = ["S-LOG-06", "C-09"]
 //! route = "dst"
 //! fact = "A replaced holder's late writes can be restored if the next owner dies before its first snapshot"
 //!

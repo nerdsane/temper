@@ -1,16 +1,25 @@
-//! The facts the actor machine relies on from its host, one scenario each. A fact that fails on the
-//! pinned runtime stays here, in `KNOWN_FAILING`, as news for whoever owns the seam.
-use crate::Entry;
+//! The facts the actor machine relies on from its host, one scenario each, with the node part of the
+//! seam after them. A fact that fails on the pinned runtime stays here, in `KNOWN_FAILING`, as news for
+//! whoever owns the seam.
+use crate::{Ending, Entry};
 
 mod all_or_nothing;
 mod answered_writes_are_in_every_later_restore;
+mod any_node_reaches_the_holder;
 mod barrier_can_tell_a_node_can_no_longer_reply;
+mod drain_hands_actors_off;
+mod idle_actor_unloads_and_comes_back;
+mod known_failing_facts_still_fail;
+mod lease_lapse_stops_the_node;
 mod lost_node_actors_are_taken_over;
+mod lost_ownership_is_signalled;
+mod node_local_ask_needs_no_network;
 mod one_handler_at_a_time_per_node;
 mod replaced_holder_late_write_may_return;
 mod replaced_holder_reply_and_sends_never_leave;
 mod restore_after_first_snapshot_excludes_replaced_work;
 mod scripted;
+mod start_hook_can_store_its_first_snapshot;
 mod timer_give_up_is_recorded;
 mod timer_is_delivered_while_set;
 
@@ -40,44 +49,88 @@ pub const SCENARIOS: &[Entry] = &[
         run: restore_after_first_snapshot_excludes_replaced_work::run,
     },
     Entry {
-        name: "timer_is_delivered_while_set",
-        run: timer_is_delivered_while_set::run,
-    },
-    Entry {
-        name: "timer_give_up_is_recorded",
-        run: timer_give_up_is_recorded::run,
-    },
-    Entry {
         name: "lost_node_actors_are_taken_over",
         run: lost_node_actors_are_taken_over::run,
     },
     Entry {
-        name: "barrier_can_tell_a_node_can_no_longer_reply",
-        run: barrier_can_tell_a_node_can_no_longer_reply::run,
+        name: "lease_lapse_stops_the_node",
+        run: lease_lapse_stops_the_node::run,
+    },
+    Entry {
+        name: "drain_hands_actors_off",
+        run: drain_hands_actors_off::run,
+    },
+    Entry {
+        name: "idle_actor_unloads_and_comes_back",
+        run: idle_actor_unloads_and_comes_back::run,
+    },
+    Entry {
+        name: "node_local_ask_needs_no_network",
+        run: node_local_ask_needs_no_network::run,
+    },
+    Entry {
+        name: "any_node_reaches_the_holder",
+        run: any_node_reaches_the_holder::run,
+    },
+    Entry {
+        name: "known_failing_facts_still_fail",
+        run: known_failing_facts_still_fail::run,
     },
 ];
 
 /// A fact the pinned runtime does not keep. `--list` leaves these out, so that they are read as news
-/// and not as a broken build, and `--run` runs them as any other.
+/// and not as a broken build, `--run` runs them as any other, and `known_failing_facts_still_fail`
+/// holds each to its recorded failure.
 pub struct KnownFailing {
     pub scenario: &'static str,
+    pub run: fn(u64) -> Ending,
     pub fact: &'static str,
-    /// A seed it fails on, and it fails on every seed tried.
+    /// A seed it fails on.
     pub seed: u64,
+    /// Part of the failure's message.
+    pub fails_with: &'static str,
     pub description: &'static str,
 }
 
 pub const KNOWN_FAILING: &[KnownFailing] = &[
     KnownFailing {
         scenario: "timer_give_up_is_recorded",
+        run: timer_give_up_is_recorded::run,
         fact: "a give-up is recorded",
         seed: 0,
+        fails_with: "holds no record",
         description: "a timer out of retries is deleted with no record the actor or anyone else can read",
     },
     KnownFailing {
         scenario: "barrier_can_tell_a_node_can_no_longer_reply",
+        run: barrier_can_tell_a_node_can_no_longer_reply::run,
         fact: "a way to tell that every node has adopted a change or can no longer reply",
         seed: 0,
-        description: "no such signal exists, and a node whose lease ran out on every other clock can still answer",
+        fails_with: "ran a message before its timers",
+        description: "no such signal exists, and a node whose lease ran out on every other clock answers if it runs a message before its next look at its timers",
+    },
+    KnownFailing {
+        scenario: "timer_is_delivered_while_set",
+        run: timer_is_delivered_while_set::run,
+        fact: "a timer is delivered at least once while set, even on an unloaded actor",
+        seed: 53,
+        fails_with: "never ran",
+        description: "a wake loops back to the scanner's node, and a route from a refused load reaches nobody, so a timer of an actor another node's owner record names waits",
+    },
+    KnownFailing {
+        scenario: "lost_ownership_is_signalled",
+        run: lost_ownership_is_signalled::run,
+        fact: "a lost-ownership signal",
+        seed: 0,
+        fails_with: "heard nothing",
+        description: "the release runtime tells whoever runs a node only of handed-off actors, stops and failed replies, so a holder replaced while idle hears nothing",
+    },
+    KnownFailing {
+        scenario: "start_hook_can_store_its_first_snapshot",
+        run: start_hook_can_store_its_first_snapshot::run,
+        fact: "a start hook that can store the first snapshot, recheck ownership and read the app's pointer",
+        seed: 0,
+        fails_with: "could not store",
+        description: "the only hook is activation, whose context refuses writes and has no way to reach ownership or another actor",
     },
 ];
