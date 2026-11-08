@@ -11,6 +11,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
+use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::schema::CheckedInput;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
@@ -18,7 +19,7 @@ use temper_ir::values::{Name, OpaqueId, Time, Value};
 use crate::interpret::{Decided, Planned, Refusal, Tables, transition};
 use crate::on_values::{MoveFacts, OnValues};
 use crate::rule_checks::{GeneratedCheck, generate_checks};
-use crate::value_side::StepError;
+use crate::value_side::{StepError, ValueSide};
 /*@ use crate::interpret::{names_are_ordered, plans}; @*/
 /*@ use crate::rule_checks::{all_passed, passed}; @*/
 /*@ use temper_ir::kinds::action::Action; @*/
@@ -249,6 +250,17 @@ pub open spec fn leaves_what_it_declares(action: Action, planned: Seq<Planned<Va
 }
 @*/
 
+/// Does this move's time have no calendar date?
+fn now_is_off_the_calendar<S: ValueSide>(side: &mut S) -> bool {
+    match side.now() {
+        Ok(now) => matches!(
+            side.calendar(CalendarPart::Year, &now),
+            Err(StepError::TimeOffTheCalendar)
+        ),
+        Err(_) => false,
+    }
+}
+
 /*@
 /// A move that happened is a declared action's, it left what that action declares, and every rule check
 /// held on the records it left (S-VERIFY-06).
@@ -289,6 +301,10 @@ pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOu
             moved
         }
         Ok(Decided::Refused(refusal)) => return refused(one, refusal),
+        // A time the calendar can't say is the move's and no effect's.
+        Err(StepError::EffectCannotApply { .. }) if now_is_off_the_calendar(&mut side) => {
+            return refused(one, Refusal::CouldNotRun(StepError::TimeOffTheCalendar));
+        }
         Err(StepError::EffectCannotApply { effect }) => return refused(one, Refusal::EffectCannotApply { effect }),
         Err(why) => return refused(one, Refusal::CouldNotRun(why)),
     };
