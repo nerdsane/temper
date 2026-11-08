@@ -8,18 +8,20 @@
 //! - an issuer's crate is a program;
 //! - no name in a kernel crate says it makes a credential, signs, or holds a key to sign with, and no
 //!   type is named as what issues them, and a string that reads as one name counts as that name;
-//! - no function hands back a credential unless its name or the type says it read one, and none says
-//!   it mints anything but a link value;
+//! - no function hands back a credential unless its name or the type says it read one, and none that
+//!   says it mints hands back only text or bytes, as a credential is, unless it is a link value;
 //! - no function that runs at boot, or that one of those calls by name, names a credential or makes a
 //!   new key, since a start never mints either (S-CLUSTER-02);
 //! - no file in a kernel crate holds a private key, and no constant named for a key or a credential
 //!   holds the bytes of one;
 //! - a kernel crate builds nothing from outside its directory, which this check would not read.
 //!
-//! Two things the kernel does are not issuing, so they pass. Minting a link value with its grant
+//! Three things the kernel does are not issuing, so they pass. Minting a link value with its grant
 //! (S-POLICY-11): a name that says `link` is about one, unless it also says credential or whose.
 //! Recording the platform issuer at a cluster's first start (S-CLUSTER-02): `issuer` alone only names
-//! what the kernel verifies against.
+//! what the kernel verifies against. Signing what the one door out sends, for another service to check:
+//! in the crate `checks/crates.txt` lets link an HTTP client, a word for signing counts only beside a
+//! word for a credential, an issuer or who v1 made one for. A key's bytes count there as anywhere.
 //!
 //! The kernel means v2's own crates, so walks stop at the pinned runtime (SPEC, section 0), and of it
 //! only the names the kernel links are read. The rules read names, and a function that makes a
@@ -218,7 +220,7 @@ const HELD_KEY_WORDS: [&str; 8] = ["key", "keys", "pass", "secret", "secrets", "
 const FEWEST_KEY_BYTES: usize = 16;
 /// Words for what a holder can be given in place of a token.
 const SECRETS: [&str; 3] = ["pass", "secret", "secrets"];
-/// Words that can only mean making: `issue` is a noun too, and the kernel mints nothing but a link value.
+/// Words that can only mean making: `issue` is a noun too.
 const MINTING: [&str; 9] = [
     "mint",
     "mints",
@@ -232,6 +234,19 @@ const MINTING: [&str; 9] = [
 ];
 /// What signing leaves, so making one is signing.
 const SIGNATURES: [&str; 2] = ["signature", "signatures"];
+/// Words for signing and what it is done with, for what the one door out sends.
+const DOOR_SIGNING: [&str; 8] = [
+    "private",
+    "sign",
+    "signature",
+    "signatures",
+    "signer",
+    "signers",
+    "signing",
+    "signs",
+];
+/// What a credential is on the wire and what wraps it, so handing one back says nothing of what is made.
+const BARE_VALUES: [&str; 9] = ["Box", "Bytes", "Cow", "Option", "Result", "String", "Vec", "str", "u8"];
 /// Who v1's boot made a credential for. No caller kind has these names, so the kernel has no reason to
 /// name such a credential except to make one or to check one.
 const HOLDERS: [&str; 4] = ["admin", "bootstrap", "operator", "superuser"];
@@ -299,9 +314,10 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
 
     let mut broken = Vec::new();
     let mut kernel_dirs = BTreeSet::new();
+    let mut door_dirs = BTreeSet::new();
     for id in members {
         let member = packages.get(id).ok_or(format!("cargo metadata has no package {id}"))?;
-        let class = classes.get(&member.name);
+        let class = classes.get(&member.name).map(|listed| &listed.class);
         let in_kernel = class.is_none_or(|class| KERNEL_CLASSES.contains(&class.as_str()));
         if member.is_an_issuer() {
             if in_kernel {
@@ -330,6 +346,9 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
                     broken.push(format!("{} builds {source}, outside its directory", linked.name));
                 }
                 kernel_dirs.insert(linked.dir.clone());
+                if classes.get(&linked.name).is_some_and(|listed| listed.is_the_door) {
+                    door_dirs.insert(linked.dir.clone());
+                }
             }
         }
     }
@@ -353,7 +372,8 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
                 broken.push(format!("{shown} brings in code this check would not read"));
             }
             let place = path.strip_prefix(dir).unwrap_or(&path).with_extension("");
-            for (name, why) in names_that_issue(&tokens, &place.to_string_lossy()) {
+            let in_door = door_dirs.contains(dir);
+            for (name, why) in names_that_issue(&tokens, &place.to_string_lossy(), in_door) {
                 broken.push(format!("{shown}: {name} {why}"));
             }
         }
@@ -518,13 +538,25 @@ fn cargo_metadata() -> Result<Json> {
     Json::parse(&String::from_utf8_lossy(&out.stdout)).map_err(|e| format!("cargo metadata: {e}"))
 }
 
-/// Each `crate <name> <class>` line of `checks/crates.txt`.
-fn classes(root: &Path) -> Result<HashMap<String, String>> {
+/// What a `crate <name> <class> [may ...]` line of `checks/crates.txt` says.
+struct Listed {
+    class: String,
+    /// It may link an HTTP client, so it is the one door out.
+    is_the_door: bool,
+}
+
+fn classes(root: &Path) -> Result<HashMap<String, Listed>> {
     let path = root.join("checks/crates.txt");
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let lines = text.lines().map(|line| line.split_whitespace().collect::<Vec<_>>());
     let classes = lines.filter_map(|words| match words[..] {
-        ["crate", name, class, ..] => Some((name.to_string(), class.to_string())),
+        ["crate", name, class, ref may @ ..] => Some((
+            name.to_string(),
+            Listed {
+                class: class.to_string(),
+                is_the_door: may.contains(&"http"),
+            },
+        )),
         _ => None,
     });
     Ok(classes.collect())
@@ -671,6 +703,17 @@ fn breaks(words: &[String]) -> Option<&'static str> {
     None
 }
 
+/// Do these words, in the one door out, say only that it signs what it sends? That uses a key from the
+/// vault, for another service to check, and issues nothing of this cluster's.
+fn signs_a_call(words: &[String]) -> bool {
+    let names_what_is_issued = says_a_credential(words)
+        || any_of(words, &TOKENS)
+        || any_of(words, &ISSUER_WORDS)
+        || any_of(words, &HOLDERS)
+        || any_of(words, &AT_START);
+    any_of(words, &DOOR_SIGNING) && !names_what_is_issued
+}
+
 /// Does this word say a name only reads what it is given?
 fn reads(word: &str) -> bool {
     READING.iter().any(|start| word.starts_with(start))
@@ -750,11 +793,13 @@ fn holds_key_bytes(tokens: &[String], at: usize) -> bool {
 }
 
 /// Every name in these tokens that says it issues, with what it breaks.
-fn names_that_issue(tokens: &[String], place: &str) -> BTreeMap<String, &'static str> {
+fn names_that_issue(tokens: &[String], place: &str, in_door: bool) -> BTreeMap<String, &'static str> {
+    let may_sign = |said: &[String]| in_door && signs_a_call(said);
     let mut found = BTreeMap::new();
     for (i, token) in tokens.iter().enumerate().filter(|(_, token)| is_name(token)) {
         let next = tokens.get(i + 1).map_or("", String::as_str);
-        if signs(token, next) {
+        let said = words(token);
+        if signs(token, next) && !may_sign(&said) {
             found.insert(token.clone(), "signs, and the kernel can only verify");
         }
         if is_an_issuer_type(token) {
@@ -764,21 +809,25 @@ fn names_that_issue(tokens: &[String], place: &str) -> BTreeMap<String, &'static
             let name = tokens.get(i + 1).filter(|name| *name != "mut").or(tokens.get(i + 2));
             found.insert(name.cloned().unwrap_or_default(), "holds the bytes of a key");
         }
-        if let Some(why) = breaks(&words(token)) {
+        if let Some(why) = breaks(&said).filter(|_| !may_sign(&said)) {
             found.insert(token.clone(), why);
         }
         // `Credential::issue` and `credential.sign` say it across two names, and `Token::AtSign` does not.
         let is_call = |then: &&String| then.starts_with(|c: char| c.is_lowercase() || c == '_');
-        if let ("::" | ".", Some(then)) = (next, tokens.get(i + 2).filter(is_call))
-            && let Some(why) = breaks(&[words(token), words(then)].concat())
-        {
-            found.insert(format!("{token}{next}{then}"), why);
+        if let ("::" | ".", Some(then)) = (next, tokens.get(i + 2).filter(is_call)) {
+            let across = [said, words(then)].concat();
+            if let Some(why) = breaks(&across).filter(|_| !may_sign(&across)) {
+                found.insert(format!("{token}{next}{then}"), why);
+            }
         }
     }
     let functions = functions(tokens, place);
     let at_boot = functions.iter().filter(|function| function.is_named_for_boot());
     let called_at_boot: BTreeSet<String> = at_boot.flat_map(|function| function.calls.iter().cloned()).collect();
     for function in functions {
+        if may_sign(&function.said_around()) {
+            continue;
+        }
         if let Some(why) = function.breaks(called_at_boot.contains(&function.name)) {
             found.entry(function.name).or_insert(why);
         }
@@ -808,6 +857,13 @@ impl Function {
         any_of(&name, &AT_BOOT)
             || any_of(&self.within, &AT_BOOT)
             || AT_BOOT_PAIRS.iter().any(|(first, then)| follows(&name, first, then))
+    }
+
+    /// Its name's words, then those of what it hands back and of where it is defined.
+    fn said_around(&self) -> Vec<String> {
+        let returned = self.returns.iter().flat_map(|returned| words(returned));
+        let name_and_returned = words(&self.name).into_iter().chain(returned);
+        name_and_returned.chain(self.within.iter().cloned()).collect()
     }
 
     fn breaks(&self, called_at_boot: bool) -> Option<&'static str> {
@@ -861,8 +917,7 @@ impl Function {
             return None;
         }
         // `impl Credential { fn issue() }`, or `fn mint()` with nothing to say what it mints.
-        let returned_words = self.returns.iter().flat_map(|returned| words(returned));
-        let around = [name.clone(), returned_words.collect(), self.within.clone()].concat();
+        let around = self.said_around();
         let is_only_the_verb = name.iter().all(|word| ISSUING.contains(&word.as_str()));
         // A link value (S-POLICY-11) and a value for one read both say what is minted.
         let is_of_a_link_or_a_read = any_of(&around, &["link", "links"]) || around.iter().any(|word| reads(word));
@@ -870,11 +925,16 @@ impl Function {
         let is_a_noun = name
             .iter()
             .any(|word| kinds.iter().any(|kind| word.starts_with(kind.as_str())));
-        let says_nothing = is_only_the_verb && !is_of_a_link_or_a_read && !is_a_noun;
-        let mints_another = any_of(&name, &MINTING) && !is_of_a_link_or_a_read && !is_a_noun;
+        // `fn mint_running() -> RunningScope` says by its type what it makes, and that a credential it is
+        // not, or `breaks` would have said so. `fn mint_value() -> String` could hand back anything.
+        let says_by_its_type = self
+            .returns
+            .iter()
+            .any(|returned| !BARE_VALUES.contains(&returned.as_str()) && !returned.ends_with("Error"));
+        let says_what = is_of_a_link_or_a_read || is_a_noun || says_by_its_type;
         breaks(&around)
-            .or(mints_another.then_some("mints, and the kernel mints only a link value"))
-            .or(says_nothing.then_some("says it issues and not what"))
+            .or((any_of(&name, &MINTING) && !says_what).then_some("mints, and its type does not say what"))
+            .or((is_only_the_verb && !says_what).then_some("says it issues and not what"))
     }
 }
 
