@@ -33,7 +33,7 @@ use temper_ir::kinds::{App, KINDS};
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::InputSource;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor};
+use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_quint::Reason;
@@ -469,6 +469,9 @@ fn walk_over(app: &App) -> Result<Vec<Step>, String> {
                 record: OpaqueId::new(format!("r{}", walker.below(3))),
                 input,
                 principal: principal(&mut walker),
+                key: "a walk's key".to_string(),
+                trace_context: Vec::new(),
+                platform_positions: Vec::new(),
             },
         });
     }
@@ -490,6 +493,9 @@ fn renamed_walk(steps: &[Step], renaming: &Renaming) -> Result<Vec<Step>, String
                 record: step.request.record.clone(),
                 input,
                 principal: step.request.principal.clone(),
+                key: step.request.key.clone(),
+                trace_context: step.request.trace_context.clone(),
+                platform_positions: step.request.platform_positions.clone(),
             },
         });
     }
@@ -739,9 +745,16 @@ struct Trace {
     written: BTreeSet<Vec<u8>>,
 }
 
+fn serving() -> Serving {
+    Serving {
+        bundle: "a fixture's bundle".to_string(),
+        control_position: 0,
+    }
+}
+
 /// One walk on the real machine. `turn` says a name the way the trace to compare with does.
 fn run_walk(app: &App, steps: &[Step], turn: &dyn Fn(&str) -> String) -> Result<Trace, String> {
-    let mut machine = MoveMachine::new(TransitionTable::new(app.clone()));
+    let mut machine = MoveMachine::new(TransitionTable::new(app.clone()), serving());
     let shown = |commit: &CommitRecord| show_commit(commit, turn);
     let mut rows = Rows {
         rows: BTreeMap::new(),
@@ -952,7 +965,7 @@ fn reads(bundles: &[String]) -> Result<Vec<String>, String> {
 
 /// What the machine reads when what it was handed is no move: where a reader of an old layout would look.
 fn bad_bytes(app: &App, same: &dyn Fn(&str) -> String) -> BTreeSet<Vec<u8>> {
-    let mut machine = MoveMachine::new(TransitionTable::new(app.clone()));
+    let mut machine = MoveMachine::new(TransitionTable::new(app.clone()), serving());
     let shown = |commit: &CommitRecord| show_commit(commit, same);
     let mut rows = Rows {
         rows: BTreeMap::new(),

@@ -20,7 +20,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::limits::{Below, Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_VALUES, POLICY_WORK};
 use temper_ir::values::{Name, Time, Value};
-use temper_kernel::commit::MoveMachine;
+use temper_kernel::commit::{MoveMachine, Serving};
 use temper_kernel::policy::{
     ActingFor, Authority, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest, RequestPrincipal,
     RequestResource,
@@ -336,8 +336,14 @@ impl PolicyDoor for CedarDoor {
 }
 
 /// The actor machine of an app: every move it runs goes through this app's policy, under these grants, and
-/// each evaluation spends this much of the app's budget at most.
+/// each evaluation spends this much of the app's budget at most. It names no deployed bundle and no control
+/// position, since this takes none: a host that has them makes the machine with `MoveMachine::new` and
+/// [`CedarDoor::new`].
 pub fn machine_for(app: App, authority: Authority, budget: Count) -> MoveMachine {
     let door = CedarDoor::new(&app, budget);
-    MoveMachine::new(TransitionTable::new(app)).under_policy(Box::new(door), authority)
+    let serving = Serving {
+        bundle: String::new(),
+        control_position: 0,
+    };
+    MoveMachine::new(TransitionTable::new(app), serving).under_policy(Box::new(door), authority)
 }

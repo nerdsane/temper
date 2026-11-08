@@ -1337,6 +1337,7 @@ dependencies = [
  "temper-kernel",
  "temper-policy",
  "temper-sim",
+ "temper-step",
 ]
 
 [[package]]

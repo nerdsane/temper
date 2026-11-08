@@ -200,7 +200,7 @@ impl App {
         let is_left = |status: &Name| {
             self.actions.iter().any(|action| {
                 action.record == record.name
-                    && matches!(&action.sources, Sources::Statuses(from) if from.contains(status))
+                    && matches!(&action.sources, Sources::Statuses(from) | Sources::Opening(from) if from.contains(status))
             })
         };
         let statuses = record.statuses().into_iter().flat_map(|statuses| statuses.keys());
