@@ -12,11 +12,11 @@ It proves things about a model of the search. It says nothing yet about the Rust
 
 | Theorem | What it says |
 |---|---|
-| `search_report_is_true` | The states stored are exactly those within the depth reached, each once, and each way of ending claims only what is so. Every other theorem here comes from this one. |
+| `search_report_is_true` | The states stored are exactly those within the depth reached, each once, and each way of ending claims only what is so. The rest of this table follows from it, apart from the budget. |
 | `every_reported_violation_is_a_real_run` | A reported violation starts at an initial state, replays through the step, and is a shortest one. |
 | `search_finds_a_violation_within_its_bounds` | A violation within the depth bound is found, if the budget has room for the states up to it. |
 | `search_visits_every_state_within_its_bounds` | Under the same bounds, with no violation stopping it early, every state within the depth is visited. |
-| `search_decides_a_finite_system` | With bounds at least the number of reachable states, it reports a violation exactly when one is reachable, and ends exhausted exactly when none is. |
+| `search_decides_a_finite_system` | If the reachable states fit in a list and both bounds are at least its length, it reports a violation exactly when one is reachable, and ends exhausted exactly when none is. |
 | `search_keeps_to_budget` | It stores no more than its budget. Level 0 is always checked, even if the initial states alone are over it. |
 | `never_enabled_is_exact` | The "never enabled" line is exactly true within the depth reached. |
 
@@ -46,13 +46,16 @@ What is true, and proven:
 
 ## What's assumed
 
-**Trusted:** Lean 4.34.0's kernel and its three standard axioms (`propext`, `Classical.choice`, `Quot.sound`). `AXIOMS.txt` keeps `#print axioms` for each main theorem. There is no `sorry`, no axiom of our own and no compiled evaluation (`native_decide`).
+**Trusted:**
+
+- Lean 4.34.0's kernel and its three standard axioms (`propext`, `Classical.choice`, `Quot.sound`). `AXIOMS.txt` keeps `#print axioms` for each main theorem. There is no `sorry`, no axiom of our own and no compiled evaluation (`native_decide`).
+- That the statements say what SPEC means. The kernel checks each proof, not whether `search` is the search we mean or `Report.IsTrue` is the claim we mean, so a person has to read those two.
 
 **About the search, always:**
 
 - `moves` is the whole of what gets searched. Every bound on inputs and on the number of records is a bound on that list, so a theorem says nothing about a move it leaves out. "Found if it exists" means in this finite instance, never in the app at every size.
 - The step is a function: one state and one move give one outcome or a refusal.
-- The rule looks at one state. This is safety only.
+- The rule looks at one state, so this is safety only. Each theorem takes one rule at a time, and S-VERIFY-04's clause about what "one rule reads" has to hold for each rule searched.
 - The store is lawful: it holds exactly what was put in it (`Store.Lawful`).
 
 **For a hash table:** the encoding is one-to-one. Nothing is assumed about the hash.
@@ -79,7 +82,7 @@ What is true, and proven:
 
 **To use one order and renaming together:** the choice of what to defer ignores renaming (`harmless_trying_only`).
 
-`Examples.lean` meets all of these at once on a small system, so they aren't vacuous, and there the shortcuts take a search from 8 stored states to 6, 5 and 4. It also shows what dropping one does:
+So that these aren't vacuous, `Examples.lean` meets them on a small system: the store, renaming and one order all at once, and the assumptions about records on the same records written as a map. There the shortcuts take a search from 8 stored states to 6 with renaming, 5 with one order and 4 with both. It also shows what dropping one does:
 
 | Without | What goes wrong | Theorem |
 |---|---|---|
