@@ -1,0 +1,16 @@
+check: partition_holds_through_a_restart
+why: A partition stops new frames, and answers still cross it.
+
+diff --git a/crates/temper-sim/src/sustained.rs b/crates/temper-sim/src/sustained.rs
+index bc17bf9..f4c7772 100644
+--- a/crates/temper-sim/src/sustained.rs
++++ b/crates/temper-sim/src/sustained.rs
+@@ -121,7 +121,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+             Step::NetCarry(frame) | Step::NetPass(frame) | Step::NetCopy(frame) => {
+                 net.frames.get(frame).is_some_and(|f| cut.cuts(f.from.node, f.to.node))
+             }
+-            Step::NetAnswer(stream) => net.answers.get(stream).is_some_and(|a| cut.cuts(a.by, a.to.node)),
++            Step::NetAnswer(_) => false,
+             // Across a cut, a sender hears nothing of a death until keepalive has run out.
+             Step::NetBreak(from, to) => {
+                 cut.cuts(*from, *to) && !net.stall_ended((*from, *to), self.cluster.mono_ms(*from))

@@ -1,0 +1,17 @@
+check: partition_holds_through_a_restart
+why: A wake goes to its holder straight across a partition.
+
+diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
+index e0c6980..fa687c5 100644
+--- a/crates/temper-sim/src/lib.rs
++++ b/crates/temper-sim/src/lib.rs
+@@ -930,7 +930,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+             let from = self.wake_from.get(&(actor.clone(), entry.clone()));
+             let cut = |n: &u64| {
+                 let partition = self.partition.as_ref();
+-                from.is_some_and(|from| partition.is_some_and(|p| p.cuts(*from, *n)))
++                let _ = n;
++                from.is_some_and(|from| partition.is_some_and(|p| p.cuts(*from, *from)))
+             };
+             let takes: Vec<u64> = admitting.iter().copied().filter(|n| !cut(n)).collect();
+             if takes.is_empty() && !admitting.is_empty() {

@@ -1,0 +1,17 @@
+check: partition_holds_through_a_restart
+why: Frames from before a partition cross it, because the scheduler no longer holds them.
+
+diff --git a/crates/temper-sim/src/sustained.rs b/crates/temper-sim/src/sustained.rs
+index bc17bf9..98d9ac4 100644
+--- a/crates/temper-sim/src/sustained.rs
++++ b/crates/temper-sim/src/sustained.rs
+@@ -119,7 +119,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+             }
+             Step::NetOpen(from, to) | Step::NetRefuseOpen(from, to) => cut.cuts(*from, *to),
+             Step::NetCarry(frame) | Step::NetPass(frame) | Step::NetCopy(frame) => {
+-                net.frames.get(frame).is_some_and(|f| cut.cuts(f.from.node, f.to.node))
++                let _ = frame;
++                false
+             }
+             Step::NetAnswer(stream) => net.answers.get(stream).is_some_and(|a| cut.cuts(a.by, a.to.node)),
+             // Across a cut, a sender hears nothing of a death until keepalive has run out.
