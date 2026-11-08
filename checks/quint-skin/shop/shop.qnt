@@ -560,6 +560,7 @@ module shop {
     BlobSizeLimit({ record: "Item", field: "file", bytes: 1024 }),
   ]
   pure val templates: List[TemplateUse] = [{ prefix: "member", hash: "abcd" }]
+  pure val parents: List[str] = ["00ff"]
 
   /// Cross-record: it reads two tables.
   val totals_and_customers: bool = rule(

@@ -49,13 +49,16 @@ pub struct SpecRead {
     pub app: App,
     /// The module sources the spec names, each by hash.
     pub module_hashes: Vec<Vec<u8>>,
+    /// The hash of each bundle this one follows, which the authoring tool writes.
+    pub parents: Vec<Vec<u8>>,
     pub templates: Vec<TemplateUse>,
 }
 
 /// The names the forms of a record module take, each read by the form it is.
 const RECORD_FORMS: [&str; 6] = ["record", "moves", "marks", "initial", "timers", "wire_names"];
 /// The names the forms of an app module take.
-const APP_FORMS: [&str; 9] = [
+const APP_FORMS: [&str; 10] = [
+    "parents",
     "imports",
     "doors",
     "modules",
@@ -291,6 +294,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let policy = self.read_policy(last)?;
         let limits = self.read_limits(last)?;
         let templates = self.read_templates(last)?;
+        let parents = self.read_parents(last)?;
         for index in authored {
             self.refuse_unused(index)?;
         }
@@ -308,6 +312,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 limits,
             },
             module_hashes,
+            parents,
             templates,
         })
     }
@@ -2150,9 +2155,13 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// Lower-case hex of a whole number of bytes.
     fn literal_hash(&self, index: usize, expr: &'a Expr<'a>, label: &str) -> Result<Vec<u8>, Refusal> {
         let text = self.literal_text(index, expr, label)?;
+        self.hash_from_hex(index, text, expr.span)
+    }
+
+    fn hash_from_hex(&self, index: usize, text: &str, span: Span) -> Result<Vec<u8>, Refusal> {
         let bytes = text.as_bytes();
-        let refused = || Refusal::at(self.text_of(index), expr.span, Reason::NotAHash, label);
-        if bytes.is_empty() || !bytes.len().is_power_of_two() && bytes.chunks_exact(2).remainder().len() == 1 {
+        let refused = || Refusal::plain(self.text_of(index), span, Reason::NotAHash);
+        if bytes.is_empty() {
             return Err(refused());
         }
         let mut made = Vec::new();
@@ -2404,6 +2413,19 @@ impl<'p, 'a> Reading<'p, 'a> {
             });
         }
         Ok(made)
+    }
+
+    fn read_parents(&self, index: usize) -> Result<Vec<Vec<u8>>, Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(Vec::new());
+        };
+        let Some(parents) = value_of(module, "parents") else {
+            return Ok(Vec::new());
+        };
+        let Some(items) = texts_of(parents) else {
+            return self.not_literal(index, parents.span, "parents");
+        };
+        items.into_iter().map(|text| self.hash_from_hex(index, text, parents.span)).collect()
     }
 
     fn read_templates(&self, index: usize) -> Result<Vec<TemplateUse>, Refusal> {

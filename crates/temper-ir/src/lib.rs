@@ -14,9 +14,6 @@ pub mod limits;
 pub mod schema;
 pub mod scope;
 pub mod values;
-<<<<<<< HEAD
-mod wire;
-=======
 pub mod verdict_record;
->>>>>>> 257e97c6b5794c983a5c18ce390aaa609e7d01b0
+mod wire;
 pub mod views;

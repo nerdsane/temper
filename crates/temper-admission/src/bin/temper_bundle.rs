@@ -1,10 +1,8 @@
-//! `bundle`: what an author and the install gate run on a bundle's files.
+//! `temper-bundle`: what an author runs on a bundle's files, before proposing it.
 //!
-//! `bundle generate <spec file>` writes the spec file's marked part. `bundle load <directory>` puts the
+//! `temper-bundle generate <spec file>` writes the spec file's marked part. `temper-bundle load <directory>` puts the
 //! directory's files through the one loader and prints the bundle's hash or why it was refused. Exit 0 is
 //! a bundle taken, exit 1 one refused, and exit 2 a run that could not read its files.
-
-use std::collections::BTreeSet;
 
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
@@ -17,7 +15,7 @@ fn main() -> ExitCode {
         ["generate", file] => generate(file),
         ["load", directory] => load_directory(directory),
         _ => {
-            say("usage: bundle generate <spec file> | bundle load <directory>");
+            say("usage: temper-bundle generate <spec file> | temper-bundle load <directory>");
             ExitCode::from(2)
         }
     }
@@ -67,7 +65,7 @@ fn load_directory(directory: &str) -> ExitCode {
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
-    match load(&files, &ceilings, BTreeSet::new()) {
+    match load(&files, &ceilings) {
         Ok(admitted) => {
             say(&format!("hash {}", admitted.hash.hex()));
             ExitCode::SUCCESS

@@ -5,7 +5,6 @@
 //! refused, and a module the spec does not name is refused (S-IR-01). The kernel computes the bundle's hash here
 //! (S-EVOLVE-08), and serve holds the bytes that hash names and reads them with the IR crate's one decoder.
 
-use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -58,11 +57,7 @@ pub struct Admitted {
 }
 
 /// Reads a bundle's files into the one IR through the one skin, checks it, and computes its hash.
-pub fn load(
-    files: &[BundleFile],
-    ceilings: &Ceilings,
-    parents: BTreeSet<Vec<u8>>,
-) -> Result<Admitted, LoadRefusal> {
+pub fn load(files: &[BundleFile], ceilings: &Ceilings) -> Result<Admitted, LoadRefusal> {
     let mut spec: Option<&BundleFile> = None;
     let mut sources: Vec<(&BundleFile, Vec<u8>)> = Vec::new();
     for file in files {
@@ -101,7 +96,7 @@ pub fn load(
         ir: read.app,
         spec_source: spec.text.clone(),
         module_sources: read.module_hashes.into_iter().collect(),
-        parents,
+        parents: read.parents.into_iter().collect(),
     };
     let hash = content.hash().map_err(LoadRefusal::Limit)?;
     Ok(Admitted {

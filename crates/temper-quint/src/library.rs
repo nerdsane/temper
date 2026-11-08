@@ -38,6 +38,7 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 1
 //   pure val imports: List[ImportDecl]     pure val doors: List[DoorDecl]         pure val modules: List[ModuleDecl]
 //   pure val converters: List[ConverterDecl]   pure val groups: List[str]         pure val roles: List[str]
 //   pure val statements: List[Statement]   pure val limits: List[LimitDecl]       pure val templates: List[TemplateUse]
+//   pure val parents: List[str]            the hash of each bundle this one follows, which the authoring tool writes
 //
 // The accepted subset is exactly what those forms need, and these closed operators. Everything else is refused at its first
 // use, with a reason naming it and its line and column. v2's generator writes the rest of the file into the part between its two
