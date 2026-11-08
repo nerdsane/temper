@@ -7,7 +7,9 @@
 //! held back: its message waits, and leaves once the upload goes. Then a holder stalls with a timer set, and
 //! the next holder takes the actor. The stalled holder wakes and runs the timer under its old epoch, and
 //! stores what the run wrote in its own files. No message of that epoch may arrive.
-use super::kit::{Held, RoundResult, Stale, a_held_actor, in_rounds, settle, stall, up_nodes, upload_from};
+use super::kit::{
+    Held, LEASE_PASSED_MS, RoundResult, Stale, a_held_actor, in_rounds, settle, stall, up_nodes, upload_from,
+};
 use super::timer_runs::{RUN_ROWS, TimerRuns, arm, run_message};
 use crate::Ending;
 use crate::sample::request;
@@ -24,8 +26,8 @@ fn arrived(checks: &Stale, target: &str, id: u64, epoch: u64) -> bool {
     bodies.is_some_and(|bodies| bodies.contains(&run_message(id, epoch)))
 }
 
-/// A new target for each round, so that no earlier holder of it stands in the way, and a timer set on the
-/// held actor. Says whether its setting was answered.
+/// A new target for each round, held by another node so that nothing it needs waits on this holder's files,
+/// and a timer set on the held actor. Says whether all of that was answered.
 fn armed(
     sim: &mut Sim<TimerRuns>,
     checks: &mut Stale,
@@ -35,9 +37,13 @@ fn armed(
     let id = checks.id();
     let target = format!("target-timer-{id}");
     let up = up_nodes(&sim.world());
+    let first = checks.id();
+    sim.send(held.others[0], &target, &request("add", first), checks)?;
+    settle(sim, &up, checks, |checks| checks.arrived.contains_key(&target))?;
     sim.send(held.node, &held.actor, &arm(id, due_ms, 0, &target), checks)?;
     settle(sim, &up, checks, |checks| checks.answered.contains(&id))?;
-    Ok(checks.answered.contains(&id).then_some((id, target)))
+    let ready = checks.answered.contains(&id) && checks.arrived.contains_key(&target);
+    Ok(ready.then_some((id, target)))
 }
 
 /// Time passes for this node alone, with what `allowed` lets it do, until `until` holds.
@@ -60,7 +66,7 @@ fn tick(
 }
 
 fn its_message_waits(sim: &mut Sim<TimerRuns>, checks: &mut Stale) -> RoundResult {
-    let Some(held) = a_held_actor(sim, checks, 0)? else {
+    let Some(held) = a_held_actor(sim, checks, 1)? else {
         return Ok(Ok(false));
     };
     let Some((id, target)) = armed(sim, checks, &held, DUE_MS)? else {
@@ -98,7 +104,7 @@ fn fenced(sim: &mut Sim<TimerRuns>, checks: &mut Stale) -> RoundResult {
     let Some(held) = a_held_actor(sim, checks, 1)? else {
         return Ok(Ok(false));
     };
-    let Some((id, target)) = armed(sim, checks, &held, super::kit::LEASE_PASSED_MS + DUE_MS)? else {
+    let Some((id, target)) = armed(sim, checks, &held, LEASE_PASSED_MS + DUE_MS)? else {
         return Ok(Ok(false));
     };
     let Held {
