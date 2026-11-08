@@ -110,11 +110,14 @@ DETERMINISM_STRUCTURE=1 CARGO_INCREMENTAL=0 \
   cargo check --workspace --all-targets --all-features --keep-going
 ```
 
-Any finding then fails the build, and no flag, attribute, `--cap-lints` or `.cargo`
-config lowers it or drops it. Each of the three selections matters: `--workspace`
-past `default-members`, `--all-targets` for the `--test` compile that shows test
-functions, and `--all-features` for a target with `required-features`. To read the
-findings without failing, pass `--force-warn=structure` instead of the variable.
+Any finding then fails the build, and no flag, attribute, `--cap-lints` or `rustflags`
+in a `.cargo` config lowers it or drops it. Each of the three selections matters:
+`--workspace` past `default-members`, `--all-targets` for the `--test` compile that
+shows test functions, and `--all-features` for a target with `required-features`. To
+read the findings without failing, pass `--force-warn=structure` instead of the variable.
+
+A `rustc-wrapper` in a `.cargo` config runs in front of the driver, and nothing the
+driver does can see it, so a gate has to refuse that file by other means.
 
 Which crate each rule holds in is `CRATES` in `src/structure.rs`, read by package
 name, so every target of a package is held to its row. That list is the one part
@@ -123,10 +126,10 @@ that belongs to a project.
 | Lint | Flags |
 | --- | --- |
 | `structure_test_code` | Test functions, however written, and code blocks in doc comments |
-| `structure_second_implementation` | An `impl` of a production seam trait outside production crates and the named sample folders |
+| `structure_second_implementation` | An `impl` of a production seam trait outside production crates and the named sample folders, and one over a type parameter anywhere |
 | `structure_world_reach` | A path, call or value that lands on a thread, task, clock, socket, file, process or source of randomness, `extern` or `asm!`, and all of `std` but what is known to reach nothing |
-| `structure_harness_reach` | A path or call that lands anywhere but production crates and what the package's row names, the runtime's harness among them, a dependency past that list, and a crate named as one of ours that is not it |
-| `structure_suppression` | `#[allow]`, `#[expect]`, `#[warn]` and a hand-written `#[automatically_derived]`, however produced, and a lint lowered on the command line |
+| `structure_harness_reach` | A path, call or value that lands anywhere but production crates and what the package's row names, the runtime's harness among them, a dependency past that list, and a crate named as one of ours that is not it |
+| `structure_suppression` | `#[allow]`, `#[expect]`, `#[warn]` and a hand-written `#[automatically_derived]`, however produced and on any node, and a lint lowered on the command line, `--force-warn` among those |
 | `structure_kernel_panic` | `unwrap`, `expect` and panicking macros, `assert!` among them, inside a macro or not |
 | `structure_unlisted_crate` | A package the list has no row for |
 | `structure_target` | A build script, a target other than the package's own library and binary, and a package not named after its directory |
