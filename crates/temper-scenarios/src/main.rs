@@ -1,0 +1,91 @@
+//! `temper-scenarios --list`, and `temper-scenarios --run <name> --seed <n>`, which prints
+//! `trace <hash>` and exits nonzero if the scenario's assertions fail.
+//! `temper-scenarios --known-failing` lists scenarios that fail on the pinned runtime, by fact.
+#![forbid(unsafe_code)]
+
+use std::process::ExitCode;
+
+#[path = "../../../scenarios/host/conformance/mod.rs"]
+mod host_conformance;
+mod sample;
+#[path = "../../../scenarios/sim/foundation/mod.rs"]
+mod sim_foundation;
+mod workload;
+
+/// A scenario's ending: its trace hash, and what failed if something did.
+pub struct Ending {
+    pub trace: String,
+    pub failed: Option<String>,
+}
+impl Ending {
+    pub fn passed(trace: String) -> Self {
+        Self { trace, failed: None }
+    }
+    pub fn failed(trace: String, message: impl Into<String>) -> Self {
+        Self {
+            trace,
+            failed: Some(message.into()),
+        }
+    }
+}
+
+/// One runnable scenario.
+pub struct Entry {
+    pub name: &'static str,
+    pub run: fn(u64) -> Ending,
+}
+
+fn every_scenario() -> impl Iterator<Item = &'static Entry> {
+    sim_foundation::SCENARIOS.iter().chain(host_conformance::SCENARIOS)
+}
+
+fn run(name: &str, seed: u64) -> ExitCode {
+    let listed = every_scenario().find(|e| e.name == name).map(|e| e.run);
+    let known = host_conformance::KNOWN_FAILING.iter().find(|k| k.scenario == name);
+    let Some(scenario) = listed.or_else(|| known.map(|k| k.run)) else {
+        eprintln!("no scenario named {name}");
+        return ExitCode::from(2);
+    };
+    let ending = scenario(seed);
+    println!("trace {}", ending.trace);
+    match ending.failed {
+        None => ExitCode::SUCCESS,
+        Some(message) => {
+            eprintln!("{name} seed {seed}: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["--list"] => {
+            for entry in every_scenario() {
+                println!("{}", entry.name);
+            }
+            ExitCode::SUCCESS
+        }
+        ["--known-failing"] => {
+            for known in host_conformance::KNOWN_FAILING {
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    known.scenario, known.fact, known.seed, known.description
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        ["--run", name, "--seed", seed] => match seed.parse() {
+            Ok(seed) => run(name, seed),
+            Err(_) => {
+                eprintln!("a seed is a number: {seed}");
+                ExitCode::from(2)
+            }
+        },
+        _ => {
+            eprintln!("usage: temper-scenarios --list | --known-failing | --run <name> --seed <n>");
+            ExitCode::from(2)
+        }
+    }
+}

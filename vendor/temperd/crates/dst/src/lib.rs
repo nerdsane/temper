@@ -1,0 +1,2125 @@
+//! Deterministic simulation of a temperd cluster.
+//!
+//! One thread and no real I/O. A schedule of [`Step`]s decides when each request
+//! reaches the store and, separately, when its response reaches the process that
+//! sent it. Each node has its own clock, installed through the determinism SDK
+//! while that node runs, and schedule choices come from the SDK's seeded entropy.
+//! The same seed or the same list of steps reproduces a run exactly.
+//!
+//! `Ownership`, `Storage`, `Node`, `ActorDb` and SQLite are production code. Only the
+//! disk (`temperd-simdisk`), the bucket and the clocks are simulated. SQLite's default
+//! VFS and random generator are process-wide, so one `Cluster` may exist at a time.
+mod audit;
+mod bucket;
+mod checks;
+mod disk;
+pub mod exec;
+pub mod execution_mbt;
+pub mod execution_observations;
+pub mod mbt;
+pub mod messaging;
+pub mod messaging_mbt;
+pub mod messaging_observations;
+pub mod net;
+pub mod observations;
+pub mod replay;
+pub mod scenarios;
+mod schedule;
+pub mod storage_mbt;
+pub mod storage_observations;
+pub mod timers_audit;
+pub mod timers_mbt;
+pub mod timers_observations;
+pub mod timers_scenarios;
+
+pub use audit::{Audit, Call, Ended};
+pub use bucket::{MemoryBucket, sha256_base64};
+pub use checks::{all_probes, messaging_probes, timer_probes};
+pub use disk::local_disk;
+pub use schedule::{Schedule, stream_seed};
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use temper_sdk::determinism::{Clock, Config, scope};
+use temperd_execution::actor::Actor;
+use temperd_execution::engine::{Engine, Input as EngineInput};
+use temperd_messaging::router::{Input as RouterInput, Router};
+use temperd_ownership::store::{Operation, Response};
+use temperd_ownership::{
+    Activation, Effect, Event, Now, Owner, OwnerLookup, Process, RequestId, Timing, actor_prefix,
+    lease_key,
+};
+use temperd_simdisk::{RunGuard, SimDisk, begin_run};
+use temperd_storage::core::Built;
+pub use temperd_storage::core::Status;
+use temperd_storage::local::LocalActors;
+use temperd_storage::node::{Input, Node, Output};
+pub use temperd_storage::node::{IoId, Notice};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Step {
+    Boot(u64),
+    Crash(u64),
+    Pause(u64),
+    Resume(u64),
+    /// Global time moves. A paused node's monotonic clock stands still.
+    Advance(u64),
+    SkewWall(u64, i64),
+    Timer(u64),
+    Claim(u64, String),
+    Handoff(u64, String),
+    Invoke {
+        node: u64,
+        actor: String,
+        id: u64,
+        write: bool,
+    },
+    Handle(u64),
+    /// The store applies the request.
+    Apply(IoId),
+    /// The process receives the store's response.
+    Deliver(IoId),
+    /// The store applied the request, but its response was lost.
+    Lose(IoId),
+    /// The request never reached the store, and the client saw an error.
+    Drop(IoId),
+    /// The sender gives up on a request that stays in the network and may still land.
+    Timeout(IoId),
+    /// One pass of the capturer. True asks for a snapshot.
+    Capture(u64, String, bool),
+    /// Stop admitting handlers and build the final snapshot.
+    Close(u64, String),
+    /// What nodes booted from now on use. A step, so that a replay uses it too.
+    Configure(Tuning),
+    /// Start a handler and leave it running.
+    Begin(u64),
+    /// The running handler writes enough that SQLite spills uncommitted pages to the log.
+    Spill(u64),
+    /// The running handler fails, and rolls back.
+    Abort(u64),
+    /// The capturer's three parts, for schedules that commit between them.
+    CaptureRelease(u64, String),
+    CaptureAcquire(u64, String),
+    CapturePass(u64, String, bool),
+    Checkpoint(u64, String),
+    /// Power fails. Each file keeps its synced image and a seeded choice of the rest.
+    PowerLoss(u64, u64),
+    /// Unload a closed actor, keeping its owner record and the local file.
+    Evict(u64, String),
+    /// Damage an upload's bytes on the way, leaving its checksum as it was.
+    Corrupt(IoId),
+    /// Run a listing as if these objects had not landed yet. Each must have landed after
+    /// the listing's first page was sent. The design promises nothing about such an
+    /// object, since S3 shows it or not depending on whether the listing had passed its place.
+    ApplyHiding(IoId, Vec<String>),
+    /// Nodes booted from now on run an `Engine`, under these limits.
+    UseEngine(exec::ExecTuning),
+    /// A message reaches a node's engine. It carries the test actor's program.
+    Receive {
+        node: u64,
+        actor: String,
+        id: u64,
+        program: Vec<exec::Op>,
+        limit_ms: Option<u64>,
+    },
+    /// A message reaches the engine under a router, with Messaging not knowing. Nothing loads an actor
+    /// this way yet, and a timer's load will.
+    LoadDirectly {
+        node: u64,
+        actor: String,
+        id: u64,
+        program: Vec<exec::Op>,
+    },
+    /// Poll a handler or hook future once.
+    Poll(u64, u64),
+    /// The outside call that future waits on completes.
+    Wake(u64, u64),
+    /// The handler holds its thread, so it can be neither polled nor cancelled.
+    Block(u64, u64),
+    Unblock(u64, u64),
+    /// One piece of disk work, or one part of a capture.
+    Work(u64, u64),
+    /// The next result of one piece of work reaches the engine.
+    Report(u64, u64),
+    /// Start a planned handoff.
+    Shutdown(u64),
+    /// The hook fails where it stands, whatever it was doing.
+    FailHook(u64, u64),
+    /// A capture or a checkpoint gets an error from the disk.
+    FailDisk(u64, u64),
+    /// Run one scan on this node now, regardless of time.
+    Scan(u64),
+    /// A wake a scan sent reaches this node. Messaging will do this once it exists.
+    DeliverWake {
+        node: u64,
+        actor: String,
+        entry: String,
+    },
+    /// A wake reaches this node, with no scan having sent it. A schedule places one exactly.
+    WakeArrives {
+        node: u64,
+        actor: String,
+        entry: String,
+    },
+    /// This node loads this actor, with no message to do it.
+    Load(u64, String),
+    /// A wake a scan sent is lost.
+    LoseWake {
+        actor: String,
+        entry: String,
+    },
+    /// Nodes booted from now on run a `Router` under these limits, as well as an engine.
+    UseRouter(Option<messaging::MessagingTuning>),
+    /// Code on this node sends a message to an actor, wherever it is.
+    Send {
+        node: u64,
+        actor: String,
+        id: u64,
+        program: Vec<exec::Op>,
+        limit_ms: Option<u64>,
+        wait_ms: Option<u64>,
+        has_caller: bool,
+        retry_ms: Option<u64>,
+    },
+    /// A connection this node asked for opens, if its peer is there to take it.
+    NetOpen(u64, u64),
+    /// The connection fails to open, whatever the peer is doing.
+    NetRefuseOpen(u64, u64),
+    /// A connection breaks, and its sender hears at once. Frames on their way may still arrive.
+    NetBreak(u64, u64),
+    /// A peer stops answering pings. The connection counts as broken once keepalive runs out.
+    NetStall(u64, u64),
+    /// A frame reaches its node.
+    NetCarry(u64),
+    /// A frame on a broken connection never arrives.
+    NetLose(u64),
+    /// An answer reaches the sender.
+    NetAnswer(u64),
+    /// From now on this node's disk loses what it syncs, or stops losing it.
+    LoseSyncs(u64, bool),
+    /// This disk work runs on a disk that fails after so many changes, and the node dies with it. With
+    /// a seed the machine loses power, and otherwise a process dies.
+    CrashInWork(u64, u64, u32, Option<u64>),
+    /// A second copy of a frame is on its way.
+    NetCopy(u64),
+    /// A frame reaches its node ahead of earlier ones on its connection.
+    NetPass(u64),
+    /// These nodes reach no others, and the others reach none of them. No nodes ends the split.
+    NetSplit(Vec<u64>),
+    /// This frame, and those behind it on its connection, wait until this time on global time.
+    NetHold(u64, u64),
+    /// This node's wall clock now reads this far ahead of where it would. Zero puts it back.
+    ClockAhead(u64, u64),
+    /// The node dies and its disk goes with it. A node booted after this starts with an empty disk.
+    LoseNode(u64),
+    /// From now on this node's disk refuses writes that need more room, or stops refusing them.
+    DiskFull(u64, bool),
+    /// One byte of this node's disk changes where it lies, chosen by this seed.
+    CorruptDisk(u64, u64),
+    /// The last of these bytes changes where they first lie in each file of this node's disk, but its logs.
+    CorruptDiskBytes(u64, Vec<u8>),
+}
+
+/// One row of an actor's database, as its key and its value.
+pub type Row = (Vec<u8>, Vec<u8>);
+
+/// What a fault did to the system, recorded where it happened. A fault that changed nothing leaves
+/// none of these, whatever step asked for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Harm {
+    /// A crash killed a node that was serving or on its way there.
+    Killed,
+    /// A node died during its own recovery: not serving yet, or restoring an actor.
+    KilledRecovering,
+    /// A write of a commit failed, and the node died with it.
+    DiedInCommit,
+    /// A change to the disk failed in other work, and the node died with it.
+    DiedInWork,
+    /// A holder woke with time gone by that it had not seen.
+    HolderStalled,
+    /// A store's reply was lost after it applied the request.
+    ReplyLost,
+    /// A power loss left a file with part of what it had not synced.
+    Torn,
+    /// A power loss took what a sync had promised.
+    SyncLost,
+    /// A clock moved against the others.
+    Skewed,
+    /// A network split refused a connection, broke one once its keepalive ran out, or held a frame
+    /// back for as long as it lasted.
+    SplitApart,
+    /// A frame on a broken connection never arrived.
+    FrameLost,
+    /// A frame arrived after waiting for its time.
+    FrameLate,
+    /// A second copy of a frame arrived.
+    FrameTwice,
+    /// A frame arrived ahead of an earlier one on its connection.
+    FramePassed,
+    /// A node whose clock had jumped ahead took an actor from a holder that was serving.
+    LiveHolderReplaced,
+    /// A node died and its disk went with it.
+    LostWithDisk,
+    /// A store refused an upload damaged on its way.
+    UploadRefused,
+    /// A capture or a checkpoint got an error from the disk.
+    DiskError,
+    /// A full disk refused a write.
+    DiskFull,
+    /// A byte of a node's disk changed where it lay.
+    DiskCorrupted,
+}
+
+/// One piece of harm, at which step of the run, on which node, and whether it hit that node during
+/// its own recovery: on its way up, or restoring an actor. A fault on a healthy node beside a recovering
+/// one is not a fault in recovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Landed {
+    pub harm: Harm,
+    pub at_step: usize,
+    pub node: u64,
+    pub recovering: bool,
+}
+
+/// A crash that came inside a piece of disk work: what work it was, and the changes to the disk that
+/// landed before the one that failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkCrash {
+    pub node: u64,
+    pub kind: exec::JobKind,
+    pub writes_landed: u64,
+}
+
+/// The size of the change files in a bucket.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StoredFiles {
+    pub files: u64,
+    pub snapshots: u64,
+    /// As stored: headers, compressed pages, index and trailer.
+    pub bytes: u64,
+    /// Whole pages, at 4 KiB each before compression.
+    pub pages: u64,
+}
+
+/// The settings a storm varies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tuning {
+    pub snapshot_files: u64,
+    pub snapshot_bytes: u64,
+    pub checkpoint_pages: usize,
+    /// A failed request can be sent again at the next `Step::Timer`, with no clock move.
+    pub instant_retries: bool,
+    /// Every other node's lease reads as absent. The models have no leases and let any
+    /// node claim at any moment, so a run following one needs this.
+    pub peers_look_dead: bool,
+    /// The ownership core's timeouts. Absent from schedules saved before it existed.
+    #[serde(default)]
+    pub timing: Timing,
+    /// Seeds SQLite's random generator on each node's disk, mixed with the node. Without
+    /// it, a disk's seed is its node number, as in schedules saved before it existed.
+    #[serde(default)]
+    pub disk_seed: Option<u64>,
+}
+impl Tuning {
+    /// For a run following a model, or a journal a model will read. No clock moves in
+    /// such a run, and the model decides when a snapshot happens.
+    pub const MODEL: Self = Self {
+        snapshot_files: u64::MAX,
+        snapshot_bytes: u64::MAX,
+        checkpoint_pages: 1000,
+        instant_retries: true,
+        peers_look_dead: true,
+        timing: Timing {
+            lease_ms: temperd_ownership::LEASE_MS,
+            renew_ms: temperd_ownership::RENEW_MS,
+            request_ms: temperd_ownership::REQUEST_MS,
+            retry_ms: temperd_ownership::RETRY_MS,
+        },
+        disk_seed: None,
+    };
+}
+
+/// Injected defects. A run under any of them must fail its audit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// Every ownership-check response is rewritten to pass.
+    ForgePassingChecks,
+    /// A restore ignores the stored history.
+    RestoreEmpty,
+    /// A release also returns every other handled reply of the activation.
+    ReleaseUncheckedReads,
+}
+
+/// A node's clock. Reads go through `Now::sample` under the SDK's scope.
+#[derive(Debug)]
+struct NodeClock {
+    wall_ms: AtomicU64,
+    mono_ms: AtomicU64,
+    /// How far skew has put this machine's wall clock from the others', which a restart keeps.
+    skew_ms: AtomicI64,
+    /// How far ahead its wall clock has jumped for now.
+    ahead_ms: AtomicU64,
+}
+impl Clock for NodeClock {
+    fn monotonic(&self) -> Duration {
+        Duration::from_millis(self.mono_ms.load(Ordering::Relaxed))
+    }
+    fn now(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_millis(self.wall_ms.load(Ordering::Relaxed))
+    }
+}
+
+/// What a host runs: the cores alone, as existing suites do, or those and Execution.
+#[derive(Debug)]
+enum Runner {
+    Plain(Box<Node>),
+    Engine(Box<Engine>),
+    Router(Box<Router>),
+}
+impl std::ops::Deref for Runner {
+    type Target = Node;
+    fn deref(&self) -> &Node {
+        match self {
+            Self::Plain(node) => node,
+            Self::Engine(engine) => engine.node(),
+            Self::Router(router) => router.engine().node(),
+        }
+    }
+}
+impl Runner {
+    fn plain(&mut self) -> Result<&mut Node, String> {
+        match self {
+            Self::Plain(node) => Ok(node),
+            Self::Engine(_) | Self::Router(_) => Err("the engine decides that on this node".into()),
+        }
+    }
+    const fn engine(&self) -> Option<&Engine> {
+        match self {
+            Self::Plain(_) => None,
+            Self::Engine(engine) => Some(engine),
+            Self::Router(router) => Some(router.engine()),
+        }
+    }
+    const fn router(&self) -> Option<&Router> {
+        match self {
+            Self::Router(router) => Some(router),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Host<A> {
+    node: Runner,
+    local: LocalActors,
+    exec: exec::Exec<A>,
+    clock: Arc<NodeClock>,
+    paused: bool,
+    /// The test actor's log as of its last commit here, read from the real database.
+    views: BTreeMap<String, Vec<u64>>,
+    /// The handler left running on each actor by `Step::Begin`.
+    running: BTreeMap<String, u64>,
+    /// Global time when this node was last paused.
+    paused_at_ms: u64,
+    /// The log's generation at the capturer's last look, read from its file header.
+    log_generation: BTreeMap<String, Vec<u8>>,
+}
+impl<A> Host<A> {
+    /// Storage wants a capture, and the database it would read is here.
+    fn wants_capture(&self, actor: &str) -> bool {
+        self.node.wants_capture(actor) && self.local.has(actor)
+    }
+    /// One capture for `Step::Capture`: the file it made, if it made one.
+    fn capture(&mut self, a: &Activation, force_snapshot: bool) -> Result<Option<Built>, String> {
+        let (txid, snapshot) = self
+            .node
+            .next_file(a, force_snapshot)
+            .ok_or("this activation is not loaded")?;
+        self.local.capture(a, txid, snapshot, self.now().wall_ms)
+    }
+    fn now(&self) -> Now {
+        let clock: Arc<dyn Clock> = self.clock.clone();
+        scope(Config::seeded(0).with_clock(clock), Now::sample)
+    }
+}
+
+#[derive(Debug)]
+struct Flight {
+    op: Operation,
+    result: Option<Response>,
+    /// How many steps had run when this was sent, or for a later page of a listing,
+    /// when its first page was sent.
+    sent_at: usize,
+}
+
+/// Fields drop in order: connections close before their disks go, and the run ends last.
+///
+/// A cluster runs one kind of actor, the test actor unless it says otherwise.
+pub struct Cluster<A: Actor = exec::TestActor> {
+    nodes: BTreeMap<u64, Host<A>>,
+    /// Each node's disk and clock outlive its processes.
+    disks: BTreeMap<u64, SimDisk>,
+    clocks: BTreeMap<u64, Arc<NodeClock>>,
+    bucket: MemoryBucket,
+    boots: BTreeMap<u64, u64>,
+    io: BTreeMap<IoId, Flight>,
+    wall: u64,
+    fault: Option<Fault>,
+    config: temperd_storage::Config,
+    /// When each object landed, in steps.
+    landed_at: BTreeMap<String, usize>,
+    /// Uploads whose last attempt reported a failure, and ones that met a conflict.
+    failed_puts: BTreeSet<(Process, String)>,
+    conflicted: BTreeSet<(Process, String)>,
+    /// The commit in each activation's newest file.
+    built_seq: BTreeMap<(String, u64), u64>,
+    /// Nodes whose disk has lost power since their last restore.
+    lost_power: BTreeSet<u64>,
+    /// When each listing in progress sent its first page, by process and prefix.
+    listing_began: BTreeMap<(Process, String), usize>,
+    peers_look_dead: bool,
+    /// See [`Tuning::disk_seed`].
+    disk_seed: Option<u64>,
+    /// Whether the last `Step::Checkpoint` was allowed to run.
+    checkpoint_ran: bool,
+    /// Nodes booted from now on run an engine under these limits.
+    exec_tuning: Option<exec::ExecTuning>,
+    /// Nodes booted from now on run a router under these limits.
+    messaging_tuning: Option<messaging::MessagingTuning>,
+    /// The simulated network, and what the senders saw of it.
+    pub net: net::Net,
+    pub sends: messaging::SendAudit,
+    /// Reported as the log's length at the next commit, so a run following a model can use
+    /// the model's count of frames.
+    pub(crate) next_commit_frames: Option<u64>,
+    /// Messages handlers sent that left, which a schedule can hand to their targets.
+    pub outbox: Vec<(String, temperd_execution::Outgoing)>,
+    /// Wakes a scan sent, which a schedule hands to a node.
+    pub wakes: Vec<(String, String)>,
+    /// The node ownership last named for an actor a wake could not load, as a route cache would.
+    pub wake_routes: BTreeMap<String, u64>,
+    /// The actor behind each message that came out of the outbox.
+    sender_of: BTreeMap<u64, String>,
+    journal: Option<observations::Journal>,
+    storage_journal: Option<storage_observations::StorageJournal>,
+    pipeline_journal: Option<storage_observations::PipelineJournal>,
+    execution_journal: Option<execution_observations::ExecutionJournal>,
+    timer_journal: Option<timers_observations::TimerJournal>,
+    messaging_journal: Option<messaging_observations::MessagingJournal>,
+    /// What every router said, in order, for a journal to read.
+    router_log: Option<Vec<(u64, temperd_messaging::router::Output)>>,
+    /// What the engine put out in this step, while a journal wants to know.
+    engine_log: Option<Vec<(u64, temperd_execution::engine::Output)>>,
+    pub trace: Vec<Step>,
+    pub audit: Audit,
+    pub notices: Vec<(u64, Effect)>,
+    /// What storage did, in order.
+    pub stored: Vec<(u64, Notice)>,
+    /// Protocol paths this run reached. Storm tests assert on the union.
+    pub coverage: BTreeSet<&'static str>,
+    /// What faults did, in order.
+    pub landed: Vec<Landed>,
+    /// Every row each holder held when its database was ready, while outputs are being recorded.
+    pub restored_rows: Vec<(Activation, Vec<Row>)>,
+    /// Each crash that came inside a piece of work, in order.
+    pub work_crashes: Vec<WorkCrash>,
+    /// The most writes any commit took.
+    pub largest_commit_writes: u64,
+    _run: RunGuard,
+}
+
+impl<A: Actor> std::fmt::Debug for Cluster<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cluster")
+            .field("nodes", &self.nodes.keys())
+            .field("wall", &self.wall)
+            .field("steps", &self.trace.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for Cluster {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Cluster {
+    /// A cluster of the test actor.
+    ///
+    /// # Panics
+    /// As [`Self::of_actor`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self::of_actor()
+    }
+    #[must_use]
+    pub fn with_fault(fault: Fault) -> Self {
+        let mut c = Self::new();
+        c.fault = Some(fault);
+        c
+    }
+}
+
+impl<A: Actor> Cluster<A> {
+    /// # Panics
+    /// If another `Cluster` exists in this process, since the two would share SQLite's
+    /// random generator. Run simulator tests with `--test-threads=1`.
+    #[must_use]
+    pub fn of_actor() -> Self {
+        Self {
+            nodes: BTreeMap::new(),
+            disks: BTreeMap::new(),
+            clocks: BTreeMap::new(),
+            bucket: MemoryBucket::default(),
+            boots: BTreeMap::new(),
+            io: BTreeMap::new(),
+            wall: 0,
+            fault: None,
+            config: temperd_storage::Config::default(),
+            landed_at: BTreeMap::new(),
+            failed_puts: BTreeSet::new(),
+            conflicted: BTreeSet::new(),
+            built_seq: BTreeMap::new(),
+            lost_power: BTreeSet::new(),
+            listing_began: BTreeMap::new(),
+            peers_look_dead: false,
+            disk_seed: None,
+            checkpoint_ran: false,
+            exec_tuning: None,
+            messaging_tuning: None,
+            net: net::Net::default(),
+            sends: messaging::SendAudit::default(),
+            next_commit_frames: None,
+            outbox: vec![],
+            wakes: vec![],
+            wake_routes: BTreeMap::new(),
+            sender_of: BTreeMap::new(),
+            journal: None,
+            storage_journal: None,
+            pipeline_journal: None,
+            execution_journal: None,
+            timer_journal: None,
+            messaging_journal: None,
+            router_log: None,
+            engine_log: None,
+            trace: vec![],
+            audit: Audit::for_actor(!exec::is_test_actor::<A>()),
+            notices: vec![],
+            stored: vec![],
+            coverage: BTreeSet::new(),
+            landed: vec![],
+            restored_rows: vec![],
+            work_crashes: vec![],
+            largest_commit_writes: 0,
+            _run: begin_run(0).expect("one simulator run at a time"),
+        }
+    }
+    /// Some node that has run is down or not serving, or some node is restoring an actor.
+    #[must_use]
+    pub fn recovering(&self) -> bool {
+        self.boots.keys().any(|n| !self.nodes.contains_key(n))
+            || self.nodes.values().any(|h| {
+                !h.node.ownership().is_live()
+                    || h.node
+                        .storage()
+                        .actors()
+                        .any(|a| !h.node.status(&a.actor).active)
+            })
+    }
+    pub(crate) fn harmed(&mut self, node: u64, harm: Harm) {
+        let recovering = self.node_recovering(node);
+        let at_step = self.trace.len();
+        self.landed.push(Landed {
+            harm,
+            at_step,
+            node,
+            recovering,
+        });
+    }
+    /// This node is on its way up, not stopped, or is restoring an actor.
+    #[must_use]
+    pub fn node_recovering(&self, node: u64) -> bool {
+        self.nodes.get(&node).is_some_and(|h| {
+            (!h.node.ownership().is_live() && !self.stopped(node))
+                || h.node
+                    .storage()
+                    .actors()
+                    .any(|a| !h.node.status(&a.actor).active)
+        })
+    }
+    /// How many processes this node has had.
+    #[must_use]
+    pub fn boots(&self, node: u64) -> u64 {
+        self.boots.get(&node).copied().unwrap_or(0)
+    }
+    /// Negative control: make the store ignore these conditions from now on.
+    pub const fn ignore_conditions(&mut self, absent: bool, matches: bool) {
+        self.bucket.ignore_absent = absent;
+        self.bucket.ignore_matches = matches;
+    }
+    /// Simulated time since the run began, in milliseconds.
+    #[must_use]
+    pub const fn elapsed_ms(&self) -> u64 {
+        self.wall
+    }
+    /// The ownership timeouts that nodes booted from now on use.
+    #[must_use]
+    pub const fn timing(&self) -> Timing {
+        self.config.timing
+    }
+    #[must_use]
+    pub fn next_wakeup_ms(&self, node: u64) -> Option<u64> {
+        let h = self.nodes.get(&node)?;
+        match (h.node.router(), h.node.engine()) {
+            (Some(router), _) => router.next_wakeup_ms(h.now()),
+            (None, Some(engine)) => engine.next_wakeup_ms(h.now()),
+            (None, None) => h.node.next_wakeup_ms(h.now()),
+        }
+    }
+    #[must_use]
+    pub fn booted(&self, node: u64) -> bool {
+        self.nodes.contains_key(&node)
+    }
+    #[must_use]
+    pub fn live(&self, node: u64) -> bool {
+        self.nodes
+            .get(&node)
+            .is_some_and(|h| h.node.ownership().is_live())
+    }
+    /// Booted but not serving, with none of its own requests in flight.
+    #[must_use]
+    pub fn stopped(&self, node: u64) -> bool {
+        self.nodes.get(&node).is_some_and(|h| {
+            !h.node.ownership().is_live()
+                && !self.io.keys().any(|id| id.process() == h.node.process())
+        })
+    }
+    #[must_use]
+    pub fn paused(&self, node: u64) -> bool {
+        self.nodes.get(&node).is_some_and(|h| h.paused)
+    }
+    /// The activation on `node`, in any stage.
+    #[must_use]
+    pub fn activation(&self, node: u64, actor: &str) -> Option<&Activation> {
+        self.nodes.get(&node)?.node.activation(actor)
+    }
+    /// The local history, when this node may handle messages for `actor`.
+    #[must_use]
+    pub fn view(&self, node: u64, actor: &str) -> Option<&[u64]> {
+        let h = self.nodes.get(&node)?;
+        let a = h.node.activation(actor)?;
+        h.node
+            .may_handle(a)
+            .then(|| h.views.get(actor))
+            .flatten()
+            .map(Vec::as_slice)
+    }
+    /// Every reply released and every file stored, so `actor` may close.
+    #[must_use]
+    pub fn settled(&self, node: u64, actor: &str) -> bool {
+        self.nodes.get(&node).is_some_and(|h| {
+            h.node
+                .activation(actor)
+                .is_some_and(|a| h.node.may_close(a) && !h.local.in_handler(actor))
+        })
+    }
+    /// The final snapshot is stored, so `actor` may be handed off or evicted.
+    #[must_use]
+    pub fn closed(&self, node: u64, actor: &str) -> bool {
+        self.nodes.get(&node).is_some_and(|h| {
+            h.node
+                .activation(actor)
+                .is_some_and(|a| h.node.may_finish_closing(a))
+        })
+    }
+    #[must_use]
+    pub fn status(&self, node: u64, actor: &str) -> Status {
+        self.nodes
+            .get(&node)
+            .map(|h| h.node.status(actor))
+            .unwrap_or_default()
+    }
+    /// The handler left running on this actor, if any.
+    #[must_use]
+    pub fn running(&self, node: u64, actor: &str) -> Option<u64> {
+        self.nodes.get(&node)?.running.get(actor).copied()
+    }
+    /// The capturer holds a read transaction.
+    #[must_use]
+    pub fn reading(&self, node: u64, actor: &str) -> bool {
+        self.nodes
+            .get(&node)
+            .is_some_and(|h| h.local.capture_reading(actor))
+    }
+    #[must_use]
+    pub fn wants_checkpoint(&self, node: u64, actor: &str) -> bool {
+        self.nodes
+            .get(&node)
+            .is_some_and(|h| h.local.wants_checkpoint(h.now(), actor))
+    }
+    /// The size of this actor's log file.
+    #[must_use]
+    pub fn log_bytes(&self, node: u64, actor: &str) -> usize {
+        self.log_file(node, actor).len()
+    }
+    fn log_file(&self, node: u64, actor: &str) -> Vec<u8> {
+        match (self.nodes.get(&node), self.disks.get(&node)) {
+            (Some(h), Some(disk)) => disk.read(&h.local.log_path(actor)),
+            _ => vec![],
+        }
+    }
+    /// Each disk's contents, as a hash. The same schedule gives the same hashes.
+    #[must_use]
+    pub fn disk_hashes(&self) -> BTreeMap<u64, u64> {
+        self.disks
+            .iter()
+            .map(|(n, disk)| (*n, disk.content_hash()))
+            .collect()
+    }
+    /// The objects a listing in flight may leave out.
+    #[must_use]
+    pub fn hideable(&self, id: IoId) -> Vec<String> {
+        let Some(f) = self.io.get(&id) else {
+            return vec![];
+        };
+        let Operation::List { prefix, .. } = &f.op else {
+            return vec![];
+        };
+        self.landed_at
+            .range(prefix.clone()..)
+            .take_while(|(key, _)| key.starts_with(prefix.as_str()))
+            .filter(|(_, at)| **at > f.sent_at)
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+    /// What one epoch's objects in the bucket rebuild to. `None` when it has no TXID 1.
+    pub fn epoch_history(&self, actor: &str, epoch: u64) -> Result<Option<Vec<u64>>, String> {
+        let prefix = format!("{}/e{epoch}/", actor_prefix(actor));
+        let files = self
+            .bucket
+            .under(&prefix)
+            .filter_map(|(key, bytes)| Some((replay::parse_file_key(key)?.txid, bytes.to_vec())))
+            .collect();
+        Ok(replay::rebuild_state(&files)?.map(|state| state.log))
+    }
+    /// Every object in the bucket under this prefix, as stored.
+    pub fn stored_objects<'a>(
+        &'a self,
+        prefix: &'a str,
+    ) -> impl Iterator<Item = (&'a str, &'a [u8])> {
+        self.bucket.under(prefix)
+    }
+    /// What the bucket's change files add up to, read by the replay's own parser.
+    pub fn stored_files(&self) -> Result<StoredFiles, String> {
+        let mut total = StoredFiles::default();
+        for (key, bytes) in self.bucket.under("actors/") {
+            if let Some(name) = replay::parse_file_key(key) {
+                total.files += 1;
+                total.snapshots += u64::from(name.snapshot);
+                total.bytes += bytes.len() as u64;
+                total.pages += replay::page_count(bytes)? as u64;
+            }
+        }
+        Ok(total)
+    }
+    pub fn operations(&self) -> impl Iterator<Item = (IoId, &Operation, bool)> {
+        self.io
+            .iter()
+            .map(|(id, f)| (*id, &f.op, f.result.is_some()))
+    }
+    fn deliverable(&self, id: IoId) -> bool {
+        let p = id.process();
+        !self
+            .nodes
+            .get(&p.node)
+            .is_some_and(|h| h.node.process() == p && h.paused)
+    }
+    /// A process in the middle of a restore, when a journal is being recorded.
+    ///
+    /// `ownership.qnt` models a restore as one atomic read. So that one restore can equal
+    /// one read, these runs apply no other request between its listing and its last GET.
+    fn atomic_restore(&self) -> Option<Process> {
+        self.journal.as_ref()?;
+        self.nodes
+            .values()
+            .find(|h| {
+                !h.paused
+                    && h.node
+                        .storage()
+                        .actors()
+                        .any(|a| !h.node.status(&a.actor).active)
+            })
+            .map(|h| h.node.process())
+    }
+    /// Every enabled Apply and Deliver, and every capture a node wants.
+    #[must_use]
+    pub fn io_steps(&self) -> Vec<Step> {
+        let restoring = self.atomic_restore();
+        let mut steps: Vec<Step> = self
+            .io
+            .iter()
+            .filter_map(|(&id, f)| {
+                if f.result.is_some() {
+                    self.deliverable(id).then_some(Step::Deliver(id))
+                } else {
+                    let mine = matches!(id, IoId::Storage(r) if Some(r.process) == restoring);
+                    (restoring.is_none() || mine).then_some(Step::Apply(id))
+                }
+            })
+            .collect();
+        for (&n, h) in self
+            .nodes
+            .iter()
+            .filter(|(_, h)| !h.paused && h.node.engine().is_none())
+        {
+            for a in h.node.storage().actors() {
+                if h.wants_capture(&a.actor) {
+                    steps.push(Step::Capture(n, a.actor.clone(), false));
+                }
+            }
+        }
+        steps
+    }
+    /// Every enabled Lose and Drop.
+    #[must_use]
+    pub fn loss_steps(&self) -> Vec<Step> {
+        self.io
+            .iter()
+            .filter(|(id, _)| self.deliverable(**id))
+            .map(|(&id, f)| {
+                if f.result.is_some() {
+                    Step::Lose(id)
+                } else {
+                    Step::Drop(id)
+                }
+            })
+            .collect()
+    }
+    /// Run all outstanding I/O to completion in a seeded order.
+    pub fn drain(&mut self, rng: &mut Schedule) -> Result<(), String> {
+        for _ in 0..1000 {
+            let options = self.io_steps();
+            if options.is_empty() {
+                return Ok(());
+            }
+            self.step(options[rng.choose(options.len())].clone())?;
+        }
+        Err("I/O did not quiesce after 1000 steps".into())
+    }
+    pub fn replay(&mut self, steps: &[Step]) -> Result<(), String> {
+        for step in steps {
+            self.step(step.clone())?;
+        }
+        Ok(())
+    }
+    /// Keep everything each router says from now on, for whoever checks a run from outside.
+    pub fn record_outputs(&mut self) {
+        self.router_log = Some(vec![]);
+    }
+    /// What the routers have said since the last time this was asked.
+    pub fn take_outputs(&mut self) -> Vec<(u64, temperd_messaging::router::Output)> {
+        self.router_log
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+    /// The rows this node's database holds under a prefix, as committed. `None` while a handler
+    /// has it open or the database is not here.
+    pub fn committed_rows(
+        &self,
+        node: u64,
+        actor: &str,
+        prefix: &[u8],
+    ) -> Result<Option<Vec<Row>>, String> {
+        let Some(h) = self.nodes.get(&node) else {
+            return Ok(None);
+        };
+        if !h.local.has(actor) || h.local.in_handler(actor) {
+            return Ok(None);
+        }
+        let slot = h.local.slot(actor)?;
+        slot.call(true, |txn| txn.list(prefix)).map(Some)
+    }
+    /// The timers this node's database holds, as committed, by name. `None` while a handler has it
+    /// open or the database is not here.
+    pub fn committed_timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String> {
+        let Some(h) = self.nodes.get(&node) else {
+            return Ok(None);
+        };
+        if !h.local.has(actor) || h.local.in_handler(actor) {
+            return Ok(None);
+        }
+        let rows = h.local.slot(actor)?.call(true, |txn| txn.timers())?;
+        Ok(Some(rows.into_iter().map(|row| row.name).collect()))
+    }
+    /// Every object the bucket holds for this actor.
+    #[must_use]
+    pub fn stored_keys(&self, actor: &str) -> Vec<String> {
+        let prefix = actor_prefix(actor);
+        self.bucket
+            .under(&prefix)
+            .map(|(key, _)| key.to_owned())
+            .collect()
+    }
+    /// Who the bucket's owner record names for this actor now.
+    #[must_use]
+    pub fn owner_of(&self, actor: &str) -> Option<Owner> {
+        self.bucket.peek(&temperd_ownership::owner_key(actor))
+    }
+    /// Capture model-level observations as this cluster executes. Begin on fresh state.
+    pub fn record_observations(&mut self, actor: &str) -> Result<(), String> {
+        if !self.trace.is_empty() || actor.is_empty() || self.journal.is_some() {
+            return Err(
+                "start one observation journal on a fresh cluster with a named actor".into(),
+            );
+        }
+        self.journal = Some(observations::Journal::new(actor));
+        Ok(())
+    }
+    #[must_use]
+    pub const fn observations(&self) -> Option<&observations::Journal> {
+        self.journal.as_ref()
+    }
+    /// Capture facts for `models/storage_observations.qnt`. Begin on fresh state.
+    pub fn record_storage_observations(&mut self, actor: &str) -> Result<(), String> {
+        if !self.trace.is_empty() {
+            return Err("start a journal on a fresh cluster".into());
+        }
+        self.storage_journal = Some(storage_observations::StorageJournal::new(actor));
+        Ok(())
+    }
+    #[must_use]
+    pub const fn storage_observations(&self) -> Option<&storage_observations::StorageJournal> {
+        self.storage_journal.as_ref()
+    }
+    /// Capture facts for `models/storage_pipeline_observations.qnt`. Begin on fresh state.
+    pub fn record_pipeline_observations(&mut self, actor: &str) -> Result<(), String> {
+        if !self.trace.is_empty() {
+            return Err("start a journal on a fresh cluster".into());
+        }
+        self.pipeline_journal = Some(storage_observations::PipelineJournal::new(actor));
+        Ok(())
+    }
+    #[must_use]
+    pub const fn pipeline_observations(&self) -> Option<&storage_observations::PipelineJournal> {
+        self.pipeline_journal.as_ref()
+    }
+
+    /// Capture facts for the Execution models. Begin on fresh state.
+    pub fn record_execution_observations(&mut self) -> Result<(), String> {
+        if !self.trace.is_empty() {
+            return Err("start a journal on a fresh cluster".into());
+        }
+        self.execution_journal = Some(execution_observations::ExecutionJournal::new());
+        Ok(())
+    }
+    #[must_use]
+    pub const fn execution_observations(
+        &self,
+    ) -> Option<&execution_observations::ExecutionJournal> {
+        self.execution_journal.as_ref()
+    }
+
+    /// Journal facts for `models/messaging_observations.qnt`.
+    pub fn record_messaging_observations(&mut self) -> Result<(), String> {
+        if !self.trace.is_empty() {
+            return Err("start a journal on a fresh cluster".into());
+        }
+        self.messaging_journal = Some(messaging_observations::MessagingJournal::new());
+        Ok(())
+    }
+    #[must_use]
+    pub const fn messaging_observations(
+        &self,
+    ) -> Option<&messaging_observations::MessagingJournal> {
+        self.messaging_journal.as_ref()
+    }
+
+    pub fn step(&mut self, s: Step) -> Result<(), String> {
+        if let Some(mut journal) = self.journal.take() {
+            let result = journal.record_step(self, &s);
+            self.journal = Some(journal);
+            result
+        } else if let Some(mut journal) = self.storage_journal.take() {
+            let result = journal.record_step(self, &s);
+            self.storage_journal = Some(journal);
+            result
+        } else if let Some(mut journal) = self.pipeline_journal.take() {
+            let result = journal.record_step(self, &s);
+            self.pipeline_journal = Some(journal);
+            result
+        } else if let Some(mut journal) = self.execution_journal.take() {
+            let result = journal.record_step(self, &s);
+            self.execution_journal = Some(journal);
+            result
+        } else if let Some(mut journal) = self.messaging_journal.take() {
+            let result = journal.record_step(self, &s);
+            self.messaging_journal = Some(journal);
+            result
+        } else {
+            self.apply_step(s)
+        }
+    }
+    /// Run one step, then check every core's own rules on every node.
+    fn apply_step(&mut self, s: Step) -> Result<(), String> {
+        let ran = self.run_step(s);
+        let refused: Vec<u64> = self
+            .disks
+            .iter()
+            .filter(|(_, disk)| disk.take_refused() > 0)
+            .map(|(node, _)| *node)
+            .collect();
+        for node in refused {
+            self.harmed(node, Harm::DiskFull);
+        }
+        self.note_probes();
+        ran?;
+        self.validate_cores()
+    }
+    fn run_step(&mut self, s: Step) -> Result<(), String> {
+        self.trace.push(s.clone());
+        match s {
+            Step::Boot(node) => self.boot(node),
+            Step::Crash(n) => {
+                if self.live(n) || self.node_recovering(n) {
+                    self.harmed(n, Harm::Killed);
+                }
+                self.die(n, None)
+            }
+            Step::PowerLoss(n, seed) => self.die(n, Some(seed)),
+            Step::LoseNode(n) => {
+                self.harmed(n, Harm::LostWithDisk);
+                self.die(n, None)?;
+                let disk = self.disks.get(&n).ok_or("node never booted")?;
+                disk.remove_all("");
+                disk.lose_syncs(false);
+                disk.fill(false);
+                // A new machine comes up in its place, with a clock of its own.
+                let clock = self.clocks.get(&n).ok_or("node never booted")?;
+                clock.skew_ms.store(0, Ordering::Relaxed);
+                clock.ahead_ms.store(0, Ordering::Relaxed);
+                Ok(())
+            }
+            Step::DiskFull(n, on) => {
+                self.disks.get(&n).ok_or("node never booted")?.fill(on);
+                Ok(())
+            }
+            Step::CorruptDisk(n, seed) => {
+                if self.disks.get(&n).ok_or("node never booted")?.corrupt(seed) {
+                    self.harmed(n, Harm::DiskCorrupted);
+                }
+                Ok(())
+            }
+            Step::CorruptDiskBytes(n, bytes) => {
+                if self
+                    .disks
+                    .get(&n)
+                    .ok_or("node never booted")?
+                    .corrupt_bytes(&bytes)
+                    > 0
+                {
+                    self.harmed(n, Harm::DiskCorrupted);
+                }
+                Ok(())
+            }
+            Step::Pause(n) => {
+                let wall = self.wall;
+                let h = self.nodes.get_mut(&n).ok_or("node not booted")?;
+                h.paused = true;
+                h.paused_at_ms = wall;
+                Ok(())
+            }
+            Step::Resume(n) => {
+                let h = self.nodes.get_mut(&n).ok_or("node not booted")?;
+                h.paused = false;
+                let holds = h.node.storage().actors().next().is_some();
+                if holds && self.wall > h.paused_at_ms {
+                    self.harmed(n, Harm::HolderStalled);
+                }
+                Ok(())
+            }
+            Step::Advance(ms) => {
+                self.wall = self.wall.saturating_add(ms);
+                for h in self.nodes.values() {
+                    h.clock.wall_ms.fetch_add(ms, Ordering::Relaxed);
+                    if !h.paused {
+                        h.clock.mono_ms.fetch_add(ms, Ordering::Relaxed);
+                    }
+                }
+                Ok(())
+            }
+            Step::SkewWall(n, delta) => {
+                self.audit.timers.skewed = true;
+                let h = self.nodes.get(&n).ok_or("node not booted")?;
+                let wall = h.clock.wall_ms.load(Ordering::Relaxed);
+                h.clock
+                    .wall_ms
+                    .store(wall.saturating_add_signed(delta), Ordering::Relaxed);
+                h.clock.skew_ms.fetch_add(delta, Ordering::Relaxed);
+                if delta != 0 {
+                    self.harmed(n, Harm::Skewed);
+                }
+                Ok(())
+            }
+            Step::ClockAhead(n, ms) => {
+                self.audit.timers.skewed = true;
+                let clock = self.clocks.get(&n).ok_or("node never booted")?;
+                let before = clock.ahead_ms.swap(ms, Ordering::Relaxed);
+                let wall = clock.wall_ms.load(Ordering::Relaxed);
+                clock.wall_ms.store(
+                    wall.saturating_sub(before).saturating_add(ms),
+                    Ordering::Relaxed,
+                );
+                Ok(())
+            }
+            Step::Timer(n) => {
+                self.dispatch(n, Input::Timer)?;
+                match self.nodes.get(&n) {
+                    Some(h) if h.node.engine().is_some() && self.next_wakeup_ms(n) == Some(0) => {
+                        let now = h.now();
+                        Err(format!(
+                            "node {n} still asks for a timer after one ran: execution {:?}, \
+                             ownership {:?}, storage {:?}",
+                            h.node
+                                .engine()
+                                .and_then(|e| e.execution().next_wakeup_ms(now)),
+                            h.node.ownership().next_wakeup_ms(now),
+                            h.node.storage().next_wakeup_ms(now),
+                        ))
+                    }
+                    _ => Ok(()),
+                }
+            }
+            Step::Claim(n, a) => self.dispatch(n, Input::Owner(Event::Claim(a))),
+            Step::Handoff(n, actor) => {
+                let (h, a, now) = self.unpaused(n, &actor)?;
+                let out = h.node.plain()?.hand_off(now, &a)?;
+                self.process(n, out)
+            }
+            Step::Capture(n, actor, snapshot) => {
+                let (h, a, _) = self.unpaused(n, &actor)?;
+                h.node.plain()?;
+                let file = h.capture(&a, snapshot)?;
+                self.note_log(n, &actor);
+                self.built(n, a, file)
+            }
+            Step::CaptureRelease(n, actor) => {
+                let (h, _, _) = self.unpaused(n, &actor)?;
+                h.node.plain()?;
+                h.local.capture_release(&actor)
+            }
+            Step::CaptureAcquire(n, actor) => {
+                let (h, _, _) = self.unpaused(n, &actor)?;
+                h.node.plain()?;
+                h.local.capture_acquire(&actor)?;
+                self.note_log(n, &actor);
+                Ok(())
+            }
+            Step::CapturePass(n, actor, snapshot) => {
+                let (h, a, now) = self.unpaused(n, &actor)?;
+                h.node.plain()?;
+                let (txid, snapshot) = h
+                    .node
+                    .next_file(&a, snapshot)
+                    .ok_or("this activation is not loaded")?;
+                let file = h.local.capture_pass(&a, txid, snapshot, now.wall_ms)?;
+                self.built(n, a, file)
+            }
+            Step::Checkpoint(n, actor) => {
+                let (h, _, now) = self.unpaused(n, &actor)?;
+                self.checkpoint_ran = h.local.checkpoint(now, &actor)?;
+                if self.checkpoint_ran {
+                    self.coverage.insert("checkpoint ran");
+                }
+                Ok(())
+            }
+            Step::Evict(n, actor) => {
+                let (h, a, now) = self.unpaused(n, &actor)?;
+                let out = h.node.plain()?.evict(now, &a)?;
+                self.process(n, out)
+            }
+            Step::Configure(tuning) => {
+                self.config = temperd_storage::Config {
+                    snapshot_files: tuning.snapshot_files,
+                    snapshot_bytes: tuning.snapshot_bytes,
+                    checkpoint_pages: tuning.checkpoint_pages,
+                    timing: tuning.timing,
+                    ..temperd_storage::Config::default()
+                };
+                self.disk_seed = tuning.disk_seed;
+                if tuning.instant_retries {
+                    self.config.retry_base_ms = 0;
+                    self.config.retry_max_ms = 0;
+                }
+                self.peers_look_dead = tuning.peers_look_dead;
+                Ok(())
+            }
+            Step::Begin(id) => self.begin(id),
+            Step::Spill(id) => self.spill(id),
+            Step::Abort(id) => self.abort(id),
+            Step::Corrupt(id) => self.corrupt(id),
+            Step::ApplyHiding(id, hidden) => self.apply_hiding(id, &hidden),
+            Step::Close(n, actor) => {
+                let (h, a, now) = self.unpaused(n, &actor)?;
+                if h.local.in_handler(&actor) {
+                    return Err("the actor has work outstanding".into());
+                }
+                let out = h.node.plain()?.close(now, &a)?;
+                self.process(n, out)
+            }
+            Step::Invoke {
+                node,
+                actor,
+                id,
+                write,
+            } => self.audit.invoke(node, actor, id, write, self.trace.len()),
+            Step::Handle(id) => self.handle(id),
+            Step::Apply(id) => self.apply(id),
+            Step::Deliver(id) => self.deliver(id, Outcome::Delivered),
+            Step::Lose(id) => self.deliver(id, Outcome::Lost),
+            Step::Drop(id) => self.deliver(id, Outcome::Dropped),
+            Step::Timeout(id) => {
+                let f = self.io.get(&id).ok_or("unknown request")?;
+                if f.result.is_some() {
+                    return Err("the store already answered this request".into());
+                }
+                let response = Response::Failed("request timed out".into());
+                self.dispatch(id.process().node, Input::Completed(id, response))
+            }
+            Step::UseEngine(tuning) => {
+                self.exec_tuning = Some(tuning);
+                Ok(())
+            }
+            Step::Receive {
+                node,
+                actor,
+                id,
+                program,
+                limit_ms,
+            } => self.receive(node, actor, id, &program, limit_ms),
+            Step::Poll(n, work) => self.poll(n, work),
+            Step::Wake(n, work) => self.wake(n, work),
+            Step::Block(n, work) => self.set_blocked(n, work, true),
+            Step::Unblock(n, work) => self.set_blocked(n, work, false),
+            Step::Work(n, work) => self.run_job(n, work),
+            Step::Report(n, work) => self.report(n, work),
+            Step::LoadDirectly {
+                node,
+                actor,
+                id,
+                program,
+            } => self.load_directly(node, actor, id, &program),
+            Step::Shutdown(n) => self.engine_step(n, EngineInput::Shutdown),
+            Step::FailHook(n, work) => self.fail_hook(n, work),
+            Step::FailDisk(n, work) => self.fail_disk(n, work),
+            Step::Scan(n) => self.engine_step(n, EngineInput::Scan),
+            Step::DeliverWake { node, actor, entry } => {
+                self.take_wake(&actor, &entry)?;
+                self.engine_step(node, EngineInput::Wake { actor, entry })
+            }
+            Step::WakeArrives { node, actor, entry } => {
+                self.engine_step(node, EngineInput::Wake { actor, entry })
+            }
+            Step::Load(node, actor) => self.engine_step(node, EngineInput::Load { actor }),
+            Step::LoseWake { actor, entry } => {
+                self.coverage.insert("a wake was lost on its way");
+                self.take_wake(&actor, &entry)
+            }
+            Step::UseRouter(tuning) => {
+                self.messaging_tuning = tuning;
+                Ok(())
+            }
+            Step::Send {
+                node,
+                actor,
+                id,
+                program,
+                limit_ms,
+                wait_ms,
+                has_caller,
+                retry_ms,
+            } => self.send(
+                node, actor, id, &program, limit_ms, wait_ms, has_caller, retry_ms,
+            ),
+            Step::NetOpen(from, to) => self.net_open(from, to),
+            Step::NetRefuseOpen(from, to) => self.net_refuse_open(from, to),
+            Step::NetBreak(from, to) => self.net_break(from, to),
+            Step::NetStall(from, to) => self.net_stall(from, to),
+            Step::NetCarry(frame) => self.net_carry(frame, false),
+            Step::NetPass(frame) => self.net_carry(frame, true),
+            Step::NetCopy(frame) => self.net.duplicate(frame),
+            Step::LoseSyncs(n, on) => {
+                self.disks
+                    .get(&n)
+                    .ok_or("node never booted")?
+                    .lose_syncs(on);
+                Ok(())
+            }
+            Step::CrashInWork(n, work, writes, power_loss) => {
+                let kind = self.job_kind(n, work).ok_or("no such work")?;
+                let disk = self.disks.get(&n).ok_or("node never booted")?.clone();
+                let before = disk.writes();
+                disk.fail_after_writes(writes);
+                let ran = self.run_job(n, work);
+                if disk.take_ran_out() {
+                    self.coverage.insert("a crash came between two writes");
+                    self.work_crashes.push(WorkCrash {
+                        node: n,
+                        kind,
+                        writes_landed: disk.writes() - before,
+                    });
+                    let harm = match kind {
+                        exec::JobKind::Commit => Harm::DiedInCommit,
+                        _ => Harm::DiedInWork,
+                    };
+                    self.harmed(n, harm);
+                } else {
+                    ran?;
+                }
+                self.die(n, power_loss)
+            }
+            Step::NetLose(frame) => {
+                let to = self.net.frames.get(&frame).map(|f| f.to.node);
+                self.net.lose(frame)?;
+                if let Some(to) = to {
+                    self.harmed(to, Harm::FrameLost);
+                }
+                Ok(())
+            }
+            Step::NetSplit(side) => self.net_split(side),
+            Step::NetHold(frame, until_ms) => self.net.hold(frame, until_ms),
+            Step::NetAnswer(stream) => self.net_answer(stream),
+        }
+    }
+    fn take_wake(&mut self, actor: &str, entry: &str) -> Result<(), String> {
+        let at = self
+            .wakes
+            .iter()
+            .position(|(a, e)| a == actor && e == entry)
+            .ok_or("no such wake is on its way")?;
+        self.wakes.remove(at);
+        Ok(())
+    }
+    fn unpaused(&mut self, n: u64, actor: &str) -> Result<(&mut Host<A>, Activation, Now), String> {
+        let h = self.nodes.get_mut(&n).ok_or("node not booted")?;
+        if h.paused {
+            return Err("node paused".into());
+        }
+        let a = h.node.activation(actor).ok_or("actor not loaded")?.clone();
+        let now = h.now();
+        Ok((h, a, now))
+    }
+    /// The process dies, or the machine loses power.
+    fn die(&mut self, n: u64, power_loss: Option<u64>) -> Result<(), String> {
+        if self.node_recovering(n) {
+            self.harmed(n, Harm::KilledRecovering);
+        }
+        // In this order: a closing connection must not reach the disk.
+        let disk = self.disks.get(&n).ok_or("node never booted")?;
+        match power_loss {
+            Some(seed) => {
+                let loss = disk.power_loss(seed);
+                if loss.torn_files > 0 {
+                    self.coverage.insert("a power loss tore a file");
+                    self.harmed(n, Harm::Torn);
+                }
+                if loss.lost_syncs > 0 {
+                    self.coverage
+                        .insert("a power loss took what a sync had promised");
+                    self.harmed(n, Harm::SyncLost);
+                }
+                self.lost_power.insert(n);
+            }
+            None => disk.crash(),
+        }
+        self.journal_crash(n);
+        let host = self.nodes.remove(&n).ok_or("node not booted")?;
+        self.net.process_died(host.node.process());
+        self.sends.process_died(host.node.process());
+        if let Some(router) = host.node.router() {
+            self.sends.measures.add_counts(&router.messaging().counts());
+        }
+        self.coverage.extend(host.probes());
+        for id in host.running.values() {
+            self.audit.aborted(*id)?;
+        }
+        if let Some(engine) = host.node.engine() {
+            let core = engine.execution();
+            if core
+                .actors()
+                .any(|a| core.view(a).is_some_and(|v| !v.tickets.is_empty()))
+            {
+                self.coverage.insert("a crash lost held replies");
+            }
+            if core
+                .actors()
+                .any(|a| core.view(a).is_some_and(|v| v.holding_entry))
+            {
+                self.coverage
+                    .insert("a crash came while a commit waited for its entry");
+            }
+            self.audit.node_died(n);
+        }
+        Ok(())
+    }
+    /// The log file's salts, which change whenever SQLite restarts the log.
+    fn log_salts(&self, n: u64, actor: &str) -> Option<Vec<u8>> {
+        self.log_file(n, actor).get(16..24).map(<[u8]>::to_vec)
+    }
+    fn note_log(&mut self, n: u64, actor: &str) {
+        let Some(salts) = self.log_salts(n, actor) else {
+            return;
+        };
+        let Some(h) = self.nodes.get_mut(&n) else {
+            return;
+        };
+        let before = h.log_generation.insert(actor.to_owned(), salts.clone());
+        if before.is_some_and(|old| old != salts) {
+            self.coverage.insert("the log was reset");
+        }
+    }
+    fn boot(&mut self, node: u64) -> Result<(), String> {
+        if self.nodes.contains_key(&node) {
+            return Err("node exists".into());
+        }
+        if self.nodes.is_empty() && self.timers_entry_due(self.wall) {
+            self.coverage
+                .insert("the whole cluster came back with an entry due");
+        }
+        let boot = self.boots.entry(node).or_default();
+        *boot += 1;
+        if *boot > 1 {
+            self.coverage.insert("restart");
+        }
+        let process = Process { node, boot: *boot };
+        let wall = self.wall;
+        let clock = self.clocks.entry(node).or_insert_with(|| {
+            Arc::new(NodeClock {
+                wall_ms: AtomicU64::new(wall),
+                mono_ms: AtomicU64::new(0),
+                skew_ms: AtomicI64::new(0),
+                ahead_ms: AtomicU64::new(0),
+            })
+        });
+        // A new process's monotonic clock starts over. The wall clock is the machine's, skew and all.
+        let skew = clock.skew_ms.load(Ordering::Relaxed);
+        let ahead = clock.ahead_ms.load(Ordering::Relaxed);
+        let reads = wall.saturating_add_signed(skew).saturating_add(ahead);
+        clock.wall_ms.store(reads, Ordering::Relaxed);
+        clock.mono_ms.store(0, Ordering::Relaxed);
+        let clock = clock.clone();
+        let disk = self.disks.entry(node).or_insert_with(|| {
+            let disk_clock: Arc<dyn Clock> = clock.clone();
+            let seed = self
+                .disk_seed
+                .map_or(node, |seed| stream_seed(seed, &format!("disk {node}")));
+            SimDisk::new(&format!("temperd-dst-node-{node}"), seed, disk_clock)
+        });
+        let local = local_disk(disk);
+        let address = format!("node-{node}.test");
+        let runner = match (self.exec_tuning, self.messaging_tuning) {
+            (Some(tuning), Some(messaging)) => Runner::Router(Box::new(Router::new(
+                process,
+                address,
+                messaging.config(),
+                tuning.config(self.config.timing),
+                self.config,
+            ))),
+            (Some(tuning), None) => Runner::Engine(Box::new(Engine::new(
+                process,
+                address,
+                tuning.config(self.config.timing),
+                self.config,
+            ))),
+            (None, _) => Runner::Plain(Box::new(Node::new(process, address, self.config))),
+        };
+        self.nodes.insert(
+            node,
+            Host {
+                node: runner,
+                local: LocalActors::new(local, "data", self.config),
+                exec: exec::Exec::default(),
+                clock,
+                paused: false,
+                views: BTreeMap::new(),
+                running: BTreeMap::new(),
+                paused_at_ms: 0,
+                log_generation: BTreeMap::new(),
+            },
+        );
+        self.dispatch(node, Input::Owner(Event::Start))
+    }
+    fn apply(&mut self, id: IoId) -> Result<(), String> {
+        let f = self.io.get_mut(&id).ok_or("unknown request")?;
+        if f.result.is_some() {
+            return Err("request already applied".into());
+        }
+        let response = self.bucket.execute(&f.op);
+        if let (Operation::Put { key, .. }, Response::Stored { .. }) = (&f.op, &response) {
+            self.landed_at.insert(key.clone(), self.trace.len());
+        }
+        if let (Operation::Delete { key }, Response::Deleted) = (&f.op, &response) {
+            self.landed_at.remove(key);
+        }
+        if self.audit.applied(id, &f.op, &response)? {
+            self.coverage.insert("upload landed after a newer claim");
+        }
+        let op = f.op.clone();
+        f.result = Some(response.clone());
+        if matches!(op, Operation::Put { .. }) && matches!(response, Response::Failed(_)) {
+            self.harmed(id.process().node, Harm::UploadRefused);
+        }
+        self.timers_applied(&op, &response)?;
+        self.journal_applied(id, &op, &response);
+        Ok(())
+    }
+    fn apply_hiding(&mut self, id: IoId, hidden: &[String]) -> Result<(), String> {
+        let hideable = self.hideable(id);
+        if let Some(key) = hidden.iter().find(|key| !hideable.contains(key)) {
+            return Err(format!("{key} had landed before this listing was sent"));
+        }
+        let f = self.io.get_mut(&id).ok_or("unknown request")?;
+        if f.result.is_some() {
+            return Err("request already applied".into());
+        }
+        let Operation::List { prefix, token } = &f.op else {
+            return Err("only a listing can leave objects out".into());
+        };
+        f.result = Some(self.bucket.list_hiding(prefix, token.as_deref(), hidden));
+        Ok(())
+    }
+    fn corrupt(&mut self, id: IoId) -> Result<(), String> {
+        let f = self.io.get_mut(&id).ok_or("unknown request")?;
+        let Operation::Put {
+            bytes,
+            checksum: Some(_),
+            ..
+        } = &mut f.op
+        else {
+            return Err("only an upload can be damaged".into());
+        };
+        if f.result.is_some() {
+            return Err("request already applied".into());
+        }
+        *bytes.last_mut().ok_or("an empty upload")? ^= 1;
+        self.coverage.insert("corrupted upload");
+        Ok(())
+    }
+    /// Who a call belongs to, once its node can run it.
+    fn eligible(&mut self, id: u64) -> Result<(&mut Host<A>, Activation, String, bool), String> {
+        let c = self.audit.call(id).ok_or("unknown invocation")?;
+        if !c.pending() {
+            return Err("already handled".into());
+        }
+        let (n, actor, write) = (c.node, c.actor.clone(), c.write);
+        let h = self.nodes.get_mut(&n).ok_or("node not booted")?;
+        let a = h.node.activation(&actor).ok_or("actor not loaded")?.clone();
+        if h.paused || !h.node.may_handle(&a) {
+            return Err("handler not eligible".into());
+        }
+        Ok((h, a, actor, write))
+    }
+    fn begin(&mut self, id: u64) -> Result<(), String> {
+        let (h, a, actor, _) = self.eligible(id)?;
+        h.local.begin(&a.actor)?;
+        h.running.insert(actor, id);
+        Ok(())
+    }
+    fn spill(&mut self, id: u64) -> Result<(), String> {
+        let (h, _, actor, _) = self.eligible(id)?;
+        if h.running.get(&actor) != Some(&id) {
+            return Err("this handler is not running".into());
+        }
+        h.local.with_txn(&actor, |txn| replay::spill(txn, id))
+    }
+    fn abort(&mut self, id: u64) -> Result<(), String> {
+        let (h, _, actor, _) = self.eligible(id)?;
+        if h.running.get(&actor) != Some(&id) {
+            return Err("this handler is not running".into());
+        }
+        h.local.rollback(&actor)?;
+        h.running.remove(&actor);
+        self.audit.aborted(id)
+    }
+    fn handle(&mut self, id: u64) -> Result<(), String> {
+        let (h, a, actor, write) = self.eligible(id)?;
+        h.node.plain()?;
+        let now = h.now();
+        let (view, commit) = if h.running.get(&actor) == Some(&id) {
+            let view = h
+                .local
+                .with_txn(&actor, |txn| replay::run_call(txn, id, write))?;
+            let commit = h.local.commit(&actor)?;
+            h.running.remove(&actor);
+            (view, commit)
+        } else {
+            h.local
+                .handle(&actor, |txn| replay::run_call(txn, id, write))?
+        };
+        let out = h.node.plain()?.step(
+            now,
+            Input::Handled {
+                activation: a.clone(),
+                reply: id,
+                seq: commit,
+            },
+        );
+        let seq = h.node.status(&actor).committed_seq;
+        h.views.insert(actor, view.clone());
+        let n = h.node.process().node;
+        self.audit.handled(&a, id, view, seq)?;
+        self.process(n, out)
+    }
+    /// A capture made a file, or found nothing to copy.
+    fn built(&mut self, n: u64, activation: Activation, file: Option<Built>) -> Result<(), String> {
+        match file {
+            Some(file) => self.dispatch(n, Input::Built { activation, file }),
+            None => Ok(()),
+        }
+    }
+    fn dispatch(&mut self, node: u64, input: Input) -> Result<(), String> {
+        let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
+        if h.paused {
+            return Err("node paused".into());
+        }
+        let now = h.now();
+        match &mut h.node {
+            Runner::Plain(n) => {
+                let out = n.step(now, input);
+                self.process(node, out)
+            }
+            Runner::Engine(engine) => {
+                let input = match input {
+                    Input::Timer => EngineInput::Timer,
+                    Input::Completed(id, response) => EngineInput::Completed(id, response),
+                    Input::Owner(Event::Start) => EngineInput::Boot,
+                    other => return Err(format!("the engine decides that: {other:?}")),
+                };
+                let out = engine.step(now, input);
+                self.process_engine(node, out)
+            }
+            Runner::Router(router) => {
+                let input = match input {
+                    Input::Timer => EngineInput::Timer,
+                    Input::Completed(id, response) => EngineInput::Completed(id, response),
+                    Input::Owner(Event::Start) => EngineInput::Boot,
+                    other => return Err(format!("the engine decides that: {other:?}")),
+                };
+                let out = router.step(now, RouterInput::Engine(input));
+                self.process_router(node, out)
+            }
+        }
+    }
+    fn process(&mut self, node: u64, outputs: Vec<Output>) -> Result<(), String> {
+        for output in outputs {
+            match output {
+                Output::Send(id, op) => {
+                    match (id, &op) {
+                        (IoId::Core(req), _) => self.audit.submitted(req, &op),
+                        (IoId::Storage(req), Operation::Put { key, .. })
+                            if self.failed_puts.remove(&(req.process, key.clone())) =>
+                        {
+                            self.coverage.insert("failed upload retried");
+                        }
+                        _ => {}
+                    }
+                    let mut sent_at = self.trace.len();
+                    if let Operation::List { prefix, token } = &op {
+                        let listing = (id.process(), prefix.clone());
+                        if token.is_some() {
+                            sent_at = self.listing_began.get(&listing).copied().unwrap_or(sent_at);
+                        } else {
+                            self.listing_began.insert(listing, sent_at);
+                        }
+                    }
+                    self.io.insert(
+                        id,
+                        Flight {
+                            op,
+                            result: None,
+                            sent_at,
+                        },
+                    );
+                }
+                Output::Owner(effect) => self.owner_effect(node, effect)?,
+                Output::Storage(notice) => self.storage_notice(node, notice)?,
+                Output::Install {
+                    activation,
+                    plan,
+                    objects,
+                } => {
+                    let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
+                    let stamp = h.now().wall_ms;
+                    let result = h.local.install(&activation, plan.as_ref(), &objects, stamp);
+                    let input = match result {
+                        Ok(file) => Input::Installed {
+                            activation,
+                            reused: false,
+                            plan,
+                            file,
+                        },
+                        Err(reason) => Input::InstallFailed { activation, reason },
+                    };
+                    self.dispatch(node, input)?;
+                }
+                Output::Reuse(activation) => {
+                    let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
+                    let stamp = h.now().wall_ms;
+                    let input = match h.local.reuse(&activation, stamp) {
+                        Ok(file) => Input::Installed {
+                            activation,
+                            reused: true,
+                            plan: None,
+                            file,
+                        },
+                        Err(reason) => Input::InstallFailed { activation, reason },
+                    };
+                    self.dispatch(node, input)?;
+                }
+                Output::Capture {
+                    activation,
+                    txid,
+                    snapshot,
+                } => {
+                    let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
+                    let stamp = h.now().wall_ms;
+                    let file = h.local.capture(&activation, txid, snapshot, stamp)?;
+                    self.built(node, activation, file)?;
+                }
+                Output::CloseDb(actor) => {
+                    let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
+                    h.local.close(&actor);
+                }
+                Output::CloseAll => {
+                    let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
+                    h.local.close_all();
+                }
+            }
+        }
+        Ok(())
+    }
+    fn owner_effect(&mut self, node: u64, effect: Effect) -> Result<(), String> {
+        let effect = self.inject_release_fault(effect);
+        if let Effect::Restore(a) = &effect {
+            let ahead = self
+                .nodes
+                .get(&node)
+                .is_some_and(|h| h.clock.ahead_ms.load(Ordering::Relaxed) > 0);
+            let replaced: Vec<u64> = self
+                .nodes
+                .iter()
+                .filter(|(n, h)| {
+                    **n != node
+                        && !h.paused
+                        && h.node.ownership().is_live()
+                        && h.node.activation(&a.actor).is_some()
+                })
+                .map(|(n, _)| *n)
+                .collect();
+            for holder in replaced.into_iter().filter(|_| ahead) {
+                self.harmed(holder, Harm::LiveHolderReplaced);
+            }
+        }
+        self.notices.push((node, effect.clone()));
+        let host = self.nodes.get_mut(&node).ok_or("node not booted")?;
+        // A handler still running loses its database with the actor's.
+        let unloaded: Vec<u64> = match &effect {
+            Effect::Unload { actor, .. } => host.running.remove(actor).into_iter().collect(),
+            Effect::HandedOff(a) | Effect::Evicted(a) => {
+                host.running.remove(&a.actor).into_iter().collect()
+            }
+            Effect::Stopped(_) => std::mem::take(&mut host.running).into_values().collect(),
+            _ => vec![],
+        };
+        for id in unloaded {
+            self.audit.aborted(id)?;
+        }
+        let views = &mut host.views;
+        match effect {
+            Effect::Release {
+                activation,
+                replies,
+                check,
+            } => {
+                self.coverage.insert("reply released");
+                for id in replies {
+                    self.audit
+                        .release(&activation, id, check, self.trace.len())?;
+                }
+            }
+            Effect::Unload { actor, reason } => {
+                views.remove(&actor);
+                if reason.contains("ownership check") {
+                    self.coverage.insert("check fenced an owner");
+                }
+            }
+            Effect::HandedOff(a) => {
+                views.remove(&a.actor);
+                self.coverage.insert("handoff");
+            }
+            Effect::Evicted(a) => {
+                views.remove(&a.actor);
+            }
+            Effect::Stopped(reason) => {
+                views.clear();
+                if reason == "lease expired" {
+                    self.coverage.insert("lease expiry stopped a node");
+                }
+            }
+            Effect::Route { .. } => {
+                self.coverage.insert("routed to a live owner");
+            }
+            Effect::GaveUp { result, .. } => {
+                self.coverage.insert(match result {
+                    temperd_ownership::GiveUpResult::Stored => "a full node gave up a record",
+                    temperd_ownership::GiveUpResult::Changed => {
+                        "a give-up found the record changed"
+                    }
+                    temperd_ownership::GiveUpResult::Unknown => "a give-up's result stayed unknown",
+                });
+            }
+            Effect::LeaseReady | Effect::Restore(_) | Effect::Send(_) => {}
+        }
+        Ok(())
+    }
+    fn storage_notice(&mut self, node: u64, notice: Notice) -> Result<(), String> {
+        match &notice {
+            Notice::Installed {
+                activation,
+                reused,
+                plan,
+            } => self.installed(node, activation, *reused, plan.as_ref())?,
+            Notice::Built {
+                activation,
+                seq,
+                name,
+            } => {
+                self.audit.built(activation, name.txid, *seq);
+                let slot = (activation.actor.clone(), activation.epoch);
+                let last = self.built_seq.insert(slot, *seq);
+                if last.is_some_and(|last| seq.saturating_sub(last) > 1) {
+                    self.coverage.insert("a file batched several commits");
+                }
+            }
+            Notice::Bound {
+                activation,
+                reply,
+                txid,
+            } => self.audit.bound(activation, *reply, *txid)?,
+            Notice::Durable { activation, txid } => self.audit.durable(activation, *txid)?,
+            Notice::FinalStored(activation) => self.audit.final_stored(activation)?,
+            Notice::Failed { .. } => {}
+        }
+        self.stored.push((node, notice));
+        Ok(())
+    }
+    /// Read what the real database holds, for the audit and for later views.
+    fn installed(
+        &mut self,
+        node: u64,
+        activation: &Activation,
+        reused: bool,
+        plan: Option<&temperd_storage::names::Plan>,
+    ) -> Result<(), String> {
+        let actor = &activation.actor;
+        let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
+        let local = h.local.inspect(actor, replay::read_state)?;
+        if self.router_log.is_some() {
+            let rows = h.local.slot(actor)?.call(true, |txn| txn.list(b""))?;
+            self.restored_rows.push((activation.clone(), rows));
+        }
+        let seq = h.node.status(actor).committed_seq;
+        h.log_generation.remove(actor);
+        if !local.log.is_empty() {
+            self.coverage.insert("restored a non-empty history");
+        }
+        if reused {
+            self.coverage.insert("reused the local file");
+        } else if plan.is_some() && self.lost_power.remove(&node) {
+            self.coverage.insert("restored after power loss");
+        }
+        self.audit.owner_rows(activation, seq, local.rows);
+        let shape = self
+            .audit
+            .installed(activation, reused, plan, &local, seq)?;
+        for (reached, path) in [
+            (shape.later_snapshot, "restored from a later snapshot"),
+            (shape.gap, "listing with a gap"),
+            (shape.skipped_empty_epoch, "restore skipped an empty epoch"),
+        ] {
+            if reached {
+                self.coverage.insert(path);
+            }
+        }
+        h.views.insert(actor.clone(), local.log);
+        self.note_log(node, actor);
+        Ok(())
+    }
+    /// Under `ReleaseUncheckedReads`, also return every other handled reply of the activation.
+    fn inject_release_fault(&self, effect: Effect) -> Effect {
+        match effect {
+            Effect::Release {
+                activation,
+                mut replies,
+                check,
+            } if self.fault == Some(Fault::ReleaseUncheckedReads) => {
+                let extra: Vec<u64> = self
+                    .audit
+                    .calls
+                    .iter()
+                    .filter(|(id, c)| {
+                        c.reply().is_none()
+                            && !replies.contains(id)
+                            && c.handled_view().is_some_and(|(a, _)| *a == activation)
+                    })
+                    .map(|(id, _)| *id)
+                    .collect();
+                replies.extend(extra);
+                Effect::Release {
+                    activation,
+                    replies,
+                    check,
+                }
+            }
+            other => other,
+        }
+    }
+    fn deliver(&mut self, id: IoId, outcome: Outcome) -> Result<(), String> {
+        let process = id.process();
+        let current = self
+            .nodes
+            .get(&process.node)
+            .filter(|h| h.node.process() == process);
+        if current.is_some_and(|h| h.paused) {
+            return Err("response delivery to paused node".into());
+        }
+        let applied = self.io.get(&id).ok_or("unknown request")?.result.is_some();
+        if applied == matches!(outcome, Outcome::Dropped) {
+            return Err(if applied {
+                "dropped an applied request".into()
+            } else {
+                "response before apply".into()
+            });
+        }
+        let f = self.io.remove(&id).ok_or("unknown request")?;
+        self.journal_delivered(id, &f.op, matches!(outcome, Outcome::Dropped));
+        let waiting = self
+            .nodes
+            .get(&process.node)
+            .is_some_and(|h| h.node.process() == process);
+        if waiting && matches!(outcome, Outcome::Lost) {
+            self.harmed(process.node, Harm::ReplyLost);
+        }
+        let current = self
+            .nodes
+            .get(&process.node)
+            .filter(|h| h.node.process() == process);
+        let Some(host) = current else { return Ok(()) };
+        let mut r = match outcome {
+            Outcome::Delivered => f.result.ok_or("response before apply")?,
+            Outcome::Lost => Response::Failed("response lost".into()),
+            Outcome::Dropped => Response::Failed("request not sent".into()),
+        };
+        if self.peers_look_dead
+            && matches!(id, IoId::Core(_) | IoId::Messaging(_))
+            && matches!(&f.op, Operation::Get { key }
+                if self.boots.keys().any(|n| *n != process.node && lease_key(*n) == *key))
+        {
+            r = Response::Missing;
+        }
+        match id {
+            IoId::Core(req) => {
+                let lookup = host.node.ownership().owner_lookup(req);
+                if let Some(OwnerLookup::Check(a, _)) = lookup {
+                    if matches!(r, Response::Failed(_)) {
+                        self.coverage
+                            .insert("check repeated after an unknown result");
+                    } else if self.fault == Some(Fault::ForgePassingChecks) {
+                        let owner = Owner {
+                            holder: Some(a.holder),
+                            epoch: a.epoch,
+                        };
+                        r = Response::Found {
+                            etag: "forged".into(),
+                            bytes: serde_json::to_vec(&owner).expect("an owner serializes"),
+                        };
+                    }
+                }
+                if matches!(lookup, Some(OwnerLookup::ReadBack)) {
+                    self.coverage.insert("resolved an unknown owner write");
+                }
+            }
+            IoId::Timers(_) => match (&f.op, &r) {
+                (Operation::Put { key, .. }, Response::Conflict)
+                    if key.starts_with("wake/2") || key.starts_with("wake/1") =>
+                {
+                    self.coverage.insert("an entry PUT answered conflict");
+                }
+                (Operation::Put { key, .. }, Response::Failed(_))
+                    if !key.ends_with("scanner.json") =>
+                {
+                    self.coverage.insert("an entry PUT got an unknown outcome");
+                }
+                (Operation::List { .. }, Response::Listed { next: Some(_), .. }) => {
+                    self.coverage.insert("a listing longer than one page");
+                }
+                _ => {}
+            },
+            IoId::Storage(req) => {
+                if self.fault == Some(Fault::RestoreEmpty) && matches!(r, Response::Listed { .. }) {
+                    r = Response::Listed {
+                        keys: vec![],
+                        next: None,
+                    };
+                }
+                // The core ignores a response to a request it has given up on.
+                let awaited = host.node.storage().request_owner(req).is_some();
+                let put = (process, f.op.key().to_owned());
+                match (&f.op, &r) {
+                    (Operation::List { prefix, token }, Response::Listed { keys, .. })
+                        if awaited =>
+                    {
+                        self.audit.listed(process, prefix, token.is_none(), keys);
+                    }
+                    (Operation::Put { .. }, Response::Failed(_)) if awaited => {
+                        self.failed_puts.insert(put);
+                    }
+                    (Operation::Put { .. }, Response::Conflict) if awaited => {
+                        self.conflicted.insert(put);
+                    }
+                    (Operation::Get { .. }, Response::Found { .. })
+                        if awaited && self.conflicted.remove(&put) =>
+                    {
+                        self.coverage.insert("lost upload response read back");
+                    }
+                    _ => {}
+                }
+            }
+            IoId::Messaging(_) => {
+                if matches!(r, Response::Failed(_)) {
+                    self.coverage.insert("a lookup failed");
+                }
+            }
+        }
+        self.dispatch(process.node, Input::Completed(id, r))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Outcome {
+    Delivered,
+    Lost,
+    Dropped,
+}
+
+fn owns(a: &Activation, response: &Response) -> bool {
+    let Response::Found { bytes, .. } = response else {
+        return false;
+    };
+    serde_json::from_slice::<Owner>(bytes)
+        .is_ok_and(|owner| owner.holder == Some(a.holder) && owner.epoch == a.epoch)
+}

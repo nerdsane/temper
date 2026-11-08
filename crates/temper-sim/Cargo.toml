@@ -1,0 +1,16 @@
+[package]
+name = "temper-sim"
+version = "0.1.0"
+description = "One seeded scheduler over the pinned runtime's real engine and its simulated bucket, disk and network"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+temper-kernel = { path = "../temper-kernel" }
+temper-host = { path = "../temper-host" }
+temperd-dst = { path = "../../vendor/temperd/crates/dst" }
+temperd-execution = { path = "../../vendor/temperd/crates/execution" }
+temperd-messaging = { path = "../../vendor/temperd/crates/messaging" }
+temperd-ownership = { path = "../../vendor/temperd/crates/ownership" }
+temperd-storage = { path = "../../vendor/temperd/crates/storage" }

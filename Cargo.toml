@@ -21,3 +21,7 @@ panic = "forbid"
 todo = "forbid"
 unimplemented = "forbid"
 unwrap_used = "forbid"
+
+# The simulator runs SQLite under every step. Debug assertions and overflow checks stay on.
+[profile.dev]
+opt-level = 1
