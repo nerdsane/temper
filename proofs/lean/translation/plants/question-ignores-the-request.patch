@@ -1,0 +1,11 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -102,7 +102,7 @@
+     | .timer _ wait => wait.stopsTerm (moveReads after)
+     | .intent _ => .const false
+     | .message _ to _ => to.stopsTerm (moveReads record)
+-    | .call request _ => request.2.stopsTerm (moveReads record))
++    | .call _ _ => .const false)
+ 
+ /-- Whether anything the move evaluates stops, as a term. -/
+ def moveStops (action : Action) : Question :=

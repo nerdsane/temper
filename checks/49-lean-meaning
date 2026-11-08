@@ -69,7 +69,8 @@ plant_shows() {
 waiting=()
 for plant in same-mistake-on-both-sides timer-due-is-read-before-the-move give-up-runs-on-the-target \
     a-count-goes-below-zero settled-sides-still-run timer-wait-stops-before-the-move \
-    message-outcome-is-dropped timer-give-up-runs-its-fire; do
+    message-outcome-is-dropped timer-give-up-runs-its-fire a-request-never-stops a-replaced-arming-stays \
+    replacing-ignores-the-record replacing-takes-any-follow-on; do
     plant_shows "$plant" &
     waiting+=("$!")
 done
