@@ -42,7 +42,7 @@ fi
 # Nothing is kept between runs, so every program and library found below is this tree's.
 parent="${CARGO_TARGET_DIR:-$root/target}"
 mkdir -p "$parent" || cannot_tell "no place to build"
-work="$(mktemp -d -p "$parent" no-unrun-code.XXXXXX)" || cannot_tell "no place to build"
+work="$(mktemp -d -p "$(cd "$parent" && pwd -P)" no-unrun-code.XXXXXX)" || cannot_tell "no place to build"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/kept" "$work/empty" "$work/objects" "$work/profiles" || cannot_tell "no place to build"
 
