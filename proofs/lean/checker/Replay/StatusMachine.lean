@@ -59,6 +59,8 @@ def t44 : Term := (.app .mul [(.int (-1)), t43])
 def t45 : Term := (.app .eq [t42, t44])
 def t46 : Term := (.app .ge [(.int (1)), t40])
 def t47 : Term := (.app .eq [t46, t15])
+def t48 : Term := (.app .list [.true_])
+def t49 : Term := (.app .list [t28])
 
 def assertions : List Term := [t6, t8, t10, t12, t14, t17]
 
@@ -78,38 +80,36 @@ def proof : List Line := [
   .apply .boolDoubleNotElim [] [t28],
   .apply .boolImplTrue2 [] [t29],
   .apply .refl [] [t29],
-  .apply .eqReflRewrite [] [t1],
+  .apply .eqRefl [] [t1],
   .apply .cong [15, 14] [t31],
   .apply .trans [16, 13] [],
   .apply .cong [17] [t32],
   .apply .trans [18, 12] [],
   .apply .refl [] [(.int (1))],
   .apply .refl [] [(.int (-1))],
-  .apply .cong [21, 4] [t33],
+  .apply .naryCong [21, 4] [t33],
   .apply .refl [] [t4],
-  .apply .cong [23, 22] [t34],
+  .apply .naryCong [23, 22] [t34],
   .apply .cong [24, 20] [t35],
   .apply .cong [25] [t36],
-  .apply .refl [] [t1],
-  .apply .cong [27, 3] [t37],
-  .apply .cong [28, 26] [t38],
-  .apply .cong [29] [t39],
-  .apply .trans [30, 19] [],
+  .apply .cong [3] [t37],
+  .apply .cong [27, 26] [t38],
+  .apply .cong [28] [t39],
+  .apply .trans [29, 19] [],
   .apply .arithPolyNorm [] [t45],
-  .apply .arithPolyNormRel [32] [t47],
+  .apply .arithPolyNormRel [31] [t47],
   .apply .arithGeqTighten [] [t34, (.int (1))],
-  .apply .trans [34, 33] [],
-  .apply .symm [35] [],
-  .apply .eqSymmRewrite [] [t11, t1],
-  .apply .cong [37, 36] [t16],
-  .apply .cong [38] [t17],
-  .apply .trans [39, 31] [],
-  .apply .eqResolve [5, 40] [],
-  .apply .resolution [41, 11] [.true_, t28],
-  .apply .reordering [42] [.false_]]
+  .apply .trans [33, 32] [],
+  .apply .symm [34] [],
+  .apply .eqSymm [] [t11, t1],
+  .apply .cong [36, 35] [t16],
+  .apply .cong [37] [t17],
+  .apply .trans [38, 30] [],
+  .apply .eqResolve [5, 39] [],
+  .apply .chainMResolution [40, 11] [.false_, t48, t49]]
 
 /-- The checker accepts cvc5's proof that these assertions can't all hold. -/
-theorem accepted : accepts signature assertions .false_ proof = true := by
+theorem accepted : accepts signature [] assertions .false_ proof = true := by
   decide +kernel
 
 end Checker.Replay.StatusMachine

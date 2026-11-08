@@ -180,7 +180,9 @@ class Question:
         if head == "@var":
             return var(e[1].strip('"'), self.ty(e[2]))
         if head == "@purify":
-            return self.term(rest[0], bound)
+            return app(("purify",), self.term(rest[0], bound))
+        if head == "@list":
+            return app(("list",), *[self.term(a, bound) for a in rest])
         if head == "@quantifiers_skolemize":
             return self.skolem(rest[0], int(rest[1]), bound)
         if head == "is":
@@ -242,13 +244,6 @@ class Translator:
     def apply(self, rule, premises=(), args=()):
         return self.emit(("apply", rule, list(premises), list(args)))
 
-    def list_under(self, e, op, unit):
-        """A list argument of a rewrite, as cvc5 writes it: its unit, or under its operator."""
-        t = self.t(e)
-        if t == boolean(unit):
-            return app((op,))
-        return t
-
     def expand(self, e):
         if isinstance(e, str):
             return self.names.get(e, e)
@@ -289,57 +284,19 @@ class Translator:
             self.claims[self.index[sid]] = self.expand(form[2])
 
     def translate(self, rule, ps, args):
-        direct = {
-            "symm": "symm", "eq_resolve": "eqResolve", "true_intro": "trueIntro",
-            "true_elim": "trueElim", "false_intro": "falseIntro", "false_elim": "falseElim",
-            "modus_ponens": "modusPonens", "contra": "contra", "and_intro": "andIntro",
-            "not_and": "notAnd", "implies_elim": "impliesElim",
-            "not_implies_elim1": "notImpliesElim1", "not_implies_elim2": "notImpliesElim2",
-            "equiv_elim1": "equivElim1", "ite_elim1": "iteElim1", "ite_elim2": "iteElim2",
-            "arith_sum_ub": "arithSumUb", "int_tight_ub": "intTightUb",
-            "int_tight_lb": "intTightLb",
-        }
-        with_args = {
-            "refl": "refl", "and_elim": "andElim", "cnf_and_pos": "cnfAndPos",
-            "cnf_and_neg": "cnfAndNeg", "cnf_or_pos": "cnfOrPos", "cnf_or_neg": "cnfOrNeg",
-            "cnf_implies_neg1": "cnfImpliesNeg1", "cnf_implies_neg2": "cnfImpliesNeg2",
-            "cnf_ite_pos1": "cnfItePos1", "cnf_ite_pos2": "cnfItePos2", "aci_norm": "aciNorm",
-            "arith_poly_norm": "arithPolyNorm", "arith_poly_norm_rel": "arithPolyNormRel",
-            "arith_mult_pos": "arithMultPos", "arith_mult_neg": "arithMultNeg",
-            "evaluate": "evaluate", "distinct_values": "distinctValues",
-            "arith-elim-gt": "arithElimGt", "arith-elim-lt": "arithElimLt",
-            "arith-elim-leq": "arithElimLeq", "arith-leq-norm": "arithLeqNorm",
-            "arith-geq-tighten": "arithGeqTighten", "arith-geq-norm1-int": "arithGeqNorm1Int",
-            "arith-eq-elim-int": "arithEqElimInt", "bool-double-not-elim": "boolDoubleNotElim",
-            "bool-impl-true2": "boolImplTrue2", "bool-impl-elim": "boolImplElim",
-            "ite-then-true": "iteThenTrue", "ite-then-false": "iteThenFalse", "ite_eq": "iteEq",
-            "eq-refl": "eqReflRewrite", "eq-symm": "eqSymmRewrite",
-            "array-read-over-write-split": "arrayReadOverWrite",
-        }
-        if rule in direct:
-            return self.apply(direct[rule], ps)
-        if rule in with_args:
-            return self.apply(with_args[rule], ps, [self.t(a) for a in args])
-        return getattr(self, "rule_" + rule.replace("-", "_"))(ps, args)
-
-    def rule_trans(self, ps, args):
-        result = ps[0]
-        for p in ps[1:]:
-            result = self.apply("trans", [result, p])
-        return result
+        special = getattr(self, "rule_" + rule.replace("-", "_"), None)
+        if special:
+            return special(ps, args)
+        words = re.split(r"[-_]", rule)
+        row = words[0] + "".join(w[:1].upper() + w[1:] for w in words[1:])
+        return self.apply(row, ps, [self.t(a) for a in args])
 
     def rule_cong(self, ps, args):
-        return self.congruence(ps, self.t(args[0]))
-
-    rule_nary_cong = rule_cong
-
-    def congruence(self, ps, t):
+        t = self.t(args[0])
         if t[0] == "bind":
             assert len(ps) == 1, "congruence under a binder has one premise"
             return self.under_binders(ps[0], t)
-        missing = len(t[2]) - len(ps)
-        padded = [self.apply("refl", [], [a]) for a in t[2][:missing]] + list(ps)
-        return self.apply("cong", padded, [t])
+        return self.apply("cong", ps, [t])
 
     def under_binders(self, p, t):
         binders = []
@@ -356,37 +313,6 @@ class Translator:
         self.claims[pos] = ["=>", assumption, self.claims[ps[0]]]
         return pos
 
-    def rule_process_scope(self, ps, args):
-        c = self.t(args[0])
-        gs = []
-        cur = self.t(self.claims[ps[0]])
-        while cur != c:
-            assert cur[0] == "app" and cur[1] == ("implies",), "not a chain down to the conclusion"
-            gs.append(cur[2][0])
-            cur = cur[2][1]
-        return self.apply("processScope", ps, [c] + gs)
-
-    def rule_resolution(self, ps, args):
-        return self.apply("resolution", ps, [self.t(args[0]), self.t(args[1])])
-
-    def rule_chain_m_resolution(self, ps, args):
-        result_clause = self.t(args[0])
-        pols = [self.t(a) for a in args[1][1:]]
-        lits = [self.t(a) for a in args[2][1:]]
-        cur = ps[0]
-        for p, pol, lit in zip(ps[1:], pols, lits):
-            cur = self.apply("resolution", [cur, p], [pol, lit])
-        return self.apply("reordering", [cur], [result_clause])
-
-    def rule_reordering(self, ps, args):
-        return self.apply("reordering", ps, [self.t(args[0])])
-
-    def rule_instantiate(self, ps, args):
-        cur = ps[0]
-        for a in args[0][1:]:
-            cur = self.apply("instantiate", [cur], [self.t(a)])
-        return cur
-
     def rule_skolemize(self, ps, args):
         premise = self.claims[ps[0]]
         assert premise[0] == "not" and premise[1][0] == "forall", "a negated forall"
@@ -395,50 +321,11 @@ class Translator:
             cur = self.apply("skolemize", [cur])
         return cur
 
-    def rule_skolem_intro(self, ps, args):
-        return self.apply("refl", [], [self.t(args[0])])
-
-    def lhs(self, e):
-        assert e[0] == "=", e
-        return self.t(e[1])
-
-    def rule_exists_elim(self, ps, args):
-        return self.apply("existsElim", [], [self.lhs(args[0])])
-
-    def rule_quant_miniscope_and(self, ps, args):
-        return self.apply("quantMiniscopeAnd", [], [self.lhs(args[0])])
-
-    def rule_quant_var_elim_eq(self, ps, args):
-        return self.apply("quantVarElimEq", [], [self.lhs(args[0])])
-
-    def rule_alpha_equiv(self, ps, args):
-        t = self.t(args[0])
-        vs = self.q.binder_vars(args[1], {})[0]
-        new = self.q.binder_vars(args[2], {})[0]
-        assert len(vs) == 1 and len(new) == 1 and t[0] == "bind" and t[2] == vs[0], "one binder"
-        return self.apply("alphaRename", [], [t, var(*new[0])])
-
-    def rule_dt_inst(self, ps, args):
-        return self.apply("dtInst", [], [self.lhs(args[0])])
-
-    def rule_dt_cons_eq(self, ps, args):
-        return self.apply("dtConsEq", [], [self.lhs(args[0])])
-
-    def rule_dt_collapse_selector(self, ps, args):
-        return self.apply("dtCollapseSelector", [], [self.lhs(args[0])])
-
     def rule_bool_or_de_morgan(self, ps, args):
-        return self.apply("boolOrDeMorgan", [], [self.t(args[0]), self.t(args[1]),
-                                                 self.list_under(args[2], "or", False)])
+        return self.apply("boolOrDeMorgan", [], [self.t(a) for a in args])
 
     def rule_bool_and_de_morgan(self, ps, args):
-        return self.apply("boolAndDeMorgan", [], [self.t(args[0]), self.t(args[1]),
-                                                  self.list_under(args[2], "and", True)])
-
-    def rule_bool_or_and_distrib(self, ps, args):
-        return self.apply("boolOrAndDistrib", [], [
-            self.t(args[0]), self.t(args[1]), self.list_under(args[2], "and", True),
-            self.t(args[3]), self.list_under(args[4], "or", False)])
+        return self.apply("boolAndDeMorgan", [], [self.t(a) for a in args])
 
 
 # ---- Writing Lean ----
@@ -551,7 +438,7 @@ def main():
     print(f"def assertions : List Term := [{assertion_text}]\n")
     print(f"def proof : List Line := [\n  {line_text}]\n")
     print("/-- The checker accepts cvc5's proof that these assertions can't all hold. -/")
-    print("theorem accepted : accepts signature assertions .false_ proof = true := by")
+    print("theorem accepted : accepts signature [] assertions .false_ proof = true := by")
     print("  decide +kernel\n")
     print(f"end Checker.Replay.{module}")
 
