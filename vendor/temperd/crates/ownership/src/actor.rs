@@ -342,14 +342,11 @@ impl Ownership {
                 self.progress(now, activation);
             }
             _ => {
-                a.checking = false;
                 self.hit(P::CheckFenced);
-                self.out.push(Effect::Release {
-                    check,
-                    activation: activation.clone(),
-                    replies: batch,
-                });
-                self.progress(now, activation);
+                self.unload(
+                    activation.actor.clone(),
+                    "ownership check did not confirm this activation",
+                );
             }
         }
     }
