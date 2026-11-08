@@ -1453,10 +1453,7 @@ impl Execution {
                     ticket,
                     Ticket {
                         message: run.message,
-                        outcome: match run.failed.unwrap_or_default() {
-                            failed if failed.contains("full") => Outcome::Ok(vec![]),
-                            failed => Outcome::HandlerError(failed),
-                        },
+                        outcome: Outcome::HandlerError(run.failed.unwrap_or_default()),
                         sends: vec![],
                         retire: vec![],
                         seq,
