@@ -88,3 +88,10 @@ scenario=wake_to_a_node_that_just_died seed=0 commit=1d1032a49703e841d7c39d872f9
 scenario=wake_follows_an_owner_change seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=no wake took the old route to node 1, only []: nothing tested
 scenario=wake_arrives_twice seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=no wake's frame arrived twice, of []: nothing tested
 scenario=wake_lost_on_its_way_leaves_the_entry seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=no wake's frame was lost, of []: nothing tested
+
+wake_arrives_twice failed there only because no wake left to be copied, since no copy has ever made a timer run twice on this runtime. So its count has been seen to fail only under a plant, the audit's: `Sample::on_timer` sets its timer again on its first run, so that a firing applies twice. With that in, on the commit below, it fails on all of seeds 0 to 19 with "node 2 holds 2 runs of timer t".
+
+These two ran with the wake going to its owner again, at the commit below, where it answers a wake with "delivered" whatever Execution will do with it, and lets wakes fill a peer's waiting limit. Each failed on its own assertion on all of seeds 0 to 49.
+
+scenario=wake_to_a_stopped_owner seed=0 commit=75794736573ab297e777b30b7eb5950c4b64c6be assertion=8 wakes went to the stopped owner, of 8, and in 3000000 ms nothing ran the timer of woken, on nodes [2]
+scenario=wake_burst_leaves_a_caller_room seed=0 commit=75794736573ab297e777b30b7eb5950c4b64c6be assertion=with 4 wakes' frames out and a limit of 4, the caller heard ["NotAnswered { call: 27, actor: \"caller\", body: [114, 101, 97, 100], may_have_run: false }"]
