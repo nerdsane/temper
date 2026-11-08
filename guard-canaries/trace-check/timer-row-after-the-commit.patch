@@ -1,0 +1,17 @@
+check: every_protocol_step_is_judged
+must-say: trace check: S-COMMIT-01
+why: SPEC C-11's own variant: a production commit path writes a timer row after the commit.
+
+diff --git a/vendor/temperd/crates/storage/src/db.rs b/vendor/temperd/crates/storage/src/db.rs
+--- a/vendor/temperd/crates/storage/src/db.rs
++++ b/vendor/temperd/crates/storage/src/db.rs
+@@ -424,6 +424,9 @@ impl Writer {
+             Ok(()) => {
+                 self.open = false;
+                 self.seq += self.wrote as u64;
++                if self.wrote {
++                    let _ = self.connection.execute("INSERT OR REPLACE INTO _temperd_timers(name, deadline_ms, payload, retries_left, attempt, generation) VALUES ('after-commit', 253370764800000, x'', 0, 0, 999999)", []);
++                }
+                 if let Some(frames) = LOG_FRAMES.take() {
+                     self.log_frames = frames;
+                 }

@@ -1,0 +1,16 @@
+check: planted_step_fails_the_run
+must-say: a holder skips a position in its area: seed 0 went uncaught
+why: A file may be built past a hole.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -731,7 +731,7 @@ impl Protocol {
+         let log = self.holds.entry(hold.clone()).or_default();
+         let built = log.built.len() as u64;
+         when!(
+-            file == built + 1,
++            file > built,
+             "G-POS",
+             "{hold:?} built file {file} after file {built}"
+         );

@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 # The program taking a step the protocol forbids must fail the run through the trace check, and the
-# trace check going soft must fail its own scenarios. Each patch in guard-canaries/trace-check/ goes
-# into one throwaway worktree of HEAD, and the scenario its header names must exit 1 with a failure
-# that says what its header says. C-11's route is proven, and this proves nothing, so this cannot meet
-# C-11's row. It shows that the trace check is awake.
+# trace check going soft must fail its own scenarios. C-11's route is proven, and this proves nothing,
+# so this cannot meet C-11's row. It shows that the trace check is awake and has no soft spot:
+#
+# - Each patch in guard-canaries/trace-check/ goes into one throwaway worktree of HEAD, and the check
+#   its header names must fail, saying what its header says. A patch with no `check:` or no `must-say:`
+#   line, one that does not apply or one that does not build has shown nothing, and fails this.
+# - Every guard in protocol.rs is switched off in turn, in one build, and planted_step_fails_the_run
+#   must then fail. A guard added later is in this sweep with nothing to write.
+# - Every fact the recording brings is taken away in turn, in the same build, and a scenario must then
+#   fail. So no rule rests on a fact that may stop arriving.
 # covers = ["C-11"]
 # route = "structure"
 set -euo pipefail
@@ -18,23 +24,112 @@ export CARGO_TARGET_DIR="$state/trace-canary-target"
 work="$state/trace-canary-worktree-$$"
 git worktree add --quiet --detach "$work" HEAD
 trap 'git worktree remove --force "$work"' EXIT
+binary="$CARGO_TARGET_DIR/debug/temper-scenarios"
 seeds=8
 missed=0
+miss() {
+    echo "$1: MISSED: $2"
+    if [ -n "${3:-}" ]; then
+        tail -n 5 <<<"$3" | cut -c1-300
+    fi
+    missed=1
+}
+header() {
+    sed -n "s/^$2: //p" "$1" | head -n 1
+}
+reset() {
+    git -C "$work" reset --quiet --hard HEAD
+    git -C "$work" clean --quiet -fd
+}
+
+# Does this scenario fail on some seed, saying this?
+scenario_says() {
+    local scenario="$1" must_say="$2" seed
+    said=""
+    for seed in $(seq 0 $((seeds - 1))); do
+        code=0
+        said="$(env -i "$binary" --run "$scenario" --seed "$seed" 2>&1)" || code=$?
+        if [ "$code" -eq 1 ] && grep -qF -- "$must_say" <<<"$said"; then
+            return 0
+        fi
+    done
+    return 1
+}
 
 for patch in "$PWD"/guard-canaries/trace-check/*.patch; do
     name="$(basename "$patch" .patch)"
-    scenario="$(sed -n 's/^check: //p' "$patch" | head -n 1)"
-    must_say="$(sed -n 's/^must-say: //p' "$patch" | head -n 1)"
-    git -C "$work" reset --quiet --hard HEAD
-    git -C "$work" apply --whitespace=nowarn "$patch"
-    code=0
-    said="$(cd "$work" && cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds "$seeds" 2>&1)" || code=$?
-    if [ "$code" -eq 1 ] && grep -qF -- "$must_say" <<<"$said"; then
-        echo "$name: caught by $scenario"
+    check="$(header "$patch" check)"
+    must_say="$(header "$patch" must-say)"
+    if [ -z "$check" ] || [ -z "$must_say" ]; then
+        miss "$name" "its header needs a check: and a must-say: line"
+        continue
+    fi
+    reset
+    if ! git -C "$work" apply --whitespace=nowarn "$patch"; then
+        miss "$name" "it does not apply"
+        continue
+    fi
+    if [ -x "$work/checks/$check" ]; then
+        code=0
+        said="$(cd "$work" && "./checks/$check" 2>&1)" || code=$?
+        if [ "$code" -eq 1 ] && grep -qF -- "$must_say" <<<"$said"; then
+            echo "$name: caught by $check"
+        else
+            miss "$name" "$check exited $code, and must exit 1 and say: $must_say" "$said"
+        fi
+        continue
+    fi
+    if ! built="$(cd "$work" && cargo build -q --locked -p temper-scenarios 2>&1)"; then
+        miss "$name" "it does not build" "$built"
+    elif scenario_says "$check" "$must_say"; then
+        echo "$name: caught by $check"
     else
-        echo "$name: MISSED by $scenario, exit $code, which must exit 1 and say: $must_say"
-        tail -n 5 <<<"$said" | cut -c1-300
-        missed=1
+        miss "$name" "$check, over $seeds seeds, must fail and say: $must_say" "$said"
     fi
 done
+
+reset
+git -C "$work" apply --whitespace=nowarn "$PWD/guard-canaries/trace-check/switches/guards-and-facts.switches"
+(cd "$work" && cargo build -q --locked -p temper-scenarios)
+protocol="$work/crates/temper-sim/src/protocol.rs"
+
+guard_off() {
+    local line="$1" said
+    code=0
+    said="$(env -i TRACE_GUARD_OFF="$line" "$binary" --run planted_step_fails_the_run --seed 0 2>&1)" || code=$?
+    if [ "$code" -ne 1 ]; then
+        echo "the guard at line $line of protocol.rs: MISSED: planted_step_fails_the_run exited $code with it off"
+        sed -n "${line}p;$((line + 1))p" "$protocol" | cut -c1-200
+        return 1
+    fi
+}
+guards="$(grep -nE '\b(when|refuse)!\(' "$protocol" | cut -d: -f1)"
+if [ "$(wc -w <<<"$guards")" -lt 40 ]; then
+    miss "the guard sweep" "it found only $(wc -w <<<"$guards") guards in protocol.rs"
+fi
+for line in $guards; do
+    guard_off "$line" || missed=1
+done
+echo "guards switched off in turn: $(wc -w <<<"$guards")"
+
+# A fact that a step brings by what it is. The two heard inside a rule have no step of their own to take away.
+facts="$(sed -n '/pub const FACTS_OF_THE_LOAD/,/^];/p;/pub const FACTS_OF_THE_SCRIPT/,/^];/p' "$protocol" |
+    sed -n 's/^    "\(.*\)",$/\1/p' | grep -vE '^(Stage/with sends|StoreReceive/after its epoch moved on)$')"
+if [ "$(wc -l <<<"$facts")" -lt 25 ]; then
+    miss "the fact sweep" "it found only $(wc -l <<<"$facts") facts in protocol.rs"
+fi
+fact_off() {
+    local fact="$1" scenario
+    for scenario in every_protocol_step_is_judged rare_steps_are_judged; do
+        if ! env -i TRACE_FACT_OFF="$fact" "$binary" --run "$scenario" --seed 0 >/dev/null 2>&1; then
+            return 0
+        fi
+    done
+    echo "the fact $fact: MISSED: with it gone, every scenario passes"
+    return 1
+}
+while IFS= read -r fact; do
+    fact_off "$fact" || missed=1
+done <<<"$facts"
+echo "facts taken away in turn: $(wc -l <<<"$facts")"
 exit "$missed"

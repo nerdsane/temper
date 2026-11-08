@@ -1,0 +1,16 @@
+check: planted_step_fails_the_run
+must-say: a message leaves twice: seed 0 went uncaught
+why: One passed outcome's message may leave any number of times.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -934,7 +934,7 @@ impl Protocol {
+                 "node {node} sent {sent:?} for {actor}, and the record that sent it passed no check"
+             );
+         };
+-        sends.remove(at);
++        let _ = at;
+         Ok(())
+     }
+ 

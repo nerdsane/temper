@@ -1,17 +1,16 @@
 check: planted_step_fails_the_run
-must-say: failed, by something else
-why: The check goes soft: the rule that a reply's read must find its own holder no longer holds anything.
+must-say: a check finds this node, under another epoch: seed 0 went uncaught
+why: The check is satisfied by its own holder, under any epoch.
 
 diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
-index 135b69b..76d674f 100644
 --- a/crates/temper-sim/src/protocol.rs
 +++ b/crates/temper-sim/src/protocol.rs
-@@ -439,7 +439,7 @@ impl Protocol {
+@@ -866,7 +866,7 @@ impl Protocol {
              epoch: hold.epoch,
          };
          when!(
 -            landed.found == Some(own),
-+            landed.found == Some(own) || landed.found.is_some(),
++            landed.found.map(|found| found.owner) == Some(own.owner),
              "G-RECHECK",
              "{hold:?} let outcomes go on a read that found {:?}",
              landed.found
