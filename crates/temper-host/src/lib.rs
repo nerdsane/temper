@@ -27,6 +27,9 @@ impl Txn for HandlerTxn<'_> {
     fn now(&self) -> u64 {
         self.now_ms
     }
+    fn epoch(&self) -> u64 {
+        self.ctx.epoch()
+    }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
         self.ctx.get(key).map_err(MachineError)
     }

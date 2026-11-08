@@ -1,9 +1,11 @@
 //! The seam between the actor machine and whatever hosts it.
 //!
-//! A machine runs one request or one due timer in one transaction. It sees only [`Txn`], and
-//! everything it did takes effect together, only if it returns `Ok`. A reply and its sends leave
-//! only once durable and only if the holder still owns the actor. A machine keeps nothing that
-//! matters outside its rows, since a host may drop an instance and build another at any time.
+//! A machine runs one request or one due timer in one transaction. It sees only [`Txn`]. `Err` means
+//! it could not run, and nothing commits. Writes and timers take effect together, only on `Ok`. A
+//! reply leaves only once they are durable and the holder still owns the actor, and sends leave
+//! after that same check and may be lost, so a message that must arrive needs a row of its own. A
+//! machine keeps nothing that matters outside its rows, since a host may drop an instance and build
+//! another at any time.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -22,6 +24,8 @@ pub type Row = (Vec<u8>, Vec<u8>);
 pub trait Txn {
     /// The wall clock in milliseconds, which may be skewed against other nodes'.
     fn now(&self) -> u64;
+    /// The epoch this holder holds the actor under.
+    fn epoch(&self) -> u64;
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError>;
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError>;
     fn delete(&mut self, key: &[u8]) -> Result<(), MachineError>;
