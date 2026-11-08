@@ -382,7 +382,10 @@ fn written_records(moved: &Moved) -> Result<Vec<WrittenRecord>, MachineError> {
             return Err(MachineError(format!("a move wrote a {} under no id", record.as_str())));
         };
         let Some(fields) = moved.next_records().record(record, id) else {
-            return Err(MachineError(format!("a move wrote a {} and left none", record.as_str())));
+            return Err(MachineError(format!(
+                "a move wrote a {} and left none",
+                record.as_str()
+            )));
         };
         written.push(WrittenRecord {
             record: record.clone(),
