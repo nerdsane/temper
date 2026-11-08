@@ -70,31 +70,94 @@ enum Binding {
     Power,
 }
 
-/// An infix token: its operator, how tightly it holds, and what its right side is asked for. Each of
+/// Each infix token: its operator, how tightly it holds, and what its right side is asked for. Each of
 /// these is left-associative but `^`.
+const INFIX: [(TokenKind, BinaryOperator, Binding, Binding); 18] = [
+    (TokenKind::Caret, BinaryOperator::Power, Binding::Power, Binding::Power),
+    (
+        TokenKind::Star,
+        BinaryOperator::Multiply,
+        Binding::Product,
+        Binding::Negation,
+    ),
+    (
+        TokenKind::Slash,
+        BinaryOperator::Divide,
+        Binding::Product,
+        Binding::Negation,
+    ),
+    (
+        TokenKind::Percent,
+        BinaryOperator::Remainder,
+        Binding::Product,
+        Binding::Negation,
+    ),
+    (TokenKind::Plus, BinaryOperator::Add, Binding::Sum, Binding::Product),
+    (
+        TokenKind::Minus,
+        BinaryOperator::Subtract,
+        Binding::Sum,
+        Binding::Product,
+    ),
+    (
+        TokenKind::Greater,
+        BinaryOperator::Greater,
+        Binding::Comparison,
+        Binding::Sum,
+    ),
+    (TokenKind::Less, BinaryOperator::Less, Binding::Comparison, Binding::Sum),
+    (
+        TokenKind::GreaterOrEqual,
+        BinaryOperator::GreaterOrEqual,
+        Binding::Comparison,
+        Binding::Sum,
+    ),
+    (
+        TokenKind::LessOrEqual,
+        BinaryOperator::LessOrEqual,
+        Binding::Comparison,
+        Binding::Sum,
+    ),
+    (
+        TokenKind::NotEqual,
+        BinaryOperator::NotEqual,
+        Binding::Comparison,
+        Binding::Sum,
+    ),
+    (
+        TokenKind::DoubleEqual,
+        BinaryOperator::Equal,
+        Binding::Comparison,
+        Binding::Sum,
+    ),
+    (TokenKind::And, BinaryOperator::And, Binding::And, Binding::Comparison),
+    (TokenKind::Or, BinaryOperator::Or, Binding::Or, Binding::And),
+    (TokenKind::Iff, BinaryOperator::Iff, Binding::Iff, Binding::Or),
+    (
+        TokenKind::LeadsTo,
+        BinaryOperator::LeadsTo,
+        Binding::LeadsTo,
+        Binding::Iff,
+    ),
+    (
+        TokenKind::Implies,
+        BinaryOperator::Implies,
+        Binding::Implies,
+        Binding::LeadsTo,
+    ),
+    (TokenKind::Arrow, BinaryOperator::Pair, Binding::Pair, Binding::Implies),
+];
+
 fn infix(kind: TokenKind) -> Option<(BinaryOperator, Binding, Binding)> {
-    let found = match kind {
-        TokenKind::Caret => (BinaryOperator::Power, Binding::Power, Binding::Power),
-        TokenKind::Star => (BinaryOperator::Multiply, Binding::Product, Binding::Negation),
-        TokenKind::Slash => (BinaryOperator::Divide, Binding::Product, Binding::Negation),
-        TokenKind::Percent => (BinaryOperator::Remainder, Binding::Product, Binding::Negation),
-        TokenKind::Plus => (BinaryOperator::Add, Binding::Sum, Binding::Product),
-        TokenKind::Minus => (BinaryOperator::Subtract, Binding::Sum, Binding::Product),
-        TokenKind::Greater => (BinaryOperator::Greater, Binding::Comparison, Binding::Sum),
-        TokenKind::Less => (BinaryOperator::Less, Binding::Comparison, Binding::Sum),
-        TokenKind::GreaterOrEqual => (BinaryOperator::GreaterOrEqual, Binding::Comparison, Binding::Sum),
-        TokenKind::LessOrEqual => (BinaryOperator::LessOrEqual, Binding::Comparison, Binding::Sum),
-        TokenKind::NotEqual => (BinaryOperator::NotEqual, Binding::Comparison, Binding::Sum),
-        TokenKind::DoubleEqual => (BinaryOperator::Equal, Binding::Comparison, Binding::Sum),
-        TokenKind::And => (BinaryOperator::And, Binding::And, Binding::Comparison),
-        TokenKind::Or => (BinaryOperator::Or, Binding::Or, Binding::And),
-        TokenKind::Iff => (BinaryOperator::Iff, Binding::Iff, Binding::Or),
-        TokenKind::LeadsTo => (BinaryOperator::LeadsTo, Binding::LeadsTo, Binding::Iff),
-        TokenKind::Implies => (BinaryOperator::Implies, Binding::Implies, Binding::LeadsTo),
-        TokenKind::Arrow => (BinaryOperator::Pair, Binding::Pair, Binding::Implies),
-        _ => return None,
-    };
-    Some(found)
+    INFIX
+        .iter()
+        .find(|(token, ..)| *token == kind)
+        .map(|(_, operator, holds, right)| (*operator, *holds, *right))
+}
+
+/// The token after this one. A token's index can't reach `usize::MAX`: it indexes a list in memory.
+fn after(index: usize) -> usize {
+    index.saturating_add(1)
 }
 
 /// The same for the two infix types, both right-associative: `->` holds tighter than `=>`.
@@ -104,6 +167,16 @@ enum TypeBinding {
     Operator,
     Function,
 }
+
+/// The definition kinds of one word.
+const QUALIFIERS: [(TokenKind, Qualifier); 6] = [
+    (TokenKind::Val, Qualifier::Val),
+    (TokenKind::Def, Qualifier::Def),
+    (TokenKind::Action, Qualifier::Action),
+    (TokenKind::Run, Qualifier::Run),
+    (TokenKind::Temporal, Qualifier::Temporal),
+    (TokenKind::Nondet, Qualifier::Nondet),
+];
 
 /// What `t._1` means by its name: `_1` to `_99`, with no leading zero.
 fn tuple_item(name: &str) -> Option<u32> {
@@ -220,11 +293,11 @@ impl<'text> Parser<'text> {
     }
 
     fn next_kind(&self) -> TokenKind {
-        self.kind_at(self.position + 1)
+        self.kind_at(after(self.position))
     }
 
     fn advance(&mut self) {
-        self.position += 1;
+        self.position = after(self.position);
     }
 
     fn accept(&mut self, kind: TokenKind) -> bool {
@@ -386,15 +459,15 @@ impl<'text> Parser<'text> {
     fn binder_end(&self, at: usize) -> Option<usize> {
         let kind = self.kind_at(at);
         if kind == TokenKind::Hole {
-            return Some(at + 1);
+            return Some(after(at));
         }
         let is_word = |kind: TokenKind| is_name(kind) || is_reserved(kind);
         if !is_word(kind) {
             return None;
         }
-        let mut end = at + 1;
-        while self.kind_at(end) == TokenKind::DoubleColon && is_word(self.kind_at(end + 1)) {
-            end = end + 1 + 1;
+        let mut end = after(at);
+        while self.kind_at(end) == TokenKind::DoubleColon && is_word(self.kind_at(after(end))) {
+            end = after(after(end));
         }
         Some(end)
     }
@@ -402,7 +475,7 @@ impl<'text> Parser<'text> {
     /// Are these tokens, up to the parenthesis closing `open`, only binders with commas between them?
     fn holds_only_binders(&self, open: usize) -> bool {
         let close = self.token_at(open).group.close;
-        let mut at = open + 1;
+        let mut at = after(open);
         loop {
             let Some(end) = self.binder_end(at) else {
                 return false;
@@ -413,7 +486,7 @@ impl<'text> Parser<'text> {
             if self.kind_at(end) != TokenKind::Comma {
                 return false;
             }
-            at = end + 1;
+            at = after(end);
         }
     }
 
@@ -484,31 +557,34 @@ impl<'text> Parser<'text> {
         let docs = self.doc_lines();
         let start = self.token().start;
         let depth = DepthLeft::of(RECURSION);
-        let kind = match self.kind() {
-            TokenKind::Const | TokenKind::Var => {
-                let is_constant = self.kind() == TokenKind::Const;
-                self.advance();
-                let name = self.qualified_name()?;
-                self.require(TokenKind::Colon)?;
-                let annotation = self.type_expression(TypeBinding::Any, false, depth)?;
-                if is_constant {
-                    DeclarationKind::Constant { name, annotation }
-                } else {
-                    DeclarationKind::Variable { name, annotation }
-                }
+        let here = self.kind();
+        let kind = if matches!(here, TokenKind::Const | TokenKind::Var) {
+            let is_constant = here == TokenKind::Const;
+            self.advance();
+            let name = self.qualified_name()?;
+            self.require(TokenKind::Colon)?;
+            let annotation = self.type_expression(TypeBinding::Any, false, depth)?;
+            if is_constant {
+                DeclarationKind::Constant { name, annotation }
+            } else {
+                DeclarationKind::Variable { name, annotation }
             }
-            TokenKind::Assume => {
-                self.advance();
-                let name = self.binder()?;
-                self.require(TokenKind::Equal)?;
-                let condition = self.expression(Binding::Any, false, depth)?;
-                DeclarationKind::Assumption { name, condition }
-            }
-            TokenKind::Type => self.type_definition()?,
-            TokenKind::Import => self.import()?,
-            TokenKind::Export => self.export()?,
-            kind if starts_definition(kind) => DeclarationKind::Definition(self.definition(false, depth)?),
-            _ => return Err(self.unexpected(Wanted::Declaration)),
+        } else if here == TokenKind::Assume {
+            self.advance();
+            let name = self.binder()?;
+            self.require(TokenKind::Equal)?;
+            let condition = self.expression(Binding::Any, false, depth)?;
+            DeclarationKind::Assumption { name, condition }
+        } else if here == TokenKind::Type {
+            self.type_definition()?
+        } else if here == TokenKind::Import {
+            self.import()?
+        } else if here == TokenKind::Export {
+            self.export()?
+        } else if starts_definition(here) {
+            DeclarationKind::Definition(self.definition(false, depth)?)
+        } else {
+            return Err(self.unexpected(Wanted::Declaration));
         };
         Ok(Declaration {
             docs,
@@ -667,118 +743,112 @@ impl<'text> Parser<'text> {
         let below = depth.deeper().map_err(|reached| self.too_deep(reached))?;
         let start = self.token().start;
         let token = self.token();
-        let kind = match token.kind {
-            TokenKind::IntType => {
-                self.advance();
-                TypeKind::Int
-            }
-            TokenKind::StrType => {
-                self.advance();
-                TypeKind::Str
-            }
-            TokenKind::BoolType => {
-                self.advance();
-                TypeKind::Bool
-            }
-            TokenKind::LeftParen => {
-                let close = token.group.close.map(|close| close + 1);
-                let names_operator = close.is_some_and(|after| self.kind_at(after) == TokenKind::FatArrow);
-                self.advance();
-                let any_type = |parser: &mut Self| parser.type_expression(TypeBinding::Any, false, below.child());
-                if names_operator {
-                    let mut arguments = Vec::new();
-                    if !self.accept_empty(TokenKind::RightParen) {
-                        arguments = self.items_until(TokenKind::RightParen, true, any_type)?;
-                    }
-                    self.require(TokenKind::FatArrow)?;
-                    let result = Box::new(self.type_expression(TypeBinding::Any, tail, below.child())?);
-                    TypeKind::Operator { arguments, result }
-                } else if self.accept(TokenKind::RightParen) {
-                    TypeKind::Unit
+        let kind = if token.kind == TokenKind::IntType {
+            self.advance();
+            TypeKind::Int
+        } else if token.kind == TokenKind::StrType {
+            self.advance();
+            TypeKind::Str
+        } else if token.kind == TokenKind::BoolType {
+            self.advance();
+            TypeKind::Bool
+        } else if token.kind == TokenKind::LeftParen {
+            let close = token.group.close.map(after);
+            let names_operator = close.is_some_and(|after| self.kind_at(after) == TokenKind::FatArrow);
+            self.advance();
+            let any_type = |parser: &mut Self| parser.type_expression(TypeBinding::Any, false, below.child());
+            if names_operator {
+                let mut arguments = Vec::new();
+                if !self.accept_empty(TokenKind::RightParen) {
+                    arguments = self.items_until(TokenKind::RightParen, true, any_type)?;
+                }
+                self.require(TokenKind::FatArrow)?;
+                let result = Box::new(self.type_expression(TypeBinding::Any, tail, below.child())?);
+                TypeKind::Operator { arguments, result }
+            } else if self.accept(TokenKind::RightParen) {
+                TypeKind::Unit
+            } else {
+                let first = self.type_expression(TypeBinding::Any, false, below.child())?;
+                if self.accept(TokenKind::RightParen) {
+                    first.kind
                 } else {
-                    let first = self.type_expression(TypeBinding::Any, false, below.child())?;
-                    if self.accept(TokenKind::RightParen) {
-                        first.kind
-                    } else {
-                        self.require(TokenKind::Comma)?;
-                        let mut items = self.items_until(TokenKind::RightParen, true, any_type)?;
-                        items.insert(0, first);
-                        TypeKind::Tuple(items)
+                    self.require(TokenKind::Comma)?;
+                    let mut items = self.items_until(TokenKind::RightParen, true, any_type)?;
+                    items.insert(0, first);
+                    TypeKind::Tuple(items)
+                }
+            }
+        } else if token.kind == TokenKind::LeftBrace {
+            self.advance();
+            let mut fields = Vec::new();
+            let mut rest = None;
+            if self.accept(TokenKind::Pipe) {
+                rest = Some(self.row_variable()?);
+                self.require(TokenKind::RightBrace)?;
+            } else if !self.accept(TokenKind::RightBrace) {
+                loop {
+                    let label = self.plain_name()?;
+                    self.require(TokenKind::Colon)?;
+                    let field_type = self.type_expression(TypeBinding::Any, false, below.child())?;
+                    fields.push(RowField { label, field_type });
+                    if self.accept(TokenKind::Pipe) {
+                        rest = Some(self.row_variable()?);
+                        self.require(TokenKind::RightBrace)?;
+                        break;
+                    }
+                    if self.accept(TokenKind::RightBrace) {
+                        break;
+                    }
+                    self.require(TokenKind::Comma)?;
+                    if self.accept(TokenKind::RightBrace) {
+                        break;
                     }
                 }
             }
-            TokenKind::LeftBrace => {
-                self.advance();
-                let mut fields = Vec::new();
-                let mut rest = None;
-                if self.accept(TokenKind::Pipe) {
-                    rest = Some(self.row_variable()?);
-                    self.require(TokenKind::RightBrace)?;
-                } else if !self.accept(TokenKind::RightBrace) {
-                    loop {
-                        let label = self.plain_name()?;
-                        self.require(TokenKind::Colon)?;
-                        let field_type = self.type_expression(TypeBinding::Any, false, below.child())?;
-                        fields.push(RowField { label, field_type });
-                        if self.accept(TokenKind::Pipe) {
-                            rest = Some(self.row_variable()?);
-                            self.require(TokenKind::RightBrace)?;
-                            break;
-                        }
-                        if self.accept(TokenKind::RightBrace) {
-                            break;
-                        }
-                        self.require(TokenKind::Comma)?;
-                        if self.accept(TokenKind::RightBrace) {
-                            break;
-                        }
-                    }
-                }
-                TypeKind::Record(Row { fields, rest })
+            TypeKind::Record(Row { fields, rest })
+        } else if is_name(token.kind) || is_reserved(token.kind) {
+            let name = self.qualified_name()?;
+            if self.kind() == TokenKind::LeftParen && !tail {
+                return Err(self.fail(ParseErrorKind::ParenthesesOnTypeApplication));
             }
-            kind if is_name(kind) || is_reserved(kind) => {
-                let name = self.qualified_name()?;
-                if self.kind() == TokenKind::LeftParen && !tail {
-                    return Err(self.fail(ParseErrorKind::ParenthesesOnTypeApplication));
-                }
-                let open = self.position;
-                let arguments = if self.kind() == TokenKind::LeftBracket {
-                    self.type_arguments(open, tail, below.child())
-                } else {
-                    Ok(None)
-                };
-                match arguments? {
-                    Some(mut arguments) => {
-                        let is_map = name.as_plain().is_some_and(|plain| plain.text == "Map");
-                        if is_map && matches!(arguments.as_slice(), [_, _]) {
-                            return Err(self.fail_at(start, ParseErrorKind::MapTypeApplication));
-                        }
-                        let holds_one = matches!(token.kind, TokenKind::SetWord | TokenKind::ListWord)
-                            && name.as_plain().is_some()
-                            && arguments.len() == 1;
-                        if holds_one && let Some(element) = arguments.pop() {
-                            if token.kind == TokenKind::SetWord {
-                                TypeKind::Set(Box::new(element))
-                            } else {
-                                TypeKind::List(Box::new(element))
-                            }
+            let open = self.position;
+            let arguments = if self.kind() == TokenKind::LeftBracket {
+                self.type_arguments(open, tail, below.child())
+            } else {
+                Ok(None)
+            };
+            match arguments? {
+                Some(mut arguments) => {
+                    let is_map = name.as_plain().is_some_and(|plain| plain.text == "Map");
+                    if is_map && matches!(arguments.as_slice(), [_, _]) {
+                        return Err(self.fail_at(start, ParseErrorKind::MapTypeApplication));
+                    }
+                    let holds_one = matches!(token.kind, TokenKind::SetWord | TokenKind::ListWord)
+                        && name.as_plain().is_some()
+                        && arguments.len() == 1;
+                    if holds_one && let Some(element) = arguments.pop() {
+                        if token.kind == TokenKind::SetWord {
+                            TypeKind::Set(Box::new(element))
                         } else {
-                            TypeKind::Application {
-                                constructor: name,
-                                arguments,
-                            }
+                            TypeKind::List(Box::new(element))
+                        }
+                    } else {
+                        TypeKind::Application {
+                            constructor: name,
+                            arguments,
                         }
                     }
-                    None => match name.as_plain().filter(|_| token.kind == TokenKind::LowerName) {
-                        Some(variable) => {
-                            self.type_variables.push(*variable);
-                            TypeKind::Variable(*variable)
-                        }
-                        None => TypeKind::Named(name),
-                    },
                 }
+                None => match name.as_plain().filter(|_| token.kind == TokenKind::LowerName) {
+                    Some(variable) => {
+                        self.type_variables.push(*variable);
+                        TypeKind::Variable(*variable)
+                    }
+                    None => TypeKind::Named(name),
+                },
             }
-            _ => return Err(self.unexpected(Wanted::Type)),
+        } else {
+            return Err(self.unexpected(Wanted::Type));
         };
         let mut left = Type {
             kind,
@@ -786,15 +856,18 @@ impl<'text> Parser<'text> {
         };
         let mut spine = below;
         loop {
-            let holds = match self.kind() {
-                TokenKind::Arrow => TypeBinding::Function,
-                TokenKind::FatArrow => TypeBinding::Operator,
-                _ => break,
+            let is_function = self.kind() == TokenKind::Arrow;
+            if !is_function && self.kind() != TokenKind::FatArrow {
+                break;
+            }
+            let holds = if is_function {
+                TypeBinding::Function
+            } else {
+                TypeBinding::Operator
             };
             if holds < floor {
                 break;
             }
-            let is_function = self.kind() == TokenKind::Arrow;
             self.advance();
             let right = Box::new(self.type_expression(holds, tail, spine.child())?);
             let kind = if is_function {
@@ -894,29 +967,23 @@ impl<'text> Parser<'text> {
     }
 
     fn qualifier(&mut self) -> Result<Qualifier, ParseError> {
-        let kind = self.kind();
-        let qualifier = match kind {
-            TokenKind::Val => Qualifier::Val,
-            TokenKind::Def => Qualifier::Def,
-            TokenKind::Action => Qualifier::Action,
-            TokenKind::Run => Qualifier::Run,
-            TokenKind::Temporal => Qualifier::Temporal,
-            TokenKind::Nondet => Qualifier::Nondet,
-            TokenKind::Pure => match self.next_kind() {
-                TokenKind::Val => Qualifier::PureVal,
-                TokenKind::Def => Qualifier::PureDef,
-                _ => {
-                    self.advance();
-                    return Err(self.unexpected(Wanted::Qualifier));
-                }
-            },
-            _ => return Err(self.unexpected(Wanted::Qualifier)),
+        if self.accept(TokenKind::Pure) {
+            let qualifier = if self.kind() == TokenKind::Val {
+                Qualifier::PureVal
+            } else if self.kind() == TokenKind::Def {
+                Qualifier::PureDef
+            } else {
+                return Err(self.unexpected(Wanted::Qualifier));
+            };
+            self.advance();
+            return Ok(qualifier);
+        }
+        let found = QUALIFIERS.iter().find(|(token, _)| *token == self.kind());
+        let Some((_, qualifier)) = found else {
+            return Err(self.unexpected(Wanted::Qualifier));
         };
         self.advance();
-        if kind == TokenKind::Pure {
-            self.advance();
-        }
-        Ok(qualifier)
+        Ok(*qualifier)
     }
 
     fn pattern(&mut self) -> Result<Pattern<'text>, ParseError> {
@@ -928,7 +995,7 @@ impl<'text> Parser<'text> {
         let binders = self.items_until(TokenKind::RightParen, false, Self::binder)?;
         if binders.len() == 1 {
             return Err(self.fail_at(
-                self.token_at(self.position - 1).start,
+                self.token_at(self.position.saturating_sub(1)).start,
                 ParseErrorKind::Unexpected {
                     found: TokenKind::RightParen,
                     wanted: Wanted::Token(TokenKind::Comma),
@@ -939,22 +1006,29 @@ impl<'text> Parser<'text> {
     }
 
     fn parameter_shape(&self, open: usize) -> ParameterShape {
-        if self.kind_at(open + 1) == TokenKind::RightParen {
+        if self.kind_at(after(open)) == TokenKind::RightParen {
             return ParameterShape::Plain;
         }
         let close = self.token_at(open).group.close;
-        let mut at = open + 1;
+        let mut at = after(open);
         loop {
             let Some(end) = self.binder_end(at) else {
                 return ParameterShape::Neither;
             };
-            match self.kind_at(end) {
-                TokenKind::Colon => return ParameterShape::Annotated,
-                TokenKind::RightParen if Some(end) == close => return ParameterShape::Plain,
-                TokenKind::Comma if Some(end + 1) == close => return ParameterShape::Plain,
-                TokenKind::Comma => at = end + 1,
-                _ => return ParameterShape::Neither,
+            let next = self.kind_at(end);
+            if next == TokenKind::Colon {
+                return ParameterShape::Annotated;
             }
+            if next == TokenKind::RightParen && Some(end) == close {
+                return ParameterShape::Plain;
+            }
+            if next != TokenKind::Comma {
+                return ParameterShape::Neither;
+            }
+            if Some(after(end)) == close {
+                return ParameterShape::Plain;
+            }
+            at = after(end);
         }
     }
 
@@ -967,7 +1041,7 @@ impl<'text> Parser<'text> {
         if self.kind() == TokenKind::LeftParen {
             let shape = self.parameter_shape(open);
             let group = self.token().group;
-            let after = group.close.map_or(TokenKind::End, |close| self.kind_at(close + 1));
+            let after = group.close.map_or(TokenKind::End, |close| self.kind_at(after(close)));
             let reads_as_expression = group.commas != 1 || !group.trailing_comma;
             let could_be_body =
                 shape == ParameterShape::Plain && owes_body && after != TokenKind::Colon && reads_as_expression;
@@ -1009,23 +1083,35 @@ impl<'text> Parser<'text> {
 
     /// Can the token here start a body? Quint reads `{ |` and `{}` as no expression at all.
     fn at_expression(&self) -> bool {
+        let kind = self.kind();
         let next = self.next_kind();
-        match self.kind() {
-            TokenKind::Integer
-            | TokenKind::Boolean
-            | TokenKind::Text
-            | TokenKind::Minus
-            | TokenKind::LeftParen
-            | TokenKind::LeftBracket
-            | TokenKind::If
-            | TokenKind::Match => true,
-            TokenKind::LeftBrace => !matches!(next, TokenKind::Pipe | TokenKind::RightBrace),
-            TokenKind::And | TokenKind::Or => matches!(next, TokenKind::LeftBrace | TokenKind::LeftParen),
-            TokenKind::Iff | TokenKind::Implies | TokenKind::LeadsTo => next == TokenKind::LeftParen,
-            TokenKind::All | TokenKind::Any => next == TokenKind::LeftBrace,
-            TokenKind::Hole => next == TokenKind::FatArrow,
-            kind => is_name(kind),
+        if matches!(kind, TokenKind::LeftBrace) {
+            return !matches!(next, TokenKind::Pipe | TokenKind::RightBrace);
         }
+        if matches!(kind, TokenKind::And | TokenKind::Or) {
+            return matches!(next, TokenKind::LeftBrace | TokenKind::LeftParen);
+        }
+        if matches!(kind, TokenKind::Iff | TokenKind::Implies | TokenKind::LeadsTo) {
+            return next == TokenKind::LeftParen;
+        }
+        if matches!(kind, TokenKind::All | TokenKind::Any) {
+            return next == TokenKind::LeftBrace;
+        }
+        if kind == TokenKind::Hole {
+            return next == TokenKind::FatArrow;
+        }
+        is_name(kind)
+            || matches!(
+                kind,
+                TokenKind::Integer
+                    | TokenKind::Boolean
+                    | TokenKind::Text
+                    | TokenKind::Minus
+                    | TokenKind::LeftParen
+                    | TokenKind::LeftBracket
+                    | TokenKind::If
+                    | TokenKind::Match
+            )
     }
 
     /// Definitions and then the body they owe, however many: `val a = 1 val b = 2 a + b`. See the top of
@@ -1075,7 +1161,7 @@ impl<'text> Parser<'text> {
         let Some(close) = group.close else {
             return true;
         };
-        if self.kind_at(close + 1) == TokenKind::FatArrow {
+        if self.kind_at(after(close)) == TokenKind::FatArrow {
             return false;
         }
         if tail {
@@ -1091,7 +1177,7 @@ impl<'text> Parser<'text> {
 
     /// Does `{` at this token open a record?
     fn opens_record(&self, open: usize) -> bool {
-        let first = open + 1;
+        let first = after(open);
         if self.kind_at(first) == TokenKind::Spread {
             return true;
         }
@@ -1104,7 +1190,7 @@ impl<'text> Parser<'text> {
     /// May this infix operator take what follows it? The operators that can also start an expression
     /// are the ones to ask about: `a - b`, `a and { b }` and `a and (b)` read as a body while one is owed.
     fn infix_goes_on(&mut self, at: usize, kind: TokenKind, tail: bool) -> bool {
-        let next = at + 1;
+        let next = after(at);
         let opened = self.token_at(next).group;
         let could_be_body = match (kind, self.kind_at(next)) {
             (TokenKind::Minus, _) => true,
@@ -1114,7 +1200,7 @@ impl<'text> Parser<'text> {
                 } else if opened.commas > 0 {
                     return false;
                 } else {
-                    self.kind_at(next + 1) != TokenKind::RightBrace
+                    self.kind_at(after(next)) != TokenKind::RightBrace
                 }
             }
             (
@@ -1126,7 +1212,7 @@ impl<'text> Parser<'text> {
                 }
                 let lambda_follows = opened
                     .close
-                    .is_some_and(|close| self.kind_at(close + 1) == TokenKind::FatArrow);
+                    .is_some_and(|close| self.kind_at(after(close)) == TokenKind::FatArrow);
                 !lambda_follows
             }
             _ => false,
@@ -1155,72 +1241,70 @@ impl<'text> Parser<'text> {
             if tail && self.exits.contains(&at) {
                 break;
             }
-            let kind = match self.kind() {
-                TokenKind::Dot => {
+            let here = self.kind();
+            let kind = if here == TokenKind::Dot {
+                self.advance();
+                let name = self.operator_name()?;
+                let open = self.position;
+                let has_arguments = self.kind() == TokenKind::LeftParen
+                    && !self.token().group.trailing_comma
+                    && self.call_fits(open, tail);
+                if has_arguments {
                     self.advance();
-                    let name = self.operator_name()?;
-                    let open = self.position;
-                    let has_arguments = self.kind() == TokenKind::LeftParen
-                        && !self.token().group.trailing_comma
-                        && self.call_fits(open, tail);
-                    if has_arguments {
-                        self.advance();
-                        let mut arguments = Vec::new();
-                        if !self.accept(TokenKind::RightParen) {
-                            arguments = self.items_until(TokenKind::RightParen, false, |parser| {
-                                parser.expression(Binding::Any, false, spine.child())
-                            })?;
-                        }
-                        ExprKind::MethodCall {
-                            receiver: Box::new(left),
-                            operator: name,
-                            arguments,
-                        }
-                    } else {
-                        match name.as_plain().and_then(|plain| tuple_item(plain.text)) {
-                            Some(item) => ExprKind::TupleItem {
-                                tuple: Box::new(left),
-                                item,
-                            },
-                            None => ExprKind::Field {
-                                record: Box::new(left),
-                                field: name,
-                            },
-                        }
+                    let mut arguments = Vec::new();
+                    if !self.accept(TokenKind::RightParen) {
+                        arguments = self.items_until(TokenKind::RightParen, false, |parser| {
+                            parser.expression(Binding::Any, false, spine.child())
+                        })?;
+                    }
+                    ExprKind::MethodCall {
+                        receiver: Box::new(left),
+                        operator: name,
+                        arguments,
+                    }
+                } else {
+                    match name.as_plain().and_then(|plain| tuple_item(plain.text)) {
+                        Some(item) => ExprKind::TupleItem {
+                            tuple: Box::new(left),
+                            item,
+                        },
+                        None => ExprKind::Field {
+                            record: Box::new(left),
+                            field: name,
+                        },
                     }
                 }
-                TokenKind::LeftBracket => {
-                    let group = self.token().group;
-                    let is_empty = self.next_kind() == TokenKind::RightBracket;
-                    if group.commas > 0 || is_empty {
-                        break;
-                    }
-                    if tail {
-                        self.candidates.push(at);
-                    }
-                    self.advance();
-                    let index = self.expression(Binding::Any, false, spine.child())?;
-                    self.require(TokenKind::RightBracket)?;
-                    ExprKind::Index {
-                        list: Box::new(left),
-                        index: Box::new(index),
-                    }
+            } else if here == TokenKind::LeftBracket {
+                let group = self.token().group;
+                let is_empty = self.next_kind() == TokenKind::RightBracket;
+                if group.commas > 0 || is_empty {
+                    break;
                 }
-                TokenKind::Equal => return Err(self.fail(ParseErrorKind::SingleEqualInExpression)),
-                kind => {
-                    let Some((operator, holds, right_floor)) = infix(kind) else {
-                        break;
-                    };
-                    if holds < floor || !self.infix_goes_on(at, kind, tail) {
-                        break;
-                    }
-                    self.advance();
-                    let right = self.expression(right_floor, tail, spine.child())?;
-                    ExprKind::Binary {
-                        operator,
-                        left: Box::new(left),
-                        right: Box::new(right),
-                    }
+                if tail {
+                    self.candidates.push(at);
+                }
+                self.advance();
+                let index = self.expression(Binding::Any, false, spine.child())?;
+                self.require(TokenKind::RightBracket)?;
+                ExprKind::Index {
+                    list: Box::new(left),
+                    index: Box::new(index),
+                }
+            } else if here == TokenKind::Equal {
+                return Err(self.fail(ParseErrorKind::SingleEqualInExpression));
+            } else {
+                let Some((operator, holds, right_floor)) = infix(here) else {
+                    break;
+                };
+                if holds < floor || !self.infix_goes_on(at, here, tail) {
+                    break;
+                }
+                self.advance();
+                let right = self.expression(right_floor, tail, spine.child())?;
+                ExprKind::Binary {
+                    operator,
+                    left: Box::new(left),
+                    right: Box::new(right),
                 }
             };
             left = Expr {
@@ -1270,202 +1354,195 @@ impl<'text> Parser<'text> {
         let below = depth.deeper().map_err(|reached| self.too_deep(reached))?;
         let token = self.token();
         let any_expression = |parser: &mut Self| parser.expression(Binding::Any, false, below.child());
-        match token.kind {
-            TokenKind::Integer => {
+        let here = token.kind;
+        if here == TokenKind::Integer {
+            self.advance();
+            Ok(ExprKind::Integer(self.integer(token)))
+        } else if here == TokenKind::Boolean {
+            self.advance();
+            Ok(ExprKind::Boolean(self.text_of(token) == "true"))
+        } else if here == TokenKind::Text {
+            self.advance();
+            Ok(ExprKind::Text(self.string_literal(token)))
+        } else if here == TokenKind::Minus {
+            self.advance();
+            let operand = self.expression(Binding::Negation, tail, below.child())?;
+            Ok(ExprKind::Negate(Box::new(operand)))
+        } else if matches!(here, TokenKind::All | TokenKind::Any) {
+            self.advance();
+            self.require(TokenKind::LeftBrace)?;
+            let items = self.items_until(TokenKind::RightBrace, true, any_expression)?;
+            Ok(if token.kind == TokenKind::All {
+                ExprKind::All(items)
+            } else {
+                ExprKind::Any(items)
+            })
+        } else if matches!(here, TokenKind::And | TokenKind::Or) && self.next_kind() == TokenKind::LeftBrace {
+            self.advance();
+            self.advance();
+            let items = self.items_until(TokenKind::RightBrace, true, any_expression)?;
+            Ok(if token.kind == TokenKind::And {
+                ExprKind::AndBlock(items)
+            } else {
+                ExprKind::OrBlock(items)
+            })
+        } else if matches!(
+            here,
+            TokenKind::And | TokenKind::Or | TokenKind::Iff | TokenKind::Implies | TokenKind::LeadsTo
+        ) {
+            if self.next_kind() != TokenKind::LeftParen {
                 self.advance();
-                Ok(ExprKind::Integer(self.integer(token)))
+                return Err(self.unexpected(Wanted::OperatorForm));
             }
-            TokenKind::Boolean => {
-                self.advance();
-                Ok(ExprKind::Boolean(self.text_of(token) == "true"))
+            let operator = self.operator_name()?;
+            self.call(operator, any_expression)
+        } else if here == TokenKind::If {
+            let mut branches = Vec::new();
+            loop {
+                self.require(TokenKind::If)?;
+                self.require(TokenKind::LeftParen)?;
+                let condition = self.expression(Binding::Any, false, below.child())?;
+                self.require(TokenKind::RightParen)?;
+                let then = self.expression(Binding::Any, false, below.child())?;
+                self.require(TokenKind::Else)?;
+                branches.push(IfBranch { condition, then });
+                if self.kind() != TokenKind::If {
+                    break;
+                }
             }
-            TokenKind::Text => {
-                self.advance();
-                Ok(ExprKind::Text(self.string_literal(token)))
+            let otherwise = Box::new(self.expression(Binding::Any, tail, below.child())?);
+            Ok(ExprKind::If { branches, otherwise })
+        } else if here == TokenKind::Match {
+            self.advance();
+            let scrutinee = Box::new(self.expression(Binding::Any, false, below.child())?);
+            self.require(TokenKind::LeftBrace)?;
+            self.accept(TokenKind::Pipe);
+            let mut arms = Vec::new();
+            loop {
+                let pattern = self.arm_pattern()?;
+                self.require(TokenKind::FatArrow)?;
+                let body = self.expression(Binding::Any, false, below.child())?;
+                arms.push(MatchArm { pattern, body });
+                if !self.accept(TokenKind::Pipe) {
+                    break;
+                }
             }
-            TokenKind::Minus => {
-                self.advance();
-                let operand = self.expression(Binding::Negation, tail, below.child())?;
-                Ok(ExprKind::Negate(Box::new(operand)))
-            }
-            TokenKind::All | TokenKind::Any => {
-                self.advance();
-                self.require(TokenKind::LeftBrace)?;
-                let items = self.items_until(TokenKind::RightBrace, true, any_expression)?;
-                Ok(if token.kind == TokenKind::All {
-                    ExprKind::All(items)
-                } else {
-                    ExprKind::Any(items)
-                })
-            }
-            TokenKind::And | TokenKind::Or if self.next_kind() == TokenKind::LeftBrace => {
-                self.advance();
-                self.advance();
-                let items = self.items_until(TokenKind::RightBrace, true, any_expression)?;
-                Ok(if token.kind == TokenKind::And {
-                    ExprKind::AndBlock(items)
-                } else {
-                    ExprKind::OrBlock(items)
-                })
-            }
-            TokenKind::And | TokenKind::Or | TokenKind::Iff | TokenKind::Implies | TokenKind::LeadsTo => {
-                if self.next_kind() != TokenKind::LeftParen {
+            self.require(TokenKind::RightBrace)?;
+            Ok(ExprKind::Match { scrutinee, arms })
+        } else if here == TokenKind::LeftParen {
+            let group = token.group;
+            let after_close = group.close.map_or(TokenKind::End, |close| self.kind_at(after(close)));
+            if after_close == TokenKind::FatArrow {
+                let open = self.position;
+                if self.holds_only_binders(open) {
                     self.advance();
-                    return Err(self.unexpected(Wanted::OperatorForm));
+                    let parameters = self.items_until(TokenKind::RightParen, false, Self::binder)?;
+                    let body = self.lambda_body(tail, below.child())?;
+                    return Ok(ExprKind::Lambda { parameters, body });
                 }
-                let operator = self.operator_name()?;
-                self.call(operator, any_expression)
-            }
-            TokenKind::If => {
-                let mut branches = Vec::new();
-                loop {
-                    self.require(TokenKind::If)?;
-                    self.require(TokenKind::LeftParen)?;
-                    let condition = self.expression(Binding::Any, false, below.child())?;
+                let inner = self.token_at(after(open)).group;
+                let inner_is_all = inner
+                    .close
+                    .is_some_and(|close| after(close) == group.close.unwrap_or(0));
+                if self.kind_at(after(open)) == TokenKind::LeftParen
+                    && inner_is_all
+                    && inner.commas > 0
+                    && self.holds_only_binders(after(open))
+                {
+                    self.advance();
+                    self.advance();
+                    let parameters = self.items_until(TokenKind::RightParen, false, Self::binder)?;
                     self.require(TokenKind::RightParen)?;
-                    let then = self.expression(Binding::Any, false, below.child())?;
-                    self.require(TokenKind::Else)?;
-                    branches.push(IfBranch { condition, then });
-                    if self.kind() != TokenKind::If {
-                        break;
-                    }
+                    let body = self.lambda_body(tail, below.child())?;
+                    return Ok(ExprKind::TupleLambda { parameters, body });
                 }
-                let otherwise = Box::new(self.expression(Binding::Any, tail, below.child())?);
-                Ok(ExprKind::If { branches, otherwise })
             }
-            TokenKind::Match => {
-                self.advance();
-                let scrutinee = Box::new(self.expression(Binding::Any, false, below.child())?);
-                self.require(TokenKind::LeftBrace)?;
-                self.accept(TokenKind::Pipe);
-                let mut arms = Vec::new();
-                loop {
-                    let pattern = self.arm_pattern()?;
-                    self.require(TokenKind::FatArrow)?;
-                    let body = self.expression(Binding::Any, false, below.child())?;
-                    arms.push(MatchArm { pattern, body });
-                    if !self.accept(TokenKind::Pipe) {
-                        break;
-                    }
-                }
+            self.advance();
+            if self.accept(TokenKind::RightParen) {
+                return Ok(ExprKind::Unit);
+            }
+            let first = self.expression(Binding::Any, false, below.child())?;
+            if self.accept(TokenKind::RightParen) {
+                return Ok(first.kind);
+            }
+            self.require(TokenKind::Comma)?;
+            let mut items = self.items_until(TokenKind::RightParen, true, any_expression)?;
+            items.insert(0, first);
+            Ok(ExprKind::Tuple(items))
+        } else if here == TokenKind::LeftBrace {
+            let is_record = self.opens_record(self.position);
+            self.advance();
+            if !is_record {
+                let inner = self.expression(Binding::Any, false, below.child())?;
                 self.require(TokenKind::RightBrace)?;
-                Ok(ExprKind::Match { scrutinee, arms })
+                return Ok(inner.kind);
             }
-            TokenKind::LeftParen => {
-                let group = token.group;
-                let after_close = group.close.map_or(TokenKind::End, |close| self.kind_at(close + 1));
-                if after_close == TokenKind::FatArrow {
-                    let open = self.position;
-                    if self.holds_only_binders(open) {
-                        self.advance();
-                        let parameters = self.items_until(TokenKind::RightParen, false, Self::binder)?;
-                        let body = self.lambda_body(tail, below.child())?;
-                        return Ok(ExprKind::Lambda { parameters, body });
+            let mut spread = None;
+            let mut fields = Vec::new();
+            let mut seen = BTreeSet::new();
+            loop {
+                let at = self.token().start;
+                if self.accept(TokenKind::Spread) {
+                    let value = self.expression(Binding::Any, false, below.child())?;
+                    if spread.is_some() {
+                        return Err(self.fail_at(at, ParseErrorKind::SecondSpread));
                     }
-                    let inner = self.token_at(open + 1).group;
-                    let inner_is_all = inner.close.is_some_and(|close| close + 1 == group.close.unwrap_or(0));
-                    if self.kind_at(open + 1) == TokenKind::LeftParen
-                        && inner_is_all
-                        && inner.commas > 0
-                        && self.holds_only_binders(open + 1)
-                    {
-                        self.advance();
-                        self.advance();
-                        let parameters = self.items_until(TokenKind::RightParen, false, Self::binder)?;
-                        self.require(TokenKind::RightParen)?;
-                        let body = self.lambda_body(tail, below.child())?;
-                        return Ok(ExprKind::TupleLambda { parameters, body });
+                    spread = Some(Box::new(value));
+                } else {
+                    let label = self.plain_name()?;
+                    self.require(TokenKind::Colon)?;
+                    let value = self.expression(Binding::Any, false, below.child())?;
+                    if !seen.insert(label.text) {
+                        return Err(self.fail_at(at, ParseErrorKind::RepeatedField));
                     }
+                    fields.push(RecordField { label, value });
                 }
-                self.advance();
-                if self.accept(TokenKind::RightParen) {
-                    return Ok(ExprKind::Unit);
-                }
-                let first = self.expression(Binding::Any, false, below.child())?;
-                if self.accept(TokenKind::RightParen) {
-                    return Ok(first.kind);
+                if self.accept(TokenKind::RightBrace) {
+                    break;
                 }
                 self.require(TokenKind::Comma)?;
-                let mut items = self.items_until(TokenKind::RightParen, true, any_expression)?;
-                items.insert(0, first);
-                Ok(ExprKind::Tuple(items))
-            }
-            TokenKind::LeftBrace => {
-                let is_record = self.opens_record(self.position);
-                self.advance();
-                if !is_record {
-                    let inner = self.expression(Binding::Any, false, below.child())?;
-                    self.require(TokenKind::RightBrace)?;
-                    return Ok(inner.kind);
+                if self.accept(TokenKind::RightBrace) {
+                    break;
                 }
-                let mut spread = None;
-                let mut fields = Vec::new();
-                let mut seen = BTreeSet::new();
-                loop {
-                    let at = self.token().start;
-                    if self.accept(TokenKind::Spread) {
-                        let value = self.expression(Binding::Any, false, below.child())?;
-                        if spread.is_some() {
-                            return Err(self.fail_at(at, ParseErrorKind::SecondSpread));
-                        }
-                        spread = Some(Box::new(value));
-                    } else {
-                        let label = self.plain_name()?;
-                        self.require(TokenKind::Colon)?;
-                        let value = self.expression(Binding::Any, false, below.child())?;
-                        if !seen.insert(label.text) {
-                            return Err(self.fail_at(at, ParseErrorKind::RepeatedField));
-                        }
-                        fields.push(RecordField { label, value });
-                    }
-                    if self.accept(TokenKind::RightBrace) {
-                        break;
-                    }
-                    self.require(TokenKind::Comma)?;
-                    if self.accept(TokenKind::RightBrace) {
-                        break;
-                    }
-                }
-                Ok(ExprKind::Record { spread, fields })
             }
-            TokenKind::LeftBracket => {
-                self.advance();
-                if self.accept_empty(TokenKind::RightBracket) {
-                    return Ok(ExprKind::List(Vec::new()));
-                }
-                self.items_until(TokenKind::RightBracket, true, any_expression)
-                    .map(ExprKind::List)
+            Ok(ExprKind::Record { spread, fields })
+        } else if here == TokenKind::LeftBracket {
+            self.advance();
+            if self.accept_empty(TokenKind::RightBracket) {
+                return Ok(ExprKind::List(Vec::new()));
             }
-            TokenKind::Hole if self.next_kind() == TokenKind::FatArrow => {
-                let parameter = self.binder()?;
+            self.items_until(TokenKind::RightBracket, true, any_expression)
+                .map(ExprKind::List)
+        } else if here == TokenKind::Hole && self.next_kind() == TokenKind::FatArrow {
+            let parameter = self.binder()?;
+            let body = self.lambda_body(tail, below.child())?;
+            Ok(ExprKind::Lambda {
+                parameters: vec![parameter],
+                body,
+            })
+        } else if starts_definition(here) {
+            self.definitions_then_body(tail, below.child())
+        } else if is_name(here) || is_reserved(here) {
+            let name = self.qualified_name()?;
+            let next = self.kind();
+            if next == TokenKind::FatArrow {
                 let body = self.lambda_body(tail, below.child())?;
                 Ok(ExprKind::Lambda {
-                    parameters: vec![parameter],
+                    parameters: vec![Binder::Named(name)],
                     body,
                 })
+            } else if next == TokenKind::Prime {
+                self.advance();
+                self.require(TokenKind::Equal)?;
+                let value = Box::new(self.expression(Binding::Comparison, tail, below.child())?);
+                Ok(ExprKind::Assign { variable: name, value })
+            } else if next == TokenKind::LeftParen && self.call_fits(self.position, tail) {
+                self.call(name, any_expression)
+            } else {
+                Ok(ExprKind::Name(name))
             }
-            kind if starts_definition(kind) => self.definitions_then_body(tail, below.child()),
-            kind if is_name(kind) || is_reserved(kind) => {
-                let name = self.qualified_name()?;
-                match self.kind() {
-                    TokenKind::FatArrow => {
-                        let body = self.lambda_body(tail, below.child())?;
-                        Ok(ExprKind::Lambda {
-                            parameters: vec![Binder::Named(name)],
-                            body,
-                        })
-                    }
-                    TokenKind::Prime => {
-                        self.advance();
-                        self.require(TokenKind::Equal)?;
-                        let value = Box::new(self.expression(Binding::Comparison, tail, below.child())?);
-                        Ok(ExprKind::Assign { variable: name, value })
-                    }
-                    TokenKind::LeftParen if self.call_fits(self.position, tail) => self.call(name, any_expression),
-                    _ => Ok(ExprKind::Name(name)),
-                }
-            }
-            _ => Err(self.unexpected(Wanted::Expression)),
+        } else {
+            Err(self.unexpected(Wanted::Expression))
         }
     }
 

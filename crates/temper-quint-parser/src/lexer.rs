@@ -180,13 +180,13 @@ fn word_kind(word: &str) -> TokenKind {
 
 /// How many bytes `rest` opens with that are digits, each past the first perhaps after one `_`.
 fn digits_with_separators(rest: &str, is_digit: fn(char) -> bool) -> usize {
-    let mut length = 0;
+    let mut length = 0_usize;
     let mut chars = rest.chars();
     while let Some(next) = chars.next() {
         if is_digit(next) {
-            length += next.len_utf8();
+            length = length.saturating_add(next.len_utf8());
         } else if next == '_' && length > 0 && chars.next().is_some_and(is_digit) {
-            length += "_0".len();
+            length = length.saturating_add("_0".len());
         } else {
             break;
         }
@@ -200,7 +200,7 @@ fn integer_length(rest: &str) -> usize {
     if let Some(after_mark) = rest.strip_prefix("0x") {
         let digits = digits_with_separators(after_mark, |c| c.is_ascii_hexdigit());
         if digits > 0 {
-            return "0x".len() + digits;
+            return digits.saturating_add("0x".len());
         }
     }
     if rest.starts_with('0') {
@@ -226,11 +226,11 @@ pub fn read_tokens(text: &str) -> Result<Vec<Token>, ParseError> {
             tokens.push(Token {
                 kind,
                 start: at,
-                end: at + length,
+                end: at.saturating_add(length),
                 group: Group::default(),
             });
         }
-        at += length;
+        at = at.saturating_add(length);
     }
     tokens.push(Token {
         kind: TokenKind::End,
@@ -263,7 +263,7 @@ fn next_token(rest: &str) -> Result<(Option<TokenKind>, usize), ParseErrorKind> 
         let Some(inside) = after_quote.find('"') else {
             return Err(ParseErrorKind::UnterminatedString);
         };
-        return Ok((Some(TokenKind::Text), "\"\"".len() + inside));
+        return Ok((Some(TokenKind::Text), inside.saturating_add("\"\"".len())));
     }
     if rest.starts_with("#!") {
         return match line_length(rest) {
@@ -280,7 +280,7 @@ fn next_token(rest: &str) -> Result<(Option<TokenKind>, usize), ParseErrorKind> 
     if let Some(after_opening) = rest.strip_prefix("/*")
         && let Some(inside) = after_opening.find("*/")
     {
-        return Ok((None, "/**/".len() + inside));
+        return Ok((None, inside.saturating_add("/**/".len())));
     }
     let spelled = PUNCTUATION.iter().find(|(spelling, _)| rest.starts_with(spelling));
     match spelled {
@@ -301,28 +301,30 @@ fn match_brackets(tokens: &mut [Token]) {
     let mut before = None;
     for index in 0..tokens.len() {
         let kind = tokens.get(index).map_or(TokenKind::End, |token| token.kind);
-        match kind {
-            TokenKind::LeftBrace | TokenKind::LeftBracket | TokenKind::LeftParen => open.push(index),
-            TokenKind::Comma => {
-                if let Some(group) = open.last().and_then(|opener| tokens.get_mut(*opener)) {
-                    group.group.commas = group.group.commas.saturating_add(1);
-                }
+        if matches!(
+            kind,
+            TokenKind::LeftBrace | TokenKind::LeftBracket | TokenKind::LeftParen
+        ) {
+            open.push(index);
+        } else if kind == TokenKind::Comma {
+            if let Some(group) = open.last().and_then(|opener| tokens.get_mut(*opener)) {
+                group.group.commas = group.group.commas.saturating_add(1);
             }
-            TokenKind::RightBrace | TokenKind::RightBracket | TokenKind::RightParen => {
-                if let Some(opener) = open.pop().and_then(|opener| tokens.get_mut(opener)) {
-                    let closes = matches!(
-                        (opener.kind, kind),
-                        (TokenKind::LeftBrace, TokenKind::RightBrace)
-                            | (TokenKind::LeftBracket, TokenKind::RightBracket)
-                            | (TokenKind::LeftParen, TokenKind::RightParen)
-                    );
-                    if closes {
-                        opener.group.close = Some(index);
-                        opener.group.trailing_comma = before == Some(TokenKind::Comma);
-                    }
-                }
+        } else if matches!(
+            kind,
+            TokenKind::RightBrace | TokenKind::RightBracket | TokenKind::RightParen
+        ) && let Some(opener) = open.pop().and_then(|opener| tokens.get_mut(opener))
+        {
+            let closes = matches!(
+                (opener.kind, kind),
+                (TokenKind::LeftBrace, TokenKind::RightBrace)
+                    | (TokenKind::LeftBracket, TokenKind::RightBracket)
+                    | (TokenKind::LeftParen, TokenKind::RightParen)
+            );
+            if closes {
+                opener.group.close = Some(index);
+                opener.group.trailing_comma = before == Some(TokenKind::Comma);
             }
-            _ => {}
         }
         before = Some(kind);
     }
