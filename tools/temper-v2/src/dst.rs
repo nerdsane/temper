@@ -1,7 +1,8 @@
 //! `temper-v2 dst`: runs the scenarios binary, prints each trace hash, and with `--twice` checks
 //! that one seed gives one trace.
 //!
-//! The binary comes from the crate `temper-scenarios`, which must link `temper-sim`:
+//! The binary comes from the crate `temper-scenarios`, which must link `temper-sim`. It runs with no
+//! environment, in an empty directory:
 //! - `--list` prints one scenario name per line;
 //! - `--run <name> --seed <n>` prints exactly one line `trace <hash>` and exits 0 when the scenario
 //!   holds;
@@ -9,14 +10,15 @@
 //!   or fails an `assert!` in the workspace's code. Any other ending is a crash, which is not red and
 //!   catches no plant.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use crate::ledger::{Tree, decls};
+use crate::ledger::{History, Tree, decls, red_seeds};
 use crate::source::is_plain_name;
 use crate::{Result, cargo, git, now, repo_root, run_in_box, state_dir, structure, tree_is_commit};
 
@@ -26,7 +28,10 @@ const WORKERS: usize = 4;
 /// One scenario's finished run at one commit. A stopped run writes nothing, so it is no result.
 pub struct DstLine {
     pub scenario: String,
+    pub first: u64,
     pub seeds: u64,
+    /// Seeds outside the run of `seeds` from `first`: those its `RED.md` names.
+    pub also: Vec<u64>,
     pub twice: bool,
     pub assertion: Vec<u64>,
     pub crash: Vec<u64>,
@@ -38,6 +43,11 @@ impl DstLine {
         self.assertion.is_empty() && self.crash.is_empty() && self.mismatch.is_empty()
     }
 
+    /// Did this run try this seed?
+    pub fn ran(&self, seed: u64) -> bool {
+        (self.first..self.first.saturating_add(self.seeds)).contains(&seed) || self.also.contains(&seed)
+    }
+
     pub fn parse(line: &str) -> Option<DstLine> {
         let field = |key: &str| line.split(' ').find_map(|w| w.strip_prefix(key)?.strip_prefix('='));
         let seeds = |key: &str| -> Vec<u64> {
@@ -46,7 +56,9 @@ impl DstLine {
         };
         Some(DstLine {
             scenario: field("scenario")?.to_string(),
+            first: field("first").and_then(|first| first.parse().ok()).unwrap_or(0),
             seeds: field("seeds")?.parse().ok()?,
+            also: seeds("also"),
             twice: field("twice")? == "true",
             assertion: seeds("assertion"),
             crash: seeds("crash"),
@@ -57,9 +69,11 @@ impl DstLine {
     fn write(&self, time: u64) -> String {
         let csv = |seeds: &[u64]| seeds.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
         format!(
-            "scenario={} seeds={} twice={} assertion={} crash={} mismatch={} time={time}\n",
+            "scenario={} first={} seeds={} also={} twice={} assertion={} crash={} mismatch={} time={time}\n",
             self.scenario,
+            self.first,
             self.seeds,
+            csv(&self.also),
             self.twice,
             csv(&self.assertion),
             csv(&self.crash),
@@ -85,7 +99,7 @@ struct Run {
 pub fn dst_cmd(args: &[String]) -> Result<bool> {
     let mut target = None;
     let mut count = None;
-    let mut first = 0;
+    let mut first = None;
     let mut twice = false;
     let mut flags = args.iter();
     while let Some(arg) = flags.next() {
@@ -95,13 +109,16 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
         };
         match arg.as_str() {
             "--seeds" => count = Some(number("--seeds")?),
-            "--seed" => first = number("--seed")?,
+            "--seed" => first = Some(number("--seed")?),
             "--twice" => twice = true,
             other if !other.starts_with("--") => target = Some(other.to_string()),
             other => return Err(format!("dst: unknown flag {other}")),
         }
     }
     let target = target.ok_or("dst needs a scenario name or all")?;
+    if count == Some(0) {
+        return Err("--seeds 0 runs nothing, which is no result".to_string());
+    }
     run_in_box()?;
 
     let root = repo_root()?;
@@ -123,10 +140,13 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     }
     let binary = target_dir.join("debug").join(BINARY);
     build(&root)?;
-    let listed = list(&binary)?;
+    let state = state_dir(&root)?;
+    let nowhere = Nowhere::make(&state)?;
+    let listed = list(&binary, &nowhere.0)?;
 
     let mut ok = true;
-    let scenarios = if target == "all" {
+    let all = target == "all";
+    let scenarios = if all {
         // The lists must agree, or a covers line names what never runs. Only `all` asks: one
         // scenario's verdict is about that scenario.
         for name in declared.iter().filter(|name| !listed.contains(name)) {
@@ -144,20 +164,41 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
         return Err(format!("{BINARY} does not list the scenario {target}"));
     };
 
-    let state = state_dir(&root)?;
     let commit = git(&root, &["rev-parse", "HEAD"])?;
     let clean_tree = tree_is_commit(&root)?;
-    let seeds: Vec<u64> = (first..first.saturating_add(count.unwrap_or(1))).collect();
+    let run = SeedRun {
+        first: first.unwrap_or(0),
+        count: count.unwrap_or(1),
+        // One seed asked for by name is that seed, and a run of many also tries every seed red.
+        reds: if first.is_some() && count.is_none() {
+            Vec::new()
+        } else {
+            red_seeds(&root)
+        },
+        twice,
+    };
+    let bench = Bench {
+        root: &root,
+        binary: &binary,
+        cwd: &nowhere.0,
+    };
+    let history = History::load(&root, &state)?;
     let mut crashed = false;
     for scenario in &scenarios {
-        let line = run_scenario(&root, &binary, scenario, &seeds, twice, &commit, clean_tree);
+        let line = run_scenario(&bench, scenario, &run, &commit, clean_tree);
         crashed |= !line.crash.is_empty();
-        ok &= line.clean();
+        if all && history.stays_red(&root, &line) {
+            println!(
+                "dst: {scenario} has never passed on main and is still red as RED.md says, so it counts for nothing yet"
+            );
+        } else {
+            ok &= line.clean();
+        }
         if clean_tree {
             record(&state, &commit, &line)?;
         }
     }
-    println!("dst: {} scenario(s), {} seed(s) each", scenarios.len(), seeds.len());
+    println!("dst: {} scenario(s), {} seed(s) each", scenarios.len(), run.count);
     if crashed {
         return Err("a scenario crashed instead of finishing or failing an assertion".to_string());
     }
@@ -180,15 +221,33 @@ fn build(root: &Path) -> Result<()> {
     ))
 }
 
-/// The binary runs with nothing from the environment, so a variable can't turn a scenario red.
-fn scenario_command(binary: &Path) -> Command {
+/// An empty directory the binary runs in, gone when the run ends.
+struct Nowhere(PathBuf);
+
+impl Nowhere {
+    fn make(state: &Path) -> Result<Nowhere> {
+        let dir = state.join(format!("dst-nowhere-{}", std::process::id()));
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(Nowhere(dir))
+    }
+}
+
+impl Drop for Nowhere {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+/// The binary runs with nothing from the environment and in an empty directory, so no variable and
+/// no file beside the commit can turn a scenario red: `target/` lies outside what a commit holds.
+fn scenario_command(binary: &Path, cwd: &Path) -> Command {
     let mut command = Command::new(binary);
-    command.env_clear().stdin(Stdio::null());
+    command.env_clear().current_dir(cwd).stdin(Stdio::null());
     command
 }
 
-fn list(binary: &Path) -> Result<Vec<String>> {
-    let out = scenario_command(binary)
+fn list(binary: &Path, cwd: &Path) -> Result<Vec<String>> {
+    let out = scenario_command(binary, cwd)
         .arg("--list")
         .output()
         .map_err(|e| format!("{}: {e}", binary.display()))?;
@@ -248,10 +307,24 @@ fn failed_assert(root: &Path, stderr: &str) -> Option<String> {
     is_assert.then(|| lines.next().unwrap_or_default().to_string())
 }
 
-fn run_once(root: &Path, binary: &Path, scenario: &str, seed: u64) -> Run {
-    let out = scenario_command(binary)
+/// Where one `dst` run finds its binary.
+struct Bench<'a> {
+    root: &'a Path,
+    binary: &'a Path,
+    cwd: &'a Path,
+}
+
+/// The seeds one `dst` run tries.
+struct SeedRun {
+    first: u64,
+    count: u64,
+    reds: Vec<(String, u64)>,
+    twice: bool,
+}
+
+fn run_once(bench: &Bench, scenario: &str, seed: u64) -> Run {
+    let out = scenario_command(bench.binary, bench.cwd)
         .args(["--run", scenario, "--seed", &seed.to_string()])
-        .current_dir(root)
         .output();
     match out {
         Ok(out) => {
@@ -260,7 +333,7 @@ fn run_once(root: &Path, binary: &Path, scenario: &str, seed: u64) -> Run {
             Run {
                 code: out.status.code(),
                 hash: hash.map(|h| h.trim().to_string()),
-                outcome: classify(root, scenario, seed, &out),
+                outcome: classify(bench.root, scenario, seed, &out),
                 stdout,
             }
         }
@@ -275,12 +348,12 @@ fn run_once(root: &Path, binary: &Path, scenario: &str, seed: u64) -> Run {
 
 /// One seed, twice if asked. The two runs must end the same and print the same, whatever else
 /// happened: a failing seed must replay exactly too.
-fn run_seed(root: &Path, binary: &Path, scenario: &str, seed: u64, twice: bool) -> Run {
-    let first = run_once(root, binary, scenario, seed);
+fn run_seed(bench: &Bench, scenario: &str, seed: u64, twice: bool) -> Run {
+    let first = run_once(bench, scenario, seed);
     if !twice {
         return first;
     }
-    let second = run_once(root, binary, scenario, seed);
+    let second = run_once(bench, scenario, seed);
     if (first.code, &first.stdout) != (second.code, &second.stdout) {
         let shown = |run: &Run| run.hash.clone().unwrap_or_else(|| format!("exit {:?}", run.code));
         let outcome = Outcome::Mismatch(shown(&first), shown(&second));
@@ -289,15 +362,16 @@ fn run_seed(root: &Path, binary: &Path, scenario: &str, seed: u64, twice: bool) 
     first
 }
 
-fn run_scenario(
-    root: &Path,
-    binary: &Path,
-    scenario: &str,
-    seeds: &[u64],
-    twice: bool,
-    commit: &str,
-    clean_tree: bool,
-) -> DstLine {
+fn run_scenario(bench: &Bench, scenario: &str, run: &SeedRun, commit: &str, clean_tree: bool) -> DstLine {
+    let range = run.first..run.first.saturating_add(run.count);
+    let also: BTreeSet<u64> = run
+        .reds
+        .iter()
+        .filter(|(name, seed)| name == scenario && !range.contains(seed))
+        .map(|(_, seed)| *seed)
+        .collect();
+    let seeds: Vec<u64> = range.clone().chain(also.iter().copied()).collect();
+    let twice = run.twice;
     let next = AtomicUsize::new(0);
     let mut runs: Vec<(u64, Run)> = thread::scope(|scope| {
         let workers: Vec<_> = (0..WORKERS)
@@ -305,7 +379,7 @@ fn run_scenario(
                 scope.spawn(|| {
                     let mut done = Vec::new();
                     while let Some(&seed) = seeds.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        done.push((seed, run_seed(root, binary, scenario, seed, twice)));
+                        done.push((seed, run_seed(bench, scenario, seed, twice)));
                     }
                     done
                 })
@@ -320,7 +394,9 @@ fn run_scenario(
 
     let mut line = DstLine {
         scenario: scenario.to_string(),
-        seeds: seeds.len() as u64,
+        first: run.first,
+        seeds: run.count,
+        also: also.into_iter().collect(),
         twice,
         assertion: Vec::new(),
         crash: Vec::new(),

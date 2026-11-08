@@ -1,0 +1,11 @@
+check: 42-no-escapes
+why: a core crate compiles in a file from outside its directory.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 23374ed..4a89402 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -1,2 +1,3 @@
+ //! The one interpreter of the transition table, written once over a value trait.
+ #![no_std]
++pub const MANIFEST: &str = include_str!("../../../Cargo.toml");

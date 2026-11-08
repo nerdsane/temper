@@ -2,7 +2,7 @@
 //!
 //! - `check`: run every executable in `checks/`, each in its own memory-limited scope.
 //! - `land <branch>`: rebase the branch on main in a fresh worktree, run `check` there,
-//!   and only if every check passes, push it and move main.
+//!   and only if every check passes and the tree is still that commit, push it and move main.
 //! - `status`: the promise ledger, what landed, what is open, and each one's last check result.
 //! - `dst`, `plant`, and the structure checks: see their modules.
 //!
@@ -26,6 +26,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use json::quote;
+use source::is_plain_name;
+
 type Result<T> = std::result::Result<T, String>;
 
 const USAGE: &str = "\
@@ -47,13 +50,13 @@ usage: temper-v2 <command>
 
 SPEC.md is read from the path in TEMPER_V2_SPEC, unless one is given here.
 
-A change to a protected path (checks/, tools/, vendor/, promises/, AGENTS.md, .claude/, what the
-build reads from the root, an existing model, scenario or plant, or the external dependency set)
-lands only with --approved, carrying Sesh's words and where they were said.
+A change to a protected path (checks/, tools/, vendor/, promises/, AGENTS.md, .claude/, the root
+manifest, build and format settings in any directory, an existing model, scenario, plant or file of
+the scenarios crate, or the external dependency set) lands only with --approved, carrying Sesh's
+words and where they were said. A line added to a RED.md needs none.
 ";
 
-/// Paths whose every change needs Sesh's approval. Besides the checks themselves, these are what the
-/// build and the checks read from the tree: each can lower a lint, swap a target or hide a file.
+/// Paths whose every change needs Sesh's approval.
 const PROTECTED: &[&str] = &[
     "checks/",
     "tools/",
@@ -61,20 +64,29 @@ const PROTECTED: &[&str] = &[
     ".claude/",
     "promises/",
     "vendor/",
-    ".cargo/",
     "Cargo.toml",
+];
+/// Names that change how the tree is built, linted or formatted, in whatever directory: each can
+/// lower a lint, swap a target or turn formatting off, and cargo and rustfmt look for them upward.
+const BUILD_SETTINGS: [&str; 7] = [
+    ".cargo",
     "rust-toolchain",
+    "rust-toolchain.toml",
     "rustfmt.toml",
     ".rustfmt.toml",
     "clippy.toml",
     ".clippy.toml",
-    ".gitignore",
-    ".gitattributes",
 ];
-/// Paths where adding is free but changing or deleting needs approval.
-const PROTECTED_IF_CHANGED: &[&str] = &["models/", "scenarios/", "plants/"];
+/// Names that change what git sees in the tree, in whatever directory.
+const GIT_SETTINGS: [&str; 3] = [".gitignore", ".gitattributes", ".gitmodules"];
+/// Paths where adding is free but changing or deleting needs approval. The scenarios crate holds what
+/// scenarios share, and a line there can loosen every one of them.
+const PROTECTED_IF_CHANGED: &[&str] = &["models/", "scenarios/", "plants/", "crates/temper-scenarios/"];
 /// Files in `checks/` that are its data. Every other file there is a check.
 const CHECK_DATA: [&str; 2] = ["crates.txt", "dst-seeds"];
+/// Set in place of a check's name in the results, when the checks can't go on.
+const BEFORE_ANY_BUILD: &str = "before-any-build";
+const TREE_UNCHANGED: &str = "tree-unchanged";
 /// Set inside a memory-limited scope, so nested commands don't start another.
 pub const IN_BOX: &str = "TEMPER_V2_IN_BOX";
 /// Set while a plant's check runs, so a check can't start plants of its own.
@@ -140,6 +152,18 @@ fn main() -> ExitCode {
 // ---- git ----
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    git_raw(dir, args).map(|out| out.trim().to_string())
+}
+
+/// What a git command lists, each path whole: with `-z` it quotes none of them.
+fn git_paths(dir: &Path, args: &[&str]) -> Result<Vec<String>> {
+    let (command, rest) = args.split_first().ok_or("git needs a command")?;
+    let args: Vec<&str> = [*command, "-z"].iter().chain(rest).copied().collect();
+    let out = git_raw(dir, &args)?;
+    Ok(out.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect())
+}
+
+fn git_raw(dir: &Path, args: &[&str]) -> Result<String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -154,7 +178,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
 fn git_opt(dir: &Path, args: &[&str]) -> Option<String> {
@@ -178,9 +202,10 @@ fn is_ancestor(dir: &Path, a: &str, b: &str) -> bool {
     git(dir, &["merge-base", "--is-ancestor", a, b]).is_ok()
 }
 
-/// Do the files on disk hash to HEAD's tree? `git status` can't say: skip-worktree, assume-unchanged
-/// and exclude files hide changes from it. So hash them all afresh, in an index of their own.
-fn tree_is_commit(root: &Path) -> Result<bool> {
+/// The hash of the files on disk. `git status` can't say: skip-worktree, assume-unchanged and exclude
+/// files hide changes from it. So hash them all afresh, in an index of their own. Only the build
+/// output is left out.
+fn tree_hash(root: &Path) -> Result<String> {
     let index = state_dir(root)?.join(format!("tree-check-{}", std::process::id()));
     let hash = |args: &[&str]| -> Result<String> {
         let out = Command::new("git")
@@ -203,7 +228,23 @@ fn tree_is_commit(root: &Path) -> Result<bool> {
     let everything = ["add", "--all", "--force", "--", ".", ":(exclude,top)target"];
     let tree = hash(&everything).and_then(|_| hash(&["write-tree"]));
     fs::remove_file(&index).ok();
-    Ok(tree? == git(root, &["rev-parse", "HEAD^{tree}"])?)
+    tree
+}
+
+/// Do the files on disk hash to HEAD's tree?
+fn tree_is_commit(root: &Path) -> Result<bool> {
+    Ok(tree_hash(root)? == git(root, &["rev-parse", "HEAD^{tree}"])?)
+}
+
+/// Does this path change how the tree is built?
+fn is_build_setting(path: &str) -> bool {
+    path.split('/').any(|part| BUILD_SETTINGS.contains(&part))
+}
+
+fn is_protected(path: &str) -> bool {
+    PROTECTED.iter().any(|p| path.starts_with(p))
+        || is_build_setting(path)
+        || path.split('/').any(|part| GIT_SETTINGS.contains(&part))
 }
 
 // ---- what a child process sees ----
@@ -316,23 +357,49 @@ fn run_in_box() -> Result<()> {
     std::process::exit(status.code().unwrap_or(2));
 }
 
+/// Runs every check on one tree. The tree judges itself here, so two things keep it honest: nothing
+/// in it runs until cargo has said that no code of its own runs at build time, and each check runs
+/// only while the tree still is what the first one saw. A check runs from the tree, so a tree that
+/// changed could have changed the checks.
 fn run_checks(tree: &Path) -> Result<Vec<CheckRun>> {
+    let stopped = |name: &str| CheckRun {
+        name: name.to_string(),
+        ok: false,
+        secs: 0.0,
+    };
+    let found = structure::build_time_code(tree).unwrap_or_else(|error| vec![error]);
+    if !found.is_empty() {
+        println!("  {BEFORE_ANY_BUILD} ... FAIL\n{}", found.join("\n"));
+        return Ok(vec![stopped(BEFORE_ANY_BUILD)]);
+    }
     let boxed = systemd_scopes_work();
     if !boxed {
         println!("  (systemd scopes unavailable: checks run without a memory limit)");
     }
+    let at_start = tree_hash(tree)?;
     let mut runs = Vec::new();
     for script in check_scripts(tree)? {
-        let name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
+        if tree_hash(tree)? != at_start {
+            println!("  {TREE_UNCHANGED} ... FAIL: what the last check built or ran changed the tree");
+            runs.push(stopped(TREE_UNCHANGED));
+            return Ok(runs);
+        }
+        let file_name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
+        // A name is a word in the results, so anything else in it could write a result of its own.
+        let name: String = file_name
+            .chars()
+            .map(|c| if is_plain_name(&c.to_string()) { c } else { '_' })
+            .collect();
         print!("  {name} ... ");
         io::stdout().flush().ok();
+        if name != file_name {
+            println!("FAIL (its name is not one plain word)");
+            runs.push(stopped(&name));
+            continue;
+        }
         if !is_executable(&script) {
             println!("FAIL (it is not executable, so it cannot run)");
-            runs.push(CheckRun {
-                name,
-                ok: false,
-                secs: 0.0,
-            });
+            runs.push(stopped(&name));
             continue;
         }
         let start = Instant::now();
@@ -351,6 +418,10 @@ fn run_checks(tree: &Path) -> Result<Vec<CheckRun>> {
             println!("{tail}");
         }
         runs.push(CheckRun { name, ok, secs });
+    }
+    if tree_hash(tree)? != at_start {
+        println!("  {TREE_UNCHANGED} ... FAIL: what the last check built or ran changed the tree");
+        runs.push(stopped(TREE_UNCHANGED));
     }
     Ok(runs)
 }
@@ -385,7 +456,7 @@ fn write_record(state: &Path, file: &str, r: &Record) -> Result<()> {
         r.time,
         r.ok,
         r.landed,
-        r.approved.replace('\n', " ")
+        r.approved.replace(['\n', '\r'], " ")
     );
     for (name, ok, secs) in &r.checks {
         text.push_str(&format!("check={name} {} {secs:.1}\n", if *ok { "ok" } else { "FAIL" }));
@@ -517,12 +588,13 @@ impl Drop for Worktree<'_> {
 fn protected_changes(dir: &Path, from: &str, to: &str) -> Result<Vec<String>> {
     let mut hits = Vec::new();
     let range = format!("{from}..{to}");
-    for line in git(dir, &["diff", "--name-status", "--no-renames", &range])?.lines() {
-        let (status, path) = line.split_once('\t').unwrap_or(("", line));
-        let always = PROTECTED.iter().any(|p| path.starts_with(p));
+    for change in git_paths(dir, &["diff", "--name-status", "--no-renames", &range])?.chunks(2) {
+        let [status, path] = change else { continue };
         let changed = status != "A" && PROTECTED_IF_CHANGED.iter().any(|p| path.starts_with(p));
-        if always || changed {
-            hits.push(format!("{status} {path}"));
+        // RED.md only grows as scenarios fail: a line added takes nothing away.
+        let red_grows = path.ends_with("/RED.md") && status == "M" && ledger::only_adds_lines(dir, path, from, to);
+        if is_protected(path) || (changed && !red_grows) {
+            hits.push(format!("{status} {path:?}"));
         }
     }
     let lock_at = |commit: &str| git_opt(dir, &["show", &format!("{commit}:Cargo.lock")]).unwrap_or_default();
@@ -614,7 +686,8 @@ fn land_cmd(args: &[String]) -> Result<bool> {
 
     println!("land {branch} ({} on {})", &new[..12], &main[..12]);
     let runs = run_checks(&wt.path)?;
-    let ok = runs.iter().all(|r| r.ok);
+    let still_the_commit = git(&wt.path, &["rev-parse", "HEAD"])? == new && tree_is_commit(&wt.path)?;
+    let ok = runs.iter().all(|r| r.ok) && still_the_commit;
     let mut record = Record {
         commit: new.clone(),
         branch: branch.clone(),
@@ -687,10 +760,13 @@ fn status_cmd(args: &[String]) -> Result<bool> {
         if name == "main" {
             continue;
         }
-        let state = if !main.is_empty() && is_ancestor(&root, sha, &main) {
+        let landed_here = |r: &&Record| r.landed && r.branch == name;
+        let state = if records.iter().filter(landed_here).any(|r| r.commit == sha) {
             "landed".to_string()
-        } else if records.iter().any(|r| r.landed && r.branch_tip == sha) {
+        } else if records.iter().filter(landed_here).any(|r| r.branch_tip == sha) {
             "landed (rebased)".to_string()
+        } else if !main.is_empty() && is_ancestor(&root, sha, &main) {
+            "nothing beyond main".to_string()
         } else {
             verdict(sha)
         };
@@ -699,15 +775,14 @@ fn status_cmd(args: &[String]) -> Result<bool> {
     let landed: Vec<&Record> = records.iter().filter(|r| r.landed).collect();
 
     if json {
-        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
         let items: Vec<String> = branches
             .iter()
             .map(|(n, s, st)| {
                 format!(
-                    "{{\"branch\":\"{}\",\"commit\":\"{}\",\"state\":\"{}\"}}",
-                    esc(n),
-                    s,
-                    esc(st)
+                    "{{\"branch\":{},\"commit\":{},\"state\":{}}}",
+                    quote(n),
+                    quote(s),
+                    quote(st)
                 )
             })
             .collect();
@@ -715,17 +790,19 @@ fn status_cmd(args: &[String]) -> Result<bool> {
             .iter()
             .map(|r| {
                 format!(
-                    "{{\"branch\":\"{}\",\"commit\":\"{}\",\"time\":{},\"approved\":\"{}\"}}",
-                    esc(&r.branch),
-                    r.commit,
+                    "{{\"branch\":{},\"commit\":{},\"time\":{},\"approved\":{}}}",
+                    quote(&r.branch),
+                    quote(&r.commit),
                     r.time,
-                    esc(&r.approved)
+                    quote(&r.approved)
                 )
             })
             .collect();
         println!(
-            "{{\"main\":\"{main}\",\"sync\":\"{sync}\",\"main_check\":\"{}\",\"branches\":[{}],\"landed\":[{}],{}}}",
-            esc(&verdict(&main)),
+            "{{\"main\":{},\"sync\":{},\"main_check\":{},\"branches\":[{}],\"landed\":[{}],{}}}",
+            quote(&main),
+            quote(sync),
+            quote(&verdict(&main)),
             items.join(","),
             lands.join(","),
             promises.json()

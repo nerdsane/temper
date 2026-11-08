@@ -7,11 +7,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 use crate::json::Json;
-use crate::source::{all_files, attributes, has_no_std, scan, source_files, std_uses};
-use crate::{Result, cargo, repo_root, toml};
+use crate::source::{all_files, attributes, has_loose_hash, has_no_std, scan, source_files, std_uses};
+use crate::{Result, cargo, is_build_setting, repo_root, toml};
 
 /// The target with no operating system that core crates build for (C-02).
 const NO_OS_TARGET: &str = "x86_64-unknown-none";
@@ -95,16 +95,21 @@ const FORBIDDEN_LINTS: [&str; 8] = [
     "unimplemented",
     "unwrap_used",
 ];
-/// Verus trust escapes, wherever they appear in kernel code.
-const TRUST_ESCAPES: [&str; 5] = [
+/// What a crate with `may entry` takes from `std` to be a program: its arguments and its exit code.
+const ENTRY_STD_ITEMS: [&str; 3] = ["env::args", "process::ExitCode", "process::exit"];
+/// Verus trust escapes, wherever they appear in kernel code. So is any `assume` or `assume_...`.
+const TRUST_ESCAPES: [&str; 4] = [
     "external_body",
     "external_fn_specification",
     "external_type_specification",
     "external_trait_specification",
-    "assume_specification",
 ];
+/// The only variables a kernel crate may read while it compiles: what its own manifest says.
+const MANIFEST_VARIABLES: &str = "CARGO_PKG_";
 
 // ---- the classification ----
+
+const MAY: [&str; 5] = ["http", "os", "runtime", "entry", "build"];
 
 struct Classes {
     crates: BTreeMap<String, (String, Vec<String>)>,
@@ -126,6 +131,12 @@ impl Classes {
             match words[..] {
                 [] => {}
                 ["crate", name, class, ref may @ ..] => {
+                    if !["core", "kernel", "harness", "tool"].contains(&class) {
+                        return Err(format!("{}: {name} has no class called {class}", path.display()));
+                    }
+                    if let Some(word) = may.iter().find(|m| !MAY.contains(*m)) {
+                        return Err(format!("{}: {name} has no permission called {word}", path.display()));
+                    }
                     let may = may.iter().map(|m| m.to_string()).collect();
                     classes.crates.insert(name.to_string(), (class.to_string(), may));
                 }
@@ -171,10 +182,12 @@ impl Classes {
 pub struct Member {
     pub name: String,
     pub target_kinds: Vec<String>,
-    dir: PathBuf,
+    pub dir: PathBuf,
+    edition: String,
     features: Vec<String>,
     deps: Vec<Dep>,
     sources: Vec<PathBuf>,
+    build_script: Option<PathBuf>,
 }
 
 struct Dep {
@@ -222,9 +235,13 @@ pub fn members(root: &Path) -> Result<(Vec<Member>, PathBuf)> {
         let targets = package.get("targets").arr();
         let target_kinds = targets.iter().flat_map(|t| t.get("kind").arr());
         let sources = targets.iter().filter_map(|t| t.get("src_path").str());
+        let is_build = |t: &&Json| t.get("kind").arr().iter().any(|k| k.str() == Some("custom-build"));
+        let build_script = targets.iter().find(is_build).and_then(|t| t.get("src_path").str());
         members.push(Member {
             name: package.get("name").str().unwrap_or_default().to_string(),
             dir: real_path(manifest.parent().unwrap_or(Path::new("."))),
+            edition: package.get("edition").str().unwrap_or_default().to_string(),
+            build_script: build_script.map(|s| real_path(Path::new(s))),
             features: package.get("features").keys().iter().map(|k| k.to_string()).collect(),
             deps: deps.collect(),
             target_kinds: target_kinds.filter_map(|k| k.str().map(str::to_string)).collect(),
@@ -246,42 +263,144 @@ fn verdict(check: &str, broken: &[String]) -> Result<bool> {
     Ok(broken.is_empty())
 }
 
-/// The files of a crate as path and tokens, read from disk. Every file counts, so what `include!`
-/// or a macro's input brings in is here too.
-fn scans(root: &Path, dir: &Path) -> Vec<(String, crate::source::Scan)> {
+/// What rustc read to compile one crate, on every target it has here. Only the compiler can say:
+/// `include!`, `#[path]` and `include_str!` take any name, and no scan can follow what a macro builds.
+#[derive(Default)]
+pub struct Reads {
+    pub files: BTreeSet<PathBuf>,
+    pub variables: BTreeSet<String>,
+}
+
+/// Runs the given cargo over the workspace and gathers what rustc read, for each crate's directory.
+/// It reads rustc's own dep-info, one file for each thing it compiled.
+pub fn compiler_reads(mut cargo_command: Command, root: &Path) -> Result<HashMap<PathBuf, Reads>> {
+    let out = cargo_command
+        .args([
+            "check",
+            "--workspace",
+            "--all-targets",
+            "--locked",
+            "--message-format=json",
+        ])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cargo check: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let first = stderr.lines().find(|l| l.starts_with("error")).unwrap_or_default();
+        return Err(format!(
+            "the workspace did not compile, so nothing says what it reads: {first}"
+        ));
+    }
+    let mut reads: HashMap<PathBuf, Reads> = HashMap::new();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for line in stdout.lines().filter(|l| l.contains("compiler-artifact")) {
+        let Ok(message) = Json::parse(line) else { continue };
+        let manifest = PathBuf::from(message.get("manifest_path").str().unwrap_or_default());
+        let of_crate = reads
+            .entry(real_path(manifest.parent().unwrap_or(Path::new("."))))
+            .or_default();
+        let filenames = message.get("filenames").arr();
+        for artifact in filenames
+            .iter()
+            .filter_map(|f| f.str())
+            .filter(|f| f.ends_with(".rmeta"))
+        {
+            let artifact = Path::new(artifact);
+            let stem = artifact.file_stem().unwrap_or_default().to_string_lossy();
+            let info = artifact.with_file_name(format!("{}.d", stem.strip_prefix("lib").unwrap_or(&stem)));
+            let info = fs::read_to_string(&info).map_err(|e| format!("{}: {e}", info.display()))?;
+            read_dep_info(&info, root, of_crate);
+        }
+    }
+    Ok(reads)
+}
+
+/// rustc lists each file it read as a line `<path>:`, and each variable as `# env-dep:<name>[=value]`.
+fn read_dep_info(text: &str, root: &Path, reads: &mut Reads) {
+    for line in text.lines() {
+        if let Some(variable) = line.strip_prefix("# env-dep:") {
+            let name = variable.split('=').next().unwrap_or(variable);
+            reads.variables.insert(name.to_string());
+        } else if !line.starts_with('#')
+            && let Some(file) = line.strip_suffix(':')
+        {
+            reads.files.insert(real_path(&root.join(file.replace("\\ ", " "))));
+        }
+    }
+}
+
+/// The files of a crate as path and tokens, read from disk: the Rust files in its directory, and all
+/// that rustc read for it, whatever their names or their places. A build script is not the crate.
+fn scans(root: &Path, member: &Member, reads: Option<&Reads>) -> Vec<(String, crate::source::Scan)> {
+    let in_dir = source_files(&member.dir, root).into_iter().map(|path| real_path(&path));
+    let mut files: BTreeSet<PathBuf> = in_dir.collect();
+    files.extend(reads.into_iter().flat_map(|r| r.files.iter().cloned()));
     let mut out = Vec::new();
-    for path in source_files(dir, root) {
-        if let Ok(bytes) = fs::read(&path) {
-            let shown = path.strip_prefix(root).unwrap_or(&path).display().to_string();
+    for path in files.iter().filter(|path| member.build_script.as_ref() != Some(*path)) {
+        if let Ok(bytes) = fs::read(path) {
+            let shown = path.strip_prefix(root).unwrap_or(path).display().to_string();
             out.push((shown, scan(&String::from_utf8_lossy(&bytes))));
         }
     }
     out
 }
 
-/// Build settings that reach every compile from inside the tree: a wrapper can swap the target and
-/// `--cap-lints` can lower every lint, with no attribute anywhere.
-fn build_settings(root: &Path) -> Vec<String> {
-    if root.join(".cargo").exists() {
-        return vec![".cargo/ holds build settings; the checks build with none".to_string()];
-    }
-    Vec::new()
+/// A file that scan could not read to its end: rustc would refuse it, so scan has lost its place.
+fn unreadable(file: &str, scanned: &crate::source::Scan) -> Option<String> {
+    scanned
+        .unterminated
+        .then(|| format!("{file}: a literal or comment never closes, which rustc would refuse"))
 }
 
-/// What makes rustc read a file the crate's own directory does not hold, or a file by a name the
-/// reader can't see. The scans would then not read everything rustc reads.
-fn reads_elsewhere(tokens: &[String]) -> Vec<String> {
-    let mut found = Vec::new();
-    if tokens.iter().any(|t| t == "include") {
-        found.push("include! brings in code a reader can't see here".to_string());
+/// Build settings that reach every compile from inside the tree: a wrapper can swap the target and
+/// `--cap-lints` can lower every lint, with no attribute anywhere; a format setting beside a crate
+/// turns formatting off there.
+fn build_settings(root: &Path) -> Vec<String> {
+    let mut broken = Vec::new();
+    if root.join(".cargo").exists() {
+        broken.push(".cargo/ holds build settings; the checks build with none".to_string());
     }
-    if attributes(tokens)
-        .iter()
-        .any(|attribute| attribute.iter().any(|t| t == "path"))
-    {
-        found.push("#[path] brings in code a reader can't see here".to_string());
+    for file in all_files(&root.join("crates"), root) {
+        let shown = file.strip_prefix(root).unwrap_or(&file).display().to_string();
+        if is_build_setting(&shown) {
+            broken.push(format!(
+                "{shown} changes how one crate is built; only the root's settings count"
+            ));
+        }
     }
-    found
+    broken
+}
+
+/// Code that would run while the tree builds, so before any check could judge it: a build script or
+/// a proc macro in a path crate outside the pinned runtime, unless `checks/crates.txt` lets it, or
+/// build settings in the tree. Everything `land` and `check` do after this runs code from the tree,
+/// so this asks only what cargo can say without building. A crate with a build script is a protected
+/// change to `checks/crates.txt`.
+pub fn build_time_code(root: &Path) -> Result<Vec<String>> {
+    let classes = Classes::load(root)?;
+    let pinned = real_path(&root.join(PINNED));
+    let metadata = cargo_metadata(root, &["--locked"])?;
+    let mut found = build_settings(root);
+    for package in metadata.get("packages").arr() {
+        let manifest = real_path(Path::new(package.get("manifest_path").str().unwrap_or_default()));
+        if package.get("source").str().is_some() || manifest.starts_with(&pinned) {
+            continue;
+        }
+        let name = package.get("name").str().unwrap_or_default();
+        for target in package.get("targets").arr() {
+            let kinds = target.get("kind").arr();
+            let runs_code = kinds
+                .iter()
+                .filter_map(|k| k.str())
+                .find(|k| matches!(*k, "custom-build" | "proc-macro"));
+            if let (Some(kind), false) = (runs_code, classes.may(name, "build")) {
+                found.push(format!("{name} has a {kind} target, which runs while the tree builds"));
+            }
+        }
+    }
+    Ok(found)
 }
 
 // ---- core-build ----
@@ -301,6 +420,7 @@ pub fn core_build_cmd() -> Result<bool> {
         return Err("no core crate is in the workspace, so there is nothing to build".to_string());
     }
     let mut broken = build_settings(&root);
+    let reads = compiler_reads(cargo(), &root);
     for member in core_members {
         let name = member.name.as_str();
         for feature in &member.features {
@@ -322,23 +442,26 @@ pub fn core_build_cmd() -> Result<bool> {
                 broken.push(format!("{name} is not unconditionally #![no_std]"));
             }
         }
-        for (file, scanned) in scans(&root, &member.dir) {
+        let compiled = reads.as_ref().ok().and_then(|r| r.get(&member.dir));
+        for (file, scanned) in scans(&root, member, compiled) {
             if scanned.tokens.iter().any(|t| t == "std") {
                 broken.push(format!("{file} names std"));
             }
-            broken.extend(
-                reads_elsewhere(&scanned.tokens)
-                    .into_iter()
-                    .map(|why| format!("{file}: {why}")),
-            );
+            broken.extend(unreadable(&file, &scanned));
         }
     }
     // A planted dependency may not even resolve, so a build that can't answer adds nothing to a
     // rule already broken.
-    match build_with_no_os(&root, &core) {
-        Ok(reached) => broken.extend(reached),
-        Err(error) if broken.is_empty() => return Err(error),
-        Err(_) => {}
+    match (build_with_no_os(&root, &core), reads) {
+        (Ok(reached), Ok(_)) => broken.extend(reached),
+        (Ok(reached), Err(error)) => {
+            broken.extend(reached);
+            if broken.is_empty() {
+                return Err(error);
+            }
+        }
+        (Err(error), _) if broken.is_empty() => return Err(error),
+        (Err(_), _) => {}
     }
     verdict("core-build", &broken)
 }
@@ -387,6 +510,8 @@ pub fn crate_graph_cmd() -> Result<bool> {
     let (members, _) = members(&root)?;
     let pinned = root.join(PINNED);
     let mut broken = Vec::new();
+    let reads = compiler_reads(cargo(), &root);
+    let edition = workspace_edition(&root)?;
 
     let crates_dir = root.join("crates");
     if !crates_dir.is_dir() {
@@ -410,6 +535,13 @@ pub fn crate_graph_cmd() -> Result<bool> {
             broken.push(format!("{name} is not listed in checks/crates.txt"));
             continue;
         };
+        // Editions lex differently: `cr"a"` is a raw string only from 2021 on.
+        if member.edition != edition {
+            broken.push(format!(
+                "{name} is on edition {}, not the workspace's {edition}",
+                member.edition
+            ));
+        }
         for dep in &member.deps {
             let dep_name = dep.name.as_str();
             if class == "tool" {
@@ -425,10 +557,13 @@ pub fn crate_graph_cmd() -> Result<bool> {
             }
         }
         let direct: BTreeSet<&str> = member.deps.iter().map(|d| d.name.as_str()).collect();
-        broken.extend(link_rules(&classes, name, &direct));
+        broken.extend(link_rules(&classes, name, &Linked::all(&direct)));
         if class != "tool" && !classes.may(name, "os") {
-            for (file, scanned) in scans(&root, &member.dir) {
-                for path in std_uses(&scanned.tokens).iter().filter(|p| !is_pure_std(p)) {
+            let is_entry = classes.may(name, "entry");
+            let allowed = |p: &&String| is_pure_std(p) || (is_entry && is_item(p, &ENTRY_STD_ITEMS));
+            let compiled = reads.as_ref().ok().and_then(|r| r.get(&member.dir));
+            for (file, scanned) in scans(&root, member, compiled) {
+                for path in std_uses(&scanned.tokens).iter().filter(|p| !allowed(p)) {
                     let what = if path.is_empty() {
                         "std by another name".to_string()
                     } else {
@@ -436,11 +571,7 @@ pub fn crate_graph_cmd() -> Result<bool> {
                     };
                     broken.push(format!("{file} reaches {what}; only the I/O crate may"));
                 }
-                broken.extend(
-                    reads_elsewhere(&scanned.tokens)
-                        .into_iter()
-                        .map(|why| format!("{file}: {why}")),
-                );
+                broken.extend(unreadable(&file, &scanned));
             }
         }
     }
@@ -457,9 +588,25 @@ pub fn crate_graph_cmd() -> Result<bool> {
             }
             for member in &members {
                 let name = member.name.as_str();
-                let linked = graph.linked(name);
-                let linked: BTreeSet<&str> = linked.iter().map(String::as_str).collect();
-                for line in link_rules(&classes, name, &linked) {
+                // What a permitted crate links is that crate's business, and so is what lies under
+                // an outside crate that a `uses` line names. A crate that may not touch the OS still
+                // can't do so itself, and an HTTP client below a `uses` line is still an HTTP client.
+                let http = graph.reach(name, &|_, dep| classes.may(dep, "http"));
+                let os_stops = |parent: &str, dep: &str| {
+                    classes.may(dep, "os") || classes.may(dep, "http") || classes.uses(parent, dep)
+                };
+                let os = graph.reach(name, &os_stops);
+                let all = graph.linked(name);
+                let (all, http, os) = (strs(&all), strs(&http), strs(&os));
+                for line in link_rules(
+                    &classes,
+                    name,
+                    &Linked {
+                        all: &all,
+                        http: &http,
+                        os: &os,
+                    },
+                ) {
                     if !broken.contains(&line) {
                         broken.push(line);
                     }
@@ -469,21 +616,49 @@ pub fn crate_graph_cmd() -> Result<bool> {
         Err(error) if broken.is_empty() => return Err(error),
         Err(_) => {}
     }
+    if let (Err(error), true) = (&reads, broken.is_empty()) {
+        return Err(error.clone());
+    }
     verdict("crate-graph", &broken)
 }
 
-/// The rules about what a crate links, for its direct dependencies or for all of them.
-fn link_rules(classes: &Classes, name: &str, linked: &BTreeSet<&str>) -> Vec<String> {
+fn strs(set: &BTreeSet<String>) -> BTreeSet<&str> {
+    set.iter().map(String::as_str).collect()
+}
+
+/// What a crate links: everything, and what it answers for under each permission's rule.
+struct Linked<'a> {
+    all: &'a BTreeSet<&'a str>,
+    http: &'a BTreeSet<&'a str>,
+    os: &'a BTreeSet<&'a str>,
+}
+
+impl<'a> Linked<'a> {
+    fn all(direct: &'a BTreeSet<&'a str>) -> Linked<'a> {
+        Linked {
+            all: direct,
+            http: direct,
+            os: direct,
+        }
+    }
+}
+
+/// The rules about what a crate links, for its direct dependencies or through all of them.
+fn link_rules(classes: &Classes, name: &str, linked: &Linked) -> Vec<String> {
     let mut broken = Vec::new();
-    for dep in linked {
+    for dep in linked.http {
         if classes.in_group("http-client", dep) && !classes.may(name, "http") {
             broken.push(format!("{name} links the HTTP client {dep}; only the door may"));
         }
+    }
+    for dep in linked.os {
         if classes.in_group("os-crate", dep) && !classes.may(name, "os") {
             broken.push(format!(
                 "{name} links {dep}, which touches the OS; only the I/O crate may"
             ));
         }
+    }
+    for dep in linked.all {
         if name == "temper-serve" && classes.in_group("no-serve", dep) {
             broken.push(format!("temper-serve links {dep}; serving links no solver or verifier"));
         }
@@ -506,10 +681,13 @@ fn link_rules(classes: &Classes, name: &str, linked: &BTreeSet<&str>) -> Vec<Str
 /// the scan can't follow.
 fn is_pure_std(path: &str) -> bool {
     let module = path.split("::").next().unwrap_or_default();
-    PURE_STD.contains(&module)
-        || PURE_STD_ITEMS
-            .iter()
-            .any(|item| path == *item || path.starts_with(&format!("{item}::")))
+    PURE_STD.contains(&module) || is_item(path, &PURE_STD_ITEMS)
+}
+
+fn is_item(path: &str, items: &[&str]) -> bool {
+    items
+        .iter()
+        .any(|item| path == *item || path.starts_with(&format!("{item}::")))
 }
 
 /// The resolved dependency graph. Walks stop at the pinned runtime: what it links for itself, its
@@ -569,34 +747,47 @@ impl Graph {
         &self.strays
     }
 
-    /// The workspace crate of this name, and every package it reaches.
-    fn walk(&self, name: &str) -> (BTreeSet<&String>, BTreeSet<&String>) {
+    /// The workspace crate of this name, and every package it reaches, going no further down than
+    /// `stops(parent, dep)` says: a package it stops at is still reached.
+    fn walk(&self, name: &str, stops: &dyn Fn(&str, &str) -> bool) -> (BTreeSet<&String>, BTreeSet<&String>) {
         let starts: BTreeSet<&String> = self
             .workspace
             .iter()
             .filter(|id| self.names.get(*id).is_some_and(|n| n == name))
             .collect();
+        let name_of = |id: &String| self.names.get(id).map_or("", String::as_str);
         let mut seen = BTreeSet::new();
-        let mut pending: Vec<&String> = starts.iter().copied().collect();
-        while let Some(id) = pending.pop() {
-            if !seen.insert(id) || self.pinned.contains(id) {
+        let mut pending: Vec<(&String, bool)> = starts.iter().map(|id| (*id, true)).collect();
+        while let Some((id, go_on)) = pending.pop() {
+            let new = seen.insert(id);
+            if !new || !go_on || self.pinned.contains(id) {
                 continue;
             }
-            pending.extend(self.edges.get(id).into_iter().flatten());
+            for dep in self.edges.get(id).into_iter().flatten() {
+                pending.push((dep, !stops(name_of(id), name_of(dep))));
+            }
         }
         (starts, seen)
     }
 
-    /// The names of everything `name` links, itself excluded.
-    fn linked(&self, name: &str) -> BTreeSet<String> {
-        let (starts, seen) = self.walk(name);
+    /// The names of what `name` reaches, itself excluded.
+    fn reach(&self, name: &str, stops: &dyn Fn(&str, &str) -> bool) -> BTreeSet<String> {
+        let (starts, seen) = self.walk(name, stops);
         seen.difference(&starts)
             .filter_map(|id| self.names.get(*id).cloned())
             .collect()
     }
 
+    /// The names of everything `name` links, itself excluded.
+    fn linked(&self, name: &str) -> BTreeSet<String> {
+        self.reach(name, &|_, _| false)
+    }
+
     fn reaches_pinned(&self, name: &str) -> bool {
-        self.walk(name).1.iter().any(|id| self.pinned.contains(*id))
+        self.walk(name, &|_, _| false)
+            .1
+            .iter()
+            .any(|id| self.pinned.contains(*id))
     }
 }
 
@@ -614,10 +805,10 @@ pub fn scenarios_miss_the_simulator(root: &Path, binary: &str) -> Result<Option<
     Ok(None)
 }
 
-/// The unit tests the compiler itself finds in the workspace, however their attributes are spelled.
+/// The unit tests and doc tests the compiler itself finds in the workspace, however they are spelled.
 pub fn compiled_unit_tests(root: &Path) -> Result<Vec<String>> {
     let out = cargo()
-        .args(["test", "--workspace", "--lib", "--bins", "--locked", "--", "--list"])
+        .args(["test", "--workspace", "--locked", "--", "--list"])
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
@@ -642,6 +833,7 @@ pub fn no_escapes_cmd() -> Result<bool> {
     let classes = Classes::load(&root)?;
     let (members, _) = members(&root)?;
     let mut broken = build_settings(&root);
+    let reads = compiler_reads(cargo(), &root);
 
     let manifest = root.join("Cargo.toml");
     let manifest = fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
@@ -674,10 +866,13 @@ pub fn no_escapes_cmd() -> Result<bool> {
                 source.display()
             ));
         }
-        for (file, scanned) in scans(&root, &member.dir) {
+        let compiled = reads.as_ref().ok().and_then(|r| r.get(&member.dir));
+        broken.extend(compiled.map_or(Vec::new(), |r| reads_outside(&root, member, r)));
+        for (file, scanned) in scans(&root, member, compiled) {
             for escape in escapes(&scanned.tokens) {
                 broken.push(format!("{file}: {escape}"));
             }
+            broken.extend(unreadable(&file, &scanned));
             for comment in &scanned.comments {
                 let is_escape = |word: &str| word.trim_matches(|c: char| !c.is_alphanumeric()).ends_with("-ok");
                 if comment.split_whitespace().any(is_escape) {
@@ -686,7 +881,40 @@ pub fn no_escapes_cmd() -> Result<bool> {
             }
         }
     }
+    if let (Err(error), true) = (&reads, broken.is_empty()) {
+        return Err(error.clone());
+    }
     verdict("no-escapes", &broken)
+}
+
+/// A kernel crate compiles only Rust files in its own directory, and reads no variable but what its
+/// manifest says. With no `cfg` in it, the compiler's list is the whole of its code.
+fn reads_outside(root: &Path, member: &Member, reads: &Reads) -> Vec<String> {
+    let name = member.name.as_str();
+    let mut broken = Vec::new();
+    for file in &reads.files {
+        let shown = file.strip_prefix(root).unwrap_or(file).display().to_string();
+        if !file.starts_with(&member.dir) {
+            broken.push(format!("{name} compiles {shown}, outside its directory"));
+        } else if file.extension().is_none_or(|e| e != "rs") {
+            broken.push(format!("{name} compiles {shown}, which has no .rs name"));
+        }
+    }
+    for variable in reads.variables.iter().filter(|v| !v.starts_with(MANIFEST_VARIABLES)) {
+        broken.push(format!("{name} reads the variable {variable} while it compiles"));
+    }
+    broken
+}
+
+/// The edition every crate inherits, from the root manifest.
+fn workspace_edition(root: &Path) -> Result<String> {
+    let path = root.join("Cargo.toml");
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let entries = toml::entries(&text).map_err(|e| format!("Cargo.toml: {e}"))?;
+    let edition = entries.into_iter().find(|(key, _)| key == "workspace.package.edition");
+    edition
+        .map(|(_, value)| value)
+        .ok_or("Cargo.toml sets no workspace edition".to_string())
 }
 
 /// Every workspace lint must be at forbid level, and none of the required ones may be missing.
@@ -715,11 +943,25 @@ fn loose_lints(entries: &[(String, String)]) -> Vec<String> {
     broken
 }
 
-/// Lint suppressions, expect attributes, Verus trust escapes, mutation-skip markers, and what brings
-/// in code no scan sees (C-16).
+/// Lint suppressions, expect attributes, Verus trust escapes, mutation-skip markers, and what would
+/// let code past the lints or the scans (C-16): any `cfg`, since code the checks' own builds leave
+/// out is code no lint reads (`cfg(not(clippy))`, `cfg(not(debug_assertions))`), a `#` that writes an
+/// attribute through a macro, and non-ASCII outside a literal, where rustc's reading and this one's
+/// could part.
 fn escapes(tokens: &[String]) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
-    let mut found = reads_elsewhere(tokens);
+    let mut found = Vec::new();
+    if has_loose_hash(tokens) {
+        found.push("a # that opens no attribute, which through a macro can write one".to_string());
+    }
+    if let Some(token) = tokens.iter().find(|t| !t.is_ascii() && !t.contains(['"', '\''])) {
+        found.push(format!("{token:?}: non-ASCII outside a literal"));
+    }
+    let is_cfg = |t: &String| matches!(t.as_str(), "cfg" | "cfg_attr");
+    let cfg_macro = (0..tokens.len()).any(|i| word(i) == "cfg" && word(i + 1) == "!");
+    if cfg_macro || attributes(tokens).iter().any(|attribute| attribute.iter().any(is_cfg)) {
+        found.push("a cfg: code the checks' builds leave out is code no lint reads".to_string());
+    }
     for attribute in attributes(tokens) {
         let has = |name: &str| attribute.iter().any(|t| t == name);
         for suppression in ["allow", "expect", "warn"] {
@@ -734,9 +976,12 @@ fn escapes(tokens: &[String]) -> Vec<String> {
         if has("verifier") && attribute.iter().any(|t| t.starts_with("external")) {
             found.push("Verus trust escape verifier external".to_string());
         }
+        if has("rustfmt") {
+            found.push("#[rustfmt::...], which takes code out of the one format".to_string());
+        }
     }
     for i in 0..tokens.len() {
-        if TRUST_ESCAPES.contains(&word(i)) {
+        if TRUST_ESCAPES.contains(&word(i)) || word(i).starts_with("assume_") {
             found.push(format!("Verus trust escape {}", word(i)));
         }
         if matches!(word(i), "assume" | "admit") && word(i + 1) == "(" {
