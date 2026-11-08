@@ -6,9 +6,11 @@
 //! fills. The holder stalls and the next holder takes the actor without that commit, so the position is
 //! free, and the next write that sends fills it. If the first message had left, one position would name
 //! two commits at the receiver. The first message must never arrive, even once the old upload lands. Each
-//! round has a new target, so that no earlier holder of its target stands in its way.
+//! round has a new target, held by another node first, so that nothing it needs waits on this holder's files
+//! and a message that left too soon arrives at once.
 use super::kit::{Held, KitActor, RoundResult, Stale, a_held_actor, in_rounds, settle, stall, up_nodes, upload_from};
 use crate::Ending;
+use crate::sample::request;
 use std::collections::BTreeMap;
 use temper_sim::{Sim, Step};
 
@@ -40,6 +42,13 @@ fn round(sim: &mut Sim<KitActor>, checks: &mut Stale) -> RoundResult {
     } = held.clone();
     let (lost, taken) = (checks.id(), checks.id());
     let target = format!("target-numbered-{actor}");
+    let up = up_nodes(&sim.world());
+    let first = checks.id();
+    sim.send(others[0], &target, &request("add", first), checks)?;
+    settle(sim, &up, checks, |checks| checks.arrived.contains_key(&target))?;
+    if !checks.arrived.contains_key(&target) {
+        return Ok(Ok(false));
+    }
     sim.send(node, &actor, &numbered(lost, &target), checks)?;
     sim.drive(checks, |step| !upload_from(node, step), |_| false)?;
     if !checks.ended_on.contains_key(&lost) {
@@ -53,7 +62,6 @@ fn round(sim: &mut Sim<KitActor>, checks: &mut Stale) -> RoundResult {
     }
     sim.apply(Step::Resume(node), checks)?;
     sim.drive(checks, |_| true, |_| false)?;
-    let up = up_nodes(&sim.world());
     settle(sim, &up, checks, |checks| checks.ended.contains(&lost))?;
     if let Some((position, writes)) = named(checks, &target).into_iter().find(|(_, writes)| writes.len() > 1) {
         return Ok(Err(format!(
