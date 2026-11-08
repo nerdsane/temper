@@ -81,6 +81,8 @@ forward, or because of who may call, is not provable here.
   - Helper facts and proof steps are lists there, and here each rule has at most one helper per record.
 - Claims and unique keys, policy and principals, doors and module contracts as anything but any
   input, messages to other apps, timer cancel and replace, deletes, deploys and converters.
+- S-VERIFY-03's new default, a cross-record rule that holds only when no message between its records
+  is in flight: this model has no in-flight state a rule can name.
 - Value types beyond Booleans, integers, text, statuses and record ids: time, blobs, lists, sets, maps,
   records and sums. Rules over three or more records.
 - Liveness outlines of more than one hop, or whose fire and give-up reach different states.
