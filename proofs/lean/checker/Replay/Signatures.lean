@@ -7,15 +7,15 @@ set_option maxHeartbeats 0
 
 namespace Checker.Replay.Signatures
 
--- line 6, refused by the reader here (Term): (declare-datatype D ((c (s Int) (s Int))))
+-- line 8, refused by the reader here (Term): (declare-datatype D ((c (s Int) (s Int))))
 
--- line 7, refused by the reader here (Term): (declare-datatype D ((c (s Int) (s Bool))))
+-- line 9, refused by the reader here (Term): (declare-datatype D ((c (s Int) (s Bool))))
 
--- line 8, refused by the reader here (Term): (declare-datatype D ((c (s Int) (t Int) (s Int))))
+-- line 10, refused by the reader here (Term): (declare-datatype D ((c (s Int) (t Int) (s Int))))
 
--- line 9, refused by the reader here (Term): (declare-datatype D ((a (s Int)) (b (s Int))))
+-- line 11, refused by the reader here (Term): (declare-datatype D ((a (s Int)) (b (s Int))))
 
-namespace Line10
+namespace Line12
 
 def signature : Signature where
   sorts := []
@@ -27,9 +27,9 @@ def facts : List Term := []
 /-- Term: (declare-datatype D ((c) (c))) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line10
+end Line12
 
-namespace Line11
+namespace Line13
 
 def signature : Signature where
   sorts := []
@@ -41,9 +41,9 @@ def facts : List Term := []
 /-- Term: (declare-datatype D ((c (s Int)) (c (s Int)))) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line11
+end Line13
 
-namespace Line12
+namespace Line14
 
 def signature : Signature where
   sorts := []
@@ -55,13 +55,13 @@ def facts : List Term := []
 /-- Term: (declare-datatype D ((c (s Int)) (c (t Bool)))) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line12
+end Line14
 
--- line 13, refused by the reader here (Term): (declare-datatype D ((a (s Int)) (s)))
+-- line 15, refused by the reader here (Term): (declare-datatype D ((a (s Int)) (s)))
 
--- line 14, refused by the reader here (Term): (declare-datatype D ((c (c Int))))
+-- line 16, refused by the reader here (Term): (declare-datatype D ((c (c Int))))
 
-namespace Line17
+namespace Line19
 
 def signature : Signature where
   sorts := []
@@ -73,9 +73,9 @@ def facts : List Term := []
 /-- Term: (declare-datatype D ()) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line17
+end Line19
 
-namespace Line18
+namespace Line20
 
 def signature : Signature where
   sorts := []
@@ -87,9 +87,9 @@ def facts : List Term := []
 /-- Term: (declare-datatype D ((c (f D)))) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line18
+end Line20
 
-namespace Line19
+namespace Line21
 
 def signature : Signature where
   sorts := []
@@ -101,9 +101,9 @@ def facts : List Term := []
 /-- Term: (declare-datatype D ((c (f D)) (d (x Int) (g D)))) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line19
+end Line21
 
-namespace Line20
+namespace Line22
 
 def signature : Signature where
   sorts := []
@@ -115,9 +115,9 @@ def facts : List Term := []
 /-- Term: (declare-datatype D ((c (f (Array Int D))))) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line20
+end Line22
 
-namespace Line21
+namespace Line23
 
 def signature : Signature where
   sorts := []
@@ -129,9 +129,9 @@ def facts : List Term := []
 /-- Term: (declare-datatype D ((c (f (Array Int (Array Int D)))))) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line21
+end Line23
 
-namespace Line22
+namespace Line24
 
 def signature : Signature where
   sorts := []
@@ -143,9 +143,9 @@ def facts : List Term := []
 /-- Term: (declare-datatype D ((c (f D)))) (declare-const x D) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line22
+end Line24
 
-namespace Line27
+namespace Line29
 
 def signature : Signature where
   sorts := []
@@ -157,9 +157,9 @@ def facts : List Term := []
 /-- Term: (declare-const a (Array (Array Int Int) Int)) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line27
+end Line29
 
-namespace Line28
+namespace Line30
 
 def signature : Signature where
   sorts := []
@@ -171,9 +171,9 @@ def facts : List Term := []
 /-- Term: (declare-datatype R ((r (m (Array Int Int))))) (declare-const a (Array R Int)) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line28
+end Line30
 
-namespace Line29
+namespace Line31
 
 def signature : Signature where
   sorts := []
@@ -185,9 +185,9 @@ def facts : List Term := []
 /-- Term: (declare-datatype R ((r (m (Array Int Int))))) (declare-datatype Q ((q (x R)))) (declare-const a (Array Q Int)) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line29
+end Line31
 
-namespace Line30
+namespace Line32
 
 def signature : Signature where
   sorts := []
@@ -199,9 +199,9 @@ def facts : List Term := []
 /-- Term: (declare-datatype D ((nil) (c (f (Array D Int))))) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line30
+end Line32
 
-namespace Line31
+namespace Line33
 
 def signature : Signature where
   sorts := []
@@ -213,9 +213,9 @@ def facts : List Term := []
 /-- Term: (declare-fun f ((Array (Array Int Int) Int)) Int) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line31
+end Line33
 
-namespace Line32
+namespace Line34
 
 def signature : Signature where
   sorts := []
@@ -227,9 +227,9 @@ def facts : List Term := []
 /-- Term: (declare-datatype D ((c (f (Array (Array Int Int) Int))))) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line32
+end Line34
 
-namespace Line33
+namespace Line35
 
 def signature : Signature where
   sorts := []
@@ -243,9 +243,9 @@ def facts : List Term := [t1]
 /-- Term: (assert (forall ((a (Array (Array Int Int) Int))) true)) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line33
+end Line35
 
-namespace Line34
+namespace Line36
 
 def signature : Signature where
   sorts := []
@@ -257,9 +257,9 @@ def facts : List Term := []
 /-- Term: (declare-const a (Array Int (Array (Array Int Int) Int))) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line34
+end Line36
 
-namespace Line35
+namespace Line37
 
 def signature : Signature where
   sorts := []
@@ -271,63 +271,249 @@ def facts : List Term := []
 /-- Term: (declare-datatype R ((r (m (Array Int Int))))) (declare-const a (Array (Array R Int) Int)) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line35
+end Line37
 
--- line 38, refused by the reader here (Term): (declare-const x Int) (declare-const x Bool)
+-- line 40, refused by the reader here (Term): (declare-const x Int) (declare-const x Bool)
 
--- line 39, refused by the reader here (Term): (declare-fun f (Int) Int) (declare-fun f (Bool) Int)
+-- line 41, refused by the reader here (Term): (declare-fun f (Int) Int) (declare-fun f (Bool) Int)
 
--- line 40, refused by the reader here (Term): (declare-datatype D ((a))) (declare-datatype D ((a) (b)))
+-- line 42, refused by the reader here (Term): (declare-datatype D ((a))) (declare-datatype D ((a) (b)))
 
--- line 41, refused by the reader here (Term): (declare-datatype D ((a) (b))) (declare-datatype D ((a)))
+-- line 43, refused by the reader here (Term): (declare-datatype D ((a) (b))) (declare-datatype D ((a)))
 
--- line 42, refused by the reader here (Term): (declare-datatype D ((a) (b))) (declare-datatype D ((b) (a)))
+-- line 44, refused by the reader here (Term): (declare-datatype D ((a) (b))) (declare-datatype D ((b) (a)))
 
--- line 43, refused by the reader here (Term): (declare-datatype D ((a (s Int)))) (declare-datatype D ((a (t Int))))
+-- line 45, refused by the reader here (Term): (declare-datatype D ((a (s Int)))) (declare-datatype D ((a (t Int))))
 
--- line 44, refused by the reader here (Term): (declare-datatype D ((a))) (declare-datatype E ((a)))
+-- line 46, refused by the reader here (Term): (declare-datatype D ((a))) (declare-datatype E ((a)))
 
--- line 45, refused by the reader here (Term): (declare-datatype D ((a (s Int)))) (declare-datatype E ((b (s Int))))
+-- line 47, refused by the reader here (Term): (declare-datatype D ((a (s Int)))) (declare-datatype E ((b (s Int))))
 
--- line 46, refused by the reader here (Term): (declare-const a Int) (declare-datatype D ((a)))
+-- line 48, refused by the reader here (Term): (declare-const a Int) (declare-datatype D ((a)))
 
--- line 47, refused by the reader here (Term): (declare-const s Int) (declare-datatype D ((a (s Int))))
+-- line 49, refused by the reader here (Term): (declare-const s Int) (declare-datatype D ((a (s Int))))
 
--- line 48, refused by the reader here (Term): (declare-sort D 0) (declare-datatype D ((a)))
+-- line 50, refused by the reader here (Term): (declare-sort D 0) (declare-datatype D ((a)))
 
--- line 49, refused by the reader here (Term): (declare-datatype D ((a))) (declare-sort D 0)
+-- line 51, refused by the reader here (Term): (declare-datatype D ((a))) (declare-sort D 0)
 
--- line 52, refused by the reader here (ReservedName): (declare-sort Int 0)
+-- line 54, refused by the reader here (ReservedName): (declare-sort Int 0)
 
--- line 53, refused by the reader here (ReservedName): (declare-sort Bool 0)
+-- line 55, refused by the reader here (ReservedName): (declare-sort Bool 0)
 
--- line 54, refused by the reader here (ReservedName): (declare-sort Array 0)
+-- line 56, refused by the reader here (ReservedName): (declare-sort Array 0)
 
--- line 55, refused by the reader here (ReservedName): (declare-sort Real 0)
+-- line 57, refused by the reader here (ReservedName): (declare-sort Real 0)
 
--- line 56, refused by the reader here (ReservedName): (declare-sort String 0)
+-- line 58, refused by the reader here (ReservedName): (declare-sort String 0)
 
--- line 57, refused by the reader here (ReservedName): (declare-datatype Int ((c)))
+-- line 59, refused by the reader here (ReservedName): (declare-datatype Int ((c)))
 
--- line 58, refused by the reader here (ReservedName): (declare-datatype Bool ((c)))
+-- line 60, refused by the reader here (ReservedName): (declare-datatype Bool ((c)))
 
--- line 59, refused by the reader here (ReservedName): (declare-datatype Real ((c)))
+-- line 61, refused by the reader here (ReservedName): (declare-datatype Real ((c)))
 
--- line 60, refused by the reader here (ReservedName): (declare-datatype D ((true)))
+-- line 62, refused by the reader here (ReservedName): (declare-datatype D ((true)))
 
--- line 61, refused by the reader here (ReservedName): (declare-datatype D ((c (true Int))))
+-- line 63, refused by the reader here (ReservedName): (declare-datatype D ((c (true Int))))
 
--- line 62, refused by the reader here (ReservedName): (declare-const 99999999999999999999999999999999999999999 Int)
+-- line 64, refused by the reader here (ReservedName): (declare-const 99999999999999999999999999999999999999999 Int)
 
--- line 63, refused by the reader here (ReservedName): (assert (forall ((true Bool)) true))
+-- line 65, refused by the reader here (ReservedName): (assert (forall ((true Bool)) true))
 
--- line 64, refused by the reader here (ReservedName): (assert (forall ((5 Int)) (> 5 0)))
+-- line 66, refused by the reader here (ReservedName): (assert (forall ((5 Int)) (> 5 0)))
 
--- line 65, refused by the reader here (ReservedName): (assert (forall ((and Bool)) and))
+-- line 67, refused by the reader here (ReservedName): (assert (forall ((and Bool)) and))
 
--- line 66, refused by the reader here (ReservedName): (assert (forall ((@x Int)) true))
+-- line 68, refused by the reader here (ReservedName): (assert (forall ((@x Int)) true))
 
-namespace Line69
+-- line 72, refused by the reader here (Term): (declare-datatype D ((a))) (declare-datatype D ((a)))
+
+-- line 73, refused by the reader here (Term): (declare-datatype D ((a (s Int)) (b (t D)))) (declare-datatype D ((a (s Int)) (b (t D))))
+
+-- line 74, refused by the reader here (Term): (declare-const x Int) (declare-const x Int)
+
+-- line 75, refused by the reader here (Term): (declare-fun f (Int) Int) (declare-fun f (Int) Int)
+
+-- line 76, refused by the reader here (Term): (declare-sort T 0) (declare-sort T 0)
+
+-- line 82, refused by the reader here (Unsupported): (declare-const |x| Int)
+
+-- line 83, refused by the reader here (Unsupported): (assert (not (forall ((|true| Bool)) true)))
+
+-- line 84, refused by the reader here (Unsupported): (declare-const balance Int) (assert (= balance 5)) (assert (not (forall ((|balance| Int)) (= balance 5))))
+
+-- line 85, refused by the reader here (Unsupported): (declare-datatype D ((c (|s| Int) (s Int))))
+
+-- line 86, refused by the reader here (Unsupported): (declare-datatype D ((a (s Int)) (b (|s| Int))))
+
+-- line 87, refused by the reader here (Unsupported): (declare-datatype D ((|c|) (c)))
+
+-- line 88, refused by the reader here (Unsupported): (declare-datatype |D| ((c))) (declare-datatype D ((c)))
+
+-- line 89, refused by the reader here (Unsupported): (declare-sort |Bool| 0)
+
+-- line 90, refused by the reader here (Unsupported): (declare-const a|b Int)
+
+-- line 91, refused by the reader here (Malformed): (declare-const |(| Int) (declare-const y Int)
+
+-- line 96, refused by the reader here (Unsupported): (assert<U+00A0>false)
+
+-- line 97, refused by the reader here (Unsupported): (assert<U+2003>false)
+
+-- line 98, refused by the reader here (Unsupported): (assert<U+000B>false)
+
+-- line 99, refused by the reader here (Unsupported): (assert<U+000C>false)
+
+-- line 100, refused by the reader here (Unsupported): (assert<U+0085>false)
+
+-- line 101, refused by the reader here (Unsupported): (assert<U+000D>false)
+
+-- line 102, refused by the reader here (Unsupported): ; <U+00E9>
+
+-- line 103, refused by the reader here (Unsupported): ; <U+0000>
+
+-- line 107, refused by the reader here (Unsupported): (declare-const 1x Int)
+
+-- line 108, refused by the reader here (Unsupported): (declare-const -1x Int)
+
+-- line 109, refused by the reader here (Unsupported): (declare-const 1.5 Int)
+
+-- line 110, refused by the reader here (Unsupported): (declare-const #x0A Int)
+
+-- line 111, refused by the reader here (Unsupported): (declare-const #b01 Int)
+
+-- line 112, refused by the reader here (Unsupported): (declare-const :k Int)
+
+-- line 113, refused by the reader here (Unsupported): (declare-const a#b Int)
+
+-- line 114, refused by the reader here (Unsupported): (declare-const a'b Int)
+
+-- line 115, refused by the reader here (Unsupported): (declare-const a,b Int)
+
+-- line 116, refused by the reader here (Unsupported): (declare-const a[0] Int)
+
+-- line 117, refused by the reader here (Unsupported): (declare-const a{0} Int)
+
+-- line 118, refused by the reader here (Unsupported): (declare-const a\b Int)
+
+-- line 119, refused by the reader here (Unsupported): (declare-const a:b Int)
+
+-- line 120, refused by the reader here (Unsupported): (declare-const <U+00E9> Int)
+
+-- line 121, refused by the reader here (Unsupported): (assert (= 007 7))
+
+-- line 122, refused by the reader here (Unsupported): (assert (= 00 0))
+
+-- line 123, refused by the reader here (Unsupported): (assert (= -05 -5))
+
+-- line 128, refused by the reader here (ReservedName): (declare-const let Int)
+
+-- line 129, refused by the reader here (ReservedName): (declare-const as Int)
+
+-- line 130, refused by the reader here (ReservedName): (declare-const par Int)
+
+-- line 131, refused by the reader here (ReservedName): (declare-const match Int)
+
+-- line 132, refused by the reader here (ReservedName): (declare-const ! Int)
+
+-- line 133, refused by the reader here (ReservedName): (declare-const .x Int)
+
+-- line 134, refused by the reader here (ReservedName): (declare-sort let 0)
+
+-- line 135, refused by the reader here (ReservedName): (declare-sort as 0)
+
+-- line 136, refused by the reader here (ReservedName): (declare-sort par 0)
+
+-- line 137, refused by the reader here (ReservedName): (declare-datatype let ((c)))
+
+-- line 138, refused by the reader here (ReservedName): (declare-datatype D ((let)))
+
+-- line 139, refused by the reader here (ReservedName): (declare-datatype D ((par)))
+
+-- line 140, refused by the reader here (ReservedName): (declare-datatype D ((c (let Int))))
+
+-- line 141, refused by the reader here (ReservedName): (declare-datatype D ((c (as Int))))
+
+-- line 142, refused by the reader here (ReservedName): (declare-datatype D ((c (! Int))))
+
+-- line 143, refused by the reader here (ReservedName): (declare-datatype D ((c (match Int))))
+
+-- line 144, refused by the reader here (ReservedName): (declare-fun let (Bool Int) Int)
+
+-- line 145, refused by the reader here (ReservedName): (declare-fun ! (Bool) Bool)
+
+-- line 146, refused by the reader here (ReservedName): (assert (forall ((let Int)) (= let 1)))
+
+-- line 147, refused by the reader here (ReservedName): (assert (forall ((par Int)) (= par 1)))
+
+-- line 148, refused by the reader here (ReservedName): (assert (forall ((as Int)) (= as 1)))
+
+-- line 149, refused by the reader here (ReservedName): (assert (forall ((! Int)) (= ! 1)))
+
+-- line 150, refused by the reader here (ReservedName): (assert (forall ((match Int)) (= match 1)))
+
+-- line 151, refused by the reader here (ReservedName): (declare-const lambda Int)
+
+-- line 152, refused by the reader here (ReservedName): (declare-const BINARY Int)
+
+-- line 153, refused by the reader here (ReservedName): (declare-const DECIMAL Int)
+
+-- line 154, refused by the reader here (ReservedName): (declare-const HEXADECIMAL Int)
+
+-- line 155, refused by the reader here (ReservedName): (declare-const NUMERAL Int)
+
+-- line 156, refused by the reader here (ReservedName): (declare-const STRING Int)
+
+-- line 157, refused by the reader here (ReservedName): (declare-const +5 Int)
+
+-- line 160, refused by the reader here (ReservedName): (declare-sort Float16 0)
+
+-- line 161, refused by the reader here (ReservedName): (declare-sort Float32 0)
+
+-- line 162, refused by the reader here (ReservedName): (declare-sort Float64 0)
+
+-- line 163, refused by the reader here (ReservedName): (declare-sort Float128 0)
+
+-- line 164, refused by the reader here (ReservedName): (declare-sort RoundingMode 0)
+
+-- line 165, refused by the reader here (ReservedName): (declare-datatype Float32 ((c)))
+
+-- line 166, refused by the reader here (ReservedName): (declare-datatype RoundingMode ((c)))
+
+-- line 167, refused by the reader here (ReservedName): (declare-sort FloatingPoint 0)
+
+-- line 168, refused by the reader here (ReservedName): (declare-sort BitVec 0)
+
+-- line 169, refused by the reader here (ReservedName): (declare-sort Seq 0)
+
+-- line 170, refused by the reader here (ReservedName): (declare-sort Set 0)
+
+-- line 171, refused by the reader here (ReservedName): (declare-sort UnitTuple 0)
+
+-- line 172, refused by the reader here (ReservedName): (declare-sort Relation 0)
+
+-- line 173, refused by the reader here (ReservedName): (declare-sort Table 0)
+
+-- line 174, refused by the reader here (ReservedName): (declare-datatype Set ((c)))
+
+-- line 177, refused by the reader here (Unsupported): (declare-const x Int) (assert (= (x) 1))
+
+-- line 178, refused by the reader here (Unsupported): (declare-datatype D ((n))) (assert (= (n) (n)))
+
+-- line 179, refused by the reader here (Unsupported): (declare-fun f (Int) Int) (assert (forall ((f Int)) (= (f 1) f)))
+
+-- line 180, refused by the reader here (Unsupported): (declare-fun f (Int) Int) (assert (forall ((f Int)) (= (f 1) 1)))
+
+-- line 181, refused by the reader here (Unsupported): (declare-datatype D ((c (s Int)))) (assert (forall ((s D)) (= (s s) 1)))
+
+-- line 182, refused by the reader here (Unsupported): (declare-datatype D ((c (s Int)))) (assert (forall ((c Int)) (= (s (c c)) 1)))
+
+-- line 183, refused by the reader here (Unsupported): (declare-datatype D ((c) (d))) (assert (forall ((c D)) ((_ is c) c)))
+
+-- line 184, refused by the reader here (Unsupported): (declare-datatype D ((c) (d))) (declare-const x D) (assert (is c x))
+
+namespace Line187
 
 def signature : Signature where
   sorts := []
@@ -340,9 +526,9 @@ def facts : List Term := [t0]
 /-- Term: (declare-const x Int) (assert x) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line69
+end Line187
 
-namespace Line70
+namespace Line188
 
 def signature : Signature where
   sorts := []
@@ -354,11 +540,11 @@ def facts : List Term := [(.int (1))]
 /-- Term: (assert 1) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line70
+end Line188
 
--- line 71, refused by the reader here (Unsupported): (assert (> (witness (forall ((u Int)) (> u 0)) 0) 0))
+-- line 189, refused by the reader here (Unsupported): (assert (> (witness (forall ((u Int)) (> u 0)) 0) 0))
 
-namespace Line72
+namespace Line190
 
 def signature : Signature where
   sorts := []
@@ -373,19 +559,19 @@ def facts : List Term := [t2]
 /-- Unsupported: (declare-const x Int) (assert (> (purify x) 0)) -/
 example : isQuestion signature facts = false := by decide +kernel
 
-end Line72
+end Line190
 
--- line 73, refused by the reader here (Unsupported): (assert (> (var u Int) 0))
+-- line 191, refused by the reader here (Unsupported): (assert (> (var u Int) 0))
 
--- line 74, refused by the reader here (Unsupported): (declare-const r Real)
+-- line 192, refused by the reader here (Unsupported): (declare-const r Real)
 
--- line 75, refused by the reader here (Unsupported): (declare-sort T 1)
+-- line 193, refused by the reader here (Unsupported): (declare-sort T 1)
 
--- line 76, refused by the reader here (Unsupported): (declare-datatype D ((c (f E))))
+-- line 194, refused by the reader here (Unsupported): (declare-datatype D ((c (f E))))
 
--- line 77, refused by the reader here (Unsupported): (declare-const x D) (declare-datatype D ((a)))
+-- line 195, refused by the reader here (Unsupported): (declare-const x D) (declare-datatype D ((a)))
 
-namespace Line80
+namespace Line198
 
 def signature : Signature where
   sorts := []
@@ -397,9 +583,9 @@ def facts : List Term := []
 /-- reads: (declare-datatype D ((nil) (cons (h Int) (t D)))) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line80
+end Line198
 
-namespace Line81
+namespace Line199
 
 def signature : Signature where
   sorts := []
@@ -411,9 +597,9 @@ def facts : List Term := []
 /-- reads: (declare-datatype D ((cons (h Int) (t D)) (nil))) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line81
+end Line199
 
-namespace Line82
+namespace Line200
 
 def signature : Signature where
   sorts := []
@@ -425,9 +611,9 @@ def facts : List Term := []
 /-- reads: (declare-datatype D ((nil) (c (f (Array Int D))))) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line82
+end Line200
 
-namespace Line83
+namespace Line201
 
 def signature : Signature where
   sorts := []
@@ -439,9 +625,9 @@ def facts : List Term := []
 /-- reads: (declare-datatype R ((r (m (Array Int Int))))) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line83
+end Line201
 
-namespace Line84
+namespace Line202
 
 def signature : Signature where
   sorts := []
@@ -453,9 +639,9 @@ def facts : List Term := []
 /-- reads: (declare-datatype R ((r (m (Array Int Int))))) (declare-datatype Q ((q (x R)))) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line84
+end Line202
 
-namespace Line85
+namespace Line203
 
 def signature : Signature where
   sorts := []
@@ -467,9 +653,9 @@ def facts : List Term := []
 /-- reads: (declare-datatype L ((nil) (cons (h Int) (t L)))) (declare-const a (Array L Int)) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line85
+end Line203
 
-namespace Line86
+namespace Line204
 
 def signature : Signature where
   sorts := []
@@ -481,9 +667,9 @@ def facts : List Term := []
 /-- reads: (declare-datatype R ((r (h Int)))) (declare-const a (Array R Int)) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line86
+end Line204
 
-namespace Line87
+namespace Line205
 
 def signature : Signature where
   sorts := []
@@ -495,9 +681,9 @@ def facts : List Term := []
 /-- reads: (declare-const a (Array Bool Int)) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line87
+end Line205
 
-namespace Line88
+namespace Line206
 
 def signature : Signature where
   sorts := []
@@ -509,9 +695,9 @@ def facts : List Term := []
 /-- reads: (declare-const a (Array Int (Array Int Int))) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line88
+end Line206
 
-namespace Line89
+namespace Line207
 
 def signature : Signature where
   sorts := ["T"]
@@ -523,9 +709,9 @@ def facts : List Term := []
 /-- reads: (declare-sort T 0) (declare-const a (Array T T)) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line89
+end Line207
 
-namespace Line90
+namespace Line208
 
 def signature : Signature where
   sorts := []
@@ -537,9 +723,9 @@ def facts : List Term := []
 /-- reads: (declare-fun f ((Array Int Int)) Int) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line90
+end Line208
 
-namespace Line91
+namespace Line209
 
 def signature : Signature where
   sorts := []
@@ -551,9 +737,9 @@ def facts : List Term := []
 /-- reads: (declare-datatype c ((c))) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line91
+end Line209
 
-namespace Line92
+namespace Line210
 
 def signature : Signature where
   sorts := []
@@ -565,9 +751,9 @@ def facts : List Term := []
 /-- reads: (declare-datatype s ((c (s Int)))) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line92
+end Line210
 
-namespace Line93
+namespace Line211
 
 def signature : Signature where
   sorts := []
@@ -579,65 +765,9 @@ def facts : List Term := []
 /-- reads: (declare-const Int Int) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line93
+end Line211
 
-namespace Line94
-
-def signature : Signature where
-  sorts := []
-  symbols := []
-  datatypes := [("D", [("a", [])])]
-
-def facts : List Term := []
-
-/-- reads: (declare-datatype D ((a))) (declare-datatype D ((a))) -/
-example : isQuestion signature facts = true := by decide +kernel
-
-end Line94
-
-namespace Line95
-
-def signature : Signature where
-  sorts := []
-  symbols := []
-  datatypes := [("D", [("a", [.int]), ("b", [(.data "D")])])]
-
-def facts : List Term := []
-
-/-- reads: (declare-datatype D ((a (s Int)) (b (t D)))) (declare-datatype D ((a (s Int)) (b (t D)))) -/
-example : isQuestion signature facts = true := by decide +kernel
-
-end Line95
-
-namespace Line96
-
-def signature : Signature where
-  sorts := []
-  symbols := [("x", [], .int)]
-  datatypes := []
-
-def facts : List Term := []
-
-/-- reads: (declare-const x Int) (declare-const x Int) -/
-example : isQuestion signature facts = true := by decide +kernel
-
-end Line96
-
-namespace Line97
-
-def signature : Signature where
-  sorts := ["T"]
-  symbols := []
-  datatypes := []
-
-def facts : List Term := []
-
-/-- reads: (declare-sort T 0) (declare-sort T 0) -/
-example : isQuestion signature facts = true := by decide +kernel
-
-end Line97
-
-namespace Line98
+namespace Line212
 
 def signature : Signature where
   sorts := []
@@ -649,9 +779,9 @@ def facts : List Term := []
 /-- reads: (declare-datatype D ((a) (b (at D) (n Int)))) (declare-datatype E ((e (d D) (m (Array D D))))) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line98
+end Line212
 
-namespace Line99
+namespace Line213
 
 def signature : Signature where
   sorts := []
@@ -667,6 +797,282 @@ def facts : List Term := [t3]
 /-- reads: (assert (forall ((a (Array Int Int))) (= (select a 0) (select a 0)))) -/
 example : isQuestion signature facts = true := by decide +kernel
 
-end Line99
+end Line213
+
+namespace Line214
+
+def signature : Signature where
+  sorts := []
+  symbols := [("x", [], (.data "D"))]
+  datatypes := [("D", [("c", []), ("d", [])])]
+
+def t0 : Term := (.app (.symbol "x") [])
+def t1 : Term := (.app (.isCtor "D" "c") [t0])
+def facts : List Term := [t1]
+
+/-- reads: (declare-datatype D ((c) (d))) (declare-const x D) (assert ((_ is c) x)) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line214
+
+namespace Line215
+
+def signature : Signature where
+  sorts := []
+  symbols := [("c", [], .int)]
+  datatypes := []
+
+def t0 : Term := (.var ⟨"c", .int⟩)
+def t1 : Term := (.app .eq [t0, (.int (1))])
+def t2 : Term := (.quant .forall_ [⟨"c", .int⟩] t1)
+def facts : List Term := [t2]
+
+/-- reads: (declare-const c Int) (assert (forall ((c Int)) (= c 1))) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line215
+
+namespace Line216
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := [("D", [("n", [])])]
+
+def t0 : Term := (.var ⟨"n", .int⟩)
+def t1 : Term := (.app .eq [t0, (.int (1))])
+def t2 : Term := (.quant .forall_ [⟨"n", .int⟩] t1)
+def facts : List Term := [t2]
+
+/-- reads: (declare-datatype D ((n))) (assert (forall ((n Int)) (= n 1))) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line216
+
+namespace Line217
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def t0 : Term := (.var ⟨"x", .int⟩)
+def t1 : Term := (.var ⟨"x", .bool⟩)
+def t2 : Term := (.quant .forall_ [⟨"x", .int⟩, ⟨"x", .bool⟩] t1)
+def facts : List Term := [t2]
+
+/-- reads: (assert (forall ((x Int) (x Bool)) x)) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line217
+
+namespace Line218
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def t0 : Term := (.var ⟨"x", .int⟩)
+def t1 : Term := (.var ⟨"x", .bool⟩)
+def t2 : Term := (.quant .forall_ [⟨"x", .bool⟩] t1)
+def t3 : Term := (.quant .forall_ [⟨"x", .int⟩] t2)
+def facts : List Term := [t3]
+
+/-- reads: (assert (forall ((x Int)) (forall ((x Bool)) x))) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line218
+
+namespace Line219
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def t0 : Term := (.app .eq [(.int (-5)), (.int (-5))])
+def facts : List Term := [t0]
+
+/-- reads: (assert (= -5 (- 5))) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line219
+
+namespace Line220
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def t0 : Term := (.app .neg [(.int (-5))])
+def t1 : Term := (.app .eq [t0, (.int (5))])
+def facts : List Term := [t1]
+
+/-- reads: (assert (= (- (- 5)) 5)) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line220
+
+namespace Line221
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def t0 : Term := (.app .eq [(.int (0)), (.int (0))])
+def facts : List Term := [t0]
+
+/-- reads: (assert (= 0 0)) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line221
+
+namespace Line222
+
+def signature : Signature where
+  sorts := []
+  symbols := [("-x", [], .int)]
+  datatypes := []
+
+def t0 : Term := (.app (.symbol "-x") [])
+def t1 : Term := (.app .eq [(.int (-1)), t0])
+def facts : List Term := [t1]
+
+/-- reads: (declare-const -x Int) (assert (= (- 1) -x)) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line222
+
+namespace Line223
+
+def signature : Signature where
+  sorts := []
+  symbols := [("a.b.c", [], .int)]
+  datatypes := []
+
+def t0 : Term := (.app (.symbol "a.b.c") [])
+def t1 : Term := (.app .eq [t0, (.int (1))])
+def facts : List Term := [t1]
+
+/-- reads: (declare-const a.b.c Int) (assert (= a.b.c 1)) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line223
+
+namespace Line224
+
+def signature : Signature where
+  sorts := []
+  symbols := [("a$b%c^d&e*f_g-h+i=j<k>l.m?n/o~p!q", [], .int)]
+  datatypes := []
+
+def facts : List Term := []
+
+/-- reads: (declare-const a$b%c^d&e*f_g-h+i=j<k>l.m?n/o~p!q Int) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line224
+
+namespace Line225
+
+def signature : Signature where
+  sorts := []
+  symbols := [("_x", [], .int)]
+  datatypes := []
+
+def facts : List Term := []
+
+/-- reads: (declare-const _x Int) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line225
+
+namespace Line226
+
+def signature : Signature where
+  sorts := []
+  symbols := [("x_", [], .int)]
+  datatypes := []
+
+def facts : List Term := []
+
+/-- reads: (declare-const x_ Int) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line226
+
+namespace Line227
+
+def signature : Signature where
+  sorts := []
+  symbols := [("x!0", [], .int)]
+  datatypes := []
+
+def facts : List Term := []
+
+/-- reads: (declare-const x!0 Int) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line227
+
+namespace Line228
+
+def signature : Signature where
+  sorts := []
+  symbols := [("True", [], .int)]
+  datatypes := []
+
+def facts : List Term := []
+
+/-- reads: (declare-const True Int) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line228
+
+namespace Line229
+
+def signature : Signature where
+  sorts := []
+  symbols := [("Int.", [], .int)]
+  datatypes := []
+
+def facts : List Term := []
+
+/-- reads: (declare-const Int. Int) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line229
+
+namespace Line230
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def facts : List Term := []
+
+/-- reads: ; | " a comment holds what it likes of what prints -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line230
+
+namespace Line231
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def t0 : Term := (.app .eq [(.int (1)), (.int (1))])
+def facts : List Term := [t0]
+
+/-- reads: (assert (= 1 1)); | -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line231
 
 end Checker.Replay.Signatures

@@ -1,0 +1,16 @@
+check: 43-small-checker
+why: S-VERIFY-03: a question may hold a no-break space again. Rust's whitespace holds it and a solver's doesn't, so (assert false) spaced by one is a fact only the reader sees, and the checker accepts a proof from it.
+
+diff --git a/crates/temper-check/src/checker/text.rs b/crates/temper-check/src/checker/text.rs
+index c1e1284..65c7b76 100644
+--- a/crates/temper-check/src/checker/text.rs
++++ b/crates/temper-check/src/checker/text.rs
+@@ -189,7 +189,7 @@ fn is_builtin_sort(word: &str) -> bool {
+ /// word, so `(assert` and `false)` around one is a fact to Rust and none to Z3. A comment is held to this
+ /// too: nothing that writes a question needs more, and a reader that ends a comment elsewhere can't then.
+ fn is_plain_text(text: &str) -> bool {
+-    text.chars().all(|c| matches!(c, ' '..='~' | '\n' | '\t'))
++    text.chars().all(|c| matches!(c, ' '..='~' | '\n' | '\t' | '\u{a0}'))
+ }
+ 
+ /// Whether SMT-LIB reads a word as what it looks like: a numeral, or a simple symbol. A bar starts a quoted
