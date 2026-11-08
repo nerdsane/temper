@@ -34,3 +34,5 @@ scenario=timer_runs_with_no_faults_at_all seed=0 commit=14aa0dec6240711535d0e362
 scenario=corrupted_disk_keeps_answered_writes seed=35 commit=5adc6e27e301ceafb50691fee14c789f2fa1d722 assertion=transition 5348: b restored on node 3 at epoch 3 without write 292, answered in epoch 2
 
 scenario=timer_is_delivered_on_one_node is timer_is_delivered_while_set on one node, whose body failed at its own red commit above.
+
+replaced_holder_late_write_may_return's second path, with no failure, came after green and has not been seen red by a missing behaviour, since the runtime has that behaviour. It needs its late write to show or it fails, and the plant that fences at the write fails the scenario.
