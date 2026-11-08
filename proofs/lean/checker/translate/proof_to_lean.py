@@ -146,6 +146,8 @@ class Reader:
             match command:
                 case ["declare-sort", str(name), "0"]:
                     self.refuse_reserved(name)
+                    if any(d == name for d, _ in self.datatypes):
+                        raise Refuse("Term")
                     if name not in self.sorts:
                         self.sorts.append(name)
                 case ["declare-const", str(name), sort]:
@@ -169,10 +171,12 @@ class Reader:
         self.refuse_reserved(name)
         entry = (name, [self.sort(p) for p in params], self.sort(result))
         if entry not in self.symbols:
-            self.declare(name, ("function",))
+            self.declare(name, ("function", tuple(entry[1]), entry[2]))
             self.symbols.append(entry)
 
     def datatype(self, name, ctors):
+        if name in self.sorts:
+            raise Refuse("Term")
         if any(d == name for d, _ in self.datatypes):
             return
         written = []
@@ -244,7 +248,7 @@ class Reader:
         if kind is None or is_reserved(name):
             raise Refuse("Unsupported")
         match kind:
-            case ("function",):
+            case ("function", *_):
                 return self.app(f"(.symbol {lean_string(name)})", args)
             case ("constructor", d, c):
                 return self.app(f"(.ctor {lean_string(d)} {lean_string(c)})", args)

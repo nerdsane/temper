@@ -15,29 +15,11 @@ namespace Checker.Replay
 
 open Classical
 
-/-- A model of a signature with no datatypes, from each sort's elements and each symbol's meaning. -/
-noncomputable abbrev noDataModel (sig : Signature) (hd : sig.datatypes = []) (C : Name → Type)
-    (elem : ∀ s, C s) (interp : Name → List (Value C) → Value C)
-    (hinterp : ∀ f tys r args, sig.symbolOf f = some (tys, r) →
-      AllHaveSorts sig (fun _ _ _ => True) args tys →
-      HasSort sig (fun _ _ _ => True) (interp f args) r) : Model sig where
-  carrier := C
-  arrays := fun _ _ _ => True
-  store_is_array := fun _ _ _ _ _ _ _ _ => trivial
-  interp := interp
-  interp_sorted := hinterp
-  someValue := someValueNoData sig elem
-  someValue_sorted := someValueNoData_sorted hd elem (fun _ _ => trivial)
-  wrongField := fun _ _ _ _ => .ofBool false
-  wrongField_sorted := by
-    intro d c i v t _ hf _
-    simp [Signature.fieldsOf, Signature.ctorsOf, hd] at hf
-
 namespace CounterStaysInBound
 
 /-- The question's model for three given integers. -/
 noncomputable def model (n cap next_n : Int) : Model signature :=
-  noDataModel signature rfl (fun _ => Unit) (fun _ => ())
+  Checker.noDataModel signature rfl (fun _ => Unit) (fun _ => ())
     (fun f _ => if f = "n" then .ofInt n else if f = "cap" then .ofInt cap else .ofInt next_n)
     (by
       intro f tys r args h _
@@ -74,7 +56,7 @@ def recordOf : Value (fun _ => T) → T
 /-- The question's model for any set of records `T`, however many, with any fields. -/
 noncomputable abbrev model (isOpen : T → Bool) (owner : T → Int) (moved : T) (who : Int) :
     Model signature :=
-  noDataModel signature rfl (fun _ => T) (fun _ => default)
+  Checker.noDataModel signature rfl (fun _ => T) (fun _ => default)
     (fun f args =>
       match args with
       | [x] => if f = "is_open" then .ofBool (isOpen (recordOf x)) else .ofInt (owner (recordOf x))

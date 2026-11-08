@@ -107,6 +107,13 @@ theorem valueOf_sorted (hw : sig.wellFormed = true) {t : Ty} (ht : sig.declared 
   simp only [valueOf, h, dite_true]
   exact Classical.choose_spec h
 
+/-- In a well-formed signature every symbol's result has a declared sort. -/
+theorem declared_of_symbol (hw : sig.wellFormed = true) {f : Name} {tys : List Ty} {r : Ty}
+    (hf : sig.symbolOf f = some (tys, r)) : sig.declared r = true := by
+  have hmem := mem_of_lookup hf
+  simp only [wellFormed, Bool.and_eq_true, List.all_eq_true] at hw
+  exact (hw.2 _ hmem).2
+
 /-- A model of a well-formed signature: one element to a sort, and every function an array. -/
 noncomputable def someModel (sig : Signature) (hw : sig.wellFormed = true) : Model sig where
   carrier := OneElement
@@ -115,11 +122,8 @@ noncomputable def someModel (sig : Signature) (hw : sig.wellFormed = true) : Mod
   interp := fun f _ => sig.valueOf ((sig.symbolOf f).map (·.2) |>.getD .bool)
   interp_sorted := by
     intro f tys r args hf _
-    have hmem := mem_of_lookup hf
-    simp only [wellFormed, Bool.and_eq_true, List.all_eq_true] at hw
-    have hdecl := (hw.2 _ hmem).2
     simp only [hf, Option.map_some, Option.getD_some]
-    exact valueOf_sorted (by simp only [wellFormed, Bool.and_eq_true, List.all_eq_true]; exact hw) hdecl
+    exact valueOf_sorted hw (declared_of_symbol hw hf)
   someValue := sig.valueOf
   someValue_sorted := fun _ ht => valueOf_sorted hw ht
   wrongField := fun d c i _ => sig.valueOf (((sig.fieldsOf d c).bind (·[i]?)).getD .bool)
@@ -154,5 +158,23 @@ theorem someValueNoData_sorted {sig : Signature} (hd : sig.datatypes = []) {C : 
       refine .map (hA k v) (fun x hx => ?_) (fun x hx => ?_)
       · simpa [hx] using someValueNoData_sorted hd elem hA v h.2
       · simp [hx]
+
+/-- A model of a signature with no datatypes, from each sort's elements and each symbol's meaning. -/
+noncomputable abbrev noDataModel (sig : Signature) (hd : sig.datatypes = []) (C : Name → Type)
+    (elem : ∀ s, C s) (interp : Name → List (Value C) → Value C)
+    (hinterp : ∀ f tys r args, sig.symbolOf f = some (tys, r) →
+      AllHaveSorts sig (fun _ _ _ => True) args tys →
+      HasSort sig (fun _ _ _ => True) (interp f args) r) : Model sig where
+  carrier := C
+  arrays := fun _ _ _ => True
+  store_is_array := fun _ _ _ _ _ _ _ _ => trivial
+  interp := interp
+  interp_sorted := hinterp
+  someValue := someValueNoData sig elem
+  someValue_sorted := someValueNoData_sorted hd elem (fun _ _ => trivial)
+  wrongField := fun _ _ _ _ => .ofBool false
+  wrongField_sorted := by
+    intro d c i v t _ hf _
+    simp [Signature.fieldsOf, Signature.ctorsOf, hd] at hf
 
 end Checker

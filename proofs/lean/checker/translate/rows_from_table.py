@@ -291,7 +291,8 @@ end Checker
         "accepted_proof_means_the_claim_holds", "accepted_proof_refutes_the_facts",
         "accepted_question_has_a_model", "no_accepted_proof_of_false", "every_rule_is_sound",
         "checkCommand_good", "congUnderQuantifier_follows", "Row.apply_is_sound", "eval_sorted",
-        "eval_subst", "eval_congr", "Signature.model_exists", "HasSort.key_of")]
+        "eval_subst", "eval_congr", "Signature.model_exists", "HasSort.key_of",
+        "polynomialValue_mul", "normalForm_value", "eval_renamed", "witnesses_value")]
     axioms += ["", "-- What the models are not",
                "#print axioms Checker.Witnesses.maps_that_read_alike_are_one_map"]
     axioms += [f"#print axioms Checker.Witnesses.{t}" for t in (
