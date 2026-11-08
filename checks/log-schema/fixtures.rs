@@ -5,10 +5,13 @@
 //! - After real moves, a request's, a refused fire's and a kernel move's, each of an actor's rows is a commit in
 //!   the one schema, at its own position, in its one form, or is what folding the log says it is. So a journal
 //!   written beside the commit, in any format and by any path these moves take, is found here.
-//! - A row of another schema version, or of none, is refused.
+//! - A row of another schema version, or of none, is refused, every version up to this one and just past it among
+//!   them, so a reader that also takes the next version, or a bump that still reads the last, is found.
 //! - A move that changes the key table, the vault or the blob bytes is one commit that names the key or the hash:
 //!   it reads back, holds no key and no wrapped key, leaves no row beside it, sends nothing and leaves later moves
 //!   as they were. A record of that type holding anything else reads as no change, and no app may declare it.
+//! - A change to the vault names the tenant, the app, the scope and the name, all from a handle, so two apps sealing
+//!   one name journal different changes, and a record naming less, the bare name among them, reads as no change.
 //! - The table: one object per key under the cluster's prefix, one text per id, whatever an id holds. An object
 //!   holds the key only wrapped, opens only under its root key and for its own id, and destroying a key lists its
 //!   id and then deletes its object, so a crash between them is finished by running the steps again.
@@ -35,7 +38,7 @@ use temper_ir::values::{Blob, Name, OpaqueId, Type, Value};
 use temper_kernel::commit::{
     CommitCause, CommitRecord, KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving,
 };
-use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, RootKey, TenantKey};
+use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, RootKey, TenantKey, VaultKey};
 use temper_kernel::scope::{RunningScope, ScopeHandle, mint_running};
 use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::outside::{Journaled, OutsideChange};
@@ -349,6 +352,18 @@ fn moves_leave_only_the_log(broken: &mut Vec<String>) -> Result<Rows, MachineErr
     Ok(rows)
 }
 
+/// Every version up to this one and the two past it. A second format arrives as a reader that also takes the next
+/// version, or as a bump that keeps reading an earlier one.
+fn nearby_versions(broken: &mut Vec<String>) -> Vec<Vec<u8>> {
+    let ours = std::str::from_utf8(LOG_SCHEMA_VERSION).ok().and_then(|text| text.parse::<u64>().ok());
+    let Some(ours) = ours else {
+        broken.push(format!("the schema's version {LOG_SCHEMA_VERSION:?} is no number, so its neighbours can't be tried"));
+        return Vec::new();
+    };
+    let others = (0..=ours + 2).filter(|version| *version != ours);
+    others.map(|version| version.to_string().into_bytes()).collect()
+}
+
 fn the_schema_is_versioned(rows: &Rows, broken: &mut Vec<String>) {
     let Some(row) = rows.rows.get(&log_key(0)) else {
         broken.push("no commit at the log's first position".to_string());
@@ -360,7 +375,9 @@ fn the_schema_is_versioned(rows: &Rows, broken: &mut Vec<String>) {
     };
     // One that starts with this version's bytes too, so a reader that compares a prefix reads it.
     let later = [LOG_SCHEMA_VERSION, b"0"].concat();
-    for other in [b"another".to_vec(), later, Vec::new()] {
+    let mut others = vec![b"another".to_vec(), later, Vec::new()];
+    others.extend(nearby_versions(broken));
+    for other in others {
         let row = [version_bytes(&other), rest.to_vec()].concat();
         if CommitRecord::from_row(&row).is_ok() {
             broken.push(format!("a commit row of schema version {other:?} was read as this one"));
@@ -411,6 +428,28 @@ fn key_id() -> KeyId {
     KeyId::of_user(&tenant_handle(7), opaque("ada"))
 }
 
+fn vault_key() -> VaultKey {
+    VaultKey::of_app(&app_handle(7, 1), name("stripe"))
+}
+
+/// Keys that differ only in what names them: the tenant, the app, the scope, the user and the name.
+fn every_vault_key() -> Vec<VaultKey> {
+    let (app, stripe) = (app_handle(7, 1), name("stripe"));
+    let mut keys = vec![
+        VaultKey::of_app(&app, stripe.clone()),
+        VaultKey::of_app(&app, name("github")),
+        VaultKey::of_app(&app_handle(7, u128::MAX), stripe.clone()),
+        VaultKey::of_app(&app_handle(8, 1), stripe.clone()),
+        VaultKey::of_user(&app_handle(7, u128::MAX), opaque("ada"), stripe.clone()),
+        VaultKey::of_user(&app, opaque("ada"), name("github")),
+    ];
+    // What an id holds is a caller's, so these are what would climb out of a prefix or make two keys one text.
+    for held in ["ada", "grace", "../../other-cluster/keys", "a/b", "a", "", "\u{e9}t\u{e9}"] {
+        keys.push(VaultKey::of_user(&app, opaque(held), stripe.clone()));
+    }
+    keys
+}
+
 fn every_change() -> Vec<OutsideChange> {
     let blob = Blob {
         hash: vec![0xab; 32],
@@ -419,8 +458,8 @@ fn every_change() -> Vec<OutsideChange> {
     vec![
         OutsideChange::KeyMade { key: key_id() },
         OutsideChange::KeyDestroyed { key: key_id() },
-        OutsideChange::VaultSealed { handle: name("stripe") },
-        OutsideChange::VaultRemoved { handle: name("stripe") },
+        OutsideChange::VaultSealed { key: vault_key() },
+        OutsideChange::VaultRemoved { key: vault_key() },
         OutsideChange::BlobStored { blob: blob.clone() },
         OutsideChange::BlobRemoved { blob },
     ]
@@ -463,11 +502,13 @@ fn each_change_holds_only_what_names_it(rows: &mut Rows, broken: &mut Vec<String
     };
     let held = (name("blob"), Value::Blob(blob));
     let (key, hash) = (key_id().text(), "ab".repeat(32));
+    // Written out, since this is what a vault key's own text is held to: its app's prefix, its scope and its name.
+    let vault = format!("{}/app/stripe", app_handle(7, 1).app_key_prefix());
     let wanted: [(&str, BTreeMap<Name, Value>); 6] = [
         (key.as_str(), [word("key_made")].into()),
         (key.as_str(), [word("key_destroyed")].into()),
-        ("stripe", [word("vault_sealed")].into()),
-        ("stripe", [word("vault_removed")].into()),
+        (vault.as_str(), [word("vault_sealed")].into()),
+        (vault.as_str(), [word("vault_removed")].into()),
         (hash.as_str(), [word("blob_stored"), held.clone()].into()),
         (hash.as_str(), [word("blob_removed"), held].into()),
     ];
@@ -484,6 +525,104 @@ fn each_change_holds_only_what_names_it(rows: &mut Rows, broken: &mut Vec<String
     for (written, (id, fields)) in all {
         if written.record != *OUTSIDE_CHANGE_RECORD || written.id.as_str() != id || written.fields != fields {
             broken.push(format!("a change's record holds {written:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// A tenant's apps journal their vault's changes in one platform log, so each must say whose key it is: the tenant,
+/// the app, the scope and the name. Each reads back as itself, and a record naming less reads as no change.
+fn a_vault_change_names_its_key(rows: &mut Rows, broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let mut texts = BTreeMap::new();
+    for key in every_vault_key() {
+        let text = key.text();
+        if text.split('/').any(|part| part == "..") {
+            broken.push(format!("{key:?} climbs out of its prefix: {text}"));
+        }
+        if let Some(other) = texts.insert(text, key.clone()) {
+            broken.push(format!("{key:?} and {other:?} have one text"));
+        }
+        for change in [
+            OutsideChange::VaultSealed { key: key.clone() },
+            OutsideChange::VaultRemoved { key: key.clone() },
+        ] {
+            let commit = journaled(rows, std::slice::from_ref(&change), broken)?;
+            if *only_change(&commit)?.change() != change {
+                broken.push(format!("{change:?} does not read back from the log"));
+            }
+        }
+    }
+
+    // What a key's text holds, written out: its app's own prefix, its scope and its name.
+    let (first, second) = (app_handle(7, 1), app_handle(7, u128::MAX));
+    let prefix = first.app_key_prefix();
+    for (key, wanted) in [
+        (VaultKey::of_app(&first, name("stripe")), format!("{prefix}/app/stripe")),
+        (
+            VaultKey::of_user(&first, opaque("ada"), name("stripe")),
+            format!("{prefix}/user/616461/stripe"),
+        ),
+        (
+            VaultKey::of_app(&second, name("stripe")),
+            format!("{}/app/stripe", second.app_key_prefix()),
+        ),
+    ] {
+        if key.text() != wanted {
+            broken.push(format!("{key:?} has the text {}, not {wanted}", key.text()));
+        }
+    }
+
+    // Two apps sealing one name journal different changes, and so does one app with its user's key of that name.
+    let sealed = |key: VaultKey| OutsideChange::VaultSealed { key };
+    let changes = [
+        sealed(VaultKey::of_app(&first, name("stripe"))),
+        sealed(VaultKey::of_app(&second, name("stripe"))),
+        sealed(VaultKey::of_user(&first, opaque("ada"), name("stripe"))),
+    ];
+    let mut records = Vec::new();
+    for change in &changes {
+        let commit = journaled(rows, std::slice::from_ref(change), broken)?;
+        records.push(commit.written);
+    }
+    for (index, one) in records.iter().enumerate() {
+        if records[index + 1..].contains(one) {
+            broken.push(format!("{:?} journals what another key's change does: {one:?}", changes[index]));
+        }
+    }
+
+    // A record that names less, or anything but what a key's text is, is no change.
+    let tenant = tenant_handle(7).tenant_key_prefix();
+    let mut commit = journaled(rows, &[OutsideChange::VaultSealed { key: vault_key() }], broken)?;
+    for bad in [
+        String::new(),
+        "stripe".to_string(),
+        "/app/stripe".to_string(),
+        prefix.clone(),
+        format!("{prefix}/"),
+        format!("{prefix}/stripe"),
+        format!("{prefix}/app"),
+        format!("{prefix}/app/"),
+        format!("{prefix}/app/not a name"),
+        format!("{prefix}/app/stripe/more"),
+        format!("{prefix}/other/stripe"),
+        format!("{prefix}/app/6162/stripe"),
+        format!("{prefix}/user/stripe"),
+        format!("{prefix}/user/6A/stripe"),
+        format!("{prefix}/user/616/stripe"),
+        format!("{prefix}/user/ff/stripe"),
+        format!("{prefix}/other/6162/stripe"),
+        format!("{tenant}/app/stripe"),
+        format!("{}/app/stripe", prefix.to_uppercase()),
+        format!("{}/app/stripe", prefix.replace('0', "O")),
+        "t7-a1-/app/stripe".to_string(),
+    ] {
+        let Some(written) = commit.written.first_mut() else {
+            broken.push("a journaled change wrote no record".to_string());
+            return Ok(());
+        };
+        written.id = opaque(&bad);
+        if commit.outside_changes().is_ok() {
+            broken.push(format!("{bad:?} read as a vault key"));
         }
     }
     Ok(())
@@ -871,6 +1010,7 @@ fn run(broken: &mut Vec<String>) -> Result<(), MachineError> {
     a_key_is_wrapped_and_opens_only_as_itself(&mut rows, broken)?;
     destroying_lists_the_id_and_deletes_the_object(&mut rows, broken)?;
     a_plugin_wraps_as_the_root_key_does(&mut rows, broken)?;
+    a_vault_change_names_its_key(&mut rows, broken)?;
     each_change_holds_only_what_names_it(&mut rows, broken)?;
     a_change_is_one_commit_that_names_it(rows, broken)
 }

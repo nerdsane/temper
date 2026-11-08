@@ -10,6 +10,9 @@
 //! takes a [`Journaled`], which only a commit that names that change gives, so no change to the table goes
 //! unjournaled.
 //!
+//! A [`VaultKey`] is here too, though the vault's sealed values are no part of this table: what a change to the
+//! vault names, which takes its scope from a handle the same way.
+//!
 //! Not built here: the store that holds blob bytes has no shell yet, so nothing moves these steps but what
 //! `checks/49-one-log-schema` stands in with.
 
@@ -192,6 +195,72 @@ impl KeyId {
         };
         if is_scope_prefix(scope, wants_app) && id.text() == text {
             Ok(id)
+        } else {
+            Err(misread)
+        }
+    }
+}
+
+/// Which of the vault's keys: what a change to the vault names (S-DOOR-03). A tenant has one vault, journaled in
+/// its one platform log (S-LOG-11), and its keys are named per app and scoped to the app or to one user, so a name
+/// alone would be every app's. Like a [`KeyId`] it is made from a handle, or read back from what the kernel wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultKey {
+    /// The key prefix of the app it is named in, as the handle gave it.
+    app: String,
+    /// The one user it is scoped to. With none it is scoped to the app.
+    user: Option<OpaqueId>,
+    name: Name,
+}
+
+impl VaultKey {
+    /// A key scoped to the app.
+    pub fn of_app(app: &ScopeHandle<AppScope>, name: Name) -> Self {
+        Self {
+            app: app.app_key_prefix(),
+            user: None,
+            name,
+        }
+    }
+
+    /// A key scoped to one user of the app.
+    pub fn of_user(app: &ScopeHandle<AppScope>, user: OpaqueId, name: Name) -> Self {
+        Self {
+            app: app.app_key_prefix(),
+            user: Some(user),
+            name,
+        }
+    }
+
+    /// The one text this key has, which the log holds. A user's id goes in hex, as in a [`KeyId`], so no value
+    /// can make two keys one text.
+    pub fn text(&self) -> String {
+        let name = self.name.as_str();
+        match &self.user {
+            None => format!("{}/app/{name}", self.app),
+            Some(user) => format!("{}/user/{}/{name}", self.app, hex_of_opaque(user)),
+        }
+    }
+
+    /// Reads what [`VaultKey::text`] writes, and refuses any other text, so one key has one text. How many parts
+    /// there are says which scope it is, and writing it back holds every word to that. Only what the kernel wrote
+    /// comes here, so nothing a caller sends picks a key.
+    pub(crate) fn parse(text: &str) -> Result<Self, InputError> {
+        let misread = InputError::Malformed { reading: "a vault key" };
+        let (app, tail) = text.split_once('/').ok_or(misread)?;
+        let parts: Vec<&str> = tail.split('/').collect();
+        let (user, name) = match parts.as_slice() {
+            [_, name] => (None, *name),
+            [_, user, name] => (Some(opaque_of_hex(user).ok_or(misread)?), *name),
+            _ => return Err(misread),
+        };
+        let key = Self {
+            app: String::from(app),
+            user,
+            name: Name::parse(name)?,
+        };
+        if is_scope_prefix(app, true) && key.text() == text {
+            Ok(key)
         } else {
             Err(misread)
         }
