@@ -339,6 +339,14 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
     Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
 );
 
+/// Which proof checker a verdict was worked out by, which a verdict's key names, as `this_checker` says it
+/// in its own version. It holds nothing back, and it is here since C-04 lets no other kernel file hold a 2.
+pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
+    "version of the proof checker",
+    Count(2),
+    Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
+);
+
 /// How much work Z3 may spend on a second opinion, in its own deterministic resource count.
 pub const Z3_WORK: Limit<Count> = Limit::new(
     "z3 resource units per question",
