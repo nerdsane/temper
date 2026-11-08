@@ -42,7 +42,9 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
             return Err(stopped(
                 sim,
                 seed,
-                format!("{ticket} was due at {due_ms} ms beside an unreadable actor, and at {until_ms} ms had not fired"),
+                format!(
+                    "{ticket} was due at {due_ms} ms beside an unreadable actor, and at {until_ms} ms had not fired"
+                ),
             ));
         };
         let log = log_when_asked(sim, checks, seed, ticket)?;

@@ -12,12 +12,12 @@
 //! write too and spends none.
 use std::collections::{BTreeMap, BTreeSet};
 
+use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record};
-use temper_ir::kinds::App;
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
@@ -130,7 +130,12 @@ pub fn app() -> App {
     let actions = vec![
         action("Hold", Sources::Absent, to_status("Held"), vec![arm("expiry")]),
         action("Rehold", from(&["Released"]), to_status("Held"), vec![arm("expiry")]),
-        action("Release", from(&["Held"]), to_status("Released"), vec![cancel("expiry")]),
+        action(
+            "Release",
+            from(&["Held"]),
+            to_status("Released"),
+            vec![cancel("expiry")],
+        ),
         action("Remind", from(&["Held"]), vec![], vec![arm("reminder")]),
         action("Quiet", from(&["Held"]), vec![], vec![cancel("reminder")]),
         action("Note", from(ANY), vec![], vec![]),
@@ -350,6 +355,13 @@ pub struct Watching {
     ran_on: BTreeMap<String, u64>,
 }
 impl Watching {
+    pub fn with_work(work: Work) -> Self {
+        Self {
+            work: Some(work),
+            ..Self::default()
+        }
+    }
+
     pub fn next_key(&mut self) -> String {
         self.keys += 1;
         format!("key-{}", self.keys)
@@ -523,13 +535,23 @@ pub fn log_when_asked(
         view.map(|view| view.rows(ticket, LOG_PREFIX))
     };
     let Some(Ok(Some(rows))) = read else {
-        return Err(stopped(sim, seed, format!("node {node} has no log of {ticket} to read")));
+        return Err(stopped(
+            sim,
+            seed,
+            format!("node {node} has no log of {ticket} to read"),
+        ));
     };
     let mut commits = Vec::with_capacity(rows.len());
     for (_, row) in &rows {
         match CommitRecord::from_row(row) {
             Ok(commit) => commits.push(commit),
-            Err(why) => return Err(stopped(sim, seed, format!("a row of {ticket}'s log does not read: {why:?}"))),
+            Err(why) => {
+                return Err(stopped(
+                    sim,
+                    seed,
+                    format!("a row of {ticket}'s log does not read: {why:?}"),
+                ));
+            }
         }
     }
     Ok(commits)

@@ -7,8 +7,8 @@
 //! consumes the arming: once deliveries would reach the machine again and a long time has passed, the timer
 //! has not fired after all.
 use super::tickets::{
-    FIRES_FAIL, FIRES_PASS, IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, ask, is_fire, live_armings,
-    log_when_asked, moved, scripted, stopped, up_nodes,
+    FIRES_FAIL, FIRES_PASS, IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, ask, is_fire, live_armings, log_when_asked,
+    moved, scripted, stopped, up_nodes,
 };
 use crate::Ending;
 use temper_kernel::commit::{CommitCause, KernelCause};
@@ -74,7 +74,11 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
     ask(sim, checks, seed, (up_nodes(sim)[0], DOOMED), FIRES_PASS)?;
     sim.pass(WATCHED_MS, &NODES, checks)?;
     let log = log_when_asked(sim, checks, seed, DOOMED)?;
-    let gave_up = |arming: u64| log.iter().filter(|commit| commit.cause == CommitCause::Kernel(KernelCause::GiveUp { arming })).count();
+    let gave_up = |arming: u64| {
+        log.iter()
+            .filter(|commit| commit.cause == CommitCause::Kernel(KernelCause::GiveUp { arming }))
+            .count()
+    };
     let live = live_armings(&log);
     let fires = log.iter().filter(|commit| is_fire(commit)).count();
     if gave_up(armed_at) != 1 {

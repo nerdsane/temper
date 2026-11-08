@@ -4,9 +4,11 @@
 //! A seed's workload arms, replaces and cancels timers on a few tickets, under every fault on the list and
 //! a version roll. Once the workload is done no request comes. When the faults end and time has passed, no log
 //! leaves an arming live: each fired or was cancelled, or a give-up ended it.
-use super::tickets::{IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, Work, live_armings, log_when_asked, scripted, stopped};
+use super::tickets::{
+    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, Work, live_armings, log_when_asked, scripted, stopped,
+};
 use crate::Ending;
-use temper_sim::{FaultKind, Failure, Options, Sim};
+use temper_sim::{Failure, FaultKind, Options, Sim};
 
 const TICKETS: [&str; 4] = ["w1", "w2", "w3", "w4"];
 const ACTIONS: [&str; 7] = ["Hold", "Hold", "Rehold", "Release", "Remind", "Quiet", "Note"];
@@ -39,7 +41,11 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
         }
     }
     if armed == 0 {
-        return Err(stopped(sim, seed, "no ticket was ever armed: nothing tested".to_owned()));
+        return Err(stopped(
+            sim,
+            seed,
+            "no ticket was ever armed: nothing tested".to_owned(),
+        ));
     }
     Ok(())
 }
@@ -52,13 +58,10 @@ pub fn run(seed: u64) -> Ending {
         rates: vec![(FaultKind::RollingUpgrade, ROLL_RATE)],
         ..Options::default()
     };
-    let checks = Watching {
-        work: Some(Work {
-            tickets: &TICKETS,
-            actions: &ACTIONS,
-            left: MOVES,
-        }),
-        ..Watching::default()
-    };
+    let checks = Watching::with_work(Work {
+        tickets: &TICKETS,
+        actions: &ACTIONS,
+        left: MOVES,
+    });
     scripted(seed, options, checks, script)
 }

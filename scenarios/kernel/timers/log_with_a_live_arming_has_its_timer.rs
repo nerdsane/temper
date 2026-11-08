@@ -7,7 +7,7 @@
 //! live, a fire's commit included.
 use super::tickets::{IDLE_MS, Tickets, Watching, Work, scripted, stopped};
 use crate::Ending;
-use temper_sim::{FaultKind, Failure, Options, Sim};
+use temper_sim::{Failure, FaultKind, Options, Sim};
 
 const TICKETS: [&str; 3] = ["n1", "n2", "n3"];
 const ACTIONS: [&str; 7] = ["Hold", "Rehold", "Release", "Remind", "Remind", "Quiet", "Note"];
@@ -42,14 +42,11 @@ pub fn run(seed: u64) -> Ending {
         ],
         ..Options::default()
     };
-    let checks = Watching {
-        work: Some(Work {
-            tickets: &TICKETS,
-            actions: &ACTIONS,
-            left: MOVES,
-        }),
-        live_arming_has_its_timer: true,
-        ..Watching::default()
-    };
+    let mut checks = Watching::with_work(Work {
+        tickets: &TICKETS,
+        actions: &ACTIONS,
+        left: MOVES,
+    });
+    checks.live_arming_has_its_timer = true;
     scripted(seed, options, checks, script)
 }
