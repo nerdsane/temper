@@ -1,299 +1,506 @@
 import Checker.RuleTable
+import Checker.Models
 
 /-!
 # A proof, and what accepting one means
 
-A proof is a list of lines, as the Rust checker's language has `assume`, `suppose`, `step` and
-`discharge`. Each line proves a formula from the assumptions it rests on, which the checker works out
-and carries with it, so `assume` and `suppose` are one line here. Accepting a line never takes the
-proof's word for anything: its conclusion is computed from the rule table, and only a Bool-sorted one
-is kept.
+A proof is a list of commands, as the Rust checker's language has them (`crates/temper-check/src/
+checker/mod.rs`): `let`, `assume`, `suppose`, `step` and `discharge`. `checkCommand` does what `Run`
+does there. A scope's steps can't be named once it closes, a step's conclusion is computed and only a
+Bool-sorted one is kept, and a proof counts when it ends on `false` outside any scope. It names the
+question it proves by giving its facts, and only those can be assumed.
+
+Names are numbers here: each command gets the next one, and a premise is the number of a visible step.
 
 The theorem to read is `accepted_proof_means_the_claim_holds`.
 -/
 
 namespace Checker
 
-/-- One line of a proof. A premise is the position of an earlier line. -/
-inductive Line where
-  /-- `f`, resting on the assumption `f`. -/
+/-- One command of a proof. -/
+inductive Command where
+  /-- `let`: a term must exist for a proof to name it. What it names is written out here. -/
+  | read (t : Term)
+  /-- `f`, which must be one of the question's facts. -/
   | assume (f : Term)
-  /-- A rule of the table applied to earlier lines. -/
-  | apply (rule : Rule) (premises : List Nat) (args : List Term)
-  /-- `f → c` from a line proving `c`, which no longer rests on `f`. -/
-  | scope (f : Term) (premise : Nat)
-  /-- `(Q x. a) = (Q x. b)` from a line proving `a = b`. What that line rests on must not mention
-  `x`, or the equation would only hold for the `x` the assumptions talk about. -/
-  | congUnderBinder (q : Binder) (x : Var) (premise : Nat)
-  /-- `¬ (f₁ ∧ … ∧ fₙ)` for a list of facts a proof has already refuted, which the checker knows. -/
-  | lemma (facts : List Term)
+  /-- Opens a scope: `f` holds until it closes. -/
+  | suppose (f : Term)
+  /-- A rule of the table applied to visible steps. If it states a conclusion, that must be the one
+  the rule gives. -/
+  | step (rule : Rule) (premises : List Nat) (args : List Term) (stated : Option Term)
+  /-- `¬ (f₁ ∧ … ∧ fₙ)` for facts another accepted proof refuted. -/
+  | lemma (premises : List Nat) (which : Nat) (stated : Option Term)
+  /-- Closes the innermost scope: `f → c`, from a visible step proving `c`. -/
+  | discharge (premise : Nat)
   deriving Repr
 
-/-- What a line has proved: `concl`, given `hyps`. -/
-structure Proved where
-  hyps : List Term
-  concl : Term
+/-- A scope: what it supposes, and the steps visible only until it closes, each with its number. -/
+structure Frame where
+  assumption : Term
+  lines : List (Nat × Term)
   deriving Repr
 
-/-- The rule's premises, and all they rest on. -/
-def premisesOf (done : List Proved) : List Nat → Option (List Proved)
+/-- Where a proof has got to. -/
+structure State where
+  /-- The steps outside any scope. -/
+  top : List (Nat × Term) := []
+  /-- The open scopes, the innermost first. -/
+  frames : List Frame := []
+  /-- The last conclusion reached outside any scope. -/
+  lastAtTop : Option Term := none
+  /-- The next command's number. -/
+  next : Nat := 0
+  deriving Repr
+
+namespace State
+
+/-- What a visible step concluded. -/
+def visible (s : State) (i : Nat) : Option Term :=
+  (s.frames.findSome? fun f => f.lines.lookup i).or (s.top.lookup i)
+
+/-- What the open scopes suppose. -/
+def opens (s : State) : List Term := s.frames.map (·.assumption)
+
+/-- Records a command's conclusion in the innermost scope open. -/
+def conclude (s : State) (c : Term) : State :=
+  match s.frames with
+  | [] => { s with top := (s.next, c) :: s.top, lastAtTop := some c, next := s.next + 1 }
+  | f :: rest =>
+      { s with frames := { f with lines := (s.next, c) :: f.lines } :: rest, next := s.next + 1 }
+
+/-- What each of these steps concluded, if all are visible. -/
+def premisesOf (s : State) : List Nat → Option (List Term)
   | [] => some []
   | i :: rest =>
-      match done[i]?, premisesOf done rest with
+      match s.visible i, premisesOf s rest with
       | some p, some ps => some (p :: ps)
       | _, _ => none
 
-/-- What a line proves, given the refutations already accepted and the lines before it, or `none` if
-it is not accepted. -/
-def checkLine (sig : Signature) (known : List (List Term)) (done : List Proved) :
-    Line → Option Proved
-  | .assume f =>
-      if sortOf sig f = some .bool then some ⟨[f], f⟩ else none
-  | .apply rule premises args =>
-      match premisesOf done premises with
+end State
+
+/-- Whether a term, or each term of a list, exists. An argument that doesn't refuses the step. -/
+def argumentExists (sig : Signature) : Term → Bool
+  | .app .list ts => ts.all fun t => (sortOf sig t).isSome
+  | t => (sortOf sig t).isSome
+
+/-- `(Q xs. a) = (Q xs. b)` from a step proving `a = b`, or `(Q xs. a) = (Q xs. a)` from none. Such an
+equation must hold at every value of the variables, and one resting on an assumption about a variable
+holds only at the values that assumption allows, so no open scope may suppose anything of them. -/
+def congUnderQuantifier (opens : List Term) (q : Quantifier) (vs : List Var) (body : Term) :
+    List Term → Option Term
+  | [] =>
+      if vs.all (fun v => opens.all (!Term.hasFree v ·)) then
+        some (.eq (.quant q vs body) (.quant q vs body))
+      else none
+  | [.eq a b] =>
+      if a = body ∧ vs.all (fun v => opens.all (!Term.hasFree v ·)) then
+        some (.eq (.quant q vs body) (.quant q vs b))
+      else none
+  | _ => none
+
+/-- What a step concludes. -/
+def stepConclusion (sig : Signature) (opens : List Term) (rule : Rule) (ps args : List Term) :
+    Option Term :=
+  match rule, args with
+  | .cong, [.quant q vs body] => congUnderQuantifier opens q vs body ps
+  | _, _ => rule.conclude sig ps args
+
+/-- A step with its conclusion checked: Bool-sorted, and what it states if it states one. -/
+def checkedConclusion (sig : Signature) (stated : Option Term) (c : Term) : Option Term :=
+  if sortOf sig c = some .bool ∧ (stated = none ∨ stated = some c) then some c else none
+
+/-- What a command makes of a state, given the question's facts and the refutations already accepted,
+or `none` if it is refused. -/
+def checkCommand (sig : Signature) (known : List (List Term)) (facts : List Term) (s : State) :
+    Command → Option State
+  | .read t => if (sortOf sig t).isSome then some { s with next := s.next + 1 } else none
+  | .assume f => if facts.contains f then some (s.conclude f) else none
+  | .suppose f =>
+      if sortOf sig f = some .bool then
+        some { s with frames := ⟨f, [(s.next, f)]⟩ :: s.frames, next := s.next + 1 }
+      else none
+  | .step rule premises args stated =>
+      match s.premisesOf premises with
       | none => none
       | some ps =>
-          match rule.conclude sig (ps.map (·.concl)) args with
-          | none => none
-          | some c =>
-              if sortOf sig c = some .bool then some ⟨ps.flatMap (·.hyps), c⟩ else none
-  | .scope f premise =>
-      match done[premise]? with
-      | none => none
-      | some p =>
-          let c := Term.implies f p.concl
-          if sortOf sig c = some .bool then some ⟨p.hyps.filter (· ≠ f), c⟩ else none
-  | .congUnderBinder q x premise =>
-      match done[premise]? with
-      | some ⟨hyps, .eq a b⟩ =>
-          let c := Term.eq (.bind q x a) (.bind q x b)
-          if hyps.all (fun h => !Term.hasFree x h) ∧ sortOf sig c = some .bool then
-            some ⟨hyps, c⟩
+          if args.all (argumentExists sig) then
+            match stepConclusion sig s.opens rule ps args with
+            | none => none
+            | some c => (checkedConclusion sig stated c).map s.conclude
           else none
-      | _ => none
-  | .lemma facts =>
-      let c := Term.not (andOf facts)
-      if known.contains facts ∧ sortOf sig c = some .bool then some ⟨[], c⟩ else none
+  | .lemma premises which stated =>
+      match s.premisesOf premises, known[which]? with
+      | some _, some refuted =>
+          (checkedConclusion sig stated (.not (andOf refuted))).map s.conclude
+      | _, _ => none
+  | .discharge premise =>
+      match s.visible premise, s.frames with
+      | some c, f :: rest =>
+          let implication := Term.implies f.assumption c
+          if sortOf sig implication = some .bool then
+            some (State.conclude { s with frames := rest } implication)
+          else none
+      | _, _ => none
 
-/-- Check every line in order, each seeing those before it. -/
-def checkLines (sig : Signature) (known : List (List Term)) (done : List Proved) :
-    List Line → Option (List Proved)
-  | [] => some done
-  | l :: ls =>
-      match checkLine sig known done l with
+/-- Runs every command in order. -/
+def runCommands (sig : Signature) (known : List (List Term)) (facts : List Term) (s : State) :
+    List Command → Option State
+  | [] => some s
+  | c :: cs =>
+      match checkCommand sig known facts s c with
       | none => none
-      | some p => checkLines sig known (done ++ [p]) ls
+      | some s' => runCommands sig known facts s' cs
 
-/-- The first line the checker refuses, for whoever is reading a refusal. -/
-def firstRefusedLine (sig : Signature) (known : List (List Term)) (done : List Proved) (i : Nat) :
-    List Line → Option Nat
+/-- The first command refused, counted from zero, for whoever is reading a refusal. -/
+def firstRefused (sig : Signature) (known : List (List Term)) (facts : List Term) (s : State) :
+    List Command → Option Nat
   | [] => none
-  | l :: ls =>
-      match checkLine sig known done l with
-      | none => some i
-      | some p => firstRefusedLine sig known (done ++ [p]) (i + 1) ls
+  | c :: cs =>
+      match checkCommand sig known facts s c with
+      | none => some s.next
+      | some s' => firstRefused sig known facts s' cs
 
-/-- A line's claim is true: in every model, for any values of the free variables, whenever what
-it rests on holds, its conclusion holds. -/
-def Proved.Valid (sig : Signature) (p : Proved) : Prop :=
-  ∀ (m : Model sig) (env : Env m), env.Sorted →
-    (∀ h ∈ p.hyps, Holds m env h) → Holds m env p.concl
+/-- A question the checker will read: a signature with a model, and facts that are Bool-sorted, closed
+and hold no solver's name, as the Rust question reader has them. -/
+def isQuestion (sig : Signature) (facts : List Term) : Bool :=
+  sig.wellFormed && facts.all fun f => sortOf sig f == some .bool && f.isPlainFact
 
-/-- A list of facts can't all hold, in any model. -/
+/-- **A proof the checker accepts**: every command checks, it ends on `false`, and no scope is open. -/
+def accepts (sig : Signature) (known : List (List Term)) (facts : List Term)
+    (commands : List Command) : Bool :=
+  isQuestion sig facts &&
+    match runCommands sig known facts {} commands with
+    | none => false
+    | some s => s.frames.isEmpty && s.lastAtTop == some .false_
+
+/-- These facts can't all hold, in any model. -/
 def Refuted (sig : Signature) (facts : List Term) : Prop :=
   ∀ (m : Model sig) (env : Env m), env.Sorted → ¬ ∀ f ∈ facts, Holds m env f
 
-/-- What the checker keeps of every line: its claim is true, and it is Bool-sorted. -/
-def Proved.Good (sig : Signature) (p : Proved) : Prop :=
-  p.Valid sig ∧ sortOf sig p.concl = some .bool
+/-! ## Why accepting means what it should -/
 
-theorem premisesOf_spec {sig : Signature} {done : List Proved}
-    (hdone : ∀ p ∈ done, p.Good sig) :
-    ∀ {is : List Nat} {ps : List Proved}, premisesOf done is = some ps → ∀ p ∈ ps, p.Good sig
-  | [], ps, h => by
-      simp only [premisesOf, Option.some.injEq] at h; subst h; simp
+/-- A step's claim: it is Bool-sorted, and true wherever what it rests on is. -/
+def Follows (sig : Signature) (hyps : List Term) (c : Term) : Prop :=
+  sortOf sig c = some .bool ∧
+    ∀ (m : Model sig) (env : Env m), env.Sorted → (∀ h ∈ hyps, Holds m env h) → Holds m env c
+
+theorem Follows.weaken {sig : Signature} {hyps hyps' : List Term} {c : Term}
+    (h : Follows sig hyps c) (hsub : ∀ a ∈ hyps, a ∈ hyps') : Follows sig hyps' c :=
+  ⟨h.1, fun m env hEnv hh => h.2 m env hEnv fun a ha => hh a (hsub a ha)⟩
+
+/-- The steps of each open scope rest on the question's facts and that scope and those around it. -/
+def FramesGood (sig : Signature) (facts : List Term) : List Frame → Prop
+  | [] => True
+  | f :: rest =>
+      sortOf sig f.assumption = some .bool ∧ FramesGood sig facts rest ∧
+        ∀ l ∈ f.lines, Follows sig (facts ++ (f :: rest).map (·.assumption)) l.2
+
+/-- What a checked state knows. -/
+structure State.Good (sig : Signature) (facts : List Term) (s : State) : Prop where
+  top : ∀ l ∈ s.top, Follows sig facts l.2
+  frames : FramesGood sig facts s.frames
+  last : ∀ c, s.lastAtTop = some c → Follows sig facts c
+
+section Good
+
+variable {sig : Signature} {facts : List Term}
+
+/-- A step visible in a scope follows from the facts and every scope open. -/
+theorem frames_visible : ∀ {frames : List Frame} {i : Nat} {c : Term}, FramesGood sig facts frames →
+    frames.findSome? (fun f => f.lines.lookup i) = some c →
+    Follows sig (facts ++ frames.map (·.assumption)) c
+  | [], _, _, _, h => by simp at h
+  | f :: rest, i, c, hg, h => by
+      simp only [List.findSome?_cons] at h
+      split at h
+      · rename_i b hb
+        simp only [Option.some.injEq] at h; subst h
+        exact hg.2.2 _ (mem_of_lookup hb)
+      · refine (frames_visible hg.2.1 h).weaken ?_
+        intro a ha
+        simp only [List.mem_append, List.map_cons, List.mem_cons] at ha ⊢
+        rcases ha with ha | ha
+        · exact .inl ha
+        · exact .inr (.inr ha)
+
+theorem State.Good.visible {s : State} (hs : s.Good sig facts) {i : Nat} {c : Term}
+    (h : s.visible i = some c) : Follows sig (facts ++ s.opens) c := by
+  simp only [State.visible, Option.or_eq_some_iff] at h
+  rcases h with h | ⟨_, h⟩
+  · exact frames_visible hs.frames h
+  · exact (hs.top _ (mem_of_lookup h)).weaken fun a ha => List.mem_append_left _ ha
+
+theorem State.Good.premises {s : State} (hs : s.Good sig facts) :
+    ∀ {is : List Nat} {ps : List Term}, s.premisesOf is = some ps →
+      ∀ p ∈ ps, Follows sig (facts ++ s.opens) p
+  | [], ps, h => by simp only [State.premisesOf, Option.some.injEq] at h; subst h; simp
   | i :: rest, ps, h => by
-      simp only [premisesOf] at h
+      simp only [State.premisesOf] at h
       split at h
       · rename_i p ps' h1 h2
         simp only [Option.some.injEq] at h; subst h
         intro q hq
         simp only [List.mem_cons] at hq
         rcases hq with rfl | hq
-        · exact hdone _ (List.mem_of_getElem? h1)
-        · exact premisesOf_spec hdone h2 q hq
+        · exact hs.visible h1
+        · exact hs.premises h2 q hq
       · simp at h
 
-/-- Every line the checker accepts makes a true claim. This is where the table's soundness
-theorems and the assumption tracking come together. -/
-theorem checkLine_good {sig : Signature} {known : List (List Term)} {done : List Proved} {l : Line}
-    {p : Proved} (hknown : ∀ facts ∈ known, Refuted sig facts)
-    (hdone : ∀ q ∈ done, q.Good sig) (h : checkLine sig known done l = some p) : p.Good sig := by
-  cases l with
-  | assume f =>
-      simp only [checkLine] at h
+/-- Recording a conclusion that follows from the facts and every open scope keeps a state good. -/
+theorem State.Good.conclude {s : State} (hs : s.Good sig facts) {c : Term}
+    (hc : Follows sig (facts ++ s.opens) c) : (s.conclude c).Good sig facts := by
+  simp only [State.conclude]
+  split
+  · rename_i hf
+    have hc' : Follows sig facts c := hc.weaken fun a ha => by
+      simpa [State.opens, hf] using ha
+    refine ⟨?_, by simpa [hf] using hs.frames, ?_⟩
+    · intro l hl
+      simp only [List.mem_cons] at hl
+      rcases hl with rfl | hl
+      · exact hc'
+      · exact hs.top l hl
+    · intro c' hc''
+      simp only [Option.some.injEq] at hc''
+      exact hc'' ▸ hc'
+  · rename_i f rest hf
+    have hframes := hs.frames
+    rw [hf] at hframes
+    refine ⟨hs.top, ⟨hframes.1, hframes.2.1, ?_⟩, hs.last⟩
+    intro l hl
+    simp only [List.mem_cons] at hl
+    rcases hl with rfl | hl
+    · simpa [State.opens, hf] using hc
+    · simpa using hframes.2.2 l hl
+
+/-- What congruence under a quantifier gives, and what it checked. -/
+theorem congUnderQuantifier_spec {opens : List Term} {q : Quantifier} {vs : List Var} {body c : Term}
+    {ps : List Term} (h : congUnderQuantifier opens q vs body ps = some c) :
+    vs.all (fun v => opens.all (!Term.hasFree v ·)) = true ∧
+      ((c = .eq (.quant q vs body) (.quant q vs body)) ∨
+        ∃ b, ps = [.eq body b] ∧ c = .eq (.quant q vs body) (.quant q vs b)) := by
+  unfold congUnderQuantifier at h
+  split at h
+  · split at h
+    · simp only [Option.some.injEq] at h
+      exact ⟨by assumption, .inl h.symm⟩
+    · simp at h
+  · split at h
+    · rename_i a b hcond
+      simp only [Option.some.injEq] at h
+      rw [hcond.1]
+      exact ⟨hcond.2, .inr ⟨b, rfl, h.symm⟩⟩
+    · simp at h
+  · simp at h
+
+/-- Congruence under a quantifier is sound when neither the facts nor the open scopes mention its
+variables. -/
+theorem congUnderQuantifier_follows {hyps : List Term} {q : Quantifier} {vs : List Var} {body c : Term}
+    {ps : List Term} (hclosed : ∀ v ∈ vs, ∀ h ∈ hyps, Term.hasFree v h = false)
+    (hps : ∀ p ∈ ps, Follows sig hyps p) (hc : sortOf sig c = some .bool)
+    (hshape : (c = .eq (.quant q vs body) (.quant q vs body)) ∨
+      ∃ b, ps = [.eq body b] ∧ c = .eq (.quant q vs body) (.quant q vs b)) :
+    Follows sig hyps c := by
+  refine ⟨hc, fun m env hEnv hh => ?_⟩
+  rcases hshape with rfl | ⟨b, rfl, rfl⟩
+  · simp
+  · rw [holds_eq]
+    simp only [eval]
+    apply quantMeaning_congr
+    intro as has
+    have hEnv' := hEnv.setAll has
+    have hprem := (hps (.eq body b) (by simp)).2 m _ hEnv' fun g hg => by
+      simp only [Holds]
+      rw [eval_setAll_not_free as g env fun v hv => hclosed v hv g hg]
+      exact hh g hg
+    simpa only [holds_eq] using hprem
+
+/-- A step either is congruence under a quantifier or does what its row says. -/
+theorem stepConclusion_cases {sig : Signature} {opens : List Term} {rule : Rule} {ps args : List Term}
+    {c : Term} (h : stepConclusion sig opens rule ps args = some c) :
+    (∃ q vs body, congUnderQuantifier opens q vs body ps = some c) ∨
+      rule.conclude sig ps args = some c := by
+  unfold stepConclusion at h
+  split at h
+  · exact .inl ⟨_, _, _, h⟩
+  · exact .inr h
+
+/-- Every command the checker accepts keeps what it knows true. -/
+theorem checkCommand_good {known : List (List Term)} (hfacts : ∀ f ∈ facts, sortOf sig f = some .bool)
+    (hclosed : ∀ f ∈ facts, (Term.freeVars f).isEmpty = true)
+    (hknown : ∀ r ∈ known, Refuted sig r) {s s' : State} (hs : s.Good sig facts) {c : Command}
+    (h : checkCommand sig known facts s c = some s') : s'.Good sig facts := by
+  cases c with
+  | read t =>
+      simp only [checkCommand] at h
       split at h
-      · rename_i hs
-        simp only [Option.some.injEq] at h; subst h
-        refine ⟨fun m env _ hh => hh f (by simp), hs⟩
+      · simp only [Option.some.injEq] at h; subst h
+        exact ⟨hs.top, hs.frames, hs.last⟩
       · simp at h
-  | apply rule premises args =>
-      simp only [checkLine] at h
+  | assume f =>
+      simp only [checkCommand] at h
+      split at h
+      · simp only [Option.some.injEq] at h; subst h
+        rename_i hf
+        have hmem : f ∈ facts := by simpa using hf
+        exact hs.conclude ⟨hfacts f hmem, fun m env _ hh => hh f (List.mem_append_left _ hmem)⟩
+      · simp at h
+  | suppose f =>
+      simp only [checkCommand] at h
+      split at h
+      · simp only [Option.some.injEq] at h; subst h
+        rename_i hsort
+        refine ⟨hs.top, ⟨hsort, hs.frames, ?_⟩, hs.last⟩
+        intro l hl
+        simp only [List.mem_singleton] at hl
+        subst hl
+        exact ⟨hsort, fun m env _ hh => hh f (by simp)⟩
+      · simp at h
+  | step rule premises args stated =>
+      simp only [checkCommand] at h
       split at h
       · simp at h
       · rename_i ps hps
         split at h
-        · simp at h
-        · rename_i c hc
-          split at h
-          · rename_i hs
-            simp only [Option.some.injEq] at h; subst h
-            refine ⟨fun m env hEnv hh => ?_, hs⟩
-            have hgood := premisesOf_spec hdone hps
-            refine every_rule_is_sound rule sig _ args c hc ?_ hs m env hEnv ?_
-            · intro q hq
-              obtain ⟨q', hq', rfl⟩ := List.mem_map.1 hq
-              exact (hgood q' hq').2
-            · intro q hq
-              obtain ⟨q', hq', rfl⟩ := List.mem_map.1 hq
-              refine (hgood q' hq').1 m env hEnv fun g hg => hh g ?_
-              simp only [List.mem_flatMap]
-              exact ⟨q', hq', hg⟩
+        · split at h
           · simp at h
-  | scope f premise =>
-      simp only [checkLine] at h
-      split at h
-      · simp at h
-      · rename_i q hq
-        split at h
-        · rename_i hs
-          simp only [Option.some.injEq] at h; subst h
-          refine ⟨fun m env hEnv hh => ?_, hs⟩
-          simp only [holds_implies]
-          intro hf
-          refine (hdone q (List.mem_of_getElem? hq)).1 m env hEnv fun g hg => ?_
-          by_cases hgf : g = f
-          · subst hgf; exact hf
-          · exact hh g (by simp [hg, hgf])
+          · rename_i k hk
+            simp only [Option.map_eq_some_iff] at h
+            obtain ⟨k', hchecked, rfl⟩ := h
+            simp only [checkedConclusion] at hchecked
+            split at hchecked
+            · rename_i hcond
+              simp only [Option.some.injEq] at hchecked; subst hchecked
+              apply hs.conclude
+              have hfollow := hs.premises hps
+              rcases stepConclusion_cases hk with ⟨q, vs, body, hq⟩ | hr
+              · obtain ⟨hchecks, hshape⟩ := congUnderQuantifier_spec hq
+                refine congUnderQuantifier_follows ?_ hfollow hcond.1 hshape
+                simp only [List.all_eq_true, Bool.not_eq_true'] at hchecks
+                intro v hv g hg
+                simp only [List.mem_append] at hg
+                rcases hg with hg | hg
+                · have := hclosed g hg
+                  simp only [List.isEmpty_iff] at this
+                  simp [Term.hasFree, this]
+                · exact hchecks v hv g hg
+              · refine ⟨hcond.1, fun m env hEnv hh => ?_⟩
+                exact every_rule_is_sound rule sig _ args _ hr (fun p hp => (hfollow p hp).1) hcond.1
+                  m env hEnv fun p hp => (hfollow p hp).2 m env hEnv hh
+            · simp at hchecked
         · simp at h
-  | congUnderBinder b x premise =>
-      simp only [checkLine] at h
+  | lemma premises which stated =>
+      simp only [checkCommand] at h
       split at h
-      · rename_i hyps a c hq
-        split at h
+      · rename_i refuted _ hk
+        simp only [Option.map_eq_some_iff] at h
+        obtain ⟨k', hchecked, rfl⟩ := h
+        simp only [checkedConclusion] at hchecked
+        split at hchecked
         · rename_i hcond
+          simp only [Option.some.injEq] at hchecked; subst hchecked
+          apply hs.conclude
+          refine ⟨hcond.1, fun m env hEnv _ => ?_⟩
+          rw [holds_not, holds_andOf]
+          exact hknown refuted (List.mem_of_getElem? hk) m env hEnv
+        · simp at hchecked
+      · simp at h
+  | discharge premise =>
+      simp only [checkCommand] at h
+      split at h
+      · rename_i k f rest hv hf
+        split at h
+        · rename_i hsort
           simp only [Option.some.injEq] at h; subst h
-          obtain ⟨hfree, hs⟩ := hcond
-          refine ⟨fun m env hEnv hh => ?_, hs⟩
-          have hvalid := (hdone _ (List.mem_of_getElem? hq)).1
-          simp only [holds_eq, eval_bind]
-          apply binderMeaning_congr
-          intro v hv
-          have hh' : ∀ g ∈ hyps, Holds m (env.set x v) g := fun g hg => by
-            have hnf : Term.hasFree x g = false := by
-              simpa using (List.all_eq_true.1 hfree) g hg
-            simp only [Holds]
-            rw [eval_set_not_free x v g env hnf]
-            exact hh g hg
-          simpa only [holds_eq] using hvalid m _ (hEnv.set hv) hh'
+          have hframes := hs.frames
+          rw [hf] at hframes
+          have hopen := hs.visible hv
+          have hrest : ({ s with frames := rest } : State).Good sig facts :=
+            ⟨hs.top, hframes.2.1, hs.last⟩
+          apply hrest.conclude
+          refine ⟨hsort, fun m env hEnv hh => ?_⟩
+          rw [holds_implies]
+          intro ha
+          refine hopen.2 m env hEnv fun g hg => ?_
+          simp only [State.opens, hf, List.map_cons, List.mem_append, List.mem_cons] at hg
+          rcases hg with hg | rfl | hg
+          · exact hh g (List.mem_append_left _ hg)
+          · exact ha
+          · exact hh g (List.mem_append_right _ (by simpa [State.opens] using hg))
         · simp at h
       · simp at h
-  | lemma facts =>
-      simp only [checkLine] at h
-      split at h
-      · rename_i hcond
-        simp only [Option.some.injEq] at h; subst h
-        obtain ⟨hk, hs⟩ := hcond
-        refine ⟨fun m env hEnv _ => ?_, hs⟩
-        rw [holds_not, holds_andOf]
-        exact hknown facts (by simpa using hk) m env hEnv
-      · simp at h
 
-/-- Checking more lines keeps every line good. -/
-theorem checkLines_good {sig : Signature} {known : List (List Term)}
-    (hknown : ∀ facts ∈ known, Refuted sig facts) :
-    ∀ {lines : List Line} {done result : List Proved}, (∀ q ∈ done, q.Good sig) →
-      checkLines sig known done lines = some result → ∀ q ∈ result, q.Good sig
-  | [], done, result, hdone, h => by
-      simp only [checkLines, Option.some.injEq] at h; subst h; exact hdone
-  | l :: ls, done, result, hdone, h => by
-      simp only [checkLines] at h
+theorem runCommands_good {known : List (List Term)} (hfacts : ∀ f ∈ facts, sortOf sig f = some .bool)
+    (hclosed : ∀ f ∈ facts, (Term.freeVars f).isEmpty = true)
+    (hknown : ∀ r ∈ known, Refuted sig r) :
+    ∀ {cs : List Command} {s s' : State}, s.Good sig facts →
+      runCommands sig known facts s cs = some s' → s'.Good sig facts
+  | [], s, s', hs, h => by
+      simp only [runCommands, Option.some.injEq] at h; subst h; exact hs
+  | c :: cs, s, s', hs, h => by
+      simp only [runCommands] at h
       split at h
       · simp at h
-      · rename_i p hp
-        refine checkLines_good hknown (lines := ls) ?_ h
-        intro q hq
-        simp only [List.mem_append, List.mem_singleton] at hq
-        rcases hq with hq | rfl
-        · exact hdone q hq
-        · exact checkLine_good hknown hdone hp
+      · rename_i s₁ h₁
+        exact runCommands_good hfacts hclosed hknown (checkCommand_good hfacts hclosed hknown hs h₁) h
 
-/-- A proof is accepted when every line checks, its last line concludes the claim, and that line
-rests only on the given assumptions: a proof cut short, one that proves something else and one
-that added an assumption are all refused. -/
-def accepts (sig : Signature) (known : List (List Term)) (assumptions : List Term) (claim : Term)
-    (lines : List Line) : Bool :=
-  match checkLines sig known [] lines with
-  | none => false
-  | some done =>
-      match done.getLast? with
-      | none => false
-      | some last => last.concl == claim && last.hyps.all (assumptions.contains ·)
+end Good
 
-/-- **A proof the rules accept means the claim holds**: in every model and for any values of the
-free variables, if the assumptions hold, the claim holds. -/
+/-- **A proof the checker accepts refutes its question's facts**: they can't all hold in any model. -/
+theorem accepted_proof_refutes_the_facts {sig : Signature} {known : List (List Term)}
+    {facts : List Term} {commands : List Command}
+    (hknown : ∀ r ∈ known, Refuted sig r) (h : accepts sig known facts commands = true) :
+    Refuted sig facts := by
+  simp only [accepts, Bool.and_eq_true, isQuestion, List.all_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨_, hq⟩, hrun⟩ := h
+  split at hrun
+  · simp at hrun
+  · rename_i s hs
+    simp only [Bool.and_eq_true, beq_iff_eq] at hrun
+    have hfacts : ∀ f ∈ facts, sortOf sig f = some .bool := fun f hf => (hq f hf).1
+    have hclosed : ∀ f ∈ facts, (Term.freeVars f).isEmpty = true := fun f hf => by
+      have := (hq f hf).2
+      simp only [Term.isPlainFact, Bool.and_eq_true] at this
+      exact this.1
+    have hgood := runCommands_good hfacts hclosed hknown
+      (s := {}) ⟨by simp, by simp [FramesGood], by simp⟩ hs
+    intro m env hEnv hall
+    have := (hgood.last _ hrun.2).2 m env hEnv hall
+    simp at this
+
+/-- **A proof the checker accepts means the claim holds**: a proof of `false` from the givens and the
+claim's negation, which is what the proof language has and a solver writes, means that in every model
+and for any values of the free variables, if the givens hold, the claim holds. -/
 theorem accepted_proof_means_the_claim_holds {sig : Signature} {known : List (List Term)}
-    {assumptions : List Term} {claim : Term} {lines : List Line}
-    (hknown : ∀ facts ∈ known, Refuted sig facts)
-    (h : accepts sig known assumptions claim lines = true)
-    (m : Model sig) (env : Env m) (hEnv : env.Sorted)
-    (hassumed : ∀ a ∈ assumptions, Holds m env a) : Holds m env claim := by
-  simp only [accepts] at h
-  split at h
-  · simp at h
-  · rename_i done hdone
-    split at h
-    · simp at h
-    · rename_i last hlast
-      simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.contains_iff_mem] at h
-      obtain ⟨rfl, hrests⟩ := h
-      have hall := checkLines_good hknown (fun q hq => absurd hq (by simp)) hdone
-      refine (hall last (List.mem_of_getLast? hlast)).1 m env hEnv fun g hg => ?_
-      exact hassumed g (hrests g hg)
-
-/-- A refutation the rules accept is one more refutation a later proof can cite as a lemma. -/
-theorem accepted_refutation_is_refuted {sig : Signature} {known : List (List Term)}
-    {facts : List Term} {lines : List Line} (hknown : ∀ f ∈ known, Refuted sig f)
-    (h : accepts sig known facts .false_ lines = true) : Refuted sig facts := by
-  intro m env hEnv hfacts
-  have := accepted_proof_means_the_claim_holds hknown h m env hEnv hfacts
-  simp at this
-
-/-- **A refutation the rules accept means the claim holds**: a proof of `false` from the givens and
-the claim's negation, which is what a solver writes, means the givens imply the claim. -/
-theorem accepted_refutation_means_the_claim_holds {sig : Signature} {known : List (List Term)}
-    {givens : List Term} {claim : Term} {lines : List Line}
-    (hknown : ∀ f ∈ known, Refuted sig f)
-    (h : accepts sig known (givens ++ [.not claim]) .false_ lines = true)
+    {givens : List Term} {claim : Term} {commands : List Command}
+    (hknown : ∀ r ∈ known, Refuted sig r)
+    (h : accepts sig known (givens ++ [.not claim]) commands = true)
     (m : Model sig) (env : Env m) (hEnv : env.Sorted)
     (hgiven : ∀ g ∈ givens, Holds m env g) : Holds m env claim := by
   apply Classical.byContradiction
   intro hnot
-  refine accepted_refutation_is_refuted hknown h m env hEnv fun a ha => ?_
+  refine accepted_proof_refutes_the_facts hknown h m env hEnv fun a ha => ?_
   simp only [List.mem_append, List.mem_singleton] at ha
   rcases ha with ha | rfl
   · exact hgiven a ha
   · simpa using hnot
 
-/-- **The rules cannot prove `false` from nothing** over a signature that has a model. So the
-theorems above are not empty: the checker accepts no proof of everything. -/
-theorem no_accepted_proof_of_false {sig : Signature} (m : Model sig) {known : List (List Term)}
-    (hknown : ∀ f ∈ known, Refuted sig f) (lines : List Line) :
-    accepts sig known [] .false_ lines = false := by
+/-- A question the checker accepts a proof of has a model, so what it says is not empty. -/
+theorem accepted_question_has_a_model {sig : Signature} {known : List (List Term)}
+    {facts : List Term} {commands : List Command} (h : accepts sig known facts commands = true) :
+    Nonempty (Model sig) := by
+  simp only [accepts, isQuestion, Bool.and_eq_true] at h
+  exact Signature.model_exists h.1.1
+
+/-- **The rules can't prove `false` from nothing.** So the theorems above are not empty: the checker
+accepts no proof of everything. -/
+theorem no_accepted_proof_of_false {sig : Signature} {known : List (List Term)}
+    (hknown : ∀ r ∈ known, Refuted sig r) (commands : List Command) :
+    accepts sig known [] commands = false := by
   apply Classical.byContradiction
   intro hne
-  have hacc : accepts sig known [] .false_ lines = true := by simpa using hne
-  have := accepted_proof_means_the_claim_holds hknown hacc m m.someEnv m.someEnv_sorted (by simp)
-  simp at this
+  have hacc : accepts sig known [] commands = true := by simpa using hne
+  obtain ⟨m⟩ := accepted_question_has_a_model hacc
+  exact accepted_proof_refutes_the_facts hknown hacc m m.someEnv m.someEnv_sorted (by simp)
 
 end Checker
