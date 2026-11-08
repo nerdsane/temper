@@ -5,23 +5,26 @@
 //! which is another [`KeyWrapper`].
 //!
 //! Everything that decides is here, and it moves no byte: the table says what a shell is to do to the store
-//! as [`ObjectStep`]s, as the step says what a move does. Making or destroying a key takes a [`Journaled`],
-//! which only a commit that names that change gives, so no change to the table goes unjournaled.
+//! as [`ObjectStep`]s, as the step says what a move does. A key's id comes from a scope handle, like all key
+//! text (S-TENANT-01), so a request or a record can't name another scope's key. Making or destroying a key
+//! takes a [`Journaled`], which only a commit that names that change gives, so no change to the table goes
+//! unjournaled.
 //!
 //! Not built here: the store that holds blob bytes has no shell yet, so nothing moves these steps but what
 //! `checks/49-one-log-schema` stands in with.
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::mem::size_of;
 
 use temper_ir::errors::InputError;
-use temper_ir::scope::{ActorId, AppId, TenantId};
+use temper_ir::scope::{ActorId, AppScope, TenantScope};
 use temper_ir::values::{Name, OpaqueId};
 
 use crate::outside::{Journaled, OutsideChange};
-use crate::scope::id_bits;
+use crate::scope::{ScopeHandle, id_bits};
 use crate::seal::{KeyMaterial, Nonce, open, seal};
 
 /// Where every key's object sits, under the cluster's prefix.
@@ -31,44 +34,29 @@ const KEYS: &str = "keys";
 const DESTROYED: &str = "destroyed-keys";
 
 /// A tenant's keys, each one of its per-tenant keys.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TenantKey {
     Data,
-    /// What it signs its principal ids with (S-AUTH-01).
+    /// What keys its principal ids (S-AUTH-01).
     Identity,
 }
 
-/// Which key. The list is closed, and a key's id is what the log, the destroyed-key list and the object's
-/// name all know it by.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum KeyId {
-    Tenant {
-        tenant: TenantId,
-        key: TenantKey,
-    },
-    App {
-        tenant: TenantId,
-        app: AppId,
-    },
-    User {
-        tenant: TenantId,
-        user: OpaqueId,
-    },
-    /// A third party's values, sealed under a key of their own record (S-IR-04).
-    PerRecord {
-        tenant: TenantId,
-        app: AppId,
-        record: Name,
-        of: OpaqueId,
-    },
-    /// A short-lived value, sealed under a key a later move or a stated expiry destroys (S-IR-04).
-    ShortLived {
-        tenant: TenantId,
-        app: AppId,
-        record: Name,
-        of: OpaqueId,
-        field: Name,
-    },
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum KeyKind {
+    Tenant(TenantKey),
+    App,
+    User { user: OpaqueId },
+    PerRecord { record: Name, of: OpaqueId },
+    ShortLived { record: Name, of: OpaqueId, field: Name },
+}
+
+/// Which key: what the log, the destroyed-key list and the object's name all know it by. It is made from a
+/// handle, or read back from what the kernel wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyId {
+    /// The key prefix of the scope it belongs to, as the handle gave it.
+    scope: String,
+    kind: KeyKind,
 }
 
 /// These bytes as a part of a text no separator or dot segment can be in.
@@ -82,105 +70,131 @@ pub(crate) fn hex_of(bytes: &[u8]) -> String {
 
 /// The bytes [`hex_of`] wrote this from, only from the one text that writes them.
 fn bytes_of_hex(text: &str) -> Option<Vec<u8>> {
-    let pairs = text.as_bytes().as_chunks::<{ size_of::<u16>() }>();
+    let (pairs, odd) = text.as_bytes().as_chunks::<{ size_of::<u16>() }>();
     let mut bytes = Vec::new();
-    for pair in pairs.0 {
+    for pair in pairs {
         let digits = core::str::from_utf8(pair).ok()?;
         bytes.push(u8::from_str_radix(digits, 16).ok()?);
     }
-    (pairs.1.is_empty() && hex_of(&bytes) == text).then_some(bytes)
+    (odd.is_empty() && hex_of(&bytes) == text).then_some(bytes)
 }
 
 fn opaque_of_hex(text: &str) -> Option<OpaqueId> {
     Some(OpaqueId::new(String::from_utf8(bytes_of_hex(text)?).ok()?))
 }
 
+fn hex_of_opaque(opaque: &OpaqueId) -> String {
+    hex_of(opaque.as_str().as_bytes())
+}
+
+/// Whether this text is a tenant's key prefix, and whether it is an app's: what [`ScopeHandle`] writes.
+fn is_scope_prefix(text: &str, wants_app: bool) -> bool {
+    let Some((tenant, app)) = text.strip_prefix('t').and_then(|rest| rest.split_once('-')) else {
+        return false;
+    };
+    let app_is_well_formed = if wants_app {
+        let bits = app.strip_prefix('a').and_then(|rest| rest.strip_suffix('-'));
+        bits.and_then(id_bits).is_some()
+    } else {
+        app.is_empty()
+    };
+    id_bits(tenant).is_some() && app_is_well_formed
+}
+
 impl KeyId {
-    /// The one text this id has, which an object's name ends in and the log holds. An id's own text goes
-    /// in hex, so no value can make two ids one text or climb out of the prefix it sits under.
-    pub fn text(&self) -> String {
-        match self {
-            Self::Tenant { tenant, key } => {
-                let word = match key {
-                    TenantKey::Data => "data",
-                    TenantKey::Identity => "identity",
-                };
-                format!("tenant/{:032x}/{word}", tenant.bits())
-            }
-            Self::App { tenant, app } => format!("app/{:032x}/{:032x}", tenant.bits(), app.bits()),
-            Self::User { tenant, user } => {
-                format!("user/{:032x}/{}", tenant.bits(), hex_of(user.as_str().as_bytes()))
-            }
-            Self::PerRecord {
-                tenant,
-                app,
-                record,
-                of,
-            } => format!(
-                "record/{:032x}/{:032x}/{}/{}",
-                tenant.bits(),
-                app.bits(),
-                record.as_str(),
-                hex_of(of.as_str().as_bytes())
-            ),
-            Self::ShortLived {
-                tenant,
-                app,
-                record,
-                of,
-                field,
-            } => format!(
-                "short-lived/{:032x}/{:032x}/{}/{}/{}",
-                tenant.bits(),
-                app.bits(),
-                record.as_str(),
-                hex_of(of.as_str().as_bytes()),
-                field.as_str()
-            ),
+    /// One of a tenant's keys.
+    pub fn of_tenant(tenant: &ScopeHandle<TenantScope>, key: TenantKey) -> Self {
+        Self {
+            scope: tenant.tenant_key_prefix(),
+            kind: KeyKind::Tenant(key),
         }
     }
 
-    /// Reads what [`KeyId::text`] writes, and refuses any other text, so one id has one text.
-    pub fn parse(text: &str) -> Result<Self, InputError> {
+    /// An app's data key.
+    pub fn of_app(app: &ScopeHandle<AppScope>) -> Self {
+        Self {
+            scope: app.app_key_prefix(),
+            kind: KeyKind::App,
+        }
+    }
+
+    /// A user's key. A tenant's users share its apps, so it is the tenant's.
+    pub fn of_user(tenant: &ScopeHandle<TenantScope>, user: OpaqueId) -> Self {
+        Self {
+            scope: tenant.tenant_key_prefix(),
+            kind: KeyKind::User { user },
+        }
+    }
+
+    /// The key a third party's values are sealed under, of their own record (S-IR-04).
+    pub fn per_record(app: &ScopeHandle<AppScope>, record: Name, of: OpaqueId) -> Self {
+        Self {
+            scope: app.app_key_prefix(),
+            kind: KeyKind::PerRecord { record, of },
+        }
+    }
+
+    /// The key a short-lived value is sealed under, which a later move or a stated expiry destroys (S-IR-04).
+    pub fn short_lived(app: &ScopeHandle<AppScope>, record: Name, of: OpaqueId, field: Name) -> Self {
+        Self {
+            scope: app.app_key_prefix(),
+            kind: KeyKind::ShortLived { record, of, field },
+        }
+    }
+
+    /// The one text this id has, which an object's name ends in and the log holds. An id's own text goes in
+    /// hex, so no value can make two ids one text or climb out of the prefix it sits under.
+    pub fn text(&self) -> String {
+        let tail = match &self.kind {
+            KeyKind::Tenant(TenantKey::Data) => String::from("data"),
+            KeyKind::Tenant(TenantKey::Identity) => String::from("identity"),
+            KeyKind::App => String::from("app"),
+            KeyKind::User { user } => format!("user/{}", hex_of_opaque(user)),
+            KeyKind::PerRecord { record, of } => format!("record/{}/{}", record.as_str(), hex_of_opaque(of)),
+            KeyKind::ShortLived { record, of, field } => format!(
+                "short-lived/{}/{}/{}",
+                record.as_str(),
+                hex_of_opaque(of),
+                field.as_str()
+            ),
+        };
+        format!("{}/{tail}", self.scope)
+    }
+
+    /// Reads what [`KeyId::text`] writes, and refuses any other text, so one id has one text. Only what the
+    /// kernel wrote comes here, so nothing a caller sends picks a key.
+    pub(crate) fn parse(text: &str) -> Result<Self, InputError> {
         let misread = InputError::Malformed { reading: "a key's id" };
-        let tenant = |part: &str| id_bits(part).map(TenantId::new).ok_or(misread);
-        let app = |part: &str| id_bits(part).map(AppId::new).ok_or(misread);
-        let of = |part: &str| opaque_of_hex(part).ok_or(misread);
-        let mut parts = text.split('/');
+        let (scope, tail) = text.split_once('/').ok_or(misread)?;
+        let mut parts = tail.split('/');
         let mut next = || parts.next().ok_or(misread);
-        let id = match next()? {
-            "tenant" => Self::Tenant {
-                tenant: tenant(next()?)?,
-                key: match next()? {
-                    "data" => TenantKey::Data,
-                    "identity" => TenantKey::Identity,
-                    _ => return Err(misread),
-                },
-            },
-            "app" => Self::App {
-                tenant: tenant(next()?)?,
-                app: app(next()?)?,
-            },
-            "user" => Self::User {
-                tenant: tenant(next()?)?,
-                user: of(next()?)?,
-            },
-            "record" => Self::PerRecord {
-                tenant: tenant(next()?)?,
-                app: app(next()?)?,
+        let of = |part: &str| opaque_of_hex(part).ok_or(misread);
+        let kind = match next()? {
+            "data" => KeyKind::Tenant(TenantKey::Data),
+            "identity" => KeyKind::Tenant(TenantKey::Identity),
+            "app" => KeyKind::App,
+            "user" => KeyKind::User { user: of(next()?)? },
+            "record" => KeyKind::PerRecord {
                 record: Name::parse(next()?)?,
                 of: of(next()?)?,
             },
-            "short-lived" => Self::ShortLived {
-                tenant: tenant(next()?)?,
-                app: app(next()?)?,
+            "short-lived" => KeyKind::ShortLived {
                 record: Name::parse(next()?)?,
                 of: of(next()?)?,
                 field: Name::parse(next()?)?,
             },
             _ => return Err(misread),
         };
-        if id.text() == text { Ok(id) } else { Err(misread) }
+        let wants_app = !matches!(kind, KeyKind::Tenant(_) | KeyKind::User { .. });
+        let id = Self {
+            scope: String::from(scope),
+            kind,
+        };
+        if is_scope_prefix(scope, wants_app) && id.text() == text {
+            Ok(id)
+        } else {
+            Err(misread)
+        }
     }
 }
 
@@ -191,23 +205,16 @@ pub enum KeyTableError {
     NotWhatWasJournaled,
     /// The object does not open under this wrapper for this id: another key's, another cluster's or changed.
     DoesNotOpen,
-    /// What a plugin's wrapper was asked could not be done.
+    /// A plugin could not do what it was asked.
     WrapperFailed,
-    Input(InputError),
-}
-
-impl From<InputError> for KeyTableError {
-    fn from(why: InputError) -> Self {
-        Self::Input(why)
-    }
 }
 
 /// What keeps a key unreadable in its object: the cluster's root key, or a KMS plugin.
 pub trait KeyWrapper {
     /// The object's bytes for this key.
-    fn wrap(&self, id: &KeyId, plain: &KeyMaterial, nonce: &Nonce) -> Result<Vec<u8>, KeyTableError>;
+    fn wrap_key(&self, id: &KeyId, plain: &KeyMaterial, nonce: &Nonce) -> Result<Vec<u8>, KeyTableError>;
     /// The key an object's bytes hold, if they are this id's under this wrapper.
-    fn unwrap(&self, id: &KeyId, object: &[u8]) -> Result<KeyMaterial, KeyTableError>;
+    fn unwrap_key(&self, id: &KeyId, object: &[u8]) -> Result<KeyMaterial, KeyTableError>;
 }
 
 /// The cluster's root key, from configuration. Like any key it can't be printed or written.
@@ -222,13 +229,13 @@ impl RootKey {
 impl KeyWrapper for RootKey {
     /// The nonce, then the key sealed under the root key and bound to its id, so an object copied under
     /// another id does not open.
-    fn wrap(&self, id: &KeyId, plain: &KeyMaterial, nonce: &Nonce) -> Result<Vec<u8>, KeyTableError> {
+    fn wrap_key(&self, id: &KeyId, plain: &KeyMaterial, nonce: &Nonce) -> Result<Vec<u8>, KeyTableError> {
         let mut object = nonce.0.to_vec();
         object.extend(seal(&self.0, nonce, id.text().as_bytes(), &plain.0));
         Ok(object)
     }
 
-    fn unwrap(&self, id: &KeyId, object: &[u8]) -> Result<KeyMaterial, KeyTableError> {
+    fn unwrap_key(&self, id: &KeyId, object: &[u8]) -> Result<KeyMaterial, KeyTableError> {
         let (nonce, sealed) = object.split_first_chunk().ok_or(KeyTableError::DoesNotOpen)?;
         let plain = open(&self.0, &Nonce(*nonce), id.text().as_bytes(), sealed).ok_or(KeyTableError::DoesNotOpen)?;
         let bytes = plain.try_into().map_err(|_| KeyTableError::DoesNotOpen)?;
@@ -236,7 +243,7 @@ impl KeyWrapper for RootKey {
     }
 }
 
-/// What a shell is to do to the store that holds the table, in order.
+/// What a shell is to do to the store that holds the table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ObjectStep {
     Write { object: String, bytes: Vec<u8> },
@@ -268,14 +275,6 @@ impl<W: KeyWrapper> KeyTable<W> {
         format!("{}/{DESTROYED}/", self.cluster.as_str())
     }
 
-    /// The key an object of the destroyed-key list names.
-    pub fn destroyed_key(&self, object: &str) -> Result<KeyId, InputError> {
-        let misread = InputError::Malformed {
-            reading: "an entry of the destroyed-key list",
-        };
-        KeyId::parse(object.strip_prefix(&self.destroyed_prefix()).ok_or(misread)?)
-    }
-
     /// Stores a key a journaled move made.
     pub fn make(&self, made: &Journaled, plain: &KeyMaterial, nonce: &Nonce) -> Result<ObjectStep, KeyTableError> {
         let OutsideChange::KeyMade { key } = made.change() else {
@@ -283,19 +282,19 @@ impl<W: KeyWrapper> KeyTable<W> {
         };
         Ok(ObjectStep::Write {
             object: self.object_of(key),
-            bytes: self.wrapper.wrap(key, plain, nonce)?,
+            bytes: self.wrapper.wrap_key(key, plain, nonce)?,
         })
     }
 
-    /// Destroys a key a journaled move destroyed: its id goes on the list, and then its object goes, so only
-    /// the copies S-LOG-08 ages out remain. In this order, since a crash between them leaves a key on the
-    /// list, which a restore destroys and these steps run again finish, and the other order could leave a
-    /// key gone from here and on no list, which a restore would bring back.
-    pub fn destroy(&self, destroyed: &Journaled) -> Result<[ObjectStep; 2], KeyTableError> {
+    /// Destroys a key a journaled move destroyed, by these steps in order: its id goes on the list, and then
+    /// its object goes, so only the copies S-LOG-08 ages out remain. A crash between them leaves a key on the
+    /// list, which these steps run again finish, and the other order could leave a key gone from here and on
+    /// no list, which a restore would bring back.
+    pub fn destroy(&self, destroyed: &Journaled) -> Result<Vec<ObjectStep>, KeyTableError> {
         let OutsideChange::KeyDestroyed { key } = destroyed.change() else {
             return Err(KeyTableError::NotWhatWasJournaled);
         };
-        Ok([
+        Ok(vec![
             ObjectStep::Write {
                 object: format!("{}{}", self.destroyed_prefix(), key.text()),
                 bytes: Vec::new(),
@@ -306,8 +305,20 @@ impl<W: KeyWrapper> KeyTable<W> {
         ])
     }
 
+    /// What destroys, in a store a restore brought back, the key this entry of the destroyed-key list names,
+    /// which a restore does for every entry before it serves (S-LOG-08).
+    pub fn destroy_listed(&self, entry: &str) -> Result<ObjectStep, InputError> {
+        let misread = InputError::Malformed {
+            reading: "an entry of the destroyed-key list",
+        };
+        let key = KeyId::parse(entry.strip_prefix(&self.destroyed_prefix()).ok_or(misread)?)?;
+        Ok(ObjectStep::Delete {
+            object: self.object_of(&key),
+        })
+    }
+
     /// The key an object holds, which the shell read from where [`KeyTable::object_of`] says.
     pub fn open(&self, key: &KeyId, object: &[u8]) -> Result<KeyMaterial, KeyTableError> {
-        self.wrapper.unwrap(key, object)
+        self.wrapper.unwrap_key(key, object)
     }
 }

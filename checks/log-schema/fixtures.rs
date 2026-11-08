@@ -30,21 +30,22 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, OUTSIDE_CHANGE_RECORD, Record};
 use temper_ir::limits::{Bytes, Milliseconds};
 use temper_ir::schema::InputSchema;
-use temper_ir::scope::{AppId, TenantId};
+use temper_ir::scope::{AppScope, TenantScope};
 use temper_ir::values::{Blob, Name, OpaqueId, Type, Value};
 use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor};
 use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, RootKey, TenantKey};
+use temper_kernel::scope::{RunningScope, ScopeHandle, mint_running};
 use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::outside::{Journaled, OutsideChange};
 use temper_kernel::read_models;
-use temper_kernel::seal::{KeyMaterial, Nonce, open, seal};
+use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, open, seal};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::TransitionTable;
 
 const NOW: u64 = 5_000;
-const ROOT: [u8; 32] = [0x11; 32];
-const ANOTHER_ROOT: [u8; 32] = [0x22; 32];
-const PLAIN: [u8; 32] = [0x5a; 32];
+const ROOT: KeyBytes = [0x11; 32];
+const ANOTHER_ROOT: KeyBytes = [0x22; 32];
+const PLAIN: KeyBytes = [0x5a; 32];
 const NONCE: Nonce = Nonce([0x07; 12]);
 const CLUSTER: &str = "cluster-one";
 /// What must never show in a row: this long a run of a key's or an object's bytes is no accident.
@@ -241,9 +242,9 @@ fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Resul
 
 // ---- the log's one schema ----
 
-fn version_bytes(version: u64) -> Vec<u8> {
+fn version_bytes(version: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    version.encode(&mut bytes);
+    version.to_vec().encode(&mut bytes);
     bytes
 }
 
@@ -337,9 +338,13 @@ fn the_schema_is_versioned(rows: &Rows, broken: &mut Vec<String>) {
     let Some(rest) = row.strip_prefix(ours.as_slice()) else {
         return;
     };
-    let later = [version_bytes(LOG_SCHEMA_VERSION + 1), rest.to_vec()].concat();
-    if CommitRecord::from_row(&later).is_ok() {
-        broken.push("a commit row of a later schema version was read as this one".to_string());
+    // One that starts with this version's bytes too, so a reader that compares a prefix reads it.
+    let later = [LOG_SCHEMA_VERSION, b"0"].concat();
+    for other in [b"another".to_vec(), later, Vec::new()] {
+        let row = [version_bytes(&other), rest.to_vec()].concat();
+        if CommitRecord::from_row(&row).is_ok() {
+            broken.push(format!("a commit row of schema version {other:?} was read as this one"));
+        }
     }
     if CommitRecord::from_row(rest).is_ok() {
         broken.push("a commit row with no schema version was read".to_string());
@@ -351,47 +356,39 @@ fn the_schema_is_versioned(rows: &Rows, broken: &mut Vec<String>) {
 
 // ---- journaled moves on the stores outside ----
 
+/// A handle from the one door, on the name the runtime would hold an actor under.
+fn app_handle(tenant: u128, app: u128) -> ScopeHandle<AppScope> {
+    match mint_running(&format!("t{tenant:032x}-a{app:032x}-actor")) {
+        Ok(RunningScope::Actor(actor)) => actor.app(),
+        _ => panic!("a fixture's actor is an actor"),
+    }
+}
+
+fn tenant_handle(tenant: u128) -> ScopeHandle<TenantScope> {
+    app_handle(tenant, 1).tenant()
+}
+
 fn every_id() -> Vec<KeyId> {
-    let (tenant, app) = (TenantId::new(7), AppId::new(u128::MAX));
+    let (tenant, app) = (tenant_handle(7), app_handle(7, u128::MAX));
     let mut ids = vec![
-        KeyId::Tenant {
-            tenant,
-            key: TenantKey::Data,
-        },
-        KeyId::Tenant {
-            tenant,
-            key: TenantKey::Identity,
-        },
-        KeyId::App { tenant, app },
+        KeyId::of_tenant(&tenant, TenantKey::Data),
+        KeyId::of_tenant(&tenant, TenantKey::Identity),
+        KeyId::of_tenant(&tenant_handle(8), TenantKey::Data),
+        KeyId::of_app(&app),
+        KeyId::of_app(&app_handle(7, 1)),
+        KeyId::of_app(&app_handle(8, u128::MAX)),
     ];
     // What an id holds is a caller's, so these are what would climb out of a prefix or make two ids one text.
     for held in ["ada", "../../other-cluster/keys", "a/b", "a", "", "\u{e9}t\u{e9}"] {
-        ids.push(KeyId::User {
-            tenant,
-            user: opaque(held),
-        });
-        ids.push(KeyId::PerRecord {
-            tenant,
-            app,
-            record: name("Order"),
-            of: opaque(held),
-        });
-        ids.push(KeyId::ShortLived {
-            tenant,
-            app,
-            record: name("Order"),
-            of: opaque(held),
-            field: name("code"),
-        });
+        ids.push(KeyId::of_user(&tenant, opaque(held)));
+        ids.push(KeyId::per_record(&app, name("Order"), opaque(held)));
+        ids.push(KeyId::short_lived(&app, name("Order"), opaque(held), name("code")));
     }
     ids
 }
 
 fn key_id() -> KeyId {
-    KeyId::User {
-        tenant: TenantId::new(7),
-        user: opaque("ada"),
-    }
+    KeyId::of_user(&tenant_handle(7), opaque("ada"))
 }
 
 fn every_change() -> Vec<OutsideChange> {
@@ -513,15 +510,12 @@ fn no_app_declares_that_record(broken: &mut Vec<String>) {
 
 // ---- the key table ----
 
-fn each_id_has_one_object_and_one_text(broken: &mut Vec<String>) {
+fn each_id_has_one_object_and_one_text(rows: &mut Rows, broken: &mut Vec<String>) -> Result<(), MachineError> {
     let table = root_table(ROOT);
     let keys_under = format!("{CLUSTER}/keys/");
     let mut objects = BTreeMap::new();
     for id in every_id() {
         let text = id.text();
-        if KeyId::parse(&text).as_ref() != Ok(&id) {
-            broken.push(format!("{id:?} does not read back from {text}"));
-        }
         let object = table.object_of(&id);
         let tail = object.strip_prefix(&keys_under).unwrap_or_default();
         if tail != text || tail.split('/').any(|part| part == "..") {
@@ -530,21 +524,44 @@ fn each_id_has_one_object_and_one_text(broken: &mut Vec<String>) {
         if let Some(other) = objects.insert(object, id.clone()) {
             broken.push(format!("{id:?} and {other:?} share an object"));
         }
+        // It reads back from the log, and from the destroyed-key list, as itself.
+        let commit = journaled(rows, &[OutsideChange::KeyDestroyed { key: id.clone() }])?;
+        if *only_change(&commit)?.change() != (OutsideChange::KeyDestroyed { key: id.clone() }) {
+            broken.push(format!("{id:?} does not read back from the log"));
+        }
+        let listed = table.destroy_listed(&format!("{}{text}", table.destroyed_prefix()));
+        if listed
+            != Ok(ObjectStep::Delete {
+                object: table.object_of(&id),
+            })
+        {
+            broken.push(format!("{id:?} on the destroyed-key list is {listed:?}"));
+        }
     }
-    let hex32 = format!("{:032x}", 7);
+    let tenant = tenant_handle(7).tenant_key_prefix();
+    let app = app_handle(7, 1).app_key_prefix();
     for bad in [
         String::new(),
-        "tenant".to_string(),
-        format!("tenant/{hex32}"),
-        format!("tenant/{hex32}/other"),
-        format!("tenant/{hex32}/data/more"),
-        format!("tenant/{}/data", hex32.replace('0', "O")),
-        "tenant/7/data".to_string(),
-        format!("user/{hex32}/ADA"),
-        format!("user/{hex32}/abc"),
-        format!("nobody/{hex32}/data"),
+        "data".to_string(),
+        format!("{tenant}"),
+        format!("{tenant}/"),
+        format!("{tenant}/other"),
+        format!("{tenant}/data/more"),
+        format!("{tenant}/app"),
+        format!("{tenant}/record/Order/6162"),
+        format!("{app}/data"),
+        format!("{app}/user/6162"),
+        format!("{app}/app/"),
+        format!("{}/data", tenant.replace('0', "O")),
+        format!("{}/data", tenant.to_uppercase()),
+        "t7-/data".to_string(),
+        format!("{tenant}/user/6A"),
+        format!("{tenant}/user/616"),
+        format!("{tenant}/user/ff"),
+        format!("{app}/record/not a name/6162"),
     ] {
-        if KeyId::parse(&bad).is_ok() {
+        let entry = format!("{}{bad}", table.destroyed_prefix());
+        if table.destroy_listed(&entry).is_ok() {
             broken.push(format!("{bad:?} read as a key's id"));
         }
     }
@@ -554,6 +571,7 @@ fn each_id_has_one_object_and_one_text(broken: &mut Vec<String>) {
             broken.push(format!("{cluster:?} made a cluster's prefix"));
         }
     }
+    Ok(())
 }
 
 /// Whether two keys are one key, by what each seals, since a key gives out nothing else.
@@ -598,10 +616,7 @@ fn a_key_is_wrapped_and_opens_only_as_itself(rows: &mut Rows, broken: &mut Vec<S
     if opened_or_nothing(&root_table(ANOTHER_ROOT), &id, &object).is_some() {
         broken.push("a key's object opens under another root key".to_string());
     }
-    let other = KeyId::User {
-        tenant: TenantId::new(7),
-        user: opaque("grace"),
-    };
+    let other = KeyId::of_user(&tenant_handle(7), opaque("grace"));
     if opened_or_nothing(&table, &other, &object).is_some() {
         broken.push("a key's object opens as another id's".to_string());
     }
@@ -637,7 +652,10 @@ fn destroying_lists_the_id_and_deletes_the_object(rows: &mut Rows, broken: &mut 
     store.run(&table.make(&only_change(&made)?, &plain, &NONCE).map_err(misread)?);
     let destroyed = journaled(rows, &[OutsideChange::KeyDestroyed { key: id.clone() }])?;
     let steps = table.destroy(&only_change(&destroyed)?).map_err(misread)?;
-    let [first, second] = &steps;
+    let [first, second] = steps.as_slice() else {
+        broken.push(format!("destroying a key takes {steps:?}, and not its two steps"));
+        return Ok(());
+    };
     let listed_at = match first {
         ObjectStep::Write { object, bytes } if bytes.is_empty() => object.clone(),
         other => {
@@ -652,8 +670,8 @@ fn destroying_lists_the_id_and_deletes_the_object(rows: &mut Rows, broken: &mut 
     {
         broken.push(format!("destroying a key ends with {second:?}, not its object going"));
     }
-    if table.destroyed_key(&listed_at) != Ok(id.clone()) {
-        broken.push(format!("{listed_at} on the destroyed-key list does not name the key"));
+    if table.destroy_listed(&listed_at).as_ref() != Ok(second) {
+        broken.push(format!("{listed_at} on the destroyed-key list does not destroy the key"));
     }
     if !listed_at.starts_with(&table.destroyed_prefix()) {
         broken.push(format!("{listed_at} is outside the destroyed-key list"));
@@ -681,11 +699,11 @@ fn destroying_lists_the_id_and_deletes_the_object(rows: &mut Rows, broken: &mut 
         broken.push(format!("a destroyed key leaves {:?}", whole.0.keys()));
     }
     let misnamed = format!("{CLUSTER}/keys/{}", id.text());
-    if table.destroyed_key(&misnamed).is_ok() {
+    if table.destroy_listed(&misnamed).is_ok() {
         broken.push(format!("{misnamed} read as an entry of the destroyed-key list"));
     }
     if !matches!(
-        table.destroyed_key(&format!("{}nothing", table.destroyed_prefix())),
+        table.destroy_listed(&format!("{}nothing", table.destroyed_prefix())),
         Err(InputError::Malformed { .. })
     ) {
         broken.push("an entry naming no key read as one".to_string());
@@ -698,11 +716,11 @@ fn destroying_lists_the_id_and_deletes_the_object(rows: &mut Rows, broken: &mut 
 struct Plugin;
 
 impl KeyWrapper for Plugin {
-    fn wrap(&self, _id: &KeyId, plain: &KeyMaterial, nonce: &Nonce) -> Result<Vec<u8>, KeyTableError> {
+    fn wrap_key(&self, _id: &KeyId, plain: &KeyMaterial, nonce: &Nonce) -> Result<Vec<u8>, KeyTableError> {
         Ok(seal(plain, nonce, b"plugin", b""))
     }
 
-    fn unwrap(&self, _id: &KeyId, _object: &[u8]) -> Result<KeyMaterial, KeyTableError> {
+    fn unwrap_key(&self, _id: &KeyId, _object: &[u8]) -> Result<KeyMaterial, KeyTableError> {
         Err(KeyTableError::WrapperFailed)
     }
 }
@@ -775,7 +793,7 @@ fn run(broken: &mut Vec<String>) -> Result<(), MachineError> {
     let mut rows = moves_leave_only_the_log(broken)?;
     the_schema_is_versioned(&rows, broken);
     no_app_declares_that_record(broken);
-    each_id_has_one_object_and_one_text(broken);
+    each_id_has_one_object_and_one_text(&mut rows, broken)?;
     a_key_is_wrapped_and_opens_only_as_itself(&mut rows, broken)?;
     destroying_lists_the_id_and_deletes_the_object(&mut rows, broken)?;
     a_plugin_wraps_as_the_root_key_does(&mut rows, broken)?;

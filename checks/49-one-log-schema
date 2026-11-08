@@ -55,6 +55,8 @@ key_opens E0616
 key_encodes E0277
 root_key_prints E0277
 key_in_a_change E0308
+key_id_by_hand E0451
+key_id_from_text E0624
 journaled_by_hand E0451
 destroy_with_no_commit E0308
 make_with_no_commit E0308
