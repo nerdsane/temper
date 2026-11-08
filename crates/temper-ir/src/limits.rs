@@ -169,3 +169,11 @@ impl Below {
         }
     }
 }
+
+/// How many terms a polynomial may have while the checker normalizes one. Each product of sums multiplies
+/// what it holds, so without this a short proof text could ask for more terms than the machine has room.
+pub const POLYNOMIAL_TERMS: Limit<Count> = Limit::new(
+    "terms of one polynomial in a proof step",
+    Count(4096),
+    Reason::Attack("a proof whose products of sums grow a polynomial exponentially"),
+);

@@ -1,0 +1,781 @@
+//! `proof-gate`: the gate's run of the small checker on real solver proofs (S-VERIFY-03).
+//!
+//! `checks/43-small-checker` runs it with the pinned tools. For every question in the manifest it asks
+//! cvc5, translates the proof it wrote, has the checker judge it, has Ethos and Logos judge what the
+//! solver wrote, puts each question the checker accepted to Z3, and runs the checker on the mutation
+//! corpus made from each proof, every mutant of which it must refuse. A question's verdict comes from the
+//! verdict code, on what these real tools really answered.
+//!
+//! Its last line is `gate: pass`, `gate: fail` or `gate: could-not-run`, and the script turns each into
+//! its exit code. Questions don't yet come from an app's rules, and what needs them says `not yet`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::process::ExitCode;
+
+use temper_admission::mutation::{Kind, mutants_of};
+use temper_admission::solvers::{
+    Answer, Judged, SecondOpinion, SolverFailure, StepClaim, Tools, ask_cvc5, ethos_accepts, judge_claims,
+    logos_accepts, second_opinion, translate,
+};
+use temper_check::checker::basis::{Basis, Bound, issue};
+use temper_check::checker::schema::instances_of_row;
+use temper_check::checker::table::{Form, RULES, table_text, this_checker};
+use temper_check::checker::text::read_question;
+use temper_check::checker::verdict::{
+    Assumes, Exploration, Facts, ProofOutcome, Reach, RefusedAs, RuleKind, Verdict, verdict_of,
+};
+use temper_check::checker::{Acceptance, Lemma, Trace, Why, check, check_traced};
+use temper_io::{arguments, files_in, read_text, say};
+use temper_step::terms::Terms;
+
+/// What stops a run from being a result at all, which is no pass and no failure.
+struct CouldNotRun;
+
+impl From<temper_io::IoFailure> for CouldNotRun {
+    fn from(failure: temper_io::IoFailure) -> Self {
+        say(&format!("could not run: {} ({})", failure.doing, failure.kind));
+        CouldNotRun
+    }
+}
+
+impl From<SolverFailure> for CouldNotRun {
+    fn from(failure: SolverFailure) -> Self {
+        say(&format!("could not run a solver: {failure:?}"));
+        CouldNotRun
+    }
+}
+
+/// The run's options, each `--name value`.
+struct Options(BTreeMap<String, String>);
+
+impl Options {
+    fn read(args: &[String]) -> Result<Options, CouldNotRun> {
+        let mut options = BTreeMap::new();
+        let mut rest = args;
+        while let [name, value, others @ ..] = rest {
+            let Some(name) = name.strip_prefix("--") else {
+                say(&format!("could not run: {name} is no option"));
+                return Err(CouldNotRun);
+            };
+            options.insert(name.to_string(), value.clone());
+            rest = others;
+        }
+        if !rest.is_empty() {
+            say("could not run: an option with no value");
+            return Err(CouldNotRun);
+        }
+        Ok(Options(options))
+    }
+
+    fn get(&self, name: &str) -> Result<String, CouldNotRun> {
+        self.0.get(name).cloned().ok_or_else(|| {
+            say(&format!("could not run: no --{name}"));
+            CouldNotRun
+        })
+    }
+}
+
+/// One line of the manifest: what must become of a question.
+struct Row {
+    name: String,
+    solver: String,
+    checker: String,
+    kind: RuleKind,
+    reach: Reach,
+    assumes: Assumes,
+    verdict: String,
+}
+
+/// A proof the checker must refuse, the question it tries to prove and why.
+struct RefusedRow {
+    proof: String,
+    question: String,
+    why: String,
+}
+
+/// What the manifest lists.
+struct Manifest {
+    rows: Vec<Row>,
+    agent_rows: Vec<Vec<String>>,
+    refused_rows: Vec<RefusedRow>,
+}
+
+fn read_manifest(text: &str) -> Result<Manifest, CouldNotRun> {
+    let mut rows = Vec::new();
+    let mut agent_rows = Vec::new();
+    let mut refused_rows = Vec::new();
+    for line in text.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words.as_slice() {
+            [] => {}
+            [first, ..] if first.starts_with('#') => {}
+            ["agent", rest @ ..] if !rest.is_empty() => {
+                agent_rows.push(rest.iter().map(|word| word.to_string()).collect());
+            }
+            ["refused", proof, question, why] => refused_rows.push(RefusedRow {
+                proof: proof.to_string(),
+                question: question.to_string(),
+                why: why.to_string(),
+            }),
+            [name, solver, checker, kind, reach, assumes, verdict] => {
+                let kind = match *kind {
+                    "safety" => RuleKind::Safety,
+                    "liveness" => RuleKind::Liveness,
+                    _ => return bad_manifest(line),
+                };
+                let reach = match *reach {
+                    "one-actor" => Reach::OneActor,
+                    "under-a-claim" => Reach::AcrossActorsUnderAClaim,
+                    "uncovered" => Reach::AcrossActorsUncovered,
+                    _ => return bad_manifest(line),
+                };
+                let assumes = match *assumes {
+                    "only-the-kernel" => Assumes::OnlyWhatTheKernelDoes,
+                    "someone-acts" => Assumes::SomeoneActs,
+                    _ => return bad_manifest(line),
+                };
+                rows.push(Row {
+                    name: name.to_string(),
+                    solver: solver.to_string(),
+                    checker: checker.to_string(),
+                    kind,
+                    reach,
+                    assumes,
+                    verdict: verdict.to_string(),
+                });
+            }
+            _ => return bad_manifest(line),
+        }
+    }
+    Ok(Manifest {
+        rows,
+        agent_rows,
+        refused_rows,
+    })
+}
+
+fn bad_manifest<T>(line: &str) -> Result<T, CouldNotRun> {
+    say(&format!("could not run: can't read this manifest line: {line}"));
+    Err(CouldNotRun)
+}
+
+fn verdict_word(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Proven => "proven",
+        Verdict::RuntimeEnforced => "runtime-enforced",
+        Verdict::Rejected(RefusedAs::False) => "rejected:false",
+        Verdict::Rejected(RefusedAs::NeedsCoordination) => "rejected:needs-coordination",
+        Verdict::Rejected(RefusedAs::NotYetProven) => "rejected:not-yet-proven",
+    }
+}
+
+/// What every question of one run is run with.
+struct Settings {
+    tools: Tools,
+    /// cvc5's budget, and the far smaller one a question asks for to show what running out does.
+    work: String,
+    small_work: String,
+    z3_work: String,
+    /// How many mutants to step past each one tried. A full run takes every one.
+    every: usize,
+    /// Whether Ethos also judges each mutant, which only a run that studies the corpus wants.
+    audit: bool,
+}
+
+/// How a run is going.
+struct Report {
+    failures: Vec<String>,
+    /// The rows of the table real proofs reached.
+    used: BTreeSet<&'static str>,
+    mutants: BTreeMap<Kind, usize>,
+    reasons: BTreeMap<String, usize>,
+    not_yet: Vec<String>,
+    /// What Z3 made of each step of each accepted proof.
+    steps: Judged,
+}
+
+impl Report {
+    fn fail(&mut self, line: String) {
+        say(&format!("FAIL {line}"));
+        self.failures.push(line);
+    }
+}
+
+/// Every mutant of one solver's proof, which the checker must refuse.
+fn run_mutants(
+    report: &mut Report,
+    settings: &Settings,
+    name: &str,
+    question: &str,
+    obligation: &str,
+    solver_proof: &str,
+) -> Result<(), CouldNotRun> {
+    let Ok(mutants) = mutants_of(solver_proof) else {
+        report.fail(format!("{name}: the proof it wrote can't be read for its mutants"));
+        return Ok(());
+    };
+    let mut ethos_also_refused = 0_usize;
+    let mut judged = 0_usize;
+    for (index, mutant) in mutants.iter().enumerate() {
+        if index.checked_rem(settings.every).is_some_and(|left| left != 0) {
+            continue;
+        }
+        *report.mutants.entry(mutant.kind).or_default() += 1;
+        let why = match translate(&mutant.proof, obligation) {
+            Err(why) => why,
+            Ok(translated) => match check(question, &translated, &[]) {
+                Ok(_) => {
+                    report.fail(format!(
+                        "{name}: the checker accepted a mutant: {} at command {}",
+                        mutant.kind.name(),
+                        mutant.at
+                    ));
+                    continue;
+                }
+                Err(refusal) => refusal.why,
+            },
+        };
+        *report.reasons.entry(reason_word(why)).or_default() += 1;
+        if settings.audit {
+            judged += 1;
+            let file = format!("mutant-{name}");
+            if ethos_accepts(&settings.tools, &mutant.proof, &file)? {
+                say(&format!(
+                    "audit {name}: Ethos accepts a mutant the checker refused: {} at command {}: {why:?}",
+                    mutant.kind.name(),
+                    mutant.at
+                ));
+            } else {
+                ethos_also_refused += 1;
+            }
+        }
+    }
+    if settings.audit {
+        say(&format!(
+            "audit {name}: Ethos refused {ethos_also_refused} of {judged} mutants"
+        ));
+    }
+    Ok(())
+}
+
+/// Asks Z3 whether every step of an accepted proof follows from its premises. A rule's soundness is the
+/// Lean proof's to show (C-12), and this is the solver's word on each step a real proof took meanwhile.
+/// `skolemize` and `lemma` are left out, since what they conclude rests on a witness's meaning and on
+/// another proof, which no single step shows.
+fn judge_steps(
+    report: &mut Report,
+    settings: &Settings,
+    name: &str,
+    question: &str,
+    trace: &Trace,
+) -> Result<(), CouldNotRun> {
+    let mut claims = Vec::new();
+    let mut rules = Vec::new();
+    for step in &trace.steps {
+        report.used.insert(step.rule);
+        if matches!(step.rule, "skolemize" | "lemma") {
+            continue;
+        }
+        rules.push(step.rule);
+        claims.push(StepClaim {
+            premises: step.premises.clone(),
+            conclusion: step.conclusion,
+        });
+    }
+    let declarations: Vec<&str> = question.lines().filter(|line| line.starts_with("(declare")).collect();
+    match judge_claims(
+        &settings.tools,
+        &declarations.join("\n"),
+        &trace.terms,
+        &claims,
+        &settings.z3_work,
+    )? {
+        Ok(judged) => {
+            report.steps.follows += judged.follows;
+            report.steps.no_answer += judged.no_answer;
+        }
+        Err(wrong) => {
+            let rule = rules.get(wrong).copied().unwrap_or_default();
+            report.fail(format!("{name}: Z3 refutes a step the checker took, by {rule}"));
+        }
+    }
+    Ok(())
+}
+
+/// Asks Z3 about every schema row of the table, on fresh variables, through the code a proof's step goes
+/// through, whether or not a real proof reaches it. A row whose conclusion does not follow is wrong.
+fn judge_schema_rows(report: &mut Report, settings: &Settings) -> Result<(), CouldNotRun> {
+    let mut terms = Terms::new();
+    let mut claims = Vec::new();
+    let mut rows = Vec::new();
+    for row in &RULES {
+        let Form::Schema {
+            vars,
+            premises,
+            args,
+            conclusion,
+        } = row.form
+        else {
+            continue;
+        };
+        match instances_of_row(&mut terms, vars, premises, args, conclusion) {
+            Ok(instances) => {
+                for instance in instances {
+                    rows.push(row.name);
+                    claims.push(StepClaim {
+                        premises: instance.premises,
+                        conclusion: instance.conclusion,
+                    });
+                }
+            }
+            Err(why) => report.fail(format!("the table's row {} can't be used: {why:?}", row.name)),
+        }
+    }
+    match judge_claims(&settings.tools, "", &terms, &claims, &settings.z3_work)? {
+        Ok(judged) => say(&format!(
+            "schema rows, on fresh variables: Z3 finds {} of {} instances follow and could not say of {}",
+            judged.follows,
+            claims.len(),
+            judged.no_answer
+        )),
+        Err(wrong) => {
+            let row = rows.get(wrong).copied().unwrap_or_default();
+            report.fail(format!("Z3 refutes the table's row {row}"));
+        }
+    }
+    Ok(())
+}
+
+/// A refusal's name, without what it holds, to tally by.
+fn reason_word(why: Why) -> String {
+    let text = format!("{why:?}");
+    text.split(['(', ' ']).next().unwrap_or_default().to_string()
+}
+
+/// The question without one fact, each in turn. A proof that assumes the fact must be refused, as that
+/// would add an assumption, and exactly the questions it did not need remain proved.
+fn run_removed_facts(report: &mut Report, name: &str, question: &str, solver_proof: &str) {
+    let lines: Vec<&str> = question.lines().collect();
+    let assumed = solver_proof.lines().filter(|line| line.starts_with("(assume ")).count();
+    let mut facts = 0_usize;
+    let mut still_proved = 0_usize;
+    for (at, line) in lines.iter().enumerate() {
+        if !line.starts_with("(assert ") {
+            continue;
+        }
+        facts += 1;
+        let weaker: Vec<&str> = lines
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != at)
+            .map(|(_, kept)| *kept)
+            .collect();
+        let weaker = weaker.join("\n");
+        let Some(hash) = obligation_of(&weaker) else {
+            report.fail(format!("{name}: a question without one fact can't be read"));
+            return;
+        };
+        if translate(solver_proof, &hash)
+            .ok()
+            .is_some_and(|translated| check(&weaker, &translated, &[]).is_ok())
+        {
+            still_proved += 1;
+        }
+    }
+    *report.mutants.entry(Kind::RemovedFact).or_default() += facts;
+    if still_proved != facts.saturating_sub(assumed) {
+        report.fail(format!(
+            "{name}: {still_proved} questions stayed proved without one of {facts} facts, and the proof assumes \
+             {assumed} of them"
+        ));
+    }
+}
+
+fn obligation_of(question: &str) -> Option<String> {
+    let mut terms = Terms::new();
+    read_question(&mut terms, question)
+        .ok()
+        .map(|read| read.obligation.hex())
+}
+
+/// One question from the manifest, whole.
+fn run_question(
+    report: &mut Report,
+    settings: &Settings,
+    row: &Row,
+    question: &str,
+    accepted_so_far: &mut Vec<(String, String, String)>,
+) -> Result<(), CouldNotRun> {
+    let name = row.name.as_str();
+    let tools = &settings.tools;
+    let budget = if row.solver == "budget" {
+        &settings.small_work
+    } else {
+        &settings.work
+    };
+    let answer = ask_cvc5(tools, question, budget)?;
+    let answer_word = match &answer {
+        Answer::Unsat { .. } => "unsat",
+        Answer::Sat => "sat",
+        Answer::Unknown => "unknown",
+        Answer::BudgetExhausted => "budget",
+    };
+    if answer_word != row.solver {
+        report.fail(format!(
+            "{name}: cvc5 said {answer_word}, and the manifest says {}",
+            row.solver
+        ));
+    }
+    let obligation = obligation_of(question);
+    let mut checker_word = "none";
+    let mut ethos_word = "-";
+    let mut logos_word = "-";
+    let mut z3_word = "-";
+    let mutants_before = report.mutants.values().sum::<usize>();
+    let proof = match (&answer, &obligation) {
+        (Answer::Unsat { proof }, Some(hash)) => {
+            let translated = translate(proof, hash);
+            let mut trace = Trace::default();
+            let outcome = match &translated {
+                Ok(translated) => check_traced(question, translated, &[], &mut trace).map_err(|r| r.why),
+                Err(why) => Err(*why),
+            };
+            let ethos = ethos_accepts(tools, proof, name)?;
+            let logos = logos_accepts(tools, proof, name)?;
+            ethos_word = if ethos { "correct" } else { "refused" };
+            logos_word = if logos { "correct" } else { "refused" };
+            match outcome {
+                Ok(acceptance) => {
+                    checker_word = "accepts";
+                    // A stored proof the checker accepted, and Ethos or Logos not, fails the gate.
+                    if !ethos || !logos {
+                        report.fail(format!("{name}: the checker accepted what Ethos or Logos refused"));
+                    }
+                    let opinion = second_opinion(tools, question, &settings.z3_work)?;
+                    z3_word = match opinion {
+                        SecondOpinion::Agrees => "agrees",
+                        SecondOpinion::NoAnswer => "no-answer",
+                        SecondOpinion::Counterexample => "counterexample",
+                    };
+                    if opinion == SecondOpinion::Counterexample {
+                        report.fail(format!(
+                            "{name}: Z3 found a counterexample to what the checker accepted"
+                        ));
+                    }
+                    judge_steps(report, settings, name, question, &trace)?;
+                    run_mutants(report, settings, name, question, hash, proof)?;
+                    run_removed_facts(report, name, question, proof);
+                    // A proof must not count for no proof, and must not count for another's.
+                    if check(question, &format!("(proves {hash})\n"), &[]).is_ok() {
+                        report.fail(format!("{name}: the checker accepted an unsat with no proof"));
+                    }
+                    if let Ok(translated) = &translated {
+                        for (other_name, other_question, other_hash) in accepted_so_far.iter() {
+                            let renamed = translated.replacen(hash.as_str(), other_hash, 1);
+                            if check(other_question, translated, &[]).is_ok()
+                                || check(other_question, &renamed, &[]).is_ok()
+                            {
+                                report.fail(format!("{name}: its proof was taken for a proof of {other_name}"));
+                            }
+                        }
+                        accepted_so_far.push((name.to_string(), question.to_string(), hash.clone()));
+                    }
+                    Some(acceptance)
+                }
+                Err(why) => {
+                    checker_word = "not-yet";
+                    report
+                        .not_yet
+                        .push(format!("{name}: the checker refuses cvc5's proof: {why:?}"));
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    if checker_word != row.checker {
+        report.fail(format!(
+            "{name}: the checker {checker_word}, and the manifest says {}",
+            row.checker
+        ));
+    }
+    let proof_outcome = match (proof, &answer, &obligation) {
+        (Some(acceptance), _, Some(hash)) => accepted_token(acceptance, hash),
+        (None, _, None) => ProofOutcome::Unsupported,
+        (None, Answer::Unsat { .. }, _) => ProofOutcome::CheckerRefused,
+        (None, Answer::Sat, _) => ProofOutcome::SolverFoundAModel,
+        (None, Answer::Unknown, _) => ProofOutcome::SolverSaidUnknown,
+        (None, Answer::BudgetExhausted, _) => ProofOutcome::BudgetExhausted,
+        _ => ProofOutcome::NotTried,
+    };
+    // The explorer has not landed, so a verdict is read twice: as it stands today, where no proof can be
+    // enough, and as it will be once a search has found no run.
+    let mut facts = Facts {
+        kind: row.kind,
+        reach: row.reach,
+        exploration: Exploration::DidNotFinish,
+        proof: proof_outcome,
+        assumes: row.assumes,
+    };
+    let today = verdict_of(&facts);
+    if matches!(today, Verdict::Proven | Verdict::RuntimeEnforced) {
+        report.fail(format!(
+            "{name}: a verdict claimed {} with no search",
+            verdict_word(today)
+        ));
+    }
+    facts.exploration = Exploration::NoRunWithinItsBounds;
+    let bounds = vec![Bound::Printed("the explorer has not run: not yet".to_string())];
+    let issued = issue(
+        facts,
+        Basis::today(format!("cvc5: {answer_word}"), this_checker(), Vec::new(), bounds),
+        None,
+    );
+    let verdict = verdict_word(issued.verdict);
+    if verdict != row.verdict {
+        report.fail(format!(
+            "{name}: the verdict is {verdict}, and the manifest says {}",
+            row.verdict
+        ));
+    }
+    if issued.basis.trusted_base.is_empty() || issued.basis.not_yet_proven.is_empty() {
+        report.fail(format!("{name}: its verdict names no basis"));
+    }
+    if matches!(issued.verdict, Verdict::Rejected(_)) && issued.suggested_fix.is_none() {
+        report.fail(format!("{name}: its refusal suggests no fix"));
+    }
+    let new_mutants = report.mutants.values().sum::<usize>().saturating_sub(mutants_before);
+    say(&format!(
+        "{name}: cvc5={answer_word} checker={checker_word} ethos={ethos_word} logos={logos_word} z3={z3_word} \
+         mutants={new_mutants} verdict-once-explored={verdict}"
+    ));
+    Ok(())
+}
+
+fn accepted_token(acceptance: Acceptance, hash: &str) -> ProofOutcome {
+    let obligation = acceptance.obligation();
+    if obligation.hex() != hash {
+        return ProofOutcome::CheckerRefused;
+    }
+    match acceptance.token_for(obligation) {
+        Some(token) => ProofOutcome::Accepted(token),
+        None => ProofOutcome::CheckerRefused,
+    }
+}
+
+/// What agents write: proofs in the language itself, one citing a lemma another proved. A lemma the run
+/// does not hold must be refused.
+fn run_agent_proofs(
+    report: &mut Report,
+    settings: &Settings,
+    directory: &str,
+    rows: &[Vec<String>],
+) -> Result<(), CouldNotRun> {
+    let mut held: Vec<(String, String, Acceptance)> = Vec::new();
+    for row in rows {
+        let [name, lemmas @ ..] = row.as_slice() else {
+            continue;
+        };
+        let question = read_text(&format!("{directory}/{name}.smt2"))?;
+        let proof = read_text(&format!("{directory}/{name}.proof"))?;
+        let cited: Vec<Lemma<'_>> = held
+            .iter()
+            .filter(|(held_name, _, _)| lemmas.contains(held_name))
+            .map(|(_, question, accepted)| Lemma { question, accepted })
+            .collect();
+        if cited.len() != lemmas.len() {
+            report.fail(format!("{name}: it cites a lemma the manifest has not proved first"));
+        }
+        if !lemmas.is_empty() && check(&question, &proof, &[]).is_ok() {
+            report.fail(format!("{name}: its proof was accepted with no lemma held"));
+        }
+        let mut trace = Trace::default();
+        let outcome = check_traced(&question, &proof, &cited, &mut trace);
+        match outcome {
+            Ok(acceptance) => {
+                judge_steps(report, settings, name, &question, &trace)?;
+                let opinion = second_opinion(&settings.tools, &question, &settings.z3_work)?;
+                if opinion == SecondOpinion::Counterexample {
+                    report.fail(format!(
+                        "{name}: Z3 found a counterexample to what the checker accepted"
+                    ));
+                }
+                say(&format!("{name}: an agent's proof, accepted, z3={opinion:?}"));
+                held.push((name.clone(), question, acceptance));
+            }
+            Err(refusal) => report.fail(format!("{name}: an agent's proof was refused: {refusal:?}")),
+        }
+    }
+    Ok(())
+}
+
+/// Proofs that must be refused, each for its own reason. A question here that the checker reads at all
+/// has a model, so that accepting any of these would be accepting a proof of something false.
+fn run_refused_proofs(
+    report: &mut Report,
+    settings: &Settings,
+    directory: &str,
+    rows: &[RefusedRow],
+) -> Result<(), CouldNotRun> {
+    for row in rows {
+        let question = read_text(&format!("{directory}/{}.smt2", row.question))?;
+        let proof = read_text(&format!("{directory}/{}.proof", row.proof))?;
+        let hash = obligation_of(&question);
+        let proof = proof.replacen("@this", hash.as_deref().unwrap_or_default(), 1);
+        if hash.is_some()
+            && second_opinion(&settings.tools, &question, &settings.z3_work)? != SecondOpinion::Counterexample
+        {
+            report.fail(format!(
+                "{}: its question {} should have a model",
+                row.proof, row.question
+            ));
+        }
+        match check(&question, &proof, &[]) {
+            Ok(_) => report.fail(format!("{}: the checker accepted a proof of a false claim", row.proof)),
+            Err(refusal) if reason_word(refusal.why) == row.why => {}
+            Err(refusal) => report.fail(format!("{}: refused as {:?}, not {}", row.proof, refusal.why, row.why)),
+        }
+    }
+    say(&format!(
+        "hand-written proofs refused, each for its own reason: {}",
+        rows.len()
+    ));
+    Ok(())
+}
+
+fn run(args: &[String]) -> Result<bool, CouldNotRun> {
+    let options = Options::read(args)?;
+    let questions = options.get("questions")?;
+    let agent = options.get("agent")?;
+    let refused = options.get("refused")?;
+    let manifest = read_text(&options.get("manifest")?)?;
+    let settings = Settings {
+        tools: Tools {
+            cvc5: options.get("cvc5")?,
+            z3: options.get("z3")?,
+            ethos: options.get("ethos")?,
+            logos: options.get("logos")?,
+            calculus: options.get("calculus")?,
+            scratch: options.get("scratch")?,
+        },
+        work: options.get("work")?,
+        small_work: options.get("small-work")?,
+        z3_work: options.get("z3-work")?,
+        every: options.get("every")?.parse().map_err(|_| {
+            say("could not run: --every is no number");
+            CouldNotRun
+        })?,
+        audit: options.get("audit")? == "yes",
+    };
+    let Manifest {
+        rows,
+        agent_rows,
+        refused_rows,
+    } = read_manifest(&manifest)?;
+
+    // A question left out of the manifest would be a check that quietly stopped running.
+    let listed: BTreeSet<String> = rows
+        .iter()
+        .map(|row| format!("{questions}/{}.smt2", row.name))
+        .collect();
+    let found: BTreeSet<String> = files_in(&questions)?.into_iter().collect();
+    if listed != found {
+        say("could not run: the questions in the directory and in the manifest differ");
+        for missing in listed.symmetric_difference(&found) {
+            say(&format!("  {missing}"));
+        }
+        return Err(CouldNotRun);
+    }
+
+    let mut report = Report {
+        failures: Vec::new(),
+        used: BTreeSet::new(),
+        mutants: BTreeMap::new(),
+        reasons: BTreeMap::new(),
+        not_yet: Vec::new(),
+        steps: Judged::default(),
+    };
+    let mut accepted_so_far = Vec::new();
+    for row in &rows {
+        let question = read_text(&format!("{questions}/{}.smt2", row.name))?;
+        run_question(&mut report, &settings, row, &question, &mut accepted_so_far)?;
+    }
+    run_agent_proofs(&mut report, &settings, &agent, &agent_rows)?;
+    run_refused_proofs(&mut report, &settings, &refused, &refused_rows)?;
+    judge_schema_rows(&mut report, &settings)?;
+
+    let checker = this_checker();
+    say(&format!(
+        "checker: {} table {} ({} rows)",
+        checker.version,
+        checker.table.hex(),
+        RULES.len()
+    ));
+    let reached = report.used.len();
+    let unreached: Vec<&str> = RULES
+        .iter()
+        .map(|row| row.name)
+        .filter(|name| !report.used.contains(name))
+        .collect();
+    say(&format!(
+        "each step of each accepted proof: Z3 finds {} follow and could not say of {}",
+        report.steps.follows, report.steps.no_answer
+    ));
+    say(&format!(
+        "rows of the table real proofs reached: {reached} of {}",
+        RULES.len()
+    ));
+    say(&format!("rows no proof here reaches: {}", unreached.join(" ")));
+    for kind in Kind::ALL {
+        let count = report.mutants.get(&kind).copied().unwrap_or(0);
+        say(&format!("mutants refused: {}: {count}", kind.name()));
+        // A corpus with none of a kind would be a promise kept by not being tested.
+        if count == 0 {
+            report.fail(format!("the mutation corpus has no {}", kind.name()));
+        }
+    }
+    for (why, count) in &report.reasons {
+        say(&format!("mutants refused because: {why}: {count}"));
+    }
+    for line in &report.not_yet {
+        say(&format!("not yet: {line}"));
+    }
+    for line in [
+        "questions from an app's rules arrive with the translation, so no rule of a bundle gets its one verdict here",
+        "a rule's statement from the IR, its reach and its kernel facts arrive with the translation",
+        "the explorer's run: a verdict here is read as it stands and as it will be once a search finds none",
+        "the small checker's reading of the one fairness predicate in a liveness question",
+        "stored proofs under their hash: a lemma is re-checked in the same run until admission stores them",
+    ] {
+        say(&format!("not yet: {line}"));
+    }
+    Ok(report.failures.is_empty())
+}
+
+fn main() -> ExitCode {
+    let args = arguments();
+    let (passed, line) = match args.split_first() {
+        Some((command, rest)) if command == "run" => match run(rest) {
+            Ok(true) => (true, "gate: pass"),
+            Ok(false) => (false, "gate: fail"),
+            Err(CouldNotRun) => (false, "gate: could-not-run"),
+        },
+        Some((command, [path])) if command == "hash" => match read_text(path) {
+            Ok(question) => {
+                say(&obligation_of(&question).unwrap_or_default());
+                (true, "gate: pass")
+            }
+            Err(_) => (false, "gate: could-not-run"),
+        },
+        Some((command, [])) if command == "rule-table" => {
+            say(&table_text());
+            (true, "gate: pass")
+        }
+        _ => {
+            say("usage: proof-gate run --name value .. | hash <question> | rule-table");
+            (false, "gate: could-not-run")
+        }
+    };
+    say(line);
+    if passed { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}

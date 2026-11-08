@@ -1,0 +1,2 @@
+(proves @this)
+(let @who (witness (forall ((y Int)) (> (var x Int) y)) 0))
