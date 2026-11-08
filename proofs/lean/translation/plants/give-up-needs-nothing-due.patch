@@ -1,0 +1,12 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -174,7 +174,8 @@
+ /-- The world with a step's follow-on taken off the queue. A delivered follow-on and a given-up
+ follow-on are both over, whether or not the move they lead to is refused. -/
+ def takeFollowOn (world : World) : Step → World
+-  | .deliver position _ context | .giveUp position _ _ context =>
++  | .giveUp position _ _ _ => { world with pending := world.pending.eraseIdx position }
++  | .deliver position _ context =>
+     match world.pending[position]? with
+     | some queued =>
+       if isDue queued context then { world with pending := world.pending.eraseIdx position }

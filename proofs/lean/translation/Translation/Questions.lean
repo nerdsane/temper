@@ -168,14 +168,28 @@ def stepRuleQuestions (app : App) (recordType : String)
 def waiting (whenever eventually : Expr OneRecord .bool) (record : RowTerms) : Question :=
   .conj (factAbout record whenever) (.neg (factAbout record eventually))
 
-/-- Does this action's commit arm the outline's follow-on on its own record? -/
-def Action.arms (action : Action) (outline : LeadsToOutline) : Bool :=
+/-- The action a follow-on's delivery runs on the record that armed it, if it runs one there. A message's
+runs on the record it names, and its outcome returns later, so that is not one hop and is not asked here. -/
+def FollowOnKind.deliveredOnOwn {Wait To : Type} : FollowOnKind Wait To → Option String
+  | .timer fires _ => some fires
+  | .intent action => some action
+  | .message _ _ _ => none
+  | .call paths => paths.applied
+
+/-- Does each way this follow-on ends run an action that arrives, on the record that armed it? With
+`everyPath`, that is its delivery and each other outcome (S-VERIFY-03: "on each of those paths"). A timer
+and an intent have no paths, since their give-up writes no record, so they never meet that. Without it, only
+its delivery is asked about. -/
+def FollowOnKind.endsIn {Wait To : Type} (everyPath : Bool) (arrivals : List String)
+    (kind : FollowOnKind Wait To) : Bool :=
+  (kind.deliveredOnOwn.any arrivals.contains) &&
+    (!everyPath || [Outcome.failed, .unknown, .refused].all fun outcome =>
+      (kind.pathOn outcome).any arrivals.contains)
+
+/-- Does this action's commit arm the outline's follow-on, with its ends arriving? -/
+def Action.arms (everyPath : Bool) (action : Action) (outline : LeadsToOutline) : Bool :=
   action.followOns.any fun followOn =>
-    followOn.name == outline.followOn && followOn.action == outline.onFire &&
-    followOn.giveUpAction == some outline.onGiveUp &&
-    match followOn.target with
-    | .ownRecord => true
-    | .recordAt _ => false
+    followOn.name == outline.followOn && followOn.kind.endsIn everyPath outline.arrivals
 
 /-- No move takes a waiting record anywhere but to waiting or to arrival. -/
 def staysWaitingOrArrives (whenever eventually : Expr OneRecord .bool) (action : Action) :
@@ -191,28 +205,37 @@ def cannotStartWaiting (whenever eventually : Expr OneRecord .bool) (action : Ac
       (moveAllowed action))
     (.neg (waiting whenever eventually (termsAfter action (recordBefore action))))
 
-/-- When the follow-on fires or gives up, its action runs on a waiting record whatever the input,
-is not refused, and arrives. Both paths are asked (S-VERIFY-03). -/
+/-- An action the follow-on's end takes runs on a waiting record whatever the input, is not refused, and
+arrives. Each one is asked (S-VERIFY-03). -/
 def endingArrives (eventually whenever : Expr OneRecord .bool) (action : Action) : Question :=
   .implies (waiting whenever eventually movedRecord)
     (.conj (moveAllowed action) (factAbout (termsAfter action movedRecord) eventually))
 
 /-- What one action must answer for a liveness rule. -/
-def livenessQuestionsOf (whenever eventually : Expr OneRecord .bool) (outline : LeadsToOutline)
-    (action : Action) : List Question :=
+def livenessQuestionsOf (everyPath : Bool) (whenever eventually : Expr OneRecord .bool)
+    (outline : LeadsToOutline) (action : Action) : List Question :=
   (if action.startsOnExisting then [staysWaitingOrArrives whenever eventually action] else []) ++
-  (if action.arms outline then [] else [cannotStartWaiting whenever eventually action])
+  (if action.arms everyPath outline then [] else [cannotStartWaiting whenever eventually action])
 
-/-- Liveness rule, for one outline: the outline must name real actions on the type that move
+/-- The questions about one record: the outline's arrivals must be real actions on the type that move
 existing records, or nothing can be asked. -/
-def livenessQuestions (app : App) (recordType : String) (whenever eventually : Expr OneRecord .bool)
-    (outline : LeadsToOutline) : Option (List Question) :=
-  match app.actionNamed outline.onFire, app.actionNamed outline.onGiveUp with
-  | some fire, some giveUp =>
-    if fire.recordType == recordType && giveUp.recordType == recordType &&
-        fire.startsOnExisting && giveUp.startsOnExisting then
-      some (endingArrives eventually whenever fire :: endingArrives eventually whenever giveUp ::
-        (actionsOn app recordType).flatMap (livenessQuestionsOf whenever eventually outline))
+def livenessQuestions (everyPath : Bool) (app : App) (recordType : String)
+    (whenever eventually : Expr OneRecord .bool) (outline : LeadsToOutline) : Option (List Question) :=
+  if outline.arrivals.all fun name => (app.actionNamed name).any fun action =>
+      action.recordType == recordType && action.startsOnExisting then
+    some ((outline.arrivals.filterMap app.actionNamed).map (endingArrives eventually whenever) ++
+      (actionsOn app recordType).flatMap (livenessQuestionsOf everyPath whenever eventually outline))
+  else none
+
+/-- A liveness rule reads whole tables and these questions are about one record, so the only form they
+reach is "there is a record such that" on both sides: the record that started waiting is the one that
+arrives. A rule like "some invoice is open leads to none being open" is another claim, which an app that
+keeps opening invoices breaks while each of them settles, so it gets no questions. -/
+def livenessRuleQuestions (everyPath : Bool) (app : App) (outline : LeadsToOutline) :
+    TablesExpr → TablesExpr → Option (List Question)
+  | .someRecord recordType whenever, .someRecord otherType eventually =>
+    if recordType == otherType then
+      livenessQuestions everyPath app recordType whenever eventually outline
     else none
   | _, _ => none
 
@@ -225,9 +248,9 @@ def questionsFor (app : App) : Rule → Option (List Question)
     some (crossRecordQuestions app leftType rightType holds leftHelper rightHelper)
   | .stepRule recordType holds ofNewRecord =>
     some (stepRuleQuestions app recordType holds ofNewRecord)
-  | .liveness _ _ _ none => none
-  | .liveness recordType whenever eventually (some outline) =>
-    livenessQuestions app recordType whenever eventually outline
+  | .liveness _ _ none => none
+  | .liveness whenever eventually (some outline) =>
+    livenessRuleQuestions true app outline whenever eventually
 
 /-- The claim, for one app and one rule: if the translation asks questions and all are valid, the
 rule holds. `Main.lean` proves this for every app and rule. A planted bug's witness under `plants/`
@@ -235,5 +258,12 @@ refutes it for one app and one rule. -/
 def ValidQuestionsMeanTheRuleHolds (app : App) (rule : Rule) : Prop :=
   ∀ questions, questionsFor app rule = some questions →
     (∀ question ∈ questions, question.Valid) → rule.HoldsOnEveryRun app
+
+/-- The questions for the weaker claim about a liveness rule, which ask only about delivery. Only a rule
+resting on a timer or an intent needs them: `Rule.HoldsWhileNothingGivesUp`. -/
+def questionsWhileNothingGivesUp (app : App) : Rule → Option (List Question)
+  | .liveness whenever eventually (some outline) =>
+    livenessRuleQuestions false app outline whenever eventually
+  | _ => none
 
 end Translation
