@@ -1,21 +1,22 @@
 //! The real journal and the real load decision on fixture verdicts (C-15), and what a tool run for admission
 //! is given (S-VERIFY-07). Today's admission refuses every bundle at its first step, so these records are
-//! made here, and then go through the only code that writes one and the only code that decides on one.
+//! made here, and then go through the only code that writes one and the only code that decides on one. The
+//! serving binary has no crate yet, so this reads the store as it will, through the I/O crate.
 //! Prints each finding on a line and exits 1 if there is one.
 
 use std::env;
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio, exit};
+use std::process::exit;
 
 use temper_admission::store::{journal, record_text};
 use temper_admission::tool_lock::{LOCK, UsedBy, compare_at};
 use temper_check::checker::table::this_checker;
-use temper_io::run_with_input;
+use temper_io::{files_in, read_text, run_with_input};
 use temper_ir::verdict_record::{
     Basis, PROOF_CHECKER_TABLE, PinnedTool, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord, Versions,
 };
-use temper_serve::{Load, Standing, decide_load, read_verdicts};
+use temper_kernel::admitted::{Load, Standing, decide_load, verdicts_among};
 
 const BUNDLE: &str = "ab01";
 const OTHER: &str = "cd02";
@@ -25,11 +26,13 @@ fn main() {
     let mut findings = Vec::new();
     match args.as_slice() {
         [_, mode, built] if mode == "no-modes" => no_modes(Path::new(built), &mut findings),
-        [_, mode, serve, built] if mode == "out-of-serve" => {
-            out_of_serve(Path::new(serve), Path::new(built), &mut findings);
+        [_, mode, built] if mode == "out-of-serve" => out_of_serve(Path::new(built), &mut findings),
+        [_, mode, store, bundle] if mode == "would-load" => {
+            let read = read_store(store, bundle).unwrap_or_default();
+            exit(i32::from(decide_load(bundle, &THIS_RELEASE, &read) == Load::Refused));
         }
         _ => {
-            eprintln!("usage: fixtures no-modes <built> | out-of-serve <serve> <built>");
+            eprintln!("usage: fixtures no-modes <built> | out-of-serve <built> | would-load <store> <bundle>");
             exit(2);
         }
     }
@@ -37,6 +40,22 @@ fn main() {
         println!("{finding}");
     }
     exit(if findings.is_empty() { 0 } else { 1 });
+}
+
+/// What a serving node reads of the store for one bundle. A store with nothing for it holds none.
+fn read_store(store: &str, bundle: &str) -> Result<Vec<VerdictRecord>, String> {
+    let files = match files_in(&format!("{store}/{bundle}")) {
+        Ok(files) => files,
+        Err(failure) if failure.is_not_found() => Vec::new(),
+        Err(failure) => return Err(format!("{failure:?}")),
+    };
+    let mut read = Vec::new();
+    for path in files {
+        let text = read_text(&path).map_err(|failure| format!("{failure:?}"))?;
+        let name = path.rsplit('/').next().unwrap_or_default().to_string();
+        read.push((name, text));
+    }
+    Ok(verdicts_among(bundle, &read))
 }
 
 fn no_modes(built: &Path, findings: &mut Vec<String>) {
@@ -260,7 +279,7 @@ fn cases() -> Vec<Case> {
     ]
 }
 
-fn out_of_serve(serve: &Path, built: &Path, findings: &mut Vec<String>) {
+fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
     let top = built.join("stores");
     for (index, case) in cases().iter().enumerate() {
         let store = top.join(index.to_string()).to_string_lossy().into_owned();
@@ -269,10 +288,10 @@ fn out_of_serve(serve: &Path, built: &Path, findings: &mut Vec<String>) {
                 findings.push(format!("{}: journaling failed: {failure:?}", case.name));
             }
         }
-        let read = match read_verdicts(&store, BUNDLE) {
+        let read = match read_store(&store, BUNDLE) {
             Ok(read) => read,
             Err(failure) => {
-                findings.push(format!("{}: reading the store failed: {failure:?}", case.name));
+                findings.push(format!("{}: reading the store failed: {failure}", case.name));
                 continue;
             }
         };
@@ -301,7 +320,7 @@ fn out_of_serve(serve: &Path, built: &Path, findings: &mut Vec<String>) {
             return;
         }
     };
-    match read_verdicts(&store, BUNDLE) {
+    match read_store(&store, BUNDLE) {
         Ok(read) if read == [whole.clone()] => {}
         other => findings.push(format!("a record did not come back as journaled: {other:?}")),
     }
@@ -342,31 +361,10 @@ fn out_of_serve(serve: &Path, built: &Path, findings: &mut Vec<String>) {
             eprintln!("could not write a fixture under {}", directory.display());
             exit(2);
         }
-        let read = read_verdicts(&store.to_string_lossy(), BUNDLE).unwrap_or_default();
+        let read = read_store(&store.to_string_lossy(), BUNDLE).unwrap_or_default();
         if decide_load(BUNDLE, &own, &read) != Load::Refused {
             findings.push(format!("serve loaded a bundle whose verdict {what}"));
         }
-    }
-
-    // The real serving program, at this release's versions.
-    let store = top.join("program").to_string_lossy().into_owned();
-    let program = || {
-        Command::new(serve)
-            .args(["--store", store.as_str(), "--bundle", BUNDLE])
-            .env_clear()
-            .stdin(Stdio::null())
-            .output()
-    };
-    match program() {
-        Ok(out) if !out.status.success() => {}
-        other => findings.push(format!("the serving program loaded a bundle with no verdict: {other:?}")),
-    }
-    if let Err(failure) = journal(&store, &record(BUNDLE, THIS_RELEASE, &[("r", RuleOutcome::Proven)])) {
-        findings.push(format!("journaling failed: {failure:?}"));
-    }
-    match program() {
-        Ok(out) if out.status.success() && String::from_utf8_lossy(&out.stdout).contains("own version") => {}
-        other => findings.push(format!("the serving program did not load an admitted bundle: {other:?}")),
     }
 
     checker_is_the_releases(findings);

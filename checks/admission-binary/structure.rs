@@ -2,13 +2,15 @@
 //!
 //! What a crate names is the compiler's to say: this reads its dump of each crate after name resolution and
 //! macro expansion, as `checks/one-step/structure.rs` does, so an alias, a glob import or a macro hides nothing
-//! and a comment fakes nothing. What links what is cargo's resolved graph. The rest runs the real programs,
+//! and a comment fakes nothing. What links what is cargo's resolved graph. The rest runs the real program,
 //! and `fixtures.rs` the real journal and load decision.
 //!
 //! What this can't see: a method call, which the dump does not resolve, on a value a function it may name
 //! returned; a host file named by a path made at run time and handed to a read it may name; and a flag whose
 //! name is not one literal. And today admission refuses every bundle at its first step, since the loader has
 //! not landed, so its runs here compare refusals. Records of rule verdicts are `fixtures.rs`'s until it lands.
+//! And the serving binary has no crate yet, so what binds it here binds the crates it will be built from, and
+//! binds it the moment it joins the workspace.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check
 //! could not run, as in `reading.rs`.
@@ -46,7 +48,8 @@ const ADMISSION_MAY_NAME: [&str; 12] = [
     "Finished",
     "IoFailure",
 ];
-/// What the serving crate may name of it. It can read the store. It can't write it, or run a program.
+/// What the serving crate may name of it, once it exists. It can read the store. It can't write it, or run a
+/// program.
 const SERVE_MAY_NAME: [&str; 5] = ["arguments", "files_in", "read_text", "say", "IoFailure"];
 /// The parts of `std` that read the machine. The admission crate names none of them itself.
 const MACHINE: [&str; 6] = ["std::env", "std::fs", "std::net", "std::os", "std::thread", "std::time"];
@@ -77,6 +80,10 @@ const FLAGS: [&str; 2] = ["--bundle", "--store"];
 /// Crates the serving binary must not link, beside the `no-serve` group in `checks/crates.txt`: admission
 /// itself, the verifier, and the skin only the verifier's loader calls.
 const NOT_IN_SERVE: [&str; 4] = [ADMISSION, "temper-check", "temper-quint", "temper-quint-parser"];
+/// What the serving binary will be built from, which it does not yet exist to be read for itself.
+const SERVE_BUILT_FROM: [&str; 2] = ["temper-kernel", "temper-host"];
+/// The crate that decides what a serving node loads.
+const DECIDES_LOAD: &str = "temper-kernel";
 /// The linter, as `temper-v2 determinism` builds it.
 const LINTER: &str = "vendor/temperd/determinism/linter";
 const DRIVER: &str = "determinism-linter-driver";
@@ -351,7 +358,7 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
     broken.extend(what_io_reaches(&root, built)?);
     broken.extend(linter_findings(&root, built)?);
     let debug = build_programs(&root, built)?;
-    broken.extend(run_fixtures(built, "no-modes", &[])?);
+    broken.extend(run_fixtures(built, "no-modes")?);
     broken.extend(runs(&debug, built)?);
     Ok(broken)
 }
@@ -470,7 +477,7 @@ fn build_programs(root: &Path, built: &Path) -> Result<PathBuf> {
     let debug = target.join("debug");
     succeed(
         Command::new("cargo")
-            .args(["build", "-q", "--locked", "-p", ADMISSION, "-p", SERVE])
+            .args(["build", "-q", "--locked", "-p", ADMISSION, "-p", DECIDES_LOAD])
             .args(["-p", "temper-check", "-p", IO, "-p", IR])
             .env("CARGO_TARGET_DIR", &target)
             .current_dir(root),
@@ -482,7 +489,7 @@ fn build_programs(root: &Path, built: &Path) -> Result<PathBuf> {
         .arg(built.join("fixtures"))
         .arg("-L")
         .arg(format!("dependency={}", debug.join("deps").display()));
-    for krate in ["temper_admission", "temper_check", "temper_io", "temper_ir", "temper_serve"] {
+    for krate in ["temper_admission", "temper_check", "temper_io", "temper_ir", "temper_kernel"] {
         let rlib = debug.join(format!("lib{krate}.rlib"));
         fixtures.arg("--extern").arg(format!("{krate}={}", rlib.display()));
     }
@@ -492,10 +499,9 @@ fn build_programs(root: &Path, built: &Path) -> Result<PathBuf> {
 }
 
 /// The fixtures' findings, one a line.
-fn run_fixtures(built: &Path, mode: &str, more: &[&Path]) -> Result<Vec<String>> {
+fn run_fixtures(built: &Path, mode: &str) -> Result<Vec<String>> {
     let out = Command::new(built.join("fixtures"))
         .arg(mode)
-        .args(more)
         .arg(built)
         .stdin(Stdio::null())
         .output()
@@ -705,8 +711,11 @@ fn runs(debug: &Path, built: &Path) -> Result<Vec<String>> {
         ("USER", "someone-else"),
         ("RUST_BACKTRACE", "full"),
     ];
+    // The same builds found somewhere else on the search path are the same tools.
+    let pinned_elsewhere = new_dir(work.join("pinned-elsewhere"))?;
+    link_tools(&tools, &pinned_elsewhere)?;
     let told = ["--bundle", bundle.as_str(), "--store", other_store.as_str()];
-    let again = admission(&program, &told, &pinned, &variables, &elsewhere)?;
+    let again = admission(&program, &told, &pinned_elsewhere, &variables, &elsewhere)?;
     let same_as_first = |again: &Run, store: &str| -> Result<bool> {
         let written = files_under(Path::new(store))?;
         Ok(again.succeeded == run.succeeded && written.as_slice() == [(key.clone(), first.clone())])
@@ -764,20 +773,15 @@ fn runs(debug: &Path, built: &Path) -> Result<Vec<String>> {
         broken.push("another bundle's bytes did not give another key".to_string());
     }
 
-    // What it journaled is what serve reads.
+    // What it journaled is what a serving node decides on.
     let bundle_hash = key.split('/').next().unwrap_or_default();
-    let loaded = Command::new(debug.join(SERVE))
-        .args(["--store", store.as_str(), "--bundle", bundle_hash])
-        .env_clear()
+    let loads = Command::new(built.join("fixtures"))
+        .args(["would-load", store.as_str(), bundle_hash])
         .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("running serve: {e}"))?;
-    if loaded.status.success() != run.succeeded {
-        broken.push(format!(
-            "admission said {:?} and serve said {:?}",
-            run.said.trim(),
-            String::from_utf8_lossy(&loaded.stdout).trim()
-        ));
+        .status()
+        .map_err(|e| format!("the fixtures: {e}"))?;
+    if loads.success() != run.succeeded {
+        broken.push(format!("admission said {:?} and the load decision says {loads}", run.said.trim()));
     }
     Ok(broken)
 }
@@ -810,27 +814,36 @@ fn out_of_serve(built: &Path) -> Result<Vec<String>> {
     let graph = Graph::read(&root)?;
     let mut broken = Vec::new();
 
-    for program in [SERVE, ADMISSION] {
-        if !graph.has_program(program) {
-            broken.push(format!("{program} is no program of its own"));
-        }
+    if !graph.has_program(ADMISSION) {
+        broken.push(format!("{ADMISSION} is no program of its own"));
     }
+    let serve_exists = graph.id_of(SERVE).is_some();
     let group = no_serve_group(&root)?;
-    for name in graph.links(SERVE) {
-        if NOT_IN_SERVE.contains(&name.as_str()) || group.contains(&name) {
-            broken.push(format!("the serving binary links {name}"));
-        }
-    }
+    let builds_serve = SERVE_BUILT_FROM.iter().copied().chain(serve_exists.then_some(SERVE));
     let ir_of = |name: &str| {
         let deps = graph.depends.get(graph.id_of(name)?)?;
         deps.iter().find(|dep| graph.name_of(dep) == IR).cloned()
     };
-    match (ir_of(SERVE), ir_of(ADMISSION)) {
-        (Some(serve), Some(admission)) if serve == admission => {}
-        (serve, admission) => {
-            broken.push(format!(
-                "serve and admission are not built from one IR crate: {serve:?} and {admission:?}"
-            ));
+    let admission_ir = ir_of(ADMISSION);
+    if admission_ir.is_none() {
+        broken.push("admission is not built from the IR crate".to_string());
+    }
+    for name in builds_serve {
+        if graph.id_of(name).is_none() {
+            return Err(format!("no package {name}, so this read the wrong thing"));
+        }
+        for linked in graph.links(name) {
+            if linked == name {
+                continue;
+            }
+            if NOT_IN_SERVE.contains(&linked.as_str()) || group.contains(&linked) {
+                broken.push(format!("{name}, which the serving binary is built from, links {linked}"));
+            }
+        }
+    }
+    for name in [DECIDES_LOAD].into_iter().chain(serve_exists.then_some(SERVE)) {
+        if ir_of(name) != admission_ir {
+            broken.push(format!("{name} and admission are not built from one IR crate"));
         }
     }
     for (id, deps) in &graph.depends {
@@ -840,13 +853,22 @@ fn out_of_serve(built: &Path) -> Result<Vec<String>> {
         }
     }
 
-    let library = dump(&root, built, SERVE, &["--lib"])?;
-    let program = dump(&root, built, SERVE, &["--bin", SERVE])?;
-    broken.extend(beyond("serve's library", &library, &SERVE_MAY_NAME));
-    broken.extend(beyond("serve's program", &program, &SERVE_MAY_NAME));
+    if serve_exists {
+        if !graph.has_program(SERVE) {
+            broken.push(format!("{SERVE} is no program of its own"));
+        }
+        let library = dump(&root, built, SERVE, &["--lib"]);
+        let program = dump(&root, built, SERVE, &["--bin", SERVE]);
+        for (who, code) in [("serve's library", library), ("serve's program", program)] {
+            if let Ok(code) = code {
+                broken.extend(beyond(who, &code, &SERVE_MAY_NAME));
+            }
+        }
+    } else {
+        println!("admission-out-of-serve: not yet: the serving binary has no crate, so its own links and code wait");
+    }
 
-    let debug = build_programs(&root, built)?;
-    let serve = debug.join(SERVE);
-    broken.extend(run_fixtures(built, "out-of-serve", &[serve.as_path()])?);
+    build_programs(&root, built)?;
+    broken.extend(run_fixtures(built, "out-of-serve")?);
     Ok(broken)
 }

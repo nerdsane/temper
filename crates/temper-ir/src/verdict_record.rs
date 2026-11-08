@@ -1,5 +1,5 @@
-//! What admission journals and serve reads (C-15). They are two processes built from this one crate, so
-//! across them "this bundle was admitted" is a record. This file reads one, and only `temper-admission`
+//! What admission journals and a serving node reads (C-15). They are two programs built from this one crate,
+//! so across them "this bundle was admitted" is a record. This file reads one, and only `temper-admission`
 //! holds the code that writes one.
 //!
 //! A record is lines of text: one word and its value. Its last line says it is whole, and nothing in it
@@ -21,7 +21,7 @@ pub struct Versions {
     pub budget: u64,
 }
 
-/// This release's versions. Serve links no verifier, so it reads here what admission would be keyed by.
+/// This release's versions. A serving node links no verifier, so it reads here what admission is keyed by.
 /// Moving any of them but the reviewer's re-admits every app in the background (S-EVOLVE-12). The
 /// reviewer's is 0 until module review lands, and until then a bundle naming modules is refused.
 pub const THIS_RELEASE: Versions = Versions {

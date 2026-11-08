@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+pub mod admitted;
 pub mod journal;
 pub mod scope;
 

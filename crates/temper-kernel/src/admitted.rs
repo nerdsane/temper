@@ -1,14 +1,16 @@
-//! The serving binary's library. So far it holds what serve decides before it loads a bundle (C-15): serve
-//! loads only a bundle that holds an admitting verdict. It links no verifier, and it only reads the store
-//! admission writes.
+//! What a serving node does with a bundle before it loads it (C-15): it loads only a bundle that holds an
+//! admitting verdict. A bundle's verdicts are records only admission writes, in a store a serving node only
+//! reads, and this decides on what they say, with the whole key and no verifier.
 
-use temper_io::{IoFailure, files_in, read_text};
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use temper_ir::verdict_record::{VerdictKey, VerdictRecord, Versions};
 
 /// How the verdict a bundle is served under stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Standing {
-    /// It is for this serve's own version.
+    /// It is for this node's own version.
     OwnVersion,
     /// It is the bundle's previous verdict, and background re-admission has not answered yet (S-EVOLVE-12).
     PreviousWhileReadmitting,
@@ -17,14 +19,11 @@ pub enum Standing {
     PreviousAfterRejection { rejected_rules: Vec<String> },
 }
 
-/// What serve does with a bundle.
+/// What a serving node does with a bundle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Load {
-    Serve {
-        under: VerdictKey,
-        standing: Standing,
-    },
-    /// It holds no admitting verdict that serve may use.
+    Serve { under: VerdictKey, standing: Standing },
+    /// It holds no admitting verdict this node may use.
     Refused,
 }
 
@@ -48,8 +47,8 @@ fn is_earlier(verdict: &Versions, own: &Versions) -> bool {
         && !is_own_version(verdict, own)
 }
 
-/// What serve at these versions does with this bundle, given what the store holds. The whole key decides:
-/// a verdict that names the right bundle under a version serve is not, and is ahead of, counts for nothing.
+/// What a node at these versions does with this bundle, given the records it holds. The whole key decides:
+/// a verdict that names the right bundle under a version this node is not, and is behind, counts for nothing.
 pub fn decide_load(bundle: &str, own: &Versions, records: &[VerdictRecord]) -> Load {
     let for_bundle = || records.iter().filter(|record| record.key.bundle == bundle);
     let latest = |record: &&VerdictRecord| record.key.versions;
@@ -76,26 +75,12 @@ pub fn decide_load(bundle: &str, own: &Versions, records: &[VerdictRecord]) -> L
     }
 }
 
-/// The records the store holds for a bundle. A file that is no whole record, or that sits under a key its
-/// text does not name, is no verdict. A store with nothing for this bundle holds none.
-pub fn read_verdicts(store: &str, bundle: &str) -> Result<Vec<VerdictRecord>, IoFailure> {
-    if bundle.is_empty() || !bundle.chars().all(|digit| digit.is_ascii_hexdigit()) {
-        return Ok(Vec::new());
-    }
-    let directory = format!("{store}/{bundle}");
-    let files = match files_in(&directory) {
-        Ok(files) => files,
-        Err(failure) if failure.is_not_found() => Vec::new(),
-        Err(failure) => return Err(failure),
-    };
-    let mut records = Vec::new();
-    for file in files {
-        if let Some(record) = VerdictRecord::read(&read_text(&file)?)
-            && record.key.bundle == bundle
-            && file == format!("{directory}/{}", record.key.file_name())
-        {
-            records.push(record);
-        }
-    }
-    Ok(records)
+/// The records among a bundle's files in the store, each a file's name and its text. A file that is no whole
+/// record, or that sits under a key its text does not name, is no verdict.
+pub fn verdicts_among(bundle: &str, files: &[(String, String)]) -> Vec<VerdictRecord> {
+    let read = files.iter().filter_map(|(name, text)| {
+        let record = VerdictRecord::read(text)?;
+        (record.key.bundle == bundle && *name == record.key.file_name()).then_some(record)
+    });
+    read.collect()
 }

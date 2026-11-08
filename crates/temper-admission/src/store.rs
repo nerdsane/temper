@@ -1,5 +1,5 @@
 //! The verdict store (C-15): `<store>/<bundle hash>/<versions>.verdict`, one record per key, each written
-//! whole. Only this file writes a record, and serve links none of this crate.
+//! whole. Only this file writes a record, and what serves links none of this crate.
 
 use temper_io::{IoFailure, make_directories, write_durably};
 use temper_ir::verdict_record::VerdictRecord;
