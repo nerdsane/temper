@@ -1728,7 +1728,7 @@ fn angle_opens(body: &[String], close: usize) -> Option<usize> {
 /// Is the name at this token called: `prepare(txn)`, or `prepare::<Platform>(txn)` past its turbofish?
 /// `Vec::<u8>::new` calls `new`, and `Vec` is only what it is called on.
 fn is_called(body: &[String], at: usize) -> bool {
-    let next = |back: usize| body.get(at + back).map(String::as_str);
+    let next = |ahead: usize| body.get(at + ahead).map(String::as_str);
     match (next(1), next(2)) {
         (Some("("), _) => true,
         (Some("::"), Some("<")) => {
