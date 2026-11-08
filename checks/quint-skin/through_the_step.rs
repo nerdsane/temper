@@ -1,9 +1,10 @@
 //! `checks/49-quint-skin`, last part (S-IR-02): what a spec's new forms do, from the real loader through the real step.
 //!
 //! `visit_record` in the whole-form fixture holds an action declared opening, the digest and each UTC calendar
-//! part. On an absent id an opening action runs from the record's `initial`, on a present id as a normal move, and
-//! every other action on an absent id stays not found. A digest and a calendar part give the known answers here, and
-//! a rule may not read what either built. The script builds this against the real crates.
+//! part, and `cart_record` an opening action of a record that owns children. On an absent id an opening action runs
+//! from the record's `initial`, on a present id as a normal move, and every other action on an absent id stays not
+//! found. A digest and a calendar part give the known answers here, and a rule may not read what either built. The
+//! script builds this against the real crates.
 
 use std::fs;
 use std::path::Path;
@@ -46,8 +47,13 @@ fn file(path: &str, text: &str) -> BundleFile {
 }
 
 fn the_move(table: &TransitionTable, action: &str, id: &str, note: Option<&str>, now: i128) -> Move {
+    let keys: Vec<(&str, &str)> = note.iter().map(|note| ("note", *note)).collect();
+    a_move(table, action, id, &keys, now)
+}
+
+fn a_move(table: &TransitionTable, action: &str, id: &str, keys: &[(&str, &str)], now: i128) -> Move {
     let action = table.app().action(&name(action)).expect("a fixture's action is declared");
-    let request: Vec<(String, Value)> = note.iter().map(|note| ("note".to_string(), Value::Text(note.to_string()))).collect();
+    let request: Vec<(String, Value)> = keys.iter().map(|(key, text)| (key.to_string(), Value::Text(text.to_string()))).collect();
     let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
     let server = ServerValues {
         principal: principal.clone(),
@@ -86,6 +92,7 @@ fn main() -> ExitCode {
     };
     let mut broken = Vec::new();
     opening_moves(&table, &mut broken);
+    opening_with_children(&table, &mut broken);
     known_answers(&table, &mut broken);
 
     // A rule may not read what these built, directly or through a field that holds it.
@@ -96,7 +103,10 @@ fn main() -> ExitCode {
     }
     for (what, rule) in [
         ("a digest", "digest(\"a\") == \"a\""),
-        ("a calendar part", "utc_year(0) == 1970"),
+        (
+            "a calendar part",
+            "every(visit_record::visit_record_rows, one => utc_year(created_at(one)) > 0)",
+        ),
         (
             "a field that holds a digest",
             "every(visit_record::visit_record_rows, one => one.mark != \"\")",
@@ -184,6 +194,26 @@ fn opening_moves(table: &TransitionTable, broken: &mut Vec<String>) {
     match moved(table, &gone, &visit("v", "abc")) {
         Err(Refusal::WrongStatus) => {}
         other => broken.push(format!("an opening action from a status it does not name: {other:?}")),
+    }
+}
+
+/// A parent that does not exist yet has no children, and what its move writes lands with it.
+fn opening_with_children(table: &TransitionTable, broken: &mut Vec<String>) {
+    let add = |part: &str| a_move(table, "add_line", "c", &[("part", part)], 0);
+    let lines_of = |actor: &ActorRecords| {
+        let stored = actor.record(&name("Cart"), &OpaqueId::new("c".to_string()));
+        stored.and_then(|cart| cart.get(&name("lines")).cloned())
+    };
+    let Ok(once) = moved(table, &ActorRecords::new(), &add("first")) else {
+        broken.push("an opening action of a record that owns children is refused on an absent id".to_string());
+        return;
+    };
+    let Ok(twice) = moved(table, &once, &add("second")) else {
+        broken.push("an opening action of a record that owns children is refused on a present id".to_string());
+        return;
+    };
+    if (lines_of(&once), lines_of(&twice)) != (number(1), number(2)) {
+        broken.push(format!("a parent's opening action counts {:?} and then {:?}", lines_of(&once), lines_of(&twice)));
     }
 }
 

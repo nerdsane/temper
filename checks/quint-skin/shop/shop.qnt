@@ -598,12 +598,54 @@ module visit_record {
   // temper:generated end
 }
 
+module line_record {
+  import temper.* from "./temper"
+
+  type LineId = Id
+  type Status = | Held
+  type Row = { status: Status, count: int }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+
+  pure val record: RecordDecl = { name: "Line", status: "status" }
+  pure val moves: List[MoveDecl[Status]] = []
+  pure val marks: List[Mark] = [ChildOf("Cart")]
+}
+
+module cart_record {
+  import temper.* from "./temper"
+  import line_record as line_record
+
+  type CartId = Id
+  type Status = | Filling
+  type Row = { status: Status, lines: int }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+  type AddIn = { part: str }
+
+  pure val record: RecordDecl = { name: "Cart", status: "status" }
+  pure val moves: List[MoveDecl[Status]] = [{ name: "add_line", from: Opening([Filling]) }]
+  pure val initial: Row = { status: Filling, lines: 0 }
+
+  pure def add_line_guard(v: View, i: AddIn, c: Ctx): bool = require(i.part != "", "A line has a part.")
+  pure def add_line_apply(v: View, i: AddIn, c: Ctx): Move[View, Do, Msg, Ask] = {
+    next: {
+      ...v,
+      self: { ...v.self, lines: v.self.lines + 1 },
+      line_record_rows: v.line_record_rows.put(child_id(v.id, i.part), { status: line_record::Held, count: 1 }),
+    },
+    follow: [],
+  }
+}
+
 module shop {
   import temper.* from "./temper"
   import item_record as item_record
   import customer_record as customer_record
   import order_record as order_record
   import visit_record as visit_record
+  import line_record as line_record
+  import cart_record as cart_record
 
   type InvoiceIn = { amount: int, who: Opt[str] }
   type ScoreIn = { total: int }
