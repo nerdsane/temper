@@ -2,13 +2,15 @@
 //! route = "dst"
 //!
 //! A real load under every fault, with nothing planted. The trace check must find no illegal step,
-//! and over these seeds real runs must reach every step it judges. A step it judges that no run ever
-//! takes would be a check about nothing, and would pass whatever the program did.
+//! and over these seeds real runs must bring every fact it judges, each way it can hear it. A fact it
+//! judges that no run ever brings would leave a rule about nothing, and that rule would pass whatever
+//! the program did. A recording that forged one of a fact's values would fail here: real runs would
+//! never bring the other.
 use crate::Ending;
 use crate::trace_check::real_run;
 use crate::workload::folded;
 use std::collections::BTreeMap;
-use temper_sim::protocol::JUDGED;
+use temper_sim::protocol::{FACTS_OF_THE_LOAD, FACTS_OF_THE_SCRIPT};
 
 const SEEDS: u64 = 8;
 
@@ -26,8 +28,16 @@ pub fn run(seed: u64) -> Ending {
             *judged.entry(step).or_default() += count;
         }
     }
-    let missing: Vec<&str> = JUDGED.iter().copied().filter(|s| !judged.contains_key(s)).collect();
-    let unlisted: Vec<&str> = judged.keys().copied().filter(|s| !JUDGED.contains(s)).collect();
+    let missing: Vec<&str> = FACTS_OF_THE_LOAD
+        .iter()
+        .copied()
+        .filter(|fact| !judged.contains_key(fact))
+        .collect();
+    let unlisted: Vec<&str> = judged
+        .keys()
+        .copied()
+        .filter(|fact| !FACTS_OF_THE_LOAD.contains(fact) && !FACTS_OF_THE_SCRIPT.contains(fact))
+        .collect();
     if missing.is_empty() && unlisted.is_empty() {
         Ending::passed(folded(&hashes))
     } else {
