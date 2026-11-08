@@ -61,7 +61,11 @@ pub struct Plan {
 /// a TXID 1, which means the actor is new.
 #[must_use]
 pub fn plan_restore(listed: &[Name]) -> Option<Plan> {
-    let epoch = listed.iter().map(|n| n.epoch).max()?;
+    let epoch = listed
+        .iter()
+        .filter(|n| n.txid == 1)
+        .map(|n| n.epoch)
+        .max()?;
     let mut files: Vec<Name> = listed
         .iter()
         .filter(|n| n.epoch == epoch)
@@ -77,9 +81,6 @@ pub fn plan_restore(listed: &[Name]) -> Option<Plan> {
             break;
         }
         run.push(*file);
-    }
-    if run.is_empty() {
-        return None;
     }
     let start = run.iter().rposition(|f| f.snapshot).unwrap_or(0);
     Some(Plan {
