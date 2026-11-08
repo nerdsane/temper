@@ -1130,7 +1130,7 @@ pub(crate) fn actions_it_sends_to(action: &Action) -> Vec<&Name> {
 }
 
 /// The action of each message this action sends to the id in this input key.
-pub(crate) fn actions_it_sends_to_input(action: &Action, key: &Name) -> Vec<&Name> {
+pub(crate) fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<&'a Name> {
     let sends = action.follow_ons.iter().filter_map(|follow_on| {
         if let FollowOn::Message {
             action,
