@@ -9,6 +9,9 @@
 //! `MoveMachine` among them. What no machine can do, since the pinned runtime keeps it, shows by the
 //! simulator's plant or by hyp's library hearing the real run's events with one changed or held back,
 //! so that everything else about the sighting is still what the run really showed.
+//!
+//! A property that broke on one seed may still see little of the rest, so the report also counts what it
+//! reads: every reply's own write must be held as owed, and no commit may go unread.
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

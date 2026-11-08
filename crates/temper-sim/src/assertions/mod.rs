@@ -13,8 +13,9 @@
 //! the library decides before the scenario does. So each property is held to break on a real run too: the
 //! simulator's own route from a run to a sighting is part of what it promises.
 //!
-//! A scenario's checks are its own code, so "written once" is held only of this list: a scenario may
-//! still copy a property, and that check's header says so.
+//! A scenario's checks are its own code, so this holds of this list and not of a rule a scenario keeps for
+//! itself, which may be a copy of a property. Whether C-10 asks more than this list waits on the lead, and
+//! that check's header says so.
 
 mod hyp;
 mod properties;
