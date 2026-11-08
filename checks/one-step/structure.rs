@@ -15,8 +15,12 @@
 //!   Anything else that took next records from them, over a side of its own, would run no rule.
 //! - What holds next records and generated checks has no public way in: each program under
 //!   `must-not-compile/` must be refused by the compiler for privacy, and for nothing else.
-//! - No two blocks of kernel code are one syntax tree once names and literals are set aside.
+//! - No two blocks of kernel code are one syntax tree once names and literals are set aside, `self` and
+//!   `Self` being names, since moving a method to another type or crate changes exactly those.
 //! - Only the checking crate depends on a skin among the kernel crates: one loader calls it.
+//! - The journal's one store write: only `temper-kernel`'s `commit` and `log` modules name a commit row's
+//!   key, its prefix or what makes its value. The compiler resolves the first two. A method's name is all
+//!   this dump holds of a method, so nothing else in the tree may be called `to_row`.
 //!
 //! `no-waits`:
 //! - `temper-step` depends only on the IR.
@@ -25,9 +29,9 @@
 //!   program `step_takes_only_data.rs` holds the type of `step` itself and of all it takes.
 //!
 //! What this can't see: a second interpreter that names none of those kinds, which can only read them
-//! through their `Debug` text, a block copied with its shape changed, and a macro in the IR that writes
-//! a function called what a derive writes. The script's fixtures and S-VERIFY-05's differential are what
-//! catch a meaning that changed.
+//! through their `Debug` text, a block copied with its shape changed, a macro in the IR that writes a
+//! function called what a derive writes, and a second log writer that spells a row out for itself. The
+//! script's fixtures and S-VERIFY-05's differential are what catch a meaning that changed.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check
 //! could not run, as in `reading.rs`.
@@ -68,6 +72,11 @@ const SKIN_PARSER: &str = "temper-quint-parser";
 const CHECKING: &str = "temper-check";
 const STEP: &str = "temper-step";
 const IR: &str = "temper-ir";
+const KERNEL: &str = "temper-kernel";
+/// What makes a commit row's key, as it sits in `temper-kernel`.
+const LOG_KEYS: [&str; 2] = ["log::log_key", "log::LOG_PREFIX"];
+/// The line that names `CommitRecord::to_row`, what makes a commit row's value, in a crate's dump.
+const LOG_VALUE: &str = "ident: to_row#";
 /// The compiler's codes for what privacy refuses.
 const PRIVACY: [&str; 5] = ["E0451", "E0603", "E0616", "E0624", "E0423"];
 /// How long a block has to be before two of one shape are a copy. Smaller ones are the same few calls
@@ -235,7 +244,8 @@ fn one_owner(built: &Path) -> Result<Vec<String>> {
             let step = into_crate(place.line, "temper_step");
             let found = ir
                 .and_then(|path| Some((path, refused_here(krate, place, path)?)))
-                .or_else(|| step.and_then(|path| Some((path, past_the_rules(krate, place, path)?))));
+                .or_else(|| step.and_then(|path| Some((path, past_the_rules(krate, place, path)?))))
+                .or_else(|| second_log_writer(krate, place));
             if let Some((path, why)) = found {
                 let finding = format!("{}: {path}: {why}", place.span);
                 if !broken.contains(&finding) {
@@ -306,6 +316,16 @@ fn past_the_rules(krate: &Crate, place: &Place<'_>, path: &str) -> Option<&'stat
     (is_the_step && !may).then_some("a move goes through temper_step::step, which checks every rule on it")
 }
 
+/// What this line names of a commit row's form and why it may not, if it may not: the journal schema has
+/// one store write (C-01), and a second one would decide what the log holds for itself.
+fn second_log_writer<'a>(krate: &Crate, place: &Place<'a>) -> Option<(&'a str, &'static str)> {
+    let named = into_crate(place.line, "temper_kernel")
+        .filter(|path| LOG_KEYS.contains(path))
+        .or_else(|| place.line.starts_with(LOG_VALUE).then_some("to_row"))?;
+    let may = krate.name == KERNEL && (in_module(place, "commit") || in_module(place, "log"));
+    (!may).then_some((named, "the journal schema has one store write, in temper-kernel's commit and log modules"))
+}
+
 /// Each program under `must-not-compile/` against the real crate: refused for privacy is a pass, and it
 /// builds is a broken rule. Any other refusal means the program is out of date, so the check can't run.
 fn what_compiled(ws: &Workspace, built: &Path) -> Result<Vec<String>> {
@@ -364,6 +384,7 @@ fn what_compiled(ws: &Workspace, built: &Path) -> Result<Vec<String>> {
 
 /// Blocks of kernel code that are one tree once names and literals are set aside, which is what a copy
 /// that was only renamed looks like. Each pair is said once, at the outermost block that is a copy.
+/// `is_keyword` leaves `self` and `Self` out, so a method moved to another type is the same tree.
 fn copies(ws: &Workspace) -> Vec<String> {
     let mut seen: BTreeMap<String, Vec<(String, usize, usize)>> = BTreeMap::new();
     for krate in ws.crates.iter().filter(|krate| krate.is_kernel()) {
@@ -410,10 +431,10 @@ fn copies(ws: &Workspace) -> Vec<String> {
 }
 
 fn is_keyword(token: &str) -> bool {
-    const KEYWORDS: [&str; 34] = [
+    const KEYWORDS: [&str; 32] = [
         "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false",
         "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return",
-        "self", "Self", "static", "struct", "super", "trait", "true", "while",
+        "static", "struct", "super", "trait", "true", "while",
     ];
     KEYWORDS.contains(&token)
 }

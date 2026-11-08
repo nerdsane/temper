@@ -1,8 +1,9 @@
 //! One move, one commit row (S-COMMIT-01), the first slice of it.
 //!
 //! [`MoveMachine`] takes a [`MoveRequest`], folds the actor's records from its log, runs the one step
-//! (`temper_step::step`) on them and appends what the step decided as one [`CommitRecord`], at the
-//! position after the log's last, under [`LOG_PREFIX`](crate::log::LOG_PREFIX). A refused request writes
+//! (`temper_step::step`) on them and appends what the step decided as one [`CommitRecord`], every record
+//! the move wrote, spawned and changed children of its group among them, at the position after the log's
+//! last, under [`LOG_PREFIX`](crate::log::LOG_PREFIX). A refused request writes
 //! nothing and answers [`MoveReply::Refused`], with why in [`RefusedFor`], the rule's name when a rule
 //! refused it (S-VERIFY-06). A refused kernel move has no caller to answer, so it commits a row with its
 //! cause and why and no record. A machine is made with the app's transition table, so a host that makes
@@ -13,7 +14,6 @@
 //!   a timer yet. A refused kernel move is journaled and takes no declared path, and no budget is charged
 //!   and no count kept for it (S-WORK-09).
 //! - A move's follow-ons are dropped: a timer it arms is never set and no message or intent leaves.
-//! - Only the record the move names lands, so a spawned child or a changed child of its group is lost.
 //! - A commit's time is what the holder's clock reads now, so it can go back across a clock step or
 //!   a takeover.
 //! - A commit holds nothing else the entry lists yet: no dedup record, bundle hash, control or platform
@@ -374,6 +374,25 @@ fn fold_log(txn: &mut impl Txn) -> Result<(ActorRecords, u64), MachineError> {
     Ok((records, next_position))
 }
 
+/// Every record a move wrote, as it left them.
+fn written_records(moved: &Moved) -> Result<Vec<WrittenRecord>, MachineError> {
+    let mut written = Vec::new();
+    for (record, id) in moved.written() {
+        let Value::Id { id, .. } = id else {
+            return Err(MachineError(format!("a move wrote a {} under no id", record.as_str())));
+        };
+        let Some(fields) = moved.next_records().record(record, id) else {
+            return Err(MachineError(format!("a move wrote a {} and left none", record.as_str())));
+        };
+        written.push(WrittenRecord {
+            record: record.clone(),
+            id: id.clone(),
+            fields: fields.clone(),
+        });
+    }
+    Ok(written)
+}
+
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
@@ -385,14 +404,14 @@ impl MoveMachine {
         Self { table }
     }
 
-    /// What the one step makes of this request on these records, and the type of the record it names.
+    /// What the one step makes of this request on these records.
     fn decide(
         &self,
         request: &MoveRequest,
         cause: Cause,
         now: &Time,
         records: &ActorRecords,
-    ) -> Result<(Moved, Name), RefusedFor> {
+    ) -> Result<Moved, RefusedFor> {
         let Some(declared) = self.table.app().action(&request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
@@ -417,7 +436,7 @@ impl MoveMachine {
         };
         match step(&self.table, records, &one) {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
-            StepOutcome::Applied(moved) => Ok((moved, declared.record.clone())),
+            StepOutcome::Applied(moved) => Ok(moved),
         }
     }
 
@@ -434,21 +453,7 @@ impl MoveMachine {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok(MoveReply::Refused { reason }),
             Err(reason) => (Vec::new(), Some(reason)),
-            Ok((moved, record)) => {
-                let Some(fields) = moved.next_records().record(&record, &request.record) else {
-                    return Err(MachineError(format!(
-                        "{} applied and left no {}",
-                        request.action.as_str(),
-                        record.as_str()
-                    )));
-                };
-                let written = WrittenRecord {
-                    record,
-                    id: request.record.clone(),
-                    fields: fields.clone(),
-                };
-                (alloc::vec![written], None)
-            }
+            Ok(moved) => (written_records(&moved)?, None),
         };
         let reply = match refused.clone() {
             Some(reason) => MoveReply::Refused { reason },
