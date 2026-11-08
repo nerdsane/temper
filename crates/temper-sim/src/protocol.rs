@@ -16,7 +16,7 @@
 //! for each of its guards, through `trace_check::every_plant_caught`. `every_protocol_step_is_judged`
 //! then fails until real runs reach it. `scenarios/sim/trace_check/README.md` lists what is judged so
 //! far, and what is not.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// One run of the program on one node: a restart makes another.
@@ -159,22 +159,332 @@ impl fmt::Display for Illegal {
     }
 }
 
+/// `role[n][a]` (3.4), for a node that has taken an actor. A node with no entry is a follower.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Recovering,
+    Holder,
+}
+
+/// An outcome waiting behind the check, and the file its record is in, once that is known.
+#[derive(Debug)]
+struct Waiting {
+    message: Option<u64>,
+    file: Option<u64>,
+}
+
+/// What one hold has done so far.
+#[derive(Debug, Default)]
+struct HoldLog {
+    /// The newest epoch whose first snapshot was known stored when this hold was granted.
+    must_restore_from: u64,
+    runs: u64,
+    /// The last file it built, which is the position it has filled.
+    built: u64,
+    /// The highest file the store is known to hold from it.
+    stored: u64,
+    waiting: BTreeMap<u64, Waiting>,
+}
+
+/// A read of an epoch record that reached the store, and what its reader's record then rested on.
+#[derive(Debug)]
+struct LandedRead {
+    found: Option<EpochRecord>,
+    stored: u64,
+}
+
 /// The protocol's state, as far as the steps judged so far read it.
 #[derive(Debug, Default)]
 pub struct Protocol {
     taken: BTreeMap<&'static str, u64>,
+    /// `grantee[a][e]` (3.8).
+    grantee: BTreeMap<(String, u64), Holder>,
+    /// `store.epoch[a]`, as far as any step has shown it.
+    store_epoch: BTreeMap<String, u64>,
+    /// The newest epoch of each actor whose first snapshot is known stored: where `restore(a)` starts.
+    newest_snapshot: BTreeMap<String, u64>,
+    /// `role[n][a]` and `epoch[n][a]` (3.4).
+    roles: BTreeMap<(u64, String), (Hold, Role)>,
+    holds: BTreeMap<Hold, HoldLog>,
+    reads: BTreeMap<ReadId, LandedRead>,
+    /// Answers a `Recheck` let go that have yet to leave, by node and message.
+    let_go: BTreeSet<(u64, u64)>,
+    /// `Recheck` and its `confirmed` are one step of the protocol, and of the program: what passed a
+    /// check on this transition.
+    rechecked: BTreeSet<(u64, String)>,
+}
+
+fn illegal<T>(breaks: &'static str, why: String) -> Result<T, Illegal> {
+    Err(Illegal { breaks, why })
+}
+
+/// The protocol's "when": a step whose guard is false is not one the protocol allows.
+macro_rules! when {
+    ($guard:expr, $breaks:literal, $($why:tt)+) => {
+        if !($guard) {
+            return illegal($breaks, format!($($why)+));
+        }
+    };
 }
 
 impl Protocol {
     /// Judges one step, and takes it if the protocol allows it.
-    pub const fn take_step(&mut self, _step: &ProtocolStep) -> Result<(), Illegal> {
+    pub fn take_step(&mut self, step: &ProtocolStep) -> Result<(), Illegal> {
+        match step {
+            ProtocolStep::Crash { node } => self.crash(*node),
+            ProtocolStep::Acquire { hold, store_epoch } => self.acquire(hold, *store_epoch)?,
+            ProtocolStep::Recover {
+                hold,
+                restored_from,
+                reused,
+            } => self.recover(hold, *restored_from, *reused)?,
+            ProtocolStep::Request { hold } | ProtocolStep::StartFire { hold } => self.start_run(hold)?,
+            ProtocolStep::Stage { hold, ticket, message } => self.stage(hold, *ticket, *message)?,
+            ProtocolStep::StageFile {
+                hold,
+                file,
+                area,
+                snapshot,
+            } => self.stage_file(hold, *file, *area, *snapshot)?,
+            ProtocolStep::Bind { hold, ticket, file } => self.bind(hold, *ticket, *file)?,
+            ProtocolStep::StoreReceive { hold, file } => self.store_receive(hold, *file)?,
+            ProtocolStep::ReadEpochRecord { read, actor, found } => self.read_epoch_record(*read, actor, *found),
+            ProtocolStep::Recheck { hold, read, tickets } => self.recheck(hold, *read, tickets)?,
+            ProtocolStep::Answer { node, message } => self.answer(*node, *message)?,
+            ProtocolStep::SendLeaves { node, actor } => self.send_leaves(*node, actor)?,
+            ProtocolStep::Unload { node, actor } => {
+                self.roles.remove(&(*node, actor.clone()));
+            }
+        }
+        *self.taken.entry(step.name()).or_default() += 1;
         Ok(())
     }
+
     /// A new transition of the run begins.
-    pub const fn next_transition(&mut self) {}
+    pub fn next_transition(&mut self) {
+        self.rechecked.clear();
+    }
+
     /// How many steps of each kind this run has been judged on.
     #[must_use]
     pub fn taken(&self) -> BTreeMap<&'static str, u64> {
         self.taken.clone()
+    }
+
+    fn crash(&mut self, node: u64) {
+        self.roles.retain(|(on, _), _| *on != node);
+        self.let_go.retain(|(on, _)| *on != node);
+        self.rechecked.retain(|(on, _)| *on != node);
+    }
+
+    /// `Acquire(n, a)`: G-BUMP, that a takeover moves the store's epoch on, and SC-1, that each epoch
+    /// has one grantee. Nodes hear of their claims out of order, so this compares no two claims'
+    /// epochs: only what the store shows, and who was granted what.
+    fn acquire(&mut self, hold: &Hold, store_epoch: u64) -> Result<(), Illegal> {
+        let seen = self.store_epoch.entry(hold.actor.clone()).or_default();
+        when!(
+            store_epoch >= *seen,
+            "G-BUMP",
+            "the store's epoch went from {seen} to {store_epoch}: {hold:?}"
+        );
+        *seen = store_epoch;
+        when!(
+            hold.epoch <= store_epoch,
+            "G-BUMP",
+            "the store, at epoch {store_epoch}, never held {hold:?}"
+        );
+        let epoch = (hold.actor.clone(), hold.epoch);
+        if let Some(earlier) = self.grantee.get(&epoch) {
+            return illegal("SC-1", format!("{hold:?} took an epoch already granted to {earlier:?}"));
+        }
+        self.grantee.insert(epoch, hold.holder);
+        let on = (hold.holder.node, hold.actor.clone());
+        self.roles.insert(on, (hold.clone(), Role::Recovering));
+        let must_restore_from = self.newest_snapshot.get(&hold.actor).copied().unwrap_or(0);
+        self.holds.entry(hold.clone()).or_default().must_restore_from = must_restore_from;
+        Ok(())
+    }
+
+    /// `Recover(n, a)`: G-LOAD, that the view is `restore(a)`, whose start is the newest epoch with a
+    /// stored first snapshot. It may be newer than the check has heard of, and never older. A load
+    /// that ends after the node let the actor go changes nothing.
+    fn recover(&mut self, hold: &Hold, restored_from: Option<u64>, reused: bool) -> Result<(), Illegal> {
+        self.granted(hold)?;
+        let from = restored_from.unwrap_or(0);
+        let must = self.holds.get(hold).map_or(0, |log| log.must_restore_from);
+        when!(
+            reused || from >= must,
+            "G-LOAD",
+            "{hold:?} restored from epoch {from}, and epoch {must} has a snapshot"
+        );
+        if let Some((held, role)) = self.roles.get_mut(&(hold.holder.node, hold.actor.clone()))
+            && held == hold
+        {
+            *role = Role::Holder;
+        }
+        Ok(())
+    }
+
+    /// SC-1(b): whatever a hold does, its epoch was granted to its holder.
+    fn granted(&self, hold: &Hold) -> Result<(), Illegal> {
+        let grantee = self.grantee.get(&(hold.actor.clone(), hold.epoch));
+        when!(
+            grantee == Some(&hold.holder),
+            "SC-1",
+            "{hold:?} was never granted: the grantee is {grantee:?}"
+        );
+        Ok(())
+    }
+
+    /// `Request` and `StartFire`: `Serving(n, a)`, as far as the node's role and load go, with G-LOAD.
+    fn start_run(&mut self, hold: &Hold) -> Result<(), Illegal> {
+        let role = self.roles.get(&(hold.holder.node, hold.actor.clone()));
+        let serving = role.is_some_and(|(held, role)| held == hold && *role == Role::Holder);
+        when!(
+            serving,
+            "Serving",
+            "{hold:?} started a run, and the node stands at {role:?}"
+        );
+        self.holds.entry(hold.clone()).or_default().runs += 1;
+        Ok(())
+    }
+
+    /// `stage(n, a, r)`: a record comes only out of a run. A fence is at the reply, so a replaced
+    /// holder's run may still get this far.
+    fn stage(&mut self, hold: &Hold, ticket: u64, message: Option<u64>) -> Result<(), Illegal> {
+        let log = self.holds.entry(hold.clone()).or_default();
+        when!(
+            log.runs > 0,
+            "Serving",
+            "{hold:?} has an outcome waiting, and never started a run"
+        );
+        log.waiting.insert(ticket, Waiting { message, file: None });
+        Ok(())
+    }
+
+    /// `stage(n, a, r)`, for the part it builds: into its own epoch's area (FENCE's second value), at
+    /// the next position (G-POS), the first being the new owner's `Snap` (NEW_OWNER_SNAPSHOT's second
+    /// value, which FENCE's needs).
+    fn stage_file(&mut self, hold: &Hold, file: u64, area: u64, snapshot: bool) -> Result<(), Illegal> {
+        when!(
+            area == hold.epoch,
+            "stage",
+            "{hold:?} built a file in the area of epoch {area}"
+        );
+        let log = self.holds.entry(hold.clone()).or_default();
+        when!(
+            file == log.built + 1,
+            "G-POS",
+            "{hold:?} built file {file} after file {}",
+            log.built
+        );
+        when!(
+            log.built > 0 || snapshot,
+            "SNAP-FIRST",
+            "{hold:?} began its area with a file that is no snapshot"
+        );
+        log.built = file;
+        Ok(())
+    }
+
+    fn bind(&mut self, hold: &Hold, ticket: u64, file: u64) -> Result<(), Illegal> {
+        let waiting = self.holds.get_mut(hold).and_then(|log| log.waiting.get_mut(&ticket));
+        let Some(waiting) = waiting else {
+            return illegal(
+                "G-ACK",
+                format!("{hold:?} named file {file} for a ticket {ticket} that is not waiting"),
+            );
+        };
+        waiting.file = Some(file);
+        Ok(())
+    }
+
+    /// `StoreReceive`. The fence is not here: the store takes a replaced holder's file too.
+    fn store_receive(&mut self, hold: &Hold, file: u64) -> Result<(), Illegal> {
+        self.granted(hold)?;
+        let log = self.holds.entry(hold.clone()).or_default();
+        when!(
+            file <= log.built,
+            "G-ACK",
+            "the store holds file {file} of {hold:?}, which built up to {}",
+            log.built
+        );
+        log.stored = log.stored.max(file);
+        let newest = self.newest_snapshot.entry(hold.actor.clone()).or_default();
+        *newest = hold.epoch.max(*newest);
+        Ok(())
+    }
+
+    /// The read in `Recheck`, at the moment it reaches the store.
+    fn read_epoch_record(&mut self, read: ReadId, actor: &str, found: Option<EpochRecord>) {
+        let role = self.roles.get(&(read.reader.node, actor.to_owned()));
+        let hold = role
+            .filter(|(held, _)| held.holder == read.reader)
+            .map(|(held, _)| held);
+        let stored = hold.and_then(|held| self.holds.get(held)).map_or(0, |log| log.stored);
+        self.reads.insert(read, LandedRead { found, stored });
+    }
+
+    /// `Recheck(n, a, p)`: G-RECHECK. Its read found this holder's own epoch, and reached the store
+    /// after the store held the record of every outcome it lets go.
+    fn recheck(&mut self, hold: &Hold, read: ReadId, tickets: &[u64]) -> Result<(), Illegal> {
+        let Some(landed) = self.reads.remove(&read) else {
+            return illegal(
+                "G-RECHECK",
+                format!("{hold:?} let outcomes go, and no read of its epoch record landed"),
+            );
+        };
+        let own = EpochRecord {
+            owner: Some(hold.holder),
+            epoch: hold.epoch,
+        };
+        when!(
+            landed.found == Some(own),
+            "G-RECHECK",
+            "{hold:?} let outcomes go on a read that found {:?}",
+            landed.found
+        );
+        let log = self.holds.entry(hold.clone()).or_default();
+        for ticket in tickets {
+            let Some(waiting) = log.waiting.remove(ticket) else {
+                return illegal(
+                    "G-ACK",
+                    format!("{hold:?} let ticket {ticket} go, and it was not waiting"),
+                );
+            };
+            when!(
+                waiting.file.is_some_and(|file| file <= landed.stored),
+                "G-RECHECK",
+                "{hold:?} let ticket {ticket} go, in file {:?}, on a read made with the store at file {}",
+                waiting.file,
+                landed.stored
+            );
+            if let Some(message) = waiting.message {
+                self.let_go.insert((hold.holder.node, message));
+            }
+        }
+        self.rechecked.insert((hold.holder.node, hold.actor.clone()));
+        Ok(())
+    }
+
+    /// `confirmed`: G-ACK, that a reply names a record that passed `Recheck`.
+    fn answer(&mut self, node: u64, message: u64) -> Result<(), Illegal> {
+        when!(
+            self.let_go.remove(&(node, message)),
+            "G-ACK",
+            "node {node} answered message {message}, and no check let it go"
+        );
+        Ok(())
+    }
+
+    /// `confirmed`: G-CONFIRMED, that a message leaves only from a confirmed record.
+    fn send_leaves(&self, node: u64, actor: &str) -> Result<(), Illegal> {
+        let on = (node, actor.to_owned());
+        when!(
+            self.rechecked.contains(&on),
+            "G-CONFIRMED",
+            "node {node} sent a message for {actor}, with no check passed"
+        );
+        Ok(())
     }
 }
