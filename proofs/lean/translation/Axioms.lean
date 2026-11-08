@@ -45,6 +45,13 @@ anything beyond Lean's three standard axioms. -/
 #print axioms Translation.Example.a_refused_move_leaves_everything_as_it_was
 #print axioms Translation.Example.a_second_first_move_is_refused
 #print axioms Translation.Example.a_refused_follow_on_is_over
+#print axioms Translation.Example.a_count_below_zero_refuses_the_move
+#print axioms Translation.Example.a_count_may_reach_zero_and_an_integer_may_pass_it
+#print axioms Translation.Example.only_the_branch_an_if_picks_can_stop
+#print axioms Translation.Example.what_and_and_or_settle_does_not_run
+#print axioms Translation.Example.a_follow_on_that_stops_refuses_the_move
+#print axioms Translation.Example.an_arriving_move_that_can_stop_has_an_invalid_question
+#print axioms Translation.Example.a_move_that_goes_through_keeps_its_count
 #print axioms Translation.Example.each_record_type_keeps_its_own_table
 #print axioms Translation.Example.a_single_record_rule_can_be_false
 #print axioms Translation.Example.a_cross_record_rule_can_be_false

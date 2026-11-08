@@ -45,6 +45,8 @@ pub enum BudgetKind {
     BytesPerState,
 }
 
+/*@ data { @*/
+
 /// Why a reported run or state can't stand, which refuses the bundle as a defect in the checker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Defect {
@@ -71,6 +73,8 @@ pub enum Defect {
     /// The step lists an action under what no action can be called.
     ActionNotNamed,
 }
+
+/*@ } @*/
 
 /// Why a search stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]

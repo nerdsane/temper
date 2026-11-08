@@ -223,6 +223,10 @@ pub enum Step {
     CorruptDisk(u64, u64),
     /// The last of these bytes changes where they first lie in each file of this node's disk, but its logs.
     CorruptDiskBytes(u64, Vec<u8>),
+    /// From now on reads of this node's disk fail, or they stop failing.
+    FailReads(u64, bool),
+    /// The next read of this node's disk is refused, or with `false` it no longer is.
+    RefuseNextRead(u64, bool),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -273,6 +277,8 @@ pub enum Harm {
     DiskFull,
     /// A byte of a node's disk changed where it lay.
     DiskCorrupted,
+    /// A read of a node's disk failed, or was refused.
+    ReadFailed,
 }
 
 /// One piece of harm, at which step of the run, on which node, and whether it hit that node during
@@ -1402,12 +1408,31 @@ impl<A: Actor> Cluster<A> {
             Step::NetSplit(side) => self.net_split(side),
             Step::NetHold(frame, until_ms) => self.net.hold(frame, until_ms),
             Step::NetAnswer(stream) => self.net_answer(stream),
+            Step::FailReads(n, on) => {
+                let disk = self.disks.get(&n).ok_or("node never booted")?.clone();
+                disk.fail_reads(on);
+                self.note_reads_gone_wrong(n, &disk);
+                Ok(())
+            }
+            Step::RefuseNextRead(n, on) => {
+                let disk = self.disks.get(&n).ok_or("node never booted")?.clone();
+                disk.refuse_next_read(on);
+                self.note_reads_gone_wrong(n, &disk);
+                Ok(())
+            }
             Step::FillDisk(n, room) => {
                 self.coverage.insert("a disk filled or got its room back");
                 let room = room.map(|room| usize::try_from(room).unwrap_or(usize::MAX));
                 self.disks.get(&n).ok_or("node never booted")?.fill(room);
                 Ok(())
             }
+        }
+    }
+    /// What a read of this disk that went wrong did, since this last asked.
+    fn note_reads_gone_wrong(&mut self, node: u64, disk: &temperd_simdisk::SimDisk) {
+        if disk.take_failed_reads() > 0 {
+            self.coverage.insert("a read of a disk went wrong");
+            self.harmed(node, Harm::ReadFailed);
         }
     }
     /// How many writes this node's disk has refused for lack of room since the last time this asked.

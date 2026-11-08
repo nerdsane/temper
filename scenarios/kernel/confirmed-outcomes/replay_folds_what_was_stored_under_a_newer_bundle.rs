@@ -1,0 +1,116 @@
+//! covers = ["S-COMMIT-05"]
+//! route = "dst"
+//!
+//! Replay rebuilds a record only by folding what its commits stored. Moves commit under the first bundle, and a
+//! second is deployed in which each of them would come out otherwise: `Ship` ends in another status and makes
+//! another label (L2-080, L2-081), a `Note` would be refused by a guard, a timer's fire that was refused would
+//! now apply, and a rule is false of a shipped order. Then the actor is rebuilt by the second bundle's machine,
+//! on a new holder after a crash, and on another after a node is lost with its disk. Each time the records read
+//! as they were stored, the log is what it was, row for row, and no label has appeared.
+use super::shipping::{DEPLOY, name_of};
+use super::truth::{Caller, Run, note, number_of, read, read_of, scripted, status_is, until_it_fires, write};
+use crate::Ending;
+use temper_kernel::commit::{CommitRecord, RefusedFor};
+use temper_sim::{Failure, Options, Step};
+
+const ORDER: &str = "shipped";
+const CLOSED: &str = "closed";
+/// Past the longest lease a seed can draw.
+const LEASE_PASSED_MS: u64 = 25_000;
+
+fn labels_in(log: &[CommitRecord]) -> Vec<String> {
+    let written = log.iter().flat_map(|commit| &commit.written);
+    let of_a_label = written.filter(|one| one.record == name_of("Label"));
+    of_a_label.map(|one| one.id.as_str().to_owned()).collect()
+}
+
+/// Both records read as their commits stored them, under whichever bundle serves them on this node.
+fn reads_as_stored(
+    run: &mut Run<Caller>,
+    node: u64,
+    shipped_at: u64,
+    closed_log: &[CommitRecord],
+) -> Result<(), Failure> {
+    let (fields, reflects) = run.found(node, ORDER, &read(ORDER))?;
+    if !status_is(&fields, "Shipped") || number_of(&fields, "last") != Some(3) || reflects.position != Some(shipped_at)
+    {
+        return run.fail(format!(
+            "on node {node} a record shipped under the first bundle reads, last {:?} at {reflects:?}, status {:?}",
+            number_of(&fields, "last"),
+            fields.get(&name_of("status"))
+        ));
+    }
+    let log = run.log_on(node, ORDER)?;
+    let labels = labels_in(&log);
+    if labels.len() != 1 {
+        return run.fail(format!(
+            "on node {node} the log holds the labels {labels:?}, and one move made one"
+        ));
+    }
+    run.found(node, ORDER, &read_of("Label", &labels[0]))?;
+    let (fields, _) = run.found(node, CLOSED, &read(CLOSED))?;
+    if !status_is(&fields, "Closed") || number_of(&fields, "mark") != Some(0) {
+        return run.fail(format!(
+            "on node {node} an order whose timer's fire was refused reads as mark {:?}, status {:?}",
+            number_of(&fields, "mark"),
+            fields.get(&name_of("status"))
+        ));
+    }
+    let stored = run.log_on(node, CLOSED)?;
+    if stored != closed_log {
+        return run.fail(format!(
+            "on node {node} the log of the closed order holds {} commits, and it held {}",
+            stored.len(),
+            closed_log.len()
+        ));
+    }
+    Ok(())
+}
+
+fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
+    run.committed(1, ORDER, &write("Open", ORDER, 1))?;
+    run.committed(1, ORDER, &note(ORDER, 2, "stored"))?;
+    let shipped = run.committed(1, ORDER, &write("Ship", ORDER, 3))?;
+
+    run.committed(1, CLOSED, &write("Open", CLOSED, 10))?;
+    run.committed(1, CLOSED, &write("Arm", CLOSED, 11))?;
+    run.committed(1, CLOSED, &write("Close", CLOSED, 12))?;
+    let closed_log = until_it_fires(run, 1, CLOSED)?;
+    let refusal = closed_log.iter().find(|commit| commit.action == name_of("Expired"));
+    if !refusal.is_some_and(|fire| fire.refused == Some(RefusedFor::WrongStatus) && fire.written.is_empty()) {
+        return run.fail(format!(
+            "a fire on a closed order is one commit that holds its refusal, and the log holds {:?}",
+            refusal.map(|fire| (&fire.refused, fire.written.len()))
+        ));
+    }
+
+    run.ask(1, ORDER, DEPLOY)?;
+    run.ask(1, CLOSED, DEPLOY)?;
+    let log_before = run.log_on(1, ORDER)?;
+    reads_as_stored(run, 1, shipped.position, &closed_log)?;
+
+    run.sim.apply(Step::Crash(1), &mut run.checks)?;
+    run.pass(LEASE_PASSED_MS, &[2, 3])?;
+    reads_as_stored(run, 2, shipped.position, &closed_log)?;
+    let log_after = run.log_on(2, ORDER)?;
+    if log_after != log_before {
+        return run.fail("a new holder's log of the shipped order is not what its commits stored");
+    }
+
+    run.sim.apply(Step::LoseNode(2), &mut run.checks)?;
+    run.pass(LEASE_PASSED_MS, &[3])?;
+    reads_as_stored(run, 3, shipped.position, &closed_log)?;
+    let log_after = run.log_on(3, ORDER)?;
+    if log_after != log_before {
+        return run.fail("after a node was lost with its disk, the log of the shipped order is not what it was");
+    }
+    Ok(())
+}
+
+pub fn run(seed: u64) -> Ending {
+    let options = Options {
+        faults: vec![],
+        ..Options::default()
+    };
+    scripted(seed, options, Caller::default(), script)
+}

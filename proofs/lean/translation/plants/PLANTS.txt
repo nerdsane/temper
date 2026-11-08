@@ -24,6 +24,7 @@ step-skips-first-moves                  refutes Witness.StepSkipsFirstMoves
 step-swaps-before-and-after             refutes Witness.StepSwapsBeforeAndAfter
 question-ignores-initial-values         refutes Witness.QuestionIgnoresInitialValues
 valid-means-some-value                  refutes Witness.ValidMeansSomeValue
+an-arriving-move-may-stop               refutes Witness.ArrivalMayStop
 no-move-commits                         real-runs
 fairness-never-holds                    real-runs
 any-step-ends-a-follow-on               real-runs
@@ -51,4 +52,7 @@ single-record-claim-only-record-zero    real-runs
 cross-record-claim-only-one-type        real-runs
 liveness-claim-only-at-the-start        real-runs
 liveness-claim-says-only-it-exists      real-runs
+a-count-goes-below-zero                 real-runs
+settled-sides-still-run                 real-runs
+timer-wait-stops-before-the-move        real-runs
 same-mistake-on-both-sides              survives
