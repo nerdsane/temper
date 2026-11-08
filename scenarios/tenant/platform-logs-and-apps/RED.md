@@ -1,0 +1,23 @@
+# Red
+
+Platform logs (S-LOG-11) and the ids and lifetime of tenants and apps (S-TENANT-09). Each scenario ran at the commit below on the real path through the simulator: real nodes, the real host, and the production types of `temper_kernel::platform`, whose `PlatformMachine` was not built yet and refused every request. So each ask reached the machine and came back as a refusal, and each scenario failed on its own assertion that a move the platform may make should have committed. Every scenario failed so on seeds 1, 2 and 3.
+
+scenario=a_rotated_key_stays_rotated seed=1 commit=8d28e7f048155999451ee73907585fe97143aa99 assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=platform_facts_live_in_their_logs seed=1 commit=8d28e7f048155999451ee73907585fe97143aa99 assertion=record_platform_issuer by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=a_decision_names_the_positions_it_read seed=1 commit=8d28e7f048155999451ee73907585fe97143aa99 assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=who_may_do_what_is_one_closed_table seed=1 commit=8d28e7f048155999451ee73907585fe97143aa99 assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=ids_are_the_kernels_and_never_come_back seed=1 commit=8d28e7f048155999451ee73907585fe97143aa99 assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=a_deleted_tenant_is_gone_for_good seed=1 commit=8d28e7f048155999451ee73907585fe97143aa99 assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=a_deleted_app_is_gone_for_good seed=1 commit=8d28e7f048155999451ee73907585fe97143aa99 assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=only_a_person_makes_an_app seed=1 commit=8d28e7f048155999451ee73907585fe97143aa99 assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=readable_names_are_per_owner seed=1 commit=8d28e7f048155999451ee73907585fe97143aa99 assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+scenario=caller_text_moves_no_key seed=1 commit=8d28e7f048155999451ee73907585fe97143aa99 assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
+
+## What these do not reach yet
+
+Each waits on a machine that is not there, so no scenario here can run it. Whoever counts these rows should know they rest on it.
+
+- A read of an app's own records after a delete, on an app's own actors, and its routes, URLs and schema description: no actor machine or API serves them yet. Here what a delete must do shows in the platform log: the journaled key destruction, and that the log's own readers and movers refuse.
+- The key table's objects: the store that holds them has no shell yet, so a key's destruction shows only as its `KeyDestroyed` in the commit, not as a key that no longer opens, and the 90 days stay out of reach.
+- An owner who is not the installer: current owners are grants in the control actor, which runs on no simulator yet, so these scenarios' owner is always the one who installed the app.
+- S-TENANT-09's default that a message a deleted app already sent still lands, and its outcome is dropped and counted: it needs messages between apps (S-WORK-06).
