@@ -11,3 +11,4 @@ pub mod ids;
 pub mod limits;
 pub mod schema;
 pub mod values;
+pub mod scope;

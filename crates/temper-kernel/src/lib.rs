@@ -11,6 +11,8 @@
 
 extern crate alloc;
 
+pub mod scope;
+
 use alloc::{string::String, vec::Vec};
 
 /// Why a machine or its transaction could not go on. The run's changes roll back.
