@@ -702,6 +702,9 @@ fn show_refusal(reason: &RefusedFor, turn: &dyn Fn(&str) -> String) -> String {
         RefusedFor::RuleUnreadable { rule, why } => format!("rule {} unreadable: {}", turn(rule.as_str()), quoted_words(why, turn)),
         RefusedFor::EffectCannotApply { effect } => format!("effect {} cannot apply", turn(effect.as_str())),
         RefusedFor::CouldNotRun { why } => format!("could not run: {}", quoted_words(why, turn)),
+        RefusedFor::NoKey => "no key".to_string(),
+        RefusedFor::KeyConflict => "key conflict".to_string(),
+        RefusedFor::RecordMoved => "record moved".to_string(),
     }
 }
 
