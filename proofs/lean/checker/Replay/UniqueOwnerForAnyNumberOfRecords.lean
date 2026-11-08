@@ -55,177 +55,213 @@ def t40 : Term := (.app .or [t39, t33, t34])
 def t41 : Term := (.app .or [t33, t34])
 def t42 : Term := (.app .or [t39, t41])
 def t43 : Term := (.app .eq [t42, t40])
-def t44 : Term := (.app .and [])
-def t45 : Term := (.app .and [t2, t3])
-def t46 : Term := (.app .not [t45])
-def t47 : Term := (.app .or [t39, t46])
-def t48 : Term := (.app .and [t3])
-def t49 : Term := (.app .not [t4])
-def t50 : Term := (.app .or [t49, t8])
-def t51 : Term := (.app .eq [t19, (.var ⟨"a", (.sort "Task")⟩)])
-def t52 : Term := (.app .not [t51])
-def t53 : Term := (.app .and [t52, t33])
-def t54 : Term := (.app .eq [t19, (.var ⟨"b", (.sort "Task")⟩)])
-def t55 : Term := (.app .not [t54])
-def t56 : Term := (.app .and [t55, t34])
-def t57 : Term := (.app .ite [t51, t14, t5])
-def t58 : Term := (.app .ite [t54, t14, t6])
-def t59 : Term := (.app .eq [t57, t58])
-def t60 : Term := (.app .not [t59])
-def t61 : Term := (.app .or [t0, t53, t56, t60])
-def t62 : Term := (.bind .forall_ ⟨"b", (.sort "Task")⟩ t61)
-def t63 : Term := (.app .not [t62])
-def t64 : Term := (.bind .choose ⟨"a", (.sort "Task")⟩ t63)
-def t65 : Term := (.app .eq [t64, (.var ⟨"b", (.sort "Task")⟩)])
-def t66 : Term := (.app .eq [t19, t64])
-def t67 : Term := (.app .not [t66])
-def t68 : Term := (.app (.symbol "open") [t64])
-def t69 : Term := (.app .not [t68])
-def t70 : Term := (.app .and [t67, t69])
-def t71 : Term := (.app (.symbol "owner") [t64])
-def t72 : Term := (.app .ite [t66, t14, t71])
-def t73 : Term := (.app .eq [t72, t58])
-def t74 : Term := (.app .not [t73])
-def t75 : Term := (.app .or [t65, t70, t56, t74])
-def t76 : Term := (.app .not [t75])
-def t77 : Term := (.bind .choose ⟨"b", (.sort "Task")⟩ t76)
-def t78 : Term := (.app .or [t0, t53, t56])
-def t79 : Term := (.app .or [t78, t60])
-def t80 : Term := (.app .eq [t79, t61])
-def t81 : Term := (.app .or [])
-def t82 : Term := (.app .or [t51, t2])
-def t83 : Term := (.app .not [t82])
-def t84 : Term := (.app .or [t54, t3])
-def t85 : Term := (.app .not [t84])
-def t86 : Term := (.app .or [t0, t83, t85])
-def t87 : Term := (.app .or [t39, t83, t85])
-def t88 : Term := (.app .or [t83, t85])
-def t89 : Term := (.app .or [t39, t88])
-def t90 : Term := (.app .eq [t89, t87])
-def t91 : Term := (.app .and [t82, t84])
-def t92 : Term := (.app .not [t91])
-def t93 : Term := (.app .or [t39, t92])
-def t94 : Term := (.app .and [t84])
-def t95 : Term := (.app .and [t1, t82, t84])
-def t96 : Term := (.app .not [t95])
-def t97 : Term := (.app .or [t96, t60])
-def t98 : Term := (.app .or [t22, t3])
-def t99 : Term := (.app .or [t20, t2])
-def t100 : Term := (.app .eq [t64, t77])
-def t101 : Term := (.app .eq [t19, t77])
-def t102 : Term := (.app .not [t101])
-def t103 : Term := (.app (.symbol "open") [t77])
-def t104 : Term := (.app .not [t103])
-def t105 : Term := (.app .and [t102, t104])
-def t106 : Term := (.app (.symbol "owner") [t77])
-def t107 : Term := (.app .ite [t101, t14, t106])
-def t108 : Term := (.app .eq [t107, t72])
-def t109 : Term := (.app .not [t108])
-def t110 : Term := (.app .or [t100, t70, t105, t109])
-def t111 : Term := (.app .not [t110])
-def t112 : Term := (.bind .forall_ ⟨"a", (.sort "Task")⟩ t62)
-def t113 : Term := (.app .not [t112])
+def t44 : Term := (.app .and [t2, t3])
+def t45 : Term := (.app .not [t44])
+def t46 : Term := (.app .or [t39, t45])
+def t47 : Term := (.app .and [t3])
+def t48 : Term := (.app .not [t4])
+def t49 : Term := (.app .or [t48, t8])
+def t50 : Term := (.app .eq [t19, (.var ⟨"a", (.sort "Task")⟩)])
+def t51 : Term := (.app .not [t50])
+def t52 : Term := (.app .and [t51, t33])
+def t53 : Term := (.app .eq [t19, (.var ⟨"b", (.sort "Task")⟩)])
+def t54 : Term := (.app .not [t53])
+def t55 : Term := (.app .and [t54, t34])
+def t56 : Term := (.app .ite [t50, t14, t5])
+def t57 : Term := (.app .ite [t53, t14, t6])
+def t58 : Term := (.app .eq [t56, t57])
+def t59 : Term := (.app .not [t58])
+def t60 : Term := (.app .or [t0, t52, t55, t59])
+def t61 : Term := (.bind .forall_ ⟨"b", (.sort "Task")⟩ t60)
+def t62 : Term := (.app .not [t61])
+def t63 : Term := (.bind .choose ⟨"a", (.sort "Task")⟩ t62)
+def t64 : Term := (.app .eq [t63, (.var ⟨"b", (.sort "Task")⟩)])
+def t65 : Term := (.app .eq [t19, t63])
+def t66 : Term := (.app .not [t65])
+def t67 : Term := (.app (.symbol "open") [t63])
+def t68 : Term := (.app .not [t67])
+def t69 : Term := (.app .and [t66, t68])
+def t70 : Term := (.app (.symbol "owner") [t63])
+def t71 : Term := (.app .ite [t65, t14, t70])
+def t72 : Term := (.app .eq [t71, t57])
+def t73 : Term := (.app .not [t72])
+def t74 : Term := (.app .or [t64, t69, t55, t73])
+def t75 : Term := (.app .not [t74])
+def t76 : Term := (.bind .choose ⟨"b", (.sort "Task")⟩ t75)
+def t77 : Term := (.app .list [t63, t76])
+def t78 : Term := (.app .or [t0, t52, t55])
+def t79 : Term := (.app .or [t78, t59])
+def t80 : Term := (.app .eq [t79, t60])
+def t81 : Term := (.app .or [t50, t2])
+def t82 : Term := (.app .not [t81])
+def t83 : Term := (.app .or [t53, t3])
+def t84 : Term := (.app .not [t83])
+def t85 : Term := (.app .or [t0, t82, t84])
+def t86 : Term := (.app .or [t39, t82, t84])
+def t87 : Term := (.app .or [t82, t84])
+def t88 : Term := (.app .or [t39, t87])
+def t89 : Term := (.app .eq [t88, t86])
+def t90 : Term := (.app .and [t81, t83])
+def t91 : Term := (.app .not [t90])
+def t92 : Term := (.app .or [t39, t91])
+def t93 : Term := (.app .and [t83])
+def t94 : Term := (.app .and [t1, t81, t83])
+def t95 : Term := (.app .not [t94])
+def t96 : Term := (.app .or [t95, t59])
+def t97 : Term := (.app .or [t22, t3])
+def t98 : Term := (.app .or [t20, t2])
+def t99 : Term := (.app .eq [t63, t76])
+def t100 : Term := (.app .eq [t19, t76])
+def t101 : Term := (.app .not [t100])
+def t102 : Term := (.app (.symbol "open") [t76])
+def t103 : Term := (.app .not [t102])
+def t104 : Term := (.app .and [t101, t103])
+def t105 : Term := (.app (.symbol "owner") [t76])
+def t106 : Term := (.app .ite [t100, t14, t105])
+def t107 : Term := (.app .purify [t106])
+def t108 : Term := (.app .purify [t71])
+def t109 : Term := (.app .eq [t107, t108])
+def t110 : Term := (.app .not [t109])
+def t111 : Term := (.app .or [t99, t69, t104, t110])
+def t112 : Term := (.app .not [t111])
+def t113 : Term := (.bind .forall_ ⟨"a", (.sort "Task")⟩ t61)
 def t114 : Term := (.app .not [t113])
-def t115 : Term := (.app .or [t114, t111])
-def t116 : Term := (.app .sub [t72, t107])
-def t117 : Term := (.app .mul [(.int (1)), t116])
-def t118 : Term := (.app .sub [t107, t72])
-def t119 : Term := (.app .mul [(.int (-1)), t118])
-def t120 : Term := (.app .eq [t117, t119])
-def t121 : Term := (.app .eq [t72, t107])
-def t122 : Term := (.app .eq [t121, t108])
-def t123 : Term := (.app .eq [t107, t107])
-def t124 : Term := (.app .sub [t107, t107])
-def t125 : Term := (.app .mul [(.int (-1)), t124])
-def t126 : Term := (.app .mul [(.int (1)), t124])
-def t127 : Term := (.app .eq [t125, t126])
-def t128 : Term := (.app .eq [t123, t123])
-def t129 : Term := (.app .eq [t72, t72])
-def t130 : Term := (.app .sub [t72, t72])
-def t131 : Term := (.app .mul [(.int (-1)), t130])
-def t132 : Term := (.app .mul [(.int (1)), t130])
-def t133 : Term := (.app .eq [t131, t132])
-def t134 : Term := (.app .eq [t129, t129])
-def t135 : Term := (.app .not [t121])
-def t136 : Term := (.app .or [t100, t70, t105, t135])
-def t137 : Term := (.app .not [t136])
-def t138 : Term := (.app .implies [t113, t137])
-def t139 : Term := (.app .not [t100])
-def t140 : Term := (.app .eq [t14, t13])
+def t115 : Term := (.app .not [t114])
+def t116 : Term := (.app .or [t115, t112])
+def t117 : Term := (.app .sub [t108, t107])
+def t118 : Term := (.app .mul [(.int (1)), t117])
+def t119 : Term := (.app .sub [t107, t108])
+def t120 : Term := (.app .mul [(.int (-1)), t119])
+def t121 : Term := (.app .eq [t118, t120])
+def t122 : Term := (.app .eq [t108, t107])
+def t123 : Term := (.app .eq [t122, t109])
+def t124 : Term := (.app .eq [t107, t106])
+def t125 : Term := (.app .sub [t106, t107])
+def t126 : Term := (.app .mul [(.int (-1)), t125])
+def t127 : Term := (.app .sub [t107, t106])
+def t128 : Term := (.app .mul [(.int (1)), t127])
+def t129 : Term := (.app .eq [t126, t128])
+def t130 : Term := (.app .eq [t106, t107])
+def t131 : Term := (.app .eq [t130, t124])
+def t132 : Term := (.app .eq [t108, t71])
+def t133 : Term := (.app .sub [t71, t108])
+def t134 : Term := (.app .mul [(.int (-1)), t133])
+def t135 : Term := (.app .sub [t108, t71])
+def t136 : Term := (.app .mul [(.int (1)), t135])
+def t137 : Term := (.app .eq [t134, t136])
+def t138 : Term := (.app .eq [t71, t108])
+def t139 : Term := (.app .eq [t138, t132])
+def t140 : Term := (.app .eq [t71, t106])
 def t141 : Term := (.app .not [t140])
-def t142 : Term := (.app .sub [t13, t14])
-def t143 : Term := (.app .mul [(.int (1)), t142])
-def t144 : Term := (.app .sub [t14, t13])
-def t145 : Term := (.app .mul [(.int (-1)), t144])
-def t146 : Term := (.app .eq [t143, t145])
-def t147 : Term := (.app .eq [t15, t140])
-def t148 : Term := (.app .not [t70])
-def t149 : Term := (.app .eq [t107, t106])
-def t150 : Term := (.app .sub [t107, t14])
-def t151 : Term := (.app .mul [(.int (1)), t150])
-def t152 : Term := (.app .sub [t14, t107])
-def t153 : Term := (.app .mul [(.int (-1)), t152])
-def t154 : Term := (.app .eq [t151, t153])
-def t155 : Term := (.app .eq [t107, t14])
-def t156 : Term := (.app .eq [t14, t107])
-def t157 : Term := (.app .eq [t155, t156])
-def t158 : Term := (.app .ite [t101, t155, t149])
-def t159 : Term := (.app .not [t139])
-def t160 : Term := (.app .or [t67, t102, t159])
-def t161 : Term := (.app .eq [.false_, .true_])
-def t162 : Term := (.app .and [t101, t66, t139])
-def t163 : Term := (.app .or [t100, t67, t102])
-def t164 : Term := (.app .or [t67, t102])
-def t165 : Term := (.app .not [t67])
-def t166 : Term := (.app .not [t69])
-def t167 : Term := (.app .or [t70, t165, t166])
-def t168 : Term := (.app .or [t66, t68, t70])
-def t169 : Term := (.app .eq [t72, t71])
-def t170 : Term := (.app .sub [t72, t14])
-def t171 : Term := (.app .mul [(.int (1)), t170])
-def t172 : Term := (.app .sub [t14, t72])
-def t173 : Term := (.app .mul [(.int (-1)), t172])
-def t174 : Term := (.app .eq [t171, t173])
-def t175 : Term := (.app .eq [t72, t14])
-def t176 : Term := (.app .eq [t14, t72])
-def t177 : Term := (.app .eq [t175, t176])
-def t178 : Term := (.app .ite [t66, t175, t169])
-def t179 : Term := (.app .eq [t14, t71])
-def t180 : Term := (.app .not [t179])
-def t181 : Term := (.app .or [t69, t180])
-def t182 : Term := (.app .not [t181])
-def t183 : Term := (.app .or [t69, t180, t182])
-def t184 : Term := (.app .not [t109])
-def t185 : Term := (.app .or [t110, t184])
-def t186 : Term := (.app .or [t108, t110])
-def t187 : Term := (.app .and [t169, t108, t156])
-def t188 : Term := (.app .not [t156])
-def t189 : Term := (.app .not [t169])
-def t190 : Term := (.app .or [t109, t188, t189, t179])
-def t191 : Term := (.app .or [t188, t189, t179])
-def t192 : Term := (.app .not [t105])
-def t193 : Term := (.app .not [t102])
-def t194 : Term := (.app .not [t104])
-def t195 : Term := (.app .or [t105, t193, t194])
-def t196 : Term := (.app .or [t101, t103, t105])
-def t197 : Term := (.app .eq [t14, t106])
+def t142 : Term := (.app .or [t99, t69, t104, t141])
+def t143 : Term := (.app .not [t142])
+def t144 : Term := (.app .implies [t114, t143])
+def t145 : Term := (.app .list [.true_])
+def t146 : Term := (.app .list [t113])
+def t147 : Term := (.app .not [t99])
+def t148 : Term := (.app .list [t111])
+def t149 : Term := (.app .eq [t14, t13])
+def t150 : Term := (.app .not [t149])
+def t151 : Term := (.app .sub [t13, t14])
+def t152 : Term := (.app .mul [(.int (1)), t151])
+def t153 : Term := (.app .sub [t14, t13])
+def t154 : Term := (.app .mul [(.int (-1)), t153])
+def t155 : Term := (.app .eq [t152, t154])
+def t156 : Term := (.app .eq [t15, t149])
+def t157 : Term := (.app .list [t76])
+def t158 : Term := (.app .not [t69])
+def t159 : Term := (.app .list [t63])
+def t160 : Term := (.app .eq [t107, t105])
+def t161 : Term := (.app .sub [t107, t14])
+def t162 : Term := (.app .mul [(.int (1)), t161])
+def t163 : Term := (.app .sub [t14, t107])
+def t164 : Term := (.app .mul [(.int (-1)), t163])
+def t165 : Term := (.app .eq [t162, t164])
+def t166 : Term := (.app .eq [t107, t14])
+def t167 : Term := (.app .eq [t14, t107])
+def t168 : Term := (.app .eq [t166, t167])
+def t169 : Term := (.app .ite [t100, t166, t160])
+def t170 : Term := (.app .eq [t106, t105])
+def t171 : Term := (.app .eq [t106, t14])
+def t172 : Term := (.app .ite [t100, t171, t170])
+def t173 : Term := (.app .not [t147])
+def t174 : Term := (.app .or [t66, t101, t173])
+def t175 : Term := (.app .eq [.false_, .true_])
+def t176 : Term := (.app .and [t100, t65, t147])
+def t177 : Term := (.app .or [t99, t66, t101])
+def t178 : Term := (.app .or [t66, t101])
+def t179 : Term := (.app .list [t99])
+def t180 : Term := (.app .not [t66])
+def t181 : Term := (.app .not [t68])
+def t182 : Term := (.app .or [t69, t180, t181])
+def t183 : Term := (.app .or [t65, t67, t69])
+def t184 : Term := (.app .eq [t108, t70])
+def t185 : Term := (.app .sub [t108, t14])
+def t186 : Term := (.app .mul [(.int (1)), t185])
+def t187 : Term := (.app .sub [t14, t108])
+def t188 : Term := (.app .mul [(.int (-1)), t187])
+def t189 : Term := (.app .eq [t186, t188])
+def t190 : Term := (.app .eq [t108, t14])
+def t191 : Term := (.app .eq [t14, t108])
+def t192 : Term := (.app .eq [t190, t191])
+def t193 : Term := (.app .ite [t65, t190, t184])
+def t194 : Term := (.app .eq [t71, t70])
+def t195 : Term := (.app .eq [t71, t14])
+def t196 : Term := (.app .ite [t65, t195, t194])
+def t197 : Term := (.app .eq [t14, t70])
 def t198 : Term := (.app .not [t197])
-def t199 : Term := (.app .or [t104, t198])
+def t199 : Term := (.app .or [t68, t198])
 def t200 : Term := (.app .not [t199])
-def t201 : Term := (.app .or [t104, t198, t200])
-def t202 : Term := (.app .or [t198, t200])
-def t203 : Term := (.app .and [t149, t108, t176])
-def t204 : Term := (.app .not [t149])
-def t205 : Term := (.app .not [t176])
-def t206 : Term := (.app .or [t109, t204, t205, t197])
-def t207 : Term := (.app .eq [t71, t106])
-def t208 : Term := (.app .not [t207])
-def t209 : Term := (.app .or [t100, t69, t104, t208])
-def t210 : Term := (.app .not [t209])
-def t211 : Term := (.app .or [t100, t69, t104, t208, t210])
-def t212 : Term := (.app .or [t208, t210])
-def t213 : Term := (.app .and [t149, t169, t108])
-def t214 : Term := (.app .or [t109, t204, t189, t207])
+def t201 : Term := (.app .or [t68, t198, t200])
+def t202 : Term := (.app .not [t110])
+def t203 : Term := (.app .or [t111, t202])
+def t204 : Term := (.app .or [t109, t111])
+def t205 : Term := (.app .and [t184, t109, t167])
+def t206 : Term := (.app .not [t167])
+def t207 : Term := (.app .not [t184])
+def t208 : Term := (.app .or [t110, t206, t207, t197])
+def t209 : Term := (.app .or [t206, t207, t197])
+def t210 : Term := (.app .list [.false_])
+def t211 : Term := (.app .list [t109])
+def t212 : Term := (.app .list [.true_, .false_, .false_, .true_, .false_, .false_, .true_])
+def t213 : Term := (.app .list [t197, t184, t67, t65, t167, t199, t69])
+def t214 : Term := (.app .not [t104])
+def t215 : Term := (.app .not [t101])
+def t216 : Term := (.app .not [t103])
+def t217 : Term := (.app .or [t104, t215, t216])
+def t218 : Term := (.app .or [t100, t102, t104])
+def t219 : Term := (.app .list [.true_, .true_])
+def t220 : Term := (.app .list [t104, t100])
+def t221 : Term := (.app .eq [t14, t105])
+def t222 : Term := (.app .not [t221])
+def t223 : Term := (.app .or [t103, t222])
+def t224 : Term := (.app .not [t223])
+def t225 : Term := (.app .or [t103, t222, t224])
+def t226 : Term := (.app .or [t222, t224])
+def t227 : Term := (.app .list [t102])
+def t228 : Term := (.app .list [t223])
+def t229 : Term := (.app .list [t100])
+def t230 : Term := (.app .and [t160, t109, t191])
+def t231 : Term := (.app .not [t160])
+def t232 : Term := (.app .not [t191])
+def t233 : Term := (.app .or [t110, t231, t232, t221])
+def t234 : Term := (.app .list [.false_, .false_, .true_])
+def t235 : Term := (.app .list [t109, t160, t221])
+def t236 : Term := (.app .list [t191])
+def t237 : Term := (.app .list [t69, t65])
+def t238 : Term := (.app .eq [t70, t105])
+def t239 : Term := (.app .not [t238])
+def t240 : Term := (.app .or [t99, t68, t103, t239])
+def t241 : Term := (.app .not [t240])
+def t242 : Term := (.app .or [t99, t68, t103, t239, t241])
+def t243 : Term := (.app .or [t239, t241])
+def t244 : Term := (.app .list [t102, t67, t99])
+def t245 : Term := (.app .list [t240])
+def t246 : Term := (.app .list [t65])
+def t247 : Term := (.app .and [t160, t184, t109])
+def t248 : Term := (.app .or [t110, t231, t207, t238])
+def t249 : Term := (.app .list [.false_, .false_, .false_, .true_])
+def t250 : Term := (.app .list [t109, t184, t160, t238])
 
 def assertions : List Term := [t11, t18, t32]
 
@@ -238,339 +274,293 @@ def proof : List Line := [
   .apply .refl [] [t34],
   .apply .refl [] [t33],
   .apply .boolDoubleNotElim [] [t0],
-  .apply .cong [7, 6, 5] [t40],
+  .apply .naryCong [7, 6, 5] [t40],
   .apply .aciNorm [] [t43],
   .apply .trans [9, 8] [],
-  .apply .boolAndDeMorgan [] [t2, t3, t44],
+  .apply .boolAndDeMorgan [] [t2, t3, .true_],
   .apply .refl [] [t39],
-  .apply .cong [12, 11] [t47],
-  .apply .boolAndDeMorgan [] [t1, t2, t48],
+  .apply .naryCong [12, 11] [t46],
+  .apply .boolAndDeMorgan [] [t1, t2, t47],
   .apply .trans [14, 13] [],
   .apply .trans [15, 10] [],
-  .apply .cong [16, 4] [t50],
+  .apply .naryCong [16, 4] [t49],
   .apply .trans [17, 3] [],
   .apply .boolImplElim [] [t4, t8],
   .apply .trans [19, 18] [],
   .congUnderBinder .forall_ ⟨"b", (.sort "Task")⟩ 20,
   .congUnderBinder .forall_ ⟨"a", (.sort "Task")⟩ 21,
   .apply .eqResolve [0, 22] [],
-  .apply .instantiate [23] [t64],
-  .apply .instantiate [24] [t77],
+  .apply .instantiate [23] [t77],
   .apply .aciNorm [] [t80],
-  .apply .refl [] [t60],
-  .apply .boolOrDeMorgan [] [t54, t3, t81],
-  .apply .boolOrDeMorgan [] [t51, t2, t81],
+  .apply .refl [] [t59],
+  .apply .boolOrDeMorgan [] [t53, t3, .false_],
+  .apply .boolOrDeMorgan [] [t50, t2, .false_],
   .apply .refl [] [t0],
-  .apply .cong [30, 29, 28] [t86],
-  .apply .refl [] [t85],
-  .apply .refl [] [t83],
-  .apply .cong [7, 33, 32] [t87],
-  .apply .aciNorm [] [t90],
-  .apply .trans [35, 34] [],
-  .apply .boolAndDeMorgan [] [t82, t84, t44],
-  .apply .cong [12, 37] [t93],
-  .apply .boolAndDeMorgan [] [t1, t82, t94],
-  .apply .trans [39, 38] [],
-  .apply .trans [40, 36] [],
-  .apply .trans [41, 31] [],
-  .apply .cong [42, 27] [t97],
-  .apply .trans [43, 26] [],
-  .apply .boolImplElim [] [t95, t60],
-  .apply .trans [45, 44] [],
-  .congUnderBinder .forall_ ⟨"b", (.sort "Task")⟩ 46,
-  .congUnderBinder .forall_ ⟨"a", (.sort "Task")⟩ 47,
+  .apply .naryCong [29, 28, 27] [t85],
+  .apply .refl [] [t84],
+  .apply .refl [] [t82],
+  .apply .naryCong [7, 32, 31] [t86],
+  .apply .aciNorm [] [t89],
+  .apply .trans [34, 33] [],
+  .apply .boolAndDeMorgan [] [t81, t83, .true_],
+  .apply .naryCong [12, 36] [t92],
+  .apply .boolAndDeMorgan [] [t1, t81, t93],
+  .apply .trans [38, 37] [],
+  .apply .trans [39, 35] [],
+  .apply .trans [40, 30] [],
+  .apply .naryCong [41, 26] [t96],
+  .apply .trans [42, 25] [],
+  .apply .boolImplElim [] [t94, t59],
+  .apply .trans [44, 43] [],
+  .congUnderBinder .forall_ ⟨"b", (.sort "Task")⟩ 45,
+  .congUnderBinder .forall_ ⟨"a", (.sort "Task")⟩ 46,
   .apply .refl [] [t6],
   .apply .refl [] [t14],
-  .apply .eqSymmRewrite [] [(.var ⟨"b", (.sort "Task")⟩), t19],
-  .apply .cong [51, 50, 49] [t26],
+  .apply .eqSymm [] [(.var ⟨"b", (.sort "Task")⟩), t19],
+  .apply .cong [50, 49, 48] [t26],
   .apply .refl [] [t5],
-  .apply .eqSymmRewrite [] [(.var ⟨"a", (.sort "Task")⟩), t19],
-  .apply .cong [54, 50, 53] [t25],
-  .apply .cong [55, 52] [t27],
-  .apply .cong [56] [t28],
+  .apply .eqSymm [] [(.var ⟨"a", (.sort "Task")⟩), t19],
+  .apply .cong [53, 49, 52] [t25],
+  .apply .cong [54, 51] [t27],
+  .apply .cong [55] [t28],
   .apply .refl [] [t3],
-  .apply .cong [51, 58] [t98],
+  .apply .naryCong [50, 57] [t97],
   .apply .iteThenTrue [] [t22, t3],
-  .apply .trans [60, 59] [],
+  .apply .trans [59, 58] [],
   .apply .refl [] [t2],
-  .apply .cong [54, 62] [t99],
+  .apply .naryCong [53, 61] [t98],
   .apply .iteThenTrue [] [t20, t2],
-  .apply .trans [64, 63] [],
+  .apply .trans [63, 62] [],
   .apply .refl [] [t1],
-  .apply .cong [66, 65, 61] [t24],
-  .apply .cong [67, 57] [t29],
-  .congUnderBinder .forall_ ⟨"b", (.sort "Task")⟩ 68,
-  .congUnderBinder .forall_ ⟨"a", (.sort "Task")⟩ 69,
-  .apply .trans [70, 48] [],
-  .apply .cong [71] [t32],
-  .apply .eqResolve [2, 72] [],
-  .apply .refl [] [t111],
-  .apply .boolDoubleNotElim [] [t112],
-  .apply .cong [75, 74] [t115],
-  .apply .arithPolyNorm [] [t120],
-  .apply .arithPolyNormRel [77] [t122],
-  .apply .eqReflRewrite [] [t107],
-  .apply .refl [] [t107],
-  .apply .refl [] [t107],
-  .apply .cong [81, 80] [t123],
-  .apply .arithPolyNorm [] [t127],
-  .apply .arithPolyNormRel [83] [t128],
-  .apply .trans [84, 82] [],
-  .apply .trans [85, 79] [],
-  .apply .trueElim [86] [],
-  .apply .eqReflRewrite [] [t72],
-  .apply .refl [] [t72],
-  .apply .refl [] [t72],
-  .apply .cong [90, 89] [t129],
-  .apply .arithPolyNorm [] [t133],
-  .apply .arithPolyNormRel [92] [t134],
-  .apply .trans [93, 91] [],
-  .apply .trans [94, 88] [],
-  .apply .trueElim [95] [],
-  .apply .cong [96, 87] [t121],
-  .apply .trans [97, 78] [],
-  .apply .cong [98] [t135],
-  .apply .refl [] [t105],
-  .apply .refl [] [t70],
-  .apply .refl [] [t100],
-  .apply .cong [102, 101, 100, 99] [t136],
-  .apply .cong [103] [t137],
-  .apply .refl [] [t113],
-  .apply .cong [105, 104] [t138],
-  .assume t113,
-  .apply .skolemize [73] [],
-  .apply .skolemize [108] [],
-  .scope t113 109,
-  .apply .processScope [110] [t137, t113],
-  .apply .eqResolve [111, 106] [],
-  .apply .impliesElim [112] [],
-  .apply .eqResolve [113, 76] [],
-  .apply .resolution [114, 73] [.true_, t112],
-  .apply .reordering [115] [t111],
-  .apply .cnfOrNeg [] [t110, (.int (0))],
-  .apply .resolution [117, 116] [.true_, t110],
-  .apply .reordering [118] [t139],
-  .apply .boolImplElim [] [t12, t141],
-  .congUnderBinder .forall_ ⟨"o", (.sort "Task")⟩ 120,
-  .apply .arithPolyNorm [] [t146],
-  .apply .arithPolyNormRel [122] [t147],
-  .apply .cong [123] [t16],
-  .apply .refl [] [t12],
-  .apply .cong [125, 124] [t17],
-  .congUnderBinder .forall_ ⟨"o", (.sort "Task")⟩ 126,
-  .apply .trans [127, 121] [],
-  .apply .eqResolve [1, 128] [],
-  .apply .instantiate [129] [t77],
-  .apply .cnfOrNeg [] [t110, (.int (1))],
-  .apply .resolution [131, 116] [.true_, t110],
-  .apply .reordering [132] [t148],
-  .apply .instantiate [129] [t64],
-  .apply .refl [] [t149],
-  .apply .arithPolyNorm [] [t154],
-  .apply .arithPolyNormRel [136] [t157],
-  .apply .refl [] [t101],
-  .apply .cong [138, 137, 135] [t158],
+  .apply .naryCong [65, 64, 60] [t24],
+  .apply .cong [66, 56] [t29],
+  .congUnderBinder .forall_ ⟨"b", (.sort "Task")⟩ 67,
+  .congUnderBinder .forall_ ⟨"a", (.sort "Task")⟩ 68,
+  .apply .trans [69, 47] [],
+  .apply .cong [70] [t32],
+  .apply .eqResolve [2, 71] [],
+  .apply .refl [] [t112],
+  .apply .boolDoubleNotElim [] [t113],
+  .apply .naryCong [74, 73] [t116],
+  .apply .arithPolyNorm [] [t121],
+  .apply .arithPolyNormRel [76] [t123],
+  .apply .eqRefl [] [t106],
   .apply .refl [] [t106],
-  .apply .cong [87, 140] [t149],
-  .apply .cong [87, 50] [t155],
-  .apply .refl [] [t101],
-  .apply .cong [143, 142, 141] [t158],
-  .apply .iteEq [] [t107],
-  .apply .eqResolve [145, 144] [],
-  .apply .eqResolve [146, 139] [],
-  .apply .iteElim1 [147] [],
-  .apply .boolDoubleNotElim [] [t100],
-  .apply .refl [] [t102],
-  .apply .refl [] [t67],
-  .apply .cong [151, 150, 149] [t160],
-  .assume t101,
-  .assume t66,
-  .assume t139,
-  .apply .evaluate [] [t161],
-  .apply .symm [154] [],
-  .apply .trans [157, 153] [],
-  .apply .trueIntro [158] [],
-  .apply .falseIntro [119] [],
-  .apply .symm [160] [],
-  .apply .trans [161, 159] [],
-  .apply .eqResolve [162, 156] [],
-  .scope t139 163,
-  .scope t66 164,
-  .scope t101 165,
-  .apply .processScope [166] [.false_, t101, t66, t139],
-  .assume t66,
-  .assume t101,
-  .assume t139,
-  .apply .andIntro [169, 168, 119] [],
-  .scope t139 171,
-  .scope t101 172,
-  .scope t66 173,
-  .apply .processScope [174] [t162, t66, t101, t139],
-  .apply .impliesElim [175] [],
-  .apply .resolution [176, 167] [.true_, t162],
-  .apply .notAnd [177] [],
-  .apply .eqResolve [178, 152] [],
-  .apply .reordering [179] [t163],
-  .apply .resolution [180, 119] [.true_, t100],
-  .apply .reordering [181] [t164],
-  .apply .boolDoubleNotElim [] [t68],
-  .apply .boolDoubleNotElim [] [t66],
-  .apply .cong [101, 184, 183] [t167],
-  .apply .cnfAndNeg [] [t70],
-  .apply .eqResolve [186, 185] [],
-  .apply .reordering [187] [t168],
-  .apply .refl [] [t169],
-  .apply .arithPolyNorm [] [t174],
-  .apply .arithPolyNormRel [190] [t177],
-  .apply .refl [] [t66],
-  .apply .cong [192, 191, 189] [t178],
+  .apply .skolemIntro [] [t107],
+  .apply .cong [80, 79] [t124],
+  .apply .arithPolyNorm [] [t129],
+  .apply .arithPolyNormRel [82] [t131],
+  .apply .trans [83, 81, 78] [],
+  .apply .trueElim [84] [],
+  .apply .eqRefl [] [t71],
   .apply .refl [] [t71],
-  .apply .cong [96, 194] [t169],
-  .apply .cong [96, 50] [t175],
+  .apply .skolemIntro [] [t108],
+  .apply .cong [88, 87] [t132],
+  .apply .arithPolyNorm [] [t137],
+  .apply .arithPolyNormRel [90] [t139],
+  .apply .trans [91, 89, 86] [],
+  .apply .trueElim [92] [],
+  .apply .cong [93, 85] [t140],
+  .apply .trans [94, 77] [],
+  .apply .cong [95] [t141],
+  .apply .refl [] [t104],
+  .apply .refl [] [t69],
+  .apply .refl [] [t99],
+  .apply .naryCong [99, 98, 97, 96] [t142],
+  .apply .cong [100] [t143],
+  .apply .cong [101] [t144],
+  .assume t114,
+  .apply .skolemize [72] [],
+  .apply .skolemize [104] [],
+  .scope t114 105,
+  .apply .processScope [106] [t143],
+  .apply .eqResolve [107, 102] [],
+  .apply .impliesElim [108] [],
+  .apply .eqResolve [109, 75] [],
+  .apply .chainMResolution [110, 72] [t112, t145, t146],
+  .apply .cnfOrNeg [] [t111, (.int (0))],
+  .apply .chainMResolution [112, 111] [t147, t145, t148],
+  .apply .boolImplElim [] [t12, t150],
+  .congUnderBinder .forall_ ⟨"o", (.sort "Task")⟩ 114,
+  .apply .arithPolyNorm [] [t155],
+  .apply .arithPolyNormRel [116] [t156],
+  .apply .cong [117] [t16],
+  .apply .cong [118] [t17],
+  .congUnderBinder .forall_ ⟨"o", (.sort "Task")⟩ 119,
+  .apply .trans [120, 115] [],
+  .apply .eqResolve [1, 121] [],
+  .apply .instantiate [122] [t157],
+  .apply .cnfOrNeg [] [t111, (.int (1))],
+  .apply .chainMResolution [124, 111] [t158, t145, t148],
+  .apply .instantiate [122] [t159],
+  .apply .refl [] [t160],
+  .apply .arithPolyNorm [] [t165],
+  .apply .arithPolyNormRel [128] [t168],
+  .apply .cong [129, 127] [t169],
+  .apply .refl [] [t105],
+  .apply .cong [85, 131] [t170],
+  .apply .cong [85, 49] [t171],
+  .apply .cong [133, 132] [t172],
+  .apply .iteEq [] [t106],
+  .apply .eqResolve [135, 134] [],
+  .apply .eqResolve [136, 130] [],
+  .apply .iteElim1 [137] [],
+  .apply .boolDoubleNotElim [] [t99],
+  .apply .refl [] [t101],
   .apply .refl [] [t66],
-  .apply .cong [197, 196, 195] [t178],
-  .apply .iteEq [] [t72],
-  .apply .eqResolve [199, 198] [],
-  .apply .eqResolve [200, 193] [],
-  .apply .iteElim2 [201] [],
-  .apply .cnfOrPos [] [t181],
-  .apply .reordering [203] [t183],
-  .apply .boolDoubleNotElim [] [t108],
-  .apply .refl [] [t110],
-  .apply .cong [206, 205] [t185],
-  .apply .cnfOrNeg [] [t110, (.int (3))],
-  .apply .eqResolve [208, 207] [],
-  .apply .reordering [209] [t186],
-  .apply .resolution [210, 116] [.true_, t110],
-  .apply .reordering [211] [t108],
-  .assume t169,
-  .assume t108,
-  .assume t156,
-  .assume t169,
-  .assume t108,
-  .assume t156,
-  .apply .trans [215, 212] [],
-  .apply .trans [219, 213] [],
-  .scope t156 220,
-  .scope t108 221,
-  .scope t169 222,
-  .apply .processScope [223] [t179, t169, t108, t156],
-  .apply .andIntro [213, 212, 215] [],
-  .apply .modusPonens [225, 224] [],
-  .scope t156 226,
-  .scope t108 227,
-  .scope t169 228,
-  .apply .processScope [229] [t179, t169, t108, t156],
-  .apply .impliesElim [230] [],
-  .apply .cnfAndNeg [] [t187],
-  .apply .resolution [232, 231] [.true_, t187],
-  .apply .reordering [233] [t190],
-  .apply .resolution [234, 212] [.false_, t108],
-  .apply .reordering [235] [t191],
-  .apply .resolution [236, 204] [.true_, t179],
-  .apply .resolution [237, 202] [.false_, t169],
-  .apply .resolution [238, 188] [.false_, t68],
-  .apply .resolution [239, 182] [.true_, t66],
-  .apply .resolution [240, 148] [.false_, t156],
-  .apply .resolution [241, 134] [.false_, t181],
-  .apply .resolution [242, 133] [.true_, t70],
-  .apply .reordering [243] [t102],
-  .apply .cnfOrNeg [] [t110, (.int (2))],
-  .apply .resolution [245, 116] [.true_, t110],
-  .apply .reordering [246] [t192],
-  .apply .boolDoubleNotElim [] [t103],
-  .apply .boolDoubleNotElim [] [t101],
-  .apply .cong [100, 249, 248] [t195],
-  .apply .cnfAndNeg [] [t105],
-  .apply .eqResolve [251, 250] [],
-  .apply .reordering [252] [t196],
-  .apply .resolution [253, 247] [.true_, t105],
-  .apply .resolution [254, 244] [.true_, t101],
-  .apply .reordering [255] [t103],
+  .apply .naryCong [141, 140, 139] [t174],
+  .assume t100,
+  .assume t65,
+  .assume t147,
+  .apply .evaluate [] [t175],
+  .apply .symm [144] [],
+  .apply .trans [147, 143] [],
+  .apply .trueIntro [148] [],
+  .apply .falseIntro [113] [],
+  .apply .symm [150] [],
+  .apply .trans [151, 149] [],
+  .apply .eqResolve [152, 146] [],
+  .scope t147 153,
+  .scope t65 154,
+  .scope t100 155,
+  .apply .processScope [156] [.false_],
+  .assume t65,
+  .assume t100,
+  .assume t147,
+  .apply .andIntro [159, 158, 113] [],
+  .scope t147 161,
+  .scope t100 162,
+  .scope t65 163,
+  .apply .processScope [164] [t176],
+  .apply .impliesElim [165] [],
+  .apply .resolution [166, 157] [.true_, t176],
+  .apply .notAnd [167] [],
+  .apply .eqResolve [168, 142] [],
+  .apply .reordering [169] [t177],
+  .apply .chainMResolution [170, 113] [t178, t145, t179],
+  .apply .boolDoubleNotElim [] [t67],
+  .apply .boolDoubleNotElim [] [t65],
+  .apply .naryCong [98, 173, 172] [t182],
+  .apply .cnfAndNeg [] [t69],
+  .apply .eqResolve [175, 174] [],
+  .apply .reordering [176] [t183],
+  .apply .refl [] [t184],
+  .apply .arithPolyNorm [] [t189],
+  .apply .arithPolyNormRel [179] [t192],
+  .apply .cong [180, 178] [t193],
+  .apply .refl [] [t70],
+  .apply .cong [93, 182] [t194],
+  .apply .cong [93, 49] [t195],
+  .apply .cong [184, 183] [t196],
+  .apply .iteEq [] [t71],
+  .apply .eqResolve [186, 185] [],
+  .apply .eqResolve [187, 181] [],
+  .apply .iteElim2 [188] [],
   .apply .cnfOrPos [] [t199],
-  .apply .reordering [257] [t201],
-  .apply .resolution [258, 256] [.false_, t103],
-  .apply .reordering [259] [t202],
-  .apply .resolution [260, 130] [.false_, t199],
-  .apply .reordering [261] [t198],
-  .apply .iteElim2 [147] [],
-  .apply .resolution [263, 244] [.true_, t101],
-  .apply .reordering [264] [t149],
-  .assume t149,
-  .assume t108,
-  .assume t176,
-  .assume t149,
-  .assume t108,
-  .assume t176,
-  .apply .symm [212] [],
-  .apply .trans [268, 272] [],
-  .apply .trans [273, 266] [],
-  .scope t176 274,
-  .scope t108 275,
-  .scope t149 276,
-  .apply .processScope [277] [t197, t149, t108, t176],
-  .apply .andIntro [266, 212, 268] [],
-  .apply .modusPonens [279, 278] [],
-  .scope t176 280,
-  .scope t108 281,
-  .scope t149 282,
-  .apply .processScope [283] [t197, t149, t108, t176],
-  .apply .impliesElim [284] [],
-  .apply .cnfAndNeg [] [t203],
-  .apply .resolution [286, 285] [.true_, t203],
-  .apply .reordering [287] [t206],
-  .apply .resolution [288, 212] [.false_, t108],
-  .apply .resolution [289, 265] [.false_, t149],
-  .apply .resolution [290, 262] [.true_, t197],
-  .apply .reordering [291] [t205],
-  .apply .iteElim1 [201] [],
-  .apply .resolution [293, 292] [.true_, t176],
-  .apply .reordering [294] [t67],
-  .apply .resolution [188, 133] [.true_, t70],
-  .apply .resolution [296, 295] [.true_, t66],
-  .apply .reordering [297] [t68],
-  .apply .cnfOrPos [] [t209],
-  .apply .reordering [299] [t211],
-  .apply .resolution [300, 256] [.false_, t103],
-  .apply .resolution [301, 298] [.false_, t68],
-  .apply .resolution [302, 119] [.true_, t100],
-  .apply .reordering [303] [t212],
-  .apply .resolution [304, 25] [.false_, t209],
-  .apply .reordering [305] [t208],
-  .apply .resolution [202, 295] [.true_, t66],
-  .apply .reordering [307] [t169],
-  .assume t149,
-  .assume t169,
-  .assume t108,
-  .assume t149,
-  .assume t108,
-  .assume t169,
-  .apply .symm [212] [],
-  .apply .symm [310] [],
-  .apply .trans [316, 315] [],
-  .apply .trans [317, 309] [],
-  .scope t169 318,
-  .scope t108 319,
-  .scope t149 320,
-  .apply .processScope [321] [t207, t149, t108, t169],
-  .apply .andIntro [309, 212, 310] [],
-  .apply .modusPonens [323, 322] [],
-  .scope t108 324,
-  .scope t169 325,
-  .scope t149 326,
-  .apply .processScope [327] [t207, t149, t169, t108],
-  .apply .impliesElim [328] [],
-  .apply .cnfAndNeg [] [t213],
-  .apply .resolution [330, 329] [.true_, t213],
-  .apply .reordering [331] [t214],
-  .apply .resolution [332, 212] [.false_, t108],
-  .apply .resolution [333, 308] [.false_, t169],
-  .apply .resolution [334, 265] [.false_, t149],
-  .apply .resolution [335, 306] [.true_, t207],
-  .apply .reordering [336] [.false_]]
+  .apply .reordering [190] [t201],
+  .apply .boolDoubleNotElim [] [t109],
+  .apply .refl [] [t111],
+  .apply .naryCong [193, 192] [t203],
+  .apply .cnfOrNeg [] [t111, (.int (3))],
+  .apply .eqResolve [195, 194] [],
+  .apply .reordering [196] [t204],
+  .apply .chainMResolution [197, 111] [t109, t145, t148],
+  .assume t184,
+  .assume t109,
+  .assume t167,
+  .assume t184,
+  .assume t109,
+  .assume t167,
+  .apply .trans [201, 198, 199] [],
+  .scope t167 205,
+  .scope t109 206,
+  .scope t184 207,
+  .apply .processScope [208] [t197],
+  .apply .andIntro [199, 198, 201] [],
+  .apply .modusPonens [210, 209] [],
+  .scope t167 211,
+  .scope t109 212,
+  .scope t184 213,
+  .apply .processScope [214] [t197],
+  .apply .impliesElim [215] [],
+  .apply .cnfAndNeg [] [t205],
+  .apply .resolution [217, 216] [.true_, t205],
+  .apply .reordering [218] [t208],
+  .apply .chainMResolution [219, 198] [t209, t210, t211],
+  .apply .chainMResolution [220, 191, 189, 177, 171, 138, 126, 125] [t101, t212, t213],
+  .apply .cnfOrNeg [] [t111, (.int (2))],
+  .apply .chainMResolution [222, 111] [t214, t145, t148],
+  .apply .boolDoubleNotElim [] [t102],
+  .apply .boolDoubleNotElim [] [t100],
+  .apply .naryCong [97, 225, 224] [t217],
+  .apply .cnfAndNeg [] [t104],
+  .apply .eqResolve [227, 226] [],
+  .apply .reordering [228] [t218],
+  .apply .chainMResolution [229, 223, 221] [t102, t219, t220],
+  .apply .cnfOrPos [] [t223],
+  .apply .reordering [231] [t225],
+  .apply .chainMResolution [232, 230] [t226, t210, t227],
+  .apply .chainMResolution [233, 123] [t222, t210, t228],
+  .apply .iteElim2 [137] [],
+  .apply .chainMResolution [235, 221] [t160, t145, t229],
+  .assume t160,
+  .assume t109,
+  .assume t191,
+  .assume t160,
+  .assume t109,
+  .assume t191,
+  .apply .symm [198] [],
+  .apply .trans [239, 243, 237] [],
+  .scope t191 244,
+  .scope t109 245,
+  .scope t160 246,
+  .apply .processScope [247] [t221],
+  .apply .andIntro [237, 198, 239] [],
+  .apply .modusPonens [249, 248] [],
+  .scope t191 250,
+  .scope t109 251,
+  .scope t160 252,
+  .apply .processScope [253] [t221],
+  .apply .impliesElim [254] [],
+  .apply .cnfAndNeg [] [t230],
+  .apply .resolution [256, 255] [.true_, t230],
+  .apply .reordering [257] [t233],
+  .apply .chainMResolution [258, 198, 236, 234] [t232, t234, t235],
+  .apply .iteElim1 [188] [],
+  .apply .chainMResolution [260, 259] [t66, t145, t236],
+  .apply .chainMResolution [177, 125, 261] [t67, t219, t237],
+  .apply .cnfOrPos [] [t240],
+  .apply .reordering [263] [t242],
+  .apply .chainMResolution [264, 230, 262, 113] [t243, t234, t244],
+  .apply .chainMResolution [265, 24] [t239, t210, t245],
+  .apply .chainMResolution [189, 261] [t184, t145, t246],
+  .assume t160,
+  .assume t184,
+  .assume t109,
+  .assume t160,
+  .assume t109,
+  .assume t184,
+  .apply .symm [198] [],
+  .apply .symm [269] [],
+  .apply .trans [275, 274, 268] [],
+  .scope t184 276,
+  .scope t109 277,
+  .scope t160 278,
+  .apply .processScope [279] [t238],
+  .apply .andIntro [268, 198, 269] [],
+  .apply .modusPonens [281, 280] [],
+  .scope t109 282,
+  .scope t184 283,
+  .scope t160 284,
+  .apply .processScope [285] [t238],
+  .apply .impliesElim [286] [],
+  .apply .cnfAndNeg [] [t247],
+  .apply .resolution [288, 287] [.true_, t247],
+  .apply .reordering [289] [t248],
+  .apply .chainMResolution [290, 198, 267, 236, 266] [.false_, t249, t250]]
 
 /-- The checker accepts cvc5's proof that these assertions can't all hold. -/
-theorem accepted : accepts signature assertions .false_ proof = true := by
+theorem accepted : accepts signature [] assertions .false_ proof = true := by
   decide +kernel
 
 end Checker.Replay.UniqueOwnerForAnyNumberOfRecords
