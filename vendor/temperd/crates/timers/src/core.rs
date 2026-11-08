@@ -636,6 +636,7 @@ impl Timers {
             if !waiting.contains(&entry) {
                 waiting.push(entry);
             }
+            self.out.push(Effect::Load(actor));
             return;
         };
         let is_current = a
