@@ -17,7 +17,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::limits::DepthLeft;
+use temper_ir::limits::{Count, DepthLeft, TERM_NODES};
 
 /// One term in its arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -238,6 +238,8 @@ struct Entry {
     sort: SortId,
     /// The term's free variables, sorted, so that asking costs nothing.
     free: Vec<TermId>,
+    /// How many nodes it has written out in full, which is what a walk over it costs.
+    nodes: u64,
 }
 
 /// One arena of terms, with the declarations they are built from.
@@ -273,8 +275,8 @@ impl Terms {
         };
         terms.sort(SortNode::Bool);
         terms.sort(SortNode::Int);
-        terms.intern(Node::Bool(true), BOOL, Vec::new());
-        terms.intern(Node::Bool(false), BOOL, Vec::new());
+        terms.intern(Node::Bool(true), BOOL, Vec::new(), 1);
+        terms.intern(Node::Bool(false), BOOL, Vec::new(), 1);
         terms
     }
 
@@ -474,7 +476,7 @@ impl Terms {
 
     // ---- building a term ----
 
-    fn intern(&mut self, node: Node, sort: SortId, free: Vec<TermId>) -> TermId {
+    fn intern(&mut self, node: Node, sort: SortId, free: Vec<TermId>, nodes: u64) -> TermId {
         if let Some(id) = self.ids.get(&node) {
             return *id;
         }
@@ -483,9 +485,20 @@ impl Terms {
             node: node.clone(),
             sort,
             free,
+            nodes,
         });
         self.ids.insert(node, id);
         id
+    }
+
+    /// The nodes of a term over these parts, written out in full, if a term that size may exist.
+    fn nodes_over(&self, parts: &[TermId]) -> Result<u64, TermError> {
+        let mut nodes: u64 = 1;
+        for part in parts {
+            nodes = nodes.saturating_add(self.entry(*part)?.nodes);
+        }
+        TERM_NODES.within(Count(nodes))?;
+        Ok(nodes)
     }
 
     /// The free variables of terms taken together, sorted.
@@ -504,7 +517,7 @@ impl Terms {
 
     /// An integer literal.
     pub fn int(&mut self, value: i128) -> TermId {
-        self.intern(Node::Int(value), INT, Vec::new())
+        self.intern(Node::Int(value), INT, Vec::new(), 1)
     }
 
     /// A variable. One name and sort is one variable, wherever it is written.
@@ -519,6 +532,7 @@ impl Terms {
             node: node.clone(),
             sort,
             free: alloc::vec![id],
+            nodes: 1,
         });
         self.ids.insert(node, id);
         id
@@ -528,7 +542,8 @@ impl Terms {
     pub fn op(&mut self, op: Op, args: Vec<TermId>) -> Result<TermId, TermError> {
         let sort = self.op_sort(op, &args)?;
         let free = self.free_of(&args)?;
-        Ok(self.intern(Node::Op { op, args }, sort, free))
+        let nodes = self.nodes_over(&args)?;
+        Ok(self.intern(Node::Op { op, args }, sort, free, nodes))
     }
 
     fn op_sort(&self, op: Op, args: &[TermId]) -> Result<SortId, TermError> {
@@ -604,7 +619,8 @@ impl Terms {
             }
         };
         let free = self.free_of(&args)?;
-        Ok(self.intern(Node::Call { symbol, args }, sort, free))
+        let nodes = self.nodes_over(&args)?;
+        Ok(self.intern(Node::Call { symbol, args }, sort, free, nodes))
     }
 
     fn params_fit(&self, params: &[SortId], args: &[TermId]) -> Result<(), TermError> {
@@ -626,7 +642,8 @@ impl Terms {
             _ => return Err(TermError::IllSorted),
         }
         let free = self.free_vars(of)?.to_vec();
-        Ok(self.intern(Node::Is { constructor, of }, BOOL, free))
+        let nodes = self.nodes_over(&[of])?;
+        Ok(self.intern(Node::Is { constructor, of }, BOOL, free, nodes))
     }
 
     /// A quantified formula over distinct variables.
@@ -646,15 +663,17 @@ impl Terms {
             .copied()
             .filter(|free| !distinct.contains(free))
             .collect();
+        let nodes = self.nodes_over(&[body])?.saturating_add(vars.len() as u64);
         let node = Node::Quantified { quantifier, vars, body };
-        Ok(self.intern(node, BOOL, free))
+        Ok(self.intern(node, BOOL, free, nodes))
     }
 
     /// A name for a term, standing for its value.
     pub fn purified(&mut self, of: TermId) -> Result<TermId, TermError> {
         let sort = self.sort_of(of)?;
         let free = self.free_vars(of)?.to_vec();
-        Ok(self.intern(Node::Purified { of }, sort, free))
+        let nodes = self.nodes_over(&[of])?;
+        Ok(self.intern(Node::Purified { of }, sort, free, nodes))
     }
 
     /// The `index`th witness of a closed `forall` being false.
@@ -673,7 +692,8 @@ impl Terms {
             }
             _ => return Err(TermError::BadBinder),
         };
-        Ok(self.intern(Node::Witness { of, index }, sort, Vec::new()))
+        // A witness stands for one value, and no walk goes on into what it witnesses.
+        Ok(self.intern(Node::Witness { of, index }, sort, Vec::new(), 1))
     }
 
     // ---- rebuilding a term ----

@@ -55,6 +55,7 @@ refused a_polarity_that_is_no_polarity                two_choices         Argume
 refused a_rule_no_table_has                           two_choices         UnknownRule
 refused resolving_with_the_pivot_on_the_wrong_side    two_choices         SideConditionFails
 refused too_deep                                      two_choices         Limit
+refused a_term_shared_with_itself                     two_choices         Term
 refused holds_a_skolem_anyway                         holds_a_skolem      Unsupported
 refused declares_a_reserved_word_anyway               declares_a_reserved_word ReservedName
 refused defines_a_function_anyway                     defines_a_function  Unsupported

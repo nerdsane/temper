@@ -760,6 +760,7 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
         "a rule's statement from the IR, its reach and its kernel facts arrive with the translation",
         "the explorer's run: a verdict here is read as it stands and as it will be once a search finds none",
         "the small checker's reading of the one fairness predicate in a liveness question",
+        "admission's run of the fixed order, explorer, solver, agent and checker, and the refusal at install",
         "stored proofs under their hash: a lemma is re-checked in the same run until admission stores them",
     ] {
         say(&format!("not yet: {line}"));
