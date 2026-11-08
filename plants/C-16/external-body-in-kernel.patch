@@ -2,10 +2,11 @@ check: 42-no-escapes
 why: a Verus trust escape written in kernel source.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
-index 23374ed..f5de535 100644
+index 23374ed..e8e31a4 100644
 --- a/crates/temper-step/src/lib.rs
 +++ b/crates/temper-step/src/lib.rs
-@@ -2 +2,3 @@
+@@ -1,2 +1,4 @@
+ //! The one interpreter of the transition table, written once over a value trait.
  #![no_std]
-+#[verifier::external_body]
++#[cfg_attr(verus_keep_ghost, verifier::external_body)]
 +pub fn trusted() {}

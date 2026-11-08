@@ -1,30 +1,33 @@
-//! `temper-v2 plant <ID|all|touched>`: would the checks notice?
+//! `temper-v2 plant <ID|all>`: would the checks notice?
 //!
-//! `plants/<ID>/<name>.patch` is a bug, with a header line `check: <name>` above the diff naming
-//! the check that must catch it: a script in `checks/`, or else a dst scenario. Each patch goes
-//! into one throwaway worktree. A plant is caught only when the check passes on the clean tree and
-//! exits 1 with the patch in, which means an assertion failed. A build error is exit 2 or 101 and
-//! catches nothing.
+//! `plants/<ID>/<name>.patch` is a bug, with a header line `check: <name>` above the diff naming the
+//! check that must catch it: a script in `checks/`, or else a dst scenario. Each patch goes into one
+//! throwaway worktree. A plant is caught only when the check passes on the clean tree, and with the
+//! patch in the whole workspace builds and the check exits 1, which means an assertion failed. A
+//! patch that does not build, or that edits the harness or the check itself, catches nothing.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::ledger::{Tree, decls};
-use crate::{IN_BOX, Result, Worktree, git, git_opt, now, repo_root, run_in_box, state_dir};
+use crate::ledger::Tree;
+use crate::source::is_plain_name;
+use crate::{IN_BOX, IN_PLANT, Result, Worktree, clean_env, git, now, repo_root, run_in_box, state_dir};
 
-/// Set while a plant's check runs, so a check can't start plants of its own.
-const IN_PLANT: &str = "TEMPER_V2_IN_PLANT";
+/// A plant is a bug in the code, never a change to what judges it.
+const NOT_A_PLANT: [&str; 6] = ["checks/", "tools/", "plants/", "promises/", ".claude/", "AGENTS.md"];
+/// A scenario can't be planted either: that would change the check, not the code it runs.
+const SCENARIO_ITSELF: [&str; 2] = ["scenarios/", "crates/temper-scenarios/"];
 
 pub struct Plant {
     pub id: String,
     pub name: String,
     pub file: String,
     pub check: String,
-    targets: Vec<String>,
 }
 
 /// The plants in a tree. A patch with no header has an empty check, which the ledger refuses.
@@ -39,12 +42,10 @@ pub fn load(root: &Path, tree: &Tree) -> Vec<Plant> {
         let text = tree.read(root, &file).unwrap_or_default();
         let header = text.lines().take_while(|l| !l.starts_with("diff --git"));
         let check = header.into_iter().find_map(|l| l.strip_prefix("check:"));
-        let targets = text.lines().filter_map(|l| l.strip_prefix("+++ b/"));
         plants.push(Plant {
             id: id.to_string(),
             name: name.to_string(),
             check: check.unwrap_or_default().trim().to_string(),
-            targets: targets.map(str::to_string).collect(),
             file,
         });
     }
@@ -69,76 +70,58 @@ impl PlantLine {
     }
 }
 
-/// The worktree, the tool built from the clean tree, and the shared build directory.
+/// The worktree and the shared build directory.
 struct Bench<'a> {
     worktree: Worktree<'a>,
-    tool: PathBuf,
     target: PathBuf,
     seeds: String,
     clean_runs: HashMap<String, bool>,
 }
 
-impl Drop for Bench<'_> {
-    fn drop(&mut self) {
-        fs::remove_file(&self.tool).ok();
-    }
-}
-
 impl<'a> Bench<'a> {
     fn new(root: &'a Path, state: &Path, head: &str) -> Result<Bench<'a>> {
-        let id = std::process::id();
         let worktree = Worktree {
             root,
-            path: state.join(format!("plant-worktree-{id}")),
+            path: state.join(format!("plant-worktree-{}", std::process::id())),
         };
         let path = worktree.path.to_string_lossy().to_string();
         git(root, &["worktree", "add", "--quiet", "--detach", &path, head])?;
-
-        // The tool is built once here. A plant that breaks the manifests can then still be judged
-        // by its check, instead of stopping cargo from starting the tool at all.
-        let target = state.join("plant-target");
-        let built = Command::new("cargo")
-            .args(["build", "-q", "--locked", "-p", "temper-v2"])
-            .current_dir(&worktree.path)
-            .env("CARGO_TARGET_DIR", &target)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("cargo build: {e}"))?;
-        if !built.status.success() {
-            let stderr = String::from_utf8_lossy(&built.stderr);
-            return Err(format!("temper-v2 did not build:\n{stderr}"));
-        }
-        let tool = state.join(format!("plant-tool-{id}"));
-        fs::copy(target.join("debug/temper-v2"), &tool).map_err(|e| e.to_string())?;
         let seeds = fs::read_to_string(worktree.path.join("checks/dst-seeds")).unwrap_or_default();
         Ok(Bench {
             worktree,
-            tool,
-            target,
+            target: state.join("plant-target"),
             seeds: seeds.trim().to_string(),
             clean_runs: HashMap::new(),
         })
     }
 
-    /// Runs a check in the worktree as it stands, and returns its exit code and output.
-    fn run_check(&self, check: &str) -> Result<(i32, String)> {
-        let script = self.worktree.path.join("checks").join(check);
-        let mut command = if script.is_file() {
-            Command::new(script)
-        } else {
-            let mut dst = Command::new(&self.tool);
-            dst.args(["dst", check, "--seeds", &self.seeds, "--twice"]);
-            dst
-        };
-        let out = command
+    /// A program in the worktree, with a clean environment, building into the shared directory.
+    fn command(&self, program: impl AsRef<OsStr>) -> Command {
+        let mut command = Command::new(program);
+        clean_env(&mut command)
             .current_dir(&self.worktree.path)
-            .env("TEMPER_V2", &self.tool)
             .env("CARGO_TARGET_DIR", &self.target)
             .env(IN_PLANT, "1")
             .env(IN_BOX, "1")
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("{check}: {e}"))?;
+            .stdin(Stdio::null());
+        command
+    }
+
+    fn is_script(&self, check: &str) -> bool {
+        self.worktree.path.join("checks").join(check).is_file()
+    }
+
+    /// Runs a check in the worktree as it stands, and returns its exit code and output.
+    fn run_check(&self, check: &str) -> Result<(i32, String)> {
+        let mut command = if self.is_script(check) {
+            self.command(self.worktree.path.join("checks").join(check))
+        } else {
+            let mut dst = self.command("cargo");
+            dst.args(["run", "-q", "--locked", "-p", "temper-v2", "--", "dst", check])
+                .args(["--seeds", &self.seeds, "--twice"]);
+            dst
+        };
+        let out = command.output().map_err(|e| format!("{check}: {e}"))?;
         let text = format!(
             "{}{}",
             String::from_utf8_lossy(&out.stdout),
@@ -164,10 +147,55 @@ impl<'a> Bench<'a> {
         Ok(code == 0)
     }
 
+    /// Why the patch as applied can't be a plant, judged by what it really changed.
+    fn refused(&self, check: &str) -> Result<Option<String>> {
+        git(&self.worktree.path, &["add", "--all"])?;
+        let args = ["diff", "--cached", "--name-only", "--no-renames", "HEAD"];
+        let changed = git(&self.worktree.path, &args)?;
+        if changed.is_empty() {
+            return Ok(Some("the patch changes nothing".to_string()));
+        }
+        let scenario = !self.is_script(check);
+        for path in changed.lines() {
+            let in_list = |list: &[&str]| list.iter().any(|p| path.starts_with(p));
+            if in_list(&NOT_A_PLANT) || (scenario && in_list(&SCENARIO_ITSELF)) {
+                return Ok(Some(format!(
+                    "it edits {path}, which judges the code and is not the code"
+                )));
+            }
+        }
+        Ok(None)
+    }
+
+    /// A patch names no versions, since every landing that changes the lock would break it: cargo
+    /// settles the lock here, from what is already fetched, and the whole workspace must then build.
+    fn builds(&self) -> Result<Option<String>> {
+        let settled = self
+            .command("cargo")
+            .args(["metadata", "--offline", "--format-version", "1"])
+            .output()
+            .map_err(|e| format!("cargo metadata: {e}"))?;
+        if !settled.status.success() {
+            return Ok(Some(failure("its dependencies do not resolve", &settled.stderr)));
+        }
+        let built = self
+            .command("cargo")
+            .args(["build", "-q", "--workspace", "--all-targets", "--locked"])
+            .output()
+            .map_err(|e| format!("cargo build: {e}"))?;
+        if !built.status.success() {
+            return Ok(Some(failure("it does not build", &built.stderr)));
+        }
+        Ok(None)
+    }
+
     /// Returns the verdict word and a line saying why.
     fn try_plant(&mut self, plant: &Plant) -> Result<(&'static str, String)> {
-        if plant.check.is_empty() {
-            return Ok(("error", "its header names no check".to_string()));
+        if !is_plain_name(&plant.check) {
+            return Ok((
+                "error",
+                format!("its header names no check it can run: {:?}", plant.check),
+            ));
         }
         if !self.passes_clean(&plant.check)? {
             let why = format!("{} does not pass without the plant", plant.check);
@@ -178,19 +206,31 @@ impl<'a> Bench<'a> {
         if let Err(error) = applied {
             return Ok(("error", format!("the patch does not apply: {error}")));
         }
+        if let Some(why) = self.refused(&plant.check)? {
+            return Ok(("error", why));
+        }
+        if let Some(why) = self.builds()? {
+            return Ok(("error", why));
+        }
         let (code, text) = self.run_check(&plant.check)?;
-        let lines: Vec<&str> = text.lines().collect();
-        let detail = lines.iter().find(|l| !l.ends_with(": ok")).copied().unwrap_or_default();
+        let lines: Vec<&str> = text.lines().filter(|l| !l.ends_with(": ok")).collect();
+        let detail = lines.join(" | ");
         Ok(match code {
-            1 => ("caught", detail.to_string()),
+            1 => ("caught", detail),
             0 => ("missed", "the check passes with the bug in".to_string()),
             _ => ("error", format!("exit {code}, not an assertion: {detail}")),
         })
     }
 }
 
+fn failure(what: &str, stderr: &[u8]) -> String {
+    let stderr = String::from_utf8_lossy(stderr);
+    let first = stderr.lines().find(|l| l.starts_with("error")).unwrap_or_default();
+    format!("{what}, which catches nothing: {first}")
+}
+
 pub fn plant_cmd(args: &[String]) -> Result<bool> {
-    let target = args.first().ok_or("plant needs an ID, all or touched")?.clone();
+    let target = args.first().ok_or("plant needs an ID or all")?.clone();
     if env::var_os(IN_PLANT).is_some() {
         return Err("a plant's check can't run plants".to_string());
     }
@@ -198,19 +238,11 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     let root = repo_root()?;
     let state = state_dir(&root)?;
     let head = git(&root, &["rev-parse", "HEAD"])?;
-    let tree = Tree::At(head.clone());
-    let plants = load(&root, &tree);
-    let chosen: Vec<&Plant> = match target.as_str() {
-        "all" => plants.iter().collect(),
-        "touched" => {
-            let touched = touched_ids(&root, &tree, &plants, &head)?;
-            plants.iter().filter(|p| touched.contains(&p.id)).collect()
-        }
-        id => plants.iter().filter(|p| p.id == id).collect(),
-    };
+    let plants = load(&root, &Tree::At(head.clone()));
+    let chosen: Vec<&Plant> = plants.iter().filter(|p| target == "all" || p.id == target).collect();
     if chosen.is_empty() {
         println!("plant: none to run for {target}");
-        return Ok(matches!(target.as_str(), "all" | "touched"));
+        return Ok(target == "all");
     }
 
     let mut bench = Bench::new(&root, &state, &head)?;
@@ -230,34 +262,6 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     }
     record(&state, &head, &lines)?;
     Ok(ok)
-}
-
-/// The IDs a branch touches, measured from where it left main. A changed tool touches every plant,
-/// since it is what judges them. Otherwise: a changed plant, a changed file a plant patches, a
-/// changed check that a plant names, and every ID in the covers lines of a changed file.
-fn touched_ids(root: &Path, tree: &Tree, plants: &[Plant], head: &str) -> Result<BTreeSet<String>> {
-    let Some(base) = git_opt(root, &["merge-base", "refs/heads/main", head]) else {
-        return Ok(plants.iter().map(|p| p.id.clone()).collect());
-    };
-    let changed = git(root, &["diff", "--name-only", &base, head])?;
-    let changed: BTreeSet<&str> = changed.lines().collect();
-    if changed.iter().any(|path| path.starts_with("tools/")) {
-        return Ok(plants.iter().map(|p| p.id.clone()).collect());
-    }
-    let mut ids = BTreeSet::new();
-    for plant in plants {
-        let names_changed_check = changed.contains(format!("checks/{}", plant.check).as_str());
-        let patches_changed_file = plant.targets.iter().any(|t| changed.contains(t.as_str()));
-        if changed.contains(plant.file.as_str()) || names_changed_check || patches_changed_file {
-            ids.insert(plant.id.clone());
-        }
-    }
-    for decl in decls(root, tree) {
-        if changed.contains(decl.file.as_str()) {
-            ids.extend(decl.ids);
-        }
-    }
-    Ok(ids)
 }
 
 fn record(state: &Path, commit: &str, lines: &str) -> Result<()> {

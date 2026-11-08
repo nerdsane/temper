@@ -7,7 +7,8 @@
 //! - `dst`, `plant`, and the structure checks: see their modules.
 //!
 //! Results live in the repository's git directory (`temper-v2/results/<commit>`, `dst/<commit>`
-//! and `plants/<commit>`), shared by every worktree and never committed.
+//! and `plants/<commit>`), shared by every worktree and never committed. A landing's record is
+//! `results/<commit>`, and a later `check` of that commit writes `results/<commit>.check` beside it.
 
 mod dst;
 mod json;
@@ -15,7 +16,9 @@ mod ledger;
 mod plant;
 mod source;
 mod structure;
+mod toml;
 
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io::{self, Write};
@@ -34,31 +37,76 @@ usage: temper-v2 <command>
   status [--json]            the promise ledger, what landed, what is open, each last check result
   dst <scenario|all> [--seeds N] [--seed S] [--twice]
                              run DST and print each trace hash; --twice checks each seed repeats
-  plant <ID|all|touched>     apply each planted bug in a throwaway worktree; its check must fail
+  plant <ID|all>             apply each planted bug in a throwaway worktree; its check must fail
   core-build                 the core is no_std, with no features or outside dependencies
   crate-graph                the crate-graph rules, from cargo metadata and the sources
   no-escapes                 kernel crates hold no lint suppressions or trust escapes
   ledger-check               the ID list, covers lines, plants and RED.md files agree
-  ids [SPEC.md]              print the IDs in SPEC's headings, to regenerate promises/ids.txt
+  ids [--routes] [SPEC.md]   print SPEC's IDs, or each ID and its route, to regenerate
+                             promises/ids.txt and promises/routes.txt
 
-A change to a protected path (checks/, tools/, AGENTS.md, .claude/, rust-toolchain.toml,
-promises/, an existing model, scenario or plant, or the external dependency set) lands only
-with --approved, carrying Sesh's words and where they were said.
+SPEC.md is read from the path in TEMPER_V2_SPEC, unless one is given here.
+
+A change to a protected path (checks/, tools/, vendor/, promises/, AGENTS.md, .claude/, what the
+build reads from the root, an existing model, scenario or plant, or the external dependency set)
+lands only with --approved, carrying Sesh's words and where they were said.
 ";
 
-/// Paths whose every change needs Sesh's approval (D56).
+/// Paths whose every change needs Sesh's approval. Besides the checks themselves, these are what the
+/// build and the checks read from the tree: each can lower a lint, swap a target or hide a file.
 const PROTECTED: &[&str] = &[
     "checks/",
     "tools/",
     "AGENTS.md",
     ".claude/",
-    "rust-toolchain.toml",
     "promises/",
+    "vendor/",
+    ".cargo/",
+    "Cargo.toml",
+    "rust-toolchain",
+    "rustfmt.toml",
+    ".rustfmt.toml",
+    "clippy.toml",
+    ".clippy.toml",
+    ".gitignore",
+    ".gitattributes",
 ];
-/// Paths where adding is free but changing or deleting needs approval (D56).
+/// Paths where adding is free but changing or deleting needs approval.
 const PROTECTED_IF_CHANGED: &[&str] = &["models/", "scenarios/", "plants/"];
+/// Files in `checks/` that are its data. Every other file there is a check.
+const CHECK_DATA: [&str; 2] = ["crates.txt", "dst-seeds"];
 /// Set inside a memory-limited scope, so nested commands don't start another.
-const IN_BOX: &str = "TEMPER_V2_IN_BOX";
+pub const IN_BOX: &str = "TEMPER_V2_IN_BOX";
+/// Set while a plant's check runs, so a check can't start plants of its own.
+pub const IN_PLANT: &str = "TEMPER_V2_IN_PLANT";
+/// All that a check or a build inherits. Any other variable stays out: one could swap the tool a
+/// script runs, lower every lint (`RUSTFLAGS`) or wrap the compiler (`RUSTC_WRAPPER`).
+const INHERITED: [&str; 24] = [
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LC_ALL",
+    "TERM",
+    "TMPDIR",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "CARGO_BUILD_JOBS",
+    "CARGO_TARGET_DIR",
+    "Z3_SYS_Z3_HEADER",
+    "Z3_LIBRARY_PATH_OVERRIDE",
+    "LD_LIBRARY_PATH",
+    "LIBCLANG_PATH",
+    "BINDGEN_EXTRA_CLANG_ARGS",
+    "JAVA_HOME",
+    "TEMPER_V2_SPEC",
+    "TEMPER_V2_MEM",
+    IN_BOX,
+    IN_PLANT,
+];
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -130,6 +178,56 @@ fn is_ancestor(dir: &Path, a: &str, b: &str) -> bool {
     git(dir, &["merge-base", "--is-ancestor", a, b]).is_ok()
 }
 
+/// Do the files on disk hash to HEAD's tree? `git status` can't say: skip-worktree, assume-unchanged
+/// and exclude files hide changes from it. So hash them all afresh, in an index of their own.
+fn tree_is_commit(root: &Path) -> Result<bool> {
+    let index = state_dir(root)?.join(format!("tree-check-{}", std::process::id()));
+    let hash = |args: &[&str]| -> Result<String> {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .env("GIT_INDEX_FILE", &index)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("git: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "git {}: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let everything = ["add", "--all", "--force", "--", ".", ":(exclude,top)target"];
+    let tree = hash(&everything).and_then(|_| hash(&["write-tree"]));
+    fs::remove_file(&index).ok();
+    Ok(tree? == git(root, &["rev-parse", "HEAD^{tree}"])?)
+}
+
+// ---- what a child process sees ----
+
+fn clean_env(command: &mut Command) -> &mut Command {
+    command.env_clear();
+    for name in INHERITED {
+        if let Some(value) = env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    if env::var_os("CARGO_BUILD_JOBS").is_none() {
+        command.env("CARGO_BUILD_JOBS", "4");
+    }
+    command
+}
+
+/// Cargo with a clean environment and at most four jobs.
+fn cargo() -> Command {
+    let mut command = Command::new("cargo");
+    clean_env(&mut command);
+    command
+}
+
 // ---- checks ----
 
 struct CheckRun {
@@ -138,16 +236,18 @@ struct CheckRun {
     secs: f64,
 }
 
+/// Every check in `checks/`. One that can't run is still a check, and it counts as failed.
 fn check_scripts(tree: &Path) -> Result<Vec<PathBuf>> {
     let dir = tree.join("checks");
+    let is_check = |p: &PathBuf| p.is_file() && !CHECK_DATA.iter().any(|name| p.ends_with(name));
     let mut scripts: Vec<PathBuf> = fs::read_dir(&dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|p| is_executable(p))
+        .filter(is_check)
         .collect();
     scripts.sort();
     if scripts.is_empty() {
-        return Err(format!("no executable checks in {}", dir.display()));
+        return Err(format!("no checks in {}", dir.display()));
     }
     Ok(scripts)
 }
@@ -171,29 +271,29 @@ fn systemd_scopes_work() -> bool {
 }
 
 /// A systemd scope with a memory limit and no swap, so a spike kills this job and not the
-/// desktop app (N20). What runs in it finds IN_BOX set, and at most four cargo jobs.
+/// desktop app. What runs in it finds IN_BOX set, and at most four cargo jobs.
 fn scope_command() -> Command {
     let mem = env::var("TEMPER_V2_MEM").unwrap_or_else(|_| "16G".to_string());
     let mut c = Command::new("systemd-run");
+    clean_env(&mut c);
     c.args(["--user", "--scope", "--quiet", "--collect"])
         .arg(format!("--property=MemoryMax={mem}"))
         .arg("--property=MemorySwapMax=0")
         .arg("--")
         .env(IN_BOX, "1");
-    if env::var_os("CARGO_BUILD_JOBS").is_none() {
-        c.env("CARGO_BUILD_JOBS", "4");
-    }
     c
 }
 
-/// Runs one check in its own scope. Without systemd it runs unboxed.
+/// Runs one check in its own scope, with a clean environment. Without systemd it runs unboxed.
 fn run_boxed(tree: &Path, script: &Path, boxed: bool) -> io::Result<std::process::Output> {
     let mut cmd = if boxed {
         let mut c = scope_command();
         c.arg(script);
         c
     } else {
-        Command::new(script)
+        let mut c = Command::new(script);
+        clean_env(&mut c);
+        c
     };
     cmd.current_dir(tree).stdin(Stdio::null()).output()
 }
@@ -226,6 +326,15 @@ fn run_checks(tree: &Path) -> Result<Vec<CheckRun>> {
         let name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
         print!("  {name} ... ");
         io::stdout().flush().ok();
+        if !is_executable(&script) {
+            println!("FAIL (it is not executable, so it cannot run)");
+            runs.push(CheckRun {
+                name,
+                ok: false,
+                secs: 0.0,
+            });
+            continue;
+        }
         let start = Instant::now();
         let out = run_boxed(tree, &script, boxed).map_err(|e| format!("{name}: {e}"))?;
         let secs = start.elapsed().as_secs_f64();
@@ -266,7 +375,8 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
-fn write_record(state: &Path, r: &Record) -> Result<()> {
+/// `file` is the commit for a landing, and `<commit>.check` for a check, which never overwrites one.
+fn write_record(state: &Path, file: &str, r: &Record) -> Result<()> {
     let mut text = format!(
         "commit={}\nbranch={}\nbranch_tip={}\ntime={}\nok={}\nlanded={}\napproved={}\n",
         r.commit,
@@ -280,7 +390,7 @@ fn write_record(state: &Path, r: &Record) -> Result<()> {
     for (name, ok, secs) in &r.checks {
         text.push_str(&format!("check={name} {} {secs:.1}\n", if *ok { "ok" } else { "FAIL" }));
     }
-    fs::write(state.join("results").join(&r.commit), text).map_err(|e| e.to_string())
+    fs::write(state.join("results").join(file), text).map_err(|e| e.to_string())
 }
 
 fn read_record(path: &Path) -> Option<Record> {
@@ -336,7 +446,7 @@ fn check_cmd() -> Result<bool> {
     let root = repo_root()?;
     let state = state_dir(&root)?;
     let commit = git(&root, &["rev-parse", "HEAD"])?;
-    let dirty = !git(&root, &["status", "--porcelain"])?.is_empty();
+    let dirty = !tree_is_commit(&root)?;
     println!(
         "check {}{}",
         &commit[..12],
@@ -348,6 +458,7 @@ fn check_cmd() -> Result<bool> {
         let branch = git_opt(&root, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
         write_record(
             &state,
+            &format!("{commit}.check"),
             &Record {
                 commit: commit.clone(),
                 branch,
@@ -414,15 +525,24 @@ fn protected_changes(dir: &Path, from: &str, to: &str) -> Result<Vec<String>> {
             hits.push(format!("{status} {path}"));
         }
     }
-    // A change to the external dependency set shows as an added or removed `source =` line.
-    let lock_diff = git(dir, &["diff", "--unified=0", &range, "--", "Cargo.lock"])?;
-    if lock_diff
-        .lines()
-        .any(|l| l.starts_with("+source = ") || l.starts_with("-source = "))
-    {
+    let lock_at = |commit: &str| git_opt(dir, &["show", &format!("{commit}:Cargo.lock")]).unwrap_or_default();
+    if external_set(&lock_at(from)) != external_set(&lock_at(to)) {
         hits.push("Cargo.lock: the external dependency set changed".to_string());
     }
     Ok(hits)
+}
+
+/// Each package from outside the tree in a `Cargo.lock`, with its version and source, so a swap of
+/// one crate for another and a version bump both show.
+fn external_set(lock: &str) -> BTreeSet<String> {
+    let mut set = BTreeSet::new();
+    for package in lock.split("[[package]]") {
+        let field = |key: &str| package.lines().find_map(|l| l.strip_prefix(key));
+        if let (Some(name), Some(version), Some(source)) = (field("name = "), field("version = "), field("source = ")) {
+            set.insert(format!("{name} {version} {source}"));
+        }
+    }
+    set
 }
 
 fn land_cmd(args: &[String]) -> Result<bool> {
@@ -506,7 +626,7 @@ fn land_cmd(args: &[String]) -> Result<bool> {
         checks: runs.iter().map(|r| (r.name.clone(), r.ok, r.secs)).collect(),
     };
     if !ok {
-        write_record(&state, &record)?;
+        write_record(&state, &new, &record)?;
         println!("not landed: checks failed");
         return Ok(false);
     }
@@ -522,7 +642,7 @@ fn land_cmd(args: &[String]) -> Result<bool> {
         println!("note: {branch} could not be moved to the landed commit");
     }
     record.landed = true;
-    write_record(&state, &record)?;
+    write_record(&state, &new, &record)?;
     println!("landed {branch} as {} and pushed main", &new[..12]);
     Ok(true)
 }

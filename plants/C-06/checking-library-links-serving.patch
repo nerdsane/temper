@@ -1,0 +1,36 @@
+check: 41-crate-graph
+why: the checking library depends on a serving crate.
+
+diff --git a/crates/temper-check/Cargo.toml b/crates/temper-check/Cargo.toml
+index dbeca08..2977052 100644
+--- a/crates/temper-check/Cargo.toml
++++ b/crates/temper-check/Cargo.toml
+@@ -8,3 +8,6 @@ publish.workspace = true
+ 
+ [lints]
+ workspace = true
++
++[dependencies]
++temper-serve = { path = "../temper-serve" }
+diff --git a/crates/temper-serve/Cargo.toml b/crates/temper-serve/Cargo.toml
+new file mode 100644
+index 0000000..ca7a480
+--- /dev/null
++++ b/crates/temper-serve/Cargo.toml
+@@ -0,0 +1,9 @@
++[package]
++name = "temper-serve"
++version = "0.1.0"
++edition.workspace = true
++license.workspace = true
++publish.workspace = true
++
++[lints]
++workspace = true
+diff --git a/crates/temper-serve/src/lib.rs b/crates/temper-serve/src/lib.rs
+new file mode 100644
+index 0000000..b845aeb
+--- /dev/null
++++ b/crates/temper-serve/src/lib.rs
+@@ -0,0 +1 @@
++//! A planted crate.

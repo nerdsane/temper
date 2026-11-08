@@ -1,22 +1,24 @@
 //! `temper-v2 dst`: runs the scenarios binary, prints each trace hash, and with `--twice` checks
 //! that one seed gives one trace.
 //!
-//! The binary comes from the crate `temper-scenarios`:
+//! The binary comes from the crate `temper-scenarios`, which must link `temper-sim`:
 //! - `--list` prints one scenario name per line;
-//! - `--run <name> --seed <n>` prints a line `trace <hash>` and exits 0 when the scenario holds;
-//! - a failed assertion exits 1 with its `trace` line, having run to its end, or fails an `assert!`,
-//!   whose panic prints a line starting `assertion`. Any other failure is a crash, which is not red
-//!   and catches no plant.
+//! - `--run <name> --seed <n>` prints exactly one line `trace <hash>` and exits 0 when the scenario
+//!   holds;
+//! - a failed assertion exits 1 with that line and ends stderr with `<name> seed <n>: <what failed>`,
+//!   or fails an `assert!` in the workspace's code. Any other ending is a crash, which is not red and
+//!   catches no plant.
 
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use crate::ledger::{Tree, decls};
-use crate::{Result, git, now, repo_root, run_in_box, state_dir, structure};
+use crate::source::is_plain_name;
+use crate::{Result, cargo, git, now, repo_root, run_in_box, state_dir, structure, tree_is_commit};
 
 const BINARY: &str = "temper-scenarios";
 const WORKERS: usize = 4;
@@ -74,6 +76,8 @@ enum Outcome {
 }
 
 struct Run {
+    code: Option<i32>,
+    stdout: String,
     hash: Option<String>,
     outcome: Outcome,
 }
@@ -103,7 +107,7 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     let root = repo_root()?;
     let declared: Vec<String> = decls(&root, &Tree::Work)
         .into_iter()
-        .filter(|decl| decl.route == "dst")
+        .filter(|decl| decl.route == "dst" && decl.file.starts_with("scenarios/"))
         .map(|decl| decl.check)
         .collect();
     let (members, target_dir) = structure::members(&root)?;
@@ -114,18 +118,25 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
         }
         return Err(format!("the {BINARY} crate is not in the workspace"));
     }
+    if let Some(why) = structure::scenarios_miss_the_simulator(&root, BINARY)? {
+        return Err(format!("{why}, so what it runs is not a simulation"));
+    }
     let binary = target_dir.join("debug").join(BINARY);
     build(&root)?;
     let listed = list(&binary)?;
 
     let mut ok = true;
-    for name in &declared {
-        if !listed.contains(name) {
+    let scenarios = if target == "all" {
+        // The lists must agree, or a covers line names what never runs. Only `all` asks: one
+        // scenario's verdict is about that scenario.
+        for name in declared.iter().filter(|name| !listed.contains(name)) {
             println!("dst: {name} declares a covers line, but {BINARY} does not list it, so it never runs");
             ok = false;
         }
-    }
-    let scenarios = if target == "all" {
+        for name in listed.iter().filter(|name| !declared.contains(name)) {
+            println!("dst: {BINARY} lists {name}, but no file under scenarios/ declares a covers line for it");
+            ok = false;
+        }
         listed
     } else if listed.contains(&target) {
         vec![target]
@@ -135,11 +146,11 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
 
     let state = state_dir(&root)?;
     let commit = git(&root, &["rev-parse", "HEAD"])?;
-    let clean_tree = git(&root, &["status", "--porcelain"])?.is_empty();
-    let seeds: Vec<u64> = (first..first + count.unwrap_or(1)).collect();
+    let clean_tree = tree_is_commit(&root)?;
+    let seeds: Vec<u64> = (first..first.saturating_add(count.unwrap_or(1))).collect();
     let mut crashed = false;
     for scenario in &scenarios {
-        let line = run_scenario(&binary, scenario, &seeds, twice, &commit, clean_tree);
+        let line = run_scenario(&root, &binary, scenario, &seeds, twice, &commit, clean_tree);
         crashed |= !line.crash.is_empty();
         ok &= line.clean();
         if clean_tree {
@@ -154,7 +165,7 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
 }
 
 fn build(root: &Path) -> Result<()> {
-    let out = Command::new("cargo")
+    let out = cargo()
         .args(["build", "-q", "--locked", "-p", BINARY])
         .current_dir(root)
         .stdin(Stdio::null())
@@ -169,89 +180,122 @@ fn build(root: &Path) -> Result<()> {
     ))
 }
 
+/// The binary runs with nothing from the environment, so a variable can't turn a scenario red.
+fn scenario_command(binary: &Path) -> Command {
+    let mut command = Command::new(binary);
+    command.env_clear().stdin(Stdio::null());
+    command
+}
+
 fn list(binary: &Path) -> Result<Vec<String>> {
-    let out = Command::new(binary)
+    let out = scenario_command(binary)
         .arg("--list")
-        .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("{}: {e}", binary.display()))?;
     if !out.status.success() {
         return Err(format!("{BINARY} --list failed"));
     }
     let text = String::from_utf8_lossy(&out.stdout).to_string();
-    Ok(text
+    let names: Vec<String> = text
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .map(str::to_string)
-        .collect())
+        .collect();
+    if let Some(name) = names.iter().find(|name| !is_plain_name(name)) {
+        return Err(format!("{BINARY} lists {name:?}, which is not one plain word"));
+    }
+    Ok(names)
 }
 
-fn run_once(binary: &Path, scenario: &str, seed: u64) -> Run {
-    let out = Command::new(binary)
+/// Is this ending one of the two ways an assertion can fail? Text alone can't say: a scenario may
+/// print anything, and a crash may have printed first.
+fn classify(root: &Path, scenario: &str, seed: u64, out: &Output) -> Outcome {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let traces = stdout.lines().filter(|l| l.starts_with("trace ")).count();
+    let mut lines = stderr.lines().filter(|l| !l.trim().is_empty() && !l.starts_with("note:"));
+    let said = lines.next_back().unwrap_or_default();
+    if traces > 1 {
+        return Outcome::Crash(format!("{traces} trace lines, not one"));
+    }
+    match out.status.code() {
+        Some(0) if traces == 1 => Outcome::Pass,
+        Some(0) => Outcome::Crash("exited 0 with no trace line".to_string()),
+        Some(1) => match said.strip_prefix(&format!("{scenario} seed {seed}: ")) {
+            Some(what) if traces == 1 => Outcome::Assertion(what.to_string()),
+            _ => Outcome::Crash(format!("exit 1 with no failed assertion: {said}")),
+        },
+        Some(101) => failed_assert(root, &stderr).map_or_else(|| Outcome::Crash(said.to_string()), Outcome::Assertion),
+        code => Outcome::Crash(format!("exit {code:?}: {said}")),
+    }
+}
+
+/// A panic is a failed assertion only if the code at its location is an `assert`, which its message
+/// can't show: `assert!(ok, "text")` and `panic!("text")` print the same. Returns the message.
+fn failed_assert(root: &Path, stderr: &str) -> Option<String> {
+    let mut lines = stderr.lines();
+    let location = lines.find_map(|l| l.split_once(" panicked at ").map(|(_, at)| at.trim_end_matches(':')))?;
+    let mut parts = location.rsplitn(3, ':');
+    let column: usize = parts.next()?.parse().ok()?;
+    let line: usize = parts.next()?.parse().ok()?;
+    let source = fs::read_to_string(root.join(parts.next()?)).ok()?;
+    let text = source.lines().nth(line.checked_sub(1)?)?;
+    let code: String = text.chars().skip(column.checked_sub(1)?).collect();
+    let is_assert = code.starts_with("assert") || code.starts_with("debug_assert");
+    is_assert.then(|| lines.next().unwrap_or_default().to_string())
+}
+
+fn run_once(root: &Path, binary: &Path, scenario: &str, seed: u64) -> Run {
+    let out = scenario_command(binary)
         .args(["--run", scenario, "--seed", &seed.to_string()])
-        .stdin(Stdio::null())
+        .current_dir(root)
         .output();
-    let out = match out {
-        Ok(out) => out,
-        Err(e) => {
-            return Run {
-                hash: None,
-                outcome: Outcome::Crash(e.to_string()),
-            };
+    match out {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+            let hash = stdout.lines().find_map(|l| l.strip_prefix("trace "));
+            Run {
+                code: out.status.code(),
+                hash: hash.map(|h| h.trim().to_string()),
+                outcome: classify(root, scenario, seed, &out),
+                stdout,
+            }
         }
-    };
-    let text = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let hash = text
-        .lines()
-        .find_map(|l| l.strip_prefix("trace "))
-        .map(|h| h.trim().to_string());
-    let ran_to_its_end = out.status.code() == Some(1) && hash.is_some();
-    let said = text
-        .lines()
-        .rfind(|l| !l.trim().is_empty() && !l.starts_with("trace ") && !l.starts_with("note:"));
-    let assertion = text
-        .lines()
-        .find(|l| l.starts_with("assertion"))
-        .or(said.filter(|_| ran_to_its_end));
-    let outcome = match (out.status.success(), assertion, &hash) {
-        (true, _, Some(_)) => Outcome::Pass,
-        (true, _, None) => Outcome::Crash("exited 0 with no trace line".to_string()),
-        (false, Some(line), _) => Outcome::Assertion(line.to_string()),
-        (false, None, _) if ran_to_its_end => Outcome::Assertion("the scenario failed".to_string()),
-        (false, None, _) => Outcome::Crash(said.unwrap_or_default().to_string()),
-    };
-    Run { hash, outcome }
+        Err(e) => Run {
+            code: None,
+            stdout: String::new(),
+            hash: None,
+            outcome: Outcome::Crash(e.to_string()),
+        },
+    }
 }
 
-/// One seed, twice if asked. A failing seed must replay exactly too, so a differing hash is a
-/// mismatch whatever else happened.
-fn run_seed(binary: &Path, scenario: &str, seed: u64, twice: bool) -> Run {
-    let first = run_once(binary, scenario, seed);
+/// One seed, twice if asked. The two runs must end the same and print the same, whatever else
+/// happened: a failing seed must replay exactly too.
+fn run_seed(root: &Path, binary: &Path, scenario: &str, seed: u64, twice: bool) -> Run {
+    let first = run_once(root, binary, scenario, seed);
     if !twice {
         return first;
     }
-    let second = run_once(binary, scenario, seed);
-    if let (Some(a), Some(b)) = (&first.hash, &second.hash)
-        && a != b
-    {
-        let outcome = Outcome::Mismatch(a.clone(), b.clone());
-        return Run {
-            hash: first.hash,
-            outcome,
-        };
+    let second = run_once(root, binary, scenario, seed);
+    if (first.code, &first.stdout) != (second.code, &second.stdout) {
+        let shown = |run: &Run| run.hash.clone().unwrap_or_else(|| format!("exit {:?}", run.code));
+        let outcome = Outcome::Mismatch(shown(&first), shown(&second));
+        return Run { outcome, ..first };
     }
-    match first.outcome {
-        Outcome::Pass => second,
-        _ => first,
-    }
+    first
 }
 
-fn run_scenario(binary: &Path, scenario: &str, seeds: &[u64], twice: bool, commit: &str, clean_tree: bool) -> DstLine {
+fn run_scenario(
+    root: &Path,
+    binary: &Path,
+    scenario: &str,
+    seeds: &[u64],
+    twice: bool,
+    commit: &str,
+    clean_tree: bool,
+) -> DstLine {
     let next = AtomicUsize::new(0);
     let mut runs: Vec<(u64, Run)> = thread::scope(|scope| {
         let workers: Vec<_> = (0..WORKERS)
@@ -259,7 +303,7 @@ fn run_scenario(binary: &Path, scenario: &str, seeds: &[u64], twice: bool, commi
                 scope.spawn(|| {
                     let mut done = Vec::new();
                     while let Some(&seed) = seeds.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        done.push((seed, run_seed(binary, scenario, seed, twice)));
+                        done.push((seed, run_seed(root, binary, scenario, seed, twice)));
                     }
                     done
                 })

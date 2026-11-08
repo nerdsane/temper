@@ -5,7 +5,9 @@ diff --git a/crates/temper-step/Cargo.toml b/crates/temper-step/Cargo.toml
 index 501d8af..71aceb4 100644
 --- a/crates/temper-step/Cargo.toml
 +++ b/crates/temper-step/Cargo.toml
-@@ -10 +10,4 @@ publish.workspace = true
+@@ -8,3 +8,6 @@ publish.workspace = true
+ 
+ [lints]
  workspace = true
 +
 +[features]

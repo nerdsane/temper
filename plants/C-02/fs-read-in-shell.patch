@@ -18,10 +18,11 @@ index 0000000..4ac1295
 +workspace = true
 diff --git a/crates/temper-policy/src/lib.rs b/crates/temper-policy/src/lib.rs
 new file mode 100644
-index 0000000..af9ee0a
+index 0000000..7104d21
 --- /dev/null
 +++ b/crates/temper-policy/src/lib.rs
-@@ -0,0 +1,3 @@
+@@ -0,0 +1,4 @@
++//! A planted crate.
 +pub fn read_policy() -> Vec<u8> {
 +    std::fs::read("policy").unwrap_or_default()
 +}

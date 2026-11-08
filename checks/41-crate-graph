@@ -4,4 +4,4 @@
 # covers = ["C-02", "C-06"]
 # route = "structure"
 set -euo pipefail
-${TEMPER_V2:-cargo run -q --locked -p temper-v2 --} crate-graph
+cargo run -q --locked -p temper-v2 -- crate-graph

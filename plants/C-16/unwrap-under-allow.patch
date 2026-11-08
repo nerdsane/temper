@@ -5,7 +5,8 @@ diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
 index 23374ed..661d115 100644
 --- a/crates/temper-step/src/lib.rs
 +++ b/crates/temper-step/src/lib.rs
-@@ -2 +2,5 @@
+@@ -1,2 +1,6 @@
+ //! The one interpreter of the transition table, written once over a value trait.
  #![no_std]
 +pub fn first(values: &[u8]) -> u8 {
 +    #[allow(clippy::unwrap_used)]

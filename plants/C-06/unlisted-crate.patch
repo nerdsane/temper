@@ -18,8 +18,8 @@ index 0000000..7a9200d
 +workspace = true
 diff --git a/crates/temper-unlisted/src/lib.rs b/crates/temper-unlisted/src/lib.rs
 new file mode 100644
-index 0000000..a114219
+index 0000000..b845aeb
 --- /dev/null
 +++ b/crates/temper-unlisted/src/lib.rs
 @@ -0,0 +1 @@
-+//! A crate nobody classified.
++//! A planted crate.
