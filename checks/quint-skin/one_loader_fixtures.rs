@@ -118,6 +118,13 @@ fn main() -> ExitCode {
         other => broken.push(format!("a pasted record that takes the app's own name: {}", said(&other))),
     }
 
+    // A move under the name of the kernel's own commits, which its log would read as the kernel's.
+    let kernel_name = spec.replace("change_item", "kernel_commit").replace("Change_item", "Kernel_commit");
+    match load(&spec_is(kernel_name), &CEILINGS) {
+        Err(LoadRefusal::Checks(LoaderRefusal { problem: Problem::DeclaresKernelName(name), .. })) if name.as_str() == "kernel_commit" => {}
+        other => broken.push(format!("an app declaring kernel_commit: {}", said(&other))),
+    }
+
     // Membership lives in records: a spec has no way to write a person.
     let member = spec.replacen(
         "pure val groups: List[str] = [\"staff\"]",

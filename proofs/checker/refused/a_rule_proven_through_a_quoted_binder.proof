@@ -1,0 +1,8 @@
+; Cites the quoted binder by the hash of its question, which is the only such binder in reach.
+(proves @this)
+(assume @f (= balance 5))
+(step @l lemma () ((hash 595c79943200fb67cf963194f8a41083a6187edcea3ff0a3f0365f969efcc452)))
+(step @n not_not_elim (@l) ())
+(step @u quant-unused-vars () ((= (forall ((|true| Bool)) true) true)))
+(step @q true_elim (@u) ())
+(step @false contra (@q @n) ())

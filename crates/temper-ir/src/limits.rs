@@ -13,6 +13,8 @@
 
 use crate::errors::LimitReached;
 
+/*~ verus! { ~*/
+
 /// What a limit is counted in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
@@ -22,11 +24,15 @@ pub enum Unit {
     Levels,
 }
 
+/*~ } ~*/
+
 /// An amount in one unit, which only a limit in that unit can be asked about.
 pub trait Amount: Copy + PartialOrd {
     const UNIT: Unit;
     fn get(self) -> u64;
 }
+
+/*~ verus! { ~*/
 
 /// A number of bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,6 +50,8 @@ pub struct Count(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Levels(pub u64);
 
+/*~ } ~*/
+
 macro_rules! amount {
     ($name:ident) => {
         impl Amount for $name {
@@ -59,6 +67,8 @@ amount!(Bytes);
 amount!(Milliseconds);
 amount!(Count);
 amount!(Levels);
+
+/*~ verus! { ~*/
 
 /// Why a limit is what it is. A number with none of these reasons is an invented limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +88,8 @@ pub struct Limit<A> {
     value: A,
     reason: Reason,
 }
+
+/*~ } ~*/
 
 impl<A: Amount> Limit<A> {
     /// Only an amount has a unit, so `Limit<u64>` can't be made.
@@ -156,6 +168,18 @@ pub const POLICY_WORK: Limit<Count> = Limit::new(
     Reason::Attack("a request built to hold a node in policy evaluation"),
 );
 
+/*~ verus! { ~*/
+
+/// How many tokens the Quint parser may read again, past the file's one pass, while it looks for the reading
+/// Quint's own parser takes. A file of any size that people write takes far less, since a dead end lies near
+/// the token that caused it. A file built so that each of its readings dies at its end takes the square of
+/// its length or worse, and this bounds that (S-TENANT-06).
+pub const QUINT_TOKENS_READ_AGAIN: Limit<Count> = Limit::new(
+    "tokens the Quint parser reads again",
+    Count(4_194_304),
+    Reason::Attack("a Quint file built so that every reading of it dies at its end"),
+);
+
 /// How many more levels a recursive function may go. Every recursive function in kernel code takes one
 /// and spends it, so that no input can take it past its limit (C-03). It can't be copied or kept after
 /// spending it, so the only levels a recursive call can go on with are those spending it gave.
@@ -166,16 +190,22 @@ pub struct DepthLeft {
 }
 
 impl DepthLeft {
-    /// All of a limit's levels, for the outermost call.
-    pub const fn of(limit: Limit<Levels>) -> Self {
-        Self {
-            limit,
-            left: limit.value.0,
-        }
+    /*~
+    /// How many levels are left, which is what a recursive function's proof of termination decreases.
+    pub closed spec fn levels(&self) -> nat {
+        self.left as nat
     }
+    ~*/
 
     /// Spends one level, and gives what is below it, or the typed refusal once no level is left.
-    pub fn deeper(self) -> Result<Below, LimitReached> {
+    pub fn deeper(self) -> Result<Below, LimitReached> /*~ named spent ~*/
+    /*~
+        ensures
+            match spent {
+                Ok(below) => self.levels() > 0 && below.levels() == self.levels() - 1,
+                Err(_) => self.levels() == 0,
+            },
+    ~*/ {
         match self.left.checked_sub(1) {
             Some(left) => Ok(Below(Self { left, ..self })),
             None => Err(LimitReached {
@@ -194,11 +224,34 @@ impl DepthLeft {
 pub struct Below(DepthLeft);
 
 impl Below {
+    /*~
+    /// How many levels each of its children has.
+    pub closed spec fn levels(&self) -> nat {
+        self.0.levels()
+    }
+    ~*/
+
     /// One child's levels.
-    pub const fn child(&self) -> DepthLeft {
+    pub const fn child(&self) -> DepthLeft /*~ named one ~*/
+    /*~
+        ensures
+            one.levels() == self.levels(),
+    ~*/ {
         DepthLeft {
             limit: self.0.limit,
             left: self.0.left,
+        }
+    }
+}
+
+/*~ } ~*/
+
+impl DepthLeft {
+    /// All of a limit's levels, for the outermost call.
+    pub const fn of(limit: Limit<Levels>) -> Self {
+        Self {
+            limit,
+            left: limit.value.0,
         }
     }
 }
@@ -217,6 +270,20 @@ pub const DESTINATION_DEADLINE_CEILING: Limit<Milliseconds> = Limit::new(
     "a destination's deadline",
     Milliseconds(300_000),
     Reason::Resource("how long one outside attempt may hold its slot on a node"),
+);
+
+/// How many redirects one call through the door follows. Past this, the call is refused (S-DOOR-08).
+pub const REDIRECTS_A_CALL_FOLLOWS: Limit<Count> = Limit::new(
+    "redirects one call through the door follows",
+    Count(5),
+    Reason::Attack("a redirect that never ends, which would hold a call's slot on a node for ever"),
+);
+
+/// How much of one reply a call through the door reads, before it decodes any of it.
+pub const REPLY_THROUGH_THE_DOOR: Limit<Bytes> = Limit::new(
+    "bytes of one reply through the door",
+    Bytes(16_777_216),
+    Reason::Attack("a far side that answers without end, until the node holding its reply runs out of memory"),
 );
 
 /// How many records of a type one search holds, when its rule mentions the type.
@@ -360,6 +427,24 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
     "calibration version of these budgets",
     Count(2),
     Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
+);
+
+/// Which proof checker this release's verdicts are made by, which a verdict's key names. It holds nothing back,
+/// and it is here since C-04 lets no other kernel file hold a number past 1. It moves with what the checker
+/// accepts, and `small-checker-` with this number is what the checker calls itself.
+pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
+    "version of the proof checker",
+    Count(2),
+    Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
+);
+
+/// Which version of the IR's encoding this is, which every hash over its bytes holds, and which also versions the
+/// Temper library for Quint. It holds nothing back, and it is here since C-04 lets no other kernel file hold a
+/// number past 1. It moves with what the encoding writes and with what that library says.
+pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
+    "version of the IR encoding",
+    Count(2),
+    Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
 /// How much work Z3 may spend on a second opinion, in its own deterministic resource count.

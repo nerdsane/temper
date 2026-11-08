@@ -25,6 +25,8 @@ step-swaps-before-and-after             refutes Witness.StepSwapsBeforeAndAfter
 question-ignores-initial-values         refutes Witness.QuestionIgnoresInitialValues
 valid-means-some-value                  refutes Witness.ValidMeansSomeValue
 an-arriving-move-may-stop               refutes Witness.ArrivalMayStop
+question-ignores-the-request            refutes Witness.RequestMayStop
+rearming-needs-no-question              refutes Witness.RearmingNeedsNoQuestion
 no-move-commits                         real-runs
 fairness-never-holds                    real-runs
 any-step-ends-a-follow-on               real-runs
@@ -55,4 +57,12 @@ liveness-claim-says-only-it-exists      real-runs
 a-count-goes-below-zero                 real-runs
 settled-sides-still-run                 real-runs
 timer-wait-stops-before-the-move        real-runs
+a-request-never-stops                   real-runs
+a-request-stops-after-the-move          real-runs
+a-replaced-arming-stays                 real-runs
+replacing-ignores-the-record            real-runs
+replacing-ignores-the-record-type       real-runs
+replacing-takes-any-follow-on           real-runs
+of-two-armings-the-first-stands         real-runs
+a-replaced-arming-is-still-owed         real-runs
 same-mistake-on-both-sides              survives

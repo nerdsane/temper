@@ -10,6 +10,8 @@ use crate::kinds::expr::Expr;
 use crate::kinds::principal::CallerKind;
 use crate::values::Name;
 
+/*~ data { ~*/
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Policy {
     pub groups: Vec<Name>,
@@ -69,6 +71,10 @@ pub struct RecordRef(pub Name);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActionRef(pub Name);
 
+/*~ } ~*/
+
+/*~ verus! { ~*/
+
 /// A typed reference to a declared group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupRef(pub Name);
@@ -112,3 +118,5 @@ pub enum Grantable {
     Ownership,
     Approver,
 }
+
+/*~ } ~*/

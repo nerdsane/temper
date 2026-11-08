@@ -2,7 +2,8 @@
 //!
 //! Longest match wins, and the rule named first wins a tie. Doc comments stay as tokens, so one in a
 //! place the grammar has none for is refused. A `//` or `/*` comment that never ends is no comment, as
-//! in Quint: its `/` reads as an operator, and the grammar refuses what follows.
+//! in Quint: its `/` reads as an operator, and the grammar refuses what follows. Reading stays in
+//! proportion to the file however many such openers it holds: see `Ends`.
 
 use alloc::vec::Vec;
 
@@ -90,8 +91,6 @@ pub struct Group {
     pub close: Option<usize>,
     /// The commas directly inside it, those in brackets further in not counted.
     pub commas: usize,
-    /// Is the last thing inside it a comma?
-    pub trailing_comma: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,12 +212,32 @@ fn is_word_part(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
+/// Which ends of a comment a search has already found gone from the rest of the file. Each search starts
+/// further on than the last, so after one fails no later one can succeed, and without this a file of
+/// openers that never close costs the square of its length.
+#[derive(Default)]
+struct Ends {
+    no_newline: bool,
+    no_block_end: bool,
+}
+
+/// Where `end` first comes in `rest`, unless it is already known to be gone.
+fn search(rest: &str, end: &str, gone: &mut bool) -> Option<usize> {
+    if *gone {
+        return None;
+    }
+    let found = rest.find(end);
+    *gone = found.is_none();
+    found
+}
+
 /// Reads the whole file, or refuses it at its first character that starts no token.
 pub fn read_tokens(text: &str) -> Result<Vec<Token>, ParseError> {
     let mut tokens = Vec::new();
     let mut at = 0;
+    let mut ends = Ends::default();
     while let Some(rest) = text.get(at..).filter(|rest| !rest.is_empty()) {
-        let (kind, length) = match next_token(rest) {
+        let (kind, length) = match next_token(rest, &mut ends) {
             Ok(found) => found,
             Err(kind) => return Err(ParseError::at(text, at, kind)),
         };
@@ -243,7 +262,7 @@ pub fn read_tokens(text: &str) -> Result<Vec<Token>, ParseError> {
 }
 
 /// The next token's kind and length, with no kind for what is skipped.
-fn next_token(rest: &str) -> Result<(Option<TokenKind>, usize), ParseErrorKind> {
+fn next_token(rest: &str, ends: &mut Ends) -> Result<(Option<TokenKind>, usize), ParseErrorKind> {
     let Some(first) = rest.chars().next() else {
         return Ok((Some(TokenKind::End), 0));
     };
@@ -266,19 +285,19 @@ fn next_token(rest: &str) -> Result<(Option<TokenKind>, usize), ParseErrorKind> 
         return Ok((Some(TokenKind::Text), inside.saturating_add("\"\"".len())));
     }
     if rest.starts_with("#!") {
-        return match line_length(rest) {
+        return match line_length(rest, ends) {
             Some(length) => Ok((Some(TokenKind::Hashbang), length)),
             None => Err(ParseErrorKind::UnknownCharacter),
         };
     }
     if rest.starts_with("//")
-        && let Some(length) = line_length(rest)
+        && let Some(length) = line_length(rest, ends)
     {
         let kind = rest.starts_with("///").then_some(TokenKind::DocComment);
         return Ok((kind, length));
     }
     if let Some(after_opening) = rest.strip_prefix("/*")
-        && let Some(inside) = after_opening.find("*/")
+        && let Some(inside) = search(after_opening, "*/", &mut ends.no_block_end)
     {
         return Ok((None, inside.saturating_add("/**/".len())));
     }
@@ -290,15 +309,14 @@ fn next_token(rest: &str) -> Result<(Option<TokenKind>, usize), ParseErrorKind> 
 }
 
 /// The length of the first line with its newline, if it has one.
-fn line_length(rest: &str) -> Option<usize> {
-    rest.find('\n').map(|newline| newline.saturating_add(1))
+fn line_length(rest: &str, ends: &mut Ends) -> Option<usize> {
+    search(rest, "\n", &mut ends.no_newline).map(|newline| newline.saturating_add(1))
 }
 
 /// Finds each opening bracket's close. A bracket of the wrong kind leaves its opener with no close, and
 /// the parser refuses the file at that bracket on its own.
 fn match_brackets(tokens: &mut [Token]) {
     let mut open: Vec<usize> = Vec::new();
-    let mut before = None;
     for index in 0..tokens.len() {
         let kind = tokens.get(index).map_or(TokenKind::End, |token| token.kind);
         if matches!(
@@ -323,9 +341,7 @@ fn match_brackets(tokens: &mut [Token]) {
             );
             if closes {
                 opener.group.close = Some(index);
-                opener.group.trailing_comma = before == Some(TokenKind::Comma);
             }
         }
-        before = Some(kind);
     }
 }

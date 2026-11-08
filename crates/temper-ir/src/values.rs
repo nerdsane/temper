@@ -18,10 +18,39 @@ use crate::errors::{InputError, LimitReached};
 use crate::kinds::principal::Principal;
 use crate::limits::{Bytes, DepthLeft};
 
+/*~ verus! { ~*/
+
 /// A bare name an app declares, parsed once where it enters v2 (S-IR-05). The kernel qualifies it with
 /// its tenant and app (S-TENANT-02). Names compare exactly, case included.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Name(String);
+
+impl Clone for Name {
+    fn clone(&self) -> Self /*~ named copy ~*/
+    /*~ ensures copy@ == self@, ~*/ {
+        Self(self.0.clone())
+    }
+}
+
+impl Name {
+    /// Are these one name? The same as `==`, said so a proof can read it.
+    pub fn same(&self, other: &Self) -> bool /*~ named same ~*/
+    /*~ ensures same == (self@ == other@), ~*/ {
+        self.0.eq(&other.0)
+    }
+}
+
+/*~
+impl View for Name {
+    type V = Seq<char>;
+
+    closed spec fn view(&self) -> Seq<char> {
+        self.0@
+    }
+}
+~*/
+
+/*~ } ~*/
 
 impl Name {
     /// A name is a letter or an underscore, then letters, digits and underscores. A skin's own form of
@@ -56,9 +85,13 @@ impl PartialEq<str> for Name {
     }
 }
 
+/*~ data { ~*/
+
 /// An id no code reads into: it can be stored, compared for equality and sent, and nothing else.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OpaqueId(String);
+
+/*~ } ~*/
 
 impl OpaqueId {
     pub fn new(id: String) -> Self {
@@ -70,6 +103,8 @@ impl OpaqueId {
     }
 }
 
+/*~ data { ~*/
+
 /// An unbounded integer, as sign and magnitude. The magnitude's bytes run most significant first with
 /// no leading zero byte, and zero has no bytes and is not negative, so each number has one form.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +112,22 @@ pub struct Int {
     negative: bool,
     magnitude: Vec<u8>,
 }
+
+/*~ } ~*/
+
+/*~ verus! { ~*/
+
+impl Int {
+    pub fn is_negative(&self) -> bool {
+        self.negative
+    }
+
+    pub fn magnitude(&self) -> &[u8] {
+        self.magnitude.as_slice()
+    }
+}
+
+/*~ } ~*/
 
 impl Int {
     pub fn from_i128(value: i128) -> Self {
@@ -86,14 +137,6 @@ impl Int {
             negative: value < 0,
             magnitude,
         }
-    }
-
-    pub fn is_negative(&self) -> bool {
-        self.negative
-    }
-
-    pub fn magnitude(&self) -> &[u8] {
-        &self.magnitude
     }
 
     /// The one store encoding (S-IR-04): a sign byte, 0 for zero and above and 1 below zero, then the
@@ -156,6 +199,8 @@ impl PartialOrd for Int {
     }
 }
 
+/*~ data { ~*/
+
 /// A moment, as milliseconds since the Unix epoch. The commit's time is "now" for guards and effects.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Time(pub Int);
@@ -192,6 +237,8 @@ pub enum Type {
     /// Who a move runs as. Only the kernel builds one (`crate::kinds::principal`).
     Principal,
 }
+
+/*~ } ~*/
 
 impl Type {
     /// The types directly inside this one.
@@ -258,6 +305,8 @@ impl Type {
     }
 }
 
+/*~ data { ~*/
+
 /// A value of one of the closed types.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Value {
@@ -277,6 +326,8 @@ pub enum Value {
     User(OpaqueId),
     Principal(Principal),
 }
+
+/*~ } ~*/
 
 impl Value {
     /// The values directly inside this one.

@@ -13,8 +13,10 @@
 //! small checker accepts it again, which it does here, in this process. It is stored with what the solvers
 //! spent on it, and that is charged again, so what fits is the app's own and not its history's: no app gets
 //! in by trying again, or by growing a rule at a time, and what the store holds can save work and never
-//! change an answer. Only admission's program reads a file (S-VERIFY-07), so the store here is in memory,
-//! and its text is what the program keeps beside its verdicts.
+//! change an answer. That rests on the checker reading a question as cvc5 and Z3 do, since a stored proof
+//! asks neither, so the reader refuses what they could read otherwise (`checker::text`). Only admission's
+//! program reads a file (S-VERIFY-07), so the store here is in memory, and its text is what the program
+//! keeps beside its verdicts.
 
 use core::fmt;
 use std::collections::BTreeMap;

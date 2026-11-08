@@ -36,7 +36,7 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   refused (`datatype_with_no_finite_value_has_no_model`, `datatype_with_no_finite_value_is_refused`). None of
   this is about the Rust checker: the next point is.
 - **The Rust reader takes no signature Lean can't say, as far as the cases reach.** This is shown and not
-  proven, by `both/signatures.txt`, where 80 sets of declarations go through both, and by the corpus. It
+  proven, by `both/signatures.txt`, where 186 sets of declarations go through both, and by the corpus. It
   refuses what cvc5 and Z3 refuse of a datatype: a constructor or selector said twice, and no finite value.
   It refuses a map keyed by a map or by a datatype holding one, which Lean's `Value` can't hold and no rule
   of an app needs, though Z3 reads most of them. `Signature` holds a field by its position, so it can't say
@@ -61,12 +61,14 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   gate's translator wrote cvc5's proofs into the one proof language, kept in `stored/`, and Lean's kernel
   runs Lean's checker on them, on the very text the Rust checker reads:
   - 17 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
-  - 93 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
+  - 127 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists. Of a question it can't read, Lean's side is the
     reader's refusal.
-  - 339 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
+  - 3 proofs citing a real lemma the Rust checker must not hold, under declarations they can't share or as
+    another checker's, are refused by it. Lean's reader refuses the first kind too and doesn't model the second.
+  - 342 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
     differently, and shapes that a plant in the Rust would otherwise slip past. Each is marked and goes through
-    both. They hold no row's whole behaviour: `plants/rust.py` plants 113 bugs in the Rust, each caught by
+    both. They hold no row's whole behaviour: `plants/rust.py` plants 127 bugs in the Rust, each caught by
     a case or a stored proof, and a bug it doesn't list may still go unseen.
   - 8 whole proofs on a question with no model (`both/whole.txt`), so that a proof reaching `false` is
     seen with a scope open and cut short.
@@ -79,7 +81,8 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   `accepted_proofs_mean_the_rule_holds` joins this proof to the translation's: if the translation asks
   questions of a rule and the checker accepts a proof of each, the rule holds on every run.
   `Link.Billing.paid_is_never_negative` does it for one real rule: the translation's three questions,
-  printed, proved by cvc5, accepted by both checkers.
+  printed, two proved by cvc5 and one by hand, since the checker refuses cvc5's proof of `open`
+  (`../link/README.md`), and all three accepted by both checkers.
 - **Planted bugs each break what they should** (`plants/run.py`, results in `plants.out`): a rule made
   wrong, a condition or case dropped, a meaning changed. Each must still compile as a definition and break
   the named theorem, so a typo can't pass as a catch. They include C-12's plant, a checker that accepts a
@@ -87,7 +90,8 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   soundness proof can catch, so they must break the agreement with the Rust checker instead. The same agent
   wrote these plants and the proofs: no other agent has tried them yet, as AGENTS.md asks. `plants/rust.py`
   plants bugs in the Rust the same way (`plants_rust.out`): the first 102 are the independent check's, and
-  the agent that wrote the cases wrote the rest.
+  the agent that wrote the cases wrote the rest. With `--gate` it holds them to what `checks/43-small-checker`
+  runs, with no Lean (`plants_gate.out`), along with what only the gate reads, from an audit of it.
 
 ## What's assumed
 
@@ -111,6 +115,17 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   `InPlainWords` and `Link.Billing` don't rest on it: each proof there is judged against a statement or a
   question in Lean. The rest do. The reader follows `text.rs`, and agreeing on the proofs above is its
   evidence.
+- **The Rust reader reads a question as cvc5 and Z3 do.** A proof is judged against what it reads, and a stored
+  proof asks no solver, so a text a solver read otherwise would be an answer the store changed. To SMT-LIB
+  `|true|` is `true`. A reader that took the bar for a letter accepted proofs of questions with a model
+  (`a_binder_quoted_true`, and with no reserved word, `a_binder_quoted_as_the_constant`) and of a fact inside
+  what a solver reads as one name (`a_fact_inside_a_quoted_name`). So a question holds only printable ASCII, a
+  line's end and a tab; only numerals and simple symbols, so no bar; no word SMT-LIB reserves and no sort's name
+  a solver keeps; no name said twice; no `(x)`; and no call of what a binder hides. That is shown and not proven,
+  by the same cases and corpus, and nothing says the list is whole. What differs that we know of is what's refused,
+  and not what it means. cvc5 refuses `(declare-fun abs (Int) Int)`, as a theory's name, and `(+ 1)`. Z3 and the
+  reader read both, the first as any function at all. A proof over any function holds of the theory's too, so
+  neither reaches a false claim.
 - **The question is the right question.** `../link/` proves it for the translation's small model of the
   IR, which is the translation's proof to widen. Nothing yet builds an app's questions in Rust.
 
@@ -125,9 +140,10 @@ Verus can say there are no others.
   these, though the reader stops at the two term limits, as a kernel can't walk those terms. So past a
   limit a proof could pass Lean and fail the Rust.
 - **What only the reader does.** A proof's hash, `RepeatedName`, a name that isn't declared, a selector or a
-  name said twice, a reserved word declared, and the two term limits are the reader's work: Lean's checker has
-  numbers and terms, and no text. A question's hash isn't modelled. The reader's refusals follow `text.rs`
-  and `declare_datatype` as read, so `both/signatures.txt` compares them with the Rust's.
+  name said twice, a reserved word declared, a word or character a solver could read otherwise, and the two
+  term limits are the reader's work: Lean's checker has numbers and terms, and no text. A question's hash isn't
+  modelled. The reader's refusals follow `text.rs` and `declare_datatype` as read, so `both/signatures.txt`
+  compares them with the Rust's.
 - **A checker's identity.** Lean doesn't model it. `proof-gate judge-as-another-checker` holds the Rust to it:
   a lemma counts for nothing once it is another checker's.
 
@@ -137,8 +153,9 @@ Verus can say there are no others.
   by-hand row is held to the Rust only by the cases: `check.sh` fails if `trans`'s middle-term check is
   deleted from `apply.rs`, because a refused proof and a case both reach it. A change no case reaches goes
   unseen, and `plants/rust.py` only tells which of its plants those are.
-- **The gate doesn't run these.** `check.sh` runs both checkers, by hand. No `covers` line claims C-12, and
-  its row stays not met.
+- **The gate runs these only where it has Lean.** `checks/49-lean-checker` runs `check.sh`, and a machine with
+  no Lean can't pass it. So `checks/43-small-checker` also holds the Rust checker to every case here, with no
+  Lean, though only `check.sh` holds the two to each other.
 - **The two tables are one only where the data is.** `Rows.lean` comes from the Rust table's schema rows,
   and `check.sh` fails if they are stale. The by-hand rows follow the Rust code as read.
 - **Lemmas between questions.** Lean checks a cited lemma's proof again under the citing question's
@@ -159,6 +176,7 @@ aren't on `PATH`.
 LEAN_BIN=... ./check.sh             # builds everything, runs both checkers, writes axioms.out (a minute)
 LEAN_BIN=... plants/run.py          # runs the plants, writes plants.out (several minutes)
 plants/rust.py --workers 4          # plants bugs in the Rust, on a copy of HEAD, writes plants_rust.out
+plants/rust.py --gate --workers 4   # the same, each held to checks/43-small-checker, writes plants_gate.out
 python3 -I translate/both.py <proof-gate>   # writes Replay/ and both.out, with the Rust checker's verdicts
 python3 -I translate/rows_from_table.py <table.rs>   # writes Rows.lean, RuleTable.lean and Axioms.lean
 proof-gate translate <question> --cvc5 <path>   # a question's proof, for stored/

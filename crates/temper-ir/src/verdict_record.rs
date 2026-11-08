@@ -9,7 +9,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::limits::CALIBRATION_VERSION;
+use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION};
 
 /// The versions a verdict is keyed by, beside the bundle's hash. A pinned solver is not one: a solver only
 /// proposes and a stored proof still stands, so the solver set goes in the basis (S-EVOLVE-12).
@@ -29,7 +29,7 @@ pub struct Versions {
 pub const THIS_RELEASE: Versions = Versions {
     kernel: 1,
     verifier: 1,
-    proof_checker: 1,
+    proof_checker: PROOF_CHECKER_VERSION.value().0,
     reviewer: 0,
     calibration: CALIBRATION_VERSION.value().0,
 };
@@ -130,6 +130,18 @@ pub struct LogPosition {
     pub position: u64,
 }
 
+impl LogPosition {
+    /// A log position from a record's `<actor> <position>`. An actor's name is one word, and a record holds no
+    /// other, so anything else here is no position.
+    fn read(value: &str) -> Option<LogPosition> {
+        let (actor, position) = value.split_once(' ')?;
+        Some(LogPosition {
+            actor: actor.to_string(),
+            position: position.parse().ok()?,
+        })
+    }
+}
+
 /// What a verdict rests on (S-VERIFY-03, S-VERIFY-01).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Basis {
@@ -174,8 +186,8 @@ impl VerdictRecord {
         rejected.map(|rule| rule.rule.clone()).collect()
     }
 
-    /// The record this text is, or nothing if it is any less: a record cut short, or one that names less
-    /// than its whole key.
+    /// The record this text is, or nothing if it is any less: a record cut short, one that names less than its
+    /// whole key, or one whose basis names no pinned tool, since each verdict carries the solver set it rests on.
     pub fn read(text: &str) -> Option<VerdictRecord> {
         let mut lines = text.lines();
         if lines.next()? != "temper-verdict" {
@@ -216,13 +228,7 @@ impl VerdictRecord {
                         outcome: RuleOutcome::from_word(outcome)?,
                     });
                 }
-                "log-position" => {
-                    let (actor, position) = value.rsplit_once(' ')?;
-                    record.log_positions.push(LogPosition {
-                        actor: actor.to_string(),
-                        position: position.parse().ok()?,
-                    });
-                }
+                "log-position" => record.log_positions.push(LogPosition::read(value)?),
                 "tool" => {
                     let mut parts = value.split(' ');
                     basis.pinned_tools.push(PinnedTool {
@@ -239,6 +245,6 @@ impl VerdictRecord {
                 _ => return None,
             }
         }
-        whole.then_some(record)
+        (whole && !record.basis.pinned_tools.is_empty()).then_some(record)
     }
 }

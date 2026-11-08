@@ -4,7 +4,8 @@
 #   crate <name> <class> [may ...]
 #   uses <name> <outside crate> ...    what a core or kernel crate may depend on from outside
 #
-# class:  core    no_std, no features, depends only on the core, builds with no operating system
+# class:  core    no_std, no features, depends only on the core and what a uses line names, builds
+#                 with no operating system
 #         kernel  forbids unsafe code, lint suppressions and trust escapes
 #         harness builds and simulates; ships in no node binary, so no core or kernel crate links it
 #         tool    the temper-v2 CLI: std only
@@ -20,6 +21,7 @@ crate temper-check core
 crate temper-kernel core
 crate temper-quint core
 crate temper-quint-parser core
+uses temper-kernel chacha20poly1305
 
 crate temper-host kernel runtime
 crate temper-api kernel

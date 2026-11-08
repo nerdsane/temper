@@ -44,6 +44,7 @@ fn main() -> ExitCode {
     proof_methods(&mut broken);
     whole_app_loads(&mut broken);
     each_break_is_refused(&mut broken);
+    no_app_declares_the_list(&mut broken);
     every_form_and_place(&mut broken);
     requests(&mut broken);
     values(&mut broken);
@@ -2430,6 +2431,96 @@ fn each_break_is_refused(broken: &mut Vec<String>) {
             broken.push(format!(
                 "no fixture was refused by {kind:?}'s check, so nothing reads that kind"
             ));
+        }
+    }
+}
+
+/// A whole app with one more declaration of each kind, under this name. Each copies what loads, or takes a value
+/// no other check refuses, so the name is all that is wrong with it.
+fn declaring(word: &str) -> Vec<(&'static str, App)> {
+    let mut each = Vec::new();
+    let mut with = |what, change: &dyn Fn(&mut App)| {
+        let mut app = whole_app();
+        change(&mut app);
+        each.push((what, app));
+    };
+    with("a record", &|app| app.records.push(record(word, &["Open"], Vec::new())));
+    with("a field", &|app| {
+        let added = Field { initial: Some(int(0)), ..field(word, Type::Int) };
+        the_record(app, "Order").fields.push(added);
+    });
+    with("a variant of a type", &|app| {
+        let ty = Type::Sum([(name(word), None), (name("Plain"), None)].into());
+        let initial = Value::Sum { variant: name("Plain"), payload: None };
+        the_record(app, "Order").fields.push(Field { initial: Some(initial), ..field("plain", ty) });
+    });
+    with("a part of a type", &|app| {
+        let ty = Type::Record([(name(word), Type::Int)].into());
+        let initial = Value::Record([(name(word), int(0))].into());
+        the_record(app, "Order").fields.push(Field { initial: Some(initial), ..field("plain", ty) });
+    });
+    with("a superstate", &|app| {
+        the_record(app, "Order").superstates.push(Superstate { name: name(word), statuses: Vec::new() });
+    });
+    with("an alternate id", &|app| {
+        the_record(app, "Order").alternate_ids.push(AlternateId { name: name(word), fields: vec![name("total")] });
+    });
+    with("an action", &|app| {
+        let copy = the_action(app, "Pay").clone();
+        app.actions.push(Action { name: name(word), ..copy });
+    });
+    with("an action's key", &|app| {
+        let ty = Type::Sum([(name("None"), None), (name("Some"), Some(Type::Int))].into());
+        the_action(app, "Pay").input.keys.push(InputKey { name: name(word), ty, source: InputSource::Caller });
+    });
+    with("a rule", &|app| {
+        let copy = app.rules[0].clone();
+        app.rules.push(Rule { name: name(word), ..copy });
+    });
+    with("a helper fact", &|app| {
+        app.rules[0].helper_facts.push(HelperFact { name: name(word), holds: filler() });
+    });
+    with("a timer", &|app| {
+        let copy = app.timers[0].clone();
+        app.timers.push(Timer { name: name(word), ..copy });
+    });
+    with("an import", &|app| {
+        let copy = app.imports[0].clone();
+        app.imports.push(Import { alias: name(word), ..copy });
+    });
+    with("a door", &|app| {
+        let copy = destination_of(app, "mailer").clone();
+        app.doors.push(Door::Destination(Destination { name: name(word), ..copy }));
+    });
+    with("a module contract", &|app| {
+        let copy = app.module_contracts[0].clone();
+        app.module_contracts.push(ModuleContract { name: name(word), ..copy });
+    });
+    with("a group", &|app| app.policy.groups.push(name(word)));
+    with("a role", &|app| app.policy.roles.push(name(word)));
+    each
+}
+
+/// No app can declare a name `checks/49-kernel-generic` lists as no app's, as any kind of declaration. The list is
+/// read from that check's own text, so a name can't join it and stay open to an app.
+fn no_app_declares_the_list(broken: &mut Vec<String>) {
+    let source = include_str!("../kernel-generic/structure.rs");
+    let list = source.split_once("const NO_APP_DECLARES").and_then(|(_, rest)| rest.split_once("];"));
+    let list = list.map_or("", |(list, _)| list);
+    let words: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+    if words.is_empty() {
+        broken.push("checks/kernel-generic/structure.rs holds no NO_APP_DECLARES to read".to_string());
+    }
+    for word in words {
+        for (what, app) in declaring(word) {
+            match check_app(&app, &CEILINGS) {
+                Err(LoaderRefusal {
+                    problem:
+                        Problem::DeclaresKernelName(said) | Problem::FieldTakesStampName(said) | Problem::RecordTakesKernelName(said),
+                    ..
+                }) if said.as_str() == word => {}
+                outcome => broken.push(format!("{what} named {word} was answered {outcome:?}")),
+            }
         }
     }
 }

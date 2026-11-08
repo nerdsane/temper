@@ -15,6 +15,8 @@ use crate::kinds::principal::{CallerKind, Cause};
 use crate::kinds::record::Stamp;
 use crate::values::{Name, Value};
 
+/*~ data { ~*/
+
 /// One expression.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expr {
@@ -214,6 +216,8 @@ pub enum BindOp {
     Filter,
     Transform,
 }
+
+/*~ } ~*/
 
 impl Expr {
     /// The expressions directly inside this one.
