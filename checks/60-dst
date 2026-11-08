@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Every scenario at the seed count in checks/dst-seeds, each seed run twice to one trace, and the
-# scenarios listed and the covers lines declared must agree.
+# Every scenario at the seed count in checks/dst-seeds and on each seed its RED.md names, each seed
+# run twice to one trace, and the scenarios listed and the covers lines declared must agree. Only a
+# scenario that never passed on main may fail, on the seed its RED.md names, and it counts for nothing.
 # covers = ["C-17"]
 # route = "structure"
 set -euo pipefail

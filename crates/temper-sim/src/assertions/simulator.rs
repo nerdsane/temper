@@ -92,7 +92,7 @@ impl<S: Scenario> Scenario for Asserted<S> {
 pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, world: &World<'_>) {
     let (Event::Started { node, actor, epoch, .. }
     | Event::Finished { node, actor, epoch, .. }
-    | Event::Restored { node, actor, epoch }) = event
+    | Event::Restored { node, actor, epoch, .. }) = event
     else {
         return;
     };

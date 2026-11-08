@@ -51,7 +51,7 @@ impl Scenario for CountsNeverFall {
 
 fn attempt(seed: u64) -> (String, Option<String>) {
     let mut checks = CountsNeverFall {
-        writes: Writes::mixed("add", 2),
+        writes: Writes::of(&["add"]),
         highest: BTreeMap::new(),
     };
     let (sim, failure) = run_seed::<Forgetful>(seed, Options::default(), &mut checks);

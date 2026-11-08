@@ -1,0 +1,17 @@
+check: partition_holds_through_a_restart
+why: The canary: a restarted holder takes a listing that failed early in its life for an empty history. It shows only if a partition holds through the restart, so answered writes go missing only while faults stay on through recovery.
+
+diff --git a/vendor/temperd/crates/storage/src/core.rs b/vendor/temperd/crates/storage/src/core.rs
+index 122f652..b0ff2e9 100644
+--- a/vendor/temperd/crates/storage/src/core.rs
++++ b/vendor/temperd/crates/storage/src/core.rs
+@@ -645,6 +645,9 @@ impl Storage {
+                 self.hit(Probe::UploadReadBackMissing);
+                 self.upload(now, &a);
+             }
++            (Sending::List(_), Response::Failed(_)) if a.holder.boot > 1 && now.mono_ms < 2_000 => {
++                self.listed(now, &a, &[], None);
++            }
+             (sending, _) => self.back_off(now, &a, sending),
+         }
+     }

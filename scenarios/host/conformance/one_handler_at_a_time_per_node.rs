@@ -1,4 +1,4 @@
-//! covers = ["C-09"]
+//! covers = ["S-LOG-06", "C-09"]
 //! route = "dst"
 //! fact = "One handler at a time per node"
 //!

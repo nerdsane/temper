@@ -1,0 +1,16 @@
+check: node_lost_with_its_disk_restores_from_the_bucket
+why: A node lost for good boots again.
+
+diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
+index e0c6980..263928f 100644
+--- a/crates/temper-sim/src/lib.rs
++++ b/crates/temper-sim/src/lib.rs
+@@ -987,7 +987,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+             .options
+             .nodes
+             .iter()
+-            .filter(|n| !self.options.stay_dead.contains(n) && !self.gone.contains(n))
++            .filter(|n| !self.options.stay_dead.contains(n))
+         {
+             if !self.cluster.booted(node) {
+                 steps.push(Step::Boot(node));

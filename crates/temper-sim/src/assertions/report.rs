@@ -10,7 +10,7 @@ use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
 
 use super::simulator::{show_event, show_world};
 use super::{Asserted, Hyp, Library, Sighting, registered};
-use crate::{Event, Options, Request, Scenario, Schedule, Sim, World};
+use crate::{Event, Failure, Options, Request, Scenario, Schedule, Sim, World};
 
 /// Seeds to run. Every one must boot and keep every property.
 const SEEDS: u64 = 64;
@@ -89,12 +89,11 @@ pub fn run() -> Report {
     let mut evaluated = Counts::new();
     let mut heard = Counts::new();
     for seed in 0..SEEDS {
-        let mut sim = booted(seed);
         let mut asserted = Asserted::new(GuestListening {
             requests: 0,
             hyp: Library::ready(Hyp::over(Vec::new())),
         });
-        if let Err(failure) = sim.run(&mut asserted) {
+        if let Err(failure) = run_seed(seed, &mut asserted) {
             let at = failure.transition;
             report
                 .broken
@@ -113,11 +112,10 @@ pub fn run() -> Report {
     report
 }
 
-fn booted(seed: u64) -> Sim<OneRowPerRequest> {
-    match Sim::start(seed, Options::default()) {
-        Ok(sim) => sim,
-        Err(failure) => panic!("seed {seed} did not boot: {}", failure.message),
-    }
+/// One seed's whole run, from boot on: a scenario hears the boot too, so it can end there.
+fn run_seed(seed: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
+    let mut sim = Sim::<OneRowPerRequest>::start(seed, Options::default(), scenario)?;
+    sim.run(scenario)
 }
 
 /// Clean runs never reach a broken property, so each backend is told of an owner record no run can
@@ -136,7 +134,7 @@ fn a_broken_property_fails_a_run_only_in_the_simulator(report: &mut Report) {
     };
 
     let mut alone = told_of_the_records_ahead();
-    let run = catch_unwind(AssertUnwindSafe(|| booted(0).run(&mut alone)));
+    let run = catch_unwind(AssertUnwindSafe(|| run_seed(0, &mut alone)));
     if !matches!(run, Ok(Ok(()))) {
         report
             .broken
@@ -154,7 +152,7 @@ fn a_broken_property_fails_a_run_only_in_the_simulator(report: &mut Report) {
     for sighting in &ahead {
         asserted.show(sighting);
     }
-    match booted(0).run(&mut asserted) {
+    match run_seed(0, &mut asserted) {
         Err(failure) if failure.message.contains("owner_epoch_never_goes_back") => {}
         Err(failure) => report.broken.push(format!(
             "a run with a broken property failed on something else: {}",

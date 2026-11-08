@@ -1,0 +1,16 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-BUMP
+why: A takeover keeps the record's epoch instead of moving it on.
+
+diff --git a/vendor/temperd/crates/ownership/src/actor.rs b/vendor/temperd/crates/ownership/src/actor.rs
+--- a/vendor/temperd/crates/ownership/src/actor.rs
++++ b/vendor/temperd/crates/ownership/src/actor.rs
+@@ -73,7 +73,7 @@ impl Ownership {
+         }
+     }
+     fn propose_owner(&mut self, now: Now, actor: String, old_epoch: u64, condition: Condition) {
+-        let Some(epoch) = old_epoch.checked_add(1) else {
++        let Some(epoch) = old_epoch.max(1).checked_add(0) else {
+             self.hit(P::EpochExhausted);
+             self.unload(actor, "epoch exhausted");
+             return;

@@ -35,12 +35,16 @@ pub struct Frame {
     pub to: Process,
     pub generation: u64,
     pub envelope: Envelope,
+    /// A second copy of a frame.
+    pub copy: bool,
 }
 
 /// A frame the receiving node read, and where its answer goes.
 #[derive(Clone, Copy, Debug)]
 struct Stream {
     from: Process,
+    /// The node that read the frame.
+    reader: u64,
     generation: u64,
     sequence: u64,
 }
@@ -48,6 +52,8 @@ struct Stream {
 #[derive(Clone, Debug)]
 pub struct WaitingAnswer {
     pub to: Process,
+    /// The node that answered.
+    pub by: u64,
     pub sequence: u64,
     pub answer: Answer,
 }
@@ -64,6 +70,12 @@ pub struct Net {
     next_generation: u64,
     next_frame: u64,
     next_stream: u64,
+    /// These nodes reach no others, and the others reach none of them.
+    split: BTreeSet<u64>,
+    /// Links whose keepalive runs out because of the split, if it lasts.
+    split_stalled: BTreeSet<Link>,
+    /// Frames that wait, with when they may go on, on global time.
+    held: BTreeMap<u64, u64>,
 }
 
 impl Net {
@@ -128,6 +140,7 @@ impl Net {
                 to,
                 generation: c.generation,
                 envelope,
+                copy: false,
             },
         );
         Ok(())
@@ -154,7 +167,8 @@ impl Net {
     }
     /// A second copy of this frame is on its way, as behind a proxy that retries.
     pub(super) fn duplicate(&mut self, frame: u64) -> Result<(), String> {
-        let copy = self.frames.get(&frame).ok_or("no such frame")?.clone();
+        let mut copy = self.frames.get(&frame).ok_or("no such frame")?.clone();
+        copy.copy = true;
         self.next_frame += 1;
         self.frames.insert(self.next_frame, copy);
         Ok(())
@@ -176,11 +190,13 @@ impl Net {
             return Err("a frame passed an earlier one on its connection".into());
         }
         let f = self.frames.remove(&frame).ok_or("no such frame")?;
+        self.held.remove(&frame);
         self.next_stream += 1;
         self.streams.insert(
             self.next_stream,
             Stream {
                 from: f.from,
+                reader: f.to.node,
                 generation: f.generation,
                 sequence: f.envelope.sequence,
             },
@@ -193,6 +209,7 @@ impl Net {
             return Err("a live connection does not lose a frame".into());
         }
         self.frames.remove(&frame);
+        self.held.remove(&frame);
         Ok(())
     }
     /// A node answers. An answer for a broken connection goes nowhere. Returns whether it left.
@@ -204,6 +221,7 @@ impl Net {
                 stream,
                 WaitingAnswer {
                     to: s.from,
+                    by: s.reader,
                     sequence: s.sequence,
                     answer,
                 },
@@ -234,7 +252,14 @@ impl Net {
         c.stalled_until_ms = Some(until_ms);
         Ok(())
     }
-    pub(super) fn stall_ended(&self, link: Link, now_ms: u64) -> bool {
+    /// Its peer answers pings again, so keepalive has nothing to give up on.
+    pub(super) fn answers_again(&mut self, link: Link) {
+        if let Some(c) = self.connections.get_mut(&link) {
+            c.stalled_until_ms = None;
+        }
+    }
+    #[must_use]
+    pub fn stall_ended(&self, link: Link, now_ms: u64) -> bool {
         self.connections
             .get(&link)
             .and_then(|c| c.stalled_until_ms)
@@ -267,6 +292,48 @@ impl Net {
                 self.forget(c.generation);
             }
         }
+    }
+    /// These nodes are cut off from the others. No nodes at all ends a split, and a connection
+    /// whose keepalive has not run out goes on as it was.
+    pub(super) fn set_split(&mut self, side: Vec<u64>, keepalive_ends: impl Fn(u64) -> u64) {
+        for link in std::mem::take(&mut self.split_stalled) {
+            if let Some(c) = self.connections.get_mut(&link) {
+                c.stalled_until_ms = None;
+            }
+        }
+        self.split = side.into_iter().collect();
+        let cut: Vec<Link> = self
+            .connections
+            .keys()
+            .filter(|(from, to)| self.is_split(*from, *to))
+            .copied()
+            .collect();
+        for link in cut {
+            if let Some(c) = self.connections.get_mut(&link)
+                && c.stalled_until_ms.is_none()
+            {
+                c.stalled_until_ms = Some(keepalive_ends(link.0));
+                self.split_stalled.insert(link);
+            }
+        }
+    }
+    /// A split lies between these two nodes.
+    #[must_use]
+    pub fn is_split(&self, a: u64, b: u64) -> bool {
+        self.split.contains(&a) != self.split.contains(&b)
+    }
+    /// This frame waits until this time, on global time.
+    pub(super) fn hold(&mut self, frame: u64, until_ms: u64) -> Result<(), String> {
+        if !self.frames.contains_key(&frame) {
+            return Err("no such frame".into());
+        }
+        self.held.insert(frame, until_ms);
+        Ok(())
+    }
+    /// This frame was held, and how long it may yet wait.
+    #[must_use]
+    pub fn held_until(&self, frame: u64) -> Option<u64> {
+        self.held.get(&frame).copied()
     }
     /// Who a connection goes to, if it has opened.
     #[must_use]
