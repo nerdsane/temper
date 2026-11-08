@@ -1092,7 +1092,7 @@ fn real_path(source: &Source) -> Vec<String> {
         let is_parameter = at >= 4 && CTX_PARAMETER.iter().zip(&tokens[at - 4..]).all(|(a, b)| a == b);
         let in_import = at_top_level(&spaced(tokens), HOST_RUNTIME_IMPORT)
             && spaced(&tokens[..=at]).ends_with("use temperd_execution :: actor :: { Actor , Ctx");
-        if !is_parameter && !in_import {
+        if !is_parameter && !in_import && !of_the_transaction(at) {
             broken.push(format!(
                 "{HOST_CTX_TYPE} at `{}`: only a parameter named `ctx` holds one, so the rules above can follow it",
                 spaced(&tokens[at.saturating_sub(4)..(at + 2).min(tokens.len())])
