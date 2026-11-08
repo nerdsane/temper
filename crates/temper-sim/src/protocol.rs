@@ -204,7 +204,7 @@ pub enum ProtocolStep {
 /// Everything the check hears, each way it hears it, that a real load brings on any few seeds. Real
 /// runs must reach each one, or a rule rests on a fact that never arrives, and
 /// `every_protocol_step_is_judged` fails on any that no run brings.
-pub const FACTS_OF_THE_LOAD: [&str; 31] = [
+pub const FACTS_OF_THE_LOAD: [&str; 30] = [
     "Transition",
     "Crash/died",
     "Crash/stopped",
@@ -235,14 +235,14 @@ pub const FACTS_OF_THE_LOAD: [&str; 31] = [
     "SendLeaves",
     "WireAnswer",
     "CallerHears/here",
-    "CallerHears/wire",
 ];
 /// The ones a load brings too rarely to count on in a few seeds. `rare_steps_are_judged` takes the
 /// program through each of them on purpose.
-pub const FACTS_OF_THE_SCRIPT: [&str; 6] = [
+pub const FACTS_OF_THE_SCRIPT: [&str; 7] = [
     "EpochWritten/no owner",
     "Recover/reused",
     "StoreReceive/after its epoch moved on",
+    "CallerHears/wire",
     "Unload/lost",
     "Unload/evicted",
     "Unload/handed off",

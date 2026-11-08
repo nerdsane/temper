@@ -2,11 +2,10 @@ check: 42-no-escapes
 why: an unwrap compiled only where clippy is not looking.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
-index 23374ed..faf140e 100644
+index 7f3bb74..7ff016b 100644
 --- a/crates/temper-step/src/lib.rs
 +++ b/crates/temper-step/src/lib.rs
-@@ -1,2 +1,10 @@
- //! The one interpreter of the transition table, written once over a value trait.
+@@ -12,2 +12,10 @@
  #![no_std]
 +#[cfg(not(clippy))]
 +pub fn first(values: &[u8]) -> u8 {
@@ -16,3 +15,4 @@ index 23374ed..faf140e 100644
 +pub fn first(_values: &[u8]) -> u8 {
 +    0
 +}
+ 

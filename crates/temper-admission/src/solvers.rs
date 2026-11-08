@@ -125,17 +125,20 @@ pub enum SecondOpinion {
     Counterexample,
 }
 
-/// Puts a question to Z3 (S-VERIFY-03), under its own resource count.
+/// Puts a question to Z3 (S-VERIFY-03), under its own resource count. Z3 prints `(error ...)` for what it
+/// can't read and then answers on what it kept, so anything but its one answer means the question went
+/// unasked: that is no opinion, and no run of the gate, as in `judge_claims`.
 pub fn second_opinion(tools: &Tools, question: &str) -> Result<SecondOpinion, SolverFailure> {
     let args = ["-in".to_string(), "-smt2".to_string()];
     let limit = format!("(set-option :rlimit {})\n", Z3_WORK.value().0);
     let input = limit + &solver_input(question, "");
     let finished = run_with_input(&tools.z3, &args, &input)?;
-    Ok(match first_word(&finished.output) {
-        "unsat" => SecondOpinion::Agrees,
-        "sat" => SecondOpinion::Counterexample,
-        _ => SecondOpinion::NoAnswer,
-    })
+    match finished.output.trim() {
+        "unsat" => Ok(SecondOpinion::Agrees),
+        "sat" => Ok(SecondOpinion::Counterexample),
+        "unknown" => Ok(SecondOpinion::NoAnswer),
+        _ => Err(SolverFailure::NoAnswer),
+    }
 }
 
 /// Whether Ethos accepts a proof as the solver wrote it. The scratch name keeps two runs' files apart.
