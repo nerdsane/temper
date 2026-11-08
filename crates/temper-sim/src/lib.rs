@@ -397,6 +397,13 @@ pub enum Event {
         epoch: u64,
         body: Vec<u8>,
     },
+    /// A run of this timer began on this node, and `set` says if the actor's rows held the timer then.
+    TimerStarted {
+        node: u64,
+        actor: String,
+        timer: String,
+        set: bool,
+    },
     /// A run's transaction ended on this holder, and its outcome waits behind the ownership check.
     /// A message's run has its body.
     Finished {
@@ -746,6 +753,8 @@ pub struct Sim<M: ActorMachine + Default + Send + 'static> {
     woke_late: BTreeMap<u64, usize>,
     /// What scenarios hear at the end of this transition.
     news: Vec<Event>,
+    /// The assertion library (C-10): every property judges every transition, whatever the scenario.
+    assertions: assertions::Library<assertions::Simulator>,
     /// The trace check (C-11): every step of the run goes through it, whatever the scenario.
     protocol: Protocol,
     recording: Recording,
@@ -827,6 +836,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             to_load: vec![],
             woke_late: BTreeMap::new(),
             news: vec![],
+            assertions: assertions::Library::ready(assertions::Simulator::default()),
             protocol: Protocol::default(),
             recording: Recording::default(),
             plant_fired: false,
@@ -1830,15 +1840,28 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         }
         Err(PLANTED_STEPS_WENT_THROUGH.to_owned())
     }
-    fn check(&self, events: &[Event], scenario: &mut impl Scenario) -> Result<(), String> {
-        let world = self.world();
+    fn check(&mut self, events: &[Event], scenario: &mut impl Scenario) -> Result<(), String> {
+        let world = World {
+            cluster: &self.cluster,
+            nodes: &self.options.nodes,
+        };
+        // The pinned runtime does not keep its facts once a disk has been damaged, and the known-failing
+        // list holds how such a run fails.
+        let judged = !self.fired.contains_key(&FaultKind::DiskCorrupted);
         for event in events {
             scenario.heard(event, &world)?;
+            if judged {
+                self.assertions.hear_event(event, &world)?;
+            }
         }
         for node in world.nodes() {
             scenario.in_node(&node)?;
         }
-        scenario.across_nodes(&world)
+        scenario.across_nodes(&world)?;
+        if judged {
+            self.assertions.hear_world(&world)?;
+        }
+        Ok(())
     }
     /// A caller on a node that died hears nothing. The message may still have run.
     fn callers_gone(&mut self) -> Vec<Event> {
@@ -1904,6 +1927,19 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                     actor: activation.actor,
                     epoch: activation.epoch,
                     body: message.body,
+                })
+            }
+            Output::Engine(EngineOutput::Work(Work::StartTimer { work, activation, .. })) => {
+                let firing = self.cluster.firing_of(node, work)?;
+                let rows = self.cluster.timers_now(node, &activation.actor).unwrap_or_default();
+                let set = rows
+                    .iter()
+                    .any(|row| row.name == firing.name && row.generation == firing.generation);
+                Some(Event::TimerStarted {
+                    node,
+                    actor: activation.actor,
+                    timer: firing.name.clone(),
+                    set,
                 })
             }
             Output::Engine(EngineOutput::Held {

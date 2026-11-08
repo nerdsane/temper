@@ -2,11 +2,16 @@
 //!
 //! [`MoveMachine`] takes a [`MoveRequest`], folds the actor's records from its log, runs the one step
 //! (`temper_step::step`) on them and appends what the step decided as one [`CommitRecord`], at the
-//! position after the log's last, under [`LOG_PREFIX`](crate::log::LOG_PREFIX). A refused move writes
-//! nothing and answers [`MoveReply::Refused`]. A machine is made with the app's transition table, so
-//! a host that makes machines by `Default` wraps this in a type that knows its table.
+//! position after the log's last, under [`LOG_PREFIX`](crate::log::LOG_PREFIX). A refused request writes
+//! nothing and answers [`MoveReply::Refused`], with why in [`RefusedFor`], the rule's name when a rule
+//! refused it (S-VERIFY-06). A refused kernel move has no caller to answer, so it commits a row with its
+//! cause and why and no record. A machine is made with the app's transition table, so a host that makes
+//! machines by `Default` wraps this in a type that knows its table.
 //!
 //! All of that runs. S-COMMIT-01 asks for more, and this unit has not built it yet:
+//! - Of the causes, only a timer's fire reaches [`MoveMachine::run_move`] from the host, and nothing arms
+//!   a timer yet. A refused kernel move is journaled and takes no declared path, and no budget is charged
+//!   and no count kept for it (S-WORK-09).
 //! - A move's follow-ons are dropped: a timer it arms is never set and no message or intent leaves.
 //! - Only the record the move names lands, so a spawned child or a changed child of its group is lost.
 //! - A commit's time is what the holder's clock reads now, so it can go back across a clock step or
@@ -21,10 +26,11 @@ use alloc::vec::Vec;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
+use temper_ir::kinds::Sentence;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
+use temper_step::{ActorRecords, Move, Moved, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::log::{LOG_PREFIX, Reader, log_key, put_count, put_text, read_value, write_value};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
@@ -80,20 +86,135 @@ impl MoveRequest {
     }
 }
 
+/// Why a move did not happen, as a reply says it and a commit row holds it: the step's [`Refusal`] in a
+/// form that leaves the kernel, an error's text naming where it stopped and no value (C-03).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefusedFor {
+    UndeclaredAction,
+    /// The action's schema refused the input, before the step.
+    BadInput {
+        why: String,
+    },
+    RecordExists,
+    NoSuchRecord,
+    WrongStatus,
+    Guard {
+        sentence: Sentence,
+    },
+    NoSuchChild {
+        record: Name,
+    },
+    ChildExists {
+        record: Name,
+    },
+    /// The next records would break this rule (S-VERIFY-06).
+    RuleBroken {
+        rule: Name,
+        sentence: Sentence,
+    },
+    /// This rule could not be read on the next records, which never counts as holding.
+    RuleUnreadable {
+        rule: Name,
+        why: String,
+    },
+    CouldNotRun {
+        why: String,
+    },
+}
+
+impl From<Refusal> for RefusedFor {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::UndeclaredAction => Self::UndeclaredAction,
+            Refusal::RecordExists => Self::RecordExists,
+            Refusal::NoSuchRecord => Self::NoSuchRecord,
+            Refusal::WrongStatus => Self::WrongStatus,
+            Refusal::Guard { sentence } => Self::Guard { sentence },
+            Refusal::NoSuchChild { record } => Self::NoSuchChild { record },
+            Refusal::ChildExists { record } => Self::ChildExists { record },
+            Refusal::RuleBroken { rule, sentence } => Self::RuleBroken { rule, sentence },
+            Refusal::RuleUnreadable { rule, why } => Self::RuleUnreadable {
+                rule,
+                why: format!("{why:?}"),
+            },
+            Refusal::CouldNotRun(why) => Self::CouldNotRun {
+                why: format!("{why:?}"),
+            },
+        }
+    }
+}
+
+impl RefusedFor {
+    fn write(&self, out: &mut Vec<u8>) {
+        let (tag, name, text) = match self {
+            Self::UndeclaredAction => (b'u', None, None),
+            Self::BadInput { why } => (b'i', None, Some(why)),
+            Self::RecordExists => (b'e', None, None),
+            Self::NoSuchRecord => (b'n', None, None),
+            Self::WrongStatus => (b's', None, None),
+            Self::Guard { sentence } => (b'g', None, Some(&sentence.0)),
+            Self::NoSuchChild { record } => (b'c', Some(record), None),
+            Self::ChildExists { record } => (b'x', Some(record), None),
+            Self::RuleBroken { rule, sentence } => (b'r', Some(rule), Some(&sentence.0)),
+            Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why)),
+            Self::CouldNotRun { why } => (b'f', None, Some(why)),
+        };
+        out.push(tag);
+        if let Some(name) = name {
+            put_text(name.as_str(), out);
+        }
+        if let Some(text) = text {
+            put_text(text, out);
+        }
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        Ok(match reader.byte()? {
+            b'u' => Self::UndeclaredAction,
+            b'i' => Self::BadInput { why: reader.text()? },
+            b'e' => Self::RecordExists,
+            b'n' => Self::NoSuchRecord,
+            b's' => Self::WrongStatus,
+            b'g' => Self::Guard {
+                sentence: Sentence(reader.text()?),
+            },
+            b'c' => Self::NoSuchChild { record: reader.name()? },
+            b'x' => Self::ChildExists { record: reader.name()? },
+            b'r' => Self::RuleBroken {
+                rule: reader.name()?,
+                sentence: Sentence(reader.text()?),
+            },
+            b'R' => Self::RuleUnreadable {
+                rule: reader.name()?,
+                why: reader.text()?,
+            },
+            b'f' => Self::CouldNotRun { why: reader.text()? },
+            _ => {
+                return Err(InputError::Malformed {
+                    reading: "why a move was refused",
+                });
+            }
+        })
+    }
+}
+
 /// What a move answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MoveReply {
     /// It committed, at this position of the actor's log.
     Applied { position: u64 },
-    /// It did not happen, and nothing was written.
-    Refused,
+    /// It did not happen, and no record changed.
+    Refused { reason: RefusedFor },
 }
 
 impl MoveReply {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         match self {
-            Self::Refused => out.push(b'r'),
+            Self::Refused { reason } => {
+                out.push(b'r');
+                reason.write(&mut out);
+            }
             Self::Applied { position } => {
                 out.push(b'a');
                 position.encode(&mut out);
@@ -105,7 +226,9 @@ impl MoveReply {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
         let reply = match reader.byte()? {
-            b'r' => Self::Refused,
+            b'r' => Self::Refused {
+                reason: RefusedFor::read(&mut reader)?,
+            },
             b'a' => Self::Applied {
                 position: reader.number()?,
             },
@@ -140,6 +263,8 @@ pub struct CommitRecord {
     /// The move's now, and the created or updated time of what it wrote.
     pub commit_time: Time,
     pub written: Vec<WrittenRecord>,
+    /// A refused kernel move's typed outcome, journaled with its cause, and it wrote nothing.
+    pub refused: Option<RefusedFor>,
 }
 
 fn cause_tag(cause: Cause) -> u8 {
@@ -182,6 +307,13 @@ impl CommitRecord {
             put_text(written.id.as_str(), &mut out);
             write_value(&Value::Record(written.fields.clone()), &mut out)?;
         }
+        match &self.refused {
+            Some(reason) => {
+                out.push(1);
+                reason.write(&mut out);
+            }
+            None => out.push(0),
+        }
         Ok(out)
     }
 
@@ -207,6 +339,11 @@ impl CommitRecord {
             };
             written.push(WrittenRecord { record, id, fields });
         }
+        let refused = match reader.byte()? {
+            0 => None,
+            1 => Some(RefusedFor::read(&mut reader)?),
+            _ => return Err(misread("a commit's outcome")),
+        };
         reader.finished()?;
         Ok(Self {
             position,
@@ -215,6 +352,7 @@ impl CommitRecord {
             principal,
             commit_time,
             written,
+            refused,
         })
     }
 }
@@ -246,69 +384,100 @@ impl MoveMachine {
     pub const fn new(table: TransitionTable) -> Self {
         Self { table }
     }
+
+    /// What the one step makes of this request on these records, and the type of the record it names.
+    fn decide(
+        &self,
+        request: &MoveRequest,
+        cause: Cause,
+        now: &Time,
+        records: &ActorRecords,
+    ) -> Result<(Moved, Name), RefusedFor> {
+        let Some(declared) = self.table.app().action(&request.action) else {
+            return Err(RefusedFor::UndeclaredAction);
+        };
+        let server = ServerValues {
+            principal: request.principal.clone(),
+            commit_time: now.clone(),
+            stored_bytes: None,
+        };
+        let input = declared
+            .input
+            .check_request(&request.input, &server)
+            .map_err(|why| RefusedFor::BadInput {
+                why: format!("{why:?}"),
+            })?;
+        let one = Move {
+            action: request.action.clone(),
+            record: request.record.clone(),
+            input,
+            now: now.clone(),
+            principal: request.principal.clone(),
+            cause,
+        };
+        match step(&self.table, records, &one) {
+            StepOutcome::Refused(refused) => Err(refused.refusal.into()),
+            StepOutcome::Applied(moved) => Ok((moved, declared.record.clone())),
+        }
+    }
+
+    /// One move under its cause: a caller's request, or a kernel move any follow-on delivers.
+    pub fn run_move(
+        &mut self,
+        request: &MoveRequest,
+        cause: Cause,
+        txn: &mut impl Txn,
+    ) -> Result<MoveReply, MachineError> {
+        let now = Time(Int::from_i128(i128::from(txn.now())));
+        let (records, position) = fold_log(txn)?;
+        let (written, refused) = match self.decide(request, cause, &now, &records) {
+            // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
+            Err(reason) if cause == Cause::Request => return Ok(MoveReply::Refused { reason }),
+            Err(reason) => (Vec::new(), Some(reason)),
+            Ok((moved, record)) => {
+                let Some(fields) = moved.next_records().record(&record, &request.record) else {
+                    return Err(MachineError(format!(
+                        "{} applied and left no {}",
+                        request.action.as_str(),
+                        record.as_str()
+                    )));
+                };
+                let written = WrittenRecord {
+                    record,
+                    id: request.record.clone(),
+                    fields: fields.clone(),
+                };
+                (alloc::vec![written], None)
+            }
+        };
+        let reply = match refused.clone() {
+            Some(reason) => MoveReply::Refused { reason },
+            None => MoveReply::Applied { position },
+        };
+        let commit = CommitRecord {
+            position,
+            action: request.action.clone(),
+            cause,
+            principal: request.principal.clone(),
+            commit_time: now,
+            written,
+            refused,
+        };
+        txn.put(&log_key(position), &commit.to_row()?)?;
+        Ok(reply)
+    }
 }
 
 impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        let MoveRequest {
-            action,
-            record,
-            input,
-            principal,
-        } = MoveRequest::from_bytes(request)?;
-        let Some(declared) = self.table.app().action(&action) else {
-            return Ok(MoveReply::Refused.to_bytes());
-        };
-        let now = Time(Int::from_i128(i128::from(txn.now())));
-        let server = ServerValues {
-            principal: principal.clone(),
-            commit_time: now.clone(),
-            stored_bytes: None,
-        };
-        let Ok(input) = declared.input.check_request(&input, &server) else {
-            return Ok(MoveReply::Refused.to_bytes());
-        };
-        let (records, position) = fold_log(txn)?;
-        let one = Move {
-            action: action.clone(),
-            record: record.clone(),
-            input,
-            now: now.clone(),
-            principal: principal.clone(),
-            cause: Cause::Request,
-        };
-        let moved = match step(&self.table, &records, &one) {
-            StepOutcome::Refused(_) => return Ok(MoveReply::Refused.to_bytes()),
-            StepOutcome::Applied(moved) => moved,
-        };
-        let Some(fields) = moved.next_records().record(&declared.record, &record) else {
-            return Err(MachineError(format!(
-                "{} applied and left no {}",
-                action.as_str(),
-                declared.record.as_str()
-            )));
-        };
-        let written = WrittenRecord {
-            record: declared.record.clone(),
-            id: record,
-            fields: fields.clone(),
-        };
-        let commit = CommitRecord {
-            position,
-            action,
-            cause: Cause::Request,
-            principal,
-            commit_time: now,
-            written: alloc::vec![written],
-        };
-        txn.put(&log_key(position), &commit.to_row()?)?;
-        Ok(MoveReply::Applied { position }.to_bytes())
+        let request = MoveRequest::from_bytes(request)?;
+        Ok(self.run_move(&request, Cause::Request, txn)?.to_bytes())
     }
 
-    fn on_timer(&mut self, timer: &DueTimer, _txn: &mut impl Txn) -> Result<(), MachineError> {
-        Err(MachineError(format!(
-            "this machine arms no timers yet, and {} came due",
-            timer.name
-        )))
+    /// A timer's payload is the move it fires.
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        let request = MoveRequest::from_bytes(&timer.payload)?;
+        self.run_move(&request, Cause::TimerFire, txn)?;
+        Ok(())
     }
 }

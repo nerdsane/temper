@@ -13,7 +13,7 @@ What keeps it honest:
 |---|---|---|
 | `planted_step_fails_the_run` | Every guard holds. A real run gets a plant on actors its load never touches: every step but the last must pass, and the last must be refused, by the rule named. | `checks/60-dst` |
 | `every_protocol_step_is_judged` | A real load under every fault breaks no rule, and brings each fact each way it can arrive. A rule resting on a fact that never arrives, or on a forged one, fails here. | `checks/60-dst` |
-| `rare_steps_are_judged` | The program, taken on purpose through what a load rarely reaches (a reused copy, a handoff, a late file, a sibling far ahead), breaks no rule and brings those facts. | `checks/60-dst` |
+| `rare_steps_are_judged` | The program, taken on purpose through what a load rarely reaches (a reused copy, a handoff, a late file, a sibling far ahead, a caller on another node whose frame arrives twice), breaks no rule and brings those facts. | `checks/60-dst` |
 | `a_log_replays_as_the_run_did` | A real run's steps, as lines, replay to the same counts through a fresh copy, and the same log with a fact taken out is refused. | `checks/60-dst` |
 | `guard-canaries/trace-check/*.patch` | Real bugs in production code fail through the trace check by the rule named, and each way of loosening a rule, keeping less state or forging a fact fails a scenario. | `checks/71` |
 | The sweeps in `checks/71` | Each guard in `protocol.rs` turned off in turn fails `planted_step_fails_the_run`, and each fact taken away in turn fails a scenario. Guards added later are swept with nothing to write. | `checks/71` |

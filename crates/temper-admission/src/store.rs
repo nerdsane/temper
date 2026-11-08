@@ -50,6 +50,9 @@ pub fn record_text(record: &VerdictRecord) -> Result<String, JournalFailure> {
     for rule in &record.rules {
         line(&mut text, "rule", &format!("{} {}", rule.rule, rule.outcome.word()))?;
     }
+    for read in &record.log_positions {
+        line(&mut text, "log-position", &format!("{} {}", read.actor, read.position))?;
+    }
     let basis = &record.basis;
     for tool in &basis.pinned_tools {
         line(
