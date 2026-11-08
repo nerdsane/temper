@@ -14,12 +14,19 @@
 //! work stays in proportion to the file and no input can make it grow past that.
 //!
 //! Two corners of that are not as Quint reads them, since Quint's prediction weighs readings this does
-//! not try, and `checks/49-quint-parser` holds no case of either. Both need a definition in front of an
-//! expression and a second one after it that can also be read as owing a body, in a file that parses
-//! either way. Where the first has no `=` and a type `T [b]`, as in `val x = val y: T [b] val z = val w: T
-//! [b] c`, Quint takes `[b]` as its body and this takes it as the type's. And in `val x = val y = a (b)
-//! val z = val w = a (b) and c`, Quint also weighs `and` as a name, and refuses the file for that, where
-//! this accepts it.
+//! not try, and `checks/49-quint-parser` holds no case of either, nor a file or case with a definition in
+//! front of an expression that has no `=`.
+//!
+//! The first needs only one such definition, whose type ends in `T [b]`, in a file that parses either way
+//! at that bracket. Quint takes the bracket as the opening of the body, and this takes it as the type's. So
+//! `val x = val y: T [a, b] [c]` is `y: T` with body `[a, b][c]` in Quint and `y: T[a, b]` with body `[c]`
+//! here, and `val x = def f(a: int): T [b] [c]` and `val x = val y: T -> U [a] [b]` part the same way. A
+//! second definition after the first can bring it about too, as in `val x = val y: T [b] val z = val w: T
+//! [b] c`, where the body `[b]` would otherwise have nothing left to go on with.
+//!
+//! The second needs a definition in front of an expression and a second one after it that can also be read
+//! as owing a body. In `val x = val y = a (b) val z = val w = a (b) and c`, Quint also weighs `and` as a
+//! name, and refuses the file for that, where this accepts it.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;

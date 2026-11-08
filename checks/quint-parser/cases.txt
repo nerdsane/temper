@@ -47,7 +47,9 @@ module m { type T[a] = A(a) | B({ x: a }) | C }
 // ---- case
 module m { type T = A(()) }
 // ---- case
-module m { type T = A({}) | B(int, str) }
+module m { type T = A({}) }
+// ---- case
+module m { type T = B(int, str) }
 // ---- case
 module m { type T = a }
 // ---- case
@@ -75,7 +77,9 @@ module m { val x: int -> str -> bool = 1 val y: int => str => bool = 2 val z: in
 // ---- case
 module m { val x: (int, str) => bool = 1 val y: () => int = 2 val z: (,) => int = 3 val w: (int,) => int = 4 }
 // ---- case
-module m { val x: () = 1 val y: (int) = 2 val z: (int, str) = 3 val w: (int, str,) = 4 val v: (int,) = 5 }
+module m { val x: () = 1 val y: (int) = 2 val z: (int, str) = 3 val w: (int, str,) = 4 }
+// ---- case
+module m { val v: (int,) = 5 }
 // ---- case
 module m { val x: {} = 1 val y: { a: int } = 2 val z: { a: int, } = 3 val w: { a: int | r } = 4 val v: { | r } = 5 }
 // ---- case
@@ -185,15 +189,23 @@ module m { val x = a -> b -> c val y = a -> b implies c val z = a implies b -> c
 // ---- case
 module m { val x = a < b < c val y = a == b == c }
 // ---- case
+module m { val x = a implies b implies c val y = a leadsTo b leadsTo c val z = a iff b iff c val w = a or b or c val v = a and b and c }
+// ---- case
 module m { val x = a = b }
 // ---- case
-module m { val x = a' = b val y = a'= b + 1 and c val z = a::b' = 1 val w = a' == 1 val v = a' }
+module m { val x = a' = b val y = a'= b + 1 and c val z = a::b' = 1 }
+// ---- case
+module m { val w = a' == 1 }
+// ---- case
+module m { val v = a' }
 // ---- case
 module m { val x = a' = b' = c }
 // ---- case
 module m { val x = a.b val y = a.b() val z = a.b(c) val w = a.b(c, d) val v = a._1 val u = a._99 val t = a._100 val s = a._0 val r = a._01 val q = a.b::c val p = a.b::c(d) val o = a._1() }
 // ---- case
-module m { val x = a.and(b) val y = a.or val z = a.iff(b) val w = a.implies(b) val v = a.leadsTo(b) val u = a.match }
+module m { val x = a.and(b) val y = a.or val z = a.iff(b) val w = a.implies(b) val v = a.leadsTo(b) }
+// ---- case
+module m { val u = a.match }
 // ---- case
 module m { val x = a.b(c,) }
 // ---- case
@@ -209,7 +221,9 @@ module m { val x = a[0, 1] }
 // ---- case
 module m { val x = [] val y = [,] val z = [1] val w = [1, 2,] val v = [1,] }
 // ---- case
-module m { val x = () val y = (1) val z = (1, 2) val w = (1, 2,) val v = (1,) }
+module m { val x = () val y = (1) val z = (1, 2) val w = (1, 2,) }
+// ---- case
+module m { val v = (1,) }
 // ---- case
 module m { val x = (,) }
 // ---- case
@@ -259,7 +273,9 @@ module m { val x = match a { | b => 1 } }
 // ---- case
 module m { val x = match a { | 1 => 1 } }
 // ---- case
-module m { val x = a => b val y = _ => b val z = (a) => b val w = (a, b) => c val v = (_, a) => c val u = ((a, b)) => c val t = ((a, _)) => c val s = (a, b,) => c }
+module m { val x = a => b val y = _ => b val z = (a) => b val w = (a, b) => c val v = (_, a) => c val u = ((a, b)) => c val t = ((a, _)) => c }
+// ---- case
+module m { val s = (a, b,) => c }
 // ---- case
 module m { val x = ((a)) => b }
 // ---- case
@@ -288,7 +304,11 @@ module m { val x = 0_1 }
 module m { val x = 1a }
 // ---- case
 module m { val x = true val y = false val z = "" val w = "a b" val v = "a\nb" val u = "line
-break" val t = "\"" }
+break" }
+// ---- case
+module m { val t = "\"" }
+// ---- case
+module m { val t = "\" }
 // ---- case
 module m { val x = "never ends }
 // ---- case
@@ -306,7 +326,9 @@ module m { val x = 1 # }
 // ---- case
 module m { val x = q::debug(1 + 2) val y = q::debug("a", 2) val z = 1.q::debug() val w = q::debug(1, 2) }
 // ---- case
-module m { val _x = 1 val x_1 = 2 val X = 3 val _ = 4 }
+module m { val _x = 1 val x_1 = 2 val X = 3 }
+// ---- case
+module m { val _ = 4 }
 // ---- case
 module m { val x = 1; val y = 2; }
 // ---- case
@@ -330,6 +352,9 @@ module m { val é = 1 }
 // ---- case
 module m { val x = "é" /// é
 }
+// ---- case
+/// é
+module m { val x = "é" }
 // ---- case
 module m { action a = { x' = 1 } action b = all { x' = 1, y' = 2 } run r = a.then(b).fail() temporal t = always(x) nondet n = oneOf(S) }
 // ---- case
