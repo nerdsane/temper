@@ -5,9 +5,10 @@
 //! it heard can be read back and held against what the simulator evaluated.
 //!
 //! A run that keeps every property proves nothing of how a run becomes a sighting, so each property
-//! must also break on a real run. For most, a machine here does what breaks it, the kernel's own
-//! `MoveMachine` among them. What no machine can do, since the pinned runtime keeps it, shows by a plant
-//! in the simulator or by hyp's library hearing the real run's events with one changed or held back.
+//! must also break on a real run. Where it can, a machine here does what breaks it, the kernel's own
+//! `MoveMachine` among them. What no machine can do, since the pinned runtime keeps it, shows by the
+//! simulator's plant or by hyp's library hearing the real run's events with one changed or held back,
+//! so that everything else about the sighting is still what the run really showed.
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -311,7 +312,7 @@ fn answered_though_replaced(event: &Event) -> Vec<Event> {
     shown
 }
 
-/// Every commit but what it made goes unheard.
+/// No commit is heard, so what a real restore holds reads as what none made.
 fn no_commit_heard(event: &Event) -> Vec<Event> {
     if matches!(event, Event::Committing { .. }) {
         Vec::new()
