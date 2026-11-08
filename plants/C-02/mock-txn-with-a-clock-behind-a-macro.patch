@@ -1,7 +1,7 @@
 check: 47-determinism
 why: a mock of the kernel's Txn in a production crate, over a type its caller supplies, whose now() reads
-the real clock through a macro. temper-admission is outside what the determinism lint reads, so only the
-structure lints can see it, after expansion: structure_world_reach and structure_second_implementation.
+the real clock through a macro. After expansion structure_world_reach and the determinism lints see the
+clock, and only structure_second_implementation sees the mock.
 Written by the agent that wired those lints into this check, since this is wiring: Sesh's call.
 
 diff --git a/crates/temper-admission/Cargo.toml b/crates/temper-admission/Cargo.toml
