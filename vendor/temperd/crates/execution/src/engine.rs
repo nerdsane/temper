@@ -498,6 +498,9 @@ impl Engine {
                 seq,
                 retire,
             } => {
+                if seq <= self.node.status(&activation.actor).committed_seq {
+                    self.core.wrote_nothing(&activation.actor, ticket);
+                }
                 self.uncaptured.insert(activation.actor.clone());
                 self.out.push(Output::Held {
                     activation: activation.clone(),
