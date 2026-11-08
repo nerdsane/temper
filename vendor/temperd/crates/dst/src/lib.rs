@@ -219,6 +219,8 @@ pub enum Step {
     DiskFull(u64, bool),
     /// One byte of this node's disk changes where it lies, chosen by this seed.
     CorruptDisk(u64, u64),
+    /// The last of these bytes changes where they first lie in each file of this node's disk, but its logs.
+    CorruptDiskBytes(u64, Vec<u8>),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -1108,6 +1110,18 @@ impl<A: Actor> Cluster<A> {
             }
             Step::CorruptDisk(n, seed) => {
                 if self.disks.get(&n).ok_or("node never booted")?.corrupt(seed) {
+                    self.harmed(n, Harm::DiskCorrupted);
+                }
+                Ok(())
+            }
+            Step::CorruptDiskBytes(n, bytes) => {
+                if self
+                    .disks
+                    .get(&n)
+                    .ok_or("node never booted")?
+                    .corrupt_bytes(&bytes)
+                    > 0
+                {
                     self.harmed(n, Harm::DiskCorrupted);
                 }
                 Ok(())

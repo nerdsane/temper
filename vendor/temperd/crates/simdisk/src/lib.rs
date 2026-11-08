@@ -254,6 +254,30 @@ impl SimDisk {
         }
         true
     }
+    /// The last of `bytes` changes where they first lie in each file but the logs, as a disk can return
+    /// what no one wrote. Returns how many files changed.
+    pub fn corrupt_bytes(&self, bytes: &[u8]) -> u64 {
+        let mut state = self.inner.lock();
+        let mut changed = 0;
+        for (_, file) in state
+            .files
+            .iter_mut()
+            .filter(|(path, _)| !path.ends_with("-wal"))
+        {
+            let at = file
+                .current
+                .windows(bytes.len())
+                .position(|lying| lying == bytes);
+            if let Some(at) = at.map(|at| at + bytes.len() - 1) {
+                file.current[at] ^= 1;
+                if let Some(byte) = file.synced.get_mut(at) {
+                    *byte ^= 1;
+                }
+                changed += 1;
+            }
+        }
+        changed
+    }
     /// A file's current image. Empty if it does not exist.
     #[must_use]
     pub fn read(&self, path: &str) -> Vec<u8> {
