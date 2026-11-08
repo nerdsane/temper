@@ -2,6 +2,8 @@
 //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
 #![forbid(unsafe_code)]
 
+pub mod node;
+
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;

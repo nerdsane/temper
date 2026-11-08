@@ -16,13 +16,13 @@ pub use temper_host::Hosted;
 use temper_kernel::{ActorMachine, Row};
 use temperd_dst::exec::{ExecTuning, JobKind, Op};
 use temperd_dst::messaging::MessagingTuning;
-use temperd_dst::{Cluster, Tuning, stream_seed};
+use temperd_dst::{Bitten, Cluster, Tuning, stream_seed};
 pub use temperd_dst::{IoId, Schedule, Step};
 use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::SendError;
 use temperd_messaging::router::Output;
-use temperd_ownership::{Effect, Process, Timing};
+use temperd_ownership::{Effect, Now, Process, Timing};
 use temperd_storage::node::Notice;
 
 /// How many transitions after a restart count as that node's recovery. Long enough for a claim, a
@@ -42,6 +42,9 @@ const STALLED_ADVANCE: u32 = 3_000;
 const STALLED_RESUME: u32 = 60;
 /// How long a move through time goes before leases get a look.
 const TICK_MS: u64 = 1_000;
+
+/// A workload's callers wait for this many calls at most, so that work under way is not starved by more.
+const CALLS_OUT: usize = 6;
 
 /// The kinds of fault a seed can inject. Each is recorded when it fires.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -164,15 +167,23 @@ pub type Rows = Result<Option<Vec<Row>>, String>;
 
 /// What checks may read of a cluster, whichever actor it runs.
 trait Peek {
-    fn booted(&self, node: u64) -> bool;
+    fn up(&self, node: u64) -> bool;
+    fn can_serve(&self, node: u64) -> bool;
     fn engine(&self, node: u64) -> Option<&Engine>;
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
     fn elapsed_ms(&self) -> u64;
+    fn bitten(&self) -> Bitten;
+    fn disk_reads(&self, node: u64) -> u64;
+    fn now_on(&self, node: u64) -> Option<Now>;
 }
 impl<A: Actor> Peek for Cluster<A> {
-    fn booted(&self, node: u64) -> bool {
-        Self::booted(self, node)
+    /// A process that has stopped serving, and waits only to be replaced, is not up.
+    fn up(&self, node: u64) -> bool {
+        Self::up(self, node)
+    }
+    fn can_serve(&self, node: u64) -> bool {
+        Self::can_serve(self, node)
     }
     fn engine(&self, node: u64) -> Option<&Engine> {
         Self::engine(self, node)
@@ -185,6 +196,15 @@ impl<A: Actor> Peek for Cluster<A> {
     }
     fn elapsed_ms(&self) -> u64 {
         Self::elapsed_ms(self)
+    }
+    fn bitten(&self) -> Bitten {
+        Self::bitten(self)
+    }
+    fn disk_reads(&self, node: u64) -> u64 {
+        Self::disk_reads(self, node)
+    }
+    fn now_on(&self, node: u64) -> Option<Now> {
+        Self::now_on(self, node)
     }
 }
 
@@ -229,13 +249,13 @@ pub struct World<'a> {
     fired_in_recovery: u64,
 }
 impl World<'_> {
-    /// The nodes up now.
+    /// The nodes up now, those that can serve first.
     #[must_use]
     pub fn nodes(&self) -> Vec<NodeView<'_>> {
-        self.nodes
-            .iter()
-            .filter(|n| self.cluster.booted(**n))
-            .map(|&id| NodeView {
+        let mut up: Vec<u64> = self.nodes.iter().copied().filter(|n| self.cluster.up(*n)).collect();
+        up.sort_by_key(|n| !self.cluster.can_serve(*n));
+        up.into_iter()
+            .map(|id| NodeView {
                 cluster: self.cluster,
                 id,
             })
@@ -354,6 +374,8 @@ pub struct Sim<M: ActorMachine + Default + Send + 'static> {
     frames_sent: BTreeMap<u64, u64>,
     handlers: u64,
     nodes_that_ran: BTreeSet<u64>,
+    /// What S-LOG-06's kit adds: the conditions turned on, and what the seam's node part has said.
+    kit: conformance::Kit,
 }
 
 /// The ordinary moves, against which a fault's weight counts.
@@ -408,6 +430,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             frames_sent: BTreeMap::new(),
             handlers: 0,
             nodes_that_ran: BTreeSet::new(),
+            kit: conformance::Kit::new(seed),
         };
         sim.cluster.record_outputs();
         let lease_ms = [3_000, 10_000, 10_000, 20_000][Schedule::stream(seed, "lease").choose(4)];
@@ -429,6 +452,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         };
         let engine = ExecTuning {
             scanner: true,
+            seam: true,
             idle_ms: sim.options.idle_ms,
             ..ExecTuning::default()
         };
@@ -462,8 +486,11 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         Ok(())
     }
 
-    /// Send a message now, from this node.
+    /// Send a message now, from this node, which wakes if it has stalled: code that runs there is running.
     pub fn send(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
+        if self.cluster.paused(from) {
+            self.take(Step::Resume(from), scenario)?;
+        }
         let request = Request {
             actor: actor.to_owned(),
             body: body.to_vec(),
@@ -516,6 +543,24 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 {
                     self.take(Step::Timer(*node), scenario)?;
                     self.drive(scenario, mine, |_| false)?;
+                }
+            }
+            self.supervise(scenario)?;
+        }
+        Ok(())
+    }
+    /// A supervisor brings back what is down and replaces what has stopped, while time passes.
+    fn supervise(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        for _ in 0..2 {
+            for step in self.revive_steps() {
+                let booted = if let Step::Boot(node) = &step {
+                    Some(*node)
+                } else {
+                    None
+                };
+                self.take(step, scenario)?;
+                if let Some(node) = booted {
+                    self.drive(scenario, |step| node_of(step) == Some(node), |_| false)?;
                 }
             }
         }
@@ -571,6 +616,9 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     /// A fault on this transition, if the seed draws one and one can happen now. Faults come per
     /// transition, so they are no likelier when little else can happen.
     fn fault_step(&mut self) -> Option<Step> {
+        if let Some(step) = self.kit_fault_step() {
+            return Some(step);
+        }
         let mut at = u32::try_from(self.class.choose(FAULT_ODDS as usize)).unwrap_or(FAULT_ODDS);
         for kind in FaultKind::ALL {
             let weight = kind.weight() * self.fault_rate;
@@ -626,7 +674,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 .into_iter()
                 .flat_map(|n| self.cluster.executor_steps(n))
                 .collect(),
-            Move::Store => self.cluster.io_steps(),
+            Move::Store => self.store_steps(),
             Move::Net => self.cluster.net_steps(),
             Move::Timer => self.timer_steps(),
             Move::Wake => self.wake_steps(),
@@ -698,7 +746,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     }
     fn request_steps(&mut self, scenario: &mut impl Scenario) -> Vec<Step> {
         let from = self.admitting();
-        if from.is_empty() {
+        if from.is_empty() || self.calls.len() >= CALLS_OUT {
             return vec![];
         }
         let Some(request) = scenario.next_request(&mut self.work) else {
@@ -901,6 +949,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             .flat_map(|(node, output)| self.event(node, output))
             .collect();
         events.extend(self.callers_gone());
+        events.extend(self.kit.take_events());
         let checked = self.check(&events, scenario);
         checked.map_err(|message| self.failure(message))
     }
@@ -996,7 +1045,10 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 }
                 None
             }
-            _ => None,
+            other => {
+                self.kit.heard(node, &other);
+                None
+            }
         }
     }
     /// A claim on an actor its last holder never let go of is a takeover.
