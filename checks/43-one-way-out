@@ -5,8 +5,9 @@
 # file of every kernel crate; who calls the runtime's bucket client, who dials a TcpStream, or the client
 # from the module host, from the compiler's own resolving, under the settings in checks/one-way-out/. The
 # real network acts on TLS before it dials, and the way in, one file of the I/O crate, dials nothing. The
-# client offers no caller a connection. Modules get none of the client, and no name or string in a kernel
-# crate says adapter or names a service or a host.
+# client offers no caller a connection, and its one parse and connect check are held word for word in
+# checks/one-way-out/held.rs. Modules get none of the client, and no name or string in a kernel crate says
+# adapter or names a service or a host.
 # covers = ["S-DOOR-01"]
 # route = "structure"
 set -euo pipefail

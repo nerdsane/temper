@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, ManyOp, MatchArm as IrArm, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, ManyOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::principal::{CallerKind, cause_named};
 use temper_ir::kinds::record::Stamp;
 use temper_ir::limits::{Count, DepthLeft, LOWERED_NODES};
@@ -1293,6 +1293,46 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 )?)))
             }
             "format" => self.lower_format(module, arguments, span, env, below.child()).map(Some),
+            "digest" => {
+                let given = self.lower_values(module, arguments, env, below.child())?;
+                let [text] = given.as_slice() else {
+                    return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
+                };
+                let made = Ir::Digest(Box::new(text.expr.clone()));
+                Ok(Some(Held::Value(self.node(
+                    module,
+                    span,
+                    made,
+                    Shape::Plain,
+                    &[text],
+                )?)))
+            }
+            "utc_year" | "utc_month" | "utc_day" | "utc_hour" | "utc_minute" | "utc_second" | "utc_weekday" => {
+                let given = self.lower_values(module, arguments, env, below.child())?;
+                let [time] = given.as_slice() else {
+                    return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
+                };
+                let part = match named {
+                    "utc_year" => CalendarPart::Year,
+                    "utc_month" => CalendarPart::Month,
+                    "utc_day" => CalendarPart::Day,
+                    "utc_hour" => CalendarPart::Hour,
+                    "utc_minute" => CalendarPart::Minute,
+                    "utc_second" => CalendarPart::Second,
+                    _ => CalendarPart::Weekday,
+                };
+                let made = Ir::Calendar {
+                    part,
+                    of: Box::new(time.expr.clone()),
+                };
+                Ok(Some(Held::Value(self.node(
+                    module,
+                    span,
+                    made,
+                    Shape::Plain,
+                    &[time],
+                )?)))
+            }
             "as_text" | "require" | "rule" | "rule_proved" | "step_rule" | "leads_to" | "leads_to_by" => {
                 self.refuse_named(module, span, Reason::NotLiteral, named)
             }

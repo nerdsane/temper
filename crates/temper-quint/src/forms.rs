@@ -87,6 +87,9 @@ pub struct MoveForm<'a> {
     pub name: &'a str,
     /// The statuses it may start from, or none for a first move.
     pub from: Option<&'a [Expr<'a>]>,
+    /// Is it declared opening: on an absent id a first move from the record's `initial`, and on a present id
+    /// a move from `from`?
+    pub opening: bool,
     pub span: temper_quint_parser::Span,
 }
 
@@ -98,14 +101,16 @@ pub fn moves_of<'a>(module: &Indexed<'a>) -> Option<Vec<MoveForm<'a>>> {
     let mut found = Vec::new();
     for item in list_items(moves)? {
         let name = text_of(field_of(item, "name")?)?;
-        let from = match constructor_of(field_of(item, "from")?)? {
-            ("FirstMove", None) => None,
-            ("Statuses", Some(list)) => Some(list_items(list)?),
+        let (from, opening) = match constructor_of(field_of(item, "from")?)? {
+            ("FirstMove", None) => (None, false),
+            ("Statuses", Some(list)) => (Some(list_items(list)?), false),
+            ("Opening", Some(list)) => (Some(list_items(list)?), true),
             _ => return None,
         };
         found.push(MoveForm {
             name,
             from,
+            opening,
             span: item.span,
         });
     }
