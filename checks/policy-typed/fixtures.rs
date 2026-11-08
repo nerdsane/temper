@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use temper_check::loader_checks::{Ceilings, Problem, check_app};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
-use temper_ir::kinds::expr::{BinaryOp, Context, Expr, ManyOp, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, CalendarPart, Context, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::message::{Import, PinnedContract};
 use temper_ir::kinds::policy::{
     ActionRef, Decision, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
@@ -632,6 +632,14 @@ fn no_form_is_never_skipped(broken: &mut Vec<String>) {
         ("a head", Expr::Unary(UnaryOp::Head, one())),
         ("a tail", Expr::Unary(UnaryOp::Tail, one())),
         ("a map's keys", Expr::Unary(UnaryOp::Keys, one())),
+        ("a digest", Expr::Digest(one())),
+        (
+            "a calendar part",
+            Expr::Calendar {
+                part: CalendarPart::Year,
+                of: one(),
+            },
+        ),
     ];
     for (said, form) in forms {
         let mut app_with = app();

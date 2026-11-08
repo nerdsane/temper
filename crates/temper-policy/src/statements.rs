@@ -300,7 +300,8 @@ fn condition(types: &Types, expr: &Expr, depth: DepthLeft) -> cedar::Expr {
             }
             cedar::Expr::record(pairs).unwrap_or_else(|_| no_form_in_cedar())
         }
-        // Cedar has no binder, no table, no way to build a changed value and no text from values.
+        // Cedar has no binder, no table, no way to build a changed value, no text from values, no digest and no
+        // calendar.
         Expr::Bound(_)
         | Expr::Table(_)
         | Expr::NextTable(_)
@@ -311,7 +312,9 @@ fn condition(types: &Types, expr: &Expr, depth: DepthLeft) -> cedar::Expr {
         | Expr::Bind { .. }
         | Expr::Fold { .. }
         | Expr::Format { .. }
-        | Expr::CronNext { .. } => no_form_in_cedar(),
+        | Expr::CronNext { .. }
+        | Expr::Digest(_)
+        | Expr::Calendar { .. } => no_form_in_cedar(),
     }
 }
 
