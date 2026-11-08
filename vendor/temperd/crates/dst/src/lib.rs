@@ -208,6 +208,8 @@ pub enum Step {
     NetPass(u64),
     /// From now on this node's disk has this much room left, or with `None` all it wants.
     FillDisk(u64, Option<u64>),
+    /// The machine is gone, process and disk. A later boot of this node starts on a blank disk.
+    LoseDisk(u64),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -1147,6 +1149,15 @@ impl<A: Actor> Cluster<A> {
                 self.disks.get(&n).ok_or("node never booted")?.fill(room);
                 Ok(())
             }
+            Step::LoseDisk(n) => {
+                if self.nodes.contains_key(&n) {
+                    self.die(n, None)?;
+                }
+                self.disks.remove(&n).ok_or("node never booted")?;
+                self.lost_power.remove(&n);
+                self.coverage.insert("a node was lost with its disk");
+                Ok(())
+            }
         }
     }
     /// How many writes this node's disk has refused for lack of room since the last time this asked.
@@ -1246,10 +1257,11 @@ impl<A: Actor> Cluster<A> {
         }
         let boot = self.boots.entry(node).or_default();
         *boot += 1;
-        if *boot > 1 {
+        let boots = *boot;
+        if boots > 1 {
             self.coverage.insert("restart");
         }
-        let process = Process { node, boot: *boot };
+        let process = Process { node, boot: boots };
         let wall = self.wall;
         let clock = self.clocks.entry(node).or_insert_with(|| {
             Arc::new(NodeClock {
@@ -1263,9 +1275,15 @@ impl<A: Actor> Cluster<A> {
         let clock = clock.clone();
         let disk = self.disks.entry(node).or_insert_with(|| {
             let disk_clock: Arc<dyn Clock> = clock.clone();
+            // A disk that replaces a lost one gets a stream of its own.
+            let label = if boots == 1 {
+                format!("disk {node}")
+            } else {
+                format!("disk {node} from boot {boots}")
+            };
             let seed = self
                 .disk_seed
-                .map_or(node, |seed| stream_seed(seed, &format!("disk {node}")));
+                .map_or(node, |seed| stream_seed(seed, &label));
             SimDisk::new(&format!("temperd-dst-node-{node}"), seed, disk_clock)
         });
         let local = local_disk(disk);
