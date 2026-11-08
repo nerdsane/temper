@@ -18,14 +18,14 @@ use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder, Verifier,
 };
-use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
     ActionRef, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
 };
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::kinds::record::{AlternateId, Field, Record, Superstate};
+use temper_ir::kinds::record::{AlternateId, Field, Record, Stamp, Superstate};
 use temper_ir::kinds::rule::{HelperFact, ProofStep, Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, KINDS, Kind, Sentence};
@@ -44,6 +44,7 @@ fn main() -> ExitCode {
     proof_methods(&mut broken);
     whole_app_loads(&mut broken);
     each_break_is_refused(&mut broken);
+    every_form_and_place(&mut broken);
     requests(&mut broken);
     values(&mut broken);
     if broken.is_empty() {
@@ -350,6 +351,28 @@ fn whole_app() -> App {
 
     let mut close = action("Close", "Order", from(&["Paid"]), Vec::new());
     close.effects = vec![set("status", status("Closed"))];
+    // A child of its own actor is inside what a guard may read.
+    close.guard = vec![Require {
+        condition: Expr::Bind {
+            op: BindOp::ForAll,
+            over: Box::new(Expr::Unary(UnaryOp::Keys, Box::new(Expr::Table(name("Item"))))),
+            bound: name("part"),
+            body: Box::new(binary(
+                BinaryOp::GreaterOrEqual,
+                Expr::Field {
+                    of: Box::new(binary(
+                        BinaryOp::Get,
+                        Expr::Table(name("Item")),
+                        Expr::Bound(name("part")),
+                    )),
+                    record: name("Item"),
+                    field: name("quantity"),
+                },
+                number(0),
+            )),
+        },
+        sentence: sentence("No item's quantity is below zero."),
+    }];
     let settled = action("Settled", "Order", from(&["Paid"]), Vec::new());
     let remind = action("Remind", "Order", from(&["Open", "Paid"]), Vec::new());
 
@@ -727,6 +750,52 @@ fn too_deep() -> LimitReached {
         amount: limit + 1,
         reason: RECURSION.reason(),
     }
+}
+
+fn close_follows(app: &mut App, follow_on: FollowOn) {
+    the_action(app, "Close").follow_ons.push(follow_on);
+}
+
+fn intent_to(action_name: &str, input: BTreeMap<Name, Expr>) -> FollowOn {
+    FollowOn::Intent {
+        action: name(action_name),
+        on: Target::This,
+        input,
+    }
+}
+
+fn arming(timer: Name, input: BTreeMap<Name, Expr>) -> FollowOn {
+    FollowOn::ArmTimer { timer, input }
+}
+
+/// A new timer of the Order's actor that fires this action, and its name.
+fn app_timer(app: &mut App, fires: &str) -> Name {
+    let timer = name("later");
+    app.timers.push(Timer {
+        name: timer.clone(),
+        record: name("Order"),
+        when: TimerWhen::Cron {
+            schedule: "0 2 * * *".to_string(),
+            zone: "UTC".to_string(),
+        },
+        fires: name(fires),
+    });
+    timer
+}
+
+fn format_call() -> Expr {
+    Expr::Format {
+        template: "{}".to_string(),
+        values: Vec::new(),
+    }
+}
+
+/// Makes the first rule read one field of one record type.
+fn rule_reads(app: &mut App, record_name: &str, field_name: &str) {
+    the_rule(app, "total_not_below_zero").form = RuleForm::SingleRecord {
+        record: name(record_name),
+        holds: this_field(record_name, field_name),
+    };
 }
 
 // ---- the proof-method table ----
@@ -1331,6 +1400,98 @@ fn action_breaks() -> Vec<Break> {
             problem: Problem::Undeclared(name("Ghost")),
         },
         Break {
+            what: "an intent that gives a key its target does not declare",
+            change: |app| {
+                let input = [
+                    (name("part"), number(1)),
+                    (name("quantity"), number(1)),
+                    (name("extra"), number(1)),
+                ];
+                close_follows(app, intent_to("AddItem", input.into()));
+            },
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("extra")),
+        },
+        Break {
+            what: "an intent that gives a server-derived key",
+            change: |app| {
+                let input = [(name("part"), number(1)), (name("file"), number(1))];
+                close_follows(app, intent_to("Attach", input.into()));
+            },
+            kind: Kind::Action,
+            problem: Problem::FollowOnGivesServerKey(name("file")),
+        },
+        Break {
+            what: "an intent that leaves out a key its target needs",
+            change: |app| close_follows(app, intent_to("AddItem", [(name("part"), number(1))].into())),
+            kind: Kind::Action,
+            problem: Problem::FollowOnLeavesKeyOut(name("quantity")),
+        },
+        Break {
+            what: "arming a timer with a key its action does not declare",
+            change: |app| {
+                let input = [(name("extra"), number(1))].into();
+                let timer = app_timer(app, "AddItem");
+                close_follows(app, arming(timer, input));
+            },
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("extra")),
+        },
+        Break {
+            what: "arming a timer with a server-derived key",
+            change: |app| {
+                let input = [(name("part"), number(1)), (name("file"), number(1))];
+                let timer = app_timer(app, "Attach");
+                close_follows(app, arming(timer, input.into()));
+            },
+            kind: Kind::Action,
+            problem: Problem::FollowOnGivesServerKey(name("file")),
+        },
+        Break {
+            what: "arming a timer and leaving out a key its action needs",
+            change: |app| {
+                let input = [(name("part"), number(1))].into();
+                let timer = app_timer(app, "AddItem");
+                close_follows(app, arming(timer, input));
+            },
+            kind: Kind::Action,
+            problem: Problem::FollowOnLeavesKeyOut(name("quantity")),
+        },
+        Break {
+            what: "arming a timer of another actor",
+            change: |app| {
+                app.timers.push(Timer {
+                    name: name("other"),
+                    record: name("Customer"),
+                    when: TimerWhen::Cron {
+                        schedule: "0 2 * * *".to_string(),
+                        zone: "UTC".to_string(),
+                    },
+                    fires: name("Greet"),
+                });
+                close_follows(app, arming(name("other"), BTreeMap::new()));
+            },
+            kind: Kind::Action,
+            problem: Problem::OutsideItsActor(name("other")),
+        },
+        Break {
+            what: "a server-derived child field set from a key a caller gives",
+            change: |app| {
+                let child = Target::Child {
+                    record: name("Attachment"),
+                    id: input("part"),
+                };
+                let Effect::Set { on, field, value } = &mut the_action(app, "ChangeItem").effects[0] else {
+                    unreachable!("the fixture's effect sets a field")
+                };
+                *on = child;
+                *field = name("file");
+                *value = input("part");
+            },
+            kind: Kind::Action,
+            problem: Problem::ServerFieldFromCaller(name("file")),
+        },
+        Break {
             what: "an outcome that goes on to another actor's action",
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::OutsideCall {
@@ -1559,6 +1720,81 @@ fn rule_breaks() -> Vec<Break> {
                     record: name("Customer"),
                     holds: this_field("Customer", "nick"),
                 };
+            },
+            kind: Kind::Rule,
+            problem: Problem::RuleReadsFormatText,
+        },
+        Break {
+            what: "a rule that reads format's text spawned into a child",
+            change: |app| {
+                let Effect::Spawn { fields, .. } = &mut the_action(app, "AddItem").effects[0] else {
+                    unreachable!("the fixture's effect is a spawn")
+                };
+                fields.insert(name("quantity"), format_call());
+                rule_reads(app, "Item", "quantity");
+            },
+            kind: Kind::Rule,
+            problem: Problem::RuleReadsFormatText,
+        },
+        Break {
+            what: "a rule that reads format's text set on a child",
+            change: |app| {
+                let Effect::Set { value, .. } = &mut the_action(app, "ChangeItem").effects[0] else {
+                    unreachable!("the fixture's effect sets a field")
+                };
+                *value = format_call();
+                rule_reads(app, "Item", "quantity");
+            },
+            kind: Kind::Rule,
+            problem: Problem::RuleReadsFormatText,
+        },
+        Break {
+            what: "a rule that reads format's text given through an intent",
+            change: |app| {
+                let close = the_action(app, "Close");
+                close.input.keys.push(caller_key("note", Type::Text));
+                close.effects.push(set("code", input("note")));
+                let FollowOn::Intent { input, .. } = &mut the_action(app, "Pay").follow_ons[0] else {
+                    unreachable!("the fixture's first follow-on is an intent")
+                };
+                input.insert(name("note"), format_call());
+                rule_reads(app, "Order", "code");
+            },
+            kind: Kind::Rule,
+            problem: Problem::RuleReadsFormatText,
+        },
+        Break {
+            what: "a rule that reads format's text given through a timer",
+            change: |app| {
+                let remind = the_action(app, "Remind");
+                remind.input.keys.push(caller_key("note", Type::Text));
+                remind.effects.push(set("code", input("note")));
+                let FollowOn::ArmTimer { input, .. } = &mut the_action(app, "Pay").follow_ons[3] else {
+                    unreachable!("the fixture's fourth follow-on arms a timer")
+                };
+                input.insert(name("note"), format_call());
+                rule_reads(app, "Order", "code");
+            },
+            kind: Kind::Rule,
+            problem: Problem::RuleReadsFormatText,
+        },
+        Break {
+            what: "a rule that reads format's text copied against the order of the actions",
+            change: |app| {
+                the_record(app, "Order").fields.push(Field {
+                    initial: Some(Value::Text(String::new())),
+                    ..field("note", Type::Text)
+                });
+                // Each copy's action runs before the action that writes what it copies, so each pass
+                // over the actions gets one link further along.
+                the_action(app, "Attach").effects.push(set("email", format_call()));
+                the_action(app, "Remind")
+                    .effects
+                    .push(set("code", this_field("Order", "email")));
+                the_action(app, "Close")
+                    .effects
+                    .push(set("note", this_field("Order", "code")));
+                rule_reads(app, "Order", "note");
             },
             kind: Kind::Rule,
             problem: Problem::RuleReadsFormatText,
@@ -2026,6 +2262,613 @@ fn each_break_is_refused(broken: &mut Vec<String>) {
     }
 }
 
+// ---- every form, every place ----
+
+fn filler() -> Expr {
+    Expr::Literal(Value::Bool(true))
+}
+
+/// Every form that holds another expression, once for each place it holds one, with `inner` there. A
+/// check that reads a whole expression must find `inner` in each.
+fn nestings(inner: &Expr) -> Vec<(&'static str, Expr)> {
+    let held = || Box::new(inner.clone());
+    let plain = || Box::new(filler());
+    let arm = |variant: &str, bound: Option<&str>, body: Expr| MatchArm {
+        variant: name(variant),
+        bound: bound.map(name),
+        body,
+    };
+    let make_map = |key: Expr, value: Expr| Expr::MakeMap(vec![(filler(), filler()), (key, value)]);
+    let make_match = |on: Box<Expr>, arms: Vec<MatchArm>| Expr::Match { on, arms };
+    let bind = |over: Box<Expr>, body: Box<Expr>| Expr::Bind {
+        op: BindOp::Exists,
+        over,
+        bound: name("each"),
+        body,
+    };
+    let fold = |over: Box<Expr>, start: Box<Expr>, body: Box<Expr>| Expr::Fold {
+        over,
+        start,
+        total: name("total"),
+        bound: name("each"),
+        body,
+    };
+    let make_if = |condition: Box<Expr>, then: Box<Expr>, otherwise: Box<Expr>| Expr::If {
+        condition,
+        then,
+        otherwise,
+    };
+    let with = |of: Box<Expr>, value: Box<Expr>| Expr::With {
+        of,
+        field: name("a"),
+        value,
+    };
+    let put = |map: Box<Expr>, key: Box<Expr>, value: Box<Expr>| Expr::Put { map, key, value };
+    vec![
+        (
+            "a field's record",
+            Expr::Field {
+                of: held(),
+                record: name("Order"),
+                field: name("owner"),
+            },
+        ),
+        (
+            "a stamp's record",
+            Expr::Stamp {
+                of: held(),
+                which: Stamp::Created,
+            },
+        ),
+        ("a unary's operand", Expr::Unary(UnaryOp::Not, held())),
+        (
+            "a binary's first operand",
+            Expr::Binary(BinaryOp::Equal, held(), plain()),
+        ),
+        (
+            "a binary's second operand",
+            Expr::Binary(BinaryOp::Equal, plain(), held()),
+        ),
+        (
+            "a many's later item",
+            Expr::Many(ManyOp::And, vec![filler(), inner.clone()]),
+        ),
+        ("an if's condition", make_if(held(), plain(), plain())),
+        ("an if's first branch", make_if(plain(), held(), plain())),
+        ("an if's other branch", make_if(plain(), plain(), held())),
+        (
+            "a made record's later field",
+            Expr::MakeRecord([(name("a"), filler()), (name("b"), inner.clone())].into()),
+        ),
+        ("a with's record", with(held(), plain())),
+        ("a with's value", with(plain(), held())),
+        ("a made map's later key", make_map(inner.clone(), filler())),
+        ("a made map's later value", make_map(filler(), inner.clone())),
+        ("a put's map", put(held(), plain(), plain())),
+        ("a put's key", put(plain(), held(), plain())),
+        ("a put's value", put(plain(), plain(), held())),
+        (
+            "a variant's payload",
+            Expr::Variant {
+                name: name("A"),
+                payload: Some(held()),
+            },
+        ),
+        ("a match's subject", make_match(held(), vec![arm("A", None, filler())])),
+        (
+            "a match's later arm",
+            make_match(plain(), vec![arm("A", None, filler()), arm("B", None, inner.clone())]),
+        ),
+        (
+            "a match's arm that holds a value",
+            make_match(plain(), vec![arm("A", Some("payload"), inner.clone())]),
+        ),
+        ("a bind's collection", bind(held(), plain())),
+        ("a bind's body", bind(plain(), held())),
+        ("a fold's collection", fold(held(), plain(), plain())),
+        ("a fold's start", fold(plain(), held(), plain())),
+        ("a fold's body", fold(plain(), plain(), held())),
+        (
+            "a format's later value",
+            Expr::Format {
+                template: "{}".to_string(),
+                values: vec![filler(), inner.clone()],
+            },
+        ),
+        (
+            "a cron's moment",
+            Expr::CronNext {
+                timer: name("nightly"),
+                after: held(),
+            },
+        ),
+    ]
+}
+
+/// How many places `nestings` gives this form. A new form does not build until it is added here, which
+/// is the reminder to give it its places there.
+fn places(expr: &Expr) -> usize {
+    match expr {
+        Expr::Literal(_)
+        | Expr::Bound(_)
+        | Expr::This
+        | Expr::Table(_)
+        | Expr::NextTable(_)
+        | Expr::Input(_)
+        | Expr::Context(_)
+        | Expr::CausedBy(_)
+        | Expr::CallerIs(_) => 0,
+        Expr::Field { .. }
+        | Expr::Stamp { .. }
+        | Expr::Unary(..)
+        | Expr::Many(..)
+        | Expr::MakeRecord(_)
+        | Expr::Variant { .. }
+        | Expr::Format { .. }
+        | Expr::CronNext { .. } => 1,
+        Expr::Binary(..) | Expr::With { .. } | Expr::MakeMap(_) | Expr::Bind { .. } => 2,
+        Expr::If { .. } | Expr::Put { .. } | Expr::Match { .. } | Expr::Fold { .. } => 3,
+    }
+}
+
+type Place = (&'static str, fn(&mut App, Expr));
+
+/// Every place an action holds an expression.
+fn action_places() -> Vec<Place> {
+    fn grant(holder: Expr) -> GrantChange {
+        GrantChange {
+            gives: true,
+            holder,
+            what: Grantable::Group(GroupRef(name("staff"))),
+            scope: None,
+            expiry: None,
+            budget: None,
+            paths: OutcomePaths::default(),
+        }
+    }
+    fn send(foreign_id: Option<Expr>, amount: Expr) -> FollowOn {
+        FollowOn::ToOtherApp(AppMessage {
+            alias: name("billing"),
+            action: name("Invoice"),
+            foreign_id,
+            input: [(name("amount"), amount)].into(),
+            paths: OutcomePaths::default(),
+        })
+    }
+    fn message(to: Expr, note: Expr) -> FollowOn {
+        FollowOn::Message {
+            action: name("Greet"),
+            to,
+            input: [(name("note"), note)].into(),
+            paths: OutcomePaths::default(),
+        }
+    }
+    vec![
+        ("a guard", |app, expr| the_action(app, "Pay").guard[0].condition = expr),
+        ("an effect's value", |app, expr| {
+            the_action(app, "Pay").effects.push(set("code", expr));
+        }),
+        ("the child an effect sets", |app, expr| {
+            let Effect::Set { on, .. } = &mut the_action(app, "ChangeItem").effects[0] else {
+                unreachable!("the fixture's effect sets a field")
+            };
+            *on = Target::Child {
+                record: name("Item"),
+                id: expr,
+            };
+        }),
+        ("a spawn's id", |app, expr| {
+            let Effect::Spawn { id, .. } = &mut the_action(app, "AddItem").effects[0] else {
+                unreachable!("the fixture's effect is a spawn")
+            };
+            *id = expr;
+        }),
+        ("a spawn's field", |app, expr| {
+            let Effect::Spawn { fields, .. } = &mut the_action(app, "AddItem").effects[0] else {
+                unreachable!("the fixture's effect is a spawn")
+            };
+            fields.insert(name("quantity"), expr);
+        }),
+        ("an intent's input", |app, expr| {
+            let input = [(name("part"), expr), (name("quantity"), number(1))];
+            close_follows(app, intent_to("AddItem", input.into()));
+        }),
+        ("the child an intent moves", |app, expr| {
+            app.actions.push(action("Hold", "Item", from(&["Held"]), Vec::new()));
+            close_follows(
+                app,
+                FollowOn::Intent {
+                    action: name("Hold"),
+                    on: Target::Child {
+                        record: name("Item"),
+                        id: expr,
+                    },
+                    input: BTreeMap::new(),
+                },
+            );
+        }),
+        ("a message's address", |app, expr| {
+            close_follows(app, message(expr, number(1)))
+        }),
+        ("a message's input", |app, expr| {
+            close_follows(app, message(this_field("Order", "customer"), expr));
+        }),
+        ("a send's foreign id", |app, expr| {
+            close_follows(app, send(Some(expr), number(1)));
+        }),
+        ("a send's input", |app, expr| close_follows(app, send(None, expr))),
+        ("a timer's input", |app, expr| {
+            let input = [(name("part"), expr), (name("quantity"), number(1))];
+            let timer = app_timer(app, "AddItem");
+            close_follows(app, arming(timer, input.into()));
+        }),
+        ("an outside call's request", |app, expr| {
+            let call = FollowOn::OutsideCall {
+                destination: name("payments"),
+                request: expr,
+                paths: OutcomePaths::default(),
+            };
+            close_follows(app, call);
+        }),
+        ("a module call's input", |app, expr| {
+            let call = FollowOn::ModuleCall {
+                module: name("score"),
+                input: expr,
+                paths: OutcomePaths::default(),
+            };
+            close_follows(app, call);
+        }),
+        ("a grant's holder", |app, expr| {
+            close_follows(app, FollowOn::Grant(grant(expr)))
+        }),
+        ("a grant's scope", |app, expr| {
+            let change = GrantChange {
+                scope: Some(expr),
+                ..grant(this_field("Order", "owner"))
+            };
+            close_follows(app, FollowOn::Grant(change));
+        }),
+        ("a grant's expiry", |app, expr| {
+            let change = GrantChange {
+                expiry: Some(expr),
+                ..grant(this_field("Order", "owner"))
+            };
+            close_follows(app, FollowOn::Grant(change));
+        }),
+        ("a grant's budget", |app, expr| {
+            let change = GrantChange {
+                budget: Some(expr),
+                ..grant(this_field("Order", "owner"))
+            };
+            close_follows(app, FollowOn::Grant(change));
+        }),
+    ]
+}
+
+/// Every place a rule holds an expression.
+fn rule_places() -> Vec<Place> {
+    vec![
+        ("a single-record rule", |app, holds| {
+            the_rule(app, "total_not_below_zero").form = RuleForm::SingleRecord {
+                record: name("Order"),
+                holds,
+            };
+        }),
+        ("a cross-record rule", |app, holds| {
+            the_rule(app, "totals_hold").form = RuleForm::CrossRecord { holds };
+        }),
+        ("where a liveness rule starts", |app, when| {
+            the_rule(app, "paid_closes").form = RuleForm::Liveness {
+                when,
+                leads_to: filler(),
+            };
+        }),
+        ("where a liveness rule ends", |app, leads_to| {
+            the_rule(app, "paid_closes").form = RuleForm::Liveness {
+                when: filler(),
+                leads_to,
+            };
+        }),
+        ("a step rule", |app, holds| {
+            the_rule(app, "items_stay").form = RuleForm::Step {
+                record: name("Order"),
+                holds,
+            };
+        }),
+        ("a helper fact", |app, holds| {
+            the_rule(app, "totals_hold").helper_facts.push(HelperFact {
+                name: name("fact"),
+                holds,
+            });
+        }),
+        ("a proof step", |app, claim| {
+            the_rule(app, "totals_hold").proof_steps.push(ProofStep {
+                claim,
+                cites: Vec::new(),
+            });
+        }),
+        ("a leads-to outline", |app, expr| {
+            the_rule(app, "paid_closes").leads_to_outline.push(expr);
+        }),
+    ]
+}
+
+/// The places where a rule is held to one actor or one record, and what it may reach.
+fn actor_rule_places() -> Vec<Place> {
+    vec![
+        ("a single-record rule", |app, holds| {
+            the_rule(app, "total_not_below_zero").form = RuleForm::SingleRecord {
+                record: name("Order"),
+                holds,
+            };
+        }),
+        ("a step rule", |app, holds| {
+            the_rule(app, "items_stay").form = RuleForm::Step {
+                record: name("Order"),
+                holds,
+            };
+        }),
+        ("a step rule's helper fact", |app, holds| {
+            the_rule(app, "items_stay").helper_facts.push(HelperFact {
+                name: name("fact"),
+                holds,
+            });
+        }),
+        ("a step rule's proof step", |app, claim| {
+            the_rule(app, "items_stay").proof_steps.push(ProofStep {
+                claim,
+                cites: Vec::new(),
+            });
+        }),
+    ]
+}
+
+/// Every other place an app holds an expression, with the kind that reads it.
+fn other_places() -> Vec<(&'static str, Kind, fn(&mut App, Expr))> {
+    vec![
+        ("a wait", Kind::Timer, |app, after| {
+            app.timers[0].when = TimerWhen::Wait { after };
+        }),
+        ("a module's constraint", Kind::ModuleContract, |app, holds| {
+            the_contract(app, "score").constraints[0].holds = holds;
+        }),
+        ("a converter's field", Kind::Converter, |app, value| {
+            app.converters[0].fields.insert(name("total"), value);
+        }),
+        ("a policy condition", Kind::Policy, |app, condition| {
+            app.policy.statements[0].condition = Some(condition);
+        }),
+    ]
+}
+
+fn another_actors_table() -> Expr {
+    Expr::Table(name("Customer"))
+}
+
+/// A field of another actor's record, read through a reference this record holds.
+fn another_actors_field() -> Expr {
+    Expr::Field {
+        of: Box::new(this_field("Order", "customer")),
+        record: name("Customer"),
+        field: name("nick"),
+    }
+}
+
+fn outside_actor() -> Problem {
+    Problem::OutsideItsActor(name("Customer"))
+}
+
+/// What only the kernel knows, each by itself and inside each value that holds another.
+fn kernel_values() -> Vec<Value> {
+    let mut values = vec![
+        Value::Principal(a_principal()),
+        Value::User(OpaqueId::new("someone".to_string())),
+        Value::Blob(Blob {
+            hash: vec![1],
+            size: Bytes(1),
+        }),
+        Value::ForeignId {
+            alias: name("billing"),
+            id: OpaqueId::new("far".to_string()),
+        },
+    ];
+    let inside = |held: Value| {
+        vec![
+            Value::List(vec![int(1), held.clone()]),
+            Value::Set([held.clone()].into()),
+            Value::Map([(held.clone(), int(1))].into()),
+            Value::Map([(int(1), held.clone())].into()),
+            Value::Record([(name("a"), held.clone())].into()),
+            Value::Sum {
+                variant: name("A"),
+                payload: Some(Box::new(held)),
+            },
+        ]
+    };
+    let nested: Vec<Value> = values.iter().cloned().flat_map(inside).collect();
+    values.extend(nested);
+    values
+}
+
+fn expect_refusal(what: String, app: &App, kind: Kind, problem: Problem, broken: &mut Vec<String>) {
+    match check_app(app, &CEILINGS) {
+        Ok(()) => broken.push(format!("{what} was admitted")),
+        Err(LoaderRefusal {
+            kind: refused_by,
+            problem: found,
+            ..
+        }) if refused_by == kind && found == problem => {}
+        Err(refusal) => broken.push(format!(
+            "{what} was refused for another reason: {refusal:?}, not {kind:?} {problem:?}"
+        )),
+    }
+}
+
+/// What an app holds in one place, on a fresh whole app.
+fn with_place(place: fn(&mut App, Expr), expr: Expr) -> App {
+    let mut app = whole_app();
+    place(&mut app, expr);
+    app
+}
+
+/// What a check must find wherever it sits. One expression in every place reads every place, and every
+/// form with one expression inside it reads every form, so a read switched off in any of them shows.
+fn every_form_and_place(broken: &mut Vec<String>) {
+    let marker = Expr::Input(name("marker"));
+    let forms = nestings(&marker);
+    for (place, expr) in &forms {
+        if !expr.parts().contains(&&marker) {
+            broken.push(format!("Expr::parts leaves out {place}"));
+        }
+        let same_form = |other: &&(&str, Expr)| std::mem::discriminant(&other.1) == std::mem::discriminant(expr);
+        if forms.iter().filter(same_form).count() != places(expr) {
+            broken.push(format!("nestings does not give every place of the form of {place}"));
+        }
+    }
+
+    let forbidden_literal = || Expr::Literal(Value::Principal(a_principal()));
+    let scan = Kind::PrincipalAndCause;
+    let writes_kernel_value = || Problem::SpecWritesKernelValue;
+    let guard = |app: &mut App, expr: Expr| the_action(app, "Pay").guard[0].condition = expr;
+
+    // The actor rule, the kernel-value scan and format's text, through every form.
+    for (what, outside) in [("a table", another_actors_table()), ("a field", another_actors_field())] {
+        for (place, nested) in nestings(&outside) {
+            let mut app = whole_app();
+            guard(&mut app, nested);
+            let what = format!("a guard that reads another actor's {what} in {place}");
+            expect_refusal(what, &app, Kind::Action, outside_actor(), broken);
+        }
+    }
+    for (place, nested) in nestings(&forbidden_literal()) {
+        let mut app = whole_app();
+        guard(&mut app, nested);
+        let what = format!("a principal written in {place}");
+        expect_refusal(what, &app, scan, writes_kernel_value(), broken);
+    }
+    for (place, nested) in nestings(&format_call()) {
+        let mut app = whole_app();
+        the_action(&mut app, "Pay").effects.push(set("code", nested));
+        rule_reads(&mut app, "Order", "code");
+        let what = format!("a rule that reads a field whose value holds format's text in {place}");
+        expect_refusal(what, &app, Kind::Rule, Problem::RuleReadsFormatText, broken);
+    }
+
+    // A server-derived field, through every form, from a key and from a field a caller reached.
+    for (place, nested) in nestings(&input("part")) {
+        let mut app = whole_app();
+        the_action(&mut app, "AddItem").effects.push(set("owner", nested));
+        let what = format!("a server-derived field set from a caller's key in {place}");
+        let problem = Problem::ServerFieldFromCaller(name("owner"));
+        expect_refusal(what, &app, Kind::Action, problem, broken);
+    }
+    for (place, nested) in nestings(&this_field("Order", "code")) {
+        let mut app = whole_app();
+        the_action(&mut app, "Pay").effects.push(set("owner", nested));
+        let what = format!("a server-derived field set from a caller's field in {place}");
+        let problem = Problem::ServerFieldFromCaller(name("owner"));
+        expect_refusal(what, &app, Kind::Action, problem, broken);
+    }
+    for (place, nested) in nestings(&input("part")) {
+        let mut app = whole_app();
+        let Effect::Spawn { fields, .. } = &mut the_action(&mut app, "Attach").effects[0] else {
+            unreachable!("the fixture's effect is a spawn")
+        };
+        fields.insert(name("file"), nested);
+        let what = format!("a server-derived field spawned from a caller's key in {place}");
+        let problem = Problem::ServerFieldFromCaller(name("file"));
+        expect_refusal(what, &app, Kind::Action, problem, broken);
+    }
+    // What the kernel hands a move may reach one, however deep.
+    let mut app = whole_app();
+    let from_the_kernel = Expr::If {
+        condition: Box::new(filler()),
+        then: Box::new(Expr::Context(Context::ActingFor)),
+        otherwise: Box::new(Expr::Context(Context::Principal)),
+    };
+    the_action(&mut app, "Pay").effects.push(set("owner", from_the_kernel));
+    if let Err(refusal) = check_app(&app, &CEILINGS) {
+        broken.push(format!(
+            "a server-derived field set from the principal was refused: {refusal:?}"
+        ));
+    }
+
+    // Every place in an action.
+    for (place, hold) in action_places() {
+        for (what, outside) in [("table", another_actors_table()), ("field", another_actors_field())] {
+            let what = format!("{place} that reads another actor's {what}");
+            expect_refusal(what, &with_place(hold, outside), Kind::Action, outside_actor(), broken);
+        }
+        let what = format!("a principal written in {place}");
+        expect_refusal(
+            what,
+            &with_place(hold, forbidden_literal()),
+            scan,
+            writes_kernel_value(),
+            broken,
+        );
+    }
+
+    // Every place in a rule.
+    for (place, hold) in rule_places() {
+        let what = format!("{place} that reads what the kernel hands a move");
+        let context = Expr::Context(Context::Now);
+        expect_refusal(
+            what,
+            &with_place(hold, context),
+            Kind::Rule,
+            Problem::ContextOutsideAMove,
+            broken,
+        );
+        let what = format!("{place} that calls the format function");
+        expect_refusal(
+            what,
+            &with_place(hold, format_call()),
+            Kind::Rule,
+            Problem::RuleReadsFormatText,
+            broken,
+        );
+        let what = format!("a principal written in {place}");
+        expect_refusal(
+            what,
+            &with_place(hold, forbidden_literal()),
+            scan,
+            writes_kernel_value(),
+            broken,
+        );
+    }
+    for (place, hold) in actor_rule_places() {
+        for (what, outside) in [("table", another_actors_table()), ("field", another_actors_field())] {
+            let what = format!("{place} that reads another actor's {what}");
+            expect_refusal(what, &with_place(hold, outside), Kind::Rule, outside_actor(), broken);
+        }
+    }
+
+    // Every other place.
+    for (place, kind, hold) in other_places() {
+        for (what, outside) in [("table", another_actors_table()), ("field", another_actors_field())] {
+            let what = format!("{place} that reads another actor's {what}");
+            expect_refusal(what, &with_place(hold, outside), kind, outside_actor(), broken);
+        }
+        let what = format!("a principal written in {place}");
+        expect_refusal(
+            what,
+            &with_place(hold, forbidden_literal()),
+            scan,
+            writes_kernel_value(),
+            broken,
+        );
+    }
+
+    // Every value only the kernel knows, however deep in a literal.
+    for value in kernel_values() {
+        let mut app = whole_app();
+        guard(&mut app, Expr::Literal(value.clone()));
+        let what = format!("a literal that holds what only the kernel knows, {value:?},");
+        expect_refusal(what, &app, scan, writes_kernel_value(), broken);
+    }
+}
+
 // ---- requests ----
 
 fn open_order_schema() -> InputSchema {
@@ -2207,6 +3050,43 @@ fn requests(broken: &mut Vec<String>) {
         broken,
     );
 
+    // A wrongly typed value inside a collection is refused like one at the top.
+    let collections = InputSchema {
+        keys: vec![
+            caller_key("set", Type::Set(Box::new(Type::Int))),
+            caller_key("map", Type::Map(Box::new(Type::Int), Box::new(Type::Int))),
+        ],
+    };
+    let sound = || {
+        vec![
+            ("set".to_string(), Value::Set([int(1)].into())),
+            ("map".to_string(), Value::Map([(int(1), int(1))].into())),
+        ]
+    };
+    if let Err(refusal) = collections.check_request(&sound(), &server()) {
+        broken.push(format!("a sound request of collections was refused: {refusal:?}"));
+    }
+    let mut in_a_set = sound();
+    in_a_set[0].1 = Value::Set([Value::Bool(true)].into());
+    expect_refused(
+        &collections,
+        &in_a_set,
+        &server(),
+        "set",
+        InputRefusalReason::WrongType,
+        broken,
+    );
+    let mut in_a_map = sound();
+    in_a_map[1].1 = Value::Map([(int(1), Value::Bool(true))].into());
+    expect_refused(
+        &collections,
+        &in_a_map,
+        &server(),
+        "map",
+        InputRefusalReason::WrongType,
+        broken,
+    );
+
     // A value nested past the limit is a typed refusal, not a crash.
     let mut deep_type = Type::Int;
     let mut deep_value = int(1);
@@ -2357,6 +3237,27 @@ fn values(broken: &mut Vec<String>) {
         (
             Type::Record([(name("a"), Type::Int)].into()),
             Value::Record([(name("b"), int(1))].into()),
+        ),
+        (
+            Type::Record([(name("a"), Type::Int)].into()),
+            Value::Record([(name("a"), Value::Bool(true))].into()),
+        ),
+        // A wrongly typed value nested in a collection is as wrong as one at the top.
+        (
+            Type::List(Box::new(Type::Int)),
+            Value::List(vec![int(1), Value::Bool(true)]),
+        ),
+        (
+            Type::Set(Box::new(Type::Int)),
+            Value::Set([int(1), Value::Bool(true)].into()),
+        ),
+        (
+            Type::Map(Box::new(Type::Int), Box::new(Type::Int)),
+            Value::Map([(Value::Bool(true), int(1))].into()),
+        ),
+        (
+            Type::Map(Box::new(Type::Int), Box::new(Type::Int)),
+            Value::Map([(int(1), Value::Bool(true))].into()),
         ),
     ];
     for (ty, value) in wrong_shapes {
