@@ -4,7 +4,71 @@ S-LOG-06's kit. Each failure below is the line `temper-v2 dst` printed on a clea
 
 ## The kit as it stands
 
-These are the first failures of the kit as it stands at 9b336fa. Since each commit below, nothing under `scenarios/` or in the scenarios crate has changed but another scenario's own file, and the runs are `temper-v2 dst <names> --seeds 6` on a clean tree, whose results the workspace keeps by commit.
+These are the first failures of the kit as it stands at 6af748bd, the commit that moved its sample machines into the host's sample folder, `scenarios/host/conformance/`. The determinism lint refuses a machine that is not the real one anywhere else, and the entry's scenarios need a machine that asks the seam for one thing at a time, so they stay sample machines. That moved a file every kit scenario shares, and main was merged in just before it, so every line further down this file needed this new one.
+
+The pinned copy keeps these facts, so as the entry says, a kit scenario's first failure is against a patch of the pinned copy with that fact removed, which stands in for red and is also its plant. Each stand-in is one commit, and the commit after it takes it back, so together they change nothing. The runs are `temper-v2 dst <names> --seeds 6` on a clean tree on a workspace, whose results that workspace's clone keeps by commit.
+
+| Commit | The pinned copy without |
+| --- | --- |
+| 580e5d84 | every fact in the table under "The kit at 9b336fa" below, at once, each patch as its commit there gives it, but for the next two rows and a late write's second stand-in (3ca2c99) |
+| 9e0f2a52 | every answered write in every later restore: a restore takes the newest epoch, whether or not it starts with a snapshot |
+| 60be764a | a run's conditions being told: a torn read, a full disk, a slow store and a slow network never count as having bitten |
+
+A restore can choose only one way, and a run's conditions not being told fails every scenario alike, so those two stand alone.
+
+What these lines can say. With every fact gone at once, a run ends at the first rule it breaks, so only 11 of these 42 lines are the scenario's own assertion. The others are the harness's audit or the trace check, often the same rule at the same transition, and they show the scenario runs and fails on an assertion, not that it catches its own fact. Which fact each scenario catches is shown one patch at a time in the tables further down, at the kit's earlier shape, and each of those commits is the patch to start a plant from. A plant has to show it again on the kit as it stands.
+
+scenario=kit_a_run_that_ran_nothing_fails seed=0 commit=60be764abf9b0de3db61fa5da6d85a5eb29bfc08 assertion=a run that did run failed the kit's verdict: under TornReadsAndWrites: no read came back torn: nothing tested
+scenario=kit_all_or_nothing seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 199: under CrashesMidAppend: no instance for a
+scenario=kit_answered_writes_are_in_every_later_restore seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_barrier_tells_adopted_or_cannot_reply seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=under CrashesMidAppend: node 1 stalled past its lease and the other nodes adopted, and the barrier never settled
+scenario=kit_blocked_reply_is_a_typed_unknown seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_cached_snapshot_stays_in_its_epoch seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_drain_hands_actors_on seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=under CrashesMidAppend: node 2 was drained and still holds held-1
+scenario=kit_earlier_epochs_outlast_the_next_first_snapshot seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_failed_timer_run_commits_nothing seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 166: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of a got a reply to "read 1", which only a replaced holder finished
+scenario=kit_full_disk_refuses_writes_and_recovers seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 127: write 2 was answered with every disk full, so it never landed
+scenario=kit_handler_sees_its_holders_earlier_writes seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_holder_replaced_while_unloaded_answers_nothing seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_late_write_is_in_the_first_snapshot seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_lease_state_and_revocation seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=under CrashesMidAppend: node 1 says its lease is Unknown
+scenario=kit_list_reads_one_page seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=under CrashesMidAppend: a page of at most 100 gave 5000 rows
+scenario=kit_lost_node_actors_are_taken_over seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 166: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of pending-loaded got a reply to "read 2", which only a replaced holder finished
+scenario=kit_lost_ownership_signal seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_machine_commits_a_give_ups_outcome seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 262: under CrashesMidAppend: a_reply_comes_only_from_a_current_holder is broken: a caller of journals-give-ups got a reply to "look 1125899906842626", which only a replaced holder finished
+scenario=kit_membership_and_placement seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=under CrashesMidAppend: node 1 counts [] as members, with all of [1, 2, 3] up
+scenario=kit_no_restore_holds_replaced_writes_after_first_snapshot seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_node_task_gets_its_go_ahead seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_one_handler_at_a_time seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 131: under CrashesMidAppend: trace check: Serving is broken: Hold { holder: Holder { node: 1, boot: 1 }, actor: "one-at-a-time", epoch: 1 } started a run with another one open
+scenario=kit_point_in_time_read_and_actor_from_image seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_read_only_reply_over_a_lost_write seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_read_only_reply_waits seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_reads_keep_their_page_cache seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 441: a_reply_comes_only_from_a_current_holder is broken: a caller of cached got a reply to "read 5002", which only a replaced holder finished
+scenario=kit_replaced_holder_keeps_no_reply_or_send seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 940: under CrashesMidAppend: a_reply_comes_only_from_a_current_holder is broken: a caller of a got a reply to "read 11", which only a replaced holder finished
+scenario=kit_restore_is_a_whole_prefix seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_restore_starts_from_a_first_snapshot seed=1 commit=9e0f2a521d2d027285a14e7ca92c959f9fc2b913 assertion=transition 694: under CrashesMidAppend: trace check: G-LOAD is broken: Hold { holder: Holder { node: 3, boot: 1 }, actor: "held-2", epoch: 3 } began as a new actor, and epoch 1 has a stored first file
+scenario=kit_restored_write_still_sends_its_message seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_same_answers_under_every_condition seed=0 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 129: under TornReadsAndWrites: reply 2 not eligible at the start of its passing check
+scenario=kit_send_to_another_apps_actor seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 93: under CrashesMidAppend: trace check: Serving is broken: Hold { holder: Holder { node: 2, boot: 1 }, actor: "app-one/outbox", epoch: 1 } started a run with another one open
+scenario=kit_send_waits_for_its_commit seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_start_hook_finds_its_holder_replaced seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_start_hook_reads_the_pointer_where_it_is_held seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_start_hook_runs_before_an_actor_serves seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 71: under CrashesMidAppend: a handler started for hooked-app/control on node 1 at epoch 1, and no start hook had run
+scenario=kit_task_hears_a_timer_runs_commit seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=under CrashesMidAppend: a timer of held-1 ran and its commit is durable, and the task heard nothing
+scenario=kit_task_hears_each_confirmed_commit seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_timer_give_up_is_recorded seed=3 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=under FullDisk: a timer out of retries is gone, and no record of it can be read
+scenario=kit_timer_is_delivered_while_set seed=0 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 146: under TornReadsAndWrites: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 2", which only a replaced holder finished
+scenario=kit_timer_run_waits_behind_the_fence seed=4 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=transition 158: under SlowStore: a_reply_comes_only_from_a_current_holder is broken: a caller of c got a reply to "read 6", which only a replaced holder finished
+scenario=kit_unload_or_pin seed=1 commit=580e5d84e555bea7efbd8b6256ce454a9c294b0d assertion=under CrashesMidAppend: node 2 pinned held-1 and let it go when it went idle
+
+### For the builder
+
+- Green must be seen before main is merged in. A red and a green with a change to the scenarios crate between them are not the same scenario, so run the seeds on a commit from this line of work and only then pull.
+- These lines cannot count yet for scenarios with a clean result at an older commit in the clone that keeps the results. `red_before` in `tools/temper-v2/src/ledger.rs` takes green as the oldest clean result in history, and a red must come before that green, so a red written after an edit is never seen, though `AGENTS.md` asks for one. That is for the lead to settle.
+
+## The kit at 9b336fa
+
+These were the first failures of the kit at 9b336fa, before its sample machines moved. Since each commit below, nothing under `scenarios/` or in the scenarios crate has changed but another scenario's own file, and the runs are `temper-v2 dst <names> --seeds 6` on a clean tree, whose results the workspace keeps by commit.
 
 The pinned copy keeps these facts, so a scenario for one passes as soon as it is written. As the entry says, a kit scenario's first failure is against a patch of the pinned copy with that fact removed, which stands in for red and is also its plant. Each patch is on this branch, a later commit takes it back, and together they change nothing. `git show <commit>` gives the patch.
 
@@ -88,11 +152,6 @@ At 9b336fa, with no patch at all, these two still fail. Each is against the trac
 
 scenario=kit_failed_timer_run_commits_nothing seed=0 commit=9b336fa0c49d4cf3b9d86f0f9cc8870d430fe3b9 assertion=transition 3833: under TornReadsAndWrites: trace check: S-COMMIT-01 is broken: Hold { holder: Holder { node: 3, boot: 7 }, actor: "c", epoch: 5 }: the database changed with no commit since the last
 scenario=kit_point_in_time_read_and_actor_from_image seed=1 commit=9b336fa0c49d4cf3b9d86f0f9cc8870d430fe3b9 assertion=transition 419: under CrashesMidAppend: trace check: G-RECHECK is broken: a read of restored-to found Some(EpochRecord { owner: None, epoch: 1 }), and the store holds None
-
-### For the builder
-
-- Green must be seen before main is merged in. Main now changes `crates/temper-scenarios/src/main.rs` and its `Cargo.toml`, and a red and a green with a change to the scenarios crate between them are not the same scenario, so run the seeds on a commit from this line of work and only then pull.
-- These lines cannot count yet for the 41 scenarios that have a clean result already. `red_before` in `tools/temper-v2/src/ledger.rs` takes green as the oldest clean result in history, and a red must come before that green, so a red written after an edit is never seen, though `AGENTS.md` asks for one. That is for the lead to settle.
 
 ## Earlier versions of the kit
 
