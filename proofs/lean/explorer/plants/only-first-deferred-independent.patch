@@ -1,8 +1,8 @@
 wrong: only the first deferred move of a run must be independent
-must-break: one_order_keeps_a_violation
+must-break: one_order_keeps_a_violation_counting
 --- a/Explorer/OneOrder.lean
 +++ b/Explorer/OneOrder.lean
-@@ -58,5 +58,5 @@
+@@ -62,5 +62,5 @@
    independent : ∀ state run last, replay sys state run = some last →
      (∀ move ∈ run, tried state move = false) →
 -    ∀ move ∈ run, ∀ other, tried state other = true → Independent sys bad move other
