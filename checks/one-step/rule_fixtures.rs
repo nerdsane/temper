@@ -46,7 +46,7 @@ const EVERY_CAUSE: [Cause; 6] = [
 ];
 const NOW: i128 = 5_000;
 const EARLIER: i128 = 1_000;
-/// What a commit row's holder says of the records it held before these moves.
+/// The action named on the commit row that holds a fixture's records.
 const SEEDED_BY: &str = "SeedRecords";
 
 // ---- writing an app ----
