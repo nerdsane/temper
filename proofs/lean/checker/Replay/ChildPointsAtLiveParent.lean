@@ -44,20 +44,31 @@ def t29 : Term := (.app .or [t23, t28])
 def t30 : Term := (.app .not [t23])
 def t31 : Term := (.app .or [t29, t30])
 def t32 : Term := (.app .or [t22, t29])
-def t33 : Term := (.app .or [t23, t26])
-def t34 : Term := (.app .not [t33])
-def t35 : Term := (.app .or [t23, t26, t34])
-def t36 : Term := (.app .or [t26, t34])
-def t37 : Term := (.app .not [t28])
-def t38 : Term := (.app .not [t27])
-def t39 : Term := (.app .not [t26])
-def t40 : Term := (.app .or [t28, t39, t38])
-def t41 : Term := (.app .or [t25, t28, t38])
-def t42 : Term := (.app .or [t23, t27])
-def t43 : Term := (.app .not [t42])
-def t44 : Term := (.app .or [t23, t27, t43])
-def t45 : Term := (.app .or [t18, t2])
-def t46 : Term := (.bind .forall_ ⟨"c", (.sort "C")⟩ t45)
+def t33 : Term := (.app .list [.true_])
+def t34 : Term := (.app .list [t29])
+def t35 : Term := (.app .list [t21])
+def t36 : Term := (.app .or [t23, t26])
+def t37 : Term := (.app .not [t36])
+def t38 : Term := (.app .or [t23, t26, t37])
+def t39 : Term := (.app .or [t26, t37])
+def t40 : Term := (.app .list [.false_])
+def t41 : Term := (.app .list [t22])
+def t42 : Term := (.app .list [t36])
+def t43 : Term := (.app .not [t28])
+def t44 : Term := (.app .not [t27])
+def t45 : Term := (.app .not [t26])
+def t46 : Term := (.app .or [t28, t45, t44])
+def t47 : Term := (.app .or [t25, t28, t44])
+def t48 : Term := (.app .list [.true_, .true_])
+def t49 : Term := (.app .list [t28, t25])
+def t50 : Term := (.app .or [t23, t27])
+def t51 : Term := (.app .not [t50])
+def t52 : Term := (.app .or [t23, t27, t51])
+def t53 : Term := (.app .list [.true_, .false_])
+def t54 : Term := (.app .list [t27, t22])
+def t55 : Term := (.app .or [t18, t2])
+def t56 : Term := (.bind .forall_ ⟨"c", (.sort "C")⟩ t55)
+def t57 : Term := (.app .list [t50, t56])
 
 def assertions : List Term := [t4, t9, t13]
 
@@ -71,69 +82,57 @@ def proof : List Line := [
   .apply .boolImplElim [] [t0, t16],
   .congUnderBinder .forall_ ⟨"c", (.sort "C")⟩ 6,
   .apply .refl [] [t2],
-  .apply .eqSymmRewrite [] [t1, t5],
+  .apply .eqSymm [] [t1, t5],
   .apply .cong [9] [t7],
-  .apply .cong [10, 8] [t17],
+  .apply .naryCong [10, 8] [t17],
   .apply .iteThenFalse [] [t6, t2],
   .apply .trans [12, 11] [],
-  .apply .refl [] [t0],
-  .apply .cong [14, 13] [t11],
-  .congUnderBinder .forall_ ⟨"c", (.sort "C")⟩ 15,
-  .apply .trans [16, 7] [],
-  .apply .cong [17] [t13],
-  .apply .eqResolve [2, 18] [],
-  .apply .skolemize [19] [],
+  .apply .cong [13] [t11],
+  .congUnderBinder .forall_ ⟨"c", (.sort "C")⟩ 14,
+  .apply .trans [15, 7] [],
+  .apply .cong [16] [t13],
+  .apply .eqResolve [2, 17] [],
+  .apply .skolemize [18] [],
   .apply .boolDoubleNotElim [] [t22],
   .apply .refl [] [t29],
-  .apply .cong [22, 21] [t31],
+  .apply .naryCong [21, 20] [t31],
   .apply .cnfOrNeg [] [t29, (.int (0))],
-  .apply .eqResolve [24, 23] [],
-  .apply .reordering [25] [t32],
-  .apply .resolution [26, 20] [.true_, t29],
-  .apply .reordering [27] [t22],
+  .apply .eqResolve [23, 22] [],
+  .apply .reordering [24] [t32],
+  .apply .chainMResolution [25, 19] [t22, t33, t34],
   .apply .boolImplElim [] [t0, t15],
+  .congUnderBinder .forall_ ⟨"c", (.sort "C")⟩ 27,
+  .apply .cong [10] [t8],
   .congUnderBinder .forall_ ⟨"c", (.sort "C")⟩ 29,
-  .apply .refl [] [t0],
-  .apply .cong [31, 10] [t8],
-  .congUnderBinder .forall_ ⟨"c", (.sort "C")⟩ 32,
-  .apply .trans [33, 30] [],
-  .apply .eqResolve [1, 34] [],
-  .apply .instantiate [35] [t21],
-  .apply .cnfOrPos [] [t33],
-  .apply .reordering [37] [t35],
-  .apply .resolution [38, 28] [.false_, t22],
-  .apply .reordering [39] [t36],
-  .apply .resolution [40, 36] [.false_, t33],
-  .apply .reordering [41] [t26],
+  .apply .trans [30, 28] [],
+  .apply .eqResolve [1, 31] [],
+  .apply .instantiate [32] [t35],
+  .apply .cnfOrPos [] [t36],
+  .apply .reordering [34] [t38],
+  .apply .chainMResolution [35, 26] [t39, t40, t41],
+  .apply .chainMResolution [36, 33] [t26, t40, t42],
   .apply .cnfOrNeg [] [t29, (.int (1))],
-  .apply .resolution [43, 20] [.true_, t29],
-  .apply .reordering [44] [t37],
-  .apply .refl [] [t38],
+  .apply .chainMResolution [38, 19] [t43, t33, t34],
+  .apply .refl [] [t44],
   .apply .boolDoubleNotElim [] [t25],
   .apply .refl [] [t28],
-  .apply .cong [48, 47, 46] [t40],
+  .apply .naryCong [42, 41, 40] [t46],
   .apply .cnfAndNeg [] [t28],
-  .apply .eqResolve [50, 49] [],
-  .apply .reordering [51] [t41],
-  .apply .resolution [52, 45] [.true_, t28],
-  .apply .resolution [53, 42] [.true_, t25],
-  .apply .reordering [54] [t38],
-  .apply .cnfOrPos [] [t42],
-  .apply .reordering [56] [t44],
-  .apply .resolution [57, 55] [.true_, t27],
-  .apply .resolution [58, 28] [.false_, t22],
-  .apply .reordering [59] [t43],
-  .assume t46,
-  .apply .instantiate [5] [t21],
-  .scope t46 62,
-  .apply .processScope [63] [t42, t46],
-  .apply .impliesElim [64] [],
-  .apply .resolution [65, 60] [.true_, t42],
-  .apply .resolution [66, 5] [.false_, t46],
-  .apply .reordering [67] [.false_]]
+  .apply .eqResolve [44, 43] [],
+  .apply .reordering [45] [t47],
+  .apply .chainMResolution [46, 39, 37] [t44, t48, t49],
+  .apply .cnfOrPos [] [t50],
+  .apply .reordering [48] [t52],
+  .apply .chainMResolution [49, 47, 26] [t51, t53, t54],
+  .assume t56,
+  .apply .instantiate [5] [t35],
+  .scope t56 52,
+  .apply .processScope [53] [t50],
+  .apply .impliesElim [54] [],
+  .apply .chainMResolution [55, 50, 5] [.false_, t53, t57]]
 
 /-- The checker accepts cvc5's proof that these assertions can't all hold. -/
-theorem accepted : accepts signature assertions .false_ proof = true := by
+theorem accepted : accepts signature [] assertions .false_ proof = true := by
   decide +kernel
 
 end Checker.Replay.ChildPointsAtLiveParent

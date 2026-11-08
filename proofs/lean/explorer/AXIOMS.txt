@@ -70,6 +70,7 @@
 'Explorer.Examples.wrong_undoing_is_refused_as_a_defect' depends on axioms: [propext]
 'Explorer.Examples.bytes_budget_stops_with_states_to_spare' does not depend on any axioms
 'Explorer.Examples.bytes_budget_can_hide_a_violation' does not depend on any axioms
+'Explorer.Examples.search_finds_this_violation_with_bytes_counted' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Explorer.Examples.states_budget_names_itself' depends on axioms: [propext]
 'Explorer.Examples.start_over_budget_with_nothing_new_is_exhausted' does not depend on any axioms
 'Explorer.Examples.one_before_two_meets_no_all_shortcuts_theorem' depends on axioms: [propext]
