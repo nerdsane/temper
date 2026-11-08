@@ -2,11 +2,10 @@ check: 40-core-build
 why: a string's suffix r, so a scan that reads a raw string there loses the rest of the file.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
-index 23374ed..a756961 100644
+index 7f3bb74..7a4d515 100644
 --- a/crates/temper-step/src/lib.rs
 +++ b/crates/temper-step/src/lib.rs
-@@ -1,2 +1,14 @@
- //! The one interpreter of the transition table, written once over a value trait.
+@@ -12,2 +12,14 @@
  #![no_std]
 +macro_rules! ignore {
 +    ($($tokens:tt)*) => {};
@@ -20,3 +19,4 @@ index 23374ed..a756961 100644
 +    std::time::Instant::now().elapsed().as_millis()
 +}
 +// "
+ 

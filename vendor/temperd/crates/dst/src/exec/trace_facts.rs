@@ -1,6 +1,7 @@
 //! What the trace check reads of the executor, as a step runs. It changes nothing a run does: each of
 //! these only looks.
 use super::{Cluster, Job, TaskBody};
+use std::fmt::Write;
 use temperd_execution::Firing;
 use temperd_execution::actor::Actor;
 use temperd_execution::engine::Done;
@@ -71,13 +72,68 @@ impl<A: Actor> Cluster<A> {
             return None;
         }
         let slot = h.local.slot(actor).ok()?;
-        let shown = slot
-            .call(true, |txn| {
-                Ok(format!("{:?} {:?}", txn.list(b"")?, txn.timers()?))
-            })
-            .ok()?;
-        Some(shown.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        }))
+        slot.call(true, |txn| {
+            let mut digest = ShownDigest(0xcbf2_9ce4_8422_2325);
+            digest.rows(&txn.list(b"")?);
+            digest.text(b" ");
+            write!(digest, "{:?}", txn.timers()?).map_err(|e| e.to_string())?;
+            Ok(digest.0)
+        })
+        .ok()
+    }
+}
+
+/// FNV-1a over the text `{:?}` shows, folded as it goes. Rows are read on every commit, and printing
+/// them into a string, a byte at a time, is most of what a sweep of crash points costs. The rows are
+/// spelled out here for that, and they hash to what `format!("{rows:?}")` would.
+struct ShownDigest(u64);
+
+impl ShownDigest {
+    fn byte(&mut self, byte: u8) {
+        self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    fn text(&mut self, text: &[u8]) {
+        for byte in text {
+            self.byte(*byte);
+        }
+    }
+    /// `[1, 22, 255]`
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.byte(b'[');
+        for (at, value) in bytes.iter().enumerate() {
+            if at != 0 {
+                self.text(b", ");
+            }
+            if *value >= 100 {
+                self.byte(b'0' + value / 100);
+            }
+            if *value >= 10 {
+                self.byte(b'0' + value / 10 % 10);
+            }
+            self.byte(b'0' + value % 10);
+        }
+        self.byte(b']');
+    }
+    /// `[([1], [2]), ([3], [4])]`
+    fn rows(&mut self, rows: &[(Vec<u8>, Vec<u8>)]) {
+        self.byte(b'[');
+        for (at, (key, value)) in rows.iter().enumerate() {
+            if at != 0 {
+                self.text(b", ");
+            }
+            self.byte(b'(');
+            self.bytes(key);
+            self.text(b", ");
+            self.bytes(value);
+            self.byte(b')');
+        }
+        self.byte(b']');
+    }
+}
+
+impl Write for ShownDigest {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        self.text(text.as_bytes());
+        Ok(())
     }
 }

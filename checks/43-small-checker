@@ -3,8 +3,9 @@
 # The Verus proof of the verdict code; then real cvc5 proofs through the translation and the checker, with
 # Ethos and Logos judging what the solver wrote and Z3 giving its opinion of every question accepted, each
 # step of each accepted proof and each schema row; the mutation corpus, all of which the checker must
-# refuse; hand-written proofs, each refused for its own reason, one for each rule's side condition; and a
-# verdict from what those tools really answered. What needs questions from an app's rules says "not yet".
+# refuse; hand-written proofs, each refused for its own reason, one for each rule's side condition; a
+# verdict from what those tools really answered; and its basis, read against C-12's trusted base and what
+# this file says is not yet proven. What needs questions from an app's rules says "not yet".
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-VERIFY-03"]
 # route = "proven"
@@ -118,8 +119,9 @@ number_after() {
 }
 at_least "real proofs were accepted" "$(grep -c 'checker=accepts' "$output")" 17
 at_least "questions got a verdict" "$(grep -c 'verdict-once-explored=' "$output")" 25
-at_least "agent proofs were accepted" "$(grep -c "an agent's proof, accepted" "$output")" 3
-at_least "hand-written proofs were refused" "$(number_after 'hand-written proofs refused, each for its own reason')" 61
+at_least "agent proofs were accepted" "$(grep -c "an agent's proof, accepted" "$output")" 5
+at_least "hand-written proofs were refused" "$(number_after 'hand-written proofs refused, each for its own reason')" 73
+at_least "lemmas were refused as not held" "$(number_after 'lemmas refused as not held')" 2
 at_least "verdicts came from a run" "$(number_after 'verdicts from a run the explorer found')" 2
 at_least "edited steps were refused" "$(number_after 'mutants refused: edited step')" 1242
 at_least "removed facts were refused" "$(number_after 'mutants refused: removed fact')" 2061
@@ -128,3 +130,44 @@ at_least "wrong rule names were refused" "$(number_after 'mutants refused: wrong
 at_least "swapped arguments were refused" "$(number_after 'mutants refused: swapped arguments')" 982
 # A mutant that a rule's own condition refuses is one that reached it, and not one that was only the wrong shape.
 at_least "mutants were refused by a side condition" "$(number_after 'mutants refused because: SideConditionFails')" 1574
+# A judge that stopped answering would raise no objection, so what the judges agreed to has a floor too.
+at_least "questions got Z3's agreement" "$(grep -c 'z3=agrees' "$output")" 17
+at_least "agent proofs got Z3's agreement" "$(grep -c 'z3=Agrees' "$output")" 5
+at_least "steps of proofs were found to follow" \
+    "$(sed -n 's/^each step of each accepted proof: Z3 finds \([0-9]*\) follow.*$/\1/p' "$output")" 1867
+at_least "instances of schema rows were found to follow" \
+    "$(sed -n 's/^schema rows, on fresh variables: Z3 finds \([0-9]*\) of .*$/\1/p' "$output")" 116
+
+# ---- what a verdict says it rests on ----
+# C-12 names what the trusted base holds, so a verdict can't rest on less by leaving a part unsaid.
+spec="${TEMPER_V2_SPEC:-}"
+if [ ! -r "$spec" ]; then
+    echo "small-checker: TEMPER_V2_SPEC does not say where SPEC.md is" >&2
+    exit 2
+fi
+named_by_c12="$(perl -0777 -ne 'print join("\n", split(/, | and /, $1)), "\n" if /written down with a reason for each part, naming (.*?); and a planted defect/s' "$spec")"
+if [ -z "$named_by_c12" ]; then
+    echo "small-checker: SPEC's C-12 does not say what the trusted base names in words this reads" >&2
+    exit 2
+fi
+trusted_base="$(sed -n 's/^trusted base: //p' "$output")"
+while IFS= read -r part; do
+    if ! printf '%s\n' "$trusted_base" | grep -qF -- "$part"; then
+        echo "small-checker: a verdict's trusted base does not name $part, which C-12 lists" >&2
+        exit 1
+    fi
+done <<<"$named_by_c12"
+
+# What C-12 has not yet proven, as a verdict must say it. A line dropped from it is an over-claim unless
+# that part is now proven, so like the promises pin above, this list changes only with Sesh's approval and
+# with the check that now proves the line named in the commit that takes it out.
+not_yet_proven="that the checker's Rust applies exactly the rule table (Verus)
+that the table's rules are sound (Lean)
+the translation from an app to its logic questions
+the step function
+the explorer's search"
+if [ "$(sed -n 's/^not yet proven: //p' "$output")" != "$not_yet_proven" ]; then
+    echo "small-checker: what a verdict says is not yet proven is not what this check lists" >&2
+    sed -n 's/^not yet proven: //p' "$output" >&2
+    exit 1
+fi

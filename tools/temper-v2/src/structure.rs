@@ -293,7 +293,6 @@ pub struct Reads {
 }
 
 /// Runs the given cargo over the workspace and gathers what rustc read, for each crate's directory.
-/// It reads rustc's own dep-info, one file for each thing it compiled.
 pub fn compiler_reads(mut cargo_command: Command, root: &Path) -> Result<HashMap<PathBuf, Reads>> {
     let out = cargo_command
         .args([
@@ -314,8 +313,14 @@ pub fn compiler_reads(mut cargo_command: Command, root: &Path) -> Result<HashMap
             "the workspace did not compile, so nothing says what it reads: {first}"
         ));
     }
+    reads_of_build(&out.stdout, root)
+}
+
+/// What rustc read, from a build's JSON messages. It reads rustc's own dep-info, one file for each
+/// thing it compiled.
+fn reads_of_build(stdout: &[u8], root: &Path) -> Result<HashMap<PathBuf, Reads>> {
     let mut reads: HashMap<PathBuf, Reads> = HashMap::new();
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stdout = String::from_utf8_lossy(stdout);
     for line in stdout.lines().filter(|l| l.contains("compiler-artifact")) {
         let Ok(message) = Json::parse(line) else { continue };
         let manifest = PathBuf::from(message.get("manifest_path").str().unwrap_or_default());
@@ -525,18 +530,96 @@ fn build_with_no_os(root: &Path, core: &BTreeSet<&str>) -> Result<Vec<String>> {
 
 // ---- what must be deterministic ----
 
-/// These whatever class `checks/crates.txt` gives them. Cargo refuses a name that is gone.
+/// These whatever class `checks/crates.txt` gives them.
 const DETERMINISTIC: [&str; 4] = ["temper-kernel", "temper-host", "temper-sim", "temper-scenarios"];
+/// What the linter's driver reads for itself, which is not the crate's doing.
+const DRIVER_VARIABLES: [&str; 2] = ["DETERMINISM_FIX", "DETERMINISM_DRIVER"];
+/// Where the scenarios crate's modules live, by `#[path]`.
+const SCENARIOS_DIR: &str = "scenarios";
 
-/// What the determinism linter reads: those, and every core crate in the workspace.
+/// What the determinism linter reads: those, and every core, kernel and harness crate in the
+/// workspace but one that may touch the OS, whose job that is.
 pub fn deterministic_crates(root: &Path) -> Result<BTreeSet<String>> {
     let classes = Classes::load(root)?;
     let (members, _) = members(root)?;
-    let core = members.iter().filter(|m| classes.class(&m.name) == Some("core"));
-    Ok(core
+    let in_class = |m: &&Member| matches!(classes.class(&m.name), Some("core" | "kernel" | "harness"));
+    let judged = members.iter().filter(in_class).filter(|m| !classes.may(&m.name, "os"));
+    Ok(judged
         .map(|m| m.name.clone())
         .chain(DETERMINISTIC.map(String::from))
         .collect())
+}
+
+/// The crates that are programs, and so may take their arguments and set their exit code.
+pub fn program_crates(root: &Path) -> Result<BTreeSet<String>> {
+    let classes = Classes::load(root)?;
+    let named = classes.crates.keys().filter(|name| classes.may(name, "entry"));
+    Ok(named.cloned().collect())
+}
+
+/// What leaves a crate out of the rules with no failure of its own: a class goes by a crate's name,
+/// so a crate must carry its directory's name, and a core crate or one of those above must be there.
+/// A kernel crate may not be built yet, and `checks/crates.txt` lists it anyway.
+pub fn left_out(root: &Path) -> Result<Vec<String>> {
+    let classes = Classes::load(root)?;
+    let (members, _) = members(root)?;
+    let crates_dir = real_path(&root.join("crates"));
+    let mut broken = Vec::new();
+    for member in members.iter().filter(|m| m.dir.parent() == Some(crates_dir.as_path())) {
+        let dir = member.dir.file_name().unwrap_or_default().to_string_lossy();
+        if dir != member.name {
+            let name = &member.name;
+            broken.push(format!(
+                "crates/{dir} calls itself {name}: a crate's class goes by its name"
+            ));
+        }
+    }
+    let is_core = |name: &&String| classes.class(name) == Some("core");
+    let required = classes.crates.keys().filter(is_core).map(String::as_str);
+    for name in required.chain(DETERMINISTIC).collect::<BTreeSet<&str>>() {
+        if !members.iter().any(|m| m.name == name) {
+            broken.push(format!(
+                "{name} must be deterministic, and no crate in the workspace is called that"
+            ));
+        }
+    }
+    Ok(broken)
+}
+
+/// What these crates read while compiling that they may not, from the messages of a build of them.
+/// A build's bytes must depend on nothing but the tree, and one environment's build must compile
+/// what another's does: a variable can name the toolchain, and a file can be `/proc/self/environ`.
+pub fn reads_beyond(root: &Path, judged: &BTreeSet<String>, stdout: &[u8]) -> Result<Vec<String>> {
+    let classes = Classes::load(root)?;
+    let (members, _) = members(root)?;
+    let scenarios = real_path(&root.join(SCENARIOS_DIR));
+    let reads = reads_of_build(stdout, root)?;
+    let mut broken = Vec::new();
+    for member in members.iter().filter(|m| judged.contains(&m.name)) {
+        let Some(read) = reads.get(&member.dir) else { continue };
+        let is_harness = classes.class(&member.name) == Some("harness");
+        let may_read = |file: &PathBuf| is_harness && file.starts_with(&scenarios);
+        let beyond = Reads {
+            files: read.files.iter().filter(|f| !may_read(f)).cloned().collect(),
+            variables: read
+                .variables
+                .iter()
+                .filter(|v| !DRIVER_VARIABLES.contains(&v.as_str()))
+                .cloned()
+                .collect(),
+        };
+        broken.extend(reads_outside(root, member, &beyond));
+        // What it may read outside its directory must still be Rust.
+        for file in read
+            .files
+            .iter()
+            .filter(|f| may_read(f) && f.extension().is_none_or(|e| e != "rs"))
+        {
+            let shown = file.strip_prefix(root).unwrap_or(file).display();
+            broken.push(format!("{} compiles {shown}, which has no .rs name", member.name));
+        }
+    }
+    Ok(broken)
 }
 
 // ---- crate-graph ----

@@ -68,7 +68,19 @@ without matching unrelated APIs that share a name.
 | `address` | `nondeterministic_pointer_format` | `{:p}` | No replacement |
 | `address` | `nondeterministic_pointer_address_cast` | pointer-to-integer casts | No replacement |
 
-The `determinism` lint group contains every rule. Checks fail on findings and
+The `determinism_strict` lint group is off unless asked for, with
+`--force-warn=determinism_strict`. It is for code that must take nothing from
+the world, and flags what is fine in most programs:
+
+| Rule | What it flags |
+| --- | --- |
+| `nondeterministic_world_access` | files, sockets, processes, threads, the environment, `asm!` and `extern` blocks, by where each is defined |
+| `nondeterministic_program_entry` | a program's arguments and exit code |
+| `nondeterministic_pointer_value` | any value holding a raw pointer or a `NonNull` |
+| `nondeterministic_function_address` | a function pointer printed or hashed |
+| `nondeterministic_conditional_code` | the word `cfg`, `cfg_attr` or `cfg_...` anywhere in a crate's files, as rustc's lexer reads them |
+
+The `determinism` lint group contains every other rule. Checks fail on findings and
 stale `#[expect]` annotations by default:
 
 ```sh

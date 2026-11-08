@@ -4,8 +4,9 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::Refusal;
 use super::table::CheckerId;
-use super::verdict::{Exploration, Facts, RefusedAs, Verdict, verdict_of};
+use super::verdict::{Exploration, Facts, ProofOutcome, RefusedAs, Verdict, verdict_of};
 
 /// What the kernel's proofs, and so every proven verdict, rest on (C-12).
 pub const TRUSTED_BASE: [&str; 11] = [
@@ -89,6 +90,7 @@ pub struct Issued {
     facts: Facts,
     basis: Basis,
     run: Option<String>,
+    refusal: Option<Refusal>,
 }
 
 impl Issued {
@@ -112,24 +114,43 @@ impl Issued {
         self.run.as_deref()
     }
 
+    /// Which command of the proof the checker refused, and why, when its facts say it refused one.
+    pub fn refusal(&self) -> Option<Refusal> {
+        self.refusal
+    }
+
     /// What would fix a refusal.
     pub fn suggested_fix(&self) -> Option<&'static str> {
         suggested_fix(self.verdict())
     }
 }
 
-/// A run was handed in with facts that say the explorer found none, or the other way round. A refusal as
-/// false comes with its run and no other verdict has one, so this is a fault in what called `issue`, and
-/// no verdict.
+/// Evidence handed in with facts that say there is none, or none with facts that say there is. A run goes
+/// with a verdict of false, whose facts say the explorer found it, and no other verdict has one. A
+/// checker's refusal goes with facts that say it refused. So this is a fault in what called `issue`, and no
+/// verdict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RunDoesNotFit;
+pub struct EvidenceDoesNotFit;
 
-/// A rule's verdict, with what it rests on.
-pub fn issue(facts: Facts, basis: Basis, run: Option<String>) -> Result<Issued, RunDoesNotFit> {
-    if matches!(facts.exploration, Exploration::FoundARun) != run.is_some() {
-        return Err(RunDoesNotFit);
+/// A rule's verdict, with what it rests on and the evidence for it.
+pub fn issue(
+    facts: Facts,
+    basis: Basis,
+    run: Option<String>,
+    refusal: Option<Refusal>,
+) -> Result<Issued, EvidenceDoesNotFit> {
+    let found_a_run = matches!(facts.exploration, Exploration::FoundARun);
+    let called_false = verdict_of(&facts) == Verdict::Rejected(RefusedAs::False);
+    let checker_refused = matches!(facts.proof, ProofOutcome::CheckerRefused);
+    if found_a_run != run.is_some() || called_false != run.is_some() || checker_refused != refusal.is_some() {
+        return Err(EvidenceDoesNotFit);
     }
-    Ok(Issued { facts, basis, run })
+    Ok(Issued {
+        facts,
+        basis,
+        run,
+        refusal,
+    })
 }
 
 /// What would fix a refusal of each kind.
