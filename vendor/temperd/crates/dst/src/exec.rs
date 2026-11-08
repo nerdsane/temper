@@ -1939,6 +1939,8 @@ impl<A: Actor> Cluster<A> {
                         .insert((actor.clone(), row.name.clone()), row.clone());
                     self.timer_started(node, &activation, &row, &saved, now_ms)?;
                     self.journal_start_timer(node, &activation.actor, &row);
+                } else {
+                    self.timer_turn(node, &activation);
                 }
             }
         }

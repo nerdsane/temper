@@ -397,6 +397,10 @@ impl<A: Actor> Cluster<A> {
         }
         self.audit_timer_violations()
     }
+    /// A timer run took the timer's turn, whatever it delivered.
+    pub(super) fn timer_turn(&mut self, node: u64, activation: &Activation) {
+        self.turns(node, activation, LastTurn::Timer);
+    }
     /// A timer handler starts, with this row, and these are the node's committed rows.
     pub(super) fn timer_started(
         &mut self,

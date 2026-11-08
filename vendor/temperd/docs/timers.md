@@ -170,9 +170,8 @@ The same person chose the bugs and wrote the tests, so these rates are not an es
 
 ## Limits
 
-- **Step 9 is open:** Messaging does not exist. In the simulator a test step carries each wake, and on real threads a wake loops back inside one node. No real run has crossed nodes, and timers cannot ship before this.
-- **Placement:** on real threads, a woken actor no other node owns loads on the scanner's node, and a wake for an actor another node owns is dropped. In the simulator a test step picks the node.
-- **Giving up:** a give-up deletes the row and records nothing. The plan says it logs.
+- **Step 9:** a wake loops back to the scanner's node first. A woken actor no other node owns loads there, and a wake for an actor another node owns goes to that node as a one-way frame, which a later scan sends again if it is lost. In the simulator a test step carries the first hop.
+- **Giving up:** a timer out of retries keeps its row, marked, until the actor has run `on_give_up`, and a row under `GAVE_UP_PREFIX` names it until the actor forgets it.
 - **Audit:** its turn and mailbox rules read Execution's own view, so those two depend on the code they check.
 - **Real S3:** the bucket here is `MemoryBucket` or a loopback server around it. `crates/s3/tests/real_s3.rs` has not been run.
 - **Other scripts:** `storage_models.py` and `execution_models.py` start TLC with no watcher. They use `subprocess.run(timeout=...)`, which kills `quint` and leaves its Java children running. Their sizes finish within their limits, so this has not happened, but a timeout or a killed caller would leave Java running.
