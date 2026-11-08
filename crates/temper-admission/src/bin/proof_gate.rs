@@ -771,6 +771,70 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
     Ok(report.failures.is_empty())
 }
 
+/// Prints what the checker makes of one proof, the lemmas it cites given first as pairs of a question and
+/// its proof: `accepted`, or `refused <command> <why>`. Lean's checker reads the same text, so the same
+/// proof can go through both (C-12). `@this` stands for the question's hash, as a proof in `refused/` has it.
+fn judge(question: &str, proof: &str, lemmas: &[String]) -> Result<(), CouldNotRun> {
+    let mut held: Vec<(String, Acceptance)> = Vec::new();
+    for pair in lemmas.chunks(2) {
+        let [lemma_question, lemma_proof] = pair else {
+            say("could not run: a lemma's question with no proof");
+            return Err(CouldNotRun);
+        };
+        let lemma_question = read_text(lemma_question)?;
+        let lemma_proof = read_text(lemma_proof)?;
+        let cited: Vec<Lemma<'_>> = held
+            .iter()
+            .map(|(question, accepted)| Lemma { question, accepted })
+            .collect();
+        let accepted = check(&lemma_question, &lemma_proof, &cited).map_err(|refusal| {
+            say(&format!("could not run: a lemma was refused: {refusal:?}"));
+            CouldNotRun
+        })?;
+        held.push((lemma_question, accepted));
+    }
+    let question = read_text(question)?;
+    let proof = read_text(proof)?;
+    let proof = proof.replacen("@this", obligation_of(&question).as_deref().unwrap_or_default(), 1);
+    let cited: Vec<Lemma<'_>> = held
+        .iter()
+        .map(|(question, accepted)| Lemma { question, accepted })
+        .collect();
+    match check(&question, &proof, &cited) {
+        Ok(_) => say("accepted"),
+        Err(refusal) => say(&format!("refused {} {}", refusal.command, reason_word(refusal.why))),
+    }
+    Ok(())
+}
+
+/// Prints a question's proof in the one proof language, as cvc5 writes it and `translate` turns it.
+fn translated_proof(question: &str, options: &[String]) -> Result<(), CouldNotRun> {
+    let options = Options::read(options)?;
+    let tools = Tools {
+        cvc5: options.get("cvc5")?,
+        z3: String::new(),
+        ethos: String::new(),
+        logos: String::new(),
+        calculus: String::new(),
+        scratch: String::new(),
+    };
+    let question = read_text(question)?;
+    let Some(hash) = obligation_of(&question) else {
+        say("could not run: the question can't be read");
+        return Err(CouldNotRun);
+    };
+    let Answer::Unsat { proof } = ask_cvc5(&tools, &question, &options.get("work")?)? else {
+        say("could not run: cvc5 wrote no proof");
+        return Err(CouldNotRun);
+    };
+    let translated = translate(&proof, &hash).map_err(|why| {
+        say(&format!("could not run: the proof can't be translated: {why:?}"));
+        CouldNotRun
+    })?;
+    say(translated.trim_end());
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args = arguments();
     let (passed, line) = match args.split_first() {
@@ -790,8 +854,22 @@ fn main() -> ExitCode {
             say(&table_text());
             (true, "gate: pass")
         }
+        Some((command, [question, proof, lemmas @ ..])) if command == "judge" => {
+            match judge(question, proof, lemmas) {
+                Ok(()) => (true, "gate: pass"),
+                Err(CouldNotRun) => (false, "gate: could-not-run"),
+            }
+        }
+        Some((command, [question, options @ ..])) if command == "translate" => {
+            match translated_proof(question, options) {
+                Ok(()) => (true, "gate: pass"),
+                Err(CouldNotRun) => (false, "gate: could-not-run"),
+            }
+        }
         _ => {
-            say("usage: proof-gate run --name value .. | hash <question> | rule-table");
+            say("usage: proof-gate run --name value .. | hash <question> | rule-table \\
+                 | judge <question> <proof> [<lemma question> <lemma proof>].. \\
+                 | translate <question> --cvc5 <path> --work <units>");
             (false, "gate: could-not-run")
         }
     };
