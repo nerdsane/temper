@@ -1,10 +1,10 @@
 --- a/Translation/Meaning.lean
 +++ b/Translation/Meaning.lean
-@@ -133,7 +133,8 @@
+@@ -179,7 +179,8 @@
    | none => none
    | some before =>
      let view := moveView before move.input move.context
--    if move.action.guard.eval view then some view else none
+-    if move.action.goesThrough view then some view else none
 +    let _ := view
 +    none
  

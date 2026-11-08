@@ -55,7 +55,11 @@ abbrev nowField : Field := ⟨"now", .int⟩
 
 /-- The one closed expression form that guards, effects and rules lower to. `Slot` says what an
 expression may read from, so the type itself stops a rule from reading a move's input and a
-guard from reading another actor's record. -/
+guard from reading another actor's record.
+
+A time and a count of milliseconds are `.int` here. `minusCount` is where a count differs from an integer:
+`Type::Milliseconds` is never below zero, so taking one count from another can stop the move (`Expr.stops`).
+Adding two can't go below zero, so it is `plus`. -/
 inductive Expr (Slot : Type) : ValueType → Type where
   | literal {t : ValueType} (value : t.Value) : Expr Slot t
   | read (slot : Slot) (field : Field) : Expr Slot field.type
@@ -64,6 +68,7 @@ inductive Expr (Slot : Type) : ValueType → Type where
   | atMost (a b : Expr Slot .int) : Expr Slot .bool
   | plus (a b : Expr Slot .int) : Expr Slot .int
   | minus (a b : Expr Slot .int) : Expr Slot .int
+  | minusCount (a b : Expr Slot .int) : Expr Slot .int
   | and (a b : Expr Slot .bool) : Expr Slot .bool
   | or (a b : Expr Slot .bool) : Expr Slot .bool
   | not (a : Expr Slot .bool) : Expr Slot .bool
@@ -108,7 +113,8 @@ inductive Start where
 
 /-- The moves a follow-on's typed outcome goes on to (`OutcomePaths` in `temper-ir`). Each names an action
 of the sender's actor and runs on the sender's record, whichever record the follow-on went to (S-WORK-05,
-S-WORK-09). A path left out means that outcome moves nothing. -/
+S-WORK-09). A path left out means that outcome moves nothing. SPEC's form is an ordered list of candidates
+(S-MODULE-06) and the IR holds one, so this holds one: `Translation.lean`, "Findings". -/
 structure OutcomePaths where
   applied : Option String
   failed : Option String
