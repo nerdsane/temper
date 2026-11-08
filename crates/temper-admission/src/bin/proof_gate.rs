@@ -168,7 +168,13 @@ fn read_manifest(text: &str) -> Result<Manifest, CouldNotRun> {
                 question: question.to_string(),
                 why: why.to_string(),
             }),
-            ["lemma-not-held", proof, question, lemma, reads @ ("its-own-question" | "this-question")] => {
+            [
+                "lemma-not-held",
+                proof,
+                question,
+                lemma,
+                reads @ ("its-own-question" | "this-question"),
+            ] => {
                 not_held_rows.push(NotHeldRow {
                     proof: proof.to_string(),
                     question: question.to_string(),
@@ -739,11 +745,7 @@ fn run_lemmas_not_held(
         if second_opinion(&settings.tools, &question)? != SecondOpinion::Counterexample {
             report.fail(format!("{}: its question should have a model", row.proof));
         }
-        let read_from = if row.read_from_its_own {
-            own_question
-        } else {
-            &question
-        };
+        let read_from = if row.read_from_its_own { own_question } else { &question };
         let cited = [Lemma {
             question: read_from,
             accepted,
@@ -807,7 +809,14 @@ fn run_found_a_run(report: &mut Report, settings: &Settings, rows: &[FoundARunRo
         if issue(facts(Exploration::FoundARun), basis(), None, None).is_ok() {
             report.fail(format!("{}: a verdict of false with no run", row.verdict));
         }
-        if issue(facts(Exploration::NoRunWithinItsBounds), basis(), written_by_hand(), None).is_ok() {
+        if issue(
+            facts(Exploration::NoRunWithinItsBounds),
+            basis(),
+            written_by_hand(),
+            None,
+        )
+        .is_ok()
+        {
             report.fail(format!("{}: a run with facts that say none was found", row.verdict));
         }
         let Ok(issued) = issue(facts(Exploration::FoundARun), basis(), written_by_hand(), None) else {
@@ -933,7 +942,8 @@ fn run_judges_say_no(report: &mut Report, settings: &Settings) -> Result<(), Cou
     if second_opinion(tools, "(assert true)")? != SecondOpinion::Counterexample {
         report.fail("Z3's second opinion finds no counterexample where any model is one".to_string());
     }
-    let unreadable = "(declare-datatype Door ((opened) (closed)))\n(declare-const door Door)\n(assert (is opened door))";
+    let unreadable =
+        "(declare-datatype Door ((opened) (closed)))\n(declare-const door Door)\n(assert (is opened door))";
     if !matches!(second_opinion(tools, unreadable), Err(SolverFailure::NoAnswer)) {
         report.fail("what Z3 can't read passed for its opinion".to_string());
     }
@@ -1018,12 +1028,7 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
             .iter()
             .map(|row| (&row.proof, &row.question))
             .chain(not_held_rows.iter().map(|row| (&row.proof, &row.question)))
-            .flat_map(|(proof, question)| {
-                [
-                    format!("{refused}/{proof}.proof"),
-                    format!("{refused}/{question}.smt2"),
-                ]
-            })
+            .flat_map(|(proof, question)| [format!("{refused}/{proof}.proof"), format!("{refused}/{question}.smt2")])
             .collect(),
     )?;
 
