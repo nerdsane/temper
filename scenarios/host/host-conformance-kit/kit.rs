@@ -1053,7 +1053,7 @@ where
         }
     };
     settle(sim, &[serving], checks, |checks| checks.answered.contains(&answered))?;
-    Ok(checks.answered.contains(&answered).then(|| LateWrite {
+    Ok(checks.answered.contains(&answered).then_some(LateWrite {
         actor: held.actor,
         late,
         serving,
