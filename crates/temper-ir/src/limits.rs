@@ -12,6 +12,9 @@
 //! relation SPEC states between two of them is a `const _: () = assert!(...)` here, so it fails the build.
 
 use crate::errors::LimitReached;
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /// What a limit is counted in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,12 +23,6 @@ pub enum Unit {
     Milliseconds,
     Count,
     Levels,
-}
-
-/// An amount in one unit, which only a limit in that unit can be asked about.
-pub trait Amount: Copy + PartialOrd {
-    const UNIT: Unit;
-    fn get(self) -> u64;
 }
 
 /// A number of bytes.
@@ -43,22 +40,6 @@ pub struct Count(pub u64);
 /// A number of levels of nesting or recursion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Levels(pub u64);
-
-macro_rules! amount {
-    ($name:ident) => {
-        impl Amount for $name {
-            const UNIT: Unit = Unit::$name;
-            fn get(self) -> u64 {
-                self.0
-            }
-        }
-    };
-}
-
-amount!(Bytes);
-amount!(Milliseconds);
-amount!(Count);
-amount!(Levels);
 
 /// Why a limit is what it is. A number with none of these reasons is an invented limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +59,84 @@ pub struct Limit<A> {
     value: A,
     reason: Reason,
 }
+
+/// How many more levels a recursive function may go. Every recursive function in kernel code takes one
+/// and spends it, so that no input can take it past its limit (C-03). It can't be copied or kept after
+/// spending it, so the only levels a recursive call can go on with are those spending it gave.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DepthLeft {
+    limit: Limit<Levels>,
+    left: u64,
+}
+
+impl DepthLeft {
+    //@ /// How many levels are left.
+    //@ pub closed spec fn left(&self) -> nat { self.left as nat }
+
+    /// Spends one level, and gives what is below it, or the typed refusal once no level is left.
+    pub fn deeper(self) -> Result<Below, LimitReached>
+//@ ensures
+    //@     result matches Ok(below) ==> self.left() > 0 && below.left() == self.left() - 1,
+    //@     self.left() > 0 ==> result is Ok,
+    {
+        match self.left.checked_sub(1) {
+            Some(left) => Ok(Below(Self {
+                limit: self.limit,
+                left,
+            })),
+            None => Err(LimitReached {
+                resource: self.limit.resource,
+                unit: Unit::Levels,
+                limit: self.limit.value.0,
+                amount: self.limit.value.0.saturating_add(1),
+                reason: self.limit.reason,
+            }),
+        }
+    }
+}
+
+/// The levels below one call, for as many children as it has.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Below(DepthLeft);
+
+impl Below {
+    //@ /// How many levels each child gets.
+    //@ pub closed spec fn left(&self) -> nat { self.0.left() }
+
+    /// One child's levels.
+    pub const fn child(&self) -> DepthLeft
+//@ ensures result.left() == self.left(),
+    {
+        DepthLeft {
+            limit: self.0.limit,
+            left: self.0.left,
+        }
+    }
+}
+
+//@ } // verus!
+
+/// An amount in one unit, which only a limit in that unit can be asked about.
+pub trait Amount: Copy + PartialOrd {
+    const UNIT: Unit;
+    fn get(self) -> u64;
+}
+
+macro_rules! amount {
+    ($name:ident) => {
+        impl Amount for $name {
+            const UNIT: Unit = Unit::$name;
+            fn get(self) -> u64 {
+                self.0
+            }
+        }
+    };
+}
+
+amount!(Bytes);
+amount!(Milliseconds);
+amount!(Count);
+amount!(Levels);
 
 impl<A: Amount> Limit<A> {
     /// Only an amount has a unit, so `Limit<u64>` can't be made.
@@ -124,49 +183,12 @@ pub const RECURSION: Limit<Levels> = Limit::new(
     Reason::Resource("a thread's default 2 MiB stack, at up to 16 KiB a level"),
 );
 
-/// How many more levels a recursive function may go. Every recursive function in kernel code takes one
-/// and spends it, so that no input can take it past its limit (C-03). It can't be copied or kept after
-/// spending it, so the only levels a recursive call can go on with are those spending it gave.
-#[derive(Debug, PartialEq, Eq)]
-pub struct DepthLeft {
-    limit: Limit<Levels>,
-    left: u64,
-}
-
 impl DepthLeft {
     /// All of a limit's levels, for the outermost call.
     pub const fn of(limit: Limit<Levels>) -> Self {
         Self {
             limit,
             left: limit.value.0,
-        }
-    }
-
-    /// Spends one level, and gives what is below it, or the typed refusal once no level is left.
-    pub fn deeper(self) -> Result<Below, LimitReached> {
-        match self.left.checked_sub(1) {
-            Some(left) => Ok(Below(Self { left, ..self })),
-            None => Err(LimitReached {
-                resource: self.limit.resource,
-                unit: Unit::Levels,
-                limit: self.limit.value.0,
-                amount: self.limit.value.0.saturating_add(1),
-                reason: self.limit.reason,
-            }),
-        }
-    }
-}
-
-/// The levels below one call, for as many children as it has.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Below(DepthLeft);
-
-impl Below {
-    /// One child's levels.
-    pub const fn child(&self) -> DepthLeft {
-        DepthLeft {
-            limit: self.0.limit,
-            left: self.0.left,
         }
     }
 }

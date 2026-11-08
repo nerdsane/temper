@@ -5,6 +5,9 @@ use alloc::vec::Vec;
 
 use crate::kinds::expr::Expr;
 use crate::values::{Name, Type};
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleContract {
@@ -35,3 +38,5 @@ pub struct Constraint {
     pub holds: Expr,
     pub must_never_fail: bool,
 }
+
+//@ } // verus!

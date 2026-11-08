@@ -6,14 +6,14 @@
 //! the library's format function, which the checker treats as opaque.
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::kinds::principal::{CallerKind, Cause};
 use crate::kinds::record::Stamp;
-use crate::values::{Name, Value};
+use crate::sorted::SortedMap;
+use crate::values::{Name, Text, Value};
+//@ use vstd::prelude::*;
 
 /// One expression.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,7 +56,7 @@ pub enum Expr {
         then: Box<Expr>,
         otherwise: Box<Expr>,
     },
-    MakeRecord(BTreeMap<Name, Expr>),
+    MakeRecord(SortedMap<Name, Expr>),
     /// A record value with one field replaced.
     With {
         of: Box<Expr>,
@@ -97,7 +97,7 @@ pub enum Expr {
     /// The library's format function: the only text built from values, and opaque to the checker, so
     /// a rule that reads such text is refused.
     Format {
-        template: String,
+        template: Text,
         values: Vec<Expr>,
     },
     /// A cron timer's next time after a moment: a pure function, opaque like format.
@@ -106,6 +106,11 @@ pub enum Expr {
         after: Box<Expr>,
     },
 }
+
+//@ verus! {
+
+//@ #[verifier::external_type_specification]
+//@ pub struct ExExpr(Expr);
 
 /// What the kernel hands every move. Only the kernel builds these, and rules read none of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,12 +122,8 @@ pub enum Context {
     ActingFor,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MatchArm {
-    pub variant: Name,
-    pub bound: Option<Name>,
-    pub body: Expr,
-}
+//@ #[verifier::external_type_specification]
+//@ pub struct ExMatchArm(MatchArm);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnaryOp {
@@ -191,6 +192,15 @@ pub enum BindOp {
     Exists,
     Filter,
     Transform,
+}
+
+//@ } // verus!
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchArm {
+    pub variant: Name,
+    pub bound: Option<Name>,
+    pub body: Expr,
 }
 
 impl Expr {

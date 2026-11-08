@@ -17,6 +17,9 @@ use crate::errors::LimitReached;
 use crate::kinds::principal::Principal;
 use crate::limits::{DepthLeft, RECURSION};
 use crate::values::{Blob, Name, Time, Type, Value};
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /// The keys one action's input may hold, and no others.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +59,8 @@ pub enum ServerSource {
     /// The hash and size the kernel computed from the bytes it stored.
     StoredBytes,
 }
+
+//@ } // verus!
 
 impl ServerSource {
     /// The type this source's value has, or for the spec's value, the one its key must declare.

@@ -6,55 +6,111 @@
 //! already say a value can be: an id of a record (a reference), an alias-qualified foreign id (S-WORK-06)
 //! and a user, the field a personal field names as its owner; a fourth is the principal, which only the
 //! kernel builds.
+//!
+//! Text is held as its UTF-8 bytes, and maps and sets as sorted lists (`crate::sorted`), since the proof
+//! of the encoding (S-IR-03) can read those and can't build a `String`, or read a `BTreeMap` of values
+//! whose order it does not know.
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
+use core::fmt;
+use core::ops::Deref;
 
+//@ use crate::encoding::{counted, form_less, holds_at, is_utf8};
+use crate::encoding::{Canonical, read_byte, read_bytes, utf8, write_bytes};
 use crate::errors::{InputError, LimitReached};
+use crate::ids::name_text;
+//@ use crate::ids::is_name_text;
 use crate::kinds::principal::Principal;
 use crate::limits::{Bytes, DepthLeft};
+use crate::sorted::{SortedMap, SortedSet};
+//@ use vstd::prelude::*;
 
-/// A bare name an app declares, parsed once where it enters v2 (S-IR-05). The kernel qualifies it with
-/// its tenant and app (S-TENANT-02). Names compare exactly, case included.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Name(String);
+//@ verus! {
 
-impl Name {
-    /// A name is a letter or an underscore, then letters, digits and underscores. A skin's own form of
-    /// a qualified name is lowered to this before it reaches the IR.
-    pub fn parse(text: &str) -> Result<Self, InputError> {
-        let mut chars = text.chars();
-        let starts_well = chars
-            .next()
-            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_');
-        if !starts_well || !chars.all(|rest| rest.is_ascii_alphanumeric() || rest == '_') {
-            return Err(InputError::Malformed {
-                reading: "a declared name",
-            });
-        }
-        Ok(Self(String::from(text)))
+/// Text, as its UTF-8 bytes. `Text::new` takes it from a `&str`, and the decoder checks it.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Text {
+    utf8: Vec<u8>,
+}
+
+impl Text {
+    //@ pub closed spec fn view(&self) -> Seq<u8> { self.utf8@ }
+}
+
+impl Canonical for Text {
+    //@ open spec fn encoded(&self) -> Seq<u8> { counted(self@) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { is_utf8(self@) }
+    //@ open spec fn same(&self, other: &Self) -> bool { self@ == other@ }
+
+    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        write_bytes(self.utf8.as_slice(), out);
+        Ok(())
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
+    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let (bytes, next) = read_bytes(input, at)?;
+        if !utf8(bytes.as_slice()) {
+            return Err(InputError::Malformed { reading: "text" });
+        }
+        Ok((Self { utf8: bytes }, next))
+    }
+}
+
+/// A bare name an app declares, parsed once where it enters v2 (S-IR-05). The kernel qualifies it with
+/// its tenant and app (S-TENANT-02). Names compare exactly, case included. An action's name is no `Name`
+/// but a `crate::ids::ActionName`.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Name {
+    text: Vec<u8>,
+}
+
+impl Name {
+    //@ pub closed spec fn view(&self) -> Seq<u8> { self.text@ }
+}
+
+impl Canonical for Name {
+    //@ open spec fn encoded(&self) -> Seq<u8> { counted(self@) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { is_name_text(self@) }
+    //@ open spec fn same(&self, other: &Self) -> bool { self@ == other@ }
+
+    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        write_bytes(self.text.as_slice(), out);
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let (bytes, next) = read_bytes(input, at)?;
+        let text = name_text(bytes.as_slice(), "a declared name")?;
+        Ok((Self { text }, next))
     }
 }
 
 /// An id no code reads into: it can be stored, compared for equality and sent, and nothing else.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct OpaqueId(String);
+pub struct OpaqueId(Text);
 
 impl OpaqueId {
-    pub fn new(id: String) -> Self {
-        Self(id)
+    //@ pub closed spec fn view(&self) -> Seq<u8> { self.0@ }
+}
+
+impl Canonical for OpaqueId {
+    //@ open spec fn encoded(&self) -> Seq<u8> { counted(self@) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { is_utf8(self@) }
+    //@ open spec fn same(&self, other: &Self) -> bool { self@ == other@ }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        self.0.encode(out, depth)
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
+        //@     implies holds_at(input@, at as int, value.0.encoded()) by {}
+        let (text, next) = Text::decode(input, at, depth)?;
+        Ok((Self(text), next))
     }
 }
 
@@ -64,6 +120,204 @@ impl OpaqueId {
 pub struct Int {
     negative: bool,
     magnitude: Vec<u8>,
+}
+
+impl Int {
+    //@ /// Is this below zero?
+    //@ pub closed spec fn is_below_zero(&self) -> bool { self.negative }
+    //@ /// The magnitude's bytes.
+    //@ pub closed spec fn magnitude_bytes(&self) -> Seq<u8> { self.magnitude@ }
+}
+
+impl Canonical for Int {
+    //@ open spec fn encoded(&self) -> Seq<u8> { self.is_below_zero().encoded() + counted(self.magnitude_bytes()) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool {
+    //@     (self.magnitude_bytes().len() == 0 ==> !self.is_below_zero())
+    //@         && (self.magnitude_bytes().len() > 0 ==> self.magnitude_bytes()[0] != 0)
+    //@ }
+    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@     self.is_below_zero() == other.is_below_zero() && self.magnitude_bytes() == other.magnitude_bytes()
+    //@ }
+
+    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        out.push(if self.negative { 1 } else { 0 });
+        write_bytes(self.magnitude.as_slice(), out);
+        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        //@ broadcast use crate::encoding::lemma_holds_at_both, crate::encoding::lemma_holds_at_tag;
+        let refused = InputError::Malformed { reading: "an integer" };
+        let (sign, n0) = read_byte(input, at)?;
+        //@ proof { crate::encoding::lemma_byte_form(input@, at as int); }
+        let negative = match sign {
+            0 => false,
+            1 => true,
+            _ => return Err(refused),
+        };
+        let (magnitude, n1) = read_bytes(input, n0)?;
+        match magnitude.as_slice().first() {
+            Some(first) => {
+                if *first == 0 {
+                    return Err(refused);
+                }
+            }
+            None => {
+                if negative {
+                    return Err(refused);
+                }
+            }
+        }
+        //@ proof { crate::encoding::lemma_subrange_join(input@, at as int, n0 as int, n1 as int); }
+        Ok((Self { negative, magnitude }, n1))
+    }
+}
+
+/// A moment, as milliseconds since the Unix epoch. The commit's time is "now" for guards and effects.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Time(pub Int);
+
+/// What a blob field holds, both computed by the kernel from the stored bytes (S-IR-06).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Blob {
+    pub hash: Vec<u8>,
+    pub size: Bytes,
+}
+
+//@ #[verifier::external_type_specification]
+//@ pub struct ExType(Type);
+
+//@ #[verifier::external_type_specification]
+//@ pub struct ExValue(Value);
+
+//@ } // verus!
+
+/// The closed set of value types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Type {
+    Bool,
+    Int,
+    Text,
+    Time,
+    /// A count of milliseconds, never below zero.
+    Milliseconds,
+    Blob,
+    Record(SortedMap<Name, Type>),
+    List(Box<Type>),
+    Set(Box<Type>),
+    Map(Box<Type>, Box<Type>),
+    /// Each variant with its payload's type, or none for a payload-free one.
+    Sum(SortedMap<Name, Option<Type>>),
+    /// The id of a record of this declared type: a reference.
+    Id(Name),
+    /// An id in another app, qualified by the alias of its import (S-WORK-06).
+    ForeignId(Name),
+    /// A person, by an opaque id. It grants nothing by itself.
+    User,
+    /// Who a move runs as. Only the kernel builds one (`crate::kinds::principal`).
+    Principal,
+}
+
+/// A value of one of the closed types.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Value {
+    Bool(bool),
+    Int(Int),
+    Text(Text),
+    Time(Time),
+    Milliseconds(Int),
+    Blob(Blob),
+    Record(SortedMap<Name, Value>),
+    List(Vec<Value>),
+    Set(SortedSet<Value>),
+    Map(SortedMap<Value, Value>),
+    Sum { variant: Name, payload: Option<Box<Value>> },
+    Id { record: Name, id: OpaqueId },
+    ForeignId { alias: Name, id: OpaqueId },
+    User(OpaqueId),
+    Principal(Principal),
+}
+
+impl Text {
+    pub fn new(text: &str) -> Self {
+        Self {
+            utf8: text.as_bytes().to_vec(),
+        }
+    }
+
+    /// The text. Every `Text` is UTF-8, as it came from a `&str` or through the decoder's check.
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.utf8).unwrap_or_default()
+    }
+}
+
+impl Deref for Text {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl From<&str> for Text {
+    fn from(text: &str) -> Self {
+        Self::new(text)
+    }
+}
+
+impl From<String> for Text {
+    fn from(text: String) -> Self {
+        Self {
+            utf8: text.into_bytes(),
+        }
+    }
+}
+
+impl fmt::Debug for Text {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), out)
+    }
+}
+
+impl Name {
+    /// A name is a letter or an underscore, then letters, digits and underscores. A skin's own form of
+    /// a qualified name is lowered to this before it reaches the IR.
+    pub fn parse(text: &str) -> Result<Self, InputError> {
+        Ok(Self {
+            text: name_text(text.as_bytes(), "a declared name")?,
+        })
+    }
+
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.text).unwrap_or_default()
+    }
+}
+
+impl From<&crate::ids::ActionName> for Name {
+    /// An action named where any declaration can be, as in a loader's refusal. Both hold the same bytes
+    /// by the same rule, and no text goes through a string operation on the way.
+    fn from(action: &crate::ids::ActionName) -> Self {
+        Self {
+            text: action.text_bytes().to_vec(),
+        }
+    }
+}
+
+impl fmt::Debug for Name {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_tuple("Name").field(&self.as_str()).finish()
+    }
+}
+
+impl OpaqueId {
+    pub fn new(id: String) -> Self {
+        Self(Text::from(id))
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
 }
 
 impl Int {
@@ -136,43 +390,6 @@ impl PartialOrd for Int {
     }
 }
 
-/// A moment, as milliseconds since the Unix epoch. The commit's time is "now" for guards and effects.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Time(pub Int);
-
-/// What a blob field holds, both computed by the kernel from the stored bytes (S-IR-06).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Blob {
-    pub hash: Vec<u8>,
-    pub size: Bytes,
-}
-
-/// The closed set of value types.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Type {
-    Bool,
-    Int,
-    Text,
-    Time,
-    /// A count of milliseconds, never below zero.
-    Milliseconds,
-    Blob,
-    Record(BTreeMap<Name, Type>),
-    List(Box<Type>),
-    Set(Box<Type>),
-    Map(Box<Type>, Box<Type>),
-    /// Each variant with its payload's type, or none for a payload-free one.
-    Sum(BTreeMap<Name, Option<Type>>),
-    /// The id of a record of this declared type: a reference.
-    Id(Name),
-    /// An id in another app, qualified by the alias of its import (S-WORK-06).
-    ForeignId(Name),
-    /// A person, by an opaque id. It grants nothing by itself.
-    User,
-    /// Who a move runs as. Only the kernel builds one (`crate::kinds::principal`).
-    Principal,
-}
-
 impl Type {
     /// The types directly inside this one.
     pub fn parts(&self) -> Vec<&Type> {
@@ -216,26 +433,6 @@ impl Type {
         let is_server_only = |part: &&Type| matches!(part, Type::Blob | Type::Principal);
         self.with_every_part().iter().any(is_server_only)
     }
-}
-
-/// A value of one of the closed types.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Value {
-    Bool(bool),
-    Int(Int),
-    Text(String),
-    Time(Time),
-    Milliseconds(Int),
-    Blob(Blob),
-    Record(BTreeMap<Name, Value>),
-    List(Vec<Value>),
-    Set(BTreeSet<Value>),
-    Map(BTreeMap<Value, Value>),
-    Sum { variant: Name, payload: Option<Box<Value>> },
-    Id { record: Name, id: OpaqueId },
-    ForeignId { alias: Name, id: OpaqueId },
-    User(OpaqueId),
-    Principal(Principal),
 }
 
 impl Value {

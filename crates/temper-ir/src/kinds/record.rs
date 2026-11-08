@@ -1,10 +1,13 @@
 //! Record: typed fields with their marks, one status field, alternate ids, created and updated times,
 //! references, and for a child type, the parent type that owns it (S-IR-04).
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use crate::sorted::SortedMap;
 use crate::values::{Name, Type, Value};
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /// One record type.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +62,8 @@ pub enum Stamp {
     Updated,
 }
 
+//@ } // verus!
+
 /// The names of the times a record exposes.
 pub const STAMP_NAMES: [&str; 2] = ["created", "updated"];
 
@@ -68,7 +73,7 @@ impl Record {
     }
 
     /// The statuses this record type declares, if its status mark names a sum.
-    pub fn statuses(&self) -> Option<&BTreeMap<Name, Option<Type>>> {
+    pub fn statuses(&self) -> Option<&SortedMap<Name, Option<Type>>> {
         match &self.field(&self.status)?.ty {
             Type::Sum(variants) => Some(variants),
             Type::Bool

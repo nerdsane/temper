@@ -5,6 +5,9 @@
 //! showing one can't be read as code. `checks/45-app-input` refuses what would panic instead.
 
 use crate::limits::{Reason, Unit};
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /// An amount past its limit, with the reason written for that limit (C-04).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +28,8 @@ pub enum InputError {
     /// was being read.
     Malformed { reading: &'static str },
 }
+
+//@ } // verus!
 
 impl From<LimitReached> for InputError {
     fn from(reached: LimitReached) -> Self {

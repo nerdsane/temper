@@ -6,9 +6,13 @@
 
 use alloc::vec::Vec;
 
+use crate::ids::ActionName;
 use crate::kinds::expr::Expr;
 use crate::kinds::principal::CallerKind;
 use crate::values::Name;
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Policy {
@@ -62,7 +66,7 @@ pub struct RecordRef(pub Name);
 
 /// A typed reference to a declared action.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ActionRef(pub Name);
+pub struct ActionRef(pub ActionName);
 
 /// A typed reference to a declared group.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,3 +90,5 @@ pub enum Grantable {
     Ownership,
     Approver,
 }
+
+//@ } // verus!

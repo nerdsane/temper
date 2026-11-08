@@ -23,11 +23,11 @@ pub mod record;
 pub mod rule;
 pub mod timer;
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::ids::ActionName;
 use crate::limits::{Bytes, Count};
-use crate::values::Name;
+use crate::values::{Name, Text};
 use action::{Action, Sources};
 use converter::Converter;
 use door::Door;
@@ -37,6 +37,7 @@ use policy::Policy;
 use record::Record;
 use rule::Rule;
 use timer::Timer;
+//@ use vstd::prelude::*;
 
 /// The closed set of kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -119,15 +120,21 @@ impl Kind {
     }
 }
 
+//@ verus! {
+
 /// The sentence a guard or a rule is written with, which the policy sheet shows (S-POLICY-08).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Sentence(pub String);
+pub struct Sentence(pub Text);
+
+//@ } // verus!
 
 impl Sentence {
     pub fn is_blank(&self) -> bool {
         self.0.trim().is_empty()
     }
 }
+
+//@ verus! {
 
 /// One app's IR: a typed list per kind that has declarations, plus its own limits, which add no kind.
 /// Principal and cause have no list, since no app declares one.
@@ -156,12 +163,14 @@ pub enum BundleLimit {
     BlobSize { record: Name, field: Name, size: Bytes },
 }
 
+//@ } // verus!
+
 impl App {
     pub fn record(&self, name: &Name) -> Option<&Record> {
         self.records.iter().find(|record| record.name == *name)
     }
 
-    pub fn action(&self, name: &Name) -> Option<&Action> {
+    pub fn action(&self, name: &ActionName) -> Option<&Action> {
         self.actions.iter().find(|action| action.name == *name)
     }
 

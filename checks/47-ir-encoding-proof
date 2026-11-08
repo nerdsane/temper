@@ -17,24 +17,30 @@ exit 0
 # ---- the program ----
 //! `checks/47-ir-encoding-proof` (S-IR-03).
 //!
-//! In `crates/temper-ir/src` a `//@ ` line or a `/*@ (result: @*/` is a comment to rustc and a line of
-//! proof to Verus. This takes the crate's real files, makes those comments text and nothing else, adds
-//! the theorems at the end of this file, which no plant can touch, and runs Verus with no trust escape
-//! allowed. So what is proved is what ships, as long as a ghost line can't be code. Before running the
-//! verifier this holds ghost lines to that:
+//! In `crates/temper-ir/src` a `//@ ` line is a comment to rustc and a line of proof to Verus. This takes
+//! the crate's real files, makes those comments text, names the result of a signature a ghost clause
+//! follows and changes nothing else, adds the theorems at the end of this file, which no plant can touch,
+//! and runs Verus with no trust escape allowed. So what is proved is what ships, as long as a ghost line
+//! can't be code. Before running the verifier this holds ghost lines to that:
 //!
-//! - A ghost line starts a spec or proof item, a clause, an `assert`, a `proof` block or a `let ghost`,
-//!   which Verus's own mode checker keeps from calling or changing anything real, or it continues one.
+//! - A ghost line starts a spec or proof item, a clause, an `assert`, a `proof` block, a `reveal`, a `let
+//!   ghost` or a `broadcast use`, which Verus's own mode checker keeps from calling or changing anything
+//!   real, or it continues one.
 //! - Nothing in a ghost line lowers the proof: no `assume`, `admit`, axiom or external item, and nothing
 //!   that hides the plain lines after it from the verifier alone, such as an open comment, an open string
 //!   or an attribute. The one external thing is a type's shape, `external_type_specification`, which
-//!   can't state anything.
+//!   can't state anything, and `opaque` only hides what a proof must then ask for.
 //! - Every `impl Canonical` is inside a `verus!` region, so it can't skip the trait's contract. A file
 //!   naming `Canonical` holds no `cfg`, macro definition or include that could show Verus other code.
 //! - Once the IR's values or its `App` exist, they implement `Canonical`, so this proof reaches them.
+//! - The theorems state version 1 of every type that implements `Canonical`, in `pins_of_<type>`: its
+//!   form, what counts as a value and what `same` compares, with every field of a kind named. So a type
+//!   with no pin is refused here. A field a kind gains and its pin leaves out stops Verus reading the
+//!   theorems, which is exit 2 until a pin names it, and a field the encoder leaves out fails the proof.
+//!   A changed tag or field order fails it too, whatever `IR_VERSION` says.
 //!
-//! What this can't see: the theorems pin `same` and `is_value` for the types named below, so a later
-//! type's author could weaken its own and still pass until its name is added here.
+//! Exit 1 is a failed proof or a broken rule. A crate Verus refuses before verifying anything is exit 2,
+//! as a build that fails, since a plant that only stops the verifier reading the crate shows nothing.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -45,19 +51,25 @@ use std::process::{Command, ExitCode, Stdio};
 mod source;
 
 /// What a ghost line can start with, when it starts something.
-const HEADS: [&str; 15] = [
+const HEADS: [&str; 21] = [
     "use vstd::prelude::*;",
     "use crate::",
     "#[verifier::external_type_specification]",
+    "#[verifier::opaque]",
     "pub struct Ex",
     "pub open spec fn ",
+    "pub open(crate) spec fn ",
     "pub closed spec fn ",
     "open spec fn ",
     "closed spec fn ",
     "spec fn ",
     "pub proof fn ",
+    "pub(crate) proof fn ",
+    "pub broadcast proof fn ",
     "proof fn ",
     "proof {",
+    "broadcast use ",
+    "reveal(",
     "assert(",
     "assert forall|",
     "let ghost ",
@@ -83,13 +95,17 @@ const LOWERS_THE_PROOF: [&str; 14] = [
     "\"",
 ];
 /// The attributes a ghost line may hold.
-const ATTRIBUTES: [&str; 2] = ["#[trigger]", "#[verifier::external_type_specification]"];
+const ATTRIBUTES: [&str; 3] = [
+    "#[trigger]",
+    "#[verifier::external_type_specification]",
+    "#[verifier::opaque]",
+];
 /// What could show the verifier other code than a plain build compiles.
 const SHOWS_OTHER_CODE: [&str; 4] = ["cfg", "cfg_attr", "macro_rules", "include"];
 /// The IR's root types: once one exists, the proof must reach it.
 const MUST_BE_ENCODED: [(&str, &str); 2] = [("enum", "Value"), ("struct", "App")];
-/// The inline ghost text that names a function's result, all that rustfmt can't keep on a line of its own.
-const INLINE: [&str; 2] = ["/*@ (result: @*/", "/*@ ) @*/"];
+/// What a signature's line starts with.
+const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -144,6 +160,16 @@ fn prove(source: &Path, target: &Path) -> Result<Vec<String>, String> {
             ));
         }
     }
+    for tokens in &every_token {
+        for impl_for in tokens.windows(3).filter(|w| w[0] == "Canonical" && w[1] == "for") {
+            let name = &impl_for[2];
+            if !THEOREMS.contains(&format!("fn pins_of_{name}(")) && !THEOREMS.contains(&format!("fn pins_of_{name}<")) {
+                broken.push(format!(
+                    "impl Canonical for {name} and no pins_of_{name} in the theorems, so nothing says what version 1 of it is"
+                ));
+            }
+        }
+    }
     if !broken.is_empty() {
         return Ok(broken);
     }
@@ -173,10 +199,11 @@ fn has_pair(tokens: &[String], first: &str, second: &str) -> bool {
     tokens.windows(2).any(|pair| pair[0] == first && pair[1] == second)
 }
 
-/// The ghost text made real, and nothing else changed.
+/// The ghost text made real, and nothing else changed but the result's name.
 fn make_ghost_real(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
     let mut out = String::new();
-    for line in text.lines() {
+    for (at, line) in lines.iter().enumerate() {
         let trimmed = line.trim_start();
         let indent = &line[..line.len() - trimmed.len()];
         match trimmed.strip_prefix("//@") {
@@ -184,14 +211,26 @@ fn make_ghost_real(text: &str) -> String {
                 out.push_str(indent);
                 out.push_str(ghost.strip_prefix(' ').unwrap_or(ghost));
             }
-            None => {
-                let opened = line.replace(INLINE[0], "(result:");
-                out.push_str(&opened.replace(INLINE[1], ")"));
-            }
+            None => out.push_str(&name_the_result(line, lines.get(at + 1).copied())),
         }
         out.push('\n');
     }
     out
+}
+
+/// A signature a ghost clause follows names its result: `-> T` is `-> (result: T)` to the verifier. This
+/// is the one plain text it reads differently, and a plain line can't name anything but the result.
+fn name_the_result(line: &str, next: Option<&str>) -> String {
+    let trimmed = line.trim_start();
+    let is_signature = SIGNATURES.iter().any(|head| trimmed.starts_with(head));
+    let goes_on = !line.trim_end().ends_with(['{', ';', ',']);
+    let clause_follows = next.is_some_and(|following| following.trim_start().starts_with("//@"));
+    match line.rfind("-> ") {
+        Some(arrow) if is_signature && goes_on && clause_follows => {
+            format!("{}-> (result: {})", &line[..arrow], &line[arrow + 3..])
+        }
+        _ => line.to_string(),
+    }
 }
 
 fn judge_file(text: &str, tokens: &[String]) -> Vec<String> {
@@ -243,9 +282,8 @@ fn judge_ghost_lines(text: &str) -> Vec<String> {
     let mut depth = 0_i32;
     for line in text.lines() {
         let trimmed = line.trim_start();
-        let inline = INLINE.iter().fold(line.to_string(), |rest, allowed| rest.replace(allowed, ""));
-        if inline.contains("/*@") {
-            broken.push(format!("inline ghost text other than the result's name: {trimmed}"));
+        if line.contains("/*@") {
+            broken.push(format!("inline ghost text: {trimmed}"));
         }
         let Some(ghost) = trimmed.strip_prefix("//@") else {
             if depth != 0 {
@@ -296,10 +334,11 @@ fn judge_ghost_lines(text: &str) -> Vec<String> {
     broken
 }
 
-/// Runs the verifier. A failed proof is exit 1, and only a verifier that could not finish is exit 2.
+/// Runs the verifier. A failed proof is exit 1, and a verifier that could not finish, or that refused the
+/// crate before verifying anything, is exit 2.
 fn run_verus(crate_root: &Path, dir: &Path) -> Result<Vec<String>, String> {
     let verus = Command::new("timeout")
-        .args(["900", "verus", "--no-cheating", "--num-threads", "2", "--crate-type=lib"])
+        .args(["900", "verus", "--no-cheating", "--num-threads", "2", "--rlimit", "40", "--crate-type=lib"])
         .arg(crate_root)
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -321,14 +360,12 @@ fn run_verus(crate_root: &Path, dir: &Path) -> Result<Vec<String>, String> {
         },
         Some(124 | 125 | 126 | 127 | 137) | None => Err(format!("verus could not finish: {:?}", verus.status)),
         Some(_) => {
-            let mut broken: Vec<String> = all
-                .lines()
-                .filter(|line| line.starts_with("error"))
-                .take(40)
-                .map(str::to_string)
-                .collect();
-            broken.push(result.unwrap_or("verus refused the proof before verifying").to_string());
-            Ok(broken)
+            let errors = all.lines().filter(|line| line.starts_with("error")).take(40);
+            let errors: Vec<String> = errors.map(str::to_string).collect();
+            match result {
+                Some(line) => Ok(errors.into_iter().chain([line.to_string()]).collect()),
+                None => Err(format!("verus refused the crate before verifying: {}", errors.join("; "))),
+            }
         }
     }
 }
@@ -337,41 +374,71 @@ fn run_verus(crate_root: &Path, dir: &Path) -> Result<Vec<String>, String> {
 const THEOREMS: &str = r#"
 pub mod encoding_theorems {
     extern crate alloc;
+    use alloc::boxed::Box;
     use alloc::vec::Vec;
     use vstd::prelude::*;
-    use crate::encoding::{Canonical, IR_VERSION, from_ir_bytes, highest_first, to_ir_bytes};
-    use crate::ids::{ActionName, KernelEvent, is_action_name, starts_a_name};
+    use crate::encoding::expr::*;
+    use crate::encoding::fields::*;
+    use crate::encoding::values::*;
+    use crate::encoding::*;
+    use crate::errors::InputError;
+    use crate::ids::*;
+    use crate::kinds::action::*;
+    use crate::kinds::converter::*;
+    use crate::kinds::door::*;
+    use crate::kinds::expr::*;
+    use crate::kinds::message::*;
+    use crate::kinds::module::*;
+    use crate::kinds::policy::*;
+    use crate::kinds::principal::*;
+    use crate::kinds::record::*;
+    use crate::kinds::rule::*;
+    use crate::kinds::timer::*;
+    use crate::kinds::{App, BundleLimit, Sentence};
+    use crate::limits::{Bytes, Count, DepthLeft, Milliseconds};
+    use crate::schema::*;
+    use crate::sorted::*;
+    use crate::values::*;
 
     verus! {
 
     /// Decoding the encoding of any IR value gives back exactly that value.
-    fn decoding_the_encoding_gives_back_the_value<T: Canonical>(value: &T)
-        requires value.is_value(),
+    fn decoding_the_encoding_gives_back_the_value<T: Canonical>(value: &T, one: DepthLeft, two: DepthLeft)
+        requires value.is_value(one.left()), two.left() == one.left(),
     {
-        let bytes = to_ir_bytes(value);
-        let decoded = from_ir_bytes::<T>(bytes.as_slice());
-        assert(decoded matches Ok(found) && found.same(value));
+        match to_ir_bytes(value, one) {
+            Ok(bytes) => {
+                let decoded = from_ir_bytes::<T>(bytes.as_slice(), two);
+                assert(decoded matches Ok(found) && found.same(value));
+            }
+            Err(_) => assert(false),
+        }
     }
 
     /// Bytes that are not the canonical encoding of what they decode to are refused.
-    fn what_decodes_is_the_canonical_encoding<T: Canonical>(bytes: &[u8]) {
-        if let Ok(value) = from_ir_bytes::<T>(bytes) {
-            let again = to_ir_bytes(&value);
-            assert(again.view() == bytes@);
+    fn what_decodes_is_the_canonical_encoding<T: Canonical>(bytes: &[u8], one: DepthLeft, two: DepthLeft)
+        requires two.left() == one.left(),
+    {
+        if let Ok(value) = from_ir_bytes::<T>(bytes, one) {
+            match to_ir_bytes(&value, two) {
+                Ok(again) => assert(again.view() == bytes@),
+                Err(_) => assert(false),
+            }
         }
     }
 
     /// The version is the first thing in what gets hashed.
-    fn the_version_comes_first<T: Canonical>(value: &T) {
-        let bytes = to_ir_bytes(value);
-        assert(bytes.view().subrange(0, 8) =~= highest_first(IR_VERSION.0));
+    fn the_version_comes_first<T: Canonical>(value: &T, depth: DepthLeft) {
+        if let Ok(bytes) = to_ir_bytes(value, depth) {
+            assert(bytes.view().subrange(0, 8) =~= highest_first(IR_VERSION.0));
+        }
     }
 
     /// Bytes of another version are refused.
-    fn another_version_is_refused<T: Canonical>(bytes: &[u8])
+    fn another_version_is_refused<T: Canonical>(bytes: &[u8], depth: DepthLeft)
         requires 8 <= bytes@.len(), bytes@.subrange(0, 8) != highest_first(IR_VERSION.0),
     {
-        let decoded = from_ir_bytes::<T>(bytes);
+        let decoded = from_ir_bytes::<T>(bytes, depth);
         assert(decoded is Err) by {
             if decoded is Ok {
                 assert((highest_first(IR_VERSION.0) + decoded->Ok_0.encoded()).subrange(0, 8)
@@ -380,53 +447,1419 @@ pub mod encoding_theorems {
         }
     }
 
-    /// `same` says each type's whole content is equal, so a type can't call two values one.
-    proof fn same_means_all_of_it()
-        ensures
-            forall|one: u8, other: u8| one.same(&other) ==> one == other,
-            forall|one: u64, other: u64| one.same(&other) ==> one == other,
-            forall|one: Vec<u8>, other: Vec<u8>| one.same(&other) ==> one@ == other@,
-            forall|one: ActionName, other: ActionName| one.same(&other) ==> one@ == other@,
-            forall|one: KernelEvent, other: KernelEvent| one.same(&other) ==> one == other,
+    // ---- what version 1 is ----
+    //
+    // A form written here can't change while the version stands: a new form takes a new `IR_VERSION`, and a
+    // new version adds its own forms here. Each kind is named with all its fields, so a field added to a kind
+    // and left out here stops Verus reading this at all, and one left out of the encoder fails the proof.
+
+    /// This file states version 1.
+    proof fn the_version_is_one()
+        ensures IR_VERSION.0 == 1,
     {
     }
 
-    /// Every value of these types is an IR value, so the round trip above says something of each.
-    proof fn is_value_leaves_none_out()
+    proof fn pins_of_the_small_forms()
         ensures
-            forall|value: u8| value.is_value(),
-            forall|value: u64| value.is_value(),
-            forall|value: Vec<u8>| value.is_value(),
-            forall|value: KernelEvent| value.is_value(),
-            forall|value: ActionName| is_action_name(value@) ==> value.is_value(),
+            forall|value: u64| #[trigger] highest_first(value) == seq![
+                (value >> 56u64) as u8, (value >> 48u64) as u8, (value >> 40u64) as u8, (value >> 32u64) as u8,
+                (value >> 24u64) as u8, (value >> 16u64) as u8, (value >> 8u64) as u8, value as u8,
+            ],
+            forall|bytes: Seq<u8>| #[trigger] counted(bytes) == highest_first(bytes.len() as u64) + bytes,
+            joined(Seq::<Seq<u8>>::empty()) == Seq::<u8>::empty(),
+            forall|parts: Seq<Seq<u8>>| parts.len() > 0 ==> #[trigger] joined(parts) == joined(parts.drop_last()) + parts.last(),
+            forall|one: Seq<u8>, two: Seq<u8>| #[trigger] form_less(one, two) == less_from(one, two, 0),
+            forall|one: Seq<u8>, two: Seq<u8>, from: int| #[trigger] less_from(one, two, from) == if from >= one.len() {
+                from < two.len()
+            } else if from >= two.len() {
+                false
+            } else if one[from] != two[from] {
+                one[from] < two[from]
+            } else {
+                less_from(one, two, from + 1)
+            },
+    {
+    }
+
+    /// The set of names and the set of texts.
+    proof fn pins_of_the_rules_of_text()
+        ensures
+            forall|text: Seq<u8>| #[trigger] is_utf8(text) == utf8_from(text, 0),
+            forall|text: Seq<u8>, at: int| #[trigger] utf8_from(text, at) == if at >= text.len() {
+                true
+            } else {
+                character_at(text, at) > 0 && utf8_from(text, at + character_at(text, at))
+            },
+            forall|text: Seq<u8>, at: int| #[trigger] character_at(text, at) == {
+                let left = text.len() - at;
+                let goes_on_at = |i: int| 0x80 <= text[i] <= 0xbf;
+                if left <= 0 {
+                    0int
+                } else if text[at] <= 0x7f {
+                    1
+                } else if 0xc2 <= text[at] <= 0xdf {
+                    if left >= 2 && goes_on_at(at + 1) { 2 } else { 0 }
+                } else if 0xe0 <= text[at] <= 0xef {
+                    let low: u8 = if text[at] == 0xe0 { 0xa0 } else { 0x80 };
+                    let high: u8 = if text[at] == 0xed { 0x9f } else { 0xbf };
+                    if left >= 3 && low <= text[at + 1] <= high && goes_on_at(at + 2) { 3 } else { 0 }
+                } else if 0xf0 <= text[at] <= 0xf4 {
+                    let low: u8 = if text[at] == 0xf0 { 0x90 } else { 0x80 };
+                    let high: u8 = if text[at] == 0xf4 { 0x8f } else { 0xbf };
+                    if left >= 4 && low <= text[at + 1] <= high && goes_on_at(at + 2) && goes_on_at(at + 3) { 4 } else { 0 }
+                } else {
+                    0
+                }
+            },
+            forall|text: Seq<u8>| #[trigger] is_name_text(text) == (text.len() > 0
+                && ((b'a' <= text[0] <= b'z') || (b'A' <= text[0] <= b'Z') || text[0] == b'_')
+                && forall|i: int| 0 <= i < text.len() ==> #[trigger] starts_a_name(text[i]) || (b'0' <= text[i] <= b'9')),
+            forall|byte: u8| #[trigger] starts_a_name(byte) == ((b'a' <= byte <= b'z') || (b'A' <= byte <= b'Z') || byte == b'_'),
+    {
+    }
+
+    proof fn pins_of_u8()
+        ensures
+            forall|one: u8| #[trigger] one.encoded() == seq![one],
+            forall|one: u8, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: u8, other: u8| #[trigger] one.same(&other) == (one == other),
+    {
+    }
+
+    proof fn pins_of_bool()
+        ensures
+            forall|one: bool| #[trigger] one.encoded() == if one { seq![1u8] } else { seq![0u8] },
+            forall|one: bool, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: bool, other: bool| #[trigger] one.same(&other) == (one == other),
+    {
+    }
+
+    proof fn pins_of_u16()
+        ensures
+            forall|one: u16| #[trigger] one.encoded() == seq![(one >> 8u16) as u8, one as u8],
+            forall|one: u16, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: u16, other: u16| #[trigger] one.same(&other) == (one == other),
+    {
+    }
+
+    proof fn pins_of_u64()
+        ensures
+            forall|one: u64| #[trigger] one.encoded() == highest_first(one),
+            forall|one: u64, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: u64, other: u64| #[trigger] one.same(&other) == (one == other),
+    {
+    }
+
+    proof fn pins_of_Vec<T: Canonical>()
+        ensures
+            forall|one: Vec<T>| #[trigger] one.encoded() == highest_first(one@.len() as u64) + joined(Seq::new(one@.len(), |i: int| one@[i].encoded())),
+            forall|one: Vec<T>, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && forall|i: int| 0 <= i < one@.len() ==> #[trigger] one@[i].is_value((levels - 1) as nat)),
+            forall|one: Vec<T>, other: Vec<T>| #[trigger] one.same(&other) == (one@.len() == other@.len() && forall|i: int| 0 <= i < one@.len() ==> #[trigger] one@[i].same(&other@[i])),
+    {
+    }
+
+    proof fn pins_of_Option<T: Canonical>()
+        ensures
+            forall|one: Option<T>| #[trigger] one.encoded() == match one { None => seq![0u8], Some(item) => seq![1u8] + item.encoded() },
+            forall|one: Option<T>, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { None => true, Some(item) => item.is_value((levels - 1) as nat) }),
+            forall|one: Option<T>, other: Option<T>| #[trigger] one.same(&other) == match (one, other) { (None, None) => true, (Some(a), Some(b)) => a.same(&b), _ => false },
+    {
+    }
+
+    proof fn pins_of_SortedMap<K: Canonical, V: Canonical>()
+        ensures
+            forall|one: SortedMap<K, V>| #[trigger] one.encoded() == highest_first(one.entries@.len() as u64) + joined(Seq::new(one.entries@.len(), |i: int| one.entries@[i].0.encoded() + one.entries@[i].1.encoded())),
+            forall|one: SortedMap<K, V>, levels: nat| #[trigger] one.is_value(levels) == (levels > 0
+                && (forall|i: int| #![trigger one.entries@[i]] 0 < i < one.entries@.len() ==> form_less(one.entries@[i - 1].0.encoded(), one.entries@[i].0.encoded()))
+                && forall|i: int| #![trigger one.entries@[i]] 0 <= i < one.entries@.len() ==> one.entries@[i].0.is_value((levels - 1) as nat) && one.entries@[i].1.is_value((levels - 1) as nat)),
+            forall|one: SortedMap<K, V>, other: SortedMap<K, V>| #[trigger] one.same(&other) == (one.entries@.len() == other.entries@.len()
+                && forall|i: int| #![trigger one.entries@[i]] 0 <= i < one.entries@.len() ==> one.entries@[i].0.same(&other.entries@[i].0) && one.entries@[i].1.same(&other.entries@[i].1)),
+    {
+    }
+
+    proof fn pins_of_Text()
+        ensures
+            forall|one: Text| #[trigger] one.encoded() == counted(one@),
+            forall|one: Text, levels: nat| #[trigger] one.is_value(levels) == is_utf8(one@),
+            forall|one: Text, other: Text| #[trigger] one.same(&other) == (one@ == other@),
+    {
+    }
+
+    proof fn pins_of_Name()
+        ensures
+            forall|one: Name| #[trigger] one.encoded() == counted(one@),
+            forall|one: Name, levels: nat| #[trigger] one.is_value(levels) == is_name_text(one@),
+            forall|one: Name, other: Name| #[trigger] one.same(&other) == (one@ == other@),
+    {
+    }
+
+    proof fn pins_of_ActionName()
+        ensures
+            forall|one: ActionName| #[trigger] one.encoded() == counted(one@),
+            forall|one: ActionName, levels: nat| #[trigger] one.is_value(levels) == is_name_text(one@),
+            forall|one: ActionName, other: ActionName| #[trigger] one.same(&other) == (one@ == other@),
+    {
+    }
+
+    proof fn pins_of_OpaqueId()
+        ensures
+            forall|one: OpaqueId| #[trigger] one.encoded() == counted(one@),
+            forall|one: OpaqueId, levels: nat| #[trigger] one.is_value(levels) == is_utf8(one@),
+            forall|one: OpaqueId, other: OpaqueId| #[trigger] one.same(&other) == (one@ == other@),
+    {
+    }
+
+    proof fn pins_of_Int()
+        ensures
+            forall|one: Int| #[trigger] one.encoded() == (if one.is_below_zero() { seq![1u8] } else { seq![0u8] }) + counted(one.magnitude_bytes()),
+            forall|one: Int, levels: nat| #[trigger] one.is_value(levels) == ((one.magnitude_bytes().len() == 0 ==> !one.is_below_zero())
+                && (one.magnitude_bytes().len() > 0 ==> one.magnitude_bytes()[0] != 0)),
+            forall|one: Int, other: Int| #[trigger] one.same(&other) == (one.is_below_zero() == other.is_below_zero() && one.magnitude_bytes() == other.magnitude_bytes()),
+    {
+    }
+
+    proof fn pins_of_Principal()
+        ensures
+            forall|one: Principal| #[trigger] one.encoded() == one.caller_kind().encoded() + one.caller_id().encoded() + one.caller_acts_for().encoded(),
+            forall|one: Principal, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && one.caller_kind().is_value((levels - 1) as nat)
+                && one.caller_id().is_value((levels - 1) as nat) && one.caller_acts_for().is_value((levels - 1) as nat)),
+            forall|one: Principal, other: Principal| #[trigger] one.same(&other) == (one.caller_kind().same(&other.caller_kind()) && one.caller_id().same(&other.caller_id())
+                && one.caller_acts_for().same(&other.caller_acts_for())),
+    {
+    }
+
+    proof fn pins_of_KernelEvent()
+        ensures
+            forall|one: KernelEvent| #[trigger] one.encoded() == match one { KernelEvent::Deleted => seq![0u8] },
+            forall|one: KernelEvent, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: KernelEvent, other: KernelEvent| #[trigger] one.same(&other) == (one == other),
     {
     }
 
     /// What parses is a value, and a name holds no separator.
     fn a_parsed_name_is_a_value(text: &[u8])
-        requires is_action_name(text@),
+        requires is_name_text(text@),
     {
         let parsed = ActionName::parse(text);
-        assert(parsed matches Ok(name) && name.is_value() && name@ == text@);
+        assert(parsed matches Ok(name) && name.is_value(0) && name@ == text@);
     }
 
     proof fn the_name_rule()
         ensures
-            is_action_name(seq![b'o', b'k']),
-            !is_action_name(seq![]),
-            !is_action_name(seq![b'1']),
-            !is_action_name(seq![b'a', b'.', b'b']),
-            !is_action_name(seq![b'a', b':', b'b']),
-            !is_action_name(seq![b'a', b'/', b'b']),
+            is_name_text(seq![b'o', b'k']),
+            !is_name_text(seq![]),
+            !is_name_text(seq![b'1']),
+            !is_name_text(seq![b'a', b'.', b'b']),
+            !is_name_text(seq![b'a', b':', b'b']),
+            !is_name_text(seq![b'a', b'/', b'b']),
     {
-        assert(!is_action_name(seq![b'a', b'.', b'b'])) by { assert(seq![b'a', b'.', b'b'][1] == b'.'); }
-        assert(!is_action_name(seq![b'a', b':', b'b'])) by { assert(seq![b'a', b':', b'b'][1] == b':'); }
-        assert(!is_action_name(seq![b'a', b'/', b'b'])) by { assert(seq![b'a', b'/', b'b'][1] == b'/'); }
+        assert(!is_name_text(seq![b'a', b'.', b'b'])) by { assert(seq![b'a', b'.', b'b'][1] == b'.'); }
+        assert(!is_name_text(seq![b'a', b':', b'b'])) by { assert(seq![b'a', b':', b'b'][1] == b':'); }
+        assert(!is_name_text(seq![b'a', b'/', b'b'])) by { assert(seq![b'a', b'/', b'b'][1] == b'/'); }
         let ok = seq![b'o', b'k'];
         assert forall|i: int| 0 <= i < ok.len() implies starts_a_name(#[trigger] ok[i]) || (b'0' <= ok[i] <= b'9') by {
             assert(i == 0 || i == 1);
         }
     }
+
+    // ---- version 1 of each kind: its fields in order, and each sum's tags ----
+
+    proof fn pins_of_Sentence()
+        ensures
+            forall|one: Sentence| #[trigger] one.encoded() == match one { Sentence(p0) => p0.encoded() },
+            forall|one: Sentence, levels: nat| #[trigger] one.is_value(levels) == match one { Sentence(p0) => levels > 0 && p0.is_value((levels - 1) as nat) },
+            forall|one: Sentence, other: Sentence| #[trigger] one.same(&other) == match (one, other) { (Sentence(p0), Sentence(p0_b)) => p0.same(&p0_b) },
+    {
+    }
+
+    proof fn pins_of_Bytes()
+        ensures
+            forall|one: Bytes| #[trigger] one.encoded() == match one { Bytes(p0) => p0.encoded() },
+            forall|one: Bytes, levels: nat| #[trigger] one.is_value(levels) == match one { Bytes(p0) => levels > 0 && p0.is_value((levels - 1) as nat) },
+            forall|one: Bytes, other: Bytes| #[trigger] one.same(&other) == match (one, other) { (Bytes(p0), Bytes(p0_b)) => p0.same(&p0_b) },
+    {
+    }
+
+    proof fn pins_of_Milliseconds()
+        ensures
+            forall|one: Milliseconds| #[trigger] one.encoded() == match one { Milliseconds(p0) => p0.encoded() },
+            forall|one: Milliseconds, levels: nat| #[trigger] one.is_value(levels) == match one { Milliseconds(p0) => levels > 0 && p0.is_value((levels - 1) as nat) },
+            forall|one: Milliseconds, other: Milliseconds| #[trigger] one.same(&other) == match (one, other) { (Milliseconds(p0), Milliseconds(p0_b)) => p0.same(&p0_b) },
+    {
+    }
+
+    proof fn pins_of_Count()
+        ensures
+            forall|one: Count| #[trigger] one.encoded() == match one { Count(p0) => p0.encoded() },
+            forall|one: Count, levels: nat| #[trigger] one.is_value(levels) == match one { Count(p0) => levels > 0 && p0.is_value((levels - 1) as nat) },
+            forall|one: Count, other: Count| #[trigger] one.same(&other) == match (one, other) { (Count(p0), Count(p0_b)) => p0.same(&p0_b) },
+    {
+    }
+
+    proof fn pins_of_Superstate()
+        ensures
+            forall|one: Superstate| #[trigger] one.encoded() == match one { Superstate { name: name, statuses: statuses } => name.encoded() + statuses.encoded() },
+            forall|one: Superstate, levels: nat| #[trigger] one.is_value(levels) == match one { Superstate { name: name, statuses: statuses } => levels > 1 && name.is_value((levels - 2) as nat) && statuses.is_value((levels - 2) as nat) },
+            forall|one: Superstate, other: Superstate| #[trigger] one.same(&other) == match (one, other) { (Superstate { name: name, statuses: statuses }, Superstate { name: name_b, statuses: statuses_b }) => name.same(&name_b) && statuses.same(&statuses_b) },
+    {
+        assert forall|one: Superstate| #[trigger] one.encoded() == match one { Superstate { name: name, statuses: statuses } => name.encoded() + statuses.encoded() } by {
+            lemma_fields2(one.name, one.statuses);
+        }
+    }
+
+    proof fn pins_of_AlternateId()
+        ensures
+            forall|one: AlternateId| #[trigger] one.encoded() == match one { AlternateId { name: name, fields: fields } => name.encoded() + fields.encoded() },
+            forall|one: AlternateId, levels: nat| #[trigger] one.is_value(levels) == match one { AlternateId { name: name, fields: fields } => levels > 1 && name.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat) },
+            forall|one: AlternateId, other: AlternateId| #[trigger] one.same(&other) == match (one, other) { (AlternateId { name: name, fields: fields }, AlternateId { name: name_b, fields: fields_b }) => name.same(&name_b) && fields.same(&fields_b) },
+    {
+        assert forall|one: AlternateId| #[trigger] one.encoded() == match one { AlternateId { name: name, fields: fields } => name.encoded() + fields.encoded() } by {
+            lemma_fields2(one.name, one.fields);
+        }
+    }
+
+    proof fn pins_of_Field()
+        ensures
+            forall|one: Field| #[trigger] one.encoded() == match one { Field { name: name, ty: ty, index: index, server_derived: server_derived, personal_to: personal_to, initial: initial } => name.encoded() + ty.encoded() + index.encoded() + server_derived.encoded() + personal_to.encoded() + initial.encoded() },
+            forall|one: Field, levels: nat| #[trigger] one.is_value(levels) == match one { Field { name: name, ty: ty, index: index, server_derived: server_derived, personal_to: personal_to, initial: initial } => levels > 1 && name.is_value((levels - 2) as nat) && ty.is_value((levels - 2) as nat) && index.is_value((levels - 2) as nat) && server_derived.is_value((levels - 2) as nat) && personal_to.is_value((levels - 2) as nat) && initial.is_value((levels - 2) as nat) },
+            forall|one: Field, other: Field| #[trigger] one.same(&other) == match (one, other) { (Field { name: name, ty: ty, index: index, server_derived: server_derived, personal_to: personal_to, initial: initial }, Field { name: name_b, ty: ty_b, index: index_b, server_derived: server_derived_b, personal_to: personal_to_b, initial: initial_b }) => name.same(&name_b) && ty.same(&ty_b) && index.same(&index_b) && server_derived.same(&server_derived_b) && personal_to.same(&personal_to_b) && initial.same(&initial_b) },
+    {
+        assert forall|one: Field| #[trigger] one.encoded() == match one { Field { name: name, ty: ty, index: index, server_derived: server_derived, personal_to: personal_to, initial: initial } => name.encoded() + ty.encoded() + index.encoded() + server_derived.encoded() + personal_to.encoded() + initial.encoded() } by {
+            lemma_fields3(one.name, one.ty, one.index);
+            lemma_fields3(one.server_derived, one.personal_to, one.initial);
+            assert(one.encoded() =~= one.name.encoded() + one.ty.encoded() + one.index.encoded() + one.server_derived.encoded() + one.personal_to.encoded() + one.initial.encoded());
+        }
+    }
+
+    proof fn pins_of_Record()
+        ensures
+            forall|one: Record| #[trigger] one.encoded() == match one { Record { name: name, fields: fields, status: status, superstates: superstates, alternate_ids: alternate_ids, parent: parent } => name.encoded() + fields.encoded() + status.encoded() + superstates.encoded() + alternate_ids.encoded() + parent.encoded() },
+            forall|one: Record, levels: nat| #[trigger] one.is_value(levels) == match one { Record { name: name, fields: fields, status: status, superstates: superstates, alternate_ids: alternate_ids, parent: parent } => levels > 1 && name.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat) && status.is_value((levels - 2) as nat) && superstates.is_value((levels - 2) as nat) && alternate_ids.is_value((levels - 2) as nat) && parent.is_value((levels - 2) as nat) },
+            forall|one: Record, other: Record| #[trigger] one.same(&other) == match (one, other) { (Record { name: name, fields: fields, status: status, superstates: superstates, alternate_ids: alternate_ids, parent: parent }, Record { name: name_b, fields: fields_b, status: status_b, superstates: superstates_b, alternate_ids: alternate_ids_b, parent: parent_b }) => name.same(&name_b) && fields.same(&fields_b) && status.same(&status_b) && superstates.same(&superstates_b) && alternate_ids.same(&alternate_ids_b) && parent.same(&parent_b) },
+    {
+        assert forall|one: Record| #[trigger] one.encoded() == match one { Record { name: name, fields: fields, status: status, superstates: superstates, alternate_ids: alternate_ids, parent: parent } => name.encoded() + fields.encoded() + status.encoded() + superstates.encoded() + alternate_ids.encoded() + parent.encoded() } by {
+            lemma_fields3(one.name, one.fields, one.status);
+            lemma_fields3(one.superstates, one.alternate_ids, one.parent);
+            assert(one.encoded() =~= one.name.encoded() + one.fields.encoded() + one.status.encoded() + one.superstates.encoded() + one.alternate_ids.encoded() + one.parent.encoded());
+        }
+    }
+
+    proof fn pins_of_InputKey()
+        ensures
+            forall|one: InputKey| #[trigger] one.encoded() == match one { InputKey { name: name, ty: ty, source: source } => name.encoded() + ty.encoded() + source.encoded() },
+            forall|one: InputKey, levels: nat| #[trigger] one.is_value(levels) == match one { InputKey { name: name, ty: ty, source: source } => levels > 1 && name.is_value((levels - 2) as nat) && ty.is_value((levels - 2) as nat) && source.is_value((levels - 2) as nat) },
+            forall|one: InputKey, other: InputKey| #[trigger] one.same(&other) == match (one, other) { (InputKey { name: name, ty: ty, source: source }, InputKey { name: name_b, ty: ty_b, source: source_b }) => name.same(&name_b) && ty.same(&ty_b) && source.same(&source_b) },
+    {
+        assert forall|one: InputKey| #[trigger] one.encoded() == match one { InputKey { name: name, ty: ty, source: source } => name.encoded() + ty.encoded() + source.encoded() } by {
+            lemma_fields3(one.name, one.ty, one.source);
+        }
+    }
+
+    proof fn pins_of_InputSchema()
+        ensures
+            forall|one: InputSchema| #[trigger] one.encoded() == match one { InputSchema { keys: keys } => keys.encoded() },
+            forall|one: InputSchema, levels: nat| #[trigger] one.is_value(levels) == match one { InputSchema { keys: keys } => levels > 0 && keys.is_value((levels - 1) as nat) },
+            forall|one: InputSchema, other: InputSchema| #[trigger] one.same(&other) == match (one, other) { (InputSchema { keys: keys }, InputSchema { keys: keys_b }) => keys.same(&keys_b) },
+    {
+    }
+
+    proof fn pins_of_Require()
+        ensures
+            forall|one: Require| #[trigger] one.encoded() == match one { Require { condition: condition, sentence: sentence } => condition.encoded() + sentence.encoded() },
+            forall|one: Require, levels: nat| #[trigger] one.is_value(levels) == match one { Require { condition: condition, sentence: sentence } => levels > 1 && condition.is_value((levels - 2) as nat) && sentence.is_value((levels - 2) as nat) },
+            forall|one: Require, other: Require| #[trigger] one.same(&other) == match (one, other) { (Require { condition: condition, sentence: sentence }, Require { condition: condition_b, sentence: sentence_b }) => condition.same(&condition_b) && sentence.same(&sentence_b) },
+    {
+        assert forall|one: Require| #[trigger] one.encoded() == match one { Require { condition: condition, sentence: sentence } => condition.encoded() + sentence.encoded() } by {
+            lemma_fields2(one.condition, one.sentence);
+        }
+    }
+
+    proof fn pins_of_OutcomePaths()
+        ensures
+            forall|one: OutcomePaths| #[trigger] one.encoded() == match one { OutcomePaths { applied: applied, failed: failed, unknown: unknown, refused: refused } => applied.encoded() + failed.encoded() + unknown.encoded() + refused.encoded() },
+            forall|one: OutcomePaths, levels: nat| #[trigger] one.is_value(levels) == match one { OutcomePaths { applied: applied, failed: failed, unknown: unknown, refused: refused } => levels > 1 && applied.is_value((levels - 2) as nat) && failed.is_value((levels - 2) as nat) && unknown.is_value((levels - 2) as nat) && refused.is_value((levels - 2) as nat) },
+            forall|one: OutcomePaths, other: OutcomePaths| #[trigger] one.same(&other) == match (one, other) { (OutcomePaths { applied: applied, failed: failed, unknown: unknown, refused: refused }, OutcomePaths { applied: applied_b, failed: failed_b, unknown: unknown_b, refused: refused_b }) => applied.same(&applied_b) && failed.same(&failed_b) && unknown.same(&unknown_b) && refused.same(&refused_b) },
+    {
+        assert forall|one: OutcomePaths| #[trigger] one.encoded() == match one { OutcomePaths { applied: applied, failed: failed, unknown: unknown, refused: refused } => applied.encoded() + failed.encoded() + unknown.encoded() + refused.encoded() } by {
+            lemma_fields4(one.applied, one.failed, one.unknown, one.refused);
+        }
+    }
+
+    proof fn pins_of_GrantChange()
+        ensures
+            forall|one: GrantChange| #[trigger] one.encoded() == match one { GrantChange { gives: gives, holder: holder, what: what, scope: scope, expiry: expiry, budget: budget, paths: paths } => gives.encoded() + holder.encoded() + what.encoded() + scope.encoded() + expiry.encoded() + budget.encoded() + paths.encoded() },
+            forall|one: GrantChange, levels: nat| #[trigger] one.is_value(levels) == match one { GrantChange { gives: gives, holder: holder, what: what, scope: scope, expiry: expiry, budget: budget, paths: paths } => levels > 1 && gives.is_value((levels - 2) as nat) && holder.is_value((levels - 2) as nat) && what.is_value((levels - 2) as nat) && scope.is_value((levels - 2) as nat) && expiry.is_value((levels - 2) as nat) && budget.is_value((levels - 2) as nat) && paths.is_value((levels - 2) as nat) },
+            forall|one: GrantChange, other: GrantChange| #[trigger] one.same(&other) == match (one, other) { (GrantChange { gives: gives, holder: holder, what: what, scope: scope, expiry: expiry, budget: budget, paths: paths }, GrantChange { gives: gives_b, holder: holder_b, what: what_b, scope: scope_b, expiry: expiry_b, budget: budget_b, paths: paths_b }) => gives.same(&gives_b) && holder.same(&holder_b) && what.same(&what_b) && scope.same(&scope_b) && expiry.same(&expiry_b) && budget.same(&budget_b) && paths.same(&paths_b) },
+    {
+        assert forall|one: GrantChange| #[trigger] one.encoded() == match one { GrantChange { gives: gives, holder: holder, what: what, scope: scope, expiry: expiry, budget: budget, paths: paths } => gives.encoded() + holder.encoded() + what.encoded() + scope.encoded() + expiry.encoded() + budget.encoded() + paths.encoded() } by {
+            lemma_fields4(one.gives, one.holder, one.what, one.scope);
+            lemma_fields3(one.expiry, one.budget, one.paths);
+            assert(one.encoded() =~= one.gives.encoded() + one.holder.encoded() + one.what.encoded() + one.scope.encoded() + one.expiry.encoded() + one.budget.encoded() + one.paths.encoded());
+        }
+    }
+
+    proof fn pins_of_Action()
+        ensures
+            forall|one: Action| #[trigger] one.encoded() == match one { Action { name: name, record: record, sources: sources, input: input, guard: guard, effects: effects, follow_ons: follow_ons, published: published } => name.encoded() + record.encoded() + sources.encoded() + input.encoded() + guard.encoded() + effects.encoded() + follow_ons.encoded() + published.encoded() },
+            forall|one: Action, levels: nat| #[trigger] one.is_value(levels) == match one { Action { name: name, record: record, sources: sources, input: input, guard: guard, effects: effects, follow_ons: follow_ons, published: published } => levels > 1 && name.is_value((levels - 2) as nat) && record.is_value((levels - 2) as nat) && sources.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat) && guard.is_value((levels - 2) as nat) && effects.is_value((levels - 2) as nat) && follow_ons.is_value((levels - 2) as nat) && published.is_value((levels - 2) as nat) },
+            forall|one: Action, other: Action| #[trigger] one.same(&other) == match (one, other) { (Action { name: name, record: record, sources: sources, input: input, guard: guard, effects: effects, follow_ons: follow_ons, published: published }, Action { name: name_b, record: record_b, sources: sources_b, input: input_b, guard: guard_b, effects: effects_b, follow_ons: follow_ons_b, published: published_b }) => name.same(&name_b) && record.same(&record_b) && sources.same(&sources_b) && input.same(&input_b) && guard.same(&guard_b) && effects.same(&effects_b) && follow_ons.same(&follow_ons_b) && published.same(&published_b) },
+    {
+        assert forall|one: Action| #[trigger] one.encoded() == match one { Action { name: name, record: record, sources: sources, input: input, guard: guard, effects: effects, follow_ons: follow_ons, published: published } => name.encoded() + record.encoded() + sources.encoded() + input.encoded() + guard.encoded() + effects.encoded() + follow_ons.encoded() + published.encoded() } by {
+            lemma_fields4(one.name, one.record, one.sources, one.input);
+            lemma_fields4(one.guard, one.effects, one.follow_ons, one.published);
+            assert(one.encoded() =~= one.name.encoded() + one.record.encoded() + one.sources.encoded() + one.input.encoded() + one.guard.encoded() + one.effects.encoded() + one.follow_ons.encoded() + one.published.encoded());
+        }
+    }
+
+    proof fn pins_of_HelperFact()
+        ensures
+            forall|one: HelperFact| #[trigger] one.encoded() == match one { HelperFact { name: name, holds: holds } => name.encoded() + holds.encoded() },
+            forall|one: HelperFact, levels: nat| #[trigger] one.is_value(levels) == match one { HelperFact { name: name, holds: holds } => levels > 1 && name.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat) },
+            forall|one: HelperFact, other: HelperFact| #[trigger] one.same(&other) == match (one, other) { (HelperFact { name: name, holds: holds }, HelperFact { name: name_b, holds: holds_b }) => name.same(&name_b) && holds.same(&holds_b) },
+    {
+        assert forall|one: HelperFact| #[trigger] one.encoded() == match one { HelperFact { name: name, holds: holds } => name.encoded() + holds.encoded() } by {
+            lemma_fields2(one.name, one.holds);
+        }
+    }
+
+    proof fn pins_of_ProofStep()
+        ensures
+            forall|one: ProofStep| #[trigger] one.encoded() == match one { ProofStep { claim: claim, cites: cites } => claim.encoded() + cites.encoded() },
+            forall|one: ProofStep, levels: nat| #[trigger] one.is_value(levels) == match one { ProofStep { claim: claim, cites: cites } => levels > 1 && claim.is_value((levels - 2) as nat) && cites.is_value((levels - 2) as nat) },
+            forall|one: ProofStep, other: ProofStep| #[trigger] one.same(&other) == match (one, other) { (ProofStep { claim: claim, cites: cites }, ProofStep { claim: claim_b, cites: cites_b }) => claim.same(&claim_b) && cites.same(&cites_b) },
+    {
+        assert forall|one: ProofStep| #[trigger] one.encoded() == match one { ProofStep { claim: claim, cites: cites } => claim.encoded() + cites.encoded() } by {
+            lemma_fields2(one.claim, one.cites);
+        }
+    }
+
+    proof fn pins_of_Rule()
+        ensures
+            forall|one: Rule| #[trigger] one.encoded() == match one { Rule { name: name, sentence: sentence, form: form, helper_facts: helper_facts, proof_steps: proof_steps, leads_to_outline: leads_to_outline } => name.encoded() + sentence.encoded() + form.encoded() + helper_facts.encoded() + proof_steps.encoded() + leads_to_outline.encoded() },
+            forall|one: Rule, levels: nat| #[trigger] one.is_value(levels) == match one { Rule { name: name, sentence: sentence, form: form, helper_facts: helper_facts, proof_steps: proof_steps, leads_to_outline: leads_to_outline } => levels > 1 && name.is_value((levels - 2) as nat) && sentence.is_value((levels - 2) as nat) && form.is_value((levels - 2) as nat) && helper_facts.is_value((levels - 2) as nat) && proof_steps.is_value((levels - 2) as nat) && leads_to_outline.is_value((levels - 2) as nat) },
+            forall|one: Rule, other: Rule| #[trigger] one.same(&other) == match (one, other) { (Rule { name: name, sentence: sentence, form: form, helper_facts: helper_facts, proof_steps: proof_steps, leads_to_outline: leads_to_outline }, Rule { name: name_b, sentence: sentence_b, form: form_b, helper_facts: helper_facts_b, proof_steps: proof_steps_b, leads_to_outline: leads_to_outline_b }) => name.same(&name_b) && sentence.same(&sentence_b) && form.same(&form_b) && helper_facts.same(&helper_facts_b) && proof_steps.same(&proof_steps_b) && leads_to_outline.same(&leads_to_outline_b) },
+    {
+        assert forall|one: Rule| #[trigger] one.encoded() == match one { Rule { name: name, sentence: sentence, form: form, helper_facts: helper_facts, proof_steps: proof_steps, leads_to_outline: leads_to_outline } => name.encoded() + sentence.encoded() + form.encoded() + helper_facts.encoded() + proof_steps.encoded() + leads_to_outline.encoded() } by {
+            lemma_fields3(one.name, one.sentence, one.form);
+            lemma_fields3(one.helper_facts, one.proof_steps, one.leads_to_outline);
+            assert(one.encoded() =~= one.name.encoded() + one.sentence.encoded() + one.form.encoded() + one.helper_facts.encoded() + one.proof_steps.encoded() + one.leads_to_outline.encoded());
+        }
+    }
+
+    proof fn pins_of_Timer()
+        ensures
+            forall|one: Timer| #[trigger] one.encoded() == match one { Timer { name: name, record: record, when: when, fires: fires } => name.encoded() + record.encoded() + when.encoded() + fires.encoded() },
+            forall|one: Timer, levels: nat| #[trigger] one.is_value(levels) == match one { Timer { name: name, record: record, when: when, fires: fires } => levels > 1 && name.is_value((levels - 2) as nat) && record.is_value((levels - 2) as nat) && when.is_value((levels - 2) as nat) && fires.is_value((levels - 2) as nat) },
+            forall|one: Timer, other: Timer| #[trigger] one.same(&other) == match (one, other) { (Timer { name: name, record: record, when: when, fires: fires }, Timer { name: name_b, record: record_b, when: when_b, fires: fires_b }) => name.same(&name_b) && record.same(&record_b) && when.same(&when_b) && fires.same(&fires_b) },
+    {
+        assert forall|one: Timer| #[trigger] one.encoded() == match one { Timer { name: name, record: record, when: when, fires: fires } => name.encoded() + record.encoded() + when.encoded() + fires.encoded() } by {
+            lemma_fields4(one.name, one.record, one.when, one.fires);
+        }
+    }
+
+    proof fn pins_of_PublishedKey()
+        ensures
+            forall|one: PublishedKey| #[trigger] one.encoded() == match one { PublishedKey { name: name, ty: ty, personal: personal } => name.encoded() + ty.encoded() + personal.encoded() },
+            forall|one: PublishedKey, levels: nat| #[trigger] one.is_value(levels) == match one { PublishedKey { name: name, ty: ty, personal: personal } => levels > 1 && name.is_value((levels - 2) as nat) && ty.is_value((levels - 2) as nat) && personal.is_value((levels - 2) as nat) },
+            forall|one: PublishedKey, other: PublishedKey| #[trigger] one.same(&other) == match (one, other) { (PublishedKey { name: name, ty: ty, personal: personal }, PublishedKey { name: name_b, ty: ty_b, personal: personal_b }) => name.same(&name_b) && ty.same(&ty_b) && personal.same(&personal_b) },
+    {
+        assert forall|one: PublishedKey| #[trigger] one.encoded() == match one { PublishedKey { name: name, ty: ty, personal: personal } => name.encoded() + ty.encoded() + personal.encoded() } by {
+            lemma_fields3(one.name, one.ty, one.personal);
+        }
+    }
+
+    proof fn pins_of_PublishedInput()
+        ensures
+            forall|one: PublishedInput| #[trigger] one.encoded() == match one { PublishedInput { action: action, keys: keys } => action.encoded() + keys.encoded() },
+            forall|one: PublishedInput, levels: nat| #[trigger] one.is_value(levels) == match one { PublishedInput { action: action, keys: keys } => levels > 1 && action.is_value((levels - 2) as nat) && keys.is_value((levels - 2) as nat) },
+            forall|one: PublishedInput, other: PublishedInput| #[trigger] one.same(&other) == match (one, other) { (PublishedInput { action: action, keys: keys }, PublishedInput { action: action_b, keys: keys_b }) => action.same(&action_b) && keys.same(&keys_b) },
+    {
+        assert forall|one: PublishedInput| #[trigger] one.encoded() == match one { PublishedInput { action: action, keys: keys } => action.encoded() + keys.encoded() } by {
+            lemma_fields2(one.action, one.keys);
+        }
+    }
+
+    proof fn pins_of_PinnedContract()
+        ensures
+            forall|one: PinnedContract| #[trigger] one.encoded() == match one { PinnedContract { inputs: inputs } => inputs.encoded() },
+            forall|one: PinnedContract, levels: nat| #[trigger] one.is_value(levels) == match one { PinnedContract { inputs: inputs } => levels > 0 && inputs.is_value((levels - 1) as nat) },
+            forall|one: PinnedContract, other: PinnedContract| #[trigger] one.same(&other) == match (one, other) { (PinnedContract { inputs: inputs }, PinnedContract { inputs: inputs_b }) => inputs.same(&inputs_b) },
+    {
+    }
+
+    proof fn pins_of_Import()
+        ensures
+            forall|one: Import| #[trigger] one.encoded() == match one { Import { alias: alias, app_id: app_id, contract: contract } => alias.encoded() + app_id.encoded() + contract.encoded() },
+            forall|one: Import, levels: nat| #[trigger] one.is_value(levels) == match one { Import { alias: alias, app_id: app_id, contract: contract } => levels > 1 && alias.is_value((levels - 2) as nat) && app_id.is_value((levels - 2) as nat) && contract.is_value((levels - 2) as nat) },
+            forall|one: Import, other: Import| #[trigger] one.same(&other) == match (one, other) { (Import { alias: alias, app_id: app_id, contract: contract }, Import { alias: alias_b, app_id: app_id_b, contract: contract_b }) => alias.same(&alias_b) && app_id.same(&app_id_b) && contract.same(&contract_b) },
+    {
+        assert forall|one: Import| #[trigger] one.encoded() == match one { Import { alias: alias, app_id: app_id, contract: contract } => alias.encoded() + app_id.encoded() + contract.encoded() } by {
+            lemma_fields3(one.alias, one.app_id, one.contract);
+        }
+    }
+
+    proof fn pins_of_AppMessage()
+        ensures
+            forall|one: AppMessage| #[trigger] one.encoded() == match one { AppMessage { alias: alias, action: action, foreign_id: foreign_id, input: input, paths: paths } => alias.encoded() + action.encoded() + foreign_id.encoded() + input.encoded() + paths.encoded() },
+            forall|one: AppMessage, levels: nat| #[trigger] one.is_value(levels) == match one { AppMessage { alias: alias, action: action, foreign_id: foreign_id, input: input, paths: paths } => levels > 1 && alias.is_value((levels - 2) as nat) && action.is_value((levels - 2) as nat) && foreign_id.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat) && paths.is_value((levels - 2) as nat) },
+            forall|one: AppMessage, other: AppMessage| #[trigger] one.same(&other) == match (one, other) { (AppMessage { alias: alias, action: action, foreign_id: foreign_id, input: input, paths: paths }, AppMessage { alias: alias_b, action: action_b, foreign_id: foreign_id_b, input: input_b, paths: paths_b }) => alias.same(&alias_b) && action.same(&action_b) && foreign_id.same(&foreign_id_b) && input.same(&input_b) && paths.same(&paths_b) },
+    {
+        assert forall|one: AppMessage| #[trigger] one.encoded() == match one { AppMessage { alias: alias, action: action, foreign_id: foreign_id, input: input, paths: paths } => alias.encoded() + action.encoded() + foreign_id.encoded() + input.encoded() + paths.encoded() } by {
+            lemma_fields5(one.alias, one.action, one.foreign_id, one.input, one.paths);
+        }
+    }
+
+    proof fn pins_of_Verifier()
+        ensures
+            forall|one: Verifier| #[trigger] one.encoded() == match one { Verifier { name: name, key: key } => name.encoded() + key.encoded() },
+            forall|one: Verifier, levels: nat| #[trigger] one.is_value(levels) == match one { Verifier { name: name, key: key } => levels > 1 && name.is_value((levels - 2) as nat) && key.is_value((levels - 2) as nat) },
+            forall|one: Verifier, other: Verifier| #[trigger] one.same(&other) == match (one, other) { (Verifier { name: name, key: key }, Verifier { name: name_b, key: key_b }) => name.same(&name_b) && key.same(&key_b) },
+    {
+        assert forall|one: Verifier| #[trigger] one.encoded() == match one { Verifier { name: name, key: key } => name.encoded() + key.encoded() } by {
+            lemma_fields2(one.name, one.key);
+        }
+    }
+
+    proof fn pins_of_Route()
+        ensures
+            forall|one: Route| #[trigger] one.encoded() == match one { Route { name: name, path: path, verifier: verifier, action: action } => name.encoded() + path.encoded() + verifier.encoded() + action.encoded() },
+            forall|one: Route, levels: nat| #[trigger] one.is_value(levels) == match one { Route { name: name, path: path, verifier: verifier, action: action } => levels > 1 && name.is_value((levels - 2) as nat) && path.is_value((levels - 2) as nat) && verifier.is_value((levels - 2) as nat) && action.is_value((levels - 2) as nat) },
+            forall|one: Route, other: Route| #[trigger] one.same(&other) == match (one, other) { (Route { name: name, path: path, verifier: verifier, action: action }, Route { name: name_b, path: path_b, verifier: verifier_b, action: action_b }) => name.same(&name_b) && path.same(&path_b) && verifier.same(&verifier_b) && action.same(&action_b) },
+    {
+        assert forall|one: Route| #[trigger] one.encoded() == match one { Route { name: name, path: path, verifier: verifier, action: action } => name.encoded() + path.encoded() + verifier.encoded() + action.encoded() } by {
+            lemma_fields4(one.name, one.path, one.verifier, one.action);
+        }
+    }
+
+    proof fn pins_of_KeyHandle()
+        ensures
+            forall|one: KeyHandle| #[trigger] one.encoded() == match one { KeyHandle { name: name, place: place } => name.encoded() + place.encoded() },
+            forall|one: KeyHandle, levels: nat| #[trigger] one.is_value(levels) == match one { KeyHandle { name: name, place: place } => levels > 1 && name.is_value((levels - 2) as nat) && place.is_value((levels - 2) as nat) },
+            forall|one: KeyHandle, other: KeyHandle| #[trigger] one.same(&other) == match (one, other) { (KeyHandle { name: name, place: place }, KeyHandle { name: name_b, place: place_b }) => name.same(&name_b) && place.same(&place_b) },
+    {
+        assert forall|one: KeyHandle| #[trigger] one.encoded() == match one { KeyHandle { name: name, place: place } => name.encoded() + place.encoded() } by {
+            lemma_fields2(one.name, one.place);
+        }
+    }
+
+    proof fn pins_of_StatusQuery()
+        ensures
+            forall|one: StatusQuery| #[trigger] one.encoded() == match one { StatusQuery { path: path } => path.encoded() },
+            forall|one: StatusQuery, levels: nat| #[trigger] one.is_value(levels) == match one { StatusQuery { path: path } => levels > 0 && path.is_value((levels - 1) as nat) },
+            forall|one: StatusQuery, other: StatusQuery| #[trigger] one.same(&other) == match (one, other) { (StatusQuery { path: path }, StatusQuery { path: path_b }) => path.same(&path_b) },
+    {
+    }
+
+    proof fn pins_of_Endpoint()
+        ensures
+            forall|one: Endpoint| #[trigger] one.encoded() == match one { Endpoint { scheme: scheme, host: host, port: port, path_prefix: path_prefix, honours_keys: honours_keys, may_carry_personal_data: may_carry_personal_data, keeps_keys_for: keeps_keys_for, status_query: status_query, at_most_once: at_most_once, streamed: streamed } => scheme.encoded() + host.encoded() + port.encoded() + path_prefix.encoded() + honours_keys.encoded() + may_carry_personal_data.encoded() + keeps_keys_for.encoded() + status_query.encoded() + at_most_once.encoded() + streamed.encoded() },
+            forall|one: Endpoint, levels: nat| #[trigger] one.is_value(levels) == match one { Endpoint { scheme: scheme, host: host, port: port, path_prefix: path_prefix, honours_keys: honours_keys, may_carry_personal_data: may_carry_personal_data, keeps_keys_for: keeps_keys_for, status_query: status_query, at_most_once: at_most_once, streamed: streamed } => levels > 1 && scheme.is_value((levels - 2) as nat) && host.is_value((levels - 2) as nat) && port.is_value((levels - 2) as nat) && path_prefix.is_value((levels - 2) as nat) && honours_keys.is_value((levels - 2) as nat) && may_carry_personal_data.is_value((levels - 2) as nat) && keeps_keys_for.is_value((levels - 2) as nat) && status_query.is_value((levels - 2) as nat) && at_most_once.is_value((levels - 2) as nat) && streamed.is_value((levels - 2) as nat) },
+            forall|one: Endpoint, other: Endpoint| #[trigger] one.same(&other) == match (one, other) { (Endpoint { scheme: scheme, host: host, port: port, path_prefix: path_prefix, honours_keys: honours_keys, may_carry_personal_data: may_carry_personal_data, keeps_keys_for: keeps_keys_for, status_query: status_query, at_most_once: at_most_once, streamed: streamed }, Endpoint { scheme: scheme_b, host: host_b, port: port_b, path_prefix: path_prefix_b, honours_keys: honours_keys_b, may_carry_personal_data: may_carry_personal_data_b, keeps_keys_for: keeps_keys_for_b, status_query: status_query_b, at_most_once: at_most_once_b, streamed: streamed_b }) => scheme.same(&scheme_b) && host.same(&host_b) && port.same(&port_b) && path_prefix.same(&path_prefix_b) && honours_keys.same(&honours_keys_b) && may_carry_personal_data.same(&may_carry_personal_data_b) && keeps_keys_for.same(&keeps_keys_for_b) && status_query.same(&status_query_b) && at_most_once.same(&at_most_once_b) && streamed.same(&streamed_b) },
+    {
+        assert forall|one: Endpoint| #[trigger] one.encoded() == match one { Endpoint { scheme: scheme, host: host, port: port, path_prefix: path_prefix, honours_keys: honours_keys, may_carry_personal_data: may_carry_personal_data, keeps_keys_for: keeps_keys_for, status_query: status_query, at_most_once: at_most_once, streamed: streamed } => scheme.encoded() + host.encoded() + port.encoded() + path_prefix.encoded() + honours_keys.encoded() + may_carry_personal_data.encoded() + keeps_keys_for.encoded() + status_query.encoded() + at_most_once.encoded() + streamed.encoded() } by {
+            lemma_fields5(one.scheme, one.host, one.port, one.path_prefix, one.honours_keys);
+            lemma_fields5(one.may_carry_personal_data, one.keeps_keys_for, one.status_query, one.at_most_once, one.streamed);
+            assert(one.encoded() =~= one.scheme.encoded() + one.host.encoded() + one.port.encoded() + one.path_prefix.encoded() + one.honours_keys.encoded() + one.may_carry_personal_data.encoded() + one.keeps_keys_for.encoded() + one.status_query.encoded() + one.at_most_once.encoded() + one.streamed.encoded());
+        }
+    }
+
+    proof fn pins_of_Destination()
+        ensures
+            forall|one: Destination| #[trigger] one.encoded() == match one { Destination { name: name, deadline: deadline, reach: reach } => name.encoded() + deadline.encoded() + reach.encoded() },
+            forall|one: Destination, levels: nat| #[trigger] one.is_value(levels) == match one { Destination { name: name, deadline: deadline, reach: reach } => levels > 1 && name.is_value((levels - 2) as nat) && deadline.is_value((levels - 2) as nat) && reach.is_value((levels - 2) as nat) },
+            forall|one: Destination, other: Destination| #[trigger] one.same(&other) == match (one, other) { (Destination { name: name, deadline: deadline, reach: reach }, Destination { name: name_b, deadline: deadline_b, reach: reach_b }) => name.same(&name_b) && deadline.same(&deadline_b) && reach.same(&reach_b) },
+    {
+        assert forall|one: Destination| #[trigger] one.encoded() == match one { Destination { name: name, deadline: deadline, reach: reach } => name.encoded() + deadline.encoded() + reach.encoded() } by {
+            lemma_fields3(one.name, one.deadline, one.reach);
+        }
+    }
+
+    proof fn pins_of_Constraint()
+        ensures
+            forall|one: Constraint| #[trigger] one.encoded() == match one { Constraint { answer: answer, holds: holds, must_never_fail: must_never_fail } => answer.encoded() + holds.encoded() + must_never_fail.encoded() },
+            forall|one: Constraint, levels: nat| #[trigger] one.is_value(levels) == match one { Constraint { answer: answer, holds: holds, must_never_fail: must_never_fail } => levels > 1 && answer.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat) && must_never_fail.is_value((levels - 2) as nat) },
+            forall|one: Constraint, other: Constraint| #[trigger] one.same(&other) == match (one, other) { (Constraint { answer: answer, holds: holds, must_never_fail: must_never_fail }, Constraint { answer: answer_b, holds: holds_b, must_never_fail: must_never_fail_b }) => answer.same(&answer_b) && holds.same(&holds_b) && must_never_fail.same(&must_never_fail_b) },
+    {
+        assert forall|one: Constraint| #[trigger] one.encoded() == match one { Constraint { answer: answer, holds: holds, must_never_fail: must_never_fail } => answer.encoded() + holds.encoded() + must_never_fail.encoded() } by {
+            lemma_fields3(one.answer, one.holds, one.must_never_fail);
+        }
+    }
+
+    proof fn pins_of_ModuleContract()
+        ensures
+            forall|one: ModuleContract| #[trigger] one.encoded() == match one { ModuleContract { name: name, source_hash: source_hash, form: form, input: input, answer: answer, constraints: constraints } => name.encoded() + source_hash.encoded() + form.encoded() + input.encoded() + answer.encoded() + constraints.encoded() },
+            forall|one: ModuleContract, levels: nat| #[trigger] one.is_value(levels) == match one { ModuleContract { name: name, source_hash: source_hash, form: form, input: input, answer: answer, constraints: constraints } => levels > 1 && name.is_value((levels - 2) as nat) && source_hash.is_value((levels - 2) as nat) && form.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat) && answer.is_value((levels - 2) as nat) && constraints.is_value((levels - 2) as nat) },
+            forall|one: ModuleContract, other: ModuleContract| #[trigger] one.same(&other) == match (one, other) { (ModuleContract { name: name, source_hash: source_hash, form: form, input: input, answer: answer, constraints: constraints }, ModuleContract { name: name_b, source_hash: source_hash_b, form: form_b, input: input_b, answer: answer_b, constraints: constraints_b }) => name.same(&name_b) && source_hash.same(&source_hash_b) && form.same(&form_b) && input.same(&input_b) && answer.same(&answer_b) && constraints.same(&constraints_b) },
+    {
+        assert forall|one: ModuleContract| #[trigger] one.encoded() == match one { ModuleContract { name: name, source_hash: source_hash, form: form, input: input, answer: answer, constraints: constraints } => name.encoded() + source_hash.encoded() + form.encoded() + input.encoded() + answer.encoded() + constraints.encoded() } by {
+            lemma_fields3(one.name, one.source_hash, one.form);
+            lemma_fields3(one.input, one.answer, one.constraints);
+            assert(one.encoded() =~= one.name.encoded() + one.source_hash.encoded() + one.form.encoded() + one.input.encoded() + one.answer.encoded() + one.constraints.encoded());
+        }
+    }
+
+    proof fn pins_of_Converter()
+        ensures
+            forall|one: Converter| #[trigger] one.encoded() == match one { Converter { record: record, from_version: from_version, fields: fields } => record.encoded() + from_version.encoded() + fields.encoded() },
+            forall|one: Converter, levels: nat| #[trigger] one.is_value(levels) == match one { Converter { record: record, from_version: from_version, fields: fields } => levels > 1 && record.is_value((levels - 2) as nat) && from_version.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat) },
+            forall|one: Converter, other: Converter| #[trigger] one.same(&other) == match (one, other) { (Converter { record: record, from_version: from_version, fields: fields }, Converter { record: record_b, from_version: from_version_b, fields: fields_b }) => record.same(&record_b) && from_version.same(&from_version_b) && fields.same(&fields_b) },
+    {
+        assert forall|one: Converter| #[trigger] one.encoded() == match one { Converter { record: record, from_version: from_version, fields: fields } => record.encoded() + from_version.encoded() + fields.encoded() } by {
+            lemma_fields3(one.record, one.from_version, one.fields);
+        }
+    }
+
+    proof fn pins_of_Statement()
+        ensures
+            forall|one: Statement| #[trigger] one.encoded() == match one { Statement { decision: decision, who: who, what: what, condition: condition } => decision.encoded() + who.encoded() + what.encoded() + condition.encoded() },
+            forall|one: Statement, levels: nat| #[trigger] one.is_value(levels) == match one { Statement { decision: decision, who: who, what: what, condition: condition } => levels > 1 && decision.is_value((levels - 2) as nat) && who.is_value((levels - 2) as nat) && what.is_value((levels - 2) as nat) && condition.is_value((levels - 2) as nat) },
+            forall|one: Statement, other: Statement| #[trigger] one.same(&other) == match (one, other) { (Statement { decision: decision, who: who, what: what, condition: condition }, Statement { decision: decision_b, who: who_b, what: what_b, condition: condition_b }) => decision.same(&decision_b) && who.same(&who_b) && what.same(&what_b) && condition.same(&condition_b) },
+    {
+        assert forall|one: Statement| #[trigger] one.encoded() == match one { Statement { decision: decision, who: who, what: what, condition: condition } => decision.encoded() + who.encoded() + what.encoded() + condition.encoded() } by {
+            lemma_fields4(one.decision, one.who, one.what, one.condition);
+        }
+    }
+
+    proof fn pins_of_Policy()
+        ensures
+            forall|one: Policy| #[trigger] one.encoded() == match one { Policy { groups: groups, roles: roles, statements: statements } => groups.encoded() + roles.encoded() + statements.encoded() },
+            forall|one: Policy, levels: nat| #[trigger] one.is_value(levels) == match one { Policy { groups: groups, roles: roles, statements: statements } => levels > 1 && groups.is_value((levels - 2) as nat) && roles.is_value((levels - 2) as nat) && statements.is_value((levels - 2) as nat) },
+            forall|one: Policy, other: Policy| #[trigger] one.same(&other) == match (one, other) { (Policy { groups: groups, roles: roles, statements: statements }, Policy { groups: groups_b, roles: roles_b, statements: statements_b }) => groups.same(&groups_b) && roles.same(&roles_b) && statements.same(&statements_b) },
+    {
+        assert forall|one: Policy| #[trigger] one.encoded() == match one { Policy { groups: groups, roles: roles, statements: statements } => groups.encoded() + roles.encoded() + statements.encoded() } by {
+            lemma_fields3(one.groups, one.roles, one.statements);
+        }
+    }
+
+    proof fn pins_of_RecordRef()
+        ensures
+            forall|one: RecordRef| #[trigger] one.encoded() == match one { RecordRef(p0) => p0.encoded() },
+            forall|one: RecordRef, levels: nat| #[trigger] one.is_value(levels) == match one { RecordRef(p0) => levels > 0 && p0.is_value((levels - 1) as nat) },
+            forall|one: RecordRef, other: RecordRef| #[trigger] one.same(&other) == match (one, other) { (RecordRef(p0), RecordRef(p0_b)) => p0.same(&p0_b) },
+    {
+    }
+
+    proof fn pins_of_ActionRef()
+        ensures
+            forall|one: ActionRef| #[trigger] one.encoded() == match one { ActionRef(p0) => p0.encoded() },
+            forall|one: ActionRef, levels: nat| #[trigger] one.is_value(levels) == match one { ActionRef(p0) => levels > 0 && p0.is_value((levels - 1) as nat) },
+            forall|one: ActionRef, other: ActionRef| #[trigger] one.same(&other) == match (one, other) { (ActionRef(p0), ActionRef(p0_b)) => p0.same(&p0_b) },
+    {
+    }
+
+    proof fn pins_of_GroupRef()
+        ensures
+            forall|one: GroupRef| #[trigger] one.encoded() == match one { GroupRef(p0) => p0.encoded() },
+            forall|one: GroupRef, levels: nat| #[trigger] one.is_value(levels) == match one { GroupRef(p0) => levels > 0 && p0.is_value((levels - 1) as nat) },
+            forall|one: GroupRef, other: GroupRef| #[trigger] one.same(&other) == match (one, other) { (GroupRef(p0), GroupRef(p0_b)) => p0.same(&p0_b) },
+    {
+    }
+
+    proof fn pins_of_RoleRef()
+        ensures
+            forall|one: RoleRef| #[trigger] one.encoded() == match one { RoleRef(p0) => p0.encoded() },
+            forall|one: RoleRef, levels: nat| #[trigger] one.is_value(levels) == match one { RoleRef(p0) => levels > 0 && p0.is_value((levels - 1) as nat) },
+            forall|one: RoleRef, other: RoleRef| #[trigger] one.same(&other) == match (one, other) { (RoleRef(p0), RoleRef(p0_b)) => p0.same(&p0_b) },
+    {
+    }
+
+    proof fn pins_of_App()
+        ensures
+            forall|one: App| #[trigger] one.encoded() == match one { App { records: records, actions: actions, rules: rules, timers: timers, imports: imports, doors: doors, module_contracts: module_contracts, converters: converters, policy: policy, limits: limits } => records.encoded() + actions.encoded() + rules.encoded() + timers.encoded() + imports.encoded() + doors.encoded() + module_contracts.encoded() + converters.encoded() + policy.encoded() + limits.encoded() },
+            forall|one: App, levels: nat| #[trigger] one.is_value(levels) == match one { App { records: records, actions: actions, rules: rules, timers: timers, imports: imports, doors: doors, module_contracts: module_contracts, converters: converters, policy: policy, limits: limits } => levels > 1 && records.is_value((levels - 2) as nat) && actions.is_value((levels - 2) as nat) && rules.is_value((levels - 2) as nat) && timers.is_value((levels - 2) as nat) && imports.is_value((levels - 2) as nat) && doors.is_value((levels - 2) as nat) && module_contracts.is_value((levels - 2) as nat) && converters.is_value((levels - 2) as nat) && policy.is_value((levels - 2) as nat) && limits.is_value((levels - 2) as nat) },
+            forall|one: App, other: App| #[trigger] one.same(&other) == match (one, other) { (App { records: records, actions: actions, rules: rules, timers: timers, imports: imports, doors: doors, module_contracts: module_contracts, converters: converters, policy: policy, limits: limits }, App { records: records_b, actions: actions_b, rules: rules_b, timers: timers_b, imports: imports_b, doors: doors_b, module_contracts: module_contracts_b, converters: converters_b, policy: policy_b, limits: limits_b }) => records.same(&records_b) && actions.same(&actions_b) && rules.same(&rules_b) && timers.same(&timers_b) && imports.same(&imports_b) && doors.same(&doors_b) && module_contracts.same(&module_contracts_b) && converters.same(&converters_b) && policy.same(&policy_b) && limits.same(&limits_b) },
+    {
+        assert forall|one: App| #[trigger] one.encoded() == match one { App { records: records, actions: actions, rules: rules, timers: timers, imports: imports, doors: doors, module_contracts: module_contracts, converters: converters, policy: policy, limits: limits } => records.encoded() + actions.encoded() + rules.encoded() + timers.encoded() + imports.encoded() + doors.encoded() + module_contracts.encoded() + converters.encoded() + policy.encoded() + limits.encoded() } by {
+            lemma_fields5(one.records, one.actions, one.rules, one.timers, one.imports);
+            lemma_fields5(one.doors, one.module_contracts, one.converters, one.policy, one.limits);
+            assert(one.encoded() =~= one.records.encoded() + one.actions.encoded() + one.rules.encoded() + one.timers.encoded() + one.imports.encoded() + one.doors.encoded() + one.module_contracts.encoded() + one.converters.encoded() + one.policy.encoded() + one.limits.encoded());
+        }
+    }
+
+    proof fn pins_of_BundleLimit()
+        ensures
+            forall|one: BundleLimit| #[trigger] one.encoded() == match one { BundleLimit::ModuleFuel { module, fuel } => seq![0u8] + (module.encoded() + fuel.encoded()), BundleLimit::ModuleMemory { module, memory } => seq![1u8] + (module.encoded() + memory.encoded()), BundleLimit::ModuleCalls { module, calls } => seq![2u8] + (module.encoded() + calls.encoded()), BundleLimit::ChainBound { follow_ons } => seq![3u8] + (follow_ons.encoded()), BundleLimit::BlobSize { record, field, size } => seq![4u8] + (record.encoded() + field.encoded() + size.encoded()) },
+            forall|one: BundleLimit, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { BundleLimit::ModuleFuel { module, fuel } => levels > 1 && module.is_value((levels - 2) as nat) && fuel.is_value((levels - 2) as nat), BundleLimit::ModuleMemory { module, memory } => levels > 1 && module.is_value((levels - 2) as nat) && memory.is_value((levels - 2) as nat), BundleLimit::ModuleCalls { module, calls } => levels > 1 && module.is_value((levels - 2) as nat) && calls.is_value((levels - 2) as nat), BundleLimit::ChainBound { follow_ons } => levels > 0 && follow_ons.is_value((levels - 1) as nat), BundleLimit::BlobSize { record, field, size } => levels > 1 && record.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat) && size.is_value((levels - 2) as nat) }),
+            forall|one: BundleLimit, other: BundleLimit| #[trigger] one.same(&other) == match (one, other) { (BundleLimit::ModuleFuel { module, fuel }, BundleLimit::ModuleFuel { module: module_b, fuel: fuel_b }) => module.same(&module_b) && fuel.same(&fuel_b), (BundleLimit::ModuleMemory { module, memory }, BundleLimit::ModuleMemory { module: module_b, memory: memory_b }) => module.same(&module_b) && memory.same(&memory_b), (BundleLimit::ModuleCalls { module, calls }, BundleLimit::ModuleCalls { module: module_b, calls: calls_b }) => module.same(&module_b) && calls.same(&calls_b), (BundleLimit::ChainBound { follow_ons }, BundleLimit::ChainBound { follow_ons: follow_ons_b }) => follow_ons.same(&follow_ons_b), (BundleLimit::BlobSize { record, field, size }, BundleLimit::BlobSize { record: record_b, field: field_b, size: size_b }) => record.same(&record_b) && field.same(&field_b) && size.same(&size_b), _ => false },
+    {
+        assert forall|one: BundleLimit| #[trigger] one.encoded() == match one { BundleLimit::ModuleFuel { module, fuel } => seq![0u8] + (module.encoded() + fuel.encoded()), BundleLimit::ModuleMemory { module, memory } => seq![1u8] + (module.encoded() + memory.encoded()), BundleLimit::ModuleCalls { module, calls } => seq![2u8] + (module.encoded() + calls.encoded()), BundleLimit::ChainBound { follow_ons } => seq![3u8] + (follow_ons.encoded()), BundleLimit::BlobSize { record, field, size } => seq![4u8] + (record.encoded() + field.encoded() + size.encoded()) } by {
+            match one {
+                BundleLimit::ModuleFuel { module, fuel } => { lemma_fields2(module, fuel); }
+                BundleLimit::ModuleMemory { module, memory } => { lemma_fields2(module, memory); }
+                BundleLimit::ModuleCalls { module, calls } => { lemma_fields2(module, calls); }
+                BundleLimit::ChainBound { follow_ons } => { lemma_fields1(follow_ons); }
+                BundleLimit::BlobSize { record, field, size } => { lemma_fields3(record, field, size); }
+            }
+        }
+    }
+
+    proof fn pins_of_InputSource()
+        ensures
+            forall|one: InputSource| #[trigger] one.encoded() == match one { InputSource::Caller => seq![0u8], InputSource::Server(p0) => seq![1u8] + (p0.encoded()) },
+            forall|one: InputSource, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { InputSource::Caller => true, InputSource::Server(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
+            forall|one: InputSource, other: InputSource| #[trigger] one.same(&other) == match (one, other) { (InputSource::Caller, InputSource::Caller) => true, (InputSource::Server(p0), InputSource::Server(p0_b)) => p0.same(&p0_b), _ => false },
+    {
+        assert forall|one: InputSource| #[trigger] one.encoded() == match one { InputSource::Caller => seq![0u8], InputSource::Server(p0) => seq![1u8] + (p0.encoded()) } by {
+            match one {
+                InputSource::Caller => {  }
+                InputSource::Server(p0) => { lemma_fields1(p0); }
+            }
+        }
+    }
+
+    proof fn pins_of_ServerSource()
+        ensures
+            forall|one: ServerSource| #[trigger] one.encoded() == match one { ServerSource::Principal => seq![0u8], ServerSource::ActingFor => seq![1u8], ServerSource::CommitTime => seq![2u8], ServerSource::Spec(p0) => seq![3u8] + (p0.encoded()), ServerSource::StoredBytes => seq![4u8] },
+            forall|one: ServerSource, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { ServerSource::Principal => true, ServerSource::ActingFor => true, ServerSource::CommitTime => true, ServerSource::Spec(p0) => levels > 0 && p0.is_value((levels - 1) as nat), ServerSource::StoredBytes => true }),
+            forall|one: ServerSource, other: ServerSource| #[trigger] one.same(&other) == match (one, other) { (ServerSource::Principal, ServerSource::Principal) => true, (ServerSource::ActingFor, ServerSource::ActingFor) => true, (ServerSource::CommitTime, ServerSource::CommitTime) => true, (ServerSource::Spec(p0), ServerSource::Spec(p0_b)) => p0.same(&p0_b), (ServerSource::StoredBytes, ServerSource::StoredBytes) => true, _ => false },
+    {
+        assert forall|one: ServerSource| #[trigger] one.encoded() == match one { ServerSource::Principal => seq![0u8], ServerSource::ActingFor => seq![1u8], ServerSource::CommitTime => seq![2u8], ServerSource::Spec(p0) => seq![3u8] + (p0.encoded()), ServerSource::StoredBytes => seq![4u8] } by {
+            match one {
+                ServerSource::Principal => {  }
+                ServerSource::ActingFor => {  }
+                ServerSource::CommitTime => {  }
+                ServerSource::Spec(p0) => { lemma_fields1(p0); }
+                ServerSource::StoredBytes => {  }
+            }
+        }
+    }
+
+    proof fn pins_of_Sources()
+        ensures
+            forall|one: Sources| #[trigger] one.encoded() == match one { Sources::Absent => seq![0u8], Sources::Statuses(p0) => seq![1u8] + (p0.encoded()) },
+            forall|one: Sources, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Sources::Absent => true, Sources::Statuses(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
+            forall|one: Sources, other: Sources| #[trigger] one.same(&other) == match (one, other) { (Sources::Absent, Sources::Absent) => true, (Sources::Statuses(p0), Sources::Statuses(p0_b)) => p0.same(&p0_b), _ => false },
+    {
+        assert forall|one: Sources| #[trigger] one.encoded() == match one { Sources::Absent => seq![0u8], Sources::Statuses(p0) => seq![1u8] + (p0.encoded()) } by {
+            match one {
+                Sources::Absent => {  }
+                Sources::Statuses(p0) => { lemma_fields1(p0); }
+            }
+        }
+    }
+
+    proof fn pins_of_Target()
+        ensures
+            forall|one: Target| #[trigger] one.encoded() == match one { Target::This => seq![0u8], Target::Child { record, id } => seq![1u8] + (record.encoded() + id.encoded()) },
+            forall|one: Target, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Target::This => true, Target::Child { record, id } => levels > 1 && record.is_value((levels - 2) as nat) && id.is_value((levels - 2) as nat) }),
+            forall|one: Target, other: Target| #[trigger] one.same(&other) == match (one, other) { (Target::This, Target::This) => true, (Target::Child { record, id }, Target::Child { record: record_b, id: id_b }) => record.same(&record_b) && id.same(&id_b), _ => false },
+    {
+        assert forall|one: Target| #[trigger] one.encoded() == match one { Target::This => seq![0u8], Target::Child { record, id } => seq![1u8] + (record.encoded() + id.encoded()) } by {
+            match one {
+                Target::This => {  }
+                Target::Child { record, id } => { lemma_fields2(record, id); }
+            }
+        }
+    }
+
+    proof fn pins_of_Effect()
+        ensures
+            forall|one: Effect| #[trigger] one.encoded() == match one { Effect::Set { on, field, value } => seq![0u8] + (on.encoded() + field.encoded() + value.encoded()), Effect::Spawn { record, id, fields } => seq![1u8] + (record.encoded() + id.encoded() + fields.encoded()) },
+            forall|one: Effect, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Effect::Set { on, field, value } => levels > 1 && on.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat) && value.is_value((levels - 2) as nat), Effect::Spawn { record, id, fields } => levels > 1 && record.is_value((levels - 2) as nat) && id.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat) }),
+            forall|one: Effect, other: Effect| #[trigger] one.same(&other) == match (one, other) { (Effect::Set { on, field, value }, Effect::Set { on: on_b, field: field_b, value: value_b }) => on.same(&on_b) && field.same(&field_b) && value.same(&value_b), (Effect::Spawn { record, id, fields }, Effect::Spawn { record: record_b, id: id_b, fields: fields_b }) => record.same(&record_b) && id.same(&id_b) && fields.same(&fields_b), _ => false },
+    {
+        assert forall|one: Effect| #[trigger] one.encoded() == match one { Effect::Set { on, field, value } => seq![0u8] + (on.encoded() + field.encoded() + value.encoded()), Effect::Spawn { record, id, fields } => seq![1u8] + (record.encoded() + id.encoded() + fields.encoded()) } by {
+            match one {
+                Effect::Set { on, field, value } => { lemma_fields3(on, field, value); }
+                Effect::Spawn { record, id, fields } => { lemma_fields3(record, id, fields); }
+            }
+        }
+    }
+
+    proof fn pins_of_FollowOn()
+        ensures
+            forall|one: FollowOn| #[trigger] one.encoded() == match one { FollowOn::Intent { action, on, input } => seq![0u8] + (action.encoded() + on.encoded() + input.encoded()), FollowOn::Message { action, to, input, paths } => seq![1u8] + (action.encoded() + to.encoded() + input.encoded() + paths.encoded()), FollowOn::ToOtherApp(p0) => seq![2u8] + (p0.encoded()), FollowOn::ArmTimer { timer, input } => seq![3u8] + (timer.encoded() + input.encoded()), FollowOn::CancelTimer { timer } => seq![4u8] + (timer.encoded()), FollowOn::OutsideCall { destination, request, paths } => seq![5u8] + (destination.encoded() + request.encoded() + paths.encoded()), FollowOn::ModuleCall { module, input, paths } => seq![6u8] + (module.encoded() + input.encoded() + paths.encoded()), FollowOn::Grant(p0) => seq![7u8] + (p0.encoded()) },
+            forall|one: FollowOn, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { FollowOn::Intent { action, on, input } => levels > 1 && action.is_value((levels - 2) as nat) && on.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat), FollowOn::Message { action, to, input, paths } => levels > 1 && action.is_value((levels - 2) as nat) && to.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat) && paths.is_value((levels - 2) as nat), FollowOn::ToOtherApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat), FollowOn::ArmTimer { timer, input } => levels > 1 && timer.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat), FollowOn::CancelTimer { timer } => levels > 0 && timer.is_value((levels - 1) as nat), FollowOn::OutsideCall { destination, request, paths } => levels > 1 && destination.is_value((levels - 2) as nat) && request.is_value((levels - 2) as nat) && paths.is_value((levels - 2) as nat), FollowOn::ModuleCall { module, input, paths } => levels > 1 && module.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat) && paths.is_value((levels - 2) as nat), FollowOn::Grant(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
+            forall|one: FollowOn, other: FollowOn| #[trigger] one.same(&other) == match (one, other) { (FollowOn::Intent { action, on, input }, FollowOn::Intent { action: action_b, on: on_b, input: input_b }) => action.same(&action_b) && on.same(&on_b) && input.same(&input_b), (FollowOn::Message { action, to, input, paths }, FollowOn::Message { action: action_b, to: to_b, input: input_b, paths: paths_b }) => action.same(&action_b) && to.same(&to_b) && input.same(&input_b) && paths.same(&paths_b), (FollowOn::ToOtherApp(p0), FollowOn::ToOtherApp(p0_b)) => p0.same(&p0_b), (FollowOn::ArmTimer { timer, input }, FollowOn::ArmTimer { timer: timer_b, input: input_b }) => timer.same(&timer_b) && input.same(&input_b), (FollowOn::CancelTimer { timer }, FollowOn::CancelTimer { timer: timer_b }) => timer.same(&timer_b), (FollowOn::OutsideCall { destination, request, paths }, FollowOn::OutsideCall { destination: destination_b, request: request_b, paths: paths_b }) => destination.same(&destination_b) && request.same(&request_b) && paths.same(&paths_b), (FollowOn::ModuleCall { module, input, paths }, FollowOn::ModuleCall { module: module_b, input: input_b, paths: paths_b }) => module.same(&module_b) && input.same(&input_b) && paths.same(&paths_b), (FollowOn::Grant(p0), FollowOn::Grant(p0_b)) => p0.same(&p0_b), _ => false },
+    {
+        assert forall|one: FollowOn| #[trigger] one.encoded() == match one { FollowOn::Intent { action, on, input } => seq![0u8] + (action.encoded() + on.encoded() + input.encoded()), FollowOn::Message { action, to, input, paths } => seq![1u8] + (action.encoded() + to.encoded() + input.encoded() + paths.encoded()), FollowOn::ToOtherApp(p0) => seq![2u8] + (p0.encoded()), FollowOn::ArmTimer { timer, input } => seq![3u8] + (timer.encoded() + input.encoded()), FollowOn::CancelTimer { timer } => seq![4u8] + (timer.encoded()), FollowOn::OutsideCall { destination, request, paths } => seq![5u8] + (destination.encoded() + request.encoded() + paths.encoded()), FollowOn::ModuleCall { module, input, paths } => seq![6u8] + (module.encoded() + input.encoded() + paths.encoded()), FollowOn::Grant(p0) => seq![7u8] + (p0.encoded()) } by {
+            match one {
+                FollowOn::Intent { action, on, input } => { lemma_fields3(action, on, input); }
+                FollowOn::Message { action, to, input, paths } => { lemma_fields4(action, to, input, paths); }
+                FollowOn::ToOtherApp(p0) => { lemma_fields1(p0); }
+                FollowOn::ArmTimer { timer, input } => { lemma_fields2(timer, input); }
+                FollowOn::CancelTimer { timer } => { lemma_fields1(timer); }
+                FollowOn::OutsideCall { destination, request, paths } => { lemma_fields3(destination, request, paths); }
+                FollowOn::ModuleCall { module, input, paths } => { lemma_fields3(module, input, paths); }
+                FollowOn::Grant(p0) => { lemma_fields1(p0); }
+            }
+        }
+    }
+
+    proof fn pins_of_RuleForm()
+        ensures
+            forall|one: RuleForm| #[trigger] one.encoded() == match one { RuleForm::SingleRecord { record, holds } => seq![0u8] + (record.encoded() + holds.encoded()), RuleForm::CrossRecord { holds } => seq![1u8] + (holds.encoded()), RuleForm::Liveness { when, leads_to } => seq![2u8] + (when.encoded() + leads_to.encoded()), RuleForm::Step { record, holds } => seq![3u8] + (record.encoded() + holds.encoded()) },
+            forall|one: RuleForm, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { RuleForm::SingleRecord { record, holds } => levels > 1 && record.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat), RuleForm::CrossRecord { holds } => levels > 0 && holds.is_value((levels - 1) as nat), RuleForm::Liveness { when, leads_to } => levels > 1 && when.is_value((levels - 2) as nat) && leads_to.is_value((levels - 2) as nat), RuleForm::Step { record, holds } => levels > 1 && record.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat) }),
+            forall|one: RuleForm, other: RuleForm| #[trigger] one.same(&other) == match (one, other) { (RuleForm::SingleRecord { record, holds }, RuleForm::SingleRecord { record: record_b, holds: holds_b }) => record.same(&record_b) && holds.same(&holds_b), (RuleForm::CrossRecord { holds }, RuleForm::CrossRecord { holds: holds_b }) => holds.same(&holds_b), (RuleForm::Liveness { when, leads_to }, RuleForm::Liveness { when: when_b, leads_to: leads_to_b }) => when.same(&when_b) && leads_to.same(&leads_to_b), (RuleForm::Step { record, holds }, RuleForm::Step { record: record_b, holds: holds_b }) => record.same(&record_b) && holds.same(&holds_b), _ => false },
+    {
+        assert forall|one: RuleForm| #[trigger] one.encoded() == match one { RuleForm::SingleRecord { record, holds } => seq![0u8] + (record.encoded() + holds.encoded()), RuleForm::CrossRecord { holds } => seq![1u8] + (holds.encoded()), RuleForm::Liveness { when, leads_to } => seq![2u8] + (when.encoded() + leads_to.encoded()), RuleForm::Step { record, holds } => seq![3u8] + (record.encoded() + holds.encoded()) } by {
+            match one {
+                RuleForm::SingleRecord { record, holds } => { lemma_fields2(record, holds); }
+                RuleForm::CrossRecord { holds } => { lemma_fields1(holds); }
+                RuleForm::Liveness { when, leads_to } => { lemma_fields2(when, leads_to); }
+                RuleForm::Step { record, holds } => { lemma_fields2(record, holds); }
+            }
+        }
+    }
+
+    proof fn pins_of_TimerWhen()
+        ensures
+            forall|one: TimerWhen| #[trigger] one.encoded() == match one { TimerWhen::Wait { after } => seq![0u8] + (after.encoded()), TimerWhen::Cron { schedule, zone } => seq![1u8] + (schedule.encoded() + zone.encoded()) },
+            forall|one: TimerWhen, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { TimerWhen::Wait { after } => levels > 0 && after.is_value((levels - 1) as nat), TimerWhen::Cron { schedule, zone } => levels > 1 && schedule.is_value((levels - 2) as nat) && zone.is_value((levels - 2) as nat) }),
+            forall|one: TimerWhen, other: TimerWhen| #[trigger] one.same(&other) == match (one, other) { (TimerWhen::Wait { after }, TimerWhen::Wait { after: after_b }) => after.same(&after_b), (TimerWhen::Cron { schedule, zone }, TimerWhen::Cron { schedule: schedule_b, zone: zone_b }) => schedule.same(&schedule_b) && zone.same(&zone_b), _ => false },
+    {
+        assert forall|one: TimerWhen| #[trigger] one.encoded() == match one { TimerWhen::Wait { after } => seq![0u8] + (after.encoded()), TimerWhen::Cron { schedule, zone } => seq![1u8] + (schedule.encoded() + zone.encoded()) } by {
+            match one {
+                TimerWhen::Wait { after } => { lemma_fields1(after); }
+                TimerWhen::Cron { schedule, zone } => { lemma_fields2(schedule, zone); }
+            }
+        }
+    }
+
+    proof fn pins_of_Door()
+        ensures
+            forall|one: Door| #[trigger] one.encoded() == match one { Door::Route(p0) => seq![0u8] + (p0.encoded()), Door::KeyHandle(p0) => seq![1u8] + (p0.encoded()), Door::Destination(p0) => seq![2u8] + (p0.encoded()) },
+            forall|one: Door, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Door::Route(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Door::KeyHandle(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Door::Destination(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
+            forall|one: Door, other: Door| #[trigger] one.same(&other) == match (one, other) { (Door::Route(p0), Door::Route(p0_b)) => p0.same(&p0_b), (Door::KeyHandle(p0), Door::KeyHandle(p0_b)) => p0.same(&p0_b), (Door::Destination(p0), Door::Destination(p0_b)) => p0.same(&p0_b), _ => false },
+    {
+        assert forall|one: Door| #[trigger] one.encoded() == match one { Door::Route(p0) => seq![0u8] + (p0.encoded()), Door::KeyHandle(p0) => seq![1u8] + (p0.encoded()), Door::Destination(p0) => seq![2u8] + (p0.encoded()) } by {
+            match one {
+                Door::Route(p0) => { lemma_fields1(p0); }
+                Door::KeyHandle(p0) => { lemma_fields1(p0); }
+                Door::Destination(p0) => { lemma_fields1(p0); }
+            }
+        }
+    }
+
+    proof fn pins_of_KeyPlace()
+        ensures
+            forall|one: KeyPlace| #[trigger] one.encoded() == match one { KeyPlace::Header(p0) => seq![0u8] + (p0.encoded()), KeyPlace::QueryParameter(p0) => seq![1u8] + (p0.encoded()) },
+            forall|one: KeyPlace, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { KeyPlace::Header(p0) => levels > 0 && p0.is_value((levels - 1) as nat), KeyPlace::QueryParameter(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
+            forall|one: KeyPlace, other: KeyPlace| #[trigger] one.same(&other) == match (one, other) { (KeyPlace::Header(p0), KeyPlace::Header(p0_b)) => p0.same(&p0_b), (KeyPlace::QueryParameter(p0), KeyPlace::QueryParameter(p0_b)) => p0.same(&p0_b), _ => false },
+    {
+        assert forall|one: KeyPlace| #[trigger] one.encoded() == match one { KeyPlace::Header(p0) => seq![0u8] + (p0.encoded()), KeyPlace::QueryParameter(p0) => seq![1u8] + (p0.encoded()) } by {
+            match one {
+                KeyPlace::Header(p0) => { lemma_fields1(p0); }
+                KeyPlace::QueryParameter(p0) => { lemma_fields1(p0); }
+            }
+        }
+    }
+
+    proof fn pins_of_Reach()
+        ensures
+            forall|one: Reach| #[trigger] one.encoded() == match one { Reach::Endpoint(p0) => seq![0u8] + (p0.encoded()), Reach::ConnectionService { service, tool } => seq![1u8] + (service.encoded() + tool.encoded()) },
+            forall|one: Reach, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Reach::Endpoint(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Reach::ConnectionService { service, tool } => levels > 1 && service.is_value((levels - 2) as nat) && tool.is_value((levels - 2) as nat) }),
+            forall|one: Reach, other: Reach| #[trigger] one.same(&other) == match (one, other) { (Reach::Endpoint(p0), Reach::Endpoint(p0_b)) => p0.same(&p0_b), (Reach::ConnectionService { service, tool }, Reach::ConnectionService { service: service_b, tool: tool_b }) => service.same(&service_b) && tool.same(&tool_b), _ => false },
+    {
+        assert forall|one: Reach| #[trigger] one.encoded() == match one { Reach::Endpoint(p0) => seq![0u8] + (p0.encoded()), Reach::ConnectionService { service, tool } => seq![1u8] + (service.encoded() + tool.encoded()) } by {
+            match one {
+                Reach::Endpoint(p0) => { lemma_fields1(p0); }
+                Reach::ConnectionService { service, tool } => { lemma_fields2(service, tool); }
+            }
+        }
+    }
+
+    proof fn pins_of_ModuleForm()
+        ensures
+            forall|one: ModuleForm| #[trigger] one.encoded() == match one { ModuleForm::Pure => seq![0u8], ModuleForm::Calling { destinations } => seq![1u8] + (destinations.encoded()) },
+            forall|one: ModuleForm, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { ModuleForm::Pure => true, ModuleForm::Calling { destinations } => levels > 0 && destinations.is_value((levels - 1) as nat) }),
+            forall|one: ModuleForm, other: ModuleForm| #[trigger] one.same(&other) == match (one, other) { (ModuleForm::Pure, ModuleForm::Pure) => true, (ModuleForm::Calling { destinations }, ModuleForm::Calling { destinations: destinations_b }) => destinations.same(&destinations_b), _ => false },
+    {
+        assert forall|one: ModuleForm| #[trigger] one.encoded() == match one { ModuleForm::Pure => seq![0u8], ModuleForm::Calling { destinations } => seq![1u8] + (destinations.encoded()) } by {
+            match one {
+                ModuleForm::Pure => {  }
+                ModuleForm::Calling { destinations } => { lemma_fields1(destinations); }
+            }
+        }
+    }
+
+    proof fn pins_of_Who()
+        ensures
+            forall|one: Who| #[trigger] one.encoded() == match one { Who::Caller(p0) => seq![0u8] + (p0.encoded()), Who::Group(p0) => seq![1u8] + (p0.encoded()), Who::Role(p0) => seq![2u8] + (p0.encoded()), Who::ImportedApp(p0) => seq![3u8] + (p0.encoded()) },
+            forall|one: Who, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Who::Caller(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Who::Group(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Who::Role(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Who::ImportedApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
+            forall|one: Who, other: Who| #[trigger] one.same(&other) == match (one, other) { (Who::Caller(p0), Who::Caller(p0_b)) => p0.same(&p0_b), (Who::Group(p0), Who::Group(p0_b)) => p0.same(&p0_b), (Who::Role(p0), Who::Role(p0_b)) => p0.same(&p0_b), (Who::ImportedApp(p0), Who::ImportedApp(p0_b)) => p0.same(&p0_b), _ => false },
+    {
+        assert forall|one: Who| #[trigger] one.encoded() == match one { Who::Caller(p0) => seq![0u8] + (p0.encoded()), Who::Group(p0) => seq![1u8] + (p0.encoded()), Who::Role(p0) => seq![2u8] + (p0.encoded()), Who::ImportedApp(p0) => seq![3u8] + (p0.encoded()) } by {
+            match one {
+                Who::Caller(p0) => { lemma_fields1(p0); }
+                Who::Group(p0) => { lemma_fields1(p0); }
+                Who::Role(p0) => { lemma_fields1(p0); }
+                Who::ImportedApp(p0) => { lemma_fields1(p0); }
+            }
+        }
+    }
+
+    proof fn pins_of_What()
+        ensures
+            forall|one: What| #[trigger] one.encoded() == match one { What::Moves { record, actions } => seq![0u8] + (record.encoded() + actions.encoded()), What::Reads { record, fields } => seq![1u8] + (record.encoded() + fields.encoded()) },
+            forall|one: What, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { What::Moves { record, actions } => levels > 1 && record.is_value((levels - 2) as nat) && actions.is_value((levels - 2) as nat), What::Reads { record, fields } => levels > 1 && record.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat) }),
+            forall|one: What, other: What| #[trigger] one.same(&other) == match (one, other) { (What::Moves { record, actions }, What::Moves { record: record_b, actions: actions_b }) => record.same(&record_b) && actions.same(&actions_b), (What::Reads { record, fields }, What::Reads { record: record_b, fields: fields_b }) => record.same(&record_b) && fields.same(&fields_b), _ => false },
+    {
+        assert forall|one: What| #[trigger] one.encoded() == match one { What::Moves { record, actions } => seq![0u8] + (record.encoded() + actions.encoded()), What::Reads { record, fields } => seq![1u8] + (record.encoded() + fields.encoded()) } by {
+            match one {
+                What::Moves { record, actions } => { lemma_fields2(record, actions); }
+                What::Reads { record, fields } => { lemma_fields2(record, fields); }
+            }
+        }
+    }
+
+    proof fn pins_of_ReadFields()
+        ensures
+            forall|one: ReadFields| #[trigger] one.encoded() == match one { ReadFields::All => seq![0u8], ReadFields::Only(p0) => seq![1u8] + (p0.encoded()) },
+            forall|one: ReadFields, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { ReadFields::All => true, ReadFields::Only(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
+            forall|one: ReadFields, other: ReadFields| #[trigger] one.same(&other) == match (one, other) { (ReadFields::All, ReadFields::All) => true, (ReadFields::Only(p0), ReadFields::Only(p0_b)) => p0.same(&p0_b), _ => false },
+    {
+        assert forall|one: ReadFields| #[trigger] one.encoded() == match one { ReadFields::All => seq![0u8], ReadFields::Only(p0) => seq![1u8] + (p0.encoded()) } by {
+            match one {
+                ReadFields::All => {  }
+                ReadFields::Only(p0) => { lemma_fields1(p0); }
+            }
+        }
+    }
+
+    proof fn pins_of_Grantable()
+        ensures
+            forall|one: Grantable| #[trigger] one.encoded() == match one { Grantable::Group(p0) => seq![0u8] + (p0.encoded()), Grantable::Role(p0) => seq![1u8] + (p0.encoded()), Grantable::ConsequenceClass(p0) => seq![2u8] + (p0.encoded()), Grantable::KeyUse { module, destination } => seq![3u8] + (module.encoded() + destination.encoded()), Grantable::Ownership => seq![4u8], Grantable::Approver => seq![5u8] },
+            forall|one: Grantable, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Grantable::Group(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Grantable::Role(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Grantable::ConsequenceClass(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Grantable::KeyUse { module, destination } => levels > 1 && module.is_value((levels - 2) as nat) && destination.is_value((levels - 2) as nat), Grantable::Ownership => true, Grantable::Approver => true }),
+            forall|one: Grantable, other: Grantable| #[trigger] one.same(&other) == match (one, other) { (Grantable::Group(p0), Grantable::Group(p0_b)) => p0.same(&p0_b), (Grantable::Role(p0), Grantable::Role(p0_b)) => p0.same(&p0_b), (Grantable::ConsequenceClass(p0), Grantable::ConsequenceClass(p0_b)) => p0.same(&p0_b), (Grantable::KeyUse { module, destination }, Grantable::KeyUse { module: module_b, destination: destination_b }) => module.same(&module_b) && destination.same(&destination_b), (Grantable::Ownership, Grantable::Ownership) => true, (Grantable::Approver, Grantable::Approver) => true, _ => false },
+    {
+        assert forall|one: Grantable| #[trigger] one.encoded() == match one { Grantable::Group(p0) => seq![0u8] + (p0.encoded()), Grantable::Role(p0) => seq![1u8] + (p0.encoded()), Grantable::ConsequenceClass(p0) => seq![2u8] + (p0.encoded()), Grantable::KeyUse { module, destination } => seq![3u8] + (module.encoded() + destination.encoded()), Grantable::Ownership => seq![4u8], Grantable::Approver => seq![5u8] } by {
+            match one {
+                Grantable::Group(p0) => { lemma_fields1(p0); }
+                Grantable::Role(p0) => { lemma_fields1(p0); }
+                Grantable::ConsequenceClass(p0) => { lemma_fields1(p0); }
+                Grantable::KeyUse { module, destination } => { lemma_fields2(module, destination); }
+                Grantable::Ownership => {  }
+                Grantable::Approver => {  }
+            }
+        }
+    }
+
+    proof fn pins_of_Context()
+        ensures
+            forall|one: Context| #[trigger] one.encoded() == match one { Context::Now => seq![0u8], Context::Principal => seq![1u8], Context::ActingFor => seq![2u8] },
+            forall|one: Context, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: Context, other: Context| #[trigger] one.same(&other) == (one == other),
+    {
+        assert forall|one: Context| #[trigger] one.encoded() == match one { Context::Now => seq![0u8], Context::Principal => seq![1u8], Context::ActingFor => seq![2u8] } by {
+            match one {
+                Context::Now => {}
+                Context::Principal => {}
+                Context::ActingFor => {}
+            }
+        }
+    }
+
+    proof fn pins_of_UnaryOp()
+        ensures
+            forall|one: UnaryOp| #[trigger] one.encoded() == match one { UnaryOp::Not => seq![0u8], UnaryOp::Negate => seq![1u8], UnaryOp::Size => seq![2u8], UnaryOp::Length => seq![3u8], UnaryOp::Head => seq![4u8], UnaryOp::Tail => seq![5u8], UnaryOp::Keys => seq![6u8], UnaryOp::PersonOf => seq![7u8] },
+            forall|one: UnaryOp, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: UnaryOp, other: UnaryOp| #[trigger] one.same(&other) == (one == other),
+    {
+        assert forall|one: UnaryOp| #[trigger] one.encoded() == match one { UnaryOp::Not => seq![0u8], UnaryOp::Negate => seq![1u8], UnaryOp::Size => seq![2u8], UnaryOp::Length => seq![3u8], UnaryOp::Head => seq![4u8], UnaryOp::Tail => seq![5u8], UnaryOp::Keys => seq![6u8], UnaryOp::PersonOf => seq![7u8] } by {
+            match one {
+                UnaryOp::Not => {}
+                UnaryOp::Negate => {}
+                UnaryOp::Size => {}
+                UnaryOp::Length => {}
+                UnaryOp::Head => {}
+                UnaryOp::Tail => {}
+                UnaryOp::Keys => {}
+                UnaryOp::PersonOf => {}
+            }
+        }
+    }
+
+    proof fn pins_of_BinaryOp()
+        ensures
+            forall|one: BinaryOp| #[trigger] one.encoded() == match one { BinaryOp::Implies => seq![0u8], BinaryOp::Iff => seq![1u8], BinaryOp::Equal => seq![2u8], BinaryOp::NotEqual => seq![3u8], BinaryOp::Add => seq![4u8], BinaryOp::Subtract => seq![5u8], BinaryOp::Multiply => seq![6u8], BinaryOp::Divide => seq![7u8], BinaryOp::Remainder => seq![8u8], BinaryOp::Less => seq![9u8], BinaryOp::LessOrEqual => seq![10u8], BinaryOp::Greater => seq![11u8], BinaryOp::GreaterOrEqual => seq![12u8], BinaryOp::TimePlus => seq![13u8], BinaryOp::TimeBetween => seq![14u8], BinaryOp::Contains => seq![15u8], BinaryOp::Union => seq![16u8], BinaryOp::Intersection => seq![17u8], BinaryOp::Difference => seq![18u8], BinaryOp::IsSubset => seq![19u8], BinaryOp::Append => seq![20u8], BinaryOp::Concat => seq![21u8], BinaryOp::At => seq![22u8], BinaryOp::Get => seq![23u8], BinaryOp::ChildId => seq![24u8] },
+            forall|one: BinaryOp, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: BinaryOp, other: BinaryOp| #[trigger] one.same(&other) == (one == other),
+    {
+        assert forall|one: BinaryOp| #[trigger] one.encoded() == match one { BinaryOp::Implies => seq![0u8], BinaryOp::Iff => seq![1u8], BinaryOp::Equal => seq![2u8], BinaryOp::NotEqual => seq![3u8], BinaryOp::Add => seq![4u8], BinaryOp::Subtract => seq![5u8], BinaryOp::Multiply => seq![6u8], BinaryOp::Divide => seq![7u8], BinaryOp::Remainder => seq![8u8], BinaryOp::Less => seq![9u8], BinaryOp::LessOrEqual => seq![10u8], BinaryOp::Greater => seq![11u8], BinaryOp::GreaterOrEqual => seq![12u8], BinaryOp::TimePlus => seq![13u8], BinaryOp::TimeBetween => seq![14u8], BinaryOp::Contains => seq![15u8], BinaryOp::Union => seq![16u8], BinaryOp::Intersection => seq![17u8], BinaryOp::Difference => seq![18u8], BinaryOp::IsSubset => seq![19u8], BinaryOp::Append => seq![20u8], BinaryOp::Concat => seq![21u8], BinaryOp::At => seq![22u8], BinaryOp::Get => seq![23u8], BinaryOp::ChildId => seq![24u8] } by {
+            match one {
+                BinaryOp::Implies => {}
+                BinaryOp::Iff => {}
+                BinaryOp::Equal => {}
+                BinaryOp::NotEqual => {}
+                BinaryOp::Add => {}
+                BinaryOp::Subtract => {}
+                BinaryOp::Multiply => {}
+                BinaryOp::Divide => {}
+                BinaryOp::Remainder => {}
+                BinaryOp::Less => {}
+                BinaryOp::LessOrEqual => {}
+                BinaryOp::Greater => {}
+                BinaryOp::GreaterOrEqual => {}
+                BinaryOp::TimePlus => {}
+                BinaryOp::TimeBetween => {}
+                BinaryOp::Contains => {}
+                BinaryOp::Union => {}
+                BinaryOp::Intersection => {}
+                BinaryOp::Difference => {}
+                BinaryOp::IsSubset => {}
+                BinaryOp::Append => {}
+                BinaryOp::Concat => {}
+                BinaryOp::At => {}
+                BinaryOp::Get => {}
+                BinaryOp::ChildId => {}
+            }
+        }
+    }
+
+    proof fn pins_of_ManyOp()
+        ensures
+            forall|one: ManyOp| #[trigger] one.encoded() == match one { ManyOp::And => seq![0u8], ManyOp::Or => seq![1u8], ManyOp::MakeSet => seq![2u8], ManyOp::MakeList => seq![3u8] },
+            forall|one: ManyOp, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: ManyOp, other: ManyOp| #[trigger] one.same(&other) == (one == other),
+    {
+        assert forall|one: ManyOp| #[trigger] one.encoded() == match one { ManyOp::And => seq![0u8], ManyOp::Or => seq![1u8], ManyOp::MakeSet => seq![2u8], ManyOp::MakeList => seq![3u8] } by {
+            match one {
+                ManyOp::And => {}
+                ManyOp::Or => {}
+                ManyOp::MakeSet => {}
+                ManyOp::MakeList => {}
+            }
+        }
+    }
+
+    proof fn pins_of_BindOp()
+        ensures
+            forall|one: BindOp| #[trigger] one.encoded() == match one { BindOp::ForAll => seq![0u8], BindOp::Exists => seq![1u8], BindOp::Filter => seq![2u8], BindOp::Transform => seq![3u8] },
+            forall|one: BindOp, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: BindOp, other: BindOp| #[trigger] one.same(&other) == (one == other),
+    {
+        assert forall|one: BindOp| #[trigger] one.encoded() == match one { BindOp::ForAll => seq![0u8], BindOp::Exists => seq![1u8], BindOp::Filter => seq![2u8], BindOp::Transform => seq![3u8] } by {
+            match one {
+                BindOp::ForAll => {}
+                BindOp::Exists => {}
+                BindOp::Filter => {}
+                BindOp::Transform => {}
+            }
+        }
+    }
+
+    proof fn pins_of_Stamp()
+        ensures
+            forall|one: Stamp| #[trigger] one.encoded() == match one { Stamp::Created => seq![0u8], Stamp::Updated => seq![1u8] },
+            forall|one: Stamp, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: Stamp, other: Stamp| #[trigger] one.same(&other) == (one == other),
+    {
+        assert forall|one: Stamp| #[trigger] one.encoded() == match one { Stamp::Created => seq![0u8], Stamp::Updated => seq![1u8] } by {
+            match one {
+                Stamp::Created => {}
+                Stamp::Updated => {}
+            }
+        }
+    }
+
+    proof fn pins_of_CallerKind()
+        ensures
+            forall|one: CallerKind| #[trigger] one.encoded() == match one { CallerKind::Person => seq![0u8], CallerKind::AgentForPerson => seq![1u8], CallerKind::App => seq![2u8], CallerKind::Platform => seq![3u8], CallerKind::Anonymous => seq![4u8] },
+            forall|one: CallerKind, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: CallerKind, other: CallerKind| #[trigger] one.same(&other) == (one == other),
+    {
+        assert forall|one: CallerKind| #[trigger] one.encoded() == match one { CallerKind::Person => seq![0u8], CallerKind::AgentForPerson => seq![1u8], CallerKind::App => seq![2u8], CallerKind::Platform => seq![3u8], CallerKind::Anonymous => seq![4u8] } by {
+            match one {
+                CallerKind::Person => {}
+                CallerKind::AgentForPerson => {}
+                CallerKind::App => {}
+                CallerKind::Platform => {}
+                CallerKind::Anonymous => {}
+            }
+        }
+    }
+
+    proof fn pins_of_Cause()
+        ensures
+            forall|one: Cause| #[trigger] one.encoded() == match one { Cause::Request => seq![0u8], Cause::TimerFire => seq![1u8], Cause::IntentDelivery => seq![2u8], Cause::Message => seq![3u8], Cause::ModuleAnswer => seq![4u8], Cause::EffectAnswer => seq![5u8] },
+            forall|one: Cause, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: Cause, other: Cause| #[trigger] one.same(&other) == (one == other),
+    {
+        assert forall|one: Cause| #[trigger] one.encoded() == match one { Cause::Request => seq![0u8], Cause::TimerFire => seq![1u8], Cause::IntentDelivery => seq![2u8], Cause::Message => seq![3u8], Cause::ModuleAnswer => seq![4u8], Cause::EffectAnswer => seq![5u8] } by {
+            match one {
+                Cause::Request => {}
+                Cause::TimerFire => {}
+                Cause::IntentDelivery => {}
+                Cause::Message => {}
+                Cause::ModuleAnswer => {}
+                Cause::EffectAnswer => {}
+            }
+        }
+    }
+
+    proof fn pins_of_Decision()
+        ensures
+            forall|one: Decision| #[trigger] one.encoded() == match one { Decision::Permit => seq![0u8], Decision::Forbid => seq![1u8] },
+            forall|one: Decision, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: Decision, other: Decision| #[trigger] one.same(&other) == (one == other),
+    {
+        assert forall|one: Decision| #[trigger] one.encoded() == match one { Decision::Permit => seq![0u8], Decision::Forbid => seq![1u8] } by {
+            match one {
+                Decision::Permit => {}
+                Decision::Forbid => {}
+            }
+        }
+    }
+
+    proof fn pins_of_Scheme()
+        ensures
+            forall|one: Scheme| #[trigger] one.encoded() == match one { Scheme::Http => seq![0u8], Scheme::Https => seq![1u8] },
+            forall|one: Scheme, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: Scheme, other: Scheme| #[trigger] one.same(&other) == (one == other),
+    {
+        assert forall|one: Scheme| #[trigger] one.encoded() == match one { Scheme::Http => seq![0u8], Scheme::Https => seq![1u8] } by {
+            match one {
+                Scheme::Http => {}
+                Scheme::Https => {}
+            }
+        }
+    }
+
+    proof fn pins_of_StreamDecoder()
+        ensures
+            forall|one: StreamDecoder| #[trigger] one.encoded() == match one { StreamDecoder::TextDeltasInServerSentEvents => seq![0u8], StreamDecoder::TextDeltasInNewlineDelimitedJson => seq![1u8] },
+            forall|one: StreamDecoder, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: StreamDecoder, other: StreamDecoder| #[trigger] one.same(&other) == (one == other),
+    {
+        assert forall|one: StreamDecoder| #[trigger] one.encoded() == match one { StreamDecoder::TextDeltasInServerSentEvents => seq![0u8], StreamDecoder::TextDeltasInNewlineDelimitedJson => seq![1u8] } by {
+            match one {
+                StreamDecoder::TextDeltasInServerSentEvents => {}
+                StreamDecoder::TextDeltasInNewlineDelimitedJson => {}
+            }
+        }
+    }
+
+    proof fn pins_of_Time()
+        ensures
+            forall|one: Time| #[trigger] one.encoded() == match one { Time(p0) => p0.encoded() },
+            forall|one: Time, levels: nat| #[trigger] one.is_value(levels) == match one { Time(p0) => levels > 0 && p0.is_value((levels - 1) as nat) },
+            forall|one: Time, other: Time| #[trigger] one.same(&other) == match (one, other) { (Time(p0), Time(p0_b)) => p0.same(&p0_b) },
+    {
+    }
+
+    proof fn pins_of_Blob()
+        ensures
+            forall|one: Blob| #[trigger] one.encoded() == match one { Blob { hash: hash, size: size } => hash.encoded() + size.encoded() },
+            forall|one: Blob, levels: nat| #[trigger] one.is_value(levels) == match one { Blob { hash: hash, size: size } => levels > 1 && hash.is_value((levels - 2) as nat) && size.is_value((levels - 2) as nat) },
+            forall|one: Blob, other: Blob| #[trigger] one.same(&other) == match (one, other) { (Blob { hash: hash, size: size }, Blob { hash: hash_b, size: size_b }) => hash.same(&hash_b) && size.same(&size_b) },
+    {
+        assert forall|one: Blob| #[trigger] one.encoded() == match one { Blob { hash: hash, size: size } => hash.encoded() + size.encoded() } by {
+            lemma_fields2(one.hash, one.size);
+        }
+    }
+
+    proof fn pins_of_Type()
+        ensures
+            forall|one: Type| #[trigger] one.encoded() == match one { Type::Bool => seq![0u8], Type::Int => seq![1u8], Type::Text => seq![2u8], Type::Time => seq![3u8], Type::Milliseconds => seq![4u8], Type::Blob => seq![5u8], Type::Record(p0) => seq![6u8] + ty_entries_form(p0.entries), Type::List(p0) => seq![7u8] + (*p0).encoded(), Type::Set(p0) => seq![8u8] + (*p0).encoded(), Type::Map(p0, p1) => seq![9u8] + (*p0).encoded() + (*p1).encoded(), Type::Sum(p0) => seq![10u8] + variant_entries_form(p0.entries), Type::Id(p0) => seq![11u8] + p0.encoded(), Type::ForeignId(p0) => seq![12u8] + p0.encoded(), Type::User => seq![13u8], Type::Principal => seq![14u8] },
+            forall|one: Type, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Type::Bool => true, Type::Int => true, Type::Text => true, Type::Time => true, Type::Milliseconds => true, Type::Blob => true, Type::Record(p0) => ty_entries_ok(p0.entries, (levels - 1) as nat), Type::List(p0) => (*p0).is_value((levels - 1) as nat), Type::Set(p0) => (*p0).is_value((levels - 1) as nat), Type::Map(p0, p1) => (*p0).is_value((levels - 1) as nat) && (*p1).is_value((levels - 1) as nat), Type::Sum(p0) => variant_entries_ok(p0.entries, (levels - 1) as nat), Type::Id(p0) => p0.is_value((levels - 1) as nat), Type::ForeignId(p0) => p0.is_value((levels - 1) as nat), Type::User => true, Type::Principal => true }),
+            forall|one: Type, other: Type| #[trigger] one.same(&other) == match (one, other) { (Type::Bool, Type::Bool) => true, (Type::Int, Type::Int) => true, (Type::Text, Type::Text) => true, (Type::Time, Type::Time) => true, (Type::Milliseconds, Type::Milliseconds) => true, (Type::Blob, Type::Blob) => true, (Type::Record(p0), Type::Record(p0_b)) => ty_entries_same(p0.entries, p0_b.entries), (Type::List(p0), Type::List(p0_b)) => (*p0).same(&(*p0_b)), (Type::Set(p0), Type::Set(p0_b)) => (*p0).same(&(*p0_b)), (Type::Map(p0, p1), Type::Map(p0_b, p1_b)) => (*p0).same(&(*p0_b)) && (*p1).same(&(*p1_b)), (Type::Sum(p0), Type::Sum(p0_b)) => variant_entries_same(p0.entries, p0_b.entries), (Type::Id(p0), Type::Id(p0_b)) => p0.same(&p0_b), (Type::ForeignId(p0), Type::ForeignId(p0_b)) => p0.same(&p0_b), (Type::User, Type::User) => true, (Type::Principal, Type::Principal) => true, _ => false },
+    {
+        assert forall|one: Type| #[trigger] one.encoded() == match one { Type::Bool => seq![0u8], Type::Int => seq![1u8], Type::Text => seq![2u8], Type::Time => seq![3u8], Type::Milliseconds => seq![4u8], Type::Blob => seq![5u8], Type::Record(p0) => seq![6u8] + ty_entries_form(p0.entries), Type::List(p0) => seq![7u8] + (*p0).encoded(), Type::Set(p0) => seq![8u8] + (*p0).encoded(), Type::Map(p0, p1) => seq![9u8] + (*p0).encoded() + (*p1).encoded(), Type::Sum(p0) => seq![10u8] + variant_entries_form(p0.entries), Type::Id(p0) => seq![11u8] + p0.encoded(), Type::ForeignId(p0) => seq![12u8] + p0.encoded(), Type::User => seq![13u8], Type::Principal => seq![14u8] } by {
+            lemma_ty_form(one);
+        }
+        assert forall|one: Type, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Type::Bool => true, Type::Int => true, Type::Text => true, Type::Time => true, Type::Milliseconds => true, Type::Blob => true, Type::Record(p0) => ty_entries_ok(p0.entries, (levels - 1) as nat), Type::List(p0) => (*p0).is_value((levels - 1) as nat), Type::Set(p0) => (*p0).is_value((levels - 1) as nat), Type::Map(p0, p1) => (*p0).is_value((levels - 1) as nat) && (*p1).is_value((levels - 1) as nat), Type::Sum(p0) => variant_entries_ok(p0.entries, (levels - 1) as nat), Type::Id(p0) => p0.is_value((levels - 1) as nat), Type::ForeignId(p0) => p0.is_value((levels - 1) as nat), Type::User => true, Type::Principal => true }) by {
+            lemma_ty_ok(one, levels);
+        }
+        assert forall|one: Type, other: Type| #[trigger] one.same(&other) == match (one, other) { (Type::Bool, Type::Bool) => true, (Type::Int, Type::Int) => true, (Type::Text, Type::Text) => true, (Type::Time, Type::Time) => true, (Type::Milliseconds, Type::Milliseconds) => true, (Type::Blob, Type::Blob) => true, (Type::Record(p0), Type::Record(p0_b)) => ty_entries_same(p0.entries, p0_b.entries), (Type::List(p0), Type::List(p0_b)) => (*p0).same(&(*p0_b)), (Type::Set(p0), Type::Set(p0_b)) => (*p0).same(&(*p0_b)), (Type::Map(p0, p1), Type::Map(p0_b, p1_b)) => (*p0).same(&(*p0_b)) && (*p1).same(&(*p1_b)), (Type::Sum(p0), Type::Sum(p0_b)) => variant_entries_same(p0.entries, p0_b.entries), (Type::Id(p0), Type::Id(p0_b)) => p0.same(&p0_b), (Type::ForeignId(p0), Type::ForeignId(p0_b)) => p0.same(&p0_b), (Type::User, Type::User) => true, (Type::Principal, Type::Principal) => true, _ => false } by {
+            lemma_ty_same(one, other);
+        }
+    }
+
+    proof fn pins_of_ty_option()
+        ensures
+            forall|one: Option<Type>| #[trigger] ty_option_form(one) == match one { Option::None => seq![0u8], Option::Some(p0) => seq![1u8] + (p0).encoded() },
+            forall|one: Option<Type>, levels: nat| #[trigger] ty_option_ok(one, levels) == (levels > 0 && match one { Option::None => true, Option::Some(p0) => (p0).is_value((levels - 1) as nat) }),
+            forall|one: Option<Type>, other: Option<Type>| #[trigger] ty_option_same(one, other) == match (one, other) { (Option::None, Option::None) => true, (Option::Some(p0), Option::Some(p0_b)) => (p0).same(&(p0_b)), _ => false },
+    {
+        assert forall|one: Option<Type>| #[trigger] ty_option_form(one) == match one { Option::None => seq![0u8], Option::Some(p0) => seq![1u8] + (p0).encoded() } by {
+            lemma_ty_option_form(one);
+        }
+        assert forall|one: Option<Type>, levels: nat| #[trigger] ty_option_ok(one, levels) == (levels > 0 && match one { Option::None => true, Option::Some(p0) => (p0).is_value((levels - 1) as nat) }) by {
+            lemma_ty_option_ok(one, levels);
+        }
+        assert forall|one: Option<Type>, other: Option<Type>| #[trigger] ty_option_same(one, other) == match (one, other) { (Option::None, Option::None) => true, (Option::Some(p0), Option::Some(p0_b)) => (p0).same(&(p0_b)), _ => false } by {
+            lemma_ty_option_same(one, other);
+        }
+    }
+
+    proof fn pins_of_Value()
+        ensures
+            forall|one: Value| #[trigger] one.encoded() == match one { Value::Bool(p0) => seq![0u8] + p0.encoded(), Value::Int(p0) => seq![1u8] + p0.encoded(), Value::Text(p0) => seq![2u8] + p0.encoded(), Value::Time(p0) => seq![3u8] + p0.encoded(), Value::Milliseconds(p0) => seq![4u8] + p0.encoded(), Value::Blob(p0) => seq![5u8] + p0.encoded(), Value::Record(p0) => seq![6u8] + value_entries_form(p0.entries), Value::List(p0) => seq![7u8] + values_form(p0), Value::Set(p0) => seq![8u8] + value_set_form(p0.items), Value::Map(p0) => seq![9u8] + value_pairs_form(p0.entries), Value::Sum { variant, payload } => seq![10u8] + variant.encoded() + value_payload_form(payload), Value::Id { record, id } => seq![11u8] + record.encoded() + id.encoded(), Value::ForeignId { alias, id } => seq![12u8] + alias.encoded() + id.encoded(), Value::User(p0) => seq![13u8] + p0.encoded(), Value::Principal(p0) => seq![14u8] + p0.encoded() },
+            forall|one: Value, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Value::Bool(p0) => p0.is_value((levels - 1) as nat), Value::Int(p0) => p0.is_value((levels - 1) as nat), Value::Text(p0) => p0.is_value((levels - 1) as nat), Value::Time(p0) => p0.is_value((levels - 1) as nat), Value::Milliseconds(p0) => p0.is_value((levels - 1) as nat), Value::Blob(p0) => p0.is_value((levels - 1) as nat), Value::Record(p0) => value_entries_ok(p0.entries, (levels - 1) as nat), Value::List(p0) => values_ok(p0, (levels - 1) as nat), Value::Set(p0) => value_set_ok(p0.items, (levels - 1) as nat), Value::Map(p0) => value_pairs_ok(p0.entries, (levels - 1) as nat), Value::Sum { variant, payload } => variant.is_value((levels - 1) as nat) && value_payload_ok(payload, (levels - 1) as nat), Value::Id { record, id } => record.is_value((levels - 1) as nat) && id.is_value((levels - 1) as nat), Value::ForeignId { alias, id } => alias.is_value((levels - 1) as nat) && id.is_value((levels - 1) as nat), Value::User(p0) => p0.is_value((levels - 1) as nat), Value::Principal(p0) => p0.is_value((levels - 1) as nat) }),
+            forall|one: Value, other: Value| #[trigger] one.same(&other) == match (one, other) { (Value::Bool(p0), Value::Bool(p0_b)) => p0.same(&p0_b), (Value::Int(p0), Value::Int(p0_b)) => p0.same(&p0_b), (Value::Text(p0), Value::Text(p0_b)) => p0.same(&p0_b), (Value::Time(p0), Value::Time(p0_b)) => p0.same(&p0_b), (Value::Milliseconds(p0), Value::Milliseconds(p0_b)) => p0.same(&p0_b), (Value::Blob(p0), Value::Blob(p0_b)) => p0.same(&p0_b), (Value::Record(p0), Value::Record(p0_b)) => value_entries_same(p0.entries, p0_b.entries), (Value::List(p0), Value::List(p0_b)) => values_same(p0, p0_b), (Value::Set(p0), Value::Set(p0_b)) => value_set_same(p0.items, p0_b.items), (Value::Map(p0), Value::Map(p0_b)) => value_pairs_same(p0.entries, p0_b.entries), (Value::Sum { variant, payload }, Value::Sum { variant: variant_b, payload: payload_b }) => variant.same(&variant_b) && value_payload_same(payload, payload_b), (Value::Id { record, id }, Value::Id { record: record_b, id: id_b }) => record.same(&record_b) && id.same(&id_b), (Value::ForeignId { alias, id }, Value::ForeignId { alias: alias_b, id: id_b }) => alias.same(&alias_b) && id.same(&id_b), (Value::User(p0), Value::User(p0_b)) => p0.same(&p0_b), (Value::Principal(p0), Value::Principal(p0_b)) => p0.same(&p0_b), _ => false },
+    {
+        assert forall|one: Value| #[trigger] one.encoded() == match one { Value::Bool(p0) => seq![0u8] + p0.encoded(), Value::Int(p0) => seq![1u8] + p0.encoded(), Value::Text(p0) => seq![2u8] + p0.encoded(), Value::Time(p0) => seq![3u8] + p0.encoded(), Value::Milliseconds(p0) => seq![4u8] + p0.encoded(), Value::Blob(p0) => seq![5u8] + p0.encoded(), Value::Record(p0) => seq![6u8] + value_entries_form(p0.entries), Value::List(p0) => seq![7u8] + values_form(p0), Value::Set(p0) => seq![8u8] + value_set_form(p0.items), Value::Map(p0) => seq![9u8] + value_pairs_form(p0.entries), Value::Sum { variant, payload } => seq![10u8] + variant.encoded() + value_payload_form(payload), Value::Id { record, id } => seq![11u8] + record.encoded() + id.encoded(), Value::ForeignId { alias, id } => seq![12u8] + alias.encoded() + id.encoded(), Value::User(p0) => seq![13u8] + p0.encoded(), Value::Principal(p0) => seq![14u8] + p0.encoded() } by {
+            lemma_value_form(one);
+        }
+        assert forall|one: Value, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Value::Bool(p0) => p0.is_value((levels - 1) as nat), Value::Int(p0) => p0.is_value((levels - 1) as nat), Value::Text(p0) => p0.is_value((levels - 1) as nat), Value::Time(p0) => p0.is_value((levels - 1) as nat), Value::Milliseconds(p0) => p0.is_value((levels - 1) as nat), Value::Blob(p0) => p0.is_value((levels - 1) as nat), Value::Record(p0) => value_entries_ok(p0.entries, (levels - 1) as nat), Value::List(p0) => values_ok(p0, (levels - 1) as nat), Value::Set(p0) => value_set_ok(p0.items, (levels - 1) as nat), Value::Map(p0) => value_pairs_ok(p0.entries, (levels - 1) as nat), Value::Sum { variant, payload } => variant.is_value((levels - 1) as nat) && value_payload_ok(payload, (levels - 1) as nat), Value::Id { record, id } => record.is_value((levels - 1) as nat) && id.is_value((levels - 1) as nat), Value::ForeignId { alias, id } => alias.is_value((levels - 1) as nat) && id.is_value((levels - 1) as nat), Value::User(p0) => p0.is_value((levels - 1) as nat), Value::Principal(p0) => p0.is_value((levels - 1) as nat) }) by {
+            lemma_value_ok(one, levels);
+        }
+        assert forall|one: Value, other: Value| #[trigger] one.same(&other) == match (one, other) { (Value::Bool(p0), Value::Bool(p0_b)) => p0.same(&p0_b), (Value::Int(p0), Value::Int(p0_b)) => p0.same(&p0_b), (Value::Text(p0), Value::Text(p0_b)) => p0.same(&p0_b), (Value::Time(p0), Value::Time(p0_b)) => p0.same(&p0_b), (Value::Milliseconds(p0), Value::Milliseconds(p0_b)) => p0.same(&p0_b), (Value::Blob(p0), Value::Blob(p0_b)) => p0.same(&p0_b), (Value::Record(p0), Value::Record(p0_b)) => value_entries_same(p0.entries, p0_b.entries), (Value::List(p0), Value::List(p0_b)) => values_same(p0, p0_b), (Value::Set(p0), Value::Set(p0_b)) => value_set_same(p0.items, p0_b.items), (Value::Map(p0), Value::Map(p0_b)) => value_pairs_same(p0.entries, p0_b.entries), (Value::Sum { variant, payload }, Value::Sum { variant: variant_b, payload: payload_b }) => variant.same(&variant_b) && value_payload_same(payload, payload_b), (Value::Id { record, id }, Value::Id { record: record_b, id: id_b }) => record.same(&record_b) && id.same(&id_b), (Value::ForeignId { alias, id }, Value::ForeignId { alias: alias_b, id: id_b }) => alias.same(&alias_b) && id.same(&id_b), (Value::User(p0), Value::User(p0_b)) => p0.same(&p0_b), (Value::Principal(p0), Value::Principal(p0_b)) => p0.same(&p0_b), _ => false } by {
+            lemma_value_same(one, other);
+        }
+    }
+
+    proof fn pins_of_value_payload()
+        ensures
+            forall|one: Option<Box<Value>>| #[trigger] value_payload_form(one) == match one { Option::None => seq![0u8], Option::Some(p0) => seq![1u8] + (*p0).encoded() },
+            forall|one: Option<Box<Value>>, levels: nat| #[trigger] value_payload_ok(one, levels) == (levels > 0 && match one { Option::None => true, Option::Some(p0) => (*p0).is_value((levels - 1) as nat) }),
+            forall|one: Option<Box<Value>>, other: Option<Box<Value>>| #[trigger] value_payload_same(one, other) == match (one, other) { (Option::None, Option::None) => true, (Option::Some(p0), Option::Some(p0_b)) => (*p0).same(&(*p0_b)), _ => false },
+    {
+        assert forall|one: Option<Box<Value>>| #[trigger] value_payload_form(one) == match one { Option::None => seq![0u8], Option::Some(p0) => seq![1u8] + (*p0).encoded() } by {
+            lemma_value_payload_form(one);
+        }
+        assert forall|one: Option<Box<Value>>, levels: nat| #[trigger] value_payload_ok(one, levels) == (levels > 0 && match one { Option::None => true, Option::Some(p0) => (*p0).is_value((levels - 1) as nat) }) by {
+            lemma_value_payload_ok(one, levels);
+        }
+        assert forall|one: Option<Box<Value>>, other: Option<Box<Value>>| #[trigger] value_payload_same(one, other) == match (one, other) { (Option::None, Option::None) => true, (Option::Some(p0), Option::Some(p0_b)) => (*p0).same(&(*p0_b)), _ => false } by {
+            lemma_value_payload_same(one, other);
+        }
+    }
+
+    proof fn pins_of_Expr()
+        ensures
+            forall|one: Expr| #[trigger] one.encoded() == match one { Expr::Literal(p0) => seq![0u8] + p0.encoded(), Expr::Bound(p0) => seq![1u8] + p0.encoded(), Expr::This => seq![2u8], Expr::Table(p0) => seq![3u8] + p0.encoded(), Expr::NextTable(p0) => seq![4u8] + p0.encoded(), Expr::Input(p0) => seq![5u8] + p0.encoded(), Expr::Context(p0) => seq![6u8] + p0.encoded(), Expr::CausedBy(p0) => seq![7u8] + p0.encoded(), Expr::CallerIs(p0) => seq![8u8] + p0.encoded(), Expr::Field { of, record, field } => seq![9u8] + (*of).encoded() + record.encoded() + field.encoded(), Expr::Stamp { of, which } => seq![10u8] + (*of).encoded() + which.encoded(), Expr::Unary(p0, p1) => seq![11u8] + p0.encoded() + (*p1).encoded(), Expr::Binary(p0, p1, p2) => seq![12u8] + p0.encoded() + (*p1).encoded() + (*p2).encoded(), Expr::Many(p0, p1) => seq![13u8] + p0.encoded() + exprs_form(p1), Expr::If { condition, then, otherwise } => seq![14u8] + (*condition).encoded() + (*then).encoded() + (*otherwise).encoded(), Expr::MakeRecord(p0) => seq![15u8] + expr_entries_form(p0.entries), Expr::With { of, field, value } => seq![16u8] + (*of).encoded() + field.encoded() + (*value).encoded(), Expr::MakeMap(p0) => seq![17u8] + expr_pairs_form(p0), Expr::Put { map, key, value } => seq![18u8] + (*map).encoded() + (*key).encoded() + (*value).encoded(), Expr::Variant { name, payload } => seq![19u8] + name.encoded() + expr_payload_form(payload), Expr::Match { on, arms } => seq![20u8] + (*on).encoded() + arms_form(arms), Expr::Bind { op, over, bound, body } => seq![21u8] + op.encoded() + (*over).encoded() + bound.encoded() + (*body).encoded(), Expr::Fold { over, start, total, bound, body } => seq![22u8] + (*over).encoded() + (*start).encoded() + total.encoded() + bound.encoded() + (*body).encoded(), Expr::Format { template, values } => seq![23u8] + template.encoded() + exprs_form(values), Expr::CronNext { timer, after } => seq![24u8] + timer.encoded() + (*after).encoded() },
+            forall|one: Expr, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Expr::Literal(p0) => p0.is_value((levels - 1) as nat), Expr::Bound(p0) => p0.is_value((levels - 1) as nat), Expr::This => true, Expr::Table(p0) => p0.is_value((levels - 1) as nat), Expr::NextTable(p0) => p0.is_value((levels - 1) as nat), Expr::Input(p0) => p0.is_value((levels - 1) as nat), Expr::Context(p0) => p0.is_value((levels - 1) as nat), Expr::CausedBy(p0) => p0.is_value((levels - 1) as nat), Expr::CallerIs(p0) => p0.is_value((levels - 1) as nat), Expr::Field { of, record, field } => (*of).is_value((levels - 1) as nat) && record.is_value((levels - 1) as nat) && field.is_value((levels - 1) as nat), Expr::Stamp { of, which } => levels > 1 && (*of).is_value((levels - 2) as nat) && which.is_value((levels - 2) as nat), Expr::Unary(p0, p1) => p0.is_value((levels - 1) as nat) && (*p1).is_value((levels - 1) as nat), Expr::Binary(p0, p1, p2) => p0.is_value((levels - 1) as nat) && (*p1).is_value((levels - 1) as nat) && (*p2).is_value((levels - 1) as nat), Expr::Many(p0, p1) => p0.is_value((levels - 1) as nat) && exprs_ok(p1, (levels - 1) as nat), Expr::If { condition, then, otherwise } => (*condition).is_value((levels - 1) as nat) && (*then).is_value((levels - 1) as nat) && (*otherwise).is_value((levels - 1) as nat), Expr::MakeRecord(p0) => levels > 1 && expr_entries_ok(p0.entries, (levels - 2) as nat), Expr::With { of, field, value } => levels > 1 && (*of).is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat) && (*value).is_value((levels - 2) as nat), Expr::MakeMap(p0) => levels > 1 && expr_pairs_ok(p0, (levels - 2) as nat), Expr::Put { map, key, value } => levels > 1 && (*map).is_value((levels - 2) as nat) && (*key).is_value((levels - 2) as nat) && (*value).is_value((levels - 2) as nat), Expr::Variant { name, payload } => levels > 1 && name.is_value((levels - 2) as nat) && expr_payload_ok(payload, (levels - 2) as nat), Expr::Match { on, arms } => levels > 1 && (*on).is_value((levels - 2) as nat) && arms_ok(arms, (levels - 2) as nat), Expr::Bind { op, over, bound, body } => levels > 1 && op.is_value((levels - 2) as nat) && (*over).is_value((levels - 2) as nat) && bound.is_value((levels - 2) as nat) && (*body).is_value((levels - 2) as nat), Expr::Fold { over, start, total, bound, body } => levels > 1 && (*over).is_value((levels - 2) as nat) && (*start).is_value((levels - 2) as nat) && total.is_value((levels - 2) as nat) && bound.is_value((levels - 2) as nat) && (*body).is_value((levels - 2) as nat), Expr::Format { template, values } => levels > 1 && template.is_value((levels - 2) as nat) && exprs_ok(values, (levels - 2) as nat), Expr::CronNext { timer, after } => levels > 1 && timer.is_value((levels - 2) as nat) && (*after).is_value((levels - 2) as nat) }),
+            forall|one: Expr, other: Expr| #[trigger] one.same(&other) == match (one, other) { (Expr::Literal(p0), Expr::Literal(p0_b)) => p0.same(&p0_b), (Expr::Bound(p0), Expr::Bound(p0_b)) => p0.same(&p0_b), (Expr::This, Expr::This) => true, (Expr::Table(p0), Expr::Table(p0_b)) => p0.same(&p0_b), (Expr::NextTable(p0), Expr::NextTable(p0_b)) => p0.same(&p0_b), (Expr::Input(p0), Expr::Input(p0_b)) => p0.same(&p0_b), (Expr::Context(p0), Expr::Context(p0_b)) => p0.same(&p0_b), (Expr::CausedBy(p0), Expr::CausedBy(p0_b)) => p0.same(&p0_b), (Expr::CallerIs(p0), Expr::CallerIs(p0_b)) => p0.same(&p0_b), (Expr::Field { of, record, field }, Expr::Field { of: of_b, record: record_b, field: field_b }) => (*of).same(&(*of_b)) && record.same(&record_b) && field.same(&field_b), (Expr::Stamp { of, which }, Expr::Stamp { of: of_b, which: which_b }) => (*of).same(&(*of_b)) && which.same(&which_b), (Expr::Unary(p0, p1), Expr::Unary(p0_b, p1_b)) => p0.same(&p0_b) && (*p1).same(&(*p1_b)), (Expr::Binary(p0, p1, p2), Expr::Binary(p0_b, p1_b, p2_b)) => p0.same(&p0_b) && (*p1).same(&(*p1_b)) && (*p2).same(&(*p2_b)), (Expr::Many(p0, p1), Expr::Many(p0_b, p1_b)) => p0.same(&p0_b) && exprs_same(p1, p1_b), (Expr::If { condition, then, otherwise }, Expr::If { condition: condition_b, then: then_b, otherwise: otherwise_b }) => (*condition).same(&(*condition_b)) && (*then).same(&(*then_b)) && (*otherwise).same(&(*otherwise_b)), (Expr::MakeRecord(p0), Expr::MakeRecord(p0_b)) => expr_entries_same(p0.entries, p0_b.entries), (Expr::With { of, field, value }, Expr::With { of: of_b, field: field_b, value: value_b }) => (*of).same(&(*of_b)) && field.same(&field_b) && (*value).same(&(*value_b)), (Expr::MakeMap(p0), Expr::MakeMap(p0_b)) => expr_pairs_same(p0, p0_b), (Expr::Put { map, key, value }, Expr::Put { map: map_b, key: key_b, value: value_b }) => (*map).same(&(*map_b)) && (*key).same(&(*key_b)) && (*value).same(&(*value_b)), (Expr::Variant { name, payload }, Expr::Variant { name: name_b, payload: payload_b }) => name.same(&name_b) && expr_payload_same(payload, payload_b), (Expr::Match { on, arms }, Expr::Match { on: on_b, arms: arms_b }) => (*on).same(&(*on_b)) && arms_same(arms, arms_b), (Expr::Bind { op, over, bound, body }, Expr::Bind { op: op_b, over: over_b, bound: bound_b, body: body_b }) => op.same(&op_b) && (*over).same(&(*over_b)) && bound.same(&bound_b) && (*body).same(&(*body_b)), (Expr::Fold { over, start, total, bound, body }, Expr::Fold { over: over_b, start: start_b, total: total_b, bound: bound_b, body: body_b }) => (*over).same(&(*over_b)) && (*start).same(&(*start_b)) && total.same(&total_b) && bound.same(&bound_b) && (*body).same(&(*body_b)), (Expr::Format { template, values }, Expr::Format { template: template_b, values: values_b }) => template.same(&template_b) && exprs_same(values, values_b), (Expr::CronNext { timer, after }, Expr::CronNext { timer: timer_b, after: after_b }) => timer.same(&timer_b) && (*after).same(&(*after_b)), _ => false },
+    {
+        assert forall|one: Expr| #[trigger] one.encoded() == match one { Expr::Literal(p0) => seq![0u8] + p0.encoded(), Expr::Bound(p0) => seq![1u8] + p0.encoded(), Expr::This => seq![2u8], Expr::Table(p0) => seq![3u8] + p0.encoded(), Expr::NextTable(p0) => seq![4u8] + p0.encoded(), Expr::Input(p0) => seq![5u8] + p0.encoded(), Expr::Context(p0) => seq![6u8] + p0.encoded(), Expr::CausedBy(p0) => seq![7u8] + p0.encoded(), Expr::CallerIs(p0) => seq![8u8] + p0.encoded(), Expr::Field { of, record, field } => seq![9u8] + (*of).encoded() + record.encoded() + field.encoded(), Expr::Stamp { of, which } => seq![10u8] + (*of).encoded() + which.encoded(), Expr::Unary(p0, p1) => seq![11u8] + p0.encoded() + (*p1).encoded(), Expr::Binary(p0, p1, p2) => seq![12u8] + p0.encoded() + (*p1).encoded() + (*p2).encoded(), Expr::Many(p0, p1) => seq![13u8] + p0.encoded() + exprs_form(p1), Expr::If { condition, then, otherwise } => seq![14u8] + (*condition).encoded() + (*then).encoded() + (*otherwise).encoded(), Expr::MakeRecord(p0) => seq![15u8] + expr_entries_form(p0.entries), Expr::With { of, field, value } => seq![16u8] + (*of).encoded() + field.encoded() + (*value).encoded(), Expr::MakeMap(p0) => seq![17u8] + expr_pairs_form(p0), Expr::Put { map, key, value } => seq![18u8] + (*map).encoded() + (*key).encoded() + (*value).encoded(), Expr::Variant { name, payload } => seq![19u8] + name.encoded() + expr_payload_form(payload), Expr::Match { on, arms } => seq![20u8] + (*on).encoded() + arms_form(arms), Expr::Bind { op, over, bound, body } => seq![21u8] + op.encoded() + (*over).encoded() + bound.encoded() + (*body).encoded(), Expr::Fold { over, start, total, bound, body } => seq![22u8] + (*over).encoded() + (*start).encoded() + total.encoded() + bound.encoded() + (*body).encoded(), Expr::Format { template, values } => seq![23u8] + template.encoded() + exprs_form(values), Expr::CronNext { timer, after } => seq![24u8] + timer.encoded() + (*after).encoded() } by {
+            lemma_expr_form(one);
+        }
+        assert forall|one: Expr, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Expr::Literal(p0) => p0.is_value((levels - 1) as nat), Expr::Bound(p0) => p0.is_value((levels - 1) as nat), Expr::This => true, Expr::Table(p0) => p0.is_value((levels - 1) as nat), Expr::NextTable(p0) => p0.is_value((levels - 1) as nat), Expr::Input(p0) => p0.is_value((levels - 1) as nat), Expr::Context(p0) => p0.is_value((levels - 1) as nat), Expr::CausedBy(p0) => p0.is_value((levels - 1) as nat), Expr::CallerIs(p0) => p0.is_value((levels - 1) as nat), Expr::Field { of, record, field } => (*of).is_value((levels - 1) as nat) && record.is_value((levels - 1) as nat) && field.is_value((levels - 1) as nat), Expr::Stamp { of, which } => levels > 1 && (*of).is_value((levels - 2) as nat) && which.is_value((levels - 2) as nat), Expr::Unary(p0, p1) => p0.is_value((levels - 1) as nat) && (*p1).is_value((levels - 1) as nat), Expr::Binary(p0, p1, p2) => p0.is_value((levels - 1) as nat) && (*p1).is_value((levels - 1) as nat) && (*p2).is_value((levels - 1) as nat), Expr::Many(p0, p1) => p0.is_value((levels - 1) as nat) && exprs_ok(p1, (levels - 1) as nat), Expr::If { condition, then, otherwise } => (*condition).is_value((levels - 1) as nat) && (*then).is_value((levels - 1) as nat) && (*otherwise).is_value((levels - 1) as nat), Expr::MakeRecord(p0) => levels > 1 && expr_entries_ok(p0.entries, (levels - 2) as nat), Expr::With { of, field, value } => levels > 1 && (*of).is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat) && (*value).is_value((levels - 2) as nat), Expr::MakeMap(p0) => levels > 1 && expr_pairs_ok(p0, (levels - 2) as nat), Expr::Put { map, key, value } => levels > 1 && (*map).is_value((levels - 2) as nat) && (*key).is_value((levels - 2) as nat) && (*value).is_value((levels - 2) as nat), Expr::Variant { name, payload } => levels > 1 && name.is_value((levels - 2) as nat) && expr_payload_ok(payload, (levels - 2) as nat), Expr::Match { on, arms } => levels > 1 && (*on).is_value((levels - 2) as nat) && arms_ok(arms, (levels - 2) as nat), Expr::Bind { op, over, bound, body } => levels > 1 && op.is_value((levels - 2) as nat) && (*over).is_value((levels - 2) as nat) && bound.is_value((levels - 2) as nat) && (*body).is_value((levels - 2) as nat), Expr::Fold { over, start, total, bound, body } => levels > 1 && (*over).is_value((levels - 2) as nat) && (*start).is_value((levels - 2) as nat) && total.is_value((levels - 2) as nat) && bound.is_value((levels - 2) as nat) && (*body).is_value((levels - 2) as nat), Expr::Format { template, values } => levels > 1 && template.is_value((levels - 2) as nat) && exprs_ok(values, (levels - 2) as nat), Expr::CronNext { timer, after } => levels > 1 && timer.is_value((levels - 2) as nat) && (*after).is_value((levels - 2) as nat) }) by {
+            lemma_expr_ok(one, levels);
+        }
+        assert forall|one: Expr, other: Expr| #[trigger] one.same(&other) == match (one, other) { (Expr::Literal(p0), Expr::Literal(p0_b)) => p0.same(&p0_b), (Expr::Bound(p0), Expr::Bound(p0_b)) => p0.same(&p0_b), (Expr::This, Expr::This) => true, (Expr::Table(p0), Expr::Table(p0_b)) => p0.same(&p0_b), (Expr::NextTable(p0), Expr::NextTable(p0_b)) => p0.same(&p0_b), (Expr::Input(p0), Expr::Input(p0_b)) => p0.same(&p0_b), (Expr::Context(p0), Expr::Context(p0_b)) => p0.same(&p0_b), (Expr::CausedBy(p0), Expr::CausedBy(p0_b)) => p0.same(&p0_b), (Expr::CallerIs(p0), Expr::CallerIs(p0_b)) => p0.same(&p0_b), (Expr::Field { of, record, field }, Expr::Field { of: of_b, record: record_b, field: field_b }) => (*of).same(&(*of_b)) && record.same(&record_b) && field.same(&field_b), (Expr::Stamp { of, which }, Expr::Stamp { of: of_b, which: which_b }) => (*of).same(&(*of_b)) && which.same(&which_b), (Expr::Unary(p0, p1), Expr::Unary(p0_b, p1_b)) => p0.same(&p0_b) && (*p1).same(&(*p1_b)), (Expr::Binary(p0, p1, p2), Expr::Binary(p0_b, p1_b, p2_b)) => p0.same(&p0_b) && (*p1).same(&(*p1_b)) && (*p2).same(&(*p2_b)), (Expr::Many(p0, p1), Expr::Many(p0_b, p1_b)) => p0.same(&p0_b) && exprs_same(p1, p1_b), (Expr::If { condition, then, otherwise }, Expr::If { condition: condition_b, then: then_b, otherwise: otherwise_b }) => (*condition).same(&(*condition_b)) && (*then).same(&(*then_b)) && (*otherwise).same(&(*otherwise_b)), (Expr::MakeRecord(p0), Expr::MakeRecord(p0_b)) => expr_entries_same(p0.entries, p0_b.entries), (Expr::With { of, field, value }, Expr::With { of: of_b, field: field_b, value: value_b }) => (*of).same(&(*of_b)) && field.same(&field_b) && (*value).same(&(*value_b)), (Expr::MakeMap(p0), Expr::MakeMap(p0_b)) => expr_pairs_same(p0, p0_b), (Expr::Put { map, key, value }, Expr::Put { map: map_b, key: key_b, value: value_b }) => (*map).same(&(*map_b)) && (*key).same(&(*key_b)) && (*value).same(&(*value_b)), (Expr::Variant { name, payload }, Expr::Variant { name: name_b, payload: payload_b }) => name.same(&name_b) && expr_payload_same(payload, payload_b), (Expr::Match { on, arms }, Expr::Match { on: on_b, arms: arms_b }) => (*on).same(&(*on_b)) && arms_same(arms, arms_b), (Expr::Bind { op, over, bound, body }, Expr::Bind { op: op_b, over: over_b, bound: bound_b, body: body_b }) => op.same(&op_b) && (*over).same(&(*over_b)) && bound.same(&bound_b) && (*body).same(&(*body_b)), (Expr::Fold { over, start, total, bound, body }, Expr::Fold { over: over_b, start: start_b, total: total_b, bound: bound_b, body: body_b }) => (*over).same(&(*over_b)) && (*start).same(&(*start_b)) && total.same(&total_b) && bound.same(&bound_b) && (*body).same(&(*body_b)), (Expr::Format { template, values }, Expr::Format { template: template_b, values: values_b }) => template.same(&template_b) && exprs_same(values, values_b), (Expr::CronNext { timer, after }, Expr::CronNext { timer: timer_b, after: after_b }) => timer.same(&timer_b) && (*after).same(&(*after_b)), _ => false } by {
+            lemma_expr_same(one, other);
+        }
+    }
+
+    proof fn pins_of_expr_payload()
+        ensures
+            forall|one: Option<Box<Expr>>| #[trigger] expr_payload_form(one) == match one { Option::None => seq![0u8], Option::Some(p0) => seq![1u8] + (*p0).encoded() },
+            forall|one: Option<Box<Expr>>, levels: nat| #[trigger] expr_payload_ok(one, levels) == (levels > 0 && match one { Option::None => true, Option::Some(p0) => (*p0).is_value((levels - 1) as nat) }),
+            forall|one: Option<Box<Expr>>, other: Option<Box<Expr>>| #[trigger] expr_payload_same(one, other) == match (one, other) { (Option::None, Option::None) => true, (Option::Some(p0), Option::Some(p0_b)) => (*p0).same(&(*p0_b)), _ => false },
+    {
+        assert forall|one: Option<Box<Expr>>| #[trigger] expr_payload_form(one) == match one { Option::None => seq![0u8], Option::Some(p0) => seq![1u8] + (*p0).encoded() } by {
+            lemma_expr_payload_form(one);
+        }
+        assert forall|one: Option<Box<Expr>>, levels: nat| #[trigger] expr_payload_ok(one, levels) == (levels > 0 && match one { Option::None => true, Option::Some(p0) => (*p0).is_value((levels - 1) as nat) }) by {
+            lemma_expr_payload_ok(one, levels);
+        }
+        assert forall|one: Option<Box<Expr>>, other: Option<Box<Expr>>| #[trigger] expr_payload_same(one, other) == match (one, other) { (Option::None, Option::None) => true, (Option::Some(p0), Option::Some(p0_b)) => (*p0).same(&(*p0_b)), _ => false } by {
+            lemma_expr_payload_same(one, other);
+        }
+    }
+
+    proof fn pins_of_MatchArm()
+        ensures
+            forall|one: MatchArm| #[trigger] arm_form(one) == match one { MatchArm { variant: variant, bound: bound, body: body } => variant.encoded() + bound.encoded() + (body).encoded() },
+            forall|one: MatchArm, levels: nat| #[trigger] arm_ok(one, levels) == (levels > 0 && match one { MatchArm { variant: variant, bound: bound, body: body } => variant.is_value((levels - 1) as nat) && bound.is_value((levels - 1) as nat) && (body).is_value((levels - 1) as nat) }),
+            forall|one: MatchArm, other: MatchArm| #[trigger] arm_same(one, other) == match (one, other) { (MatchArm { variant: variant, bound: bound, body: body }, MatchArm { variant: variant_b, bound: bound_b, body: body_b }) => variant.same(&variant_b) && bound.same(&bound_b) && (body).same(&(body_b)) },
+    {
+        assert forall|one: MatchArm| #[trigger] arm_form(one) == match one { MatchArm { variant: variant, bound: bound, body: body } => variant.encoded() + bound.encoded() + (body).encoded() } by {
+            lemma_arm_form(one);
+        }
+        assert forall|one: MatchArm, levels: nat| #[trigger] arm_ok(one, levels) == (levels > 0 && match one { MatchArm { variant: variant, bound: bound, body: body } => variant.is_value((levels - 1) as nat) && bound.is_value((levels - 1) as nat) && (body).is_value((levels - 1) as nat) }) by {
+            lemma_arm_ok(one, levels);
+        }
+        assert forall|one: MatchArm, other: MatchArm| #[trigger] arm_same(one, other) == match (one, other) { (MatchArm { variant: variant, bound: bound, body: body }, MatchArm { variant: variant_b, bound: bound_b, body: body_b }) => variant.same(&variant_b) && bound.same(&bound_b) && (body).same(&(body_b)) } by {
+            lemma_arm_same(one, other);
+        }
+    }
+
+    proof fn pins_of_ty_entries()
+        ensures
+            forall|list: Vec<(Name, Type)>| #[trigger] ty_entries_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| list@[i].0.encoded() + (list@[i].1).encoded())),
+            forall|list: Vec<(Name, Type)>, levels: nat| #[trigger] ty_entries_ok(list, levels) == (levels > 0 && (forall|i: int| #![trigger list@[i]] 0 < i < list@.len() ==> form_less(list@[i - 1].0.encoded(), list@[i].0.encoded())) && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> list@[i].0.is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat)),
+            forall|one: Vec<(Name, Type)>, two: Vec<(Name, Type)>| #[trigger] ty_entries_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> one@[i].0.same(&two@[i].0) && (one@[i].1).same(&(two@[i].1))),
+    {
+        assert forall|list: Vec<(Name, Type)>| #[trigger] ty_entries_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| list@[i].0.encoded() + (list@[i].1).encoded())) by {
+            lemma_ty_entries_form(list);
+            assert(ty_entries_forms(list) =~= Seq::new(list@.len(), |i: int| list@[i].0.encoded() + (list@[i].1).encoded()));
+        }
+        assert forall|list: Vec<(Name, Type)>, levels: nat| #[trigger] ty_entries_ok(list, levels) == (levels > 0 && (forall|i: int| #![trigger list@[i]] 0 < i < list@.len() ==> form_less(list@[i - 1].0.encoded(), list@[i].0.encoded())) && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> list@[i].0.is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat)) by {
+            lemma_ty_entries_ok(list, levels);
+            assert forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() implies (ty_entries_item_ok(list@[i], (levels - 1) as nat) == (list@[i].0.is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat))) by { lemma_ty_entries_item(list@[i], (levels - 1) as nat, list@[i], list@[i]); }
+        }
+        assert forall|one: Vec<(Name, Type)>, two: Vec<(Name, Type)>| #[trigger] ty_entries_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> one@[i].0.same(&two@[i].0) && (one@[i].1).same(&(two@[i].1))) by {
+            lemma_ty_entries_same(one, two);
+            assert forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() && one@.len() == two@.len() implies (ty_entries_item_same(one@[i], two@[i]) == (one@[i].0.same(&two@[i].0) && (one@[i].1).same(&(two@[i].1)))) by { lemma_ty_entries_item(one@[i], 0nat, one@[i], two@[i]); }
+        }
+    }
+
+    proof fn pins_of_variant_entries()
+        ensures
+            forall|list: Vec<VariantEntry>| #[trigger] variant_entries_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| list@[i].0.encoded() + ty_option_form(list@[i].1))),
+            forall|list: Vec<VariantEntry>, levels: nat| #[trigger] variant_entries_ok(list, levels) == (levels > 0 && (forall|i: int| #![trigger list@[i]] 0 < i < list@.len() ==> form_less(list@[i - 1].0.encoded(), list@[i].0.encoded())) && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> list@[i].0.is_value((levels - 1) as nat) && ty_option_ok(list@[i].1, (levels - 1) as nat)),
+            forall|one: Vec<VariantEntry>, two: Vec<VariantEntry>| #[trigger] variant_entries_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> one@[i].0.same(&two@[i].0) && ty_option_same(one@[i].1, two@[i].1)),
+    {
+        assert forall|list: Vec<VariantEntry>| #[trigger] variant_entries_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| list@[i].0.encoded() + ty_option_form(list@[i].1))) by {
+            lemma_variant_entries_form(list);
+            assert(variant_entries_forms(list) =~= Seq::new(list@.len(), |i: int| list@[i].0.encoded() + ty_option_form(list@[i].1)));
+        }
+        assert forall|list: Vec<VariantEntry>, levels: nat| #[trigger] variant_entries_ok(list, levels) == (levels > 0 && (forall|i: int| #![trigger list@[i]] 0 < i < list@.len() ==> form_less(list@[i - 1].0.encoded(), list@[i].0.encoded())) && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> list@[i].0.is_value((levels - 1) as nat) && ty_option_ok(list@[i].1, (levels - 1) as nat)) by {
+            lemma_variant_entries_ok(list, levels);
+            assert forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() implies (variant_entries_item_ok(list@[i], (levels - 1) as nat) == (list@[i].0.is_value((levels - 1) as nat) && ty_option_ok(list@[i].1, (levels - 1) as nat))) by { lemma_variant_entries_item(list@[i], (levels - 1) as nat, list@[i], list@[i]); }
+        }
+        assert forall|one: Vec<VariantEntry>, two: Vec<VariantEntry>| #[trigger] variant_entries_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> one@[i].0.same(&two@[i].0) && ty_option_same(one@[i].1, two@[i].1)) by {
+            lemma_variant_entries_same(one, two);
+            assert forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() && one@.len() == two@.len() implies (variant_entries_item_same(one@[i], two@[i]) == (one@[i].0.same(&two@[i].0) && ty_option_same(one@[i].1, two@[i].1))) by { lemma_variant_entries_item(one@[i], 0nat, one@[i], two@[i]); }
+        }
+    }
+
+    proof fn pins_of_values()
+        ensures
+            forall|list: Vec<Value>| #[trigger] values_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| (list@[i]).encoded())),
+            forall|list: Vec<Value>, levels: nat| #[trigger] values_ok(list, levels) == (levels > 0 && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> (list@[i]).is_value((levels - 1) as nat)),
+            forall|one: Vec<Value>, two: Vec<Value>| #[trigger] values_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> (one@[i]).same(&(two@[i]))),
+    {
+        assert forall|list: Vec<Value>| #[trigger] values_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| (list@[i]).encoded())) by {
+            lemma_values_form(list);
+            assert(values_forms(list) =~= Seq::new(list@.len(), |i: int| (list@[i]).encoded()));
+        }
+        assert forall|list: Vec<Value>, levels: nat| #[trigger] values_ok(list, levels) == (levels > 0 && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> (list@[i]).is_value((levels - 1) as nat)) by {
+            lemma_values_ok(list, levels);
+        }
+        assert forall|one: Vec<Value>, two: Vec<Value>| #[trigger] values_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> (one@[i]).same(&(two@[i]))) by {
+            lemma_values_same(one, two);
+        }
+    }
+
+    proof fn pins_of_value_set()
+        ensures
+            forall|list: Vec<Value>| #[trigger] value_set_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| (list@[i]).encoded())),
+            forall|list: Vec<Value>, levels: nat| #[trigger] value_set_ok(list, levels) == (levels > 0 && (forall|i: int| #![trigger list@[i]] 0 < i < list@.len() ==> form_less((list@[i - 1]).encoded(), (list@[i]).encoded())) && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> (list@[i]).is_value((levels - 1) as nat)),
+            forall|one: Vec<Value>, two: Vec<Value>| #[trigger] value_set_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> (one@[i]).same(&(two@[i]))),
+    {
+        assert forall|list: Vec<Value>| #[trigger] value_set_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| (list@[i]).encoded())) by {
+            lemma_value_set_form(list);
+            assert(value_set_forms(list) =~= Seq::new(list@.len(), |i: int| (list@[i]).encoded()));
+        }
+        assert forall|list: Vec<Value>, levels: nat| #[trigger] value_set_ok(list, levels) == (levels > 0 && (forall|i: int| #![trigger list@[i]] 0 < i < list@.len() ==> form_less((list@[i - 1]).encoded(), (list@[i]).encoded())) && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> (list@[i]).is_value((levels - 1) as nat)) by {
+            lemma_value_set_ok(list, levels);
+        }
+        assert forall|one: Vec<Value>, two: Vec<Value>| #[trigger] value_set_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> (one@[i]).same(&(two@[i]))) by {
+            lemma_value_set_same(one, two);
+        }
+    }
+
+    proof fn pins_of_value_entries()
+        ensures
+            forall|list: Vec<(Name, Value)>| #[trigger] value_entries_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| list@[i].0.encoded() + (list@[i].1).encoded())),
+            forall|list: Vec<(Name, Value)>, levels: nat| #[trigger] value_entries_ok(list, levels) == (levels > 0 && (forall|i: int| #![trigger list@[i]] 0 < i < list@.len() ==> form_less(list@[i - 1].0.encoded(), list@[i].0.encoded())) && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> list@[i].0.is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat)),
+            forall|one: Vec<(Name, Value)>, two: Vec<(Name, Value)>| #[trigger] value_entries_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> one@[i].0.same(&two@[i].0) && (one@[i].1).same(&(two@[i].1))),
+    {
+        assert forall|list: Vec<(Name, Value)>| #[trigger] value_entries_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| list@[i].0.encoded() + (list@[i].1).encoded())) by {
+            lemma_value_entries_form(list);
+            assert(value_entries_forms(list) =~= Seq::new(list@.len(), |i: int| list@[i].0.encoded() + (list@[i].1).encoded()));
+        }
+        assert forall|list: Vec<(Name, Value)>, levels: nat| #[trigger] value_entries_ok(list, levels) == (levels > 0 && (forall|i: int| #![trigger list@[i]] 0 < i < list@.len() ==> form_less(list@[i - 1].0.encoded(), list@[i].0.encoded())) && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> list@[i].0.is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat)) by {
+            lemma_value_entries_ok(list, levels);
+            assert forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() implies (value_entries_item_ok(list@[i], (levels - 1) as nat) == (list@[i].0.is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat))) by { lemma_value_entries_item(list@[i], (levels - 1) as nat, list@[i], list@[i]); }
+        }
+        assert forall|one: Vec<(Name, Value)>, two: Vec<(Name, Value)>| #[trigger] value_entries_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> one@[i].0.same(&two@[i].0) && (one@[i].1).same(&(two@[i].1))) by {
+            lemma_value_entries_same(one, two);
+            assert forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() && one@.len() == two@.len() implies (value_entries_item_same(one@[i], two@[i]) == (one@[i].0.same(&two@[i].0) && (one@[i].1).same(&(two@[i].1)))) by { lemma_value_entries_item(one@[i], 0nat, one@[i], two@[i]); }
+        }
+    }
+
+    proof fn pins_of_value_pairs()
+        ensures
+            forall|list: Vec<(Value, Value)>| #[trigger] value_pairs_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| (list@[i].0).encoded() + (list@[i].1).encoded())),
+            forall|list: Vec<(Value, Value)>, levels: nat| #[trigger] value_pairs_ok(list, levels) == (levels > 0 && (forall|i: int| #![trigger list@[i]] 0 < i < list@.len() ==> form_less((list@[i - 1].0).encoded(), (list@[i].0).encoded())) && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> (list@[i].0).is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat)),
+            forall|one: Vec<(Value, Value)>, two: Vec<(Value, Value)>| #[trigger] value_pairs_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> (one@[i].0).same(&(two@[i].0)) && (one@[i].1).same(&(two@[i].1))),
+    {
+        assert forall|list: Vec<(Value, Value)>| #[trigger] value_pairs_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| (list@[i].0).encoded() + (list@[i].1).encoded())) by {
+            lemma_value_pairs_form(list);
+            assert(value_pairs_forms(list) =~= Seq::new(list@.len(), |i: int| (list@[i].0).encoded() + (list@[i].1).encoded()));
+        }
+        assert forall|list: Vec<(Value, Value)>, levels: nat| #[trigger] value_pairs_ok(list, levels) == (levels > 0 && (forall|i: int| #![trigger list@[i]] 0 < i < list@.len() ==> form_less((list@[i - 1].0).encoded(), (list@[i].0).encoded())) && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> (list@[i].0).is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat)) by {
+            lemma_value_pairs_ok(list, levels);
+            assert forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() implies (value_pairs_item_ok(list@[i], (levels - 1) as nat) == ((list@[i].0).is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat))) by { lemma_value_pairs_item(list@[i], (levels - 1) as nat, list@[i], list@[i]); }
+        }
+        assert forall|one: Vec<(Value, Value)>, two: Vec<(Value, Value)>| #[trigger] value_pairs_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> (one@[i].0).same(&(two@[i].0)) && (one@[i].1).same(&(two@[i].1))) by {
+            lemma_value_pairs_same(one, two);
+            assert forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() && one@.len() == two@.len() implies (value_pairs_item_same(one@[i], two@[i]) == ((one@[i].0).same(&(two@[i].0)) && (one@[i].1).same(&(two@[i].1)))) by { lemma_value_pairs_item(one@[i], 0nat, one@[i], two@[i]); }
+        }
+    }
+
+    proof fn pins_of_exprs()
+        ensures
+            forall|list: Vec<Expr>| #[trigger] exprs_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| (list@[i]).encoded())),
+            forall|list: Vec<Expr>, levels: nat| #[trigger] exprs_ok(list, levels) == (levels > 0 && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> (list@[i]).is_value((levels - 1) as nat)),
+            forall|one: Vec<Expr>, two: Vec<Expr>| #[trigger] exprs_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> (one@[i]).same(&(two@[i]))),
+    {
+        assert forall|list: Vec<Expr>| #[trigger] exprs_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| (list@[i]).encoded())) by {
+            lemma_exprs_form(list);
+            assert(exprs_forms(list) =~= Seq::new(list@.len(), |i: int| (list@[i]).encoded()));
+        }
+        assert forall|list: Vec<Expr>, levels: nat| #[trigger] exprs_ok(list, levels) == (levels > 0 && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> (list@[i]).is_value((levels - 1) as nat)) by {
+            lemma_exprs_ok(list, levels);
+        }
+        assert forall|one: Vec<Expr>, two: Vec<Expr>| #[trigger] exprs_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> (one@[i]).same(&(two@[i]))) by {
+            lemma_exprs_same(one, two);
+        }
+    }
+
+    proof fn pins_of_expr_entries()
+        ensures
+            forall|list: Vec<(Name, Expr)>| #[trigger] expr_entries_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| list@[i].0.encoded() + (list@[i].1).encoded())),
+            forall|list: Vec<(Name, Expr)>, levels: nat| #[trigger] expr_entries_ok(list, levels) == (levels > 0 && (forall|i: int| #![trigger list@[i]] 0 < i < list@.len() ==> form_less(list@[i - 1].0.encoded(), list@[i].0.encoded())) && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> list@[i].0.is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat)),
+            forall|one: Vec<(Name, Expr)>, two: Vec<(Name, Expr)>| #[trigger] expr_entries_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> one@[i].0.same(&two@[i].0) && (one@[i].1).same(&(two@[i].1))),
+    {
+        assert forall|list: Vec<(Name, Expr)>| #[trigger] expr_entries_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| list@[i].0.encoded() + (list@[i].1).encoded())) by {
+            lemma_expr_entries_form(list);
+            assert(expr_entries_forms(list) =~= Seq::new(list@.len(), |i: int| list@[i].0.encoded() + (list@[i].1).encoded()));
+        }
+        assert forall|list: Vec<(Name, Expr)>, levels: nat| #[trigger] expr_entries_ok(list, levels) == (levels > 0 && (forall|i: int| #![trigger list@[i]] 0 < i < list@.len() ==> form_less(list@[i - 1].0.encoded(), list@[i].0.encoded())) && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> list@[i].0.is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat)) by {
+            lemma_expr_entries_ok(list, levels);
+            assert forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() implies (expr_entries_item_ok(list@[i], (levels - 1) as nat) == (list@[i].0.is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat))) by { lemma_expr_entries_item(list@[i], (levels - 1) as nat, list@[i], list@[i]); }
+        }
+        assert forall|one: Vec<(Name, Expr)>, two: Vec<(Name, Expr)>| #[trigger] expr_entries_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> one@[i].0.same(&two@[i].0) && (one@[i].1).same(&(two@[i].1))) by {
+            lemma_expr_entries_same(one, two);
+            assert forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() && one@.len() == two@.len() implies (expr_entries_item_same(one@[i], two@[i]) == (one@[i].0.same(&two@[i].0) && (one@[i].1).same(&(two@[i].1)))) by { lemma_expr_entries_item(one@[i], 0nat, one@[i], two@[i]); }
+        }
+    }
+
+    proof fn pins_of_expr_pairs()
+        ensures
+            forall|list: Vec<(Expr, Expr)>| #[trigger] expr_pairs_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| (list@[i].0).encoded() + (list@[i].1).encoded())),
+            forall|list: Vec<(Expr, Expr)>, levels: nat| #[trigger] expr_pairs_ok(list, levels) == (levels > 0 && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> (list@[i].0).is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat)),
+            forall|one: Vec<(Expr, Expr)>, two: Vec<(Expr, Expr)>| #[trigger] expr_pairs_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> (one@[i].0).same(&(two@[i].0)) && (one@[i].1).same(&(two@[i].1))),
+    {
+        assert forall|list: Vec<(Expr, Expr)>| #[trigger] expr_pairs_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| (list@[i].0).encoded() + (list@[i].1).encoded())) by {
+            lemma_expr_pairs_form(list);
+            assert(expr_pairs_forms(list) =~= Seq::new(list@.len(), |i: int| (list@[i].0).encoded() + (list@[i].1).encoded()));
+        }
+        assert forall|list: Vec<(Expr, Expr)>, levels: nat| #[trigger] expr_pairs_ok(list, levels) == (levels > 0 && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> (list@[i].0).is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat)) by {
+            lemma_expr_pairs_ok(list, levels);
+            assert forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() implies (expr_pairs_item_ok(list@[i], (levels - 1) as nat) == ((list@[i].0).is_value((levels - 1) as nat) && (list@[i].1).is_value((levels - 1) as nat))) by { lemma_expr_pairs_item(list@[i], (levels - 1) as nat, list@[i], list@[i]); }
+        }
+        assert forall|one: Vec<(Expr, Expr)>, two: Vec<(Expr, Expr)>| #[trigger] expr_pairs_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> (one@[i].0).same(&(two@[i].0)) && (one@[i].1).same(&(two@[i].1))) by {
+            lemma_expr_pairs_same(one, two);
+            assert forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() && one@.len() == two@.len() implies (expr_pairs_item_same(one@[i], two@[i]) == ((one@[i].0).same(&(two@[i].0)) && (one@[i].1).same(&(two@[i].1)))) by { lemma_expr_pairs_item(one@[i], 0nat, one@[i], two@[i]); }
+        }
+    }
+
+    proof fn pins_of_arms()
+        ensures
+            forall|list: Vec<MatchArm>| #[trigger] arms_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| arm_form(list@[i]))),
+            forall|list: Vec<MatchArm>, levels: nat| #[trigger] arms_ok(list, levels) == (levels > 0 && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> arm_ok(list@[i], (levels - 1) as nat)),
+            forall|one: Vec<MatchArm>, two: Vec<MatchArm>| #[trigger] arms_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> arm_same(one@[i], two@[i])),
+    {
+        assert forall|list: Vec<MatchArm>| #[trigger] arms_form(list) == highest_first(list@.len() as u64) + joined(Seq::new(list@.len(), |i: int| arm_form(list@[i]))) by {
+            lemma_arms_form(list);
+            assert(arms_forms(list) =~= Seq::new(list@.len(), |i: int| arm_form(list@[i])));
+        }
+        assert forall|list: Vec<MatchArm>, levels: nat| #[trigger] arms_ok(list, levels) == (levels > 0 && forall|i: int| #![trigger list@[i]] 0 <= i < list@.len() ==> arm_ok(list@[i], (levels - 1) as nat)) by {
+            lemma_arms_ok(list, levels);
+        }
+        assert forall|one: Vec<MatchArm>, two: Vec<MatchArm>| #[trigger] arms_same(one, two) == (one@.len() == two@.len() && forall|i: int| #![trigger one@[i]] 0 <= i < one@.len() ==> arm_same(one@[i], two@[i])) by {
+            lemma_arms_same(one, two);
+        }
+    }
+
 
     } // verus!
 }

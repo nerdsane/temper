@@ -3,10 +3,12 @@
 //! A destination is a name the bundle declares, and no address reaches the door any other way
 //! (S-DOOR-07), so nothing here is built from a request or a record.
 
-use alloc::string::String;
-
+use crate::ids::ActionName;
 use crate::limits::Milliseconds;
-use crate::values::Name;
+use crate::values::{Name, Text};
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Door {
@@ -14,6 +16,8 @@ pub enum Door {
     KeyHandle(KeyHandle),
     Destination(Destination),
 }
+
+//@ } // verus!
 
 impl Door {
     pub fn name(&self) -> &Name {
@@ -25,13 +29,15 @@ impl Door {
     }
 }
 
+//@ verus! {
+
 /// An inbound route, which runs one declared action for a caller its verifier accepts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
     pub name: Name,
-    pub path: String,
+    pub path: Text,
     pub verifier: Verifier,
-    pub action: Name,
+    pub action: ActionName,
 }
 
 /// What checks a route's caller: a verifier the kernel ships, by name, and the key handle it checks
@@ -52,8 +58,8 @@ pub struct KeyHandle {
 /// Where a key goes in a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyPlace {
-    Header(String),
-    QueryParameter(String),
+    Header(Text),
+    QueryParameter(Text),
 }
 
 /// A declared way out.
@@ -80,9 +86,9 @@ pub enum Reach {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Endpoint {
     pub scheme: Scheme,
-    pub host: String,
+    pub host: Text,
     pub port: u16,
-    pub path_prefix: String,
+    pub path_prefix: Text,
     /// Does the target honour the effect's idempotency key (S-DOOR-12)?
     pub honours_keys: bool,
     /// May this destination carry personal data (S-DOOR-07)?
@@ -97,6 +103,8 @@ pub struct Endpoint {
     pub streamed: Option<StreamDecoder>,
 }
 
+//@ } // verus!
+
 impl Endpoint {
     /// The "may repeat" label: an effect here may run twice, since the target does not honour its key
     /// (S-DOOR-12). It is read from the mark and never kept beside it, so the two can't differ.
@@ -104,6 +112,8 @@ impl Endpoint {
         !self.honours_keys
     }
 }
+
+//@ verus! {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scheme {
@@ -114,7 +124,7 @@ pub enum Scheme {
 /// The path, under the destination's prefix, that the kernel calls with the effect's key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusQuery {
-    pub path: String,
+    pub path: Text,
 }
 
 /// The closed set of stream decoders (S-DOOR-13).
@@ -123,3 +133,5 @@ pub enum StreamDecoder {
     TextDeltasInServerSentEvents,
     TextDeltasInNewlineDelimitedJson,
 }
+
+//@ } // verus!

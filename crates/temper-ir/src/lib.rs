@@ -10,4 +10,5 @@ pub mod kinds;
 pub mod limits;
 pub mod schema;
 pub mod scope;
+pub mod sorted;
 pub mod values;

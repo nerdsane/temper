@@ -4,20 +4,24 @@
 //! the prover reads directly, and the guard and effects read only the records of the action's own
 //! actor. An action reaches anything else by a follow-on, a later move or a call after the commit.
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use crate::ids::ActionName;
 use crate::kinds::Sentence;
 use crate::kinds::expr::Expr;
 use crate::kinds::message::AppMessage;
 use crate::kinds::policy::Grantable;
 use crate::schema::InputSchema;
+use crate::sorted::SortedMap;
 use crate::values::Name;
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /// One row of the transition table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Action {
-    pub name: Name,
+    pub name: ActionName,
     /// The record type this action moves, which says which actor it runs in.
     pub record: Name,
     pub sources: Sources,
@@ -58,7 +62,7 @@ pub enum Effect {
     Spawn {
         record: Name,
         id: Expr,
-        fields: BTreeMap<Name, Expr>,
+        fields: SortedMap<Name, Expr>,
     },
 }
 
@@ -77,22 +81,22 @@ pub enum Target {
 pub enum FollowOn {
     /// A later move on the same actor (S-WORK-05).
     Intent {
-        action: Name,
+        action: ActionName,
         on: Target,
-        input: BTreeMap<Name, Expr>,
+        input: SortedMap<Name, Expr>,
     },
     /// A change to another actor of this app (S-WORK-05).
     Message {
-        action: Name,
+        action: ActionName,
         to: Expr,
-        input: BTreeMap<Name, Expr>,
+        input: SortedMap<Name, Expr>,
         paths: OutcomePaths,
     },
     /// A message to another app (S-WORK-06).
     ToOtherApp(AppMessage),
     ArmTimer {
         timer: Name,
-        input: BTreeMap<Name, Expr>,
+        input: SortedMap<Name, Expr>,
     },
     CancelTimer {
         timer: Name,
@@ -117,19 +121,23 @@ pub enum FollowOn {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OutcomePaths {
     /// It was applied, or answered.
-    pub applied: Option<Name>,
-    pub failed: Option<Name>,
-    pub unknown: Option<Name>,
-    pub refused: Option<Name>,
+    pub applied: Option<ActionName>,
+    pub failed: Option<ActionName>,
+    pub unknown: Option<ActionName>,
+    pub refused: Option<ActionName>,
 }
 
+//@ } // verus!
+
 impl OutcomePaths {
-    pub fn named(&self) -> impl Iterator<Item = &Name> {
+    pub fn named(&self) -> impl Iterator<Item = &ActionName> {
         [&self.applied, &self.failed, &self.unknown, &self.refused]
             .into_iter()
             .flatten()
     }
 }
+
+//@ verus! {
 
 /// A message to the app's control actor naming holder, what it grants, scope, expiry and budget, which
 /// ends in a typed outcome (S-IR-04).
@@ -143,3 +151,5 @@ pub struct GrantChange {
     pub budget: Option<Expr>,
     pub paths: OutcomePaths,
 }
+
+//@ } // verus!
