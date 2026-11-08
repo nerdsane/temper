@@ -1177,13 +1177,8 @@ impl Execution {
                 });
             }
             RunResult::Err(error) | RunResult::Panicked(error) => {
-                run.returned = Some((vec![], sends));
                 run.failed = Some(error);
-                self.out.push(Effect::Commit {
-                    work,
-                    actor,
-                    current: None,
-                });
+                self.out.push(Effect::Rollback { work, actor });
             }
             RunResult::Cancelled => {
                 self.reached.hit(Probe::HandlerCancelled);
@@ -1210,7 +1205,6 @@ impl Execution {
             return;
         };
         let (reply, sends) = run.returned.unwrap_or_default();
-        let failed = run.failed;
         let message = run.message;
         if log_frames != s.log_frames {
             s.log_resettable = false;
@@ -1255,7 +1249,7 @@ impl Execution {
             ticket,
             Ticket {
                 message,
-                outcome: failed.map_or(Outcome::Ok(reply), Outcome::HandlerError),
+                outcome: Outcome::Ok(reply),
                 sends,
                 retire: retire.clone(),
             },
