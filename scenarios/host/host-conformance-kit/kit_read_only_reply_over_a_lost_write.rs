@@ -22,7 +22,7 @@ fn round(sim: &mut Sim<KitActor>, checks: &mut Stale) -> RoundResult {
         sim.send(node, &actor, &body, checks)?;
         sim.drive(checks, |step| !upload_from(node, step), |_| false)?;
     }
-    if !checks.ended_on.contains_key(&read) {
+    if !checks.ended_on.contains_key(&read) && !checks.answered.contains(&read) {
         return Ok(Ok(false));
     }
     stall(sim, checks, &held)?;
