@@ -1,0 +1,329 @@
+//! From text to tokens, by the same rules as the pinned Quint's lexer.
+//!
+//! Longest match wins, and the rule named first wins a tie. Doc comments stay as tokens, so one in a
+//! place the grammar has none for is refused. A `//` or `/*` comment that never ends is no comment, as
+//! in Quint: its `/` reads as an operator, and the grammar refuses what follows.
+
+use alloc::vec::Vec;
+
+use crate::error::{ParseError, ParseErrorKind};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenKind {
+    Module,
+    Const,
+    Var,
+    Assume,
+    Val,
+    Pure,
+    Type,
+    Def,
+    Action,
+    Run,
+    Temporal,
+    Nondet,
+    IntType,
+    StrType,
+    BoolType,
+    All,
+    Any,
+    If,
+    Else,
+    And,
+    Or,
+    Iff,
+    Implies,
+    LeadsTo,
+    Match,
+    SetWord,
+    ListWord,
+    Import,
+    Export,
+    From,
+    As,
+    LeftBrace,
+    RightBrace,
+    LeftBracket,
+    RightBracket,
+    LeftParen,
+    RightParen,
+    Colon,
+    DoubleColon,
+    Comma,
+    Semicolon,
+    Pipe,
+    Dot,
+    Spread,
+    Arrow,
+    FatArrow,
+    Caret,
+    Prime,
+    Hole,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Greater,
+    Less,
+    GreaterOrEqual,
+    LessOrEqual,
+    NotEqual,
+    DoubleEqual,
+    Equal,
+    Text,
+    Boolean,
+    Integer,
+    LowerName,
+    UpperName,
+    Hashbang,
+    DocComment,
+    /// The end of the file. Every token list ends with one.
+    End,
+}
+
+/// Which bracket closes an opening one, and what stands in between.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Group {
+    /// The token that closes it. A file whose brackets don't balance is refused while it is read, so
+    /// where this is `None` nothing asks it to decide anything.
+    pub close: Option<usize>,
+    /// The commas directly inside it, those in brackets further in not counted.
+    pub commas: usize,
+    /// Is the last thing inside it a comma?
+    pub trailing_comma: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Token {
+    pub kind: TokenKind,
+    pub start: usize,
+    pub end: usize,
+    /// For an opening bracket, what `group` found.
+    pub group: Group,
+}
+
+/// Longer spellings before their prefixes.
+const PUNCTUATION: &[(&str, TokenKind)] = &[
+    ("...", TokenKind::Spread),
+    ("::", TokenKind::DoubleColon),
+    ("->", TokenKind::Arrow),
+    ("=>", TokenKind::FatArrow),
+    (">=", TokenKind::GreaterOrEqual),
+    ("<=", TokenKind::LessOrEqual),
+    ("!=", TokenKind::NotEqual),
+    ("==", TokenKind::DoubleEqual),
+    ("{", TokenKind::LeftBrace),
+    ("}", TokenKind::RightBrace),
+    ("[", TokenKind::LeftBracket),
+    ("]", TokenKind::RightBracket),
+    ("(", TokenKind::LeftParen),
+    (")", TokenKind::RightParen),
+    (":", TokenKind::Colon),
+    (",", TokenKind::Comma),
+    (";", TokenKind::Semicolon),
+    ("|", TokenKind::Pipe),
+    (".", TokenKind::Dot),
+    ("^", TokenKind::Caret),
+    ("'", TokenKind::Prime),
+    ("+", TokenKind::Plus),
+    ("-", TokenKind::Minus),
+    ("*", TokenKind::Star),
+    ("/", TokenKind::Slash),
+    ("%", TokenKind::Percent),
+    (">", TokenKind::Greater),
+    ("<", TokenKind::Less),
+    ("=", TokenKind::Equal),
+];
+
+/// A word's kind: a keyword's own, or a name by its first letter. `_` alone is a hole, and `_x` is a
+/// lower-case name.
+fn word_kind(word: &str) -> TokenKind {
+    match word {
+        "module" => TokenKind::Module,
+        "const" => TokenKind::Const,
+        "var" => TokenKind::Var,
+        "assume" => TokenKind::Assume,
+        "val" => TokenKind::Val,
+        "pure" => TokenKind::Pure,
+        "type" => TokenKind::Type,
+        "def" => TokenKind::Def,
+        "action" => TokenKind::Action,
+        "run" => TokenKind::Run,
+        "temporal" => TokenKind::Temporal,
+        "nondet" => TokenKind::Nondet,
+        "int" => TokenKind::IntType,
+        "str" => TokenKind::StrType,
+        "bool" => TokenKind::BoolType,
+        "all" => TokenKind::All,
+        "any" => TokenKind::Any,
+        "if" => TokenKind::If,
+        "else" => TokenKind::Else,
+        "and" => TokenKind::And,
+        "or" => TokenKind::Or,
+        "iff" => TokenKind::Iff,
+        "implies" => TokenKind::Implies,
+        "leadsTo" => TokenKind::LeadsTo,
+        "match" => TokenKind::Match,
+        "Set" => TokenKind::SetWord,
+        "List" => TokenKind::ListWord,
+        "import" => TokenKind::Import,
+        "export" => TokenKind::Export,
+        "from" => TokenKind::From,
+        "as" => TokenKind::As,
+        "true" | "false" => TokenKind::Boolean,
+        "_" => TokenKind::Hole,
+        _ if word.starts_with(|c: char| c.is_ascii_uppercase()) => TokenKind::UpperName,
+        _ => TokenKind::LowerName,
+    }
+}
+
+/// How many bytes `rest` opens with that are digits, each past the first perhaps after one `_`.
+fn digits_with_separators(rest: &str, is_digit: fn(char) -> bool) -> usize {
+    let mut length = 0;
+    let mut chars = rest.chars();
+    while let Some(next) = chars.next() {
+        if is_digit(next) {
+            length += next.len_utf8();
+        } else if next == '_' && length > 0 && chars.next().is_some_and(is_digit) {
+            length += "_0".len();
+        } else {
+            break;
+        }
+    }
+    length
+}
+
+/// A decimal integer starting at a digit: `0` stands alone, as `007` is three tokens. A hexadecimal
+/// one needs a digit after its `0x`.
+fn integer_length(rest: &str) -> usize {
+    if let Some(after_mark) = rest.strip_prefix("0x") {
+        let digits = digits_with_separators(after_mark, |c| c.is_ascii_hexdigit());
+        if digits > 0 {
+            return "0x".len() + digits;
+        }
+    }
+    if rest.starts_with('0') {
+        return "0".len();
+    }
+    digits_with_separators(rest, |c| c.is_ascii_digit())
+}
+
+fn is_word_part(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Reads the whole file, or refuses it at its first character that starts no token.
+pub fn read_tokens(text: &str) -> Result<Vec<Token>, ParseError> {
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while let Some(rest) = text.get(at..).filter(|rest| !rest.is_empty()) {
+        let (kind, length) = match next_token(rest) {
+            Ok(found) => found,
+            Err(kind) => return Err(ParseError::at(text, at, kind)),
+        };
+        if let Some(kind) = kind {
+            tokens.push(Token {
+                kind,
+                start: at,
+                end: at + length,
+                group: Group::default(),
+            });
+        }
+        at += length;
+    }
+    tokens.push(Token {
+        kind: TokenKind::End,
+        start: text.len(),
+        end: text.len(),
+        group: Group::default(),
+    });
+    match_brackets(&mut tokens);
+    Ok(tokens)
+}
+
+/// The next token's kind and length, with no kind for what is skipped.
+fn next_token(rest: &str) -> Result<(Option<TokenKind>, usize), ParseErrorKind> {
+    let Some(first) = rest.chars().next() else {
+        return Ok((Some(TokenKind::End), 0));
+    };
+    if matches!(first, ' ' | '\t' | '\r' | '\n') {
+        return Ok((None, first.len_utf8()));
+    }
+    if first.is_ascii_digit() {
+        return Ok((Some(TokenKind::Integer), integer_length(rest)));
+    }
+    if first.is_ascii_alphabetic() || first == '_' {
+        let length = rest.find(|c| !is_word_part(c)).unwrap_or(rest.len());
+        let word = rest.get(..length).unwrap_or_default();
+        return Ok((Some(word_kind(word)), length));
+    }
+    if first == '"' {
+        let after_quote = rest.get(first.len_utf8()..).unwrap_or_default();
+        let Some(inside) = after_quote.find('"') else {
+            return Err(ParseErrorKind::UnterminatedString);
+        };
+        return Ok((Some(TokenKind::Text), "\"\"".len() + inside));
+    }
+    if rest.starts_with("#!") {
+        return match line_length(rest) {
+            Some(length) => Ok((Some(TokenKind::Hashbang), length)),
+            None => Err(ParseErrorKind::UnknownCharacter),
+        };
+    }
+    if rest.starts_with("//")
+        && let Some(length) = line_length(rest)
+    {
+        let kind = rest.starts_with("///").then_some(TokenKind::DocComment);
+        return Ok((kind, length));
+    }
+    if let Some(after_opening) = rest.strip_prefix("/*")
+        && let Some(inside) = after_opening.find("*/")
+    {
+        return Ok((None, "/**/".len() + inside));
+    }
+    let spelled = PUNCTUATION.iter().find(|(spelling, _)| rest.starts_with(spelling));
+    match spelled {
+        Some((spelling, kind)) => Ok((Some(*kind), spelling.len())),
+        None => Err(ParseErrorKind::UnknownCharacter),
+    }
+}
+
+/// The length of the first line with its newline, if it has one.
+fn line_length(rest: &str) -> Option<usize> {
+    rest.find('\n').map(|newline| newline.saturating_add(1))
+}
+
+/// Finds each opening bracket's close. A bracket of the wrong kind leaves its opener with no close, and
+/// the parser refuses the file at that bracket on its own.
+fn match_brackets(tokens: &mut [Token]) {
+    let mut open: Vec<usize> = Vec::new();
+    let mut before = None;
+    for index in 0..tokens.len() {
+        let kind = tokens.get(index).map_or(TokenKind::End, |token| token.kind);
+        match kind {
+            TokenKind::LeftBrace | TokenKind::LeftBracket | TokenKind::LeftParen => open.push(index),
+            TokenKind::Comma => {
+                if let Some(group) = open.last().and_then(|opener| tokens.get_mut(*opener)) {
+                    group.group.commas = group.group.commas.saturating_add(1);
+                }
+            }
+            TokenKind::RightBrace | TokenKind::RightBracket | TokenKind::RightParen => {
+                if let Some(opener) = open.pop().and_then(|opener| tokens.get_mut(opener)) {
+                    let closes = matches!(
+                        (opener.kind, kind),
+                        (TokenKind::LeftBrace, TokenKind::RightBrace)
+                            | (TokenKind::LeftBracket, TokenKind::RightBracket)
+                            | (TokenKind::LeftParen, TokenKind::RightParen)
+                    );
+                    if closes {
+                        opener.group.close = Some(index);
+                        opener.group.trailing_comma = before == Some(TokenKind::Comma);
+                    }
+                }
+            }
+            _ => {}
+        }
+        before = Some(kind);
+    }
+}
