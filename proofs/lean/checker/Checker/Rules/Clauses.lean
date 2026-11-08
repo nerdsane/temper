@@ -3,8 +3,7 @@ import Checker.Rules.Common
 /-!
 # Clauses: resolution, reordering and flattening
 
-A clause is a formula read as a list of literals. cvc5's `chain_m_resolution` is a chain of
-`resolution` steps ending in a `reordering`, so it needs no row of its own.
+A clause is a formula read as a list of literals.
 -/
 
 namespace Checker
@@ -40,7 +39,7 @@ end Lemmas
 /-- What is left of a clause without a literal. A clause that is itself that literal, such as an
 `or` that is one literal of a bigger clause, leaves nothing. -/
 def withoutLiteral (l c : Term) : List Term :=
-  if c = l then [] else (literalsOf c).filter (· ≠ l)
+  if c = l then [] else (literalsOf c).erase l
 
 theorem holds_withoutLiteral {sig : Signature} {m : Model sig} {env : Env m} {l c : Term}
     (hc : Holds m env c) (hl : ¬ Holds m env l) :
@@ -50,16 +49,22 @@ theorem holds_withoutLiteral {sig : Signature} {m : Model sig} {env : Env m} {l 
   · rename_i he; subst he; exact (hl hc).elim
   · obtain ⟨k, hk, ht⟩ := (holds_iff_literal c).1 hc
     refine ⟨k, ?_, ht⟩
-    simp only [List.mem_filter, decide_eq_true_eq]
-    exact ⟨hk, fun he => hl (he ▸ ht)⟩
+    exact (List.mem_erase_of_ne fun he : k = l => hl (he ▸ ht)).2 hk
+
+/-- The literal a clause on the polarity's side holds, and the one on the other side. -/
+def pivotSides (pol : Bool) (l : Term) : Term × Term :=
+  if pol then (l, .not l) else (.not l, l)
+
+theorem pivotSides_opposite {sig : Signature} {m : Model sig} {env : Env m} (pol : Bool) (l : Term) :
+    Holds m env (pivotSides pol l).1 ↔ ¬ Holds m env (pivotSides pol l).2 := by
+  cases pol <;> simp [pivotSides]
 
 /-- Resolve two clauses on `l`. With `pol` true, `l` is taken out of the first clause and `¬ l`
 out of the second; with `pol` false, the other way round. What is left of both is true. -/
 def resolution : RuleFn
   | _, [c₁, c₂], [.bool pol, l] =>
-      let inFirst := if pol then l else .not l
-      let inSecond := if pol then .not l else l
-      some (clauseOf (withoutLiteral inFirst c₁ ++ withoutLiteral inSecond c₂))
+      some (clauseOf (withoutLiteral (pivotSides pol l).1 c₁ ++
+        withoutLiteral (pivotSides pol l).2 c₂))
   | _, _, _ => none
 
 theorem resolution_is_sound : Sound resolution := by
@@ -73,15 +78,117 @@ theorem resolution_is_sound : Sound resolution := by
     obtain ⟨h₁, h₂⟩ := hp
     rw [holds_clauseOf]
     simp only [List.mem_append]
-    have hopposite : Holds m env (if pol then l else .not l) ↔
-        ¬ Holds m env (if pol then .not l else l) := by
-      cases pol <;> simp
-    by_cases hfirst : Holds m env (if pol then l else .not l)
-    · obtain ⟨k, hk, ht⟩ := holds_withoutLiteral h₂ (hopposite.1 hfirst)
+    by_cases hfirst : Holds m env (pivotSides pol l).1
+    · obtain ⟨k, hk, ht⟩ := holds_withoutLiteral h₂ ((pivotSides_opposite pol l).1 hfirst)
       exact ⟨k, .inr hk, ht⟩
     · obtain ⟨k, hk, ht⟩ := holds_withoutLiteral h₁ hfirst
       exact ⟨k, .inl hk, ht⟩
   · simp at h
+
+/-! ## A chain of resolutions -/
+
+/-- A clause's literals, a clause that is the pivot itself being one literal. -/
+def readClause (pivot : Option Term) (c : Term) : List Term :=
+  if pivot = some c then [c] else literalsOf c
+
+theorem holds_readClause {sig : Signature} {m : Model sig} {env : Env m} {c : Term}
+    (pivot : Option Term) (hc : Holds m env c) : ∃ k ∈ readClause pivot c, Holds m env k := by
+  unfold readClause
+  split
+  · exact ⟨c, by simp, hc⟩
+  · exact (holds_iff_literal c).1 hc
+
+/-- One step along the chain: the literals so far without this side's pivot, and the next clause's
+literals without the other side's. -/
+def chainStep (acc : List Term) (clause : Term) (sides : Term × Term) : List Term :=
+  acc.filter (· ≠ sides.1) ++ (readClause (some sides.2) clause).filter (· ≠ sides.2)
+
+theorem holds_chainStep {sig : Signature} {m : Model sig} {env : Env m} {acc : List Term} {c : Term}
+    {pol : Bool} {l : Term} (hacc : ∃ k ∈ acc, Holds m env k) (hc : Holds m env c) :
+    ∃ k ∈ chainStep acc c (pivotSides pol l), Holds m env k := by
+  simp only [chainStep, List.mem_append, List.mem_filter, decide_eq_true_eq]
+  by_cases hfirst : Holds m env (pivotSides pol l).1
+  · have hnot := (pivotSides_opposite (m := m) (env := env) pol l).1 hfirst
+    obtain ⟨k, hk, ht⟩ := holds_readClause (some (pivotSides pol l).2) hc
+    exact ⟨k, .inr ⟨hk, fun he => hnot (he ▸ ht)⟩, ht⟩
+  · obtain ⟨k, hk, ht⟩ := hacc
+    exact ⟨k, .inl ⟨hk, fun he => hfirst (he ▸ ht)⟩, ht⟩
+
+/-- The literals left after resolving the rest of a chain, one clause with each polarity and pivot. -/
+def chainLeft : List Term → List Term → List Term → List Term → Option (List Term)
+  | acc, [], pols, ls =>
+      match pols, ls with
+      | [], [] => some acc
+      | _, _ => none
+  | _, _ :: _, [], _ | _, _ :: _, _ :: _, [] => none
+  | acc, c :: cs, p :: pols, l :: ls =>
+      match p with
+      | .bool pol => chainLeft (chainStep acc c (pivotSides pol l)) cs pols ls
+      | _ => none
+
+theorem holds_chainLeft {sig : Signature} {m : Model sig} {env : Env m} :
+    ∀ {cs pols ls acc left : List Term}, chainLeft acc cs pols ls = some left →
+      (∃ k ∈ acc, Holds m env k) → (∀ c ∈ cs, Holds m env c) → ∃ k ∈ left, Holds m env k
+  | [], pols, ls, acc, left, h, hacc, _ => by
+      simp only [chainLeft] at h
+      split at h
+      · simp only [Option.some.injEq] at h; subst h; exact hacc
+      · simp at h
+  | _ :: _, [], _, _, _, h, _, _ | _ :: _, _ :: _, [], _, _, h, _, _ => by simp [chainLeft] at h
+  | c :: cs, p :: pols, l :: ls, acc, left, h, hacc, hcs => by
+      simp only [chainLeft] at h
+      split at h
+      · simp only [List.mem_cons, forall_eq_or_imp] at hcs
+        exact holds_chainLeft h (holds_chainStep hacc hcs.1) hcs.2
+      · simp at h
+
+/-- Clauses, polarities and pivots, resolved in order as sets, leave literals the given clause holds,
+so that clause follows. It may also be the one literal left, as itself. -/
+def chainMResolution : RuleFn
+  | _, c₁ :: cs, [concluded, .list pols, .list ls] =>
+      let firstPivot := match pols, ls with
+        | .bool pol :: _, l :: _ => some (pivotSides pol l).1
+        | _, _ => none
+      match chainLeft (readClause firstPivot c₁) cs pols ls with
+      | some left =>
+          if (left.all (· = concluded) ∧ left ≠ []) ∨ left.all ((literalsOf concluded).contains ·)
+          then some concluded else none
+      | none => none
+  | _, _, _ => none
+
+theorem chainMResolution_is_sound : Sound chainMResolution := by
+  intro sig premises args c h hs hc m env hEnv hp
+  unfold chainMResolution at h
+  split at h
+  · rename_i c₁ cs concluded pols ls
+    dsimp only at h
+    split at h
+    · rename_i left hleft
+      split at h
+      · simp only [Option.some.injEq] at h; subst h
+        rename_i hcond
+        simp only [List.mem_cons, forall_eq_or_imp] at hp
+        obtain ⟨k, hk, ht⟩ := holds_chainLeft hleft (holds_readClause _ hp.1) hp.2
+        rcases hcond with ⟨hall, _⟩ | hall
+        · simp only [List.all_eq_true, decide_eq_true_eq] at hall
+          rw [← hall k hk]; exact ht
+        · simp only [List.all_eq_true, List.contains_iff_mem] at hall
+          exact (holds_iff_literal _).2 ⟨k, hall k hk, ht⟩
+      · simp at h
+    · simp at h
+  · simp at h
+
+/-- A clause gives the same clause with each literal kept at its first place. -/
+def factoring : RuleFn
+  | _, [c], [] => some (clauseOf (literalsOf c).eraseDups)
+  | _, _, _ => none
+
+theorem factoring_is_sound : Sound factoring := by
+  open_rule factoring
+  rename_i c
+  rw [holds_clauseOf]
+  obtain ⟨k, hk, ht⟩ := (holds_iff_literal c).1 hp
+  exact ⟨k, List.mem_eraseDups.2 hk, ht⟩
 
 /-- A clause gives any clause holding at least its literals, in any order and with repeats. -/
 def reordering : RuleFn

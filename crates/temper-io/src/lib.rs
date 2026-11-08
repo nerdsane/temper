@@ -1,5 +1,6 @@
 //! The only crate that touches the operating system. It moves bytes and decides nothing.
 
+pub mod log;
 pub mod net;
 
 use std::env;

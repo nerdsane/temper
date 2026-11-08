@@ -14,7 +14,7 @@ if systemd-run --user --scope --quiet --collect -- true 2>/dev/null; then
 fi
 
 if grep -rnE '\b(sorry|admit|native_decide|axiom|unsafe|implemented_by|extern)\b' \
-    --include='*.lean' Checker Replay Checker.lean Replay.lean | grep -v 'print axioms'; then
+    --include="*.lean" Checker Replay Checker.lean Replay.lean | grep -v 'print axioms'; then
   echo "a proof may not use these" >&2
   exit 1
 fi
@@ -24,6 +24,11 @@ trap 'rm -rf "$tmp"' EXIT
 translate/regenerate.sh "$tmp/generated"
 for f in "$tmp"/generated/*; do
   cmp -s "$f" "Replay/$(basename "$f")" || { echo "Replay/$(basename "$f") is stale" >&2; exit 1; }
+done
+
+python3 -I translate/rows_from_table.py ../../../crates/temper-check/src/checker/table.rs "$tmp/rows" > /dev/null
+for f in Checker/Rules/Rows.lean Checker/RuleTable.lean Axioms.lean; do
+  cmp -s "$tmp/rows/$f" "$f" || { echo "$f is stale against the Rust table" >&2; exit 1; }
 done
 
 "${box[@]}" lake build Checker Replay
