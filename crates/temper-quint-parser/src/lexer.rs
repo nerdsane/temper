@@ -271,7 +271,7 @@ pub(crate) fn read_tokens<L: Letters>(letters: &L, text: &str) -> Result<Vec<Tok
             Ok(found) => found,
             Err(kind) => return Err(letters.refusal(text, at, kind)),
         };
-        if length == 0 || at == usize::MAX {
+        if length == 0 {
             return Err(letters.refusal(text, at, ParseErrorKind::UnknownCharacter));
         }
         if let Some(kind) = kind {

@@ -99,6 +99,7 @@ pub(crate) trait Spelling<'text>: Letters {
     fn type_holds_less(&self, holds: TypeBinding, floor: TypeBinding) -> bool;
     /// Leaves only the candidates before this one.
     fn keep_before(&self, candidates: &mut Vec<usize>, restart: usize);
+    fn holds_two(&self, arguments: &[Type<'text>]) -> bool;
 }
 
 /// Each infix token: its operator, how tightly it holds, and what its right side is asked for. Each of
@@ -1167,7 +1168,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         Some(plain) => plain.text == "Map",
                         None => false,
                     };
-                    if is_map && arguments.len() == 2 {
+                    if is_map && self.spelling.holds_two(arguments.as_slice()) {
                         return Err(self.fail_at(start, ParseErrorKind::MapTypeApplication));
                     }
                     let holds_one = matches!(token.kind, TokenKind::SetWord | TokenKind::ListWord)
@@ -2060,10 +2061,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     return Ok(ExprKind::Lambda { parameters, body });
                 }
                 let inner = self.token_at(after(open)).group;
-                let closes_at = match group.close {
-                    Some(close) => close,
-                    None => 0,
-                };
+                let closes_at = group.close.unwrap_or(0);
                 let inner_is_all = match inner.close {
                     Some(close) => after(close) == closes_at,
                     None => false,
@@ -2277,5 +2275,9 @@ impl<'text> Spelling<'text> for OfTheFile {
 
     fn keep_before(&self, candidates: &mut Vec<usize>, restart: usize) {
         candidates.retain(|earlier| *earlier < restart);
+    }
+
+    fn holds_two(&self, arguments: &[Type<'text>]) -> bool {
+        matches!(arguments, [_, _])
     }
 }
