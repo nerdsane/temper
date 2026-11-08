@@ -47,9 +47,13 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/kept" "$work/empty" "$work/objects" "$work/profiles" || cannot_tell "no place to build"
 
 # rustc for cargo and for a script that calls it. A script deletes the programs it builds for itself,
-# and a profile can be read only with the program that wrote it, so they are kept.
+# and a profile can be read only with the program that wrote it, so they are kept. A build for no
+# operating system runs nothing here, and has no runtime for this to write a profile with.
 cat >"$work/bin/rustc" <<SHIM
 #!/usr/bin/env bash
+case " \$* " in
+*unknown-none*) exec "$real_rustc" "\$@" ;;
+esac
 "$real_rustc" "\$@" -Cinstrument-coverage || exit
 out=
 while [ \$# -gt 1 ]; do
