@@ -34,8 +34,12 @@ TERM_NODES = limit("TERM_NODES")
 OPS = {"not": ".not", "and": ".and", "or": ".or", "=>": ".implies", "xor": ".xor", "=": ".eq",
        "distinct": ".distinct", "ite": ".ite", "+": ".add", "-": ".sub", "*": ".mul", "<": ".lt",
        "<=": ".le", ">": ".gt", ">=": ".ge", "select": ".select", "store": ".store"}
-RESERVED = {"true", "false", "forall", "exists", "var", "is", "purify", "witness", "list", "_"}
-BUILTIN_SORTS = {"Bool", "Int", "Array", "Real", "String", "RegLan"}
+RESERVED = {"true", "false", "forall", "exists", "var", "is", "purify", "witness", "list", "_",
+            "!", "as", "let", "match", "par", "lambda", "BINARY", "DECIMAL", "HEXADECIMAL", "NUMERAL", "STRING"}
+BUILTIN_SORTS = {"Bool", "Int", "Array", "Real", "String", "RegLan", "BitVec", "FloatingPoint", "Float16",
+                 "Float32", "Float64", "Float128", "RoundingMode", "Seq", "Set", "UnitTuple", "Relation", "Table"}
+PLAIN_TEXT = re.compile(r"[ -~\n\t]*\Z")
+PLAIN_WORD = re.compile(r"(-?(0|[1-9][0-9]*)|(?!-?[0-9])[A-Za-z0-9~!@$%^&*_\-+=<>.?/]+)\Z")
 RULE_WORD = re.compile(r"[-_]")
 
 
@@ -110,7 +114,20 @@ def is_number(word):
 
 
 def is_reserved(word):
-    return word.startswith("@") or word in RESERVED or word in OPS or is_number(word)
+    # `+5` is a number to the Rust's `parse`, and so is reserved there, though no term reads it as one.
+    return (word.startswith(("@", ".")) or word in RESERVED or word in OPS or is_number(word)
+            or (word.startswith("+") and is_number(word[1:])))
+
+
+def refuse_words_a_solver_reads_otherwise(commands):
+    """What `refuse_words_a_solver_reads_otherwise` in `text.rs` refuses."""
+    waiting = list(commands)
+    while waiting:
+        e = waiting.pop()
+        if isinstance(e, str) and not PLAIN_WORD.match(e):
+            raise Refuse("Unsupported")
+        if isinstance(e, list):
+            waiting += e
 
 
 class Reader:
@@ -150,24 +167,40 @@ class Reader:
 
     def question(self, text):
         """Reads a question's commands, and gives its facts and the hash that names it."""
-        canonical, facts = "", []
-        for command in read_sexps(text):
+        if not PLAIN_TEXT.match(text):
+            raise Refuse("Unsupported")
+        commands = read_sexps(text)
+        refuse_words_a_solver_reads_otherwise(commands)
+        canonical, facts, sorts_said, functions_said = "", [], set(), set()
+
+        def said_once(said, name):
+            if name in said:
+                raise Refuse("Term")
+            said.add(name)
+
+        for command in commands:
             canonical += write_sexp(command) + "\n"
             if not isinstance(command, list):
                 raise Refuse("Malformed")
             match command:
                 case ["declare-sort", str(name), "0"]:
                     self.refuse_reserved_sort(name)
+                    said_once(sorts_said, name)
                     if any(d == name for d, _ in self.datatypes):
                         raise Refuse("Term")
                     if name not in self.sorts:
                         self.sorts.append(name)
                 case ["declare-const", str(name), sort]:
+                    self.refuse_reserved(name)
+                    said_once(functions_said, name)
                     self.function(name, [], sort)
                 case ["declare-fun", str(name), list(params), result]:
+                    self.refuse_reserved(name)
+                    said_once(functions_said, name)
                     self.function(name, params, result)
                 case ["declare-datatype", str(name), list(ctors)]:
                     self.refuse_reserved_sort(name)
+                    said_once(sorts_said, name)
                     self.datatype(name, ctors)
                 case ["assert", fact]:
                     facts.append(self.term(fact, [], {}, True))
@@ -317,9 +350,15 @@ class Reader:
                 if not index.isdigit():
                     raise Refuse("Malformed")
                 return self.named(f"(.witness {self.term(of, scope, lets)} {index})")
-            case ["is", str(ctor), of] | [["_", "is", str(ctor)], of]:
+            case ["is", str(ctor), of] if not in_question:
+                return self.tester(ctor, self.term(of, scope, lets, in_question))
+            case [["_", "is", str(ctor)], of]:
+                if in_question and any(name == ctor for name, _ in scope):
+                    raise Refuse("Unsupported")
                 return self.tester(ctor, self.term(of, scope, lets, in_question))
             case [str(head), *arguments]:
+                if in_question and (not arguments or any(name == head for name, _ in scope)):
+                    raise Refuse("Unsupported")
                 args = [self.term(a, scope, lets, in_question) for a in arguments]
                 if head == "-" and len(args) == 1:
                     if args[0].startswith("(.int (") and not args[0].startswith("(.int (-"):

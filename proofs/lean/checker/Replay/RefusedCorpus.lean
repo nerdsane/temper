@@ -2308,6 +2308,46 @@ example : accepts signature [] facts commands = false := by decide +kernel
 
 end AFactThatIsNoFormulaAnyway
 
+-- a_binder_quoted_true_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_binder_quoted_as_the_constant_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_fact_inside_a_quoted_name_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_fact_spaced_by_what_no_solver_spaces_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_selector_said_plain_and_quoted_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_selector_in_two_constructors_quoted_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_constructor_said_plain_and_quoted_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_sort_named_bool_quoted_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_constant_declared_twice_anyway: the question itself is refused (Term), by the reader here.
+
+-- a_datatype_declared_twice_anyway: the question itself is refused (Term), by the reader here.
+
+-- a_word_that_is_no_symbol_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_name_past_a_number_is_no_symbol_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_numeral_with_a_leading_zero_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_constant_named_let_anyway: the question itself is refused (ReservedName), by the reader here.
+
+-- a_constant_named_as_anyway: the question itself is refused (ReservedName), by the reader here.
+
+-- a_call_of_nothing_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_function_hidden_by_a_binder_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_tester_of_what_a_binder_hides_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_tester_only_the_proof_language_writes_anyway: the question itself is refused (Unsupported), by the reader here.
+
+-- a_sort_a_solver_holds_for_itself_anyway: the question itself is refused (ReservedName), by the reader here.
+
 namespace ARuleProvenThroughThatHelper
 
 def signature : Signature where
@@ -2345,5 +2385,38 @@ example : firstRefused signature [] facts {} commands = some 9 := by
   decide +kernel
 
 end ARuleProvenThroughThatHelper
+
+namespace ARuleProvenThroughAQuotedBinder
+
+def signature : Signature where
+  sorts := []
+  symbols := [("balance", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "balance") [])
+def t1 : Term := (.app .eq [t0, (.int (5))])
+def t2 : Term := (.app .lt [t0, (.int (0))])
+def t3 : Term := (.app .not [t2])
+def t4 : Term := (.var ⟨"|true|", .bool⟩)
+def t5 : Term := (.quant .forall_ [⟨"|true|", .bool⟩] .true_)
+def t6 : Term := (.app .eq [t5, .true_])
+def facts : List Term := [t1, t3]
+def commands : List Command := [
+  .assume t1,
+  .lemma [] 1000000000 none,
+  .step .notNotElim [1] [] none,
+  .step .quantUnusedVars [] [t6] none,
+  .step .trueElim [3] [] none,
+  .step .contra [4, 2] [] none]
+
+/-- Rust: refused at command 2, LemmaNotHeld. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 1 := by
+  decide +kernel
+
+end ARuleProvenThroughAQuotedBinder
 
 end Checker.Replay.RefusedCorpus
