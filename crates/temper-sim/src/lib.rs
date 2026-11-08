@@ -213,6 +213,7 @@ impl Debug for Plant {
             Self::OwnRecoverySpared => "OwnRecoverySpared",
             Self::CrashesReturnedAsErrors(_) => "CrashesReturnedAsErrors",
             Self::LastingFaultsOffWhileANodeIsDown => "LastingFaultsOffWhileANodeIsDown",
+            Self::RunsTakenAsFailed => "RunsTakenAsFailed",
         })
     }
 }
