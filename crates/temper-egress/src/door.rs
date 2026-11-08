@@ -304,8 +304,8 @@ fn against(from: &str, location: &str) -> String {
     if location.starts_with('?') {
         return format!("{path}{location}");
     }
-    let (directory, _) = path.rsplit_once('/').unwrap_or_default();
-    format!("{directory}/{location}")
+    let directory = path.trim_end_matches(|letter| letter != '/');
+    format!("{directory}{location}")
 }
 
 fn written(scheme: Scheme, host: &str, port: u16, path_and_query: &str) -> String {
