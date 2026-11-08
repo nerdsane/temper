@@ -847,6 +847,8 @@ pub fn write_read_back<T: Canonical>(value: &T, out: &mut Vec<u8>, depth: DepthL
     let written = out.as_slice();
     let end = written.len();
     //@ assert(written@.subrange(from as int, end as int) =~= value.encoded());
+    //@ assert(from + value.encoded().len() == end);
+    //@ assert(holds_at(written@, from as int, value.encoded()));
     let (_found, next) = T::decode(written, from, check)?;
     if next != end {
         return Err(InputError::Malformed {
