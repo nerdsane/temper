@@ -208,6 +208,9 @@ pub enum Step {
     NetPass(u64),
 }
 
+/// One row of an actor's database, as its key and its value.
+pub type Row = (Vec<u8>, Vec<u8>);
+
 /// The size of the change files in a bucket.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StoredFiles {
@@ -793,7 +796,7 @@ impl<A: Actor> Cluster<A> {
         node: u64,
         actor: &str,
         prefix: &[u8],
-    ) -> Result<Option<Vec<(Vec<u8>, Vec<u8>)>>, String> {
+    ) -> Result<Option<Vec<Row>>, String> {
         let Some(h) = self.nodes.get(&node) else {
             return Ok(None);
         };
