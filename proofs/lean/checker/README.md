@@ -64,6 +64,8 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   - 115 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists. Of a question it can't read, Lean's side is the
     reader's refusal.
+  - 3 proofs citing a real lemma the Rust checker must not hold, under declarations they can't share or as
+    another checker's, are refused by it. Lean's reader refuses the first kind too and doesn't model the second.
   - 339 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
     differently, and shapes that a plant in the Rust would otherwise slip past. Each is marked and goes through
     both. They hold no row's whole behaviour: `plants/rust.py` plants 127 bugs in the Rust, each caught by
