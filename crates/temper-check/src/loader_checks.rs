@@ -21,7 +21,7 @@ use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Grantable, ReadFields, Statement, What, Who};
-use temper_ir::kinds::record::{Field, Record, STAMP_NAMES};
+use temper_ir::kinds::record::{Field, OUTSIDE_CHANGE_RECORD, Record, STAMP_NAMES};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, KINDS, Kind};
@@ -53,6 +53,8 @@ pub enum Problem {
     Undeclared(Name),
     /// A field takes the name of a time the kernel keeps on every record.
     FieldTakesStampName(Name),
+    /// A record takes the name of the type the kernel journals its outside changes under.
+    RecordTakesKernelName(Name),
     /// A record's status mark names a field that is not a payload-free sum.
     StatusNotPayloadFree(Name),
     /// A personal field names an owner that is not a user field.
@@ -89,8 +91,11 @@ pub enum Problem {
     ContextOutsideAMove,
     /// No binder holds this name.
     Unbound(Name),
-    /// A rule reads text the library's format function built.
+    /// A rule reads what one of the library's opaque functions built: format's text, a digest or a
+    /// calendar part.
     RuleReadsFormatText,
+    /// An action declared opening runs from the type's blank record, and this field has no initial value.
+    OpeningWithNoBlankValue(Name),
     /// A follow-on gives a server-derived key of what it starts.
     FollowOnGivesServerKey(Name),
     /// A follow-on leaves out a key the caller gives of what it starts.
@@ -321,7 +326,7 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
             }
         }
         Expr::Field { record, field, .. } => site.check_field(record, field)?,
-        Expr::Format { .. } => {
+        Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. } => {
             if site.format_text.is_some() {
                 return site.refuse(Problem::RuleReadsFormatText);
             }
@@ -564,7 +569,7 @@ impl<'a> FormatText<'a> {
     fn holds_text(&self, action: &Name, expr: &Expr) -> bool {
         let mut pending = alloc::vec![expr];
         while let Some(current) = pending.pop() {
-            if let Expr::Format { .. } = current {
+            if matches!(current, Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. }) {
                 return true;
             }
             if let Expr::Field { record, field, .. } = current
@@ -596,6 +601,12 @@ fn check_records(app: &App) -> Result<(), LoaderRefusal> {
     let kind = Kind::Record;
     no_repeats(kind, app.records.iter().map(|record| &record.name))?;
     for record in &app.records {
+        refuse_if(
+            record.name == *OUTSIDE_CHANGE_RECORD,
+            kind,
+            &record.name,
+            Problem::RecordTakesKernelName(record.name.clone()),
+        )?;
         no_repeats(kind, record.fields.iter().map(|field| &field.name))?;
         for field in &record.fields {
             check_field_marks(app, record, field)?;
@@ -798,7 +809,7 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
         // A first move's record does not exist yet, so there is nothing for `This` to read.
         let this = match &action.sources {
             Sources::Absent => None,
-            Sources::Statuses(_) => Some(&action.record),
+            Sources::Statuses(_) | Sources::Opening(_) => Some(&action.record),
         };
         let site = Site {
             this,
@@ -821,7 +832,7 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
 
 fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
-    let Sources::Statuses(from) = &action.sources else {
+    let (Sources::Statuses(from) | Sources::Opening(from)) = &action.sources else {
         return Ok(());
     };
     refuse_if(from.is_empty(), kind, &action.name, Problem::NoSourceStatus)?;
@@ -829,6 +840,11 @@ fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> 
     for status in from {
         let declared = record.statuses().is_some_and(|statuses| statuses.contains_key(status));
         must_declare(declared, kind, &action.name, status)?;
+    }
+    if matches!(action.sources, Sources::Opening(_))
+        && let Some(field) = record.fields.iter().find(|field| field.initial.is_none())
+    {
+        return refuse(kind, &action.name, Problem::OpeningWithNoBlankValue(field.name.clone()));
     }
     Ok(())
 }

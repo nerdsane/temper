@@ -5,6 +5,8 @@
 # and Quint refuses, types differently or reads different state for, fails this. Every ill-typed file in the tree
 # is refused by both. The gate gives it the Quint files in this repo. Private apps stay off the gate's machines, so
 # the private corpus is held on the laptop, by `checks/49-quint-skin <corpus>`. A missing path or Quint fails this.
+# Through the real loader and the real step: an action declared opening, the digest and the calendar parts do what
+# the library's file says, and a rule that reads what those built is refused.
 # covers = ["S-IR-02"]
 # route = "structure"
 set -euo pipefail
@@ -17,10 +19,16 @@ case "$(node -p "require('$quint_package/package.json').version")" in
     *) echo "Quint is not the pinned 0.33.x"; exit 2 ;;
 esac
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
-CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-quint -p temper-quint-parser -p temper-ir || exit 2
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-quint -p temper-quint-parser -p temper-ir -p temper-step -p temper-check || exit 2
 rustc --edition 2024 -o "$built/compare" -L "dependency=$built/target/debug/deps" \
     --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
     --extern "temper_quint_parser=$built/target/debug/libtemper_quint_parser.rlib" \
     --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
     checks/quint-skin/compare.rs || exit 2
 "$built/compare" "$PWD/checks/quint-skin" "$built" "$quint_package" "$PWD/checks/quint-skin/quint_types.js" "$@"
+rustc --edition 2024 -o "$built/through" -L "dependency=$built/target/debug/deps" \
+    --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
+    --extern "temper_step=$built/target/debug/libtemper_step.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    checks/quint-skin/through_the_step.rs || exit 2
+"$built/through" "$PWD/checks/quint-skin"
