@@ -14,8 +14,8 @@
 //! - the egress crate hands the boundary to no one, and hands the client on under no other path, so no
 //!   other crate can get the one from there and the rule for modules can follow the other;
 //! - the client has one parse, one connect check and one place that dials. A request needs a target,
-//!   and a target's fields are private to its own file, so the compiler holds the rest of the kernel to
-//!   that file, where only the parse builds one and nothing can change one. `connect` resolves, checks
+//!   and a target's fields are private to its own module, so the compiler holds the rest of the kernel
+//!   to that module, where only the parse builds one and nothing can change one. `connect` resolves, checks
 //!   every address the name gave and stops at a refusal, dials what it checked, and compares what it
 //!   reached with that and stops if they differ; it is what sending calls;
 //! - the module host names none of the client, so modules can reach only the door's own function;
@@ -58,8 +58,6 @@ const DOOR_ROOT: &str = "crates/temper-egress/src/lib.rs";
 const IO_ROOT: &str = "crates/temper-io/src/lib.rs";
 /// The kernel's one HTTP client.
 const CLIENT: &str = "crates/temper-egress/src/client.rs";
-/// Where a target is made. Its fields are private to this file.
-const TARGET: &str = "crates/temper-egress/src/client/target.rs";
 /// The kernel's one opening onto the network.
 const BOUNDARY: &str = "crates/temper-io/src/net.rs";
 /// What opens a connection, whichever library it comes from.
@@ -100,7 +98,7 @@ const MODULE_SETTINGS: &str = "checks/one-way-out/modules";
 const REFUSED_CALL: &str = "clippy::disallowed_methods";
 /// Programs that open a connection for whoever runs them.
 const NETWORK_PROGRAMS: [&str; 9] = ["curl", "ftp", "nc", "ncat", "scp", "socat", "ssh", "telnet", "wget"];
-/// What a target may not have: `mut`, so nothing in its file can change one; a module, which could read
+/// What a target's module may not have: `mut`, so nothing in it can change one; a module, which could read
 /// its private fields; and a default, which would be a target no parse made.
 const NOT_IN_A_TARGET: [&str; 3] = ["mut", "mod", "Default"];
 /// `connect`, in its parts. Each is what it says it is only as a whole, so each is held word for word.
@@ -395,11 +393,15 @@ fn no_client_for_modules(tokens: &[String]) -> Vec<String> {
     found
 }
 
-/// Every `Target` a request can hold is the one its file makes.
+/// Every `Target` a request can hold is the one the client's target module makes.
 fn one_target_type(file: &str, tokens: &[String]) -> Vec<String> {
-    let declares = |two: &[String]| matches!(two[0].as_str(), "struct" | "enum" | "type" | "union") && two[1] == "Target";
-    if file != TARGET && tokens.windows(2).any(declares) {
-        return vec![format!("a second Target, which no rule here reads; only {TARGET} declares one")];
+    let declares =
+        |two: &&[String]| matches!(two[0].as_str(), "struct" | "enum" | "type" | "union") && two[1] == "Target";
+    let declared = tokens.windows(2).filter(declares).count();
+    if declared > usize::from(file == CLIENT) {
+        return vec![format!(
+            "a second Target, which no rule here reads; only the target module of {CLIENT} declares one"
+        )];
     }
     Vec::new()
 }
@@ -515,7 +517,6 @@ fn tokens_of(root: &Path, file: &str, broken: &mut Vec<String>) -> Vec<String> {
 fn the_client(root: &Path) -> Vec<String> {
     let mut broken = Vec::new();
     let client = tokens_of(root, CLIENT, &mut broken);
-    let target = tokens_of(root, TARGET, &mut broken);
     let boundary = tokens_of(root, BOUNDARY, &mut broken);
     let door_root = tokens_of(root, DOOR_ROOT, &mut broken);
     let io_root = tokens_of(root, IO_ROOT, &mut broken);
@@ -524,9 +525,6 @@ fn the_client(root: &Path) -> Vec<String> {
     }
     if !declares_module(&io_root, "net") {
         broken.push(format!("{IO_ROOT} does not build {BOUNDARY}"));
-    }
-    if !declares_module(&client, "target") {
-        broken.push(format!("{CLIENT} does not build {TARGET}"));
     }
     if !boundary.iter().any(|token| token == "TcpStream") {
         broken.push(format!(
@@ -545,9 +543,9 @@ fn the_client(root: &Path) -> Vec<String> {
             .map(|line| format!("{CLIENT}: {line}")),
     );
     broken.extend(
-        one_way_to_a_target(&target)
+        one_way_to_a_target(body_of(&client, "mod", "target").unwrap_or_default())
             .into_iter()
-            .map(|line| format!("{TARGET}: {line}")),
+            .map(|line| format!("{CLIENT}: the target module: {line}")),
     );
     broken
 }
@@ -701,8 +699,8 @@ fn connect_rules(tokens: &[String], at: usize, header: &[String], body: &[String
     broken
 }
 
-/// A request goes where a parsed target says, and carries no other place. Which `Target` that is, the
-/// compiler says, since the client's file declares none: see `one_target_type`.
+/// A request goes where a parsed target says, and carries no other place. Which `Target` that is,
+/// `one_target_type` says.
 fn what_a_request_holds(tokens: &[String]) -> Vec<String> {
     let mut broken = Vec::new();
     let Some(body) = body_of(tokens, "struct", "Request") else {
@@ -732,7 +730,7 @@ fn what_a_request_holds(tokens: &[String]) -> Vec<String> {
 }
 
 /// A target is built inside the one parse, and nothing changes one once it is built. The compiler keeps
-/// everything outside its file from its fields, and these keep the file itself.
+/// everything outside its module from its fields, and these keep the module itself.
 fn one_way_to_a_target(tokens: &[String]) -> Vec<String> {
     let mut broken = Vec::new();
     match body_of(tokens, "struct", "Target") {
