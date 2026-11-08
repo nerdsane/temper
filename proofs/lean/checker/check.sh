@@ -26,15 +26,10 @@ for f in "$tmp"/generated/*; do
   cmp -s "$f" "Replay/$(basename "$f")" || { echo "Replay/$(basename "$f") is stale" >&2; exit 1; }
 done
 
-table=../../../crates/temper-check/src/checker/table.rs
-if [ -f "$table" ]; then
-  python3 -I translate/rows_from_table.py "$table" "$tmp/rows" > /dev/null
-  for f in Checker/Rules/Rows.lean Checker/RuleTable.lean Axioms.lean; do
-    cmp -s "$tmp/rows/$f" "$f" || { echo "$f is stale against the Rust table" >&2; exit 1; }
-  done
-else
-  echo "the Rust rule table is not on this tree, so the rows are as last generated"
-fi
+python3 -I translate/rows_from_table.py ../../../crates/temper-check/src/checker/table.rs "$tmp/rows" > /dev/null
+for f in Checker/Rules/Rows.lean Checker/RuleTable.lean Axioms.lean; do
+  cmp -s "$tmp/rows/$f" "$f" || { echo "$f is stale against the Rust table" >&2; exit 1; }
+done
 
 "${box[@]}" lake build Checker Replay
 "${box[@]}" lake env lean Axioms.lean > axioms.out

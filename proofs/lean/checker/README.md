@@ -1,8 +1,7 @@
 # Lean proofs of the proof checker's rules
 
 SPEC C-12 and decision 49: Lean proves every rule in the proof language sound, so a proof the rules
-accept means the claim holds. The rows are the Rust checker's (`crates/temper-check/src/checker/table.rs`,
-in progress on the small checker's own checkout and not on main yet).
+accept means the claim holds. The rows are the Rust checker's, `crates/temper-check/src/checker/table.rs`.
 
 The theorem to read is `accepted_proof_means_the_claim_holds`, in `Checker/Proof.lean`. What it says
 is true is `Holds`, in `Checker/Meaning.lean`.
@@ -66,9 +65,8 @@ each rests on no more than Lean's three standard axioms, `propext`, `Classical.c
 - **No proof that the Rust applies these rules.** That is Verus's part of decision 49. Nor does a gate
   run stored proofs through both.
 - **The two tables are one only where the data is.** `Rows.lean` comes from the Rust table's schema rows,
-  and `translate/rows_from_table.py` writes it again. The 46 by hand follow the Rust code as read at
-  its checkout's `dcedf6b`, and nothing compares them. `check.sh` fails if the generated rows are stale, once
-  the Rust table is on main.
+  and `check.sh` fails if they are stale. The 46 by hand follow the Rust code as read, and nothing
+  compares them, so a change to `apply.rs` or `arith.rs` can leave them behind.
 - **Where a row here differs from the Rust row**, the Lean side is the narrower one, so a stored proof
   could pass the Rust and fail here, which the gate would report:
   - A binder here takes one variable, and a Rust binder over several is nested. `skolemize`,
