@@ -7,7 +7,7 @@
 //! it can use applies both. The run then goes on under the seed's faults, with no log ever holding the move.
 use super::truth::{Run, Truth, number_of, read, script_then_faults, the_agent, write, write_as};
 use crate::Ending;
-use crate::sample::{TOTAL, name_of};
+use super::shipping::{TOTAL, name_of};
 use temper_ir::values::{Int, Value};
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::outcome::WriteOutcome;

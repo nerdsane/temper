@@ -7,7 +7,7 @@
 //! restored the row.
 use super::truth::{Caller, Run, read, said_of_read, scripted, write};
 use crate::Ending;
-use crate::sample::DAMAGE;
+use super::shipping::DAMAGE;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_sim::{Failure, Options, Step};
 

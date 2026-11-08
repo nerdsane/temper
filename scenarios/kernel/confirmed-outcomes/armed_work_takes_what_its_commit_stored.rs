@@ -9,7 +9,7 @@
 //! it. `Expired` is guarded so that only a timer's fire can run it, so a cause copied from its parent is refused.
 use super::truth::{Caller, Run, a_person, number_of, read, scripted, the_agent, until_it_fires, write, write_as};
 use crate::Ending;
-use crate::sample::name_of;
+use super::shipping::name_of;
 use temper_sim::{Failure, Options, Step};
 
 const ORDER: &str = "armed";

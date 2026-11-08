@@ -9,7 +9,7 @@
 //! as they were stored, the log is what it was, row for row, and no label has appeared.
 use super::truth::{Caller, Run, note, number_of, read, read_of, scripted, status_is, until_it_fires, write};
 use crate::Ending;
-use crate::sample::{DEPLOY, name_of};
+use super::shipping::{DEPLOY, name_of};
 use temper_kernel::commit::{CommitRecord, RefusedFor};
 use temper_sim::{Failure, Options, Step};
 

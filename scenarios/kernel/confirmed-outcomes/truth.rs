@@ -12,7 +12,7 @@ use temper_kernel::outcome::{ReadOutcome, ReadRequest, Receipt, Reflects, WriteO
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 
 use crate::Ending;
-use crate::sample::{Shipping, name_of};
+use super::shipping::{Shipping, name_of};
 use crate::workload::folded;
 
 /// The orders a workload moves and reads.
@@ -57,13 +57,15 @@ pub fn number(value: &Value) -> Option<i128> {
 pub fn write_as(principal: Principal, action: &str, order: &str, value: i128, more: Vec<(&str, Value)>) -> Vec<u8> {
     let mut input = vec![("value".to_owned(), int(value))];
     input.extend(more.into_iter().map(|(key, value)| (key.to_owned(), value)));
-    let request = MoveRequest::new(
-        name_of(action),
-        OpaqueId::new(order.to_owned()),
+    let request = MoveRequest {
+        action: name_of(action),
+        record: OpaqueId::new(order.to_owned()),
         input,
         principal,
-        &format!("{order}-{value}"),
-    );
+        key: format!("{order}-{value}"),
+        trace_context: vec![],
+        platform_positions: vec![],
+    };
     request.to_bytes().expect("a move of this app has a form")
 }
 

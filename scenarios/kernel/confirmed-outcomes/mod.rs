@@ -14,6 +14,7 @@ mod missing_value_reads_one_way_under_a_newer_bundle;
 mod outcomes_tell_the_truth_under_faults;
 mod receipts_and_reads_wait_for_the_bucket;
 mod replay_folds_what_was_stored_under_a_newer_bundle;
+mod shipping;
 mod truth;
 mod unreadable_commit_row_fails_the_request;
 

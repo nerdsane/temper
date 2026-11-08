@@ -8,7 +8,7 @@
 //! on a new holder too, and the stored rows have not been rewritten to say it.
 use super::truth::{Caller, Run, number_of, read, scripted, write};
 use crate::Ending;
-use crate::sample::{DEPLOY, PRIORITY, name_of};
+use super::shipping::{DEPLOY, PRIORITY, name_of};
 use temper_sim::{Failure, Options, Step};
 
 const STORED: &str = "stored";
