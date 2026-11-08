@@ -22,7 +22,7 @@ run_no_kernel_code=(
     10-build 20-lint 40-core-build 41-crate-graph 42-no-escapes 43-no-issuer 43-one-way-out 45-app-input
     45-assertion-backends 46-limits 47-determinism 47-ir-encoding-proof 48-scope 49-one-owner 50-ledger 60-dst
     61-no-unrun-code 70-plants 71-trace-check-canaries 72-trace-check-against-the-model 80-largest-future
-    81-lines-and-packages
+    81-lines-and-packages 49-lean-translation
 )
 seeds="1 2 3"
 list=checks/no-unrun-code/not-yet-run.txt
