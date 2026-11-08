@@ -190,7 +190,7 @@ cat <<'NOT_YET'
 not yet: the step past its transition, its checks and its evaluator's depth: what an expression means, and that generate_checks makes a check of every rule it should
 not yet: the commit path past the step, the record and the seam's timers: commit_move around them, how a row spells a record, and the fold that reads the log back
 not yet: that the checker's Rust applies exactly the rule table: apply.rs, arith.rs, schema.rs and table.rs
-not yet: that the explorer's Rust does the search Lean proves, and that its coverage claim is exactly true
+not yet: that the explorer's Rust does the search Lean proves, and that its coverage claim is exactly true: its store holds each state's exact bytes, and what is proved of a report is that a reported run is real
 not yet: the translation from an app to its logic questions: no Rust builds them yet, and the Lean half is held by checks/49-lean-translation
 not yet: the skin's parser past its termination and depth bound: how the letters of one token read, then its grammar
 not yet: the rest of the core crates: temper-ir's encoding and schema, temper-kernel, temper-quint
