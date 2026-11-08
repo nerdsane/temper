@@ -578,3 +578,16 @@ pub fn search<S: ExploreStep>(
     };
     walk.into_searched(rule, ending)
 }
+
+/// The search for sends no rule's search holds: the whole state set, read only for their claims
+/// (S-WORK-12). Every run it reports has been replayed through the step.
+pub fn search_sends<S: ExploreStep>(
+    step: &S,
+    instance: &Instance<S::Value>,
+    limits: &SearchLimits,
+) -> Searched<S::Move> {
+    let mut walk = Walk::new(step, instance, Shortcut::Renaming, limits, None, true);
+    let end = walk.run_levels(None);
+    let ending = walk.ending_of(end);
+    walk.into_searched(None, ending)
+}
