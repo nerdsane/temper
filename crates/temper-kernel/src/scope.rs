@@ -2,7 +2,9 @@
 //!
 //! The kernel mints a handle itself, at the one door [`mint_running`], from the name the runtime holds
 //! the running actor under. A value from a request or a record can't become one, since nothing else
-//! makes a handle. A handle gives only its own scope and the wider scopes around it, never a sibling's,
+//! makes a handle, but for a tenant or an app the kernel has just created and so has no actor of yet:
+//! `mint_drawn_tenant` and `mint_drawn_app`, private to this crate, take the id the create move drew.
+//! A handle gives only its own scope and the wider scopes around it, never a sibling's,
 //! so kernel code that holds app A's handle has no way to app B's state. `checks/48-scope` fails the
 //! build if any of that changes.
 //!
@@ -116,17 +118,18 @@ pub fn mint_running(runtime_name: &str) -> Result<RunningScope, InputError> {
     }))
 }
 
-/// The handle of a tenant whose id its create-tenant move has just drawn. No actor of that scope runs yet, so no
-/// name can come to the door. Only that move calls this, and only with the id it drew, never a value a request
-/// or a record supplies.
+/// The handle of a tenant the kernel is creating, which has no running actor to mint from yet. Only the
+/// two create moves may call this or [`mint_drawn_app`], with an id that same move drew, so no request or
+/// record picks a scope. It stays private to this crate, and `checks/48-scope` lists it whole.
 pub(crate) fn mint_drawn_tenant(tenant: TenantId) -> ScopeHandle<TenantScope> {
     ScopeHandle {
         scope: TenantScope::new(tenant),
     }
 }
 
-/// The handle of an app whose id its create-app move has just drawn in this tenant's platform log. Only that move
-/// calls this, and only with the id it drew.
+/// The handle of an app the kernel is creating under a tenant it already holds the handle of. Only the two
+/// create moves may call this or [`mint_drawn_tenant`], with an id that same move drew, so no request or
+/// record picks a scope. It stays private to this crate, and `checks/48-scope` lists it whole.
 pub(crate) fn mint_drawn_app(tenant: &ScopeHandle<TenantScope>, app: AppId) -> ScopeHandle<AppScope> {
     ScopeHandle {
         scope: AppScope::new(tenant.scope, app),
