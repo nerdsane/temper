@@ -6,13 +6,17 @@
 //! nothing and answers [`MoveReply::Refused`]. A machine is made with the app's transition table, so
 //! a host that makes machines by `Default` wraps this in a type that knows its table.
 //!
-//! All of that runs. S-COMMIT-01 asks for more, and this unit has not built it yet:
+//! All of that runs. S-COMMIT-01 asks for more, and this unit has not built it yet. The types below say
+//! what it asks for, and `scenarios/kernel/commit-core/` fails on each until it is there:
 //! - A move's follow-ons are dropped: a timer it arms is never set and no message or intent leaves.
 //! - Only the record the move names lands, so a spawned child or a changed child of its group is lost.
 //! - A commit's time is what the holder's clock reads now, so it can go back across a clock step or
 //!   a takeover.
-//! - A commit holds nothing else the entry lists yet: no dedup record, bundle hash, control or platform
-//!   log position, claim, stored outcome, next due time or trace context.
+//! - A row holds nothing else the entry lists yet: `to_row` writes none of a commit's key, bundle hash,
+//!   control or platform log positions, follow-ons, next due time or trace context, and `from_row` reads
+//!   them as empty. A request's form drops its key, trace context and platform log positions the same way.
+//! - A [`KernelMove`] is refused, so the kernel can make no commit of its own.
+//! - No commit holds a claim, which waits on the machine that makes claims (S-COMMIT-04).
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -24,10 +28,17 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
+use temper_step::{ActorRecords, Move, Planned, StepOutcome, TransitionTable, step};
 
 use crate::log::{LOG_PREFIX, Reader, log_key, put_count, put_text, read_value, write_value};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
+
+/// How far a decision read one platform log (S-LOG-11).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlatformPosition {
+    pub log: String,
+    pub position: u64,
+}
 
 /// What a caller asks of an actor: one move on one of its records.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,11 +50,22 @@ pub struct MoveRequest {
     pub input: Vec<(String, Value)>,
     /// Who it runs as, from the credential the door verified.
     pub principal: Principal,
+    /// The caller's idempotency key, which the commit keeps (S-COMMIT-03).
+    pub key: String,
+    /// The request's trace context as it came in, which the commit keeps.
+    pub trace_context: Vec<u8>,
+    /// How far the decision to let this request in read each platform log.
+    pub platform_positions: Vec<PlatformPosition>,
 }
+
+/// The first byte of a [`MoveRequest`]'s form.
+const MOVE_REQUEST: u8 = b'm';
+/// The first byte of a [`KernelMove`]'s form.
+const KERNEL_MOVE: u8 = b'k';
 
 impl MoveRequest {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
-        let mut out = Vec::new();
+        let mut out = alloc::vec![MOVE_REQUEST];
         put_text(self.action.as_str(), &mut out);
         put_text(self.record.as_str(), &mut out);
         put_count(self.input.len(), &mut out);
@@ -57,6 +79,12 @@ impl MoveRequest {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
+        if reader.byte()? != MOVE_REQUEST {
+            return Err(InputError::Malformed {
+                reading: "a move request's kind",
+            }
+            .into());
+        }
         let action = reader.name()?;
         let record = reader.id()?;
         let mut input = Vec::new();
@@ -76,7 +104,66 @@ impl MoveRequest {
             record,
             input,
             principal,
+            key: String::new(),
+            trace_context: Vec::new(),
+            platform_positions: Vec::new(),
         })
+    }
+}
+
+/// Why the kernel makes a commit on its own (S-AUTH-07). More kinds come with the units that make them:
+/// a deploy, the first start and a decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KernelCause {
+    /// A bookkeeping commit about the move at this position of this actor's log.
+    Move { position: u64 },
+    /// A bookkeeping commit about this period.
+    Period { period: u64 },
+}
+
+/// What a node-local task asks of an actor: a commit the kernel makes on its own (S-COMMIT-01).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KernelMove {
+    pub cause: KernelCause,
+}
+
+impl KernelMove {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = alloc::vec![KERNEL_MOVE];
+        match self.cause {
+            KernelCause::Move { position } => {
+                out.push(b'm');
+                position.encode(&mut out);
+            }
+            KernelCause::Period { period } => {
+                out.push(b'p');
+                period.encode(&mut out);
+            }
+        }
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let misread = || {
+            MachineError::from(InputError::Malformed {
+                reading: "a kernel move",
+            })
+        };
+        let mut reader = Reader::over(bytes);
+        if reader.byte()? != KERNEL_MOVE {
+            return Err(misread());
+        }
+        let cause = match reader.byte()? {
+            b'm' => KernelCause::Move {
+                position: reader.number()?,
+            },
+            b'p' => KernelCause::Period {
+                period: reader.number()?,
+            },
+            _ => return Err(misread()),
+        };
+        reader.finished()?;
+        Ok(Self { cause })
     }
 }
 
@@ -130,16 +217,59 @@ pub struct WrittenRecord {
     pub fields: BTreeMap<Name, Value>,
 }
 
+/// The key a commit keeps. A caller's key and the kernel's are different values, kept apart.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CommitKey {
+    Caller(String),
+    /// A digest of what caused the commit, which no caller can send.
+    Kernel(Vec<u8>),
+}
+
+/// Why a commit happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitCause {
+    /// A request, or the follow-on that started this move.
+    Move(Cause),
+    /// A commit the kernel made on its own.
+    Kernel(KernelCause),
+}
+
+impl CommitCause {
+    /// What kind of move this commit is, unless the kernel made it on its own.
+    pub const fn of_move(&self) -> Option<Cause> {
+        match self {
+            Self::Move(cause) => Some(*cause),
+            Self::Kernel(_) => None,
+        }
+    }
+}
+
 /// The whole of one move, as one row of its actor's log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitRecord {
     pub position: u64,
     pub action: Name,
-    pub cause: Cause,
+    pub cause: CommitCause,
     pub principal: Principal,
-    /// The move's now, and the created or updated time of what it wrote.
+    /// The move's now, and the created or updated time of what it wrote: the later of the holder's clock
+    /// and the actor's last commit time.
     pub commit_time: Time,
+    /// What the move wrote, as the move left it: its stored outcomes.
     pub written: Vec<WrittenRecord>,
+    /// The key that dedups this commit (S-COMMIT-03).
+    pub key: CommitKey,
+    /// The hash of the bundle it ran under.
+    pub bundle: String,
+    /// The position of the app's control actor's log it ran under (S-VERIFY-02).
+    pub control_position: u64,
+    /// How far its decision read each platform log (S-LOG-11).
+    pub platform_positions: Vec<PlatformPosition>,
+    /// Its timers, intents and messages, each as the step left it for after the commit.
+    pub follow_ons: Vec<Planned<Value>>,
+    /// The actor's next due time after this move.
+    pub next_due: Option<Time>,
+    /// The trace context of the request behind it, if one is.
+    pub trace_context: Vec<u8>,
 }
 
 fn cause_tag(cause: Cause) -> u8 {
@@ -173,7 +303,13 @@ impl CommitRecord {
         let mut out = Vec::new();
         self.position.encode(&mut out);
         put_text(self.action.as_str(), &mut out);
-        out.push(cause_tag(self.cause));
+        let CommitCause::Move(cause) = self.cause else {
+            return Err(MachineError(format!(
+                "no row holds a kernel commit's cause yet: {:?}",
+                self.cause
+            )));
+        };
+        out.push(cause_tag(cause));
         write_value(&Value::Principal(self.principal.clone()), &mut out)?;
         write_value(&Value::Time(self.commit_time.clone()), &mut out)?;
         put_count(self.written.len(), &mut out);
@@ -190,7 +326,7 @@ impl CommitRecord {
         let mut reader = Reader::over(row);
         let position = reader.number()?;
         let action = reader.name()?;
-        let cause = cause_from_tag(reader.byte()?)?;
+        let cause = CommitCause::Move(cause_from_tag(reader.byte()?)?);
         let misread = |reading| MachineError::from(InputError::Malformed { reading });
         let Value::Principal(principal) = read_value(&mut reader)? else {
             return Err(misread("a commit's principal"));
@@ -215,6 +351,13 @@ impl CommitRecord {
             principal,
             commit_time,
             written,
+            key: CommitKey::Caller(String::new()),
+            bundle: String::new(),
+            control_position: 0,
+            platform_positions: Vec::new(),
+            follow_ons: Vec::new(),
+            next_due: None,
+            trace_context: Vec::new(),
         })
     }
 }
@@ -236,25 +379,38 @@ fn fold_log(txn: &mut impl Txn) -> Result<(ActorRecords, u64), MachineError> {
     Ok((records, next_position))
 }
 
+/// What a machine runs its moves under: the bundle the app's pointer names, and the position of the
+/// app's control actor's log that named it (S-VERIFY-02).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Serving {
+    pub bundle: String,
+    pub control_position: u64,
+}
+
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
     table: TransitionTable,
+    serving: Serving,
 }
 
 impl MoveMachine {
-    pub const fn new(table: TransitionTable) -> Self {
-        Self { table }
+    pub const fn new(table: TransitionTable, serving: Serving) -> Self {
+        Self { table, serving }
     }
 }
 
 impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        if request.first() == Some(&KERNEL_MOVE) {
+            return Ok(MoveReply::Refused.to_bytes());
+        }
         let MoveRequest {
             action,
             record,
             input,
             principal,
+            ..
         } = MoveRequest::from_bytes(request)?;
         let Some(declared) = self.table.app().action(&action) else {
             return Ok(MoveReply::Refused.to_bytes());
@@ -296,10 +452,17 @@ impl ActorMachine for MoveMachine {
         let commit = CommitRecord {
             position,
             action,
-            cause: Cause::Request,
+            cause: CommitCause::Move(Cause::Request),
             principal,
             commit_time: now,
             written: alloc::vec![written],
+            key: CommitKey::Caller(String::new()),
+            bundle: self.serving.bundle.clone(),
+            control_position: self.serving.control_position,
+            platform_positions: Vec::new(),
+            follow_ons: Vec::new(),
+            next_due: None,
+            trace_context: Vec::new(),
         };
         txn.put(&log_key(position), &commit.to_row()?)?;
         Ok(MoveReply::Applied { position }.to_bytes())

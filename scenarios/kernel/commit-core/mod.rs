@@ -1,0 +1,32 @@
+//! One move, one commit (S-COMMIT-01), on the real machine through the simulator.
+use crate::Entry;
+
+mod commit_holds_the_whole_move;
+mod commit_time_never_goes_back;
+mod kernel_commit_is_one_append_as_the_platform;
+mod orders;
+mod spawned_children_land_in_their_parents_commit;
+mod timer_lands_in_the_commit_that_arms_it;
+
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "timer_lands_in_the_commit_that_arms_it",
+        run: timer_lands_in_the_commit_that_arms_it::run,
+    },
+    Entry {
+        name: "spawned_children_land_in_their_parents_commit",
+        run: spawned_children_land_in_their_parents_commit::run,
+    },
+    Entry {
+        name: "commit_time_never_goes_back",
+        run: commit_time_never_goes_back::run,
+    },
+    Entry {
+        name: "commit_holds_the_whole_move",
+        run: commit_holds_the_whole_move::run,
+    },
+    Entry {
+        name: "kernel_commit_is_one_append_as_the_platform",
+        run: kernel_commit_is_one_append_as_the_platform::run,
+    },
+];

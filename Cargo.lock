@@ -879,8 +879,10 @@ dependencies = [
 name = "temper-scenarios"
 version = "0.1.0"
 dependencies = [
+ "temper-ir",
  "temper-kernel",
  "temper-sim",
+ "temper-step",
 ]
 
 [[package]]
