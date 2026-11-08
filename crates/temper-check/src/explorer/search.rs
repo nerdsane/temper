@@ -11,7 +11,7 @@ use temper_ir::values::Name;
 use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Taken, offered_moves};
 
 use super::bounds::{Renamings, renamings};
-use super::replay::replay;
+use super::replay::{replay, run_that_breaks_the_rule};
 use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedSend, Report};
 use super::store::{Inserted, StateStore, filled, place_of};
 
@@ -487,7 +487,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     /// The real run to a stored state. The search stepped through canonical states, each renamed from
     /// what the step gave. So this works back to the moves that run without any renaming, from a start
     /// state as `start` gives it, and past the stored state to the move offered there as `then`, if any.
-    fn real_run(&self, index: u32, then: Option<u32>) -> Result<(S::State, Vec<S::Move>), Defect> {
+    fn real_run(&self, index: u32, then: Option<u32>) -> Result<(usize, Vec<S::Move>), Defect> {
         let mut chain = alloc::vec![index];
         let mut at = index;
         loop {
@@ -502,7 +502,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         let (root, rest) = chain.split_first().ok_or(Defect::StateNotStored)?;
         let (_, start_ordinal) = self.store.came_from(*root).ok_or(Defect::StateNotStored)?;
         let start = self.step.start(self.instance);
-        let start = start.get(place_of(start_ordinal)).ok_or(Defect::StateNotStored)?;
+        let start_place = place_of(start_ordinal);
+        let start = start.get(start_place).ok_or(Defect::StateNotStored)?;
         let mut to_canonical = self.renaming_to(start, *root)?.clone();
         let mut state = self.decode(*root)?;
         let mut moves = Vec::new();
@@ -526,7 +527,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             let one_move = one_move.ok_or(Defect::DoesNotReplay { move_number })?;
             moves.push(self.step.rename_move(one_move, &to_canonical.inverse()));
         }
-        Ok((start.clone(), moves))
+        Ok((start_place, moves))
     }
 
     /// The renaming that gives the bytes stored at `index`.
@@ -554,10 +555,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     /// The real run to a state that breaks the rule, once it has replayed and shown that.
     fn broken_run(&self, rule: usize, index: u32) -> Result<BrokenRun<S::Move>, Defect> {
         let (start, moves) = self.real_run(index, None)?;
-        let states = replay(self.step, self.instance, &start, &moves)?;
-        if self.step.rule_at(rule, states.last().unwrap_or(&start)) != RuleAt::Broken {
-            return Err(Defect::RuleNotBroken);
-        }
+        let mut taken = Taken::none_of(self.facts.branches.len());
+        let start = run_that_breaks_the_rule(self.step, self.instance, rule, start, &moves, &mut taken)?;
         Ok(BrokenRun {
             start: self.plain_bytes(&start),
             moves,
@@ -567,9 +566,11 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     /// The real run that ends in a refused send, once it has replayed and shown that.
     fn refused_run(&self, index: u32, ordinal: u32) -> Result<BrokenRun<S::Move>, Defect> {
         let (start, moves) = self.real_run(index, Some(ordinal))?;
+        let starts = self.step.start(self.instance);
+        let start = starts.get(start).ok_or(Defect::StateNotStored)?;
         let (last_move, before) = moves.split_last().ok_or(Defect::SendNotRefused)?;
-        let states = replay(self.step, self.instance, &start, before)?;
-        let state = states.last().unwrap_or(&start);
+        let states = replay(self.step, self.instance, start, before)?;
+        let state = states.last().unwrap_or(start);
         replay(self.step, self.instance, state, core::slice::from_ref(last_move))?;
         let mut taken = Taken::none_of(self.facts.branches.len());
         self.step.step(state, last_move, &mut taken);
@@ -577,7 +578,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             return Err(Defect::SendNotRefused);
         }
         Ok(BrokenRun {
-            start: self.plain_bytes(&start),
+            start: self.plain_bytes(start),
             moves,
         })
     }

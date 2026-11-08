@@ -88,8 +88,7 @@ pub(super) fn run_that_breaks_the_rule<S: Offers>(
         start matches Ok(start) ==> is_a_bug(*step, *instance, rule, start, moves@),
 @*/
 {
-    let starts = step.start(instance);
-    let mut starts = starts;
+    let mut starts = step.start(instance);
     if start_at >= starts.len() {
         return Err(Defect::StateNotStored);
     }
@@ -108,6 +107,15 @@ pub(super) fn run_that_breaks_the_rule<S: Offers>(
         return Err(Defect::RuleNotBroken);
     }
     Ok(start)
+}
+
+fn does_not_replay(move_number: usize) -> Defect {
+    Defect::DoesNotReplay {
+        move_number: match u64::try_from(move_number) {
+            Ok(move_number) => move_number,
+            Err(_) => u64::MAX,
+        },
+    }
 }
 
 /// The state after each move in order, or why the moves don't run. A move must be one the state offers,
@@ -195,7 +203,5 @@ pub fn replay<S: ExploreStep>(
     moves: &[S::Move],
 ) -> Result<Vec<S::State>, Defect> {
     let mut taken = Taken::none_of(step.facts().branches.len());
-    replay_taking(step, instance, start, moves, &mut taken).map_err(|move_number| Defect::DoesNotReplay {
-        move_number: u64::try_from(move_number).unwrap_or(u64::MAX),
-    })
+    replay_taking(step, instance, start, moves, &mut taken).map_err(does_not_replay)
 }
