@@ -230,8 +230,7 @@ fn principal_uid(types: &Types, who: &Principal) -> cedar::EntityUID {
 
 /// The number Cedar's integers hold, if they hold it. The IR's have no bound and theirs have 64 bits.
 fn long_of(int: &Int) -> Option<i64> {
-    let bytes = int.magnitude().iter();
-    let magnitude = bytes.try_fold(0_i128, |total, byte| {
+    let magnitude = int.magnitude().iter().try_fold(0_i128, |total, byte| {
         total.checked_mul(256)?.checked_add(i128::from(*byte))
     })?;
     let signed = if int.is_negative() {
