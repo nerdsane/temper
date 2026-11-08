@@ -11,7 +11,7 @@ namespace Checker
 
 /-- `f₁ ∧ … ∧ fₙ` gives `fᵢ` -/
 def andElim : RuleFn
-  | _, [.and fs], [.int i] => fs[i.toNat]?
+  | _, [.and fs], [.int i] => itemAt fs i
   | _, _, _ => none
 
 theorem andElim_is_sound : Sound andElim := by
@@ -19,25 +19,21 @@ theorem andElim_is_sound : Sound andElim := by
   unfold andElim at h
   split at h
   · simp only [List.mem_singleton, forall_eq, holds_and] at hp
-    exact hp _ (List.mem_of_getElem? h)
+    exact hp _ (mem_of_itemAt h)
   · simp at h
 
 /-- All of `f₁ … fₙ` give `f₁ ∧ … ∧ fₙ` -/
 def andIntro : RuleFn
-  | _, fs, [] => some (.and fs)
-  | _, _, _ => none
+  | _, fs, _ => some (.and fs)
 
 theorem andIntro_is_sound : Sound andIntro := by
   intro sig premises args c h _ _ m env _ hp
-  unfold andIntro at h
-  split at h
-  · simp only [Option.some.injEq] at h; subst h
-    simpa using hp
-  · simp at h
+  simp only [andIntro, Option.some.injEq] at h; subst h
+  simpa using hp
 
 /-- `¬ (f₁ ∨ … ∨ fₙ)` gives `¬ fᵢ` -/
 def notOrElim : RuleFn
-  | _, [.not (.or fs)], [.int i] => fs[i.toNat]?.map .not
+  | _, [.not (.or fs)], [.int i] => (itemAt fs i).map .not
   | _, _, _ => none
 
 theorem notOrElim_is_sound : Sound notOrElim := by
@@ -48,12 +44,12 @@ theorem notOrElim_is_sound : Sound notOrElim := by
     obtain ⟨f, hf, rfl⟩ := h
     simp only [List.mem_singleton, forall_eq, holds_not, holds_or] at hp
     simp only [holds_not]
-    exact fun hft => hp ⟨f, List.mem_of_getElem? hf, hft⟩
+    exact fun hft => hp ⟨f, mem_of_itemAt hf, hft⟩
   · simp at h
 
 /-- `¬ (f₁ ∧ … ∧ fₙ)` gives `¬ f₁ ∨ … ∨ ¬ fₙ` -/
 def notAnd : RuleFn
-  | _, [.not (.and fs)], [] => some (.or (fs.map .not))
+  | _, [.not (.and fs)], _ => some (.or (fs.map .not))
   | _, _, _ => none
 
 theorem notAnd_is_sound : Sound notAnd := by
@@ -65,7 +61,7 @@ theorem notAnd_is_sound : Sound notAnd := by
 
 /-- `¬ (f₁ ∧ … ∧ fₙ) ∨ fᵢ` -/
 def cnfAndPos : RuleFn
-  | _, [], [.and fs, .int i] => fs[i.toNat]?.map fun f => .or [.not (.and fs), f]
+  | _, _, [.and fs, .int i] => (itemAt fs i).map fun f => .or [.not (.and fs), f]
   | _, _, _ => none
 
 theorem cnfAndPos_is_sound : Sound cnfAndPos := by
@@ -76,12 +72,12 @@ theorem cnfAndPos_is_sound : Sound cnfAndPos := by
     obtain ⟨f, hf, rfl⟩ := h
     simp only [holds_or, List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp,
       exists_eq_left, holds_not, holds_and]
-    exact Classical.byCases (fun hall => .inr (hall f (List.mem_of_getElem? hf))) .inl
+    exact Classical.byCases (fun hall => .inr (hall f (mem_of_itemAt hf))) .inl
   · simp at h
 
 /-- `(f₁ ∧ … ∧ fₙ) ∨ ¬ f₁ ∨ … ∨ ¬ fₙ` -/
 def cnfAndNeg : RuleFn
-  | _, [], [.and fs] => some (.or (.and fs :: fs.map .not))
+  | _, _, [.and fs] => some (.or (.and fs :: fs.map .not))
   | _, _, _ => none
 
 theorem cnfAndNeg_is_sound : Sound cnfAndNeg := by
@@ -96,7 +92,7 @@ theorem cnfAndNeg_is_sound : Sound cnfAndNeg := by
 
 /-- `¬ (f₁ ∨ … ∨ fₙ) ∨ f₁ ∨ … ∨ fₙ` -/
 def cnfOrPos : RuleFn
-  | _, [], [.or fs] => some (.or (.not (.or fs) :: fs))
+  | _, _, [.or fs] => some (.or (.not (.or fs) :: fs))
   | _, _, _ => none
 
 theorem cnfOrPos_is_sound : Sound cnfOrPos := by
@@ -106,7 +102,7 @@ theorem cnfOrPos_is_sound : Sound cnfOrPos := by
 
 /-- `(f₁ ∨ … ∨ fₙ) ∨ ¬ fᵢ` -/
 def cnfOrNeg : RuleFn
-  | _, [], [.or fs, .int i] => fs[i.toNat]?.map fun f => .or [.or fs, .not f]
+  | _, _, [.or fs, .int i] => (itemAt fs i).map fun f => .or [.or fs, .not f]
   | _, _, _ => none
 
 theorem cnfOrNeg_is_sound : Sound cnfOrNeg := by
@@ -117,7 +113,7 @@ theorem cnfOrNeg_is_sound : Sound cnfOrNeg := by
     obtain ⟨f, hf, rfl⟩ := h
     simp only [holds_or, List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp,
       exists_eq_left, holds_not]
-    exact Classical.byCases (fun hfh => .inl ⟨f, List.mem_of_getElem? hf, hfh⟩) .inr
+    exact Classical.byCases (fun hfh => .inl ⟨f, mem_of_itemAt hf, hfh⟩) .inr
   · simp at h
 
 /-! ## Reading a discharged assumption -/
@@ -131,7 +127,8 @@ mutual
     | .bool b => if .bool b = c then some [] else none
     | .int n => if .int n = c then some [] else none
     | .app h args => if .app h args = c then some [] else none
-    | .bind q v b => if .bind q v b = c then some [] else none
+    | .quant q v b => if .quant q v b = c then some [] else none
+    | .witness f i => if .witness f i = c then some [] else none
 
   def antecedentsOfArgs (c : Term) : List Term → Option (List Term)
     | [] => none
@@ -150,7 +147,7 @@ mutual
       ∀ (t : Term) {gs : List Term}, antecedents c t = some gs →
         Holds m env t → (∀ g ∈ gs, Holds m env g) → Holds m env c
     | .var _, gs, h, ht, _ | .bool _, gs, h, ht, _ | .int _, gs, h, ht, _
-    | .bind _ _ _, gs, h, ht, _ => by
+    | .quant _ _ _, gs, h, ht, _ | .witness _ _, gs, h, ht, _ => by
         simp only [antecedents] at h
         split at h
         · rename_i he; subst he; exact ht

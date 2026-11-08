@@ -3,15 +3,16 @@ import Checker.Rules.Common
 /-!
 # Equalities: `symm`, `trans`, `cong` and `nary_cong`
 
-Congruence under a binder is not here: it needs more than a rule can see (`Proof.lean`).
+Congruence under a quantifier is not here: it needs more than a rule can see, and so it is in
+`Proof.lean`.
 -/
 
 namespace Checker
 
 /-- `a = b` gives `b = a`, and `a ≠ b` gives `b ≠ a` -/
 def symm : RuleFn
-  | _, [.eq a b], [] => some (.eq b a)
-  | _, [.not (.eq a b)], [] => some (.not (.eq b a))
+  | _, [.eq a b], _ => some (.eq b a)
+  | _, [.not (.eq a b)], _ => some (.not (.eq b a))
   | _, _, _ => none
 
 theorem symm_is_sound : Sound symm := by
@@ -45,7 +46,7 @@ theorem eval_endOfChain {sig : Signature} {m : Model sig} {env : Env m} :
 
 /-- `a₀ = a₁`, `a₁ = a₂`, … give `a₀ = aₙ` -/
 def trans : RuleFn
-  | _, .eq a b :: rest, [] => (endOfChain b rest).map (.eq a ·)
+  | _, .eq a b :: rest, _ => (endOfChain b rest).map (.eq a ·)
   | _, _, _ => none
 
 theorem trans_is_sound : Sound trans := by
