@@ -187,7 +187,7 @@ impl Condition {
         match self {
             Self::TornReadsAndWrites => vec![FaultKind::TornWrite, FaultKind::LostFsync, FaultKind::CrashRestart],
             Self::CrashesMidAppend => vec![FaultKind::CrashInCommit, FaultKind::CrashRestart],
-            Self::FaultsThroughRecovery => FaultKind::ALL.to_vec(),
+            Self::FaultsThroughRecovery => Options::default().faults,
             Self::FullDisk | Self::SlowStore | Self::SlowNetwork => vec![FaultKind::CrashRestart],
         }
     }
