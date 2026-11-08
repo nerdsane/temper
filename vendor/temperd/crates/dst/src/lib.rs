@@ -1175,6 +1175,11 @@ impl<A: Actor> Cluster<A> {
     pub fn disk_is_filled(&self, node: u64) -> bool {
         self.disks.get(&node).is_some_and(SimDisk::is_filled)
     }
+    /// The code probes this node's process has taken, whoever is asking.
+    #[must_use]
+    pub fn probes_of(&self, node: u64) -> Vec<&'static str> {
+        self.nodes.get(&node).map_or_else(Vec::new, Host::probes)
+    }
     fn take_wake(&mut self, actor: &str, entry: &str) -> Result<(), String> {
         let at = self
             .wakes

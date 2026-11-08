@@ -55,5 +55,6 @@ Each is one commit on this repo's history, small enough to offer back.
 | Vendored simulated disk: a disk can fill | `crates/simdisk`, `crates/dst`: `Step::FillDisk`, `take_disk_refusals` | A full disk, met where the real one is met: SQLite's writes get `SQLITE_FULL` and plain file writes get ENOSPC's text |
 | Vendored harness: when keepalive gave up can be read from outside | `crates/dst/src/net.rs`: `Net::stall_ended` | A schedule holding a partition must know when a sender may hear of a broken connection |
 | Vendored simulated disk: what a full disk refused, by kind, and whether it is full | `crates/simdisk`, `crates/dst`: `take_file_refusals`, `disk_is_filled` | A check on the plain-file half of a full disk, and on a disk staying full through a crash |
+| Vendored harness: a node's probes can be read from outside | `crates/dst/src/lib.rs`: `probes_of` | Which code ran behind a partition, one process at a time, where coverage only says it ran some time in the run |
 
 `rustfmt.toml` here is empty and new, so this tree keeps its own format inside a repo that sets its own.
