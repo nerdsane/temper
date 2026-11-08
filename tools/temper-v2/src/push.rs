@@ -23,9 +23,10 @@ const TRIES: usize = 5;
 const FEW_SEEDS: &str = "3";
 /// Checks a push does not run as they stand: it builds and lints what it touches itself, and the
 /// rest take too long for a push and run on main.
-const NOT_IN_A_PUSH: [&str; 6] = [
+const NOT_IN_A_PUSH: [&str; 7] = [
     "10-build",
     "20-lint",
+    "47-determinism",
     "60-dst",
     "70-plants",
     "71-trace-check-canaries",
@@ -270,6 +271,9 @@ fn fast_check(root: &Path, changed: &[String], red: Option<&Red>) -> Result<bool
             ok = false;
         }
     }
+    let start = Instant::now();
+    ok &= crate::determinism::lint_touched(root, &crates)?;
+    println!("  determinism ({:.1}s)", start.elapsed().as_secs_f64());
     let stale = patches_that_no_longer_apply(root)?;
     for patch in &stale {
         println!("  {patch} no longer applies. Move it to the code, as the same bug");

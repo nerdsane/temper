@@ -10,6 +10,7 @@
 //! and `plants/<commit>`), shared by every worktree and never committed. A gate's record is
 //! `results/<commit>`, and a `check` of that commit writes `results/<commit>.check` beside it.
 
+mod determinism;
 mod dst;
 mod gate;
 mod json;
@@ -45,6 +46,7 @@ usage: temper-v2 <command>
   core-build                 the core is no_std, with no features or outside dependencies
   crate-graph                the crate-graph rules, from cargo metadata and the sources
   no-escapes                 kernel crates hold no lint suppressions or trust escapes
+  determinism                the pinned runtime's determinism linter, over what must be deterministic
   ledger-check               the ID list, covers lines, plants and RED.md files agree
   ids [--routes] [SPEC.md]   print SPEC's IDs, or each ID and its route, to regenerate
                              promises/ids.txt and promises/routes.txt
@@ -147,6 +149,7 @@ fn main() -> ExitCode {
         Some("core-build") => structure::core_build_cmd(),
         Some("crate-graph") => structure::crate_graph_cmd(),
         Some("no-escapes") => structure::no_escapes_cmd(),
+        Some("determinism") => determinism::determinism_cmd(),
         Some("ledger-check") => ledger::check_cmd(),
         Some("ids") => ledger::ids_cmd(rest),
         _ => {
