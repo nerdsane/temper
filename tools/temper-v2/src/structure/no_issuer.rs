@@ -54,7 +54,7 @@
 //! The kernel means v2's own crates, so walks stop at the pinned runtime (SPEC, section 0), and of it
 //! only the names the kernel links are read. The rules read names, and a function that makes a
 //! credential under a name saying nothing of it, with no signing call and no signing library, is out
-//! of their reach.
+//! of their reach, as is what the door signs under a name that says only that it signs.
 //!
 //! The script builds this file alone, as a program, so it is not a module of `temper-v2`. It shares
 //! the tool's own scanner and JSON reader. Exit 1 means a rule is broken; exit 2 means the check could
@@ -277,7 +277,13 @@ const ABOUT_SIGNED_IN: [&str; 10] = [
 ];
 /// A name that says one of these says it signs someone in: `authenticate_user`, `log_in`, `magic_link`.
 const SIGNING_IN: [&str; 3] = ["authenticate", "authenticates", "authenticating"];
-const SIGNING_IN_PAIRS: [(&str, &str); 4] = [("log", "in"), ("log", "on"), ("magic", "link"), ("sign", "in")];
+const SIGNING_IN_PAIRS: [(&str, &str); 5] = [
+    ("auth", "link"),
+    ("log", "in"),
+    ("log", "on"),
+    ("magic", "link"),
+    ("sign", "in"),
+];
 /// What a caller can be given to present in place of a token: UniKon's 60-second pass is what a link
 /// value replaces. A compiler has passes too, so these count beside making or for whom it is made, or as
 /// the type handed back.
@@ -1248,7 +1254,7 @@ struct Call {
 /// A function, with what its name leaves to the rest of its signature and to where it is defined.
 struct Function {
     name: String,
-    /// The names in its return type, with `Self` as the last word of the `impl` around it.
+    /// The names in its return type, with `Self` as the words of the `impl` around it.
     returns: Vec<String>,
     /// Those it answers with, past what it only refuses with: the error half of a `Result`.
     answers: Vec<String>,
@@ -1489,10 +1495,10 @@ fn functions(tokens: &[String], place: &str) -> Vec<Function> {
             "fn" => {
                 if let Some(name) = tokens.get(i + 1).filter(|name| is_name(name)) {
                     let within = around.iter().flat_map(|(_, words)| words).cloned();
-                    let this_type = around.last().and_then(|(_, words)| words.last());
+                    let this_type = around.last().map(|(_, words)| words.join("_"));
                     let body_tokens = body_of(tokens, i + 2);
                     let (body, calls) = body_names(body_tokens);
-                    let (returns, answers) = returned_names(tokens, i + 2, this_type);
+                    let (returns, answers) = returned_names(tokens, i + 2, this_type.as_ref());
                     found.push(Function {
                         name: name.clone(),
                         returns,
