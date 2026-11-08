@@ -1,0 +1,42 @@
+//! Due timers fire even when nothing else happens (S-WORK-03), on the real machine through the simulator.
+use crate::Entry;
+
+mod armings_end_under_every_fault;
+mod log_with_a_live_arming_has_its_timer;
+mod lost_nodes_timers_fire_with_nothing_asking;
+mod tickets;
+mod timer_fires_on_an_unloaded_actor;
+mod timer_out_of_retries_ends_in_a_journaled_give_up;
+mod timers_fire_after_every_node_restarts;
+mod unreadable_actor_delays_only_its_own_timers;
+
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "timer_fires_on_an_unloaded_actor",
+        run: timer_fires_on_an_unloaded_actor::run,
+    },
+    Entry {
+        name: "timers_fire_after_every_node_restarts",
+        run: timers_fire_after_every_node_restarts::run,
+    },
+    Entry {
+        name: "lost_nodes_timers_fire_with_nothing_asking",
+        run: lost_nodes_timers_fire_with_nothing_asking::run,
+    },
+    Entry {
+        name: "armings_end_under_every_fault",
+        run: armings_end_under_every_fault::run,
+    },
+    Entry {
+        name: "log_with_a_live_arming_has_its_timer",
+        run: log_with_a_live_arming_has_its_timer::run,
+    },
+    Entry {
+        name: "timer_out_of_retries_ends_in_a_journaled_give_up",
+        run: timer_out_of_retries_ends_in_a_journaled_give_up::run,
+    },
+    Entry {
+        name: "unreadable_actor_delays_only_its_own_timers",
+        run: unreadable_actor_delays_only_its_own_timers::run,
+    },
+];

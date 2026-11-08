@@ -151,6 +151,9 @@ pub enum KernelCause {
     Move { position: u64 },
     /// A bookkeeping commit about this period.
     Period { period: u64 },
+    /// A `GiveUp` commit: the host gave up on the timer armed at this position of this actor's log, and this
+    /// consumes that arming (S-WORK-03). Nothing makes one yet.
+    GiveUp { arming: u64 },
 }
 
 impl KernelCause {
@@ -164,6 +167,10 @@ impl KernelCause {
                 out.push(b'p');
                 period.encode(out);
             }
+            Self::GiveUp { arming } => {
+                out.push(b'g');
+                arming.encode(out);
+            }
         }
     }
 
@@ -174,6 +181,9 @@ impl KernelCause {
             }),
             b'p' => Ok(Self::Period {
                 period: reader.number()?,
+            }),
+            b'g' => Ok(Self::GiveUp {
+                arming: reader.number()?,
             }),
             _ => Err(InputError::Malformed {
                 reading: "why the kernel made a commit",
