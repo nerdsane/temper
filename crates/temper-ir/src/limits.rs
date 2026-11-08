@@ -175,6 +175,34 @@ impl<A: Amount> Limit<A> {
     }
 }
 
+/// How long a record id may be (S-IR-05). A role record's id may be a subject, which OpenID Connect holds to 255 bytes,
+/// and a child's id is its parent's and a part, so a subject has room for a chain of parts under it.
+pub const RECORD_ID: Limit<Bytes> = Limit::new(
+    "a record id's length",
+    Bytes(1024),
+    Reason::Spec("S-IR-05: a record id fits the longest subject a role id may equal, and its children's parts"),
+);
+
+//@ verus! {
+
+//@ /// `RECORD_ID`, where a proof can read it.
+//@ pub open spec fn record_id_most() -> nat { 1024 }
+
+/// Does this many bytes fit `RECORD_ID`? A proof can't read a `Limit`'s value, so this says it in a form a
+/// proof can read, and the line under it holds the two to one number.
+pub const fn fits_a_record_id(length: usize) -> bool
+//@ ensures result == (length <= record_id_most()),
+{
+    match length {
+        0x0..=0x400 => true,
+        _ => false,
+    }
+}
+
+//@ } // verus!
+
+const _: () = assert!(fits_a_record_id(RECORD_ID.value().0 as usize) && !fits_a_record_id(RECORD_ID.value().0 as usize + 1));
+
 /// How deep kernel code may recurse on what an app gave it. A deep input once overflowed the stack and
 /// took every tenant on the node with it (L2-180).
 pub const RECURSION: Limit<Levels> = Limit::new(

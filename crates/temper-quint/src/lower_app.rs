@@ -2222,9 +2222,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .collect();
                 inputs.push(PublishedInput { action, keys });
             }
+            let app = self.literal_text(index, item, "app")?;
+            let Ok(app_id) = OpaqueId::parse(app) else {
+                return self.lowering.refuse_named(index, item.span, Reason::NotAName, app);
+            };
             made.push(Import {
                 alias: self.literal_name(index, item, "alias")?,
-                app_id: OpaqueId::new(self.literal_text(index, item, "app")?.to_string()),
+                app_id,
                 contract: PinnedContract { inputs },
             });
         }

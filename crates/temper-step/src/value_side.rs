@@ -62,6 +62,8 @@ pub enum StepError {
     NoPerson,
     /// A format's template and its values don't fit each other.
     FormatArguments,
+    /// A parent's id and a part make no child's id: the part is empty or holds a `.`, or the whole is no id.
+    NotAChildId,
     /// A cron's next time is S-WORK-10's, and that function has not landed. A cron timer's move is
     /// refused until it does.
     NoCronFunction,

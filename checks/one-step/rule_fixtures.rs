@@ -52,6 +52,11 @@ const SEEDED_BY: &str = "SeedRecords";
 
 // ---- writing an app ----
 
+/// An id, by the one way one enters v2.
+fn opaque(text: &str) -> OpaqueId {
+    OpaqueId::parse(text).expect("a plain id parses")
+}
+
 fn action_named(text: &str) -> temper_ir::ids::ActionName {
     temper_ir::ids::ActionName::parse(text.as_bytes()).expect("a fixture's action name is a name")
 }
@@ -522,7 +527,7 @@ fn another_shape() -> App {
 // ---- running a move ----
 
 fn someone() -> Principal {
-    Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None)
+    Principal::verified(CallerKind::Person, opaque("someone"), None)
 }
 
 fn the_move(table: &TransitionTable, action: &str, record: &str, keys: &[(&str, Value)], cause: Cause) -> Move {
@@ -536,7 +541,7 @@ fn the_move(table: &TransitionTable, action: &str, record: &str, keys: &[(&str, 
     };
     Move {
         action: action.name.clone(),
-        record: OpaqueId::new(record.to_string()),
+        record: opaque(record),
         input: action.input.check_request(&request, &server).expect("a fixture's request fits"),
         now: Time(Int::from_i128(NOW)),
         principal,
@@ -553,7 +558,7 @@ fn stored(status: &str, fields: &[(&str, i128)]) -> BTreeMap<Name, Value> {
 }
 
 fn account_id() -> OpaqueId {
-    OpaqueId::new("acct".to_string())
+    opaque("acct")
 }
 
 /// What an actor holds, by type and id, a later record over an earlier one of the same id.
@@ -716,7 +721,7 @@ fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
 fn request_of(breach: &Breach, keys: &[(&str, Value)]) -> MoveRequest {
     MoveRequest {
         action: action_named(breach.action),
-        record: OpaqueId::new(breach.record.to_string()),
+        record: opaque(breach.record),
         input: keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect(),
         principal: someone(),
     }
@@ -842,11 +847,11 @@ fn nothing_yet() -> Held {
 }
 
 fn a_far_one() -> Held {
-    vec![(name("Far"), OpaqueId::new("far".to_string()), stored("Live", &[("value", 0)]))]
+    vec![(name("Far"), opaque("far"), stored("Live", &[("value", 0)]))]
 }
 
 fn a_thing() -> Held {
-    vec![(name("Thing"), OpaqueId::new("thing".to_string()), stored("Here", &[("size", 1), ("per", 1)]))]
+    vec![(name("Thing"), opaque("thing"), stored("Here", &[("size", 1), ("per", 1)]))]
 }
 
 fn each_rule_breach(broken: &mut Vec<String>) {
@@ -995,7 +1000,7 @@ fn what_is_not_a_check(broken: &mut Vec<String>) {
     let breaks_the_ledger = the_move(&table, "Deposit", "acct", &[("amount", int(5))], Cause::Request);
     let actor = records_of(&an_account()).with_stored(
         &name("Ledger"),
-        &OpaqueId::new("book".to_string()),
+        &opaque("book"),
         stored("Live", &[("total", 0)]).into_iter().collect(),
     );
     if let StepOutcome::Refused(refused) = step(&table, &actor, &breaks_the_ledger) {
@@ -1046,7 +1051,7 @@ fn from_the_ir_and_failing_closed(broken: &mut Vec<String>) {
     };
     let unreadable = MoveRequest {
         action: action_named("Resize"),
-        record: OpaqueId::new("thing".to_string()),
+        record: opaque("thing"),
         input: vec![("size".to_string(), int(4)), ("per".to_string(), int(0))],
         principal: someone(),
     };

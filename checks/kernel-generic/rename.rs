@@ -31,7 +31,9 @@ use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::{App, KINDS};
 use temper_ir::limits::Milliseconds;
+use temper_ir::ids::ActionName;
 use temper_ir::schema::InputSource;
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor};
 use temper_kernel::log::LOG_PREFIX;
@@ -230,6 +232,11 @@ impl Renaming {
         Name::parse(&self.name_or_word(name.as_str())).map_err(|why| format!("{}: {why:?}", name.as_str()))
     }
 
+    fn action(&self, action: &ActionName) -> Result<ActionName, String> {
+        let shown = action.to_string();
+        ActionName::parse(self.name_or_word(&shown).as_bytes()).map_err(|why| format!("{shown}: {why:?}"))
+    }
+
     /// The spec with every identifier renamed, and each string that is exactly a declared name.
     fn spec(&self, spec: &str) -> String {
         let mut out = String::new();
@@ -365,16 +372,21 @@ fn int(number: usize) -> Int {
 }
 
 /// A value of this type a caller may give, or none for what only the kernel knows.
+/// An id, by the one way one enters v2.
+fn opaque(text: &str) -> OpaqueId {
+    OpaqueId::parse(text).expect("a plain id parses")
+}
+
 fn sample(ty: &Type, walker: &mut Walker) -> Option<Value> {
     Some(match ty {
         Type::Bool => Value::Bool(walker.below(2) == 0),
         Type::Int => Value::Int(int(walker.below(3))),
-        Type::Text => Value::Text(format!("w{}", walker.below(3))),
+        Type::Text => Value::Text(format!("w{}", walker.below(3)).into()),
         Type::Time => Value::Time(Time(int(walker.below(1000)))),
         Type::Milliseconds => Value::Milliseconds(int(walker.below(1000))),
         Type::Blob | Type::Principal => return None,
         Type::Record(fields) => {
-            let mut sampled = BTreeMap::new();
+            let mut sampled = SortedMap::new();
             for (name, field) in fields {
                 sampled.insert(name.clone(), sample(field, walker)?);
             }
@@ -406,23 +418,23 @@ fn sample(ty: &Type, walker: &mut Walker) -> Option<Value> {
         }
         Type::Id(record) => Value::Id {
             record: record.clone(),
-            id: OpaqueId::new(format!("r{}", walker.below(3))),
+            id: opaque(&format!("r{}", walker.below(3))),
         },
         Type::ForeignId(alias) => Value::ForeignId {
             alias: alias.clone(),
-            id: OpaqueId::new(format!("f{}", walker.below(2))),
+            id: opaque(&format!("f{}", walker.below(2))),
         },
-        Type::User => Value::User(OpaqueId::new(format!("u{}", walker.below(2)))),
+        Type::User => Value::User(opaque(&format!("u{}", walker.below(2)))),
     })
 }
 
 fn principal(walker: &mut Walker) -> Principal {
-    let person = || OpaqueId::new("person".to_string());
+    let person = || opaque("person");
     match walker.below(8) {
-        0 => Principal::verified(CallerKind::Anonymous, OpaqueId::new("nobody".to_string()), None),
-        1 => Principal::verified(CallerKind::App, OpaqueId::new("app".to_string()), None),
-        2 => Principal::verified(CallerKind::Platform, OpaqueId::new("platform".to_string()), None),
-        3 | 4 => Principal::verified(CallerKind::AgentForPerson, OpaqueId::new("agent".to_string()), Some(person())),
+        0 => Principal::verified(CallerKind::Anonymous, opaque("nobody"), None),
+        1 => Principal::verified(CallerKind::App, opaque("app"), None),
+        2 => Principal::verified(CallerKind::Platform, opaque("platform"), None),
+        3 | 4 => Principal::verified(CallerKind::AgentForPerson, opaque("agent"), Some(person())),
         _ => Principal::verified(CallerKind::Person, person(), Some(person())),
     }
 }
@@ -466,7 +478,7 @@ fn walk_over(app: &App) -> Result<Vec<Step>, String> {
             cause,
             request: MoveRequest {
                 action: action.name.clone(),
-                record: OpaqueId::new(format!("r{}", walker.below(3))),
+                record: opaque(&format!("r{}", walker.below(3))),
                 input,
                 principal: principal(&mut walker),
             },
@@ -486,7 +498,7 @@ fn renamed_walk(steps: &[Step], renaming: &Renaming) -> Result<Vec<Step>, String
         renamed.push(Step {
             cause: step.cause,
             request: MoveRequest {
-                action: renaming.name(&step.request.action)?,
+                action: renaming.action(&step.request.action)?,
                 record: step.request.record.clone(),
                 input,
                 principal: step.request.principal.clone(),
@@ -500,7 +512,7 @@ fn renamed_value(value: &Value, renaming: &Renaming) -> Result<Value, String> {
     let each = |value: &Value| renamed_value(value, renaming);
     Ok(match value {
         Value::Record(fields) => {
-            let mut renamed = BTreeMap::new();
+            let mut renamed = SortedMap::new();
             for (name, field) in fields {
                 renamed.insert(renaming.name(name)?, each(field)?);
             }
@@ -509,7 +521,7 @@ fn renamed_value(value: &Value, renaming: &Renaming) -> Result<Value, String> {
         Value::List(items) => Value::List(items.iter().map(each).collect::<Result<_, _>>()?),
         Value::Set(items) => Value::Set(items.iter().map(each).collect::<Result<_, _>>()?),
         Value::Map(entries) => {
-            let mut renamed = BTreeMap::new();
+            let mut renamed = SortedMap::new();
             for (key, entry) in entries {
                 renamed.insert(each(key)?, each(entry)?);
             }
@@ -674,9 +686,9 @@ fn show_value(value: &Value, turn: &dyn Fn(&str) -> String) -> String {
             Some(payload) => format!("{}({})", turn(variant.as_str()), each(payload)),
             None => turn(variant.as_str()),
         },
-        Value::Id { record, id } => format!("{}#{}", turn(record.as_str()), id.as_str()),
-        Value::ForeignId { alias, id } => format!("{}##{}", turn(alias.as_str()), id.as_str()),
-        Value::User(id) => format!("user {}", id.as_str()),
+        Value::Id { record, id } => format!("{}#{id}", turn(record.as_str())),
+        Value::ForeignId { alias, id } => format!("{}##{id}", turn(alias.as_str())),
+        Value::User(id) => format!("user {id}"),
         Value::Principal(principal) => format!("{principal:?}"),
     }
 }
@@ -706,7 +718,7 @@ fn show_commit(commit: &CommitRecord, turn: &dyn Fn(&str) -> String) -> String {
             format!(
                 "{}#{} {}",
                 turn(one.record.as_str()),
-                one.id.as_str(),
+                one.id,
                 show_value(&Value::Record(one.fields.clone()), turn),
             )
         })
@@ -715,7 +727,7 @@ fn show_commit(commit: &CommitRecord, turn: &dyn Fn(&str) -> String) -> String {
     format!(
         "at {} {} by {:?} as {:?} at {:?} wrote [{}] refused {}",
         commit.position,
-        turn(commit.action.as_str()),
+        turn(&commit.action.to_string()),
         commit.cause,
         commit.principal,
         commit.commit_time,
@@ -781,7 +793,7 @@ fn run_walk(app: &App, steps: &[Step], turn: &dyn Fn(&str) -> String) -> Result<
         if let Ok(MoveReply::Applied { .. }) = reply
             && step.cause == Cause::Request
         {
-            applied.insert(step.request.action.as_str().to_string());
+            applied.insert(step.request.action.to_string());
         }
     }
     Ok(Trace {
@@ -910,8 +922,8 @@ fn rename_one(bundle: &Bundle) -> Result<Vec<String>, String> {
     if name == "registry" {
         for action in &first.ir.actions {
             let owned = first.ir.record(&action.record).is_some_and(|record| record.parent.is_some());
-            if !owned && !one.applied.contains(action.name.as_str()) {
-                broken.push(format!("{name}: {} never applied, so the walk shows nothing of it", action.name.as_str()));
+            if !owned && !one.applied.contains(&action.name.to_string()) {
+                broken.push(format!("{name}: {} never applied, so the walk shows nothing of it", action.name));
             }
         }
     }

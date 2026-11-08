@@ -8,8 +8,8 @@ use alloc::vec::Vec;
 
 use crate::encoding::{Canonical, forms_ascend, read_byte, read_u64, spent, write_count};
 //@ use crate::encoding::{
-//@     form_less, highest_first, holds_at, joined, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
-//@     lemma_joined_step, lemma_part_holds, lemma_subrange_join,
+//@     form_less, highest_first, holds_at, joined, lemma_appended_range, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
+//@     lemma_joined_step, lemma_part_holds, lemma_range_stays, lemma_subrange_join,
 //@ };
 use crate::encoding::fields::*;
 use crate::errors::InputError;
@@ -1300,6 +1300,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 pub(crate) fn encode_ty(value: &Type, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
 //@     ty_ok(*value, depth.left()) ==> result is Ok,
+//@     result is Ok ==> ty_ok(*value, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + ty_form(*value),
 //@ decreases depth.left(),
 {
@@ -1690,6 +1691,7 @@ pub(crate) fn decode_ty(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Ty
 pub(crate) fn encode_ty_option(value: &Option<Type>, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
 //@     ty_option_ok(*value, depth.left()) ==> result is Ok,
+//@     result is Ok ==> ty_option_ok(*value, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + ty_option_form(*value),
 //@ decreases depth.left(),
 {
@@ -1786,6 +1788,7 @@ pub(crate) fn decode_ty_option(input: &[u8], at: usize, depth: DepthLeft) -> Res
 pub(crate) fn encode_value(value: &Value, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
 //@     value_ok(*value, depth.left()) ==> result is Ok,
+//@     result is Ok ==> value_ok(*value, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + value_form(*value),
 //@ decreases depth.left(),
 {
@@ -2217,6 +2220,7 @@ pub(crate) fn encode_value_payload(
 ) -> Result<(), InputError>
 //@ ensures
 //@     value_payload_ok(*value, depth.left()) ==> result is Ok,
+//@     result is Ok ==> value_payload_ok(*value, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + value_payload_form(*value),
 //@ decreases depth.left(),
 {
@@ -2321,6 +2325,7 @@ pub(crate) fn encode_ty_entries(
 ) -> Result<(), InputError>
 //@ ensures
 //@     ty_entries_ok(*list, depth.left()) ==> result is Ok,
+//@     result is Ok ==> ty_entries_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + ty_entries_form(*list),
 //@ decreases depth.left(),
 {
@@ -2334,6 +2339,7 @@ pub(crate) fn encode_ty_entries(
     write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
+    let (mut key_from, mut key_to) = (out.len(), out.len());
     //@ proof {
     //@     assert(ty_entries_forms(*list).take(0) =~= Seq::<Seq<u8>>::empty());
     //@     assert(head + Seq::<u8>::empty() =~= head);
@@ -2348,6 +2354,11 @@ pub(crate) fn encode_ty_entries(
     //@     ty_entries_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] ty_entries_forms(*list)[i] == list@[i].0.encoded() + ty_form(list@[i].1),
     //@     ty_entries_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] ty_entries_item_ok(list@[i], below.left()),
+    //@     forall|i: int| 0 <= i < done ==> #[trigger] ty_entries_item_ok(list@[i], below.left()),
+    //@     ty_entries_ok(*list, levels) ==> ty_entries_ascend(*list),
+    //@     forall|i: int| #![trigger list@[i]] 0 < i < done ==> form_less(list@[i - 1].0.encoded(), list@[i].0.encoded()),
+    //@     key_from <= key_to <= out@.len(),
+    //@     done > 0 ==> out@.subrange(key_from as int, key_to as int) == list@[done - 1].0.encoded(),
     //@     out@ == head + joined(ty_entries_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
@@ -2355,13 +2366,29 @@ pub(crate) fn encode_ty_entries(
         //@ proof {
         //@     if ty_entries_ok(*list, levels) {
         //@         assert(ty_entries_item_ok(list@[done as int], below.left()));
-        //@         lemma_ty_entries_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@     }
+        //@     lemma_ty_entries_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@ }
         match list.as_slice().get(done) {
             Some(entry) => {
+                //@ let ghost before = out@;
+                let from = out.len();
                 entry.0.encode(out, below.child())?;
+                let to = out.len();
+                //@ proof {
+                //@     lemma_appended_range(before, list@[done as int].0.encoded());
+                //@     if done > 0 { lemma_range_stays(before, list@[done as int].0.encoded(), key_from as int, key_to as int); }
+                //@ }
+                if done > 0 && !forms_ascend(out.as_slice(), key_from, key_to, from, to) {
+                    return Err(InputError::Malformed {
+                        reading: "a record type's order",
+                    });
+                }
+                //@ let ghost keyed = out@;
                 encode_ty(&entry.1, out, below.child())?;
+                //@ proof { lemma_range_stays(keyed, ty_form(list@[done as int].1), from as int, to as int); }
+                key_from = from;
+                key_to = to;
             }
             None => {
                 return Err(InputError::Malformed {
@@ -2377,6 +2404,7 @@ pub(crate) fn encode_ty_entries(
         done = done.saturating_add(1);
     }
     //@ assert(ty_entries_forms(*list).take(done as int) =~= ty_entries_forms(*list));
+    //@ assert(ty_entries_ascend(*list));
     //@ assert(final(out)@ =~= old(out)@ + ty_entries_form(*list));
     Ok(())
 }
@@ -2553,6 +2581,7 @@ pub(crate) fn encode_variant_entries(
 ) -> Result<(), InputError>
 //@ ensures
 //@     variant_entries_ok(*list, depth.left()) ==> result is Ok,
+//@     result is Ok ==> variant_entries_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + variant_entries_form(*list),
 //@ decreases depth.left(),
 {
@@ -2566,6 +2595,7 @@ pub(crate) fn encode_variant_entries(
     write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
+    let (mut key_from, mut key_to) = (out.len(), out.len());
     //@ proof {
     //@     assert(variant_entries_forms(*list).take(0) =~= Seq::<Seq<u8>>::empty());
     //@     assert(head + Seq::<u8>::empty() =~= head);
@@ -2580,6 +2610,11 @@ pub(crate) fn encode_variant_entries(
     //@     variant_entries_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] variant_entries_forms(*list)[i] == list@[i].0.encoded() + ty_option_form(list@[i].1),
     //@     variant_entries_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] variant_entries_item_ok(list@[i], below.left()),
+    //@     forall|i: int| 0 <= i < done ==> #[trigger] variant_entries_item_ok(list@[i], below.left()),
+    //@     variant_entries_ok(*list, levels) ==> variant_entries_ascend(*list),
+    //@     forall|i: int| #![trigger list@[i]] 0 < i < done ==> form_less(list@[i - 1].0.encoded(), list@[i].0.encoded()),
+    //@     key_from <= key_to <= out@.len(),
+    //@     done > 0 ==> out@.subrange(key_from as int, key_to as int) == list@[done - 1].0.encoded(),
     //@     out@ == head + joined(variant_entries_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
@@ -2587,13 +2622,29 @@ pub(crate) fn encode_variant_entries(
         //@ proof {
         //@     if variant_entries_ok(*list, levels) {
         //@         assert(variant_entries_item_ok(list@[done as int], below.left()));
-        //@         lemma_variant_entries_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@     }
+        //@     lemma_variant_entries_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@ }
         match list.as_slice().get(done) {
             Some(entry) => {
+                //@ let ghost before = out@;
+                let from = out.len();
                 entry.0.encode(out, below.child())?;
+                let to = out.len();
+                //@ proof {
+                //@     lemma_appended_range(before, list@[done as int].0.encoded());
+                //@     if done > 0 { lemma_range_stays(before, list@[done as int].0.encoded(), key_from as int, key_to as int); }
+                //@ }
+                if done > 0 && !forms_ascend(out.as_slice(), key_from, key_to, from, to) {
+                    return Err(InputError::Malformed {
+                        reading: "a sum type's order",
+                    });
+                }
+                //@ let ghost keyed = out@;
                 encode_ty_option(&entry.1, out, below.child())?;
+                //@ proof { lemma_range_stays(keyed, ty_option_form(list@[done as int].1), from as int, to as int); }
+                key_from = from;
+                key_to = to;
             }
             None => return Err(InputError::Malformed { reading: "a sum type" }),
         }
@@ -2605,6 +2656,7 @@ pub(crate) fn encode_variant_entries(
         done = done.saturating_add(1);
     }
     //@ assert(variant_entries_forms(*list).take(done as int) =~= variant_entries_forms(*list));
+    //@ assert(variant_entries_ascend(*list));
     //@ assert(final(out)@ =~= old(out)@ + variant_entries_form(*list));
     Ok(())
 }
@@ -2777,6 +2829,7 @@ pub(crate) fn decode_variant_entries(
 pub(crate) fn encode_values(list: &Vec<Value>, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
 //@     values_ok(*list, depth.left()) ==> result is Ok,
+//@     result is Ok ==> values_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + values_form(*list),
 //@ decreases depth.left(),
 {
@@ -2804,6 +2857,7 @@ pub(crate) fn encode_values(list: &Vec<Value>, out: &mut Vec<u8>, depth: DepthLe
     //@     values_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] values_forms(*list)[i] == value_form(list@[i]),
     //@     values_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] value_ok(list@[i], below.left()),
+    //@     forall|i: int| 0 <= i < done ==> #[trigger] value_ok(list@[i], below.left()),
     //@     out@ == head + joined(values_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
@@ -2965,6 +3019,7 @@ pub(crate) fn decode_values(input: &[u8], at: usize, depth: DepthLeft) -> Result
 pub(crate) fn encode_value_set(list: &Vec<Value>, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
 //@     value_set_ok(*list, depth.left()) ==> result is Ok,
+//@     result is Ok ==> value_set_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + value_set_form(*list),
 //@ decreases depth.left(),
 {
@@ -2978,6 +3033,7 @@ pub(crate) fn encode_value_set(list: &Vec<Value>, out: &mut Vec<u8>, depth: Dept
     write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
+    let (mut key_from, mut key_to) = (out.len(), out.len());
     //@ proof {
     //@     assert(value_set_forms(*list).take(0) =~= Seq::<Seq<u8>>::empty());
     //@     assert(head + Seq::<u8>::empty() =~= head);
@@ -2992,6 +3048,11 @@ pub(crate) fn encode_value_set(list: &Vec<Value>, out: &mut Vec<u8>, depth: Dept
     //@     value_set_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] value_set_forms(*list)[i] == value_form(list@[i]),
     //@     value_set_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] value_ok(list@[i], below.left()),
+    //@     forall|i: int| 0 <= i < done ==> #[trigger] value_ok(list@[i], below.left()),
+    //@     value_set_ok(*list, levels) ==> value_set_ascend(*list),
+    //@     forall|i: int| #![trigger list@[i]] 0 < i < done ==> form_less(value_form(list@[i - 1]), value_form(list@[i])),
+    //@     key_from <= key_to <= out@.len(),
+    //@     done > 0 ==> out@.subrange(key_from as int, key_to as int) == value_form(list@[done - 1]),
     //@     out@ == head + joined(value_set_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
@@ -3003,7 +3064,21 @@ pub(crate) fn encode_value_set(list: &Vec<Value>, out: &mut Vec<u8>, depth: Dept
         //@ }
         match list.as_slice().get(done) {
             Some(entry) => {
+                //@ let ghost before = out@;
+                let from = out.len();
                 encode_value(entry, out, below.child())?;
+                let to = out.len();
+                //@ proof {
+                //@     lemma_appended_range(before, value_form(list@[done as int]));
+                //@     if done > 0 { lemma_range_stays(before, value_form(list@[done as int]), key_from as int, key_to as int); }
+                //@ }
+                if done > 0 && !forms_ascend(out.as_slice(), key_from, key_to, from, to) {
+                    return Err(InputError::Malformed {
+                        reading: "a set's order",
+                    });
+                }
+                key_from = from;
+                key_to = to;
             }
             None => return Err(InputError::Malformed { reading: "a set" }),
         }
@@ -3015,6 +3090,7 @@ pub(crate) fn encode_value_set(list: &Vec<Value>, out: &mut Vec<u8>, depth: Dept
         done = done.saturating_add(1);
     }
     //@ assert(value_set_forms(*list).take(done as int) =~= value_set_forms(*list));
+    //@ assert(value_set_ascend(*list));
     //@ assert(final(out)@ =~= old(out)@ + value_set_form(*list));
     Ok(())
 }
@@ -3180,6 +3256,7 @@ pub(crate) fn encode_value_entries(
 ) -> Result<(), InputError>
 //@ ensures
 //@     value_entries_ok(*list, depth.left()) ==> result is Ok,
+//@     result is Ok ==> value_entries_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + value_entries_form(*list),
 //@ decreases depth.left(),
 {
@@ -3193,6 +3270,7 @@ pub(crate) fn encode_value_entries(
     write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
+    let (mut key_from, mut key_to) = (out.len(), out.len());
     //@ proof {
     //@     assert(value_entries_forms(*list).take(0) =~= Seq::<Seq<u8>>::empty());
     //@     assert(head + Seq::<u8>::empty() =~= head);
@@ -3207,6 +3285,11 @@ pub(crate) fn encode_value_entries(
     //@     value_entries_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] value_entries_forms(*list)[i] == list@[i].0.encoded() + value_form(list@[i].1),
     //@     value_entries_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] value_entries_item_ok(list@[i], below.left()),
+    //@     forall|i: int| 0 <= i < done ==> #[trigger] value_entries_item_ok(list@[i], below.left()),
+    //@     value_entries_ok(*list, levels) ==> value_entries_ascend(*list),
+    //@     forall|i: int| #![trigger list@[i]] 0 < i < done ==> form_less(list@[i - 1].0.encoded(), list@[i].0.encoded()),
+    //@     key_from <= key_to <= out@.len(),
+    //@     done > 0 ==> out@.subrange(key_from as int, key_to as int) == list@[done - 1].0.encoded(),
     //@     out@ == head + joined(value_entries_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
@@ -3214,13 +3297,29 @@ pub(crate) fn encode_value_entries(
         //@ proof {
         //@     if value_entries_ok(*list, levels) {
         //@         assert(value_entries_item_ok(list@[done as int], below.left()));
-        //@         lemma_value_entries_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@     }
+        //@     lemma_value_entries_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@ }
         match list.as_slice().get(done) {
             Some(entry) => {
+                //@ let ghost before = out@;
+                let from = out.len();
                 entry.0.encode(out, below.child())?;
+                let to = out.len();
+                //@ proof {
+                //@     lemma_appended_range(before, list@[done as int].0.encoded());
+                //@     if done > 0 { lemma_range_stays(before, list@[done as int].0.encoded(), key_from as int, key_to as int); }
+                //@ }
+                if done > 0 && !forms_ascend(out.as_slice(), key_from, key_to, from, to) {
+                    return Err(InputError::Malformed {
+                        reading: "a record's order",
+                    });
+                }
+                //@ let ghost keyed = out@;
                 encode_value(&entry.1, out, below.child())?;
+                //@ proof { lemma_range_stays(keyed, value_form(list@[done as int].1), from as int, to as int); }
+                key_from = from;
+                key_to = to;
             }
             None => return Err(InputError::Malformed { reading: "a record" }),
         }
@@ -3232,6 +3331,7 @@ pub(crate) fn encode_value_entries(
         done = done.saturating_add(1);
     }
     //@ assert(value_entries_forms(*list).take(done as int) =~= value_entries_forms(*list));
+    //@ assert(value_entries_ascend(*list));
     //@ assert(final(out)@ =~= old(out)@ + value_entries_form(*list));
     Ok(())
 }
@@ -3408,6 +3508,7 @@ pub(crate) fn encode_value_pairs(
 ) -> Result<(), InputError>
 //@ ensures
 //@     value_pairs_ok(*list, depth.left()) ==> result is Ok,
+//@     result is Ok ==> value_pairs_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + value_pairs_form(*list),
 //@ decreases depth.left(),
 {
@@ -3421,6 +3522,7 @@ pub(crate) fn encode_value_pairs(
     write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
+    let (mut key_from, mut key_to) = (out.len(), out.len());
     //@ proof {
     //@     assert(value_pairs_forms(*list).take(0) =~= Seq::<Seq<u8>>::empty());
     //@     assert(head + Seq::<u8>::empty() =~= head);
@@ -3435,6 +3537,11 @@ pub(crate) fn encode_value_pairs(
     //@     value_pairs_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] value_pairs_forms(*list)[i] == value_form(list@[i].0) + value_form(list@[i].1),
     //@     value_pairs_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] value_pairs_item_ok(list@[i], below.left()),
+    //@     forall|i: int| 0 <= i < done ==> #[trigger] value_pairs_item_ok(list@[i], below.left()),
+    //@     value_pairs_ok(*list, levels) ==> value_pairs_ascend(*list),
+    //@     forall|i: int| #![trigger list@[i]] 0 < i < done ==> form_less(value_form(list@[i - 1].0), value_form(list@[i].0)),
+    //@     key_from <= key_to <= out@.len(),
+    //@     done > 0 ==> out@.subrange(key_from as int, key_to as int) == value_form(list@[done - 1].0),
     //@     out@ == head + joined(value_pairs_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
@@ -3442,13 +3549,29 @@ pub(crate) fn encode_value_pairs(
         //@ proof {
         //@     if value_pairs_ok(*list, levels) {
         //@         assert(value_pairs_item_ok(list@[done as int], below.left()));
-        //@         lemma_value_pairs_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@     }
+        //@     lemma_value_pairs_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@ }
         match list.as_slice().get(done) {
             Some(entry) => {
+                //@ let ghost before = out@;
+                let from = out.len();
                 encode_value(&entry.0, out, below.child())?;
+                let to = out.len();
+                //@ proof {
+                //@     lemma_appended_range(before, value_form(list@[done as int].0));
+                //@     if done > 0 { lemma_range_stays(before, value_form(list@[done as int].0), key_from as int, key_to as int); }
+                //@ }
+                if done > 0 && !forms_ascend(out.as_slice(), key_from, key_to, from, to) {
+                    return Err(InputError::Malformed {
+                        reading: "a map's order",
+                    });
+                }
+                //@ let ghost keyed = out@;
                 encode_value(&entry.1, out, below.child())?;
+                //@ proof { lemma_range_stays(keyed, value_form(list@[done as int].1), from as int, to as int); }
+                key_from = from;
+                key_to = to;
             }
             None => return Err(InputError::Malformed { reading: "a map" }),
         }
@@ -3460,6 +3583,7 @@ pub(crate) fn encode_value_pairs(
         done = done.saturating_add(1);
     }
     //@ assert(value_pairs_forms(*list).take(done as int) =~= value_pairs_forms(*list));
+    //@ assert(value_pairs_ascend(*list));
     //@ assert(final(out)@ =~= old(out)@ + value_pairs_form(*list));
     Ok(())
 }

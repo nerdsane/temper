@@ -15,6 +15,7 @@ use std::fmt::Write as _;
 use std::process::ExitCode;
 
 use temper_check::loader_checks::{Ceilings, check_app};
+use temper_ir::ids::ActionName;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Scheme};
 use temper_ir::kinds::expr::{BinaryOp, Context, Expr, ManyOp, UnaryOp};
@@ -25,6 +26,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerValues};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_step::interpret::{Planned, Refusal};
 use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
@@ -51,8 +53,17 @@ const INPUTS: [(&str, &str, &str); 4] = [
     ("who", "iWho", ".recordId"),
 ];
 
+/// An id, by the one way one enters v2.
+fn opaque(text: &str) -> OpaqueId {
+    OpaqueId::parse(text).expect("a plain id parses")
+}
+
 fn name(text: &str) -> Name {
     Name::parse(text).expect("a sample's name is a name")
+}
+
+fn action_named(text: &str) -> ActionName {
+    ActionName::parse(text.as_bytes()).expect("a sample's action has a name")
 }
 
 fn int(value: i128) -> Value {
@@ -77,7 +88,7 @@ fn status(text: &str) -> Value {
 fn id_of(id: usize) -> Value {
     Value::Id {
         record: name(RECEIVER),
-        id: OpaqueId::new(id.to_string()),
+        id: opaque(&id.to_string()),
     }
 }
 
@@ -157,7 +168,7 @@ impl E {
             E::Millis(value) => Expr::Literal(millis(*value)),
             E::Moment(value) => Expr::Literal(Value::Time(time(*value))),
             E::Bool(value) => Expr::Literal(Value::Bool(*value)),
-            E::Text(value) => Expr::Literal(Value::Text((*value).to_string())),
+            E::Text(value) => Expr::Literal(Value::Text((*value).into())),
             E::Status(value) => Expr::Literal(status(value)),
             E::Id(value) => Expr::Literal(id_of(*value)),
             E::Field(field) => Expr::Field {
@@ -334,7 +345,7 @@ struct Paths(Option<String>, Option<String>, Option<String>, Option<String>);
 
 impl Paths {
     fn ir(&self) -> OutcomePaths {
-        let of = |path: &Option<String>| path.as_deref().map(name);
+        let of = |path: &Option<String>| path.as_deref().map(action_named);
         OutcomePaths {
             applied: of(&self.0),
             failed: of(&self.1),
@@ -527,7 +538,7 @@ fn record_of(record: &str) -> Record {
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: None,
-        status_sentences: BTreeMap::new(),
+        status_sentences: SortedMap::new(),
     }
 }
 
@@ -547,7 +558,7 @@ fn input_schema() -> InputSchema {
     }
 }
 
-fn input_map(input: &[(&'static str, E)], record: &str) -> BTreeMap<Name, Expr> {
+fn input_map(input: &[(&'static str, E)], record: &str) -> SortedMap<Name, Expr> {
     input.iter().map(|(key, value)| (name(key), value.ir(record))).collect()
 }
 
@@ -569,7 +580,7 @@ fn ir_app(acts: &[Act]) -> App {
                             name: name(timer),
                             record: name(act.record),
                             when: TimerWhen::Wait { after: wait.ir(act.record) },
-                            fires: name(fires),
+                            fires: action_named(fires),
                         });
                         FollowOn::ArmTimer {
                             timer: name(timer),
@@ -577,25 +588,25 @@ fn ir_app(acts: &[Act]) -> App {
                         }
                     }
                     Kind::Intent { action } => FollowOn::Intent {
-                        action: name(action),
+                        action: action_named(action),
                         on: Target::This,
                         input: input_map(&plan.input, act.record),
                     },
                     Kind::Message { action, to, paths } => FollowOn::Message {
-                        action: name(action),
+                        action: action_named(action),
                         to: to.ir(act.record),
                         input: input_map(&plan.input, act.record),
                         paths: paths.ir(),
                     },
                     Kind::Call { paths } => FollowOn::OutsideCall {
                         destination: name("outside"),
-                        request: Expr::Literal(Value::Text("ask".to_string())),
+                        request: Expr::Literal(Value::Text("ask".into())),
                         paths: paths.ir(),
                     },
                 })
                 .collect();
             Action {
-                name: name(&act.name),
+                name: action_named(&act.name),
                 record: name(act.record),
                 sources: match &act.sources {
                     None => Sources::Absent,
@@ -604,7 +615,7 @@ fn ir_app(acts: &[Act]) -> App {
                 input: input_schema(),
                 guard: vec![Require {
                     condition: act.guard.ir(act.record),
-                    sentence: Sentence("a sampled guard".to_string()),
+                    sentence: Sentence("a sampled guard".into()),
                 }],
                 effects: act
                     .effects
@@ -637,9 +648,9 @@ fn ir_app(acts: &[Act]) -> App {
             at_most_once: false,
             reach: Reach::Endpoint(Endpoint {
                 scheme: Scheme::Https,
-                host: "outside.example".to_string(),
+                host: "outside.example".into(),
                 port: 443,
-                path_prefix: "/".to_string(),
+                path_prefix: "/".into(),
                 streamed: None,
             }),
         })],
@@ -812,9 +823,9 @@ fn random_step(rng: &mut Rng, acts: &[Act], queued: usize) -> Sampled {
 
 #[derive(Clone, Debug)]
 enum RowKind {
-    Timer { fires: Name, due: i128 },
-    Intent { action: Name },
-    Message { action: Name, to: String, paths: OutcomePaths },
+    Timer { fires: ActionName, due: i128 },
+    Intent { action: ActionName },
+    Message { action: ActionName, to: String, paths: OutcomePaths },
     Call { paths: OutcomePaths },
 }
 
@@ -827,7 +838,7 @@ struct Row {
 
 #[derive(Default)]
 struct World {
-    records: BTreeMap<(String, String), BTreeMap<Name, Value>>,
+    records: BTreeMap<(String, String), SortedMap<Name, Value>>,
     pending: Vec<Row>,
 }
 
@@ -843,9 +854,9 @@ fn show_value(value: &Value) -> String {
     match value {
         Value::Bool(holds) => holds.to_string(),
         Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => number_of(number).to_string(),
-        Value::Text(text) => text.clone(),
+        Value::Text(text) => text.as_str().to_string(),
         Value::Sum { variant, .. } => variant.as_str().to_string(),
-        Value::Id { id, .. } => id.as_str().to_string(),
+        Value::Id { id, .. } => id.to_string(),
         other => format!("{other:?}"),
     }
 }
@@ -858,7 +869,7 @@ fn show_values(keys: impl Iterator<Item = &'static str>, values: &BTreeMap<Name,
 }
 
 fn show_paths(paths: &OutcomePaths) -> String {
-    let of = |path: &Option<Name>| path.as_ref().map_or("-", Name::as_str).to_string();
+    let of = |path: &Option<ActionName>| path.as_ref().map_or("-".to_string(), ActionName::to_string);
     [
         of(&paths.applied),
         of(&paths.failed),
@@ -872,11 +883,10 @@ fn show_row(row: &Row) -> String {
     let sender = format!("sender={}", row.sender);
     let input = show_values(INPUTS.iter().map(|entry| entry.0), &row.input);
     match &row.kind {
-        RowKind::Timer { fires, due } => format!("timer fires={} due={due} {sender} {input}", fires.as_str()),
-        RowKind::Intent { action } => format!("intent action={} {sender} {input}", action.as_str()),
+        RowKind::Timer { fires, due } => format!("timer fires={fires} due={due} {sender} {input}"),
+        RowKind::Intent { action } => format!("intent action={action} {sender} {input}"),
         RowKind::Message { action, to, paths } => format!(
-            "message action={} to={to} paths={} {sender} {input}",
-            action.as_str(),
+            "message action={action} to={to} paths={} {sender} {input}",
             show_paths(paths)
         ),
         RowKind::Call { paths } => format!("call paths={} {sender}", show_paths(paths)),
@@ -885,7 +895,8 @@ fn show_row(row: &Row) -> String {
 
 fn show_world(world: &World, out: &mut String) {
     for ((record, id), fields) in &world.records {
-        let shown = show_values(FIELDS.iter().map(|entry| entry.0), fields);
+        let fields: BTreeMap<Name, Value> = fields.iter().map(|(name, value)| (name.clone(), value.clone())).collect();
+        let shown = show_values(FIELDS.iter().map(|entry| entry.0), &fields);
         writeln!(out, " {record} {id} {shown}").expect("writing to a string");
     }
     for row in &world.pending {
@@ -932,7 +943,7 @@ enum Result_ {
 fn run_move(
     table: &TransitionTable,
     world: &mut World,
-    action: &Name,
+    action: &ActionName,
     id: &str,
     input: &BTreeMap<Name, Value>,
     now: i128,
@@ -943,11 +954,11 @@ fn run_move(
     };
     let record = declared.record.clone();
     let key = (record.as_str().to_string(), id.to_string());
-    let opaque = OpaqueId::new(id.to_string());
-    let principal = Principal::verified(CallerKind::Platform, OpaqueId::new("kernel".to_string()), None);
+    let held_id = opaque(id);
+    let principal = Principal::verified(CallerKind::Platform, opaque("kernel"), None);
     let mut actor = ActorRecords::new();
     if let Some(fields) = world.records.get(&key) {
-        actor = actor.with_stored(&record, &opaque, fields.clone());
+        actor = actor.with_stored(&record, &held_id, fields.clone());
     }
     let request: Vec<(String, Value)> = input
         .iter()
@@ -961,7 +972,7 @@ fn run_move(
     let checked = declared.input.check_request(&request, &server).expect("a sampled input fits");
     let one = Move {
         action: action.clone(),
-        record: opaque.clone(),
+        record: held_id.clone(),
         input: checked,
         now: time(now),
         principal,
@@ -969,7 +980,7 @@ fn run_move(
     };
     match step(table, &actor, &one) {
         StepOutcome::Applied(moved) => {
-            let after = moved.next_records().record(&record, &opaque).expect("the move's own record");
+            let after = moved.next_records().record(&record, &held_id).expect("the move's own record");
             world.records.insert(key, after.clone());
             for planned in moved.follow_ons() {
                 world.pending.push(row_of(table, planned, id));
@@ -978,14 +989,14 @@ fn run_move(
         }
         StepOutcome::Refused(refused) => {
             if let Refusal::CouldNotRun(why) = &refused.refusal {
-                writeln!(out, "could not run {}: {why:?}", action.as_str()).expect("writing to a string");
+                writeln!(out, "could not run {action}: {why:?}").expect("writing to a string");
             }
             Result_::Refused
         }
     }
 }
 
-fn path_of(paths: &OutcomePaths, ended: Ended) -> Option<&Name> {
+fn path_of(paths: &OutcomePaths, ended: Ended) -> Option<&ActionName> {
     match ended {
         Ended::Failed => paths.failed.as_ref(),
         Ended::Unknown => paths.unknown.as_ref(),
@@ -1008,7 +1019,7 @@ fn take_step(table: &TransitionTable, world: &mut World, sampled: &Sampled, out:
     match sampled {
         Sampled::Idle => Result_::Nothing,
         Sampled::Call { action, id, input, now } => {
-            run_move(table, world, &name(action), &id.to_string(), &input.values(), *now, out)
+            run_move(table, world, &action_named(action), &id.to_string(), &input.values(), *now, out)
         }
         Sampled::Deliver { position, answer, now } => {
             let Some(row) = world.pending.get(*position).cloned() else {

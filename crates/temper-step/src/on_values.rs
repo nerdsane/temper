@@ -17,7 +17,7 @@ use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
 use temper_ir::limits::{Count, MOVE_WORK};
 use temper_ir::schema::CheckedInput;
 use temper_ir::sorted::{SortedMap, SortedSet};
-use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_ir::values::{Int, Name, Time, Value};
 
 use crate::integers;
 use crate::value_side::{Step, StepError, ValueSide};
@@ -149,7 +149,7 @@ fn plain_text(value: &Value) -> String {
         Value::Bool(holds) => holds.to_string(),
         Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => integers::decimal(number),
         Value::Sum { variant, payload: None } => variant.as_str().to_string(),
-        Value::Id { id, .. } | Value::ForeignId { id, .. } | Value::User(id) => id.as_str().to_string(),
+        Value::Id { id, .. } | Value::ForeignId { id, .. } | Value::User(id) => id.to_string(),
         other @ (Value::Blob(_)
         | Value::Record(_)
         | Value::List(_)
@@ -587,17 +587,17 @@ impl ValueSide for OnValues<'_> {
         Err(StepError::NoMatchingArm)
     }
 
-    /// The id type's one constructor. Each part's length goes first, so that no two pairs of a parent
-    /// and a part give one id. No code reads an id back into its parts.
+    /// The id type's one constructor, `OpaqueId::child`. No code reads an id back into its parts.
     fn child_id(&mut self, parent: &Value, part: &Value) -> Step<Value> {
         let Value::Id { record, id } = parent else {
             return wrong_type("a child's parent id");
         };
         let part = plain_text(part);
-        self.charge(id.as_str().len().saturating_add(part.len()))?;
+        let child = id.child(&part).map_err(|_| StepError::NotAChildId)?;
+        self.charge(child.byte_length())?;
         Ok(Value::Id {
             record: record.clone(),
-            id: OpaqueId::new(format!("{}:{}{part}", id.as_str().len(), id.as_str())),
+            id: child,
         })
     }
 

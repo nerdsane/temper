@@ -23,17 +23,16 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::ids::ActionName;
 use temper_ir::kinds::Sentence;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::schema::ServerValues;
 use temper_ir::sorted::SortedMap;
-use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Refusal, StepOutcome, TransitionTable, step};
 
-use crate::log::{LOG_PREFIX, Reader, log_key, put_count, put_text, read_value, write_value};
+use crate::log::{LOG_PREFIX, Reader, log_key, write};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// What a caller asks of an actor: one move on one of its records.
@@ -48,35 +47,44 @@ pub struct MoveRequest {
     pub principal: Principal,
 }
 
+/// How many, in the form a list's count takes.
+fn count_of(length: usize) -> u64 {
+    u64::try_from(length).unwrap_or(u64::MAX)
+}
+
+/// Some text that is no value of the IR yet, in the form text takes.
+fn write_text(text: &str, out: &mut Vec<u8>) -> Result<(), InputError> {
+    write(&Text::new(text), out)
+}
+
+fn read_text(reader: &mut Reader<'_>) -> Result<String, InputError> {
+    Ok(reader.read::<Text>()?.as_str().to_string())
+}
+
 impl MoveRequest {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
-        put_text(&self.action.to_string(), &mut out);
-        put_text(self.record.as_str(), &mut out);
-        put_count(self.input.len(), &mut out);
+        write(&self.action, &mut out)?;
+        write(&self.record, &mut out)?;
+        write(&count_of(self.input.len()), &mut out)?;
         for (key, value) in &self.input {
-            put_text(key, &mut out);
-            write_value(value, &mut out)?;
+            write_text(key, &mut out)?;
+            write(value, &mut out)?;
         }
-        write_value(&Value::Principal(self.principal.clone()), &mut out)?;
+        write(&self.principal, &mut out)?;
         Ok(out)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let action = reader.action()?;
-        let record = reader.id()?;
+        let action = reader.read()?;
+        let record = reader.read()?;
         let mut input = Vec::new();
-        for _ in 0..reader.number()? {
-            let key = reader.text()?;
-            input.push((key, read_value(&mut reader)?));
+        for _ in 0..reader.read::<u64>()? {
+            let key = read_text(&mut reader)?;
+            input.push((key, reader.read()?));
         }
-        let Value::Principal(principal) = read_value(&mut reader)? else {
-            return Err(InputError::Malformed {
-                reading: "a request's principal",
-            }
-            .into());
-        };
+        let principal = reader.read()?;
         reader.finished()?;
         Ok(Self {
             action,
@@ -146,7 +154,7 @@ impl From<Refusal> for RefusedFor {
 }
 
 impl RefusedFor {
-    fn write(&self, out: &mut Vec<u8>) {
+    fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         let (tag, name, text) = match self {
             Self::UndeclaredAction => (b'u', None, None),
             Self::BadInput { why } => (b'i', None, Some(why.as_str())),
@@ -160,36 +168,41 @@ impl RefusedFor {
             Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why.as_str())),
             Self::CouldNotRun { why } => (b'f', None, Some(why.as_str())),
         };
-        out.push(tag);
+        write(&tag, out)?;
         if let Some(name) = name {
-            put_text(name.as_str(), out);
+            write(name, out)?;
         }
         if let Some(text) = text {
-            put_text(text, out);
+            write_text(text, out)?;
         }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
-        Ok(match reader.byte()? {
+        Ok(match reader.read::<u8>()? {
             b'u' => Self::UndeclaredAction,
-            b'i' => Self::BadInput { why: reader.text()? },
+            b'i' => Self::BadInput {
+                why: read_text(reader)?,
+            },
             b'e' => Self::RecordExists,
             b'n' => Self::NoSuchRecord,
             b's' => Self::WrongStatus,
             b'g' => Self::Guard {
-                sentence: Sentence(reader.text()?.into()),
+                sentence: Sentence(reader.read()?),
             },
-            b'c' => Self::NoSuchChild { record: reader.name()? },
-            b'x' => Self::ChildExists { record: reader.name()? },
+            b'c' => Self::NoSuchChild { record: reader.read()? },
+            b'x' => Self::ChildExists { record: reader.read()? },
             b'r' => Self::RuleBroken {
-                rule: reader.name()?,
-                sentence: Sentence(reader.text()?.into()),
+                rule: reader.read()?,
+                sentence: Sentence(reader.read()?),
             },
             b'R' => Self::RuleUnreadable {
-                rule: reader.name()?,
-                why: reader.text()?,
+                rule: reader.read()?,
+                why: read_text(reader)?,
             },
-            b'f' => Self::CouldNotRun { why: reader.text()? },
+            b'f' => Self::CouldNotRun {
+                why: read_text(reader)?,
+            },
             _ => {
                 return Err(InputError::Malformed {
                     reading: "why a move was refused",
@@ -209,29 +222,29 @@ pub enum MoveReply {
 }
 
 impl MoveReply {
-    pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
         match self {
             Self::Refused { reason } => {
-                out.push(b'r');
-                reason.write(&mut out);
+                write(&b'r', &mut out)?;
+                reason.write(&mut out)?;
             }
             Self::Applied { position } => {
-                out.push(b'a');
-                write_u64(*position, &mut out);
+                write(&b'a', &mut out)?;
+                write(position, &mut out)?;
             }
         }
-        out
+        Ok(out)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let reply = match reader.byte()? {
+        let reply = match reader.read::<u8>()? {
             b'r' => Self::Refused {
                 reason: RefusedFor::read(&mut reader)?,
             },
             b'a' => Self::Applied {
-                position: reader.number()?,
+                position: reader.read()?,
             },
             _ => {
                 return Err(InputError::Malformed {
@@ -268,52 +281,27 @@ pub struct CommitRecord {
     pub refused: Option<RefusedFor>,
 }
 
-fn cause_tag(cause: Cause) -> u8 {
-    match cause {
-        Cause::Request => b'r',
-        Cause::TimerFire => b't',
-        Cause::IntentDelivery => b'i',
-        Cause::Message => b'm',
-        Cause::ModuleAnswer => b'a',
-        Cause::EffectAnswer => b'e',
-    }
-}
-
-fn cause_from_tag(tag: u8) -> Result<Cause, InputError> {
-    match tag {
-        b'r' => Ok(Cause::Request),
-        b't' => Ok(Cause::TimerFire),
-        b'i' => Ok(Cause::IntentDelivery),
-        b'm' => Ok(Cause::Message),
-        b'a' => Ok(Cause::ModuleAnswer),
-        b'e' => Ok(Cause::EffectAnswer),
-        _ => Err(InputError::Malformed {
-            reading: "a commit's cause",
-        }),
-    }
-}
-
 impl CommitRecord {
     /// The value of this commit's row.
     pub fn to_row(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
-        write_u64(self.position, &mut out);
-        put_text(&self.action.to_string(), &mut out);
-        out.push(cause_tag(self.cause));
-        write_value(&Value::Principal(self.principal.clone()), &mut out)?;
-        write_value(&Value::Time(self.commit_time.clone()), &mut out)?;
-        put_count(self.written.len(), &mut out);
+        write(&self.position, &mut out)?;
+        write(&self.action, &mut out)?;
+        write(&self.cause, &mut out)?;
+        write(&self.principal, &mut out)?;
+        write(&self.commit_time, &mut out)?;
+        write(&count_of(self.written.len()), &mut out)?;
         for written in &self.written {
-            put_text(written.record.as_str(), &mut out);
-            put_text(written.id.as_str(), &mut out);
-            write_value(&Value::Record(written.fields.clone()), &mut out)?;
+            write(&written.record, &mut out)?;
+            write(&written.id, &mut out)?;
+            write(&written.fields, &mut out)?;
         }
         match &self.refused {
             Some(reason) => {
-                out.push(1);
-                reason.write(&mut out);
+                write(&true, &mut out)?;
+                reason.write(&mut out)?;
             }
-            None => out.push(0),
+            None => write(&false, &mut out)?,
         }
         Ok(out)
     }
@@ -321,29 +309,22 @@ impl CommitRecord {
     /// Reads a commit from its row's value.
     pub fn from_row(row: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(row);
-        let position = reader.number()?;
-        let action = reader.action()?;
-        let cause = cause_from_tag(reader.byte()?)?;
-        let misread = |reading| MachineError::from(InputError::Malformed { reading });
-        let Value::Principal(principal) = read_value(&mut reader)? else {
-            return Err(misread("a commit's principal"));
-        };
-        let Value::Time(commit_time) = read_value(&mut reader)? else {
-            return Err(misread("a commit's time"));
-        };
+        let position = reader.read()?;
+        let action = reader.read()?;
+        let cause = reader.read()?;
+        let principal = reader.read()?;
+        let commit_time = reader.read()?;
         let mut written = Vec::new();
-        for _ in 0..reader.number()? {
-            let record = reader.name()?;
-            let id = reader.id()?;
-            let Value::Record(fields) = read_value(&mut reader)? else {
-                return Err(misread("a written record's fields"));
-            };
+        for _ in 0..reader.read::<u64>()? {
+            let record = reader.read()?;
+            let id = reader.read()?;
+            let fields = reader.read()?;
             written.push(WrittenRecord { record, id, fields });
         }
-        let refused = match reader.byte()? {
-            0 => None,
-            1 => Some(RefusedFor::read(&mut reader)?),
-            _ => return Err(misread("a commit's outcome")),
+        let refused = if reader.read::<bool>()? {
+            Some(RefusedFor::read(&mut reader)?)
+        } else {
+            None
         };
         reader.finished()?;
         Ok(Self {
@@ -472,7 +453,7 @@ impl MoveMachine {
 impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let request = MoveRequest::from_bytes(request)?;
-        Ok(self.run_move(&request, Cause::Request, txn)?.to_bytes())
+        self.run_move(&request, Cause::Request, txn)?.to_bytes()
     }
 
     /// A timer's payload is the move it fires.

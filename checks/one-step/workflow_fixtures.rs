@@ -32,6 +32,11 @@ use temper_step::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, step}
 const NOW: i128 = 5_000;
 const EXPIRES_AFTER: i128 = 1_000;
 
+/// An id, by the one way one enters v2.
+fn opaque(text: &str) -> OpaqueId {
+    OpaqueId::parse(text).expect("a plain id parses")
+}
+
 fn action_named(text: &str) -> temper_ir::ids::ActionName {
     temper_ir::ids::ActionName::parse(text.as_bytes()).expect("a fixture's action name is a name")
 }
@@ -129,7 +134,7 @@ fn task_id() -> Expr {
 fn orders() -> App {
     let shipment_id = Expr::Literal(Value::Id {
         record: name("Shipment"),
-        id: OpaqueId::new("the_shipment".to_string()),
+        id: opaque("the_shipment"),
     });
     let mut request = move_of(
         "Request",
@@ -301,12 +306,12 @@ struct Walk {
 }
 
 fn order_id() -> OpaqueId {
-    OpaqueId::new("order".to_string())
+    opaque("order")
 }
 
 impl Walk {
     fn outcome(&self, action: &str, keys: &[(String, Value)], kind: CallerKind, cause: Cause) -> StepOutcome {
-        let principal = Principal::verified(kind, OpaqueId::new("someone".to_string()), None);
+        let principal = Principal::verified(kind, opaque("someone"), None);
         let server = ServerValues {
             principal: principal.clone(),
             commit_time: Time(Int::from_i128(NOW)),
@@ -444,7 +449,7 @@ fn the_long_way(table: &TransitionTable) -> Vec<String> {
             && *kept == paths("ReceiptKept", "ReceiptKept") => {}
         other => walk.broken.push(format!("Charged left {other:?}")),
     }
-    let another_actor = walk.actor.record(&name("Shipment"), &OpaqueId::new("the_shipment".to_string()));
+    let another_actor = walk.actor.record(&name("Shipment"), &opaque("the_shipment"));
     if another_actor.is_some() {
         walk.broken.push("a move reached a record of another actor without a message".to_string());
     }

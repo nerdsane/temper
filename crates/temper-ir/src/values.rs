@@ -19,11 +19,11 @@ use core::cmp::Ordering;
 use core::fmt;
 use core::ops::Deref;
 
-//@ use crate::encoding::{counted, form_less, holds_at, is_utf8};
+//@ use crate::encoding::{counted, is_utf8};
 use crate::encoding::{Canonical, read_byte, read_bytes, utf8, write_bytes};
 use crate::errors::{InputError, LimitReached};
-use crate::ids::name_text;
-//@ use crate::ids::is_name_text;
+use crate::ids::{id_text, name_text};
+//@ use crate::ids::{is_id_text, is_name_text};
 use crate::kinds::principal::Principal;
 use crate::limits::{Bytes, DepthLeft};
 use crate::sorted::{SortedMap, SortedSet};
@@ -47,6 +47,12 @@ impl Canonical for Text {
     //@ open spec fn same(&self, other: &Self) -> bool { self@ == other@ }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        let holds = utf8(self.utf8.as_slice());
+        //@ assert(self@ == self.utf8@);
+        //@ assert(holds == self.is_value(_depth.left()));
+        if !holds {
+            return Err(InputError::Malformed { reading: "text" });
+        }
         write_bytes(self.utf8.as_slice(), out);
         Ok(())
     }
@@ -78,6 +84,7 @@ impl Canonical for Name {
     //@ open spec fn same(&self, other: &Self) -> bool { self@ == other@ }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        name_text(self.text.as_slice(), "a declared name")?;
         write_bytes(self.text.as_slice(), out);
         Ok(())
     }
@@ -89,7 +96,10 @@ impl Canonical for Name {
     }
 }
 
-/// An id no code reads into: it can be stored, compared for equality and sent, and nothing else.
+/// An id no code reads into: it can be stored, compared for equality and sent, and nothing else. It is one
+/// typed value, parsed once where it enters v2 (S-IR-05): `OpaqueId::parse` and the decoder share one rule,
+/// `crate::ids::id_text`, and a child's id is built only by `OpaqueId::child`. It gives out no text but its
+/// `Display`, so no code can take one apart.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OpaqueId(Text);
 
@@ -99,18 +109,26 @@ impl OpaqueId {
 
 impl Canonical for OpaqueId {
     //@ open spec fn encoded(&self) -> Seq<u8> { counted(self@) }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { is_utf8(self@) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { is_id_text(self@) }
     //@ open spec fn same(&self, other: &Self) -> bool { self@ == other@ }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        //@ assert(self@ == self.0@);
+        //@ assert(self.0@ == self.0.utf8@);
+        if !id_text(self.0.utf8.as_slice()) {
+            return Err(InputError::Malformed { reading: "an id" });
+        }
         self.0.encode(out, depth)
     }
 
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
-        //@     implies holds_at(input@, at as int, value.0.encoded()) by {}
-        let (text, next) = Text::decode(input, at, depth)?;
-        Ok((Self(text), next))
+    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let (bytes, next) = read_bytes(input, at)?;
+        if !id_text(bytes.as_slice()) {
+            return Err(InputError::Malformed { reading: "an id" });
+        }
+        let found = Self(Text { utf8: bytes });
+        //@ assert(found@ == bytes@);
+        Ok((found, next))
     }
 }
 
@@ -140,6 +158,19 @@ impl Canonical for Int {
     //@ }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        let refused = InputError::Malformed { reading: "an integer" };
+        match self.magnitude.as_slice().first() {
+            Some(first) => {
+                if *first == 0 {
+                    return Err(refused);
+                }
+            }
+            None => {
+                if self.negative {
+                    return Err(refused);
+                }
+            }
+        }
         out.push(if self.negative { 1 } else { 0 });
         write_bytes(self.magnitude.as_slice(), out);
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
@@ -318,12 +349,40 @@ impl fmt::Debug for Name {
 }
 
 impl OpaqueId {
-    pub fn new(id: String) -> Self {
-        Self(Text::from(id))
+    /// The one way in from text: not empty, within `crate::limits::RECORD_ID`, and with no control character.
+    /// Anything else is opaque and stays as it came, `café 日本語`, `customer:one/two` and `a'b` among it.
+    pub fn parse(text: &str) -> Result<Self, InputError> {
+        if !id_text(text.as_bytes()) {
+            return Err(InputError::Malformed { reading: "an id" });
+        }
+        Ok(Self(Text::new(text)))
     }
 
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
+    /// A child's id (S-COMMIT-04): `<parent>.<own>`. Its own part holds no `.` and is not empty, so that no
+    /// two pairs of a parent and a part give one id, and the whole is held to the one rule of an id.
+    pub fn child(&self, own: &str) -> Result<Self, InputError> {
+        if own.is_empty() || own.contains('.') {
+            return Err(InputError::Malformed { reading: "a child's part" });
+        }
+        let mut whole = self.0.utf8.clone();
+        whole.push(b'.');
+        whole.extend_from_slice(own.as_bytes());
+        if !id_text(&whole) {
+            return Err(InputError::Malformed { reading: "a child's id" });
+        }
+        Ok(Self(Text { utf8: whole }))
+    }
+
+    /// How many bytes it holds, which is what copying it costs.
+    pub fn byte_length(&self) -> usize {
+        self.0.utf8.len()
+    }
+}
+
+/// The text of an id, its only way out as text.
+impl fmt::Display for OpaqueId {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.0.as_str())
     }
 }
 

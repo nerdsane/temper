@@ -41,6 +41,11 @@ const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
 
+/// An id, by the one way one enters v2.
+fn opaque(text: &str) -> OpaqueId {
+    OpaqueId::parse(text).expect("a plain id parses")
+}
+
 fn main() -> ExitCode {
     let mut broken = Vec::new();
     proof_methods(&mut broken);
@@ -565,7 +570,7 @@ fn whole_app() -> App {
         ],
         imports: vec![Import {
             alias: name("billing"),
-            app_id: OpaqueId::new("app-1".to_string()),
+            app_id: opaque("app-1"),
             contract: PinnedContract {
                 inputs: vec![PublishedInput {
                     action: action_named("Invoice"),
@@ -2354,7 +2359,7 @@ fn other_kind_breaks() -> Vec<Break> {
         Break {
             what: "a spec that writes a user as a field's initial value",
             change: |app| {
-                the_field(app, "Order", "owner").initial = Some(Value::User(OpaqueId::new("someone".to_string())));
+                the_field(app, "Order", "owner").initial = Some(Value::User(opaque("someone")));
             },
             kind: Kind::PrincipalAndCause,
             problem: Problem::SpecWritesKernelValue,
@@ -2389,8 +2394,8 @@ fn other_kind_breaks() -> Vec<Break> {
 fn a_principal() -> Principal {
     Principal::verified(
         CallerKind::Person,
-        OpaqueId::new("person-1".to_string()),
-        Some(OpaqueId::new("person-1".to_string())),
+        opaque("person-1"),
+        Some(opaque("person-1")),
     )
 }
 
@@ -2822,14 +2827,14 @@ fn outside_actor() -> Problem {
 fn kernel_values() -> Vec<Value> {
     let mut values = vec![
         Value::Principal(a_principal()),
-        Value::User(OpaqueId::new("someone".to_string())),
+        Value::User(opaque("someone")),
         Value::Blob(Blob {
             hash: vec![1],
             size: Bytes(1),
         }),
         Value::ForeignId {
             alias: name("billing"),
-            id: OpaqueId::new("far".to_string()),
+            id: opaque("far"),
         },
     ];
     let inside = |held: Value| {
@@ -3053,7 +3058,7 @@ fn good_request() -> Vec<(String, Value)> {
             "customer".to_string(),
             Value::Id {
                 record: name("Customer"),
-                id: OpaqueId::new("c-1".to_string()),
+                id: opaque("c-1"),
             },
         ),
         ("tags".to_string(), Value::List(vec![Value::Text("new".into())])),
@@ -3082,7 +3087,7 @@ fn requests(broken: &mut Vec<String>) {
                 ("total", int(3)),
                 ("at", Value::Time(Time(Int::from_i128(1_000)))),
                 ("who", Value::Principal(a_principal())),
-                ("for_whom", Value::User(OpaqueId::new("person-1".to_string()))),
+                ("for_whom", Value::User(opaque("person-1"))),
                 ("rate", int(5)),
             ];
             for (key, value) in expected {
@@ -3134,7 +3139,7 @@ fn requests(broken: &mut Vec<String>) {
                 "customer",
                 Value::Id {
                     record: name("Order"),
-                    id: OpaqueId::new("o-1".to_string()),
+                    id: opaque("o-1"),
                 },
             ),
             "customer",
@@ -3198,7 +3203,7 @@ fn requests(broken: &mut Vec<String>) {
 
     // No person behind the move: an acting-for key has no value, and nothing stands in for one.
     let alone = ServerValues {
-        principal: Principal::verified(CallerKind::Platform, OpaqueId::new("platform".to_string()), None),
+        principal: Principal::verified(CallerKind::Platform, opaque("platform"), None),
         ..server()
     };
     expect_refused(
@@ -3429,17 +3434,17 @@ fn values(broken: &mut Vec<String>) {
             Type::Id(name("Order")),
             Value::Id {
                 record: name("Order"),
-                id: OpaqueId::new("o".to_string()),
+                id: opaque("o"),
             },
         ),
         (
             Type::ForeignId(name("billing")),
             Value::ForeignId {
                 alias: name("billing"),
-                id: OpaqueId::new("o".to_string()),
+                id: opaque("o"),
             },
         ),
-        (Type::User, Value::User(OpaqueId::new("u".to_string()))),
+        (Type::User, Value::User(opaque("u"))),
         (Type::Principal, Value::Principal(a_principal())),
     ];
     let depth = || DepthLeft::of(RECURSION);

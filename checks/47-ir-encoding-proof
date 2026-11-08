@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The IR's encoding is proved under Verus, over the files that ship: decoding the encoding of any IR
-# value gives back exactly that value, bytes that are not the canonical encoding of what they decode to
-# are refused, and the version comes first in what gets hashed.
+# The IR's encoding is proved under Verus, over the files that ship: whatever the encoder gives bytes to,
+# decoding them gives back exactly that value, however it was built, bytes that are not the canonical
+# encoding of what they decode to are refused, and the version comes first in what gets hashed, a bundle's
+# own hash included. The library that version also versions is pinned by its digest.
 # covers = ["S-IR-03"]
 # route = "proven"
 set -euo pipefail
@@ -38,6 +39,10 @@ exit 0
 //!   with no pin is refused here. A field a kind gains and its pin leaves out stops Verus reading the
 //!   theorems, which is exit 2 until a pin names it, and a field the encoder leaves out fails the proof.
 //!   A changed tag or field order fails it too, whatever `IR_VERSION` says.
+//! - The encoder refuses what is no value, and that is a theorem, so the round trip needs nothing of how a
+//!   value was built: not `SortedMap::insert`, not `Int::from_i128`, which no proof reads.
+//! - The Temper library for Quint has the digest this file states for version 1. It is the text the compiler
+//!   reads out of its own file. A new library takes a new `IR_VERSION`, and a new row here.
 //!
 //! Exit 1 is a failed proof or a broken rule. A crate Verus refuses before verifying anything is exit 2,
 //! as a build that fails, since a plant that only stops the verifier reading the crate shows nothing.
@@ -104,6 +109,11 @@ const ATTRIBUTES: [&str; 3] = [
 const SHOWS_OTHER_CODE: [&str; 4] = ["cfg", "cfg_attr", "macro_rules", "include"];
 /// The IR's root types: once one exists, the proof must reach it.
 const MUST_BE_ENCODED: [(&str, &str); 2] = [("enum", "Value"), ("struct", "App")];
+/// The Temper library's file, which `IR_VERSION` also versions (S-IR-03).
+const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
+/// Each version's digest of the library, oldest first. A row never changes: the library changes only with a new
+/// `IR_VERSION`, so a bundle's hash holds it, and that version adds its own row and its own theorems below.
+const LIBRARY_BY_VERSION: [(u64, &str); 1] = [(1, "348ffe7917708aef8232bca2f45c7cdf87d71738c945b33f88cb23d8d0848dda")];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
 
@@ -115,7 +125,14 @@ fn main() -> ExitCode {
     };
     let source = Path::new(root).join("crates/temper-ir/src");
     let target = Path::new(built).join("crate");
-    match prove(&source, &target) {
+    let library = match library_is_pinned(Path::new(root), Path::new(built)) {
+        Ok(broken) => broken,
+        Err(message) => {
+            eprintln!("ir-encoding-proof: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    match prove(&source, &target).map(|proved| [library, proved].concat()) {
         Ok(broken) if broken.is_empty() => ExitCode::SUCCESS,
         Ok(broken) => {
             for line in broken {
@@ -128,6 +145,50 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// The library's text, as the compiler reads its file, against the digest of the version it ships under.
+fn library_is_pinned(root: &Path, built: &Path) -> Result<Vec<String>, String> {
+    let file = fs::canonicalize(root.join(LIBRARY_FILE)).map_err(|e| format!("{LIBRARY_FILE}: {e}"))?;
+    let printer = built.join("print_library.rs");
+    let program = format!(
+        "#[path = {:?}]\nmod library;\nfn main() {{ print!(\"{{}}\", library::TEXT); }}\n",
+        file.display().to_string()
+    );
+    fs::write(&printer, program).map_err(|e| e.to_string())?;
+    let binary = built.join("print_library");
+    let compiled = Command::new("rustc")
+        .args(["--edition", "2024", "--cap-lints", "allow", "-o"])
+        .arg(&binary)
+        .arg(&printer)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("rustc: {e}"))?;
+    if !compiled.status.success() {
+        return Err(format!(
+            "{LIBRARY_FILE} does not build alone, so its text can't be read: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        ));
+    }
+    let text = Command::new(&binary).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    if !text.status.success() || text.stdout.is_empty() {
+        return Err(format!("{LIBRARY_FILE} gave no text"));
+    }
+    let library = built.join("library.qnt");
+    fs::write(&library, &text.stdout).map_err(|e| e.to_string())?;
+    let digest = Command::new("sha256sum").arg(&library).stdin(Stdio::null()).output().map_err(|e| format!("sha256sum: {e}"))?;
+    let said = String::from_utf8_lossy(&digest.stdout);
+    let Some(found) = said.split_whitespace().next().filter(|_| digest.status.success()) else {
+        return Err(format!("sha256sum gave no digest: {said}"));
+    };
+    let held = LIBRARY_BY_VERSION.iter().find(|row| row.0 == 1).map(|row| row.1);
+    Ok(if held == Some(found) {
+        Vec::new()
+    } else {
+        vec![format!(
+            "the library's digest is {found} and version 1 pins {held:?}: a library that changes under one version changes outside a bundle's hash, so a new library takes a new IR_VERSION and a new row"
+        )]
+    })
 }
 
 fn prove(source: &Path, target: &Path) -> Result<Vec<String>, String> {
@@ -402,17 +463,26 @@ pub mod encoding_theorems {
 
     verus! {
 
-    /// Decoding the encoding of any IR value gives back exactly that value.
+    /// Whatever the encoder gives bytes to, however it was built, decoding them gives back exactly that
+    /// value. Nothing is asked of it: this is what makes `SortedMap::insert` and `Int::from_i128`, which no proof
+    /// reads, unable to give a value that does not come back.
     fn decoding_the_encoding_gives_back_the_value<T: Canonical>(value: &T, one: DepthLeft, two: DepthLeft)
-        requires value.is_value(one.left()), two.left() == one.left(),
+        requires two.left() == one.left(),
     {
-        match to_ir_bytes(value, one) {
-            Ok(bytes) => {
-                let decoded = from_ir_bytes::<T>(bytes.as_slice(), two);
-                assert(decoded matches Ok(found) && found.same(value));
-            }
-            Err(_) => assert(false),
+        if let Ok(bytes) = to_ir_bytes(value, one) {
+            let decoded = from_ir_bytes::<T>(bytes.as_slice(), two);
+            assert(decoded matches Ok(found) && found.same(value));
         }
+    }
+
+    /// The encoder gives bytes to exactly the values: it refuses nothing that is one, and only what is one
+    /// gets a form, so a map out of order or a number with a leading zero gets no hash.
+    fn the_encoder_takes_exactly_the_values<T: Canonical>(value: &T, depth: DepthLeft)
+        ensures true,
+    {
+        let levels = Ghost(depth.left());
+        let encoded = to_ir_bytes(value, depth);
+        assert(encoded is Ok <==> value.is_value(levels@));
     }
 
     /// Bytes that are not the canonical encoding of what they decode to are refused.
@@ -431,6 +501,15 @@ pub mod encoding_theorems {
     fn the_version_comes_first<T: Canonical>(value: &T, depth: DepthLeft) {
         if let Ok(bytes) = to_ir_bytes(value, depth) {
             assert(bytes.view().subrange(0, 8) =~= highest_first(IR_VERSION.0));
+        }
+    }
+
+    /// What a bundle's hash takes is the version, how many bytes, then the bytes, in that order and nothing
+    /// else: the version of the encoding, and of the library it versions, is inside every bundle hash.
+    fn a_bundles_form_is_its_version_its_count_and_its_bytes(bundle: &[u8]) {
+        let bytes = bytes_to_ir_bytes(bundle);
+        assert(bytes.view() =~= highest_first(1) + highest_first(bundle@.len() as u64) + bundle@) by {
+            assert(IR_VERSION.0 == 1);
         }
     }
 
@@ -604,9 +683,20 @@ pub mod encoding_theorems {
     proof fn pins_of_OpaqueId()
         ensures
             forall|one: OpaqueId| #[trigger] one.encoded() == counted(one@),
-            forall|one: OpaqueId, levels: nat| #[trigger] one.is_value(levels) == is_utf8(one@),
+            forall|one: OpaqueId, levels: nat| #[trigger] one.is_value(levels) == is_id_text(one@),
             forall|one: OpaqueId, other: OpaqueId| #[trigger] one.same(&other) == (one@ == other@),
     {
+    }
+
+    /// An id's rule (S-IR-05): not empty, at most its bound, text, and no control character anywhere: U+0000 to
+    /// U+001F, U+007F, and U+0080 to U+009F, whose form is 0xc2 and then a byte below 0xa0.
+    proof fn pins_of_the_rule_of_an_id()
+        ensures
+            forall|text: Seq<u8>| #[trigger] is_id_text(text) == (text.len() > 0 && text.len() <= 1024 && is_utf8(text)
+                && forall|i: int| 0 <= i < text.len() ==> !(#[trigger] text[i] < 0x20 || text[i] == 0x7f
+                    || (text[i] == 0xc2 && i + 1 < text.len() && text[i + 1] < 0xa0))),
+    {
+        reveal(is_id_text);
     }
 
     proof fn pins_of_Int()

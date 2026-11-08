@@ -12,6 +12,10 @@
 //! any other. `checks/47-ir-encoding-proof` states these forms again where no plant can reach them, so
 //! changing one means changing `IR_VERSION`.
 //!
+//! The encoder takes no one's word that what it is given is a value: `encode` refuses what its type's rule
+//! refuses, an unsorted map, a name with a dot, and is proved to, so whatever built it, what gets bytes is
+//! a value, and the round trip holds of it.
+//!
 //! Every recursive function in kernel code takes the typed depth limit (C-03), and a call through a type
 //! parameter can reach every impl, so `encode` and `decode` take one and each kind spends a level. A
 //! value nested past the levels it is given is no IR value: encoding it is a typed refusal, so it never
@@ -126,6 +130,21 @@ pub const IR_VERSION: IrVersion = IrVersion(1);
 //@     assert(input.subrange(at, at + 1) =~= seq![input[at]]);
 //@ }
 
+//@ /// A range of what was there stays what it was, whatever comes after it.
+//@ pub proof fn lemma_range_stays(before: Seq<u8>, more: Seq<u8>, from: int, to: int)
+//@     requires 0 <= from <= to <= before.len(),
+//@     ensures (before + more).subrange(from, to) == before.subrange(from, to),
+//@ {
+//@     assert((before + more).subrange(from, to) =~= before.subrange(from, to));
+//@ }
+
+//@ /// What was just appended is the range from the old end to the new end.
+//@ pub proof fn lemma_appended_range(before: Seq<u8>, part: Seq<u8>)
+//@     ensures (before + part).subrange(before.len() as int, (before + part).len() as int) == part,
+//@ {
+//@     assert((before + part).subrange(before.len() as int, (before + part).len() as int) =~= part);
+//@ }
+
 //@ /// A range of `input` that starts with a byte and goes on with `rest` is that byte, then `rest`.
 //@ pub proof fn lemma_tagged(input: Seq<u8>, at: int, next: int, to: int, rest: Seq<u8>)
 //@     requires 0 <= at, next == at + 1, next <= to <= input.len(), input.subrange(next, to) == rest,
@@ -180,10 +199,12 @@ pub trait Canonical: Sized {
     //@ /// Verus can't prove that of two `Vec`s from what they hold.
     //@ spec fn same(&self, other: &Self) -> bool;
 
-    /// Appends this value's one form, or refuses a value nested past `depth`.
+    /// Appends this value's one form, or refuses what is no value: one nested past `depth`, or one its
+    /// type's own rule refuses.
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
     //@     self.is_value(depth.left()) ==> result is Ok,
+    //@     result is Ok ==> self.is_value(depth.left()),
     //@     result is Ok ==> final(out)@ == old(out)@ + self.encoded(),
     ;
 
@@ -201,7 +222,7 @@ pub trait Canonical: Sized {
 }
 
 /// The byte at `at`, and where the next one is.
-pub fn read_byte(input: &[u8], at: usize) -> Result<(u8, usize), InputError>
+pub(crate) fn read_byte(input: &[u8], at: usize) -> Result<(u8, usize), InputError>
 //@ requires input@.len() <= usize::MAX,
 //@ ensures
 //@     result matches Ok((byte, next)) ==> at < input@.len() && byte == input@[at as int] && next == at + 1,
@@ -224,7 +245,7 @@ fn push_lowest_byte(value: u64, out: &mut Vec<u8>)
 }
 
 /// Appends a `u64`'s form.
-pub fn write_u64(value: u64, out: &mut Vec<u8>)
+pub(crate) fn write_u64(value: u64, out: &mut Vec<u8>)
 //@ ensures final(out)@ == old(out)@ + highest_first(value),
 {
     push_lowest_byte(value >> 56, out);
@@ -249,7 +270,7 @@ pub(crate) fn write_count(length: usize, out: &mut Vec<u8>)
 }
 
 /// Reads a `u64`'s form.
-pub fn read_u64(input: &[u8], at: usize) -> Result<(u64, usize), InputError>
+pub(crate) fn read_u64(input: &[u8], at: usize) -> Result<(u64, usize), InputError>
 //@ requires at <= input@.len() <= usize::MAX,
 //@ ensures
 //@     result matches Ok((value, next)) ==> next == at + 8 && next <= input@.len()
@@ -303,7 +324,7 @@ pub fn read_u64(input: &[u8], at: usize) -> Result<(u64, usize), InputError>
 }
 
 /// Appends some bytes' form.
-pub fn write_bytes(bytes: &[u8], out: &mut Vec<u8>)
+pub(crate) fn write_bytes(bytes: &[u8], out: &mut Vec<u8>)
 //@ ensures final(out)@ == old(out)@ + counted(bytes@),
 {
     write_count(bytes.len(), out);
@@ -312,7 +333,7 @@ pub fn write_bytes(bytes: &[u8], out: &mut Vec<u8>)
 }
 
 /// Reads some bytes' form.
-pub fn read_bytes(input: &[u8], at: usize) -> Result<(Vec<u8>, usize), InputError>
+pub(crate) fn read_bytes(input: &[u8], at: usize) -> Result<(Vec<u8>, usize), InputError>
 //@ requires at <= input@.len() <= usize::MAX,
 //@ ensures
 //@     result matches Ok((bytes, next)) ==> at < next <= input@.len()
@@ -646,6 +667,7 @@ impl<T: Canonical> Canonical for Vec<T> {
         //@     levels == depth.left(),
         //@     levels == below.left() + 1,
         //@     self.is_value(levels) ==> forall|i: int| 0 <= i < self@.len() ==> #[trigger] self@[i].is_value((levels - 1) as nat),
+        //@     forall|i: int| 0 <= i < done ==> #[trigger] self@[i].is_value((levels - 1) as nat),
         //@     out@ == head + joined(item_forms(self@.take(done as int))),
         //@     head == old(out)@ + highest_first(self@.len() as u64),
         //@ decreases self@.len() - done,
@@ -828,10 +850,11 @@ impl IrBytes {
     }
 }
 
-/// A value's whole canonical form, or the refusal of a value nested past `depth`.
+/// A value's whole canonical form, or the refusal of what is no value.
 pub fn to_ir_bytes<T: Canonical>(value: &T, depth: DepthLeft) -> Result<IrBytes, InputError>
 //@ ensures
 //@     value.is_value(depth.left()) ==> result is Ok,
+//@     result is Ok ==> value.is_value(depth.left()),
 //@     result matches Ok(bytes) ==> bytes.view() == highest_first(IR_VERSION.0) + value.encoded(),
 {
     let mut bytes = Vec::new();

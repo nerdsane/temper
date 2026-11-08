@@ -92,7 +92,7 @@ pub fn ask_cvc5_counted(tools: &Tools, question: &str, most: Count) -> Result<(A
 /// The number written right after the last place this text says `before`. A solver reports what it spent
 /// this way, and a question can't print: its names are not in what is read here.
 fn number_after(text: &str, before: &str) -> Option<Count> {
-    let (_, rest) = text.rsplit_once(before)?;
+    let rest = text.get(text.rfind(before)?.saturating_add(before.len())..)?;
     let digits = rest.split(|letter: char| !letter.is_ascii_digit()).next()?;
     digits.parse().ok().map(Count)
 }

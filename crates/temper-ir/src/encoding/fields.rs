@@ -37,6 +37,7 @@ pub(crate) fn write2<A: Canonical, B: Canonical>(
 ) -> Result<(), InputError>
 //@ ensures
 //@     depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) ==> result is Ok,
+//@     result is Ok ==> depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat),
 //@     result is Ok ==> final(out)@ == old(out)@ + fields2(*a, *b),
 {
     let below = spent(depth.deeper())?;
@@ -90,6 +91,7 @@ pub(crate) fn write3<A: Canonical, B: Canonical, C: Canonical>(
 ) -> Result<(), InputError>
 //@ ensures
 //@     depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat) ==> result is Ok,
+//@     result is Ok ==> depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat),
 //@     result is Ok ==> final(out)@ == old(out)@ + fields3(*a, *b, *c),
 {
     let below = spent(depth.deeper())?;
@@ -152,6 +154,7 @@ pub(crate) fn write4<A: Canonical, B: Canonical, C: Canonical, D: Canonical>(
 ) -> Result<(), InputError>
 //@ ensures
 //@     depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat) && d.is_value((depth.left() - 1) as nat) ==> result is Ok,
+//@     result is Ok ==> depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat) && d.is_value((depth.left() - 1) as nat),
 //@     result is Ok ==> final(out)@ == old(out)@ + fields4(*a, *b, *c, *d),
 {
     let below = spent(depth.deeper())?;
@@ -219,6 +222,7 @@ pub(crate) fn write5<A: Canonical, B: Canonical, C: Canonical, D: Canonical, E: 
 ) -> Result<(), InputError>
 //@ ensures
 //@     depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat) && d.is_value((depth.left() - 1) as nat) && e.is_value((depth.left() - 1) as nat) ==> result is Ok,
+//@     result is Ok ==> depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat) && d.is_value((depth.left() - 1) as nat) && e.is_value((depth.left() - 1) as nat),
 //@     result is Ok ==> final(out)@ == old(out)@ + fields5(*a, *b, *c, *d, *e),
 {
     let below = spent(depth.deeper())?;

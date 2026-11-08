@@ -6,8 +6,8 @@ use alloc::vec::Vec;
 
 use crate::encoding::{Canonical, forms_ascend, read_byte, read_u64, spent, write_count};
 //@ use crate::encoding::{
-//@     form_less, highest_first, holds_at, joined, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
-//@     lemma_joined_step, lemma_part_holds, lemma_subrange_join,
+//@     form_less, highest_first, holds_at, joined, lemma_appended_range, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
+//@     lemma_joined_step, lemma_part_holds, lemma_range_stays, lemma_subrange_join,
 //@ };
 use crate::errors::InputError;
 use crate::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, MatchArm, UnaryOp};
@@ -999,6 +999,7 @@ use crate::values::{Name, Text, Value};
 pub(crate) fn encode_expr(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
 //@     expr_ok(*value, depth.left()) ==> result is Ok,
+//@     result is Ok ==> expr_ok(*value, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + expr_form(*value),
 //@ decreases depth.left(),
 {
@@ -1078,6 +1079,7 @@ fn encode_expr_leaf(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result
 //@ requires expr_is_leaf(*value),
 //@ ensures
 //@     expr_ok(*value, depth.left() + 1) ==> result is Ok,
+//@     result is Ok ==> expr_ok(*value, depth.left() + 1),
 //@     result is Ok ==> final(out)@ == old(out)@ + expr_form(*value),
 //@ decreases depth.left(),
 {
@@ -1156,6 +1158,7 @@ fn encode_expr_far(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result<
 //@ requires expr_is_far(*value),
 //@ ensures
 //@     expr_ok(*value, depth.left() + 1) ==> result is Ok,
+//@     result is Ok ==> expr_ok(*value, depth.left() + 1),
 //@     result is Ok ==> final(out)@ == old(out)@ + expr_form(*value),
 //@ decreases depth.left(),
 {
@@ -1945,6 +1948,7 @@ pub(crate) fn encode_expr_payload(
 ) -> Result<(), InputError>
 //@ ensures
 //@     expr_payload_ok(*value, depth.left()) ==> result is Ok,
+//@     result is Ok ==> expr_payload_ok(*value, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + expr_payload_form(*value),
 //@ decreases depth.left(),
 {
@@ -2045,6 +2049,7 @@ pub(crate) fn decode_expr_payload(
 pub(crate) fn encode_arm(value: &MatchArm, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
 //@     arm_ok(*value, depth.left()) ==> result is Ok,
+//@     result is Ok ==> arm_ok(*value, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + arm_form(*value),
 //@ decreases depth.left(),
 {
@@ -2101,6 +2106,7 @@ pub(crate) fn decode_arm(input: &[u8], at: usize, depth: DepthLeft) -> Result<(M
 pub(crate) fn encode_exprs(list: &Vec<Expr>, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
 //@     exprs_ok(*list, depth.left()) ==> result is Ok,
+//@     result is Ok ==> exprs_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + exprs_form(*list),
 //@ decreases depth.left(),
 {
@@ -2128,6 +2134,7 @@ pub(crate) fn encode_exprs(list: &Vec<Expr>, out: &mut Vec<u8>, depth: DepthLeft
     //@     exprs_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] exprs_forms(*list)[i] == expr_form(list@[i]),
     //@     exprs_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] expr_ok(list@[i], below.left()),
+    //@     forall|i: int| 0 <= i < done ==> #[trigger] expr_ok(list@[i], below.left()),
     //@     out@ == head + joined(exprs_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
@@ -2297,6 +2304,7 @@ pub(crate) fn encode_expr_entries(
 ) -> Result<(), InputError>
 //@ ensures
 //@     expr_entries_ok(*list, depth.left()) ==> result is Ok,
+//@     result is Ok ==> expr_entries_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + expr_entries_form(*list),
 //@ decreases depth.left(),
 {
@@ -2310,6 +2318,7 @@ pub(crate) fn encode_expr_entries(
     write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
+    let (mut key_from, mut key_to) = (out.len(), out.len());
     //@ proof {
     //@     assert(expr_entries_forms(*list).take(0) =~= Seq::<Seq<u8>>::empty());
     //@     assert(head + Seq::<u8>::empty() =~= head);
@@ -2324,6 +2333,11 @@ pub(crate) fn encode_expr_entries(
     //@     expr_entries_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] expr_entries_forms(*list)[i] == list@[i].0.encoded() + expr_form(list@[i].1),
     //@     expr_entries_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] expr_entries_item_ok(list@[i], below.left()),
+    //@     forall|i: int| 0 <= i < done ==> #[trigger] expr_entries_item_ok(list@[i], below.left()),
+    //@     expr_entries_ok(*list, levels) ==> expr_entries_ascend(*list),
+    //@     forall|i: int| #![trigger list@[i]] 0 < i < done ==> form_less(list@[i - 1].0.encoded(), list@[i].0.encoded()),
+    //@     key_from <= key_to <= out@.len(),
+    //@     done > 0 ==> out@.subrange(key_from as int, key_to as int) == list@[done - 1].0.encoded(),
     //@     out@ == head + joined(expr_entries_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
@@ -2331,13 +2345,29 @@ pub(crate) fn encode_expr_entries(
         //@ proof {
         //@     if expr_entries_ok(*list, levels) {
         //@         assert(expr_entries_item_ok(list@[done as int], below.left()));
-        //@         lemma_expr_entries_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@     }
+        //@     lemma_expr_entries_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@ }
         match list.as_slice().get(done) {
             Some(entry) => {
+                //@ let ghost before = out@;
+                let from = out.len();
                 entry.0.encode(out, below.child())?;
+                let to = out.len();
+                //@ proof {
+                //@     lemma_appended_range(before, list@[done as int].0.encoded());
+                //@     if done > 0 { lemma_range_stays(before, list@[done as int].0.encoded(), key_from as int, key_to as int); }
+                //@ }
+                if done > 0 && !forms_ascend(out.as_slice(), key_from, key_to, from, to) {
+                    return Err(InputError::Malformed {
+                        reading: "a record expression's order",
+                    });
+                }
+                //@ let ghost keyed = out@;
                 encode_expr(&entry.1, out, below.child())?;
+                //@ proof { lemma_range_stays(keyed, expr_form(list@[done as int].1), from as int, to as int); }
+                key_from = from;
+                key_to = to;
             }
             None => {
                 return Err(InputError::Malformed {
@@ -2353,6 +2383,7 @@ pub(crate) fn encode_expr_entries(
         done = done.saturating_add(1);
     }
     //@ assert(expr_entries_forms(*list).take(done as int) =~= expr_entries_forms(*list));
+    //@ assert(expr_entries_ascend(*list));
     //@ assert(final(out)@ =~= old(out)@ + expr_entries_form(*list));
     Ok(())
 }
@@ -2529,6 +2560,7 @@ pub(crate) fn encode_expr_pairs(
 ) -> Result<(), InputError>
 //@ ensures
 //@     expr_pairs_ok(*list, depth.left()) ==> result is Ok,
+//@     result is Ok ==> expr_pairs_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + expr_pairs_form(*list),
 //@ decreases depth.left(),
 {
@@ -2556,6 +2588,7 @@ pub(crate) fn encode_expr_pairs(
     //@     expr_pairs_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] expr_pairs_forms(*list)[i] == expr_form(list@[i].0) + expr_form(list@[i].1),
     //@     expr_pairs_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] expr_pairs_item_ok(list@[i], below.left()),
+    //@     forall|i: int| 0 <= i < done ==> #[trigger] expr_pairs_item_ok(list@[i], below.left()),
     //@     out@ == head + joined(expr_pairs_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
@@ -2563,8 +2596,8 @@ pub(crate) fn encode_expr_pairs(
         //@ proof {
         //@     if expr_pairs_ok(*list, levels) {
         //@         assert(expr_pairs_item_ok(list@[done as int], below.left()));
-        //@         lemma_expr_pairs_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@     }
+        //@     lemma_expr_pairs_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@ }
         match list.as_slice().get(done) {
             Some(entry) => {
@@ -2734,6 +2767,7 @@ pub(crate) fn decode_expr_pairs(
 pub(crate) fn encode_arms(list: &Vec<MatchArm>, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
 //@     arms_ok(*list, depth.left()) ==> result is Ok,
+//@     result is Ok ==> arms_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + arms_form(*list),
 //@ decreases depth.left(),
 {
@@ -2761,6 +2795,7 @@ pub(crate) fn encode_arms(list: &Vec<MatchArm>, out: &mut Vec<u8>, depth: DepthL
     //@     arms_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] arms_forms(*list)[i] == arm_form(list@[i]),
     //@     arms_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] arm_ok(list@[i], below.left()),
+    //@     forall|i: int| 0 <= i < done ==> #[trigger] arm_ok(list@[i], below.left()),
     //@     out@ == head + joined(arms_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
