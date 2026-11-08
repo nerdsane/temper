@@ -400,7 +400,12 @@ fn check(built: &Path) -> Result<Vec<String>> {
             broken.extend(found.into_iter().map(|line| format!("{file}: {line}")));
         }
     }
-    broken.extend(against_the_real_crate(root, built)?);
+    // A rule already broken says more than a probe that a broken shape stopped from building.
+    match against_the_real_crate(root, built) {
+        Ok(more) => broken.extend(more),
+        Err(could_not_run) if broken.is_empty() => return Err(could_not_run),
+        Err(_) => {}
+    }
     Ok(broken)
 }
 
