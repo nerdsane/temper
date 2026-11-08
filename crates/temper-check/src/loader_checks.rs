@@ -864,8 +864,9 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
 
 fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
-    let Sources::Statuses(from) = &action.sources else {
-        return Ok(());
+    let from = match &action.sources {
+        Sources::Absent => return Ok(()),
+        Sources::Statuses(from) => from,
     };
     refuse_if(from.is_empty(), kind, &action.name, Problem::NoSourceStatus)?;
     no_repeats(kind, from.iter())?;

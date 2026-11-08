@@ -1253,7 +1253,8 @@ fn rule_reads_each_shape() -> Vec<String> {
     let mut broken = Vec::new();
     for (shape, caught) in SHAPES {
         let tokens = reading::scan(shape).tokens;
-        if catch_alls(&tokens).is_empty() && else_catch_alls(&tokens).is_empty() == caught {
+        let missed = catch_alls(&tokens).is_empty() && else_catch_alls(&tokens).is_empty();
+        if missed == caught {
             let says = if caught { "misses" } else { "wrongly refuses" };
             broken.push(format!("the catch-all rule {says} `{shape}`"));
         }

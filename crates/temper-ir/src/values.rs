@@ -300,8 +300,22 @@ impl Type {
     /// optional type, exactly a payload-free `None` and a `Some` with a payload (S-IR-06). Any other
     /// key has to be given.
     pub fn left_out_value(&self) -> Option<Value> {
-        let Type::Sum(variants) = self else {
-            return None;
+        let variants = match self {
+            Type::Sum(variants) => variants,
+            Type::Bool
+            | Type::Int
+            | Type::Text
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Blob
+            | Type::Record(_)
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User
+            | Type::Principal => return None,
         };
         let mut in_order = variants.iter();
         let (none, some) = (in_order.next()?, in_order.next()?);
