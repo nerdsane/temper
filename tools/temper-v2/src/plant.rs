@@ -89,7 +89,13 @@ impl<'a> Bench<'a> {
         let seeds = fs::read_to_string(worktree.path.join("checks/dst-seeds")).unwrap_or_default();
         Ok(Bench {
             worktree,
-            target: state.join("plant-target"),
+            // One per worktree: checks running at once in two worktrees must not share build output.
+            target: state.join(format!(
+                "plant-target-{}",
+                root.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            )),
             seeds: seeds.trim().to_string(),
             clean_runs: HashMap::new(),
         })
