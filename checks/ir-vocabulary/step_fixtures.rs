@@ -50,10 +50,12 @@ fn main() -> ExitCode {
     };
     let specs = Path::new(checks).join("quint-skin/apps");
     let mut broken = Vec::new();
-    effects_read_the_records_before_the_move(&mut broken);
-    if let Err(why) = the_loss_message(&specs, &mut broken).and_then(|()| the_statechart(&specs, &mut broken)) {
-        eprintln!("ir-vocabulary: {why}");
-        return ExitCode::from(2);
+    let ran = effects_read_the_records_before_the_move(&mut broken)
+        .and_then(|()| the_loss_message(&specs, &mut broken))
+        .and_then(|()| the_statechart(&specs, &mut broken));
+    if let Err(why) = ran {
+        // A move a fixture needs that does not run is what a broken step looks like here, so it counts as one.
+        broken.push(why);
     }
     fields_change_only_through_effects(&mut broken);
     undeclared_keys_through_the_machine(&mut broken);
@@ -328,6 +330,7 @@ fn pair_app() -> App {
     app(
         vec![pair, part],
         vec![
+            on_pair("SeedPart", Vec::new(), vec![spawning(PART, number(5))]),
             on_pair(
                 "SwapOneWay",
                 Vec::new(),
@@ -383,7 +386,8 @@ fn pair_app() -> App {
     )
 }
 
-fn seeded_pair() -> ActorRecords {
+/// A pair holding 1 and 2, with one part of 5 that a real move spawned.
+fn seeded_pair(table: &TransitionTable) -> Result<ActorRecords, String> {
     let fields = whole_record(
         &[
             ("status", status_value("Live")),
@@ -394,16 +398,26 @@ fn seeded_pair() -> ActorRecords {
         EARLIER,
         EARLIER,
     );
-    let part = whole_record(&[("status", status_value("Held")), ("amount", int(5))], EARLIER, EARLIER);
-    ActorRecords::new()
-        .with_stored(&name("Pair"), &OpaqueId::new("one".to_string()), fields)
-        .with_stored(&name("Part"), &OpaqueId::new(format!("one.{PART}")), part)
+    let pair = ActorRecords::new().with_stored(&name("Pair"), &OpaqueId::new("one".to_string()), fields);
+    Ok(run_move(table, &pair, "SeedPart", "one", &[])?.next_records().clone())
+}
+
+/// What the one part a move wrote holds.
+fn amount_of_the_part_written(moved: &Moved) -> Option<&Value> {
+    moved.written().iter().find_map(|(of_type, id)| match id {
+        Value::Id { id, .. } if *of_type == name("Part") => moved
+            .next_records()
+            .record(&name("Part"), id)
+            .and_then(|fields| fields.get(&name("amount"))),
+        _ => None,
+    })
 }
 
 /// Every effect reads the records as they were before the move, in whatever order they are written, on the
 /// move's own record, on a table, on a child and on a spawned child, and so does a follow-on.
-fn effects_read_the_records_before_the_move(broken: &mut Vec<String>) {
+fn effects_read_the_records_before_the_move(broken: &mut Vec<String>) -> Result<(), String> {
     let table = table_of(pair_app(), broken, "the pair app");
+    let actor = seeded_pair(&table)?;
     let me = Value::Id {
         record: name("Pair"),
         id: OpaqueId::new("one".to_string()),
@@ -420,52 +434,36 @@ fn effects_read_the_records_before_the_move(broken: &mut Vec<String>) {
             NOW,
         )
     };
-    let cases: [(&str, Vec<(&str, Value)>, BTreeMap<Name, Value>); 9] = [
-        ("SwapOneWay", Vec::new(), own(2, 1, 0)),
-        ("SwapOtherWay", Vec::new(), own(2, 1, 0)),
-        ("SetThenCopy", Vec::new(), own(9, 2, 1)),
-        ("CopyThenSet", Vec::new(), own(9, 2, 1)),
-        ("SetThenTable", vec![("me", me)], own(9, 2, 1)),
-        ("SetThenChild", Vec::new(), own(9, 2, 0)),
-        ("ChildThenRead", Vec::new(), own(1, 2, 5)),
-        ("SpawnThenCount", Vec::new(), own(1, 2, 1)),
-        ("SetThenSpawn", Vec::new(), own(9, 2, 0)),
+    // The move, its keys, what the pair holds after it, and what the part it writes holds if it writes one.
+    let cases: [(&str, Vec<(&str, Value)>, BTreeMap<Name, Value>, Option<i128>); 9] = [
+        ("SwapOneWay", Vec::new(), own(2, 1, 0), None),
+        ("SwapOtherWay", Vec::new(), own(2, 1, 0), None),
+        ("SetThenCopy", Vec::new(), own(9, 2, 1), None),
+        ("CopyThenSet", Vec::new(), own(9, 2, 1), None),
+        ("SetThenTable", vec![("me", me)], own(9, 2, 1), None),
+        ("SetThenChild", Vec::new(), own(9, 2, 0), Some(1)),
+        ("ChildThenRead", Vec::new(), own(1, 2, 5), Some(9)),
+        ("SpawnThenCount", Vec::new(), own(1, 2, 1), Some(1)),
+        ("SetThenSpawn", Vec::new(), own(9, 2, 0), Some(1)),
     ];
-    for (action_name, keys, expected) in cases {
-        match run_move(&table, &seeded_pair(), action_name, "one", &keys) {
-            Err(why) => broken.push(why),
-            Ok(moved) => expect_record(action_name, moved.next_records(), "Pair", "one", &expected, broken),
+    for (action_name, keys, expected, part) in cases {
+        let moved = run_move(&table, &actor, action_name, "one", &keys)?;
+        expect_record(action_name, moved.next_records(), "Pair", "one", &expected, broken);
+        let wanted = part.map(int);
+        if amount_of_the_part_written(&moved) != wanted.as_ref() {
+            broken.push(format!(
+                "{action_name} must leave the part it writes holding {wanted:?}, and it holds {:?}",
+                amount_of_the_part_written(&moved)
+            ));
         }
     }
-    // What the children took: what the records held before the move.
-    let child_held = |action_name: &str, part: &str, amount: i128, broken: &mut Vec<String>| {
-        match run_move(&table, &seeded_pair(), action_name, "one", &[]) {
-            Err(why) => broken.push(why),
-            Ok(moved) => {
-                let fields = moved
-                    .next_records()
-                    .record(&name("Part"), &OpaqueId::new(format!("one.{part}")));
-                let held = fields.and_then(|fields| fields.get(&name("amount")));
-                if held != Some(&int(amount)) {
-                    broken.push(format!(
-                        "{action_name} must leave the part {part} holding {amount}, and leaves {held:?}"
-                    ));
-                }
-            }
-        }
-    };
-    child_held("SetThenChild", PART, 1, broken);
-    child_held("ChildThenRead", PART, 9, broken);
-    child_held("SetThenSpawn", "q", 1, broken);
-    child_held("SpawnThenCount", "q", 1, broken);
     // A follow-on reads them too.
-    match run_move(&table, &seeded_pair(), "SetThenFollow", "one", &[]) {
-        Err(why) => broken.push(why),
-        Ok(moved) => match moved.follow_ons() {
-            [Planned::Intent { input, .. }] if input.get(&name("value")) == Some(&int(1)) => {}
-            other => broken.push(format!("a follow-on must read the record before the move, and left {other:?}")),
-        },
+    let moved = run_move(&table, &actor, "SetThenFollow", "one", &[])?;
+    match moved.follow_ons() {
+        [Planned::Intent { input, .. }] if input.get(&name("value")) == Some(&int(1)) => {}
+        other => broken.push(format!("a follow-on must read the record before the move, and left {other:?}")),
     }
+    Ok(())
 }
 
 // ---- a spec through the skin and the one loader ----
@@ -574,16 +572,16 @@ fn the_statechart(specs: &Path, broken: &mut Vec<String>) -> Result<(), String> 
     expect_record("an installed lamp", &actor, "Lamp", "l", &lamp.whole(), broken);
 
     // Each move, and what its apply says it does. Nothing here that the apply does not call runs.
-    let steps: [(&str, fn(&mut Lamp)); 11] = [
-        // Going in calls the entry helper once.
-        ("switch_on", |lamp| {
-            lamp.status = "Dim";
-            lamp.entries += 1;
-        }),
-        ("brighten", |lamp| {
-            lamp.status = "Bright";
-            lamp.entries += 1;
-        }),
+    let brighten = run_move(&table, &run_move(&table, &actor, "switch_on", "l", &[])?.next_records().clone(), "brighten", "l", &[])?;
+    match brighten.follow_ons() {
+        [Planned::ArmTimer { timer, at, .. }] if *timer == name("dim_later") && *at == time(NOW + THIRTY_SECONDS) => {}
+        other => broken.push(format!("brighten must arm dim_later for 30 seconds on, and left {other:?}")),
+    }
+    lamp.status = "Bright";
+    lamp.entries = 2;
+    expect_record("switch_on then brighten", brighten.next_records(), "Lamp", "l", &lamp.whole(), broken);
+    actor = brighten.next_records().clone();
+    let steps: [(&str, fn(&mut Lamp)); 9] = [
         // A self-transition that calls no helper enters nothing and leaves nothing.
         ("nudge", |lamp| lamp.nudges += 1),
         ("nudge", |lamp| lamp.nudges += 1),
@@ -634,15 +632,7 @@ fn the_statechart(specs: &Path, broken: &mut Vec<String>) -> Result<(), String> 
         actor = moved.next_records().clone();
     }
 
-    // A delayed transition arms the one timer kind, because this apply says so.
-    let table_again = table.clone();
-    let on = run_move(&table_again, &ActorRecords::new(), "install", "m", &[])?;
-    let dim = run_move(&table_again, on.next_records(), "switch_on", "m", &[])?;
-    let bright = run_move(&table_again, dim.next_records(), "brighten", "m", &[])?;
-    match bright.follow_ons() {
-        [Planned::ArmTimer { timer, at, .. }] if *timer == name("dim_later") && *at == time(NOW + THIRTY_SECONDS) => {}
-        other => broken.push(format!("brighten must arm dim_later for 30 seconds on, and left {other:?}")),
-    }
+    // Entering Dim armed nothing just now. A delayed transition arms its timer only where an apply says so.
     Ok(())
 }
 
