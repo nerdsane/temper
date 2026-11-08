@@ -782,12 +782,16 @@ impl<A: Actor> Executor<A> {
                 });
             }
             Work::Build { work, activation } => self.build(work, activation),
-            Work::Start { work, message, .. } => self.start(work, message),
+            Work::Start {
+                work,
+                activation,
+                message,
+            } => self.start(work, activation.epoch, message),
             Work::StartTimer {
                 work,
                 activation,
                 now_ms,
-            } => self.start_timer(work, &activation.actor, now_ms),
+            } => self.start_timer(work, &activation.actor, activation.epoch, now_ms),
             Work::StartLibrary {
                 work,
                 activation,
@@ -938,6 +942,7 @@ impl<A: Actor> Executor<A> {
     fn build(&mut self, work: u64, activation: Activation) {
         let actor = activation.actor.clone();
         let hook_actor = actor.clone();
+        let epoch = activation.epoch;
         let slot = match self.local.slot(&actor) {
             Ok(slot) => slot,
             Err(error) => {
@@ -954,7 +959,7 @@ impl<A: Actor> Executor<A> {
         };
         let hook_slot = slot.clone();
         let hook = spawn::task(&self.handlers(), async move {
-            let built = run::activate::<A>(Ctx::hook(hook_actor, slot)).await;
+            let built = run::activate::<A>(Ctx::hook(hook_actor, epoch, slot)).await;
             (built, run::read_change(&hook_slot))
         });
         self.tasks.insert(work, hook.abort_handle());
@@ -982,7 +987,7 @@ impl<A: Actor> Executor<A> {
         });
     }
 
-    fn start(&mut self, work: u64, message: Message) {
+    fn start(&mut self, work: u64, epoch: u64, message: Message) {
         let actor = message.actor.clone();
         let failed = |error: String, to_core: &Sender<Msg<A>>| {
             Self::report(
@@ -1013,7 +1018,7 @@ impl<A: Actor> Executor<A> {
         // Taking the lock for `begin` may wait, so this happens on the handler's own thread.
         let handler = spawn::task(&self.handlers(), async move {
             slot.begin().map_err(Stopped::CouldNotBegin)?;
-            run::start(instance, body, Ctx::handler(name, slot))
+            run::start(instance, body, Ctx::handler(name, epoch, slot))
                 .await
                 .map_err(Stopped::Panicked)
         });
@@ -1054,7 +1059,7 @@ impl<A: Actor> Executor<A> {
     }
 
     /// A timer run. Its row is chosen inside its transaction on the handler's own thread.
-    fn start_timer(&mut self, work: u64, actor: &str, now_ms: u64) {
+    fn start_timer(&mut self, work: u64, actor: &str, epoch: u64, now_ms: u64) {
         let failed = |error: String, to_core: &Sender<Msg<A>>| {
             Self::report(
                 to_core,
@@ -1096,7 +1101,7 @@ impl<A: Actor> Executor<A> {
                     generation: row.generation,
                 });
             }
-            run::fire(instance, row, Ctx::handler(name, slot))
+            run::fire(instance, row, Ctx::handler(name, epoch, slot))
                 .await
                 .map(Firing::Ran)
                 .map_err(Stopped::Panicked)
