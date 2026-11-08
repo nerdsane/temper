@@ -322,225 +322,232 @@ def t304 : Term := (.app .and [t4, t301])
 def t305 : Term := (.app .gt [t3, (.int (1))])
 def t306 : Term := (.quant .forall_ [⟨"u", .int⟩] t305)
 def t307 : Term := (.app .and [t4, t306])
-def t308 : Term := (.quant .exists_ [⟨"u", .int⟩] t46)
-def t309 : Term := (.app .not [t47])
-def t310 : Term := (.app .gt [t102, (.int (0))])
-def t311 : Term := (.app .not [t310])
-def t312 : Term := (.app .not [t293])
-def t313 : Term := (.witness t293 0)
-def t314 : Term := (.witness t293 1)
-def t315 : Term := (.app .gt [t313, t314])
-def t316 : Term := (.app .not [t315])
-def t317 : Term := (.app .eq [t101, t3])
-def t318 : Term := (.quant .forall_ [⟨"v", .int⟩] t6)
-def t319 : Term := (.app .eq [t47, t318])
-def t320 : Term := (.app .and [t0, t47])
-def t321 : Term := (.app .and [t0, t318])
-def t322 : Term := (.app .eq [t320, t321])
-def t323 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"w", .int⟩] t42)
-def t324 : Term := (.var ⟨"t", .int⟩)
-def t325 : Term := (.app .gt [t5, t324])
-def t326 : Term := (.quant .forall_ [⟨"v", .int⟩, ⟨"t", .int⟩] t325)
-def t327 : Term := (.app .eq [t323, t326])
-def t328 : Term := (.quant .forall_ [⟨"w", .int⟩] t42)
-def t329 : Term := (.quant .exists_ [⟨"u", .int⟩] t328)
-def t330 : Term := (.app .gt [t5, t41])
-def t331 : Term := (.quant .forall_ [⟨"w", .int⟩] t330)
-def t332 : Term := (.quant .exists_ [⟨"v", .int⟩] t331)
-def t333 : Term := (.app .eq [t329, t332])
-def t334 : Term := (.quant .forall_ [⟨"u", .int⟩] t33)
-def t335 : Term := (.var ⟨"v", .bool⟩)
-def t336 : Term := (.app .not [t46])
-def t337 : Term := (.quant .forall_ [⟨"u", .int⟩] t336)
-def t338 : Term := (.app .not [t337])
-def t339 : Term := (.app .eq [t308, t338])
-def t340 : Term := (.app .eq [t308, t47])
-def t341 : Term := (.quant .exists_ [⟨"u", .int⟩] t336)
-def t342 : Term := (.app .not [t341])
-def t343 : Term := (.app .eq [t47, t342])
-def t344 : Term := (.app .eq [t32, t3])
+def t308 : Term := (.quant .forall_ [⟨"u", .int⟩] t33)
+def t309 : Term := (.app .and [t33, t308])
+def t310 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"v", .int⟩] t309)
+def t311 : Term := (.app .gt [t32, t17])
+def t312 : Term := (.quant .forall_ [⟨"u", .int⟩] t311)
+def t313 : Term := (.app .and [t71, t312])
+def t314 : Term := (.quant .forall_ [⟨"u", .int⟩] t71)
+def t315 : Term := (.app .and [t71, t314])
+def t316 : Term := (.quant .exists_ [⟨"u", .int⟩] t46)
+def t317 : Term := (.app .not [t47])
+def t318 : Term := (.app .gt [t102, (.int (0))])
+def t319 : Term := (.app .not [t318])
+def t320 : Term := (.app .not [t293])
+def t321 : Term := (.witness t293 0)
+def t322 : Term := (.witness t293 1)
+def t323 : Term := (.app .gt [t321, t322])
+def t324 : Term := (.app .not [t323])
+def t325 : Term := (.app .eq [t101, t3])
+def t326 : Term := (.quant .forall_ [⟨"v", .int⟩] t6)
+def t327 : Term := (.app .eq [t47, t326])
+def t328 : Term := (.app .and [t0, t47])
+def t329 : Term := (.app .and [t0, t326])
+def t330 : Term := (.app .eq [t328, t329])
+def t331 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"w", .int⟩] t42)
+def t332 : Term := (.var ⟨"t", .int⟩)
+def t333 : Term := (.app .gt [t5, t332])
+def t334 : Term := (.quant .forall_ [⟨"v", .int⟩, ⟨"t", .int⟩] t333)
+def t335 : Term := (.app .eq [t331, t334])
+def t336 : Term := (.quant .forall_ [⟨"w", .int⟩] t42)
+def t337 : Term := (.quant .exists_ [⟨"u", .int⟩] t336)
+def t338 : Term := (.app .gt [t5, t41])
+def t339 : Term := (.quant .forall_ [⟨"w", .int⟩] t338)
+def t340 : Term := (.quant .exists_ [⟨"v", .int⟩] t339)
+def t341 : Term := (.app .eq [t337, t340])
+def t342 : Term := (.var ⟨"v", .bool⟩)
+def t343 : Term := (.app .not [t46])
+def t344 : Term := (.quant .forall_ [⟨"u", .int⟩] t343)
 def t345 : Term := (.app .not [t344])
-def t346 : Term := (.app .or [t345, t46])
-def t347 : Term := (.quant .forall_ [⟨"u", .int⟩] t346)
-def t348 : Term := (.app .eq [t347, t4])
-def t349 : Term := (.app .or [t345, t46, t0])
-def t350 : Term := (.quant .forall_ [⟨"u", .int⟩] t349)
-def t351 : Term := (.app .or [t4, t0])
-def t352 : Term := (.app .eq [t350, t351])
-def t353 : Term := (.quant .forall_ [⟨"u", .int⟩] t345)
-def t354 : Term := (.app .eq [t353, .false_])
-def t355 : Term := (.app .or [t345])
-def t356 : Term := (.quant .forall_ [⟨"u", .int⟩] t355)
-def t357 : Term := (.app .eq [t356, .false_])
-def t358 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"v", .int⟩] t345)
-def t359 : Term := (.app .eq [t358, .false_])
-def t360 : Term := (.app .add [t32, (.int (1))])
-def t361 : Term := (.app .eq [t32, t360])
-def t362 : Term := (.app .not [t361])
-def t363 : Term := (.app .or [t362, t0])
-def t364 : Term := (.quant .forall_ [⟨"u", .int⟩] t363)
-def t365 : Term := (.app .eq [t364, t0])
-def t366 : Term := (.app .gt [t17, (.int (0))])
-def t367 : Term := (.app .eq [t347, t366])
-def t368 : Term := (.app .eq [t3, t32])
+def t346 : Term := (.app .eq [t316, t345])
+def t347 : Term := (.app .eq [t316, t47])
+def t348 : Term := (.quant .exists_ [⟨"u", .int⟩] t343)
+def t349 : Term := (.app .not [t348])
+def t350 : Term := (.app .eq [t47, t349])
+def t351 : Term := (.app .eq [t32, t3])
+def t352 : Term := (.app .not [t351])
+def t353 : Term := (.app .or [t352, t46])
+def t354 : Term := (.quant .forall_ [⟨"u", .int⟩] t353)
+def t355 : Term := (.app .eq [t354, t4])
+def t356 : Term := (.app .or [t352, t46, t0])
+def t357 : Term := (.quant .forall_ [⟨"u", .int⟩] t356)
+def t358 : Term := (.app .or [t4, t0])
+def t359 : Term := (.app .eq [t357, t358])
+def t360 : Term := (.quant .forall_ [⟨"u", .int⟩] t352)
+def t361 : Term := (.app .eq [t360, .false_])
+def t362 : Term := (.app .or [t352])
+def t363 : Term := (.quant .forall_ [⟨"u", .int⟩] t362)
+def t364 : Term := (.app .eq [t363, .false_])
+def t365 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"v", .int⟩] t352)
+def t366 : Term := (.app .eq [t365, .false_])
+def t367 : Term := (.app .add [t32, (.int (1))])
+def t368 : Term := (.app .eq [t32, t367])
 def t369 : Term := (.app .not [t368])
-def t370 : Term := (.app .or [t369, t46])
+def t370 : Term := (.app .or [t369, t0])
 def t371 : Term := (.quant .forall_ [⟨"u", .int⟩] t370)
-def t372 : Term := (.app .eq [t371, t4])
-def t373 : Term := (.app .and [t46, t0])
-def t374 : Term := (.quant .forall_ [⟨"u", .int⟩] t373)
-def t375 : Term := (.quant .forall_ [⟨"u", .int⟩] t0)
-def t376 : Term := (.app .and [t47, t375])
-def t377 : Term := (.app .eq [t374, t376])
-def t378 : Term := (.quant .exists_ [⟨"u", .int⟩] t373)
-def t379 : Term := (.quant .exists_ [⟨"u", .int⟩] t0)
-def t380 : Term := (.app .and [t308, t379])
-def t381 : Term := (.app .eq [t378, t380])
-def t382 : Term := (.app .eq [t375, t0])
-def t383 : Term := (.var ⟨"v", (.sort "Task")⟩)
-def t384 : Term := (.quant .exists_ [⟨"u", .int⟩, ⟨"v", (.sort "Task")⟩] t0)
-def t385 : Term := (.app .eq [t384, t0])
-def t386 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"v", .int⟩] t6)
-def t387 : Term := (.app .eq [t386, t318])
-def t388 : Term := (.quant .exists_ [⟨"u", .int⟩, ⟨"v", .int⟩, ⟨"w", .int⟩] t330)
-def t389 : Term := (.quant .exists_ [⟨"v", .int⟩, ⟨"w", .int⟩] t330)
-def t390 : Term := (.app .eq [t388, t389])
-def t391 : Term := (.app .eq [t47, t4])
-def t392 : Term := (.quant .exists_ [⟨"v", .int⟩] t6)
-def t393 : Term := (.app .eq [t386, t392])
-def t394 : Term := (.app (.isCtor "Status" "waiting") [t82])
-def t395 : Term := (.app (.isCtor "Status" "failed") [t82])
-def t396 : Term := (.app .or [t394, t85, t395])
-def t397 : Term := (.app (.symbol "h") [])
-def t398 : Term := (.app (.isCtor "Held" "held") [t397])
-def t399 : Term := (.app (.isCtor "Held" "none_held") [t397])
-def t400 : Term := (.app .or [t398, t399])
-def t401 : Term := (.app (.ctor "Status" "done") [t90])
-def t402 : Term := (.app .eq [t82, t401])
-def t403 : Term := (.app .eq [t85, t402])
-def t404 : Term := (.app .eq [t394, t89])
-def t405 : Term := (.app (.field "Status" "failed" 0) [t82])
-def t406 : Term := (.app (.field "Status" "failed" 1) [t82])
-def t407 : Term := (.app (.ctor "Status" "failed") [t405, t406])
-def t408 : Term := (.app .eq [t82, t407])
-def t409 : Term := (.app .eq [t395, t408])
-def t410 : Term := (.app (.field "Held" "held" 0) [t397])
-def t411 : Term := (.app (.ctor "Held" "held") [t410])
-def t412 : Term := (.app .eq [t397, t411])
-def t413 : Term := (.app .eq [t398, t412])
-def t414 : Term := (.app .eq [t85, t84])
-def t415 : Term := (.app (.field "Status" "done" 0) [t83])
-def t416 : Term := (.app .eq [t415, (.int (1))])
-def t417 : Term := (.app (.field "Status" "failed" 1) [t132])
-def t418 : Term := (.app .eq [t417, (.int (2))])
-def t419 : Term := (.app (.ctor "Held" "held") [t204])
-def t420 : Term := (.app (.field "Held" "held" 0) [t419])
-def t421 : Term := (.app .eq [t420, t204])
-def t422 : Term := (.app (.field "Status" "done" 0) [t132])
+def t372 : Term := (.app .eq [t371, t0])
+def t373 : Term := (.app .gt [t17, (.int (0))])
+def t374 : Term := (.app .eq [t354, t373])
+def t375 : Term := (.app .eq [t3, t32])
+def t376 : Term := (.app .not [t375])
+def t377 : Term := (.app .or [t376, t46])
+def t378 : Term := (.quant .forall_ [⟨"u", .int⟩] t377)
+def t379 : Term := (.app .eq [t378, t4])
+def t380 : Term := (.app .and [t46, t0])
+def t381 : Term := (.quant .forall_ [⟨"u", .int⟩] t380)
+def t382 : Term := (.quant .forall_ [⟨"u", .int⟩] t0)
+def t383 : Term := (.app .and [t47, t382])
+def t384 : Term := (.app .eq [t381, t383])
+def t385 : Term := (.quant .exists_ [⟨"u", .int⟩] t380)
+def t386 : Term := (.quant .exists_ [⟨"u", .int⟩] t0)
+def t387 : Term := (.app .and [t316, t386])
+def t388 : Term := (.app .eq [t385, t387])
+def t389 : Term := (.app .eq [t382, t0])
+def t390 : Term := (.var ⟨"v", (.sort "Task")⟩)
+def t391 : Term := (.quant .exists_ [⟨"u", .int⟩, ⟨"v", (.sort "Task")⟩] t0)
+def t392 : Term := (.app .eq [t391, t0])
+def t393 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"v", .int⟩] t6)
+def t394 : Term := (.app .eq [t393, t326])
+def t395 : Term := (.quant .exists_ [⟨"u", .int⟩, ⟨"v", .int⟩, ⟨"w", .int⟩] t338)
+def t396 : Term := (.quant .exists_ [⟨"v", .int⟩, ⟨"w", .int⟩] t338)
+def t397 : Term := (.app .eq [t395, t396])
+def t398 : Term := (.app .eq [t47, t4])
+def t399 : Term := (.quant .exists_ [⟨"v", .int⟩] t6)
+def t400 : Term := (.app .eq [t393, t399])
+def t401 : Term := (.app (.isCtor "Status" "waiting") [t82])
+def t402 : Term := (.app (.isCtor "Status" "failed") [t82])
+def t403 : Term := (.app .or [t401, t85, t402])
+def t404 : Term := (.app (.symbol "h") [])
+def t405 : Term := (.app (.isCtor "Held" "held") [t404])
+def t406 : Term := (.app (.isCtor "Held" "none_held") [t404])
+def t407 : Term := (.app .or [t405, t406])
+def t408 : Term := (.app (.ctor "Status" "done") [t90])
+def t409 : Term := (.app .eq [t82, t408])
+def t410 : Term := (.app .eq [t85, t409])
+def t411 : Term := (.app .eq [t401, t89])
+def t412 : Term := (.app (.field "Status" "failed" 0) [t82])
+def t413 : Term := (.app (.field "Status" "failed" 1) [t82])
+def t414 : Term := (.app (.ctor "Status" "failed") [t412, t413])
+def t415 : Term := (.app .eq [t82, t414])
+def t416 : Term := (.app .eq [t402, t415])
+def t417 : Term := (.app (.field "Held" "held" 0) [t404])
+def t418 : Term := (.app (.ctor "Held" "held") [t417])
+def t419 : Term := (.app .eq [t404, t418])
+def t420 : Term := (.app .eq [t405, t419])
+def t421 : Term := (.app .eq [t85, t84])
+def t422 : Term := (.app (.field "Status" "done" 0) [t83])
 def t423 : Term := (.app .eq [t422, (.int (1))])
-def t424 : Term := (.app .eq [t415, (.int (2))])
-def t425 : Term := (.app .eq [t90, (.int (1))])
-def t426 : Term := (.app .eq [t86, .true_])
-def t427 : Term := (.app (.isCtor "Status" "waiting") [t83])
-def t428 : Term := (.app .eq [t427, .false_])
-def t429 : Term := (.app .eq [t427, .true_])
-def t430 : Term := (.app .eq [t394, .false_])
-def t431 : Term := (.app (.ctor "Status" "failed") [t3, t17])
-def t432 : Term := (.app .eq [t431, t132])
-def t433 : Term := (.app .eq [t3, (.int (1))])
-def t434 : Term := (.app .eq [t17, (.int (2))])
-def t435 : Term := (.app .and [t433, t434])
-def t436 : Term := (.app .eq [t432, t435])
-def t437 : Term := (.app .eq [t95, t67])
-def t438 : Term := (.app .eq [t88, t88])
-def t439 : Term := (.app .eq [t438, .true_])
-def t440 : Term := (.app .store [t204, (.int (0)), (.int (1))])
-def t441 : Term := (.app (.ctor "Held" "held") [t440])
-def t442 : Term := (.app .eq [t419, t441])
-def t443 : Term := (.app .eq [t204, t440])
-def t444 : Term := (.app .eq [t442, t443])
-def t445 : Term := (.app .eq [t88, t83])
+def t424 : Term := (.app (.field "Status" "failed" 1) [t132])
+def t425 : Term := (.app .eq [t424, (.int (2))])
+def t426 : Term := (.app (.ctor "Held" "held") [t204])
+def t427 : Term := (.app (.field "Held" "held" 0) [t426])
+def t428 : Term := (.app .eq [t427, t204])
+def t429 : Term := (.app (.field "Status" "done" 0) [t132])
+def t430 : Term := (.app .eq [t429, (.int (1))])
+def t431 : Term := (.app .eq [t422, (.int (2))])
+def t432 : Term := (.app .eq [t90, (.int (1))])
+def t433 : Term := (.app .eq [t86, .true_])
+def t434 : Term := (.app (.isCtor "Status" "waiting") [t83])
+def t435 : Term := (.app .eq [t434, .false_])
+def t436 : Term := (.app .eq [t434, .true_])
+def t437 : Term := (.app .eq [t401, .false_])
+def t438 : Term := (.app (.ctor "Status" "failed") [t3, t17])
+def t439 : Term := (.app .eq [t438, t132])
+def t440 : Term := (.app .eq [t3, (.int (1))])
+def t441 : Term := (.app .eq [t17, (.int (2))])
+def t442 : Term := (.app .and [t440, t441])
+def t443 : Term := (.app .eq [t439, t442])
+def t444 : Term := (.app .eq [t95, t67])
+def t445 : Term := (.app .eq [t88, t88])
 def t446 : Term := (.app .eq [t445, .true_])
-def t447 : Term := (.app .eq [t95, t68])
-def t448 : Term := (.app .eq [t83, t131])
-def t449 : Term := (.app .eq [t448, .false_])
-def t450 : Term := (.app .eq [t88, t93])
-def t451 : Term := (.app .eq [t450, .false_])
-def t452 : Term := (.app .eq [t95, .false_])
-def t453 : Term := (.app .eq [t448, .true_])
-def t454 : Term := (.app .eq [t0, .true_])
-def t455 : Term := (.app .eq [t0, .false_])
-def t456 : Term := (.app .or [t0, t48])
-def t457 : Term := (.app .eq [t3, t3])
-def t458 : Term := (.app .eq [t204, t204])
-def t459 : Term := (.app .eq [t1, t0])
-def t460 : Term := (.app .and [t48, t60])
-def t461 : Term := (.app .eq [t59, t460])
-def t462 : Term := (.app .or [t49, t0])
-def t463 : Term := (.app .or [t0, t1, t49, t0])
-def t464 : Term := (.app .not [t463])
-def t465 : Term := (.app .or [t1, t49, t0])
-def t466 : Term := (.app .not [t465])
-def t467 : Term := (.app .and [t48, t466])
-def t468 : Term := (.app .eq [t464, t467])
-def t469 : Term := (.app .eq [t61, t62])
-def t470 : Term := (.app .or [t39, t49])
-def t471 : Term := (.app .or [t0, t49])
-def t472 : Term := (.app .and [t471, t57])
-def t473 : Term := (.app .eq [t470, t472])
-def t474 : Term := (.app .implies [t2, t49])
-def t475 : Term := (.app .implies [t0, t49])
-def t476 : Term := (.app .and [t475, t114])
-def t477 : Term := (.app .eq [t474, t476])
-def t478 : Term := (.app .store [t204, t3, t17])
-def t479 : Term := (.app .select [t478, t3])
-def t480 : Term := (.app .eq [t479, t17])
-def t481 : Term := (.app .select [t204, t3])
-def t482 : Term := (.app .store [t204, t3, t481])
-def t483 : Term := (.app .eq [t482, t204])
-def t484 : Term := (.app .store [t478, t3, t25])
-def t485 : Term := (.app .store [t204, t3, t25])
-def t486 : Term := (.app .eq [t484, t485])
-def t487 : Term := (.app .store [t204, t25, t17])
-def t488 : Term := (.app .select [t487, t3])
-def t489 : Term := (.app .ite [t73, t17, t481])
-def t490 : Term := (.app .eq [t488, t489])
-def t491 : Term := (.app .select [t485, t17])
-def t492 : Term := (.app .select [t204, t17])
+def t447 : Term := (.app .store [t204, (.int (0)), (.int (1))])
+def t448 : Term := (.app (.ctor "Held" "held") [t447])
+def t449 : Term := (.app .eq [t426, t448])
+def t450 : Term := (.app .eq [t204, t447])
+def t451 : Term := (.app .eq [t449, t450])
+def t452 : Term := (.app .eq [t88, t83])
+def t453 : Term := (.app .eq [t452, .true_])
+def t454 : Term := (.app .eq [t95, t68])
+def t455 : Term := (.app .eq [t83, t131])
+def t456 : Term := (.app .eq [t455, .false_])
+def t457 : Term := (.app .eq [t88, t93])
+def t458 : Term := (.app .eq [t457, .false_])
+def t459 : Term := (.app .eq [t95, .false_])
+def t460 : Term := (.app .eq [t455, .true_])
+def t461 : Term := (.app .eq [t0, .true_])
+def t462 : Term := (.app .eq [t0, .false_])
+def t463 : Term := (.app .or [t0, t48])
+def t464 : Term := (.app .eq [t3, t3])
+def t465 : Term := (.app .eq [t204, t204])
+def t466 : Term := (.app .eq [t1, t0])
+def t467 : Term := (.app .and [t48, t60])
+def t468 : Term := (.app .eq [t59, t467])
+def t469 : Term := (.app .or [t49, t0])
+def t470 : Term := (.app .or [t0, t1, t49, t0])
+def t471 : Term := (.app .not [t470])
+def t472 : Term := (.app .or [t1, t49, t0])
+def t473 : Term := (.app .not [t472])
+def t474 : Term := (.app .and [t48, t473])
+def t475 : Term := (.app .eq [t471, t474])
+def t476 : Term := (.app .eq [t61, t62])
+def t477 : Term := (.app .or [t39, t49])
+def t478 : Term := (.app .or [t0, t49])
+def t479 : Term := (.app .and [t478, t57])
+def t480 : Term := (.app .eq [t477, t479])
+def t481 : Term := (.app .implies [t2, t49])
+def t482 : Term := (.app .implies [t0, t49])
+def t483 : Term := (.app .and [t482, t114])
+def t484 : Term := (.app .eq [t481, t483])
+def t485 : Term := (.app .store [t204, t3, t17])
+def t486 : Term := (.app .select [t485, t3])
+def t487 : Term := (.app .eq [t486, t17])
+def t488 : Term := (.app .select [t204, t3])
+def t489 : Term := (.app .store [t204, t3, t488])
+def t490 : Term := (.app .eq [t489, t204])
+def t491 : Term := (.app .store [t485, t3, t25])
+def t492 : Term := (.app .store [t204, t3, t25])
 def t493 : Term := (.app .eq [t491, t492])
-def t494 : Term := (.app .not [t212])
-def t495 : Term := (.app .eq [t29, t494])
-def t496 : Term := (.app .eq [t17, t17])
-def t497 : Term := (.app .add [(.int (1)), .true_])
-def t498 : Term := (.app .and [])
-def t499 : Term := (.app .or [])
-def t500 : Term := (.app .add [])
-def t501 : Term := (.app .mul [])
-def t502 : Term := (.app .distinct [(.int (1))])
-def t503 : Term := (.quant .forall_ [] t0)
-def t504 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"u", .int⟩] t0)
-def t505 : Term := (.quant .forall_ [⟨"u", .int⟩] (.int (1)))
-def t506 : Term := (.witness t308 0)
-def t507 : Term := (.witness t47 1)
-def t508 : Term := (.witness t43 0)
-def t509 : Term := (.app (.isCtor "Status" "done") [t3])
-def t510 : Term := (.app (.field "Status" "done" 0) [t3])
-def t511 : Term := (.app (.symbol "f") [t0])
-def t512 : Term := (.app (.symbol "f") [t3, t3])
-def t513 : Term := (.app .select [t3, (.int (1))])
-def t514 : Term := (.app .select [t204, t0])
-def t515 : Term := (.app .store [t204, (.int (1)), t0])
-def t516 : Term := (.app .ite [(.int (1)), t3, t17])
-def t517 : Term := (.app .ite [t0, t3, t1])
-def t518 : Term := (.app .eq [t3, t0])
-def t519 : Term := (.var ⟨"u", (.map (.map .int .int) .int)⟩)
-def t520 : Term := (.var ⟨"u", (.map (.data "Held") .int)⟩)
-def t521 : Term := (.quant .forall_ [⟨"u", (.map (.data "Held") .int)⟩] .true_)
-def t522 : Term := (.var ⟨"u", (.map (.sort "Task") .int)⟩)
-def t523 : Term := (.app .purify [t102])
-def t524 : Term := (.app .add [t102, t523])
-def t525 : Term := (.app .add [(.int (1))])
-def t526 : Term := (.app .mul [(.int (2))])
+def t494 : Term := (.app .store [t204, t25, t17])
+def t495 : Term := (.app .select [t494, t3])
+def t496 : Term := (.app .ite [t73, t17, t488])
+def t497 : Term := (.app .eq [t495, t496])
+def t498 : Term := (.app .select [t492, t17])
+def t499 : Term := (.app .select [t204, t17])
+def t500 : Term := (.app .eq [t498, t499])
+def t501 : Term := (.app .not [t212])
+def t502 : Term := (.app .eq [t29, t501])
+def t503 : Term := (.app .eq [t17, t17])
+def t504 : Term := (.app .add [(.int (1)), .true_])
+def t505 : Term := (.app .and [])
+def t506 : Term := (.app .or [])
+def t507 : Term := (.app .add [])
+def t508 : Term := (.app .mul [])
+def t509 : Term := (.app .distinct [(.int (1))])
+def t510 : Term := (.quant .forall_ [] t0)
+def t511 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"u", .int⟩] t0)
+def t512 : Term := (.quant .forall_ [⟨"u", .int⟩] (.int (1)))
+def t513 : Term := (.witness t316 0)
+def t514 : Term := (.witness t47 1)
+def t515 : Term := (.witness t43 0)
+def t516 : Term := (.app (.isCtor "Status" "done") [t3])
+def t517 : Term := (.app (.field "Status" "done" 0) [t3])
+def t518 : Term := (.app (.symbol "f") [t0])
+def t519 : Term := (.app (.symbol "f") [t3, t3])
+def t520 : Term := (.app .select [t3, (.int (1))])
+def t521 : Term := (.app .select [t204, t0])
+def t522 : Term := (.app .store [t204, (.int (1)), t0])
+def t523 : Term := (.app .ite [(.int (1)), t3, t17])
+def t524 : Term := (.app .ite [t0, t3, t1])
+def t525 : Term := (.app .eq [t3, t0])
+def t526 : Term := (.var ⟨"u", (.map (.map .int .int) .int)⟩)
+def t527 : Term := (.var ⟨"u", (.map (.data "Held") .int)⟩)
+def t528 : Term := (.quant .forall_ [⟨"u", (.map (.data "Held") .int)⟩] .true_)
+def t529 : Term := (.var ⟨"u", (.map (.sort "Task") .int)⟩)
+def t530 : Term := (.app .purify [t102])
+def t531 : Term := (.app .add [t102, t530])
+def t532 : Term := (.app .add [(.int (1))])
+def t533 : Term := (.app .mul [(.int (2))])
 def facts : List Term := [t2, t4, t10]
 
 theorem isQuestion_steps : isQuestion signature facts = true := by decide +kernel
@@ -1610,6 +1617,18 @@ example : firstRefused signature [] facts {} [
   .step .instantiate [0] [(.list [t3])] (some t307)] = some 1 := by
   decide +kernel
 
+/-- ok: (suppose @f (forall ((u Int) (v Int)) (and (> u v) (forall ((u Int)) (> u v))))) (step @s instantiate (@f) ((list x y)) (and (> x y) (forall ((u Int)) (> u y)))) -/
+example : firstRefused signature [] facts {} [
+  .suppose t310,
+  .step .instantiate [0] [(.list [t3, t17])] (some t313)] = none := by
+  decide +kernel
+
+/-- no: (suppose @f (forall ((u Int) (v Int)) (and (> u v) (forall ((u Int)) (> u v))))) (step @s instantiate (@f) ((list x y)) (and (> x y) (forall ((u Int)) (> x y)))) -/
+example : firstRefused signature [] facts {} [
+  .suppose t310,
+  .step .instantiate [0] [(.list [t3, t17])] (some t315)] = some 1 := by
+  decide +kernel
+
 /-- no: (suppose @f (forall ((u Int) (v Int)) (> u v))) (step @s instantiate (@f) ((list x))) -/
 example : firstRefused signature [] facts {} [
   .suppose t293,
@@ -1630,7 +1649,7 @@ example : firstRefused signature [] facts {} [
 
 /-- no: (suppose @f (exists ((u Int)) (> u 0))) (step @s instantiate (@f) ((list x))) -/
 example : firstRefused signature [] facts {} [
-  .suppose t308,
+  .suppose t316,
   .step .instantiate [0] [(.list [t3])] none] = some 1 := by
   decide +kernel
 
@@ -1642,14 +1661,14 @@ example : firstRefused signature [] facts {} [
 
 /-- ok: (suppose @f (not (forall ((u Int)) (> u 0)))) (step @s skolemize (@f) () (not (> (witness (forall ((u Int)) (> u 0)) 0) 0))) -/
 example : firstRefused signature [] facts {} [
-  .suppose t309,
-  .step .skolemize [0] [] (some t311)] = none := by
+  .suppose t317,
+  .step .skolemize [0] [] (some t319)] = none := by
   decide +kernel
 
 /-- ok: (suppose @f (not (forall ((u Int) (v Int)) (> u v)))) (step @s skolemize (@f) () (not (> (witness (forall ((u Int) (v Int)) (> u v)) 0) (witness (forall ((u Int) (v Int)) (> u v)) 1)))) -/
 example : firstRefused signature [] facts {} [
-  .suppose t312,
-  .step .skolemize [0] [] (some t316)] = none := by
+  .suppose t320,
+  .step .skolemize [0] [] (some t324)] = none := by
   decide +kernel
 
 /-- no: (suppose @f (forall ((u Int)) (> u 0))) (step @s skolemize (@f) ()) -/
@@ -1660,7 +1679,7 @@ example : firstRefused signature [] facts {} [
 
 /-- ok: (step @s skolem_intro () ((purify x)) (= (purify x) x)) -/
 example : firstRefused signature [] facts {} [
-  .step .skolemIntro [] [t101] (some t317)] = none := by
+  .step .skolemIntro [] [t101] (some t325)] = none := by
   decide +kernel
 
 /-- no: (step @s skolem_intro () (x)) -/
@@ -1670,22 +1689,22 @@ example : firstRefused signature [] facts {} [
 
 /-- ok: (step @s alpha_equiv () ((forall ((u Int)) (> u 0)) (list (var u Int)) (list (var v Int))) (= (forall ((u Int)) (> u 0)) (forall ((v Int)) (> v 0)))) -/
 example : firstRefused signature [] facts {} [
-  .step .alphaEquiv [] [t47, (.list [t32]), (.list [t5])] (some t319)] = none := by
+  .step .alphaEquiv [] [t47, (.list [t32]), (.list [t5])] (some t327)] = none := by
   decide +kernel
 
 /-- ok: (step @s alpha_equiv () ((and p (forall ((u Int)) (> u 0))) (list (var u Int)) (list (var v Int))) (= (and p (forall ((u Int)) (> u 0))) (and p (forall ((v Int)) (> v 0))))) -/
 example : firstRefused signature [] facts {} [
-  .step .alphaEquiv [] [t320, (.list [t32]), (.list [t5])] (some t322)] = none := by
+  .step .alphaEquiv [] [t328, (.list [t32]), (.list [t5])] (some t330)] = none := by
   decide +kernel
 
 /-- ok: (step @s alpha_equiv () ((forall ((u Int) (w Int)) (> u w)) (list (var u Int) (var w Int)) (list (var v Int) (var t Int))) (= (forall ((u Int) (w Int)) (> u w)) (forall ((v Int) (t Int)) (> v t)))) -/
 example : firstRefused signature [] facts {} [
-  .step .alphaEquiv [] [t323, (.list [t32, t41]), (.list [t5, t324])] (some t327)] = none := by
+  .step .alphaEquiv [] [t331, (.list [t32, t41]), (.list [t5, t332])] (some t335)] = none := by
   decide +kernel
 
 /-- ok: (step @s alpha_equiv () ((exists ((u Int)) (forall ((w Int)) (> u w))) (list (var u Int)) (list (var v Int))) (= (exists ((u Int)) (forall ((w Int)) (> u w))) (exists ((v Int)) (forall ((w Int)) (> v w))))) -/
 example : firstRefused signature [] facts {} [
-  .step .alphaEquiv [] [t329, (.list [t32]), (.list [t5])] (some t333)] = none := by
+  .step .alphaEquiv [] [t337, (.list [t32]), (.list [t5])] (some t341)] = none := by
   decide +kernel
 
 /-- no: (step @s alpha_equiv () ((forall ((u Int)) (forall ((v Int)) (> u v))) (list (var u Int)) (list (var v Int)))) -/
@@ -1700,17 +1719,17 @@ example : firstRefused signature [] facts {} [
 
 /-- no: (step @s alpha_equiv () ((forall ((u Int)) (> u (var v Int))) (list (var u Int)) (list (var v Int)))) -/
 example : firstRefused signature [] facts {} [
-  .step .alphaEquiv [] [t334, (.list [t32]), (.list [t5])] none] = some 0 := by
+  .step .alphaEquiv [] [t308, (.list [t32]), (.list [t5])] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s alpha_equiv () ((forall ((u Int)) (> u 0)) (list (var u Int)) (list (var v Bool)))) -/
 example : firstRefused signature [] facts {} [
-  .step .alphaEquiv [] [t47, (.list [t32]), (.list [t335])] none] = some 0 := by
+  .step .alphaEquiv [] [t47, (.list [t32]), (.list [t342])] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s alpha_equiv () ((forall ((u Int) (w Int)) (> u w)) (list (var u Int) (var w Int)) (list (var v Int) (var v Int)))) -/
 example : firstRefused signature [] facts {} [
-  .step .alphaEquiv [] [t323, (.list [t32, t41]), (.list [t5, t5])] none] = some 0 := by
+  .step .alphaEquiv [] [t331, (.list [t32, t41]), (.list [t5, t5])] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s alpha_equiv () ((forall ((u Int)) (> u 0)) (list x) (list (var v Int)))) -/
@@ -1720,72 +1739,72 @@ example : firstRefused signature [] facts {} [
 
 /-- no: (step @s alpha_equiv () ((forall ((u Int)) (> u 0)) (list (var u Int) (var u Int)) (list (var v Int) (var t Int)))) -/
 example : firstRefused signature [] facts {} [
-  .step .alphaEquiv [] [t47, (.list [t32, t32]), (.list [t5, t324])] none] = some 0 := by
+  .step .alphaEquiv [] [t47, (.list [t32, t32]), (.list [t5, t332])] none] = some 0 := by
   decide +kernel
 
 /-- ok: (step @s exists-elim () ((= (exists ((u Int)) (> u 0)) (not (forall ((u Int)) (not (> u 0))))))) -/
 example : firstRefused signature [] facts {} [
-  .step .existsElim [] [t339] none] = none := by
+  .step .existsElim [] [t346] none] = none := by
   decide +kernel
 
 /-- no: (step @s exists-elim () ((= (exists ((u Int)) (> u 0)) (forall ((u Int)) (> u 0))))) -/
 example : firstRefused signature [] facts {} [
-  .step .existsElim [] [t340] none] = some 0 := by
+  .step .existsElim [] [t347] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s exists-elim () ((= (forall ((u Int)) (> u 0)) (not (exists ((u Int)) (not (> u 0))))))) -/
 example : firstRefused signature [] facts {} [
-  .step .existsElim [] [t343] none] = some 0 := by
+  .step .existsElim [] [t350] none] = some 0 := by
   decide +kernel
 
 /-- ok: (step @s quant-var-elim-eq () ((= (forall ((u Int)) (or (not (= u x)) (> u 0))) (> x 0)))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantVarElimEq [] [t348] none] = none := by
+  .step .quantVarElimEq [] [t355] none] = none := by
   decide +kernel
 
 /-- ok: (step @s quant-var-elim-eq () ((= (forall ((u Int)) (or (not (= u x)) (> u 0) p)) (or (> x 0) p)))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantVarElimEq [] [t352] none] = none := by
+  .step .quantVarElimEq [] [t359] none] = none := by
   decide +kernel
 
 /-- ok: (step @s quant-var-elim-eq () ((= (forall ((u Int)) (not (= u x))) false))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantVarElimEq [] [t354] none] = none := by
+  .step .quantVarElimEq [] [t361] none] = none := by
   decide +kernel
 
 /-- ok: (step @s quant-var-elim-eq () ((= (forall ((u Int)) (or (not (= u x))))  false))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantVarElimEq [] [t357] none] = none := by
+  .step .quantVarElimEq [] [t364] none] = none := by
   decide +kernel
 
 /-- no: (step @s quant-var-elim-eq () ((= (forall ((u Int) (v Int)) (not (= u x))) false))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantVarElimEq [] [t359] none] = some 0 := by
+  .step .quantVarElimEq [] [t366] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s quant-var-elim-eq () ((= (forall ((u Int)) (or (not (= u (+ u 1))) p)) p))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantVarElimEq [] [t365] none] = some 0 := by
+  .step .quantVarElimEq [] [t372] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s quant-var-elim-eq () ((= (forall ((u Int)) (or (not (= u x)) (> u 0))) (> y 0)))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantVarElimEq [] [t367] none] = some 0 := by
+  .step .quantVarElimEq [] [t374] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s quant-var-elim-eq () ((= (forall ((u Int)) (or (not (= x u)) (> u 0))) (> x 0)))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantVarElimEq [] [t372] none] = some 0 := by
+  .step .quantVarElimEq [] [t379] none] = some 0 := by
   decide +kernel
 
 /-- ok: (step @s quant-miniscope-and () ((= (forall ((u Int)) (and (> u 0) p)) (and (forall ((u Int)) (> u 0)) (forall ((u Int)) p))))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantMiniscopeAnd [] [t377] none] = none := by
+  .step .quantMiniscopeAnd [] [t384] none] = none := by
   decide +kernel
 
 /-- no: (step @s quant-miniscope-and () ((= (exists ((u Int)) (and (> u 0) p)) (and (exists ((u Int)) (> u 0)) (exists ((u Int)) p))))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantMiniscopeAnd [] [t381] none] = some 0 := by
+  .step .quantMiniscopeAnd [] [t388] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s quant-miniscope-and () ((= (forall ((u Int)) (> u 0)) (forall ((u Int)) (> u 0))))) -/
@@ -1795,22 +1814,22 @@ example : firstRefused signature [] facts {} [
 
 /-- ok: (step @s quant-unused-vars () ((= (forall ((u Int)) p) p))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantUnusedVars [] [t382] none] = none := by
+  .step .quantUnusedVars [] [t389] none] = none := by
   decide +kernel
 
 /-- ok: (step @s quant-unused-vars () ((= (exists ((u Int) (v Task)) p) p))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantUnusedVars [] [t385] none] = none := by
+  .step .quantUnusedVars [] [t392] none] = none := by
   decide +kernel
 
 /-- ok: (step @s quant-unused-vars () ((= (forall ((u Int) (v Int)) (> v 0)) (forall ((v Int)) (> v 0))))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantUnusedVars [] [t387] none] = none := by
+  .step .quantUnusedVars [] [t394] none] = none := by
   decide +kernel
 
 /-- ok: (step @s quant-unused-vars () ((= (exists ((u Int) (v Int) (w Int)) (> v w)) (exists ((v Int) (w Int)) (> v w))))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantUnusedVars [] [t390] none] = none := by
+  .step .quantUnusedVars [] [t397] none] = none := by
   decide +kernel
 
 /-- ok: (step @s quant-unused-vars () ((= (forall ((u Int)) (> u 0)) (forall ((u Int)) (> u 0))))) -/
@@ -1820,22 +1839,22 @@ example : firstRefused signature [] facts {} [
 
 /-- no: (step @s quant-unused-vars () ((= (forall ((u Int)) (> u 0)) (> x 0)))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantUnusedVars [] [t391] none] = some 0 := by
+  .step .quantUnusedVars [] [t398] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s quant-unused-vars () ((= (forall ((u Int) (v Int)) (> v 0)) (exists ((v Int)) (> v 0))))) -/
 example : firstRefused signature [] facts {} [
-  .step .quantUnusedVars [] [t393] none] = some 0 := by
+  .step .quantUnusedVars [] [t400] none] = some 0 := by
   decide +kernel
 
 /-- ok: (step @s dt_split () (s) (or (is waiting s) (is done s) (is failed s))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtSplit [] [t82] (some t396)] = none := by
+  .step .dtSplit [] [t82] (some t403)] = none := by
   decide +kernel
 
 /-- ok: (step @s dt_split () (h) (or (is held h) (is none_held h))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtSplit [] [t397] (some t400)] = none := by
+  .step .dtSplit [] [t404] (some t407)] = none := by
   decide +kernel
 
 /-- no: (step @s dt_split () (x)) -/
@@ -1845,138 +1864,138 @@ example : firstRefused signature [] facts {} [
 
 /-- ok: (step @s dt-inst () ((= (is done s) (= s (done (at s)))))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtInst [] [t403] none] = none := by
+  .step .dtInst [] [t410] none] = none := by
   decide +kernel
 
 /-- ok: (step @s dt-inst () ((= (is waiting s) (= s waiting)))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtInst [] [t404] none] = none := by
+  .step .dtInst [] [t411] none] = none := by
   decide +kernel
 
 /-- ok: (step @s dt-inst () ((= (is failed s) (= s (failed (why s) (tries s)))))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtInst [] [t409] none] = none := by
+  .step .dtInst [] [t416] none] = none := by
   decide +kernel
 
 /-- ok: (step @s dt-inst () ((= (is held h) (= h (held (entries h)))))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtInst [] [t413] none] = none := by
+  .step .dtInst [] [t420] none] = none := by
   decide +kernel
 
 /-- no: (step @s dt-inst () ((= (is done s) (= s (done 1))))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtInst [] [t414] none] = some 0 := by
+  .step .dtInst [] [t421] none] = some 0 := by
   decide +kernel
 
 /-- ok: (step @s dt-collapse-selector () ((= (at (done 1)) 1))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtCollapseSelector [] [t416] none] = none := by
+  .step .dtCollapseSelector [] [t423] none] = none := by
   decide +kernel
 
 /-- ok: (step @s dt-collapse-selector () ((= (tries (failed 1 2)) 2))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtCollapseSelector [] [t418] none] = none := by
+  .step .dtCollapseSelector [] [t425] none] = none := by
   decide +kernel
 
 /-- ok: (step @s dt-collapse-selector () ((= (entries (held a)) a))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtCollapseSelector [] [t421] none] = none := by
+  .step .dtCollapseSelector [] [t428] none] = none := by
   decide +kernel
 
 /-- no: (step @s dt-collapse-selector () ((= (at (failed 1 2)) 1))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtCollapseSelector [] [t423] none] = some 0 := by
+  .step .dtCollapseSelector [] [t430] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s dt-collapse-selector () ((= (at (done 1)) 2))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtCollapseSelector [] [t424] none] = some 0 := by
+  .step .dtCollapseSelector [] [t431] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s dt-collapse-selector () ((= (at s) 1))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtCollapseSelector [] [t425] none] = some 0 := by
+  .step .dtCollapseSelector [] [t432] none] = some 0 := by
   decide +kernel
 
 /-- ok: (step @s dt-collapse-tester () ((= (is done (done 1)) true))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtCollapseTester [] [t426] none] = none := by
+  .step .dtCollapseTester [] [t433] none] = none := by
   decide +kernel
 
 /-- ok: (step @s dt-collapse-tester () ((= (is waiting (done 1)) false))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtCollapseTester [] [t428] none] = none := by
+  .step .dtCollapseTester [] [t435] none] = none := by
   decide +kernel
 
 /-- no: (step @s dt-collapse-tester () ((= (is waiting (done 1)) true))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtCollapseTester [] [t429] none] = some 0 := by
+  .step .dtCollapseTester [] [t436] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s dt-collapse-tester () ((= (is waiting s) false))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtCollapseTester [] [t430] none] = some 0 := by
+  .step .dtCollapseTester [] [t437] none] = some 0 := by
   decide +kernel
 
 /-- ok: (step @s dt-cons-eq () ((= (= (failed x y) (failed 1 2)) (and (= x 1) (= y 2))))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtConsEq [] [t436] none] = none := by
+  .step .dtConsEq [] [t443] none] = none := by
   decide +kernel
 
 /-- ok: (step @s dt-cons-eq () ((= (= (done x) (done y)) (= x y)))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtConsEq [] [t437] none] = none := by
+  .step .dtConsEq [] [t444] none] = none := by
   decide +kernel
 
 /-- ok: (step @s dt-cons-eq () ((= (= waiting waiting) true))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtConsEq [] [t439] none] = none := by
+  .step .dtConsEq [] [t446] none] = none := by
   decide +kernel
 
 /-- ok: (step @s dt-cons-eq () ((= (= (held a) (held (store a 0 1))) (= a (store a 0 1))))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtConsEq [] [t444] none] = none := by
+  .step .dtConsEq [] [t451] none] = none := by
   decide +kernel
 
 /-- no: (step @s dt-cons-eq () ((= (= waiting (done 1)) true))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtConsEq [] [t446] none] = some 0 := by
+  .step .dtConsEq [] [t453] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s dt-cons-eq () ((= (= (done x) (done y)) (= y x)))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtConsEq [] [t447] none] = some 0 := by
+  .step .dtConsEq [] [t454] none] = some 0 := by
   decide +kernel
 
 /-- ok: (step @s dt-cons-eq-clash () ((= (= (done 1) (done 2)) false))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtConsEqClash [] [t449] none] = none := by
+  .step .dtConsEqClash [] [t456] none] = none := by
   decide +kernel
 
 /-- ok: (step @s dt-cons-eq-clash () ((= (= waiting (done x)) false))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtConsEqClash [] [t451] none] = none := by
+  .step .dtConsEqClash [] [t458] none] = none := by
   decide +kernel
 
 /-- no: (step @s dt-cons-eq-clash () ((= (= (done x) (done y)) false))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtConsEqClash [] [t452] none] = some 0 := by
+  .step .dtConsEqClash [] [t459] none] = some 0 := by
   decide +kernel
 
 /-- no: (step @s dt-cons-eq-clash () ((= (= (done 1) (done 2)) true))) -/
 example : firstRefused signature [] facts {} [
-  .step .dtConsEqClash [] [t453] none] = some 0 := by
+  .step .dtConsEqClash [] [t460] none] = some 0 := by
   decide +kernel
 
 /-- ok: (suppose @p (= p true)) (step @s true_elim (@p) () p) -/
 example : firstRefused signature [] facts {} [
-  .suppose t454,
+  .suppose t461,
   .step .trueElim [0] [] (some t0)] = none := by
   decide +kernel
 
 /-- no: (suppose @p (= p false)) (step @s true_elim (@p) ()) -/
 example : firstRefused signature [] facts {} [
-  .suppose t455,
+  .suppose t462,
   .step .trueElim [0] [] none] = some 1 := by
   decide +kernel
 
@@ -1988,19 +2007,19 @@ example : firstRefused signature [] facts {} [
 
 /-- ok: (suppose @p (= p false)) (step @s false_elim (@p) () (not p)) -/
 example : firstRefused signature [] facts {} [
-  .suppose t455,
+  .suppose t462,
   .step .falseElim [0] [] (some t48)] = none := by
   decide +kernel
 
 /-- no: (suppose @p (= p true)) (step @s false_elim (@p) ()) -/
 example : firstRefused signature [] facts {} [
-  .suppose t454,
+  .suppose t461,
   .step .falseElim [0] [] none] = some 1 := by
   decide +kernel
 
 /-- ok: (step @s split () (p) (or p (not p))) -/
 example : firstRefused signature [] facts {} [
-  .step .split [] [t0] (some t456)] = none := by
+  .step .split [] [t0] (some t463)] = none := by
   decide +kernel
 
 /-- no: (step @s split () (x)) -/
@@ -2020,12 +2039,12 @@ example : firstRefused signature [] facts {} [
 
 /-- ok: (step @s refl () (x) (= x x)) -/
 example : firstRefused signature [] facts {} [
-  .step .refl [] [t3] (some t457)] = none := by
+  .step .refl [] [t3] (some t464)] = none := by
   decide +kernel
 
 /-- ok: (step @s refl () (a) (= a a)) -/
 example : firstRefused signature [] facts {} [
-  .step .refl [] [t204] (some t458)] = none := by
+  .step .refl [] [t204] (some t465)] = none := by
   decide +kernel
 
 /-- ok: (suppose @p p) (suppose @e (= p q)) (step @s eq_resolve (@p @e) () q) -/
@@ -2038,7 +2057,7 @@ example : firstRefused signature [] facts {} [
 /-- no: (suppose @p p) (suppose @e (= q p)) (step @s eq_resolve (@p @e) ()) -/
 example : firstRefused signature [] facts {} [
   .suppose t0,
-  .suppose t459,
+  .suppose t466,
   .step .eqResolve [0, 1] [] none] = some 2 := by
   decide +kernel
 
@@ -2050,12 +2069,12 @@ example : firstRefused signature [] facts {} [
 
 /-- ok: (step @s bool-or-de-morgan () (p q false) (= (not (or p q)) (and (not p) (not q)))) -/
 example : firstRefused signature [] facts {} [
-  .step .boolOrDeMorgan [] [t0, t1, .false_] (some t461)] = none := by
+  .step .boolOrDeMorgan [] [t0, t1, .false_] (some t468)] = none := by
   decide +kernel
 
 /-- ok: (step @s bool-or-de-morgan () (p q (or r p)) (= (not (or p q r p)) (and (not p) (not (or q r p))))) -/
 example : firstRefused signature [] facts {} [
-  .step .boolOrDeMorgan [] [t0, t1, t462] (some t468)] = none := by
+  .step .boolOrDeMorgan [] [t0, t1, t469] (some t475)] = none := by
   decide +kernel
 
 /-- no: (step @s bool-or-de-morgan () (p q r)) -/
@@ -2065,7 +2084,7 @@ example : firstRefused signature [] facts {} [
 
 /-- ok: (step @s bool-and-de-morgan () (p q true) (= (not (and p q)) (or (not p) (not q)))) -/
 example : firstRefused signature [] facts {} [
-  .step .boolAndDeMorgan [] [t0, t1, .true_] (some t469)] = none := by
+  .step .boolAndDeMorgan [] [t0, t1, .true_] (some t476)] = none := by
   decide +kernel
 
 /-- no: (step @s bool-and-de-morgan () (p q false)) -/
@@ -2075,17 +2094,17 @@ example : firstRefused signature [] facts {} [
 
 /-- ok: (step @s bool-or-and-distrib () (p q true r false) (= (or (and p q) r) (and (or p r) (or q r)))) -/
 example : firstRefused signature [] facts {} [
-  .step .boolOrAndDistrib [] [t0, t1, .true_, t49, .false_] (some t473)] = none := by
+  .step .boolOrAndDistrib [] [t0, t1, .true_, t49, .false_] (some t480)] = none := by
   decide +kernel
 
 /-- ok: (step @s bool-implies-or-distrib () (p q false r) (= (=> (or p q) r) (and (=> p r) (=> q r)))) -/
 example : firstRefused signature [] facts {} [
-  .step .boolImpliesOrDistrib [] [t0, t1, .false_, t49] (some t477)] = none := by
+  .step .boolImpliesOrDistrib [] [t0, t1, .false_, t49] (some t484)] = none := by
   decide +kernel
 
 /-- ok: (step @s array-read-over-write () (a x y) (= (select (store a x y) x) y)) -/
 example : firstRefused signature [] facts {} [
-  .step .arrayReadOverWrite [] [t204, t3, t17] (some t480)] = none := by
+  .step .arrayReadOverWrite [] [t204, t3, t17] (some t487)] = none := by
   decide +kernel
 
 /-- no: (step @s array-read-over-write () (x x y)) -/
@@ -2095,34 +2114,34 @@ example : firstRefused signature [] facts {} [
 
 /-- ok: (step @s array-store-self () (a x) (= (store a x (select a x)) a)) -/
 example : firstRefused signature [] facts {} [
-  .step .arrayStoreSelf [] [t204, t3] (some t483)] = none := by
+  .step .arrayStoreSelf [] [t204, t3] (some t490)] = none := by
   decide +kernel
 
 /-- ok: (step @s array-store-overwrite () (a x y z) (= (store (store a x y) x z) (store a x z))) -/
 example : firstRefused signature [] facts {} [
-  .step .arrayStoreOverwrite [] [t204, t3, t17, t25] (some t486)] = none := by
+  .step .arrayStoreOverwrite [] [t204, t3, t17, t25] (some t493)] = none := by
   decide +kernel
 
 /-- ok: (step @s array-read-over-write-split () (a x y z) (= (select (store a z y) x) (ite (= x z) y (select a x)))) -/
 example : firstRefused signature [] facts {} [
-  .step .arrayReadOverWriteSplit [] [t204, t3, t17, t25] (some t490)] = none := by
+  .step .arrayReadOverWriteSplit [] [t204, t3, t17, t25] (some t497)] = none := by
   decide +kernel
 
 /-- ok: (suppose @n (not (= x y))) (step @s arrays_read_over_write (@n) ((select (store a x z) y)) (= (select (store a x z) y) (select a y))) -/
 example : firstRefused signature [] facts {} [
   .suppose t69,
-  .step .arraysReadOverWrite [0] [t491] (some t493)] = none := by
+  .step .arraysReadOverWrite [0] [t498] (some t500)] = none := by
   decide +kernel
 
 /-- no: (suppose @n (= x y)) (step @s arrays_read_over_write (@n) ((select (store a x z) y))) -/
 example : firstRefused signature [] facts {} [
   .suppose t67,
-  .step .arraysReadOverWrite [0] [t491] none] = some 1 := by
+  .step .arraysReadOverWrite [0] [t498] none] = some 1 := by
   decide +kernel
 
 /-- ok: (step @s arith-elim-lt () (x y) (= (< x y) (not (>= x y)))) -/
 example : firstRefused signature [] facts {} [
-  .step .arithElimLt [] [t3, t17] (some t495)] = none := by
+  .step .arithElimLt [] [t3, t17] (some t502)] = none := by
   decide +kernel
 
 /-- no: (step @s arith-elim-lt () (p y)) -/
@@ -2207,7 +2226,7 @@ example : firstRefused signature [] facts {} [
 
 /-- no: (step @s refl () (x) (= y y)) -/
 example : firstRefused signature [] facts {} [
-  .step .refl [] [t3] (some t496)] = some 0 := by
+  .step .refl [] [t3] (some t503)] = some 0 := by
   decide +kernel
 
 /-- no: (step @s no_such_rule () ()) -/
@@ -2232,62 +2251,62 @@ example : firstRefused signature [] facts {} [
 
 /-- no: (let @t (+ 1 true)) -/
 example : firstRefused signature [] facts {} [
-  .read t497] = some 0 := by
+  .read t504] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (and)) -/
 example : firstRefused signature [] facts {} [
-  .read t498] = some 0 := by
+  .read t505] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (or)) -/
 example : firstRefused signature [] facts {} [
-  .read t499] = some 0 := by
+  .read t506] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (+)) -/
 example : firstRefused signature [] facts {} [
-  .read t500] = some 0 := by
+  .read t507] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (*)) -/
 example : firstRefused signature [] facts {} [
-  .read t501] = some 0 := by
+  .read t508] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (distinct 1)) -/
 example : firstRefused signature [] facts {} [
-  .read t502] = some 0 := by
+  .read t509] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (forall () p)) -/
 example : firstRefused signature [] facts {} [
-  .read t503] = some 0 := by
+  .read t510] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (forall ((u Int) (u Int)) p)) -/
 example : firstRefused signature [] facts {} [
-  .read t504] = some 0 := by
+  .read t511] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (forall ((u Int)) 1)) -/
 example : firstRefused signature [] facts {} [
-  .read t505] = some 0 := by
+  .read t512] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (witness (exists ((u Int)) (> u 0)) 0)) -/
 example : firstRefused signature [] facts {} [
-  .read t506] = some 0 := by
+  .read t513] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (witness (forall ((u Int)) (> u 0)) 1)) -/
 example : firstRefused signature [] facts {} [
-  .read t507] = some 0 := by
+  .read t514] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (witness (forall ((u Int)) (> u (var w Int))) 0)) -/
 example : firstRefused signature [] facts {} [
-  .read t508] = some 0 := by
+  .read t515] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (list p)) -/
@@ -2297,52 +2316,52 @@ example : firstRefused signature [] facts {} [
 
 /-- no: (let @t (is done x)) -/
 example : firstRefused signature [] facts {} [
-  .read t509] = some 0 := by
+  .read t516] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (at x)) -/
 example : firstRefused signature [] facts {} [
-  .read t510] = some 0 := by
+  .read t517] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (f p)) -/
 example : firstRefused signature [] facts {} [
-  .read t511] = some 0 := by
+  .read t518] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (f x x)) -/
 example : firstRefused signature [] facts {} [
-  .read t512] = some 0 := by
+  .read t519] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (select x 1)) -/
 example : firstRefused signature [] facts {} [
-  .read t513] = some 0 := by
+  .read t520] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (select a p)) -/
 example : firstRefused signature [] facts {} [
-  .read t514] = some 0 := by
+  .read t521] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (store a 1 p)) -/
 example : firstRefused signature [] facts {} [
-  .read t515] = some 0 := by
+  .read t522] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (ite 1 x y)) -/
 example : firstRefused signature [] facts {} [
-  .read t516] = some 0 := by
+  .read t523] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (ite p x q)) -/
 example : firstRefused signature [] facts {} [
-  .read t517] = some 0 := by
+  .read t524] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (= x p)) -/
 example : firstRefused signature [] facts {} [
-  .read t518] = some 0 := by
+  .read t525] = some 0 := by
   decide +kernel
 
 /-- no: (let @t nothing_of_the_name) -/
@@ -2352,24 +2371,24 @@ example : firstRefused signature [] facts {} [
 
 /-- no: (let @t (var u (Array (Array Int Int) Int))) -/
 example : firstRefused signature [] facts {} [
-  .read t519] = some 0 := by
+  .read t526] = some 0 := by
   decide +kernel
 
 /-- no: (let @t (forall ((u (Array Held Int))) true)) -/
 example : firstRefused signature [] facts {} [
-  .read t521] = some 0 := by
+  .read t528] = some 0 := by
   decide +kernel
 
 /-- ok: (let @t (var u (Array Task Int))) -/
 example : firstRefused signature [] facts {} [
-  .read t522] = none := by
+  .read t529] = none := by
   decide +kernel
 
 /-- ok: (let @t (witness (forall ((u Int)) (> u 0)) 0)) (let @i (purify @t)) (let @j (+ @t @i)) -/
 example : firstRefused signature [] facts {} [
   .read t102,
-  .read t523,
-  .read t524] = none := by
+  .read t530,
+  .read t531] = none := by
   decide +kernel
 
 /-- ok: (let @t (distinct 1 2)) (let @i (- 5)) (let @j (and p)) (let @k (+ 1)) (let @l (* 2)) -/
@@ -2377,8 +2396,8 @@ example : firstRefused signature [] facts {} [
   .read t203,
   .read (.int (-5)),
   .read t58,
-  .read t525,
-  .read t526] = none := by
+  .read t532,
+  .read t533] = none := by
   decide +kernel
 
 end Checker.Replay.Steps

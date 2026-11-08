@@ -64,7 +64,7 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   - 93 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists. Of a question it can't read, Lean's side is the
     reader's refusal.
-  - 337 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
+  - 339 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
     differently, and shapes that a plant in the Rust would otherwise slip past. Each is marked and goes through
     both. They hold no row's whole behaviour: `plants/rust.py` plants 113 bugs in the Rust, each caught by
     a case or a stored proof, and a bug it doesn't list may still go unseen.

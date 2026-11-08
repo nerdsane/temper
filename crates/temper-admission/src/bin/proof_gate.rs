@@ -857,11 +857,18 @@ fn run_refused_proofs(
         let proof = read_text(&format!("{directory}/{}.proof", row.proof))?;
         let hash = obligation_of(&question);
         let proof = proof.replacen("@this", hash.as_deref().unwrap_or_default(), 1);
-        if hash.is_some() && second_opinion(&settings.tools, &question)? != SecondOpinion::Counterexample {
-            report.fail(format!(
-                "{}: its question {} should have a model",
-                row.proof, row.question
-            ));
+        if hash.is_some() {
+            // A question Z3 can't read has no model it can give, and the checker should have refused it too.
+            let has_a_model = match second_opinion(&settings.tools, &question) {
+                Err(SolverFailure::NoAnswer) => false,
+                opinion => opinion? == SecondOpinion::Counterexample,
+            };
+            if !has_a_model {
+                report.fail(format!(
+                    "{}: its question {} should have a model",
+                    row.proof, row.question
+                ));
+            }
         }
         match check(&question, &proof, &[]) {
             Ok(_) => report.fail(format!("{}: the checker accepted a proof of a false claim", row.proof)),
