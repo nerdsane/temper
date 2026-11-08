@@ -27,8 +27,9 @@
 mod apply;
 mod arith;
 pub mod basis;
-pub mod hash;
+pub use temper_ir::hash;
 pub mod schema;
+mod steps;
 pub mod table;
 pub mod text;
 pub mod verdict;
@@ -39,14 +40,15 @@ use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
 use temper_ir::limits::{Count, DepthLeft, RECURSION};
-use temper_step::terms::{BOOL, FALSE, TermError, TermId, Terms};
+use temper_step::terms::{BOOL, TermError, TermId, Terms};
 
 use apply::{Context, apply_computed};
 use hash::Hash;
 use schema::apply_schema;
+use steps::Steps;
 use table::{CheckerId, Form, row_named, this_checker};
 use text::{Sexp, TermReader, read_question, read_sexps};
-use verdict::{ProofAccepted, RunEnd, accept};
+use verdict::ProofAccepted;
 
 /// Why a proof was refused. These hold no text from what was read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,9 +217,7 @@ pub fn check_within(
         terms,
         facts: read.facts.iter().copied().collect(),
         names: BTreeMap::new(),
-        visible: BTreeMap::new(),
-        scopes: Vec::new(),
-        last_at_top: None,
+        shown: Steps::new(),
         lemma_facts: BTreeMap::new(),
         lemmas,
         steps: &mut trace.steps,
@@ -246,12 +246,7 @@ pub fn check_within(
             why,
         })?;
     }
-    let end = RunEnd {
-        names_this_obligation,
-        no_scope_open: run.scopes.is_empty(),
-        ends_on_false: run.last_at_top == Some(FALSE),
-    };
-    let token = accept(&end).ok_or(Refusal {
+    let token = run.shown.earned(names_this_obligation).ok_or(Refusal {
         command: commands.len(),
         why: Why::NoRefutation,
     })?;
@@ -262,23 +257,13 @@ pub fn check_within(
     })
 }
 
-struct Scope<'t> {
-    assumption: TermId,
-    /// The step names visible only until this scope closes.
-    names: Vec<&'t str>,
-}
-
 /// One proof being checked.
 struct Run<'t, 'l> {
     terms: &'l mut Terms,
     facts: BTreeSet<TermId>,
     /// What `let` named.
     names: BTreeMap<String, TermId>,
-    /// What each visible step concluded.
-    visible: BTreeMap<&'t str, TermId>,
-    scopes: Vec<Scope<'t>>,
-    /// The last conclusion reached outside any scope.
-    last_at_top: Option<TermId>,
+    shown: Steps<'t>,
     lemma_facts: BTreeMap<String, Vec<TermId>>,
     lemmas: &'l [Lemma<'l>],
     steps: &'l mut Vec<TracedStep>,
@@ -306,10 +291,7 @@ impl<'t> Run<'t, '_> {
                 if self.terms.sort_of(supposed)? != BOOL {
                     return Err(Why::Term(TermError::IllSorted));
                 }
-                self.scopes.push(Scope {
-                    assumption: supposed,
-                    names: Vec::new(),
-                });
+                self.shown.open(supposed);
                 self.conclude(name, supposed)
             }
             [
@@ -352,36 +334,29 @@ impl<'t> Run<'t, '_> {
 
     /// Records a step's conclusion under its name, in the innermost scope open.
     fn conclude(&mut self, name: &'t str, concluded: TermId) -> Result<(), Why> {
-        if self.visible.insert(name, concluded).is_some() {
-            return Err(Why::RepeatedName);
+        if self.shown.conclude(name, concluded) {
+            Ok(())
+        } else {
+            Err(Why::RepeatedName)
         }
-        match self.scopes.last_mut() {
-            Some(scope) => scope.names.push(name),
-            None => self.last_at_top = Some(concluded),
-        }
-        Ok(())
     }
 
     /// Closes the innermost scope. What it held is gone, and what it showed is now conditional.
-    fn discharge(&mut self, name: &'t str, premise: &str) -> Result<(), Why> {
-        let concluded = *self.visible.get(premise).ok_or(Why::UnknownStep)?;
-        let scope = self.scopes.pop().ok_or(Why::NoScopeOpen)?;
-        for gone in &scope.names {
-            self.visible.remove(gone);
-        }
-        let implication = self.terms.op(
-            temper_step::terms::Op::Implies,
-            alloc::vec![scope.assumption, concluded],
-        )?;
+    fn discharge(&mut self, name: &'t str, premise: &'t str) -> Result<(), Why> {
+        let concluded = self.shown.visible(premise).ok_or(Why::UnknownStep)?;
+        let assumption = self.shown.close().ok_or(Why::NoScopeOpen)?;
+        let implication = self
+            .terms
+            .op(temper_step::terms::Op::Implies, alloc::vec![assumption, concluded])?;
         self.conclude(name, implication)
     }
 
-    fn rule_conclusion(&mut self, rule: &str, premises: &[Sexp<'_>], args: &[Sexp<'_>]) -> Result<TermId, Why> {
+    fn rule_conclusion(&mut self, rule: &str, premises: &[Sexp<'t>], args: &[Sexp<'_>]) -> Result<TermId, Why> {
         let row = row_named(rule).ok_or(Why::UnknownRule)?;
         let mut given_premises = Vec::new();
         for premise in premises {
             let premise = premise.word().ok_or(Why::Malformed)?;
-            given_premises.push(*self.visible.get(premise).ok_or(Why::UnknownStep)?);
+            given_premises.push(self.shown.visible(premise).ok_or(Why::UnknownStep)?);
         }
         let mut given_args = Vec::new();
         for arg in args {
@@ -403,7 +378,7 @@ impl<'t> Run<'t, '_> {
                 &given_args,
             )?,
             Form::Computed { rule, .. } => {
-                let open: Vec<TermId> = self.scopes.iter().map(|scope| scope.assumption).collect();
+                let open = self.shown.open_assumptions();
                 let context = Context {
                     open_assumptions: &open,
                     lemmas: &self.lemma_facts,

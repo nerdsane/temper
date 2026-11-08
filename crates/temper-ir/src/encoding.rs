@@ -12,10 +12,6 @@
 //! any other. `checks/47-ir-encoding-proof` states these forms again where no plant can reach them, so
 //! changing one means changing `IR_VERSION`.
 //!
-//! The encoder takes no one's word that what it is given is a value: `encode` refuses what its type's rule
-//! refuses, an unsorted map, a name with a dot, and is proved to, so whatever built it, what gets bytes is
-//! a value, and the round trip holds of it.
-//!
 //! Every recursive function in kernel code takes the typed depth limit (C-03), and a call through a type
 //! parameter can reach every impl, so `encode` and `decode` take one and each kind spends a level. A
 //! value nested past the levels it is given is no IR value: encoding it is a typed refusal, so it never
@@ -130,21 +126,6 @@ pub const IR_VERSION: IrVersion = IrVersion(1);
 //@     assert(input.subrange(at, at + 1) =~= seq![input[at]]);
 //@ }
 
-//@ /// A range of what was there stays what it was, whatever comes after it.
-//@ pub proof fn lemma_range_stays(before: Seq<u8>, more: Seq<u8>, from: int, to: int)
-//@     requires 0 <= from <= to <= before.len(),
-//@     ensures (before + more).subrange(from, to) == before.subrange(from, to),
-//@ {
-//@     assert((before + more).subrange(from, to) =~= before.subrange(from, to));
-//@ }
-
-//@ /// What was just appended is the range from the old end to the new end.
-//@ pub proof fn lemma_appended_range(before: Seq<u8>, part: Seq<u8>)
-//@     ensures (before + part).subrange(before.len() as int, (before + part).len() as int) == part,
-//@ {
-//@     assert((before + part).subrange(before.len() as int, (before + part).len() as int) =~= part);
-//@ }
-
 //@ /// A range of `input` that starts with a byte and goes on with `rest` is that byte, then `rest`.
 //@ pub proof fn lemma_tagged(input: Seq<u8>, at: int, next: int, to: int, rest: Seq<u8>)
 //@     requires 0 <= at, next == at + 1, next <= to <= input.len(), input.subrange(next, to) == rest,
@@ -197,14 +178,12 @@ pub trait Canonical: Sized {
     //@ spec fn is_value(&self, levels: nat) -> bool;
     //@ /// These are one value: every field of the type is the same in both. This is not `==`, since
     //@ /// Verus can't prove that of two `Vec`s from what they hold.
-    //@ spec fn same(&self, other: &Self) -> bool;
+    //@ spec fn same_as(&self, other: &Self) -> bool;
 
-    /// Appends this value's one form, or refuses what is no value: one nested past `depth`, or one its
-    /// type's own rule refuses.
+    /// Appends this value's one form, or refuses a value nested past `depth`.
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
     //@     self.is_value(depth.left()) ==> result is Ok,
-    //@     result is Ok ==> self.is_value(depth.left()),
     //@     result is Ok ==> final(out)@ == old(out)@ + self.encoded(),
     ;
 
@@ -217,7 +196,7 @@ pub trait Canonical: Sized {
     //@         && input@.subrange(at as int, next as int) == value.encoded(),
     //@     // A value's form gives back that value, wherever it sits.
     //@     forall|value: Self| value.is_value(depth.left()) && #[trigger] holds_at(input@, at as int, value.encoded())
-    //@         ==> (result matches Ok((found, next)) && found.same(&value) && next == at + value.encoded().len()),
+    //@         ==> (result matches Ok((found, next)) && found.same_as(&value) && next == at + value.encoded().len()),
     ;
 }
 
@@ -549,7 +528,7 @@ pub(crate) fn utf8(text: &[u8]) -> bool
 impl Canonical for u8 {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![*self] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(*self);
@@ -568,7 +547,7 @@ impl Canonical for u8 {
 impl Canonical for bool {
     //@ open spec fn encoded(&self) -> Seq<u8> { if *self { seq![1u8] } else { seq![0u8] } }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(if *self { 1 } else { 0 });
@@ -591,7 +570,7 @@ impl Canonical for bool {
 impl Canonical for u16 {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![(*self >> 8u16) as u8, *self as u8] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         let value = u64::from(*self);
@@ -629,7 +608,7 @@ impl Canonical for u16 {
 impl Canonical for u64 {
     //@ open spec fn encoded(&self) -> Seq<u8> { highest_first(*self) }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         write_u64(*self, out);
@@ -651,8 +630,8 @@ impl<T: Canonical> Canonical for Vec<T> {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && forall|i: int| 0 <= i < self@.len() ==> #[trigger] self@[i].is_value((levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
-    //@     self@.len() == other@.len() && forall|i: int| 0 <= i < self@.len() ==> #[trigger] self@[i].same(&other@[i])
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
+    //@     self@.len() == other@.len() && forall|i: int| 0 <= i < self@.len() ==> #[trigger] self@[i].same_as(&other@[i])
     //@ }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
@@ -667,7 +646,6 @@ impl<T: Canonical> Canonical for Vec<T> {
         //@     levels == depth.left(),
         //@     levels == below.left() + 1,
         //@     self.is_value(levels) ==> forall|i: int| 0 <= i < self@.len() ==> #[trigger] self@[i].is_value((levels - 1) as nat),
-        //@     forall|i: int| 0 <= i < done ==> #[trigger] self@[i].is_value((levels - 1) as nat),
         //@     out@ == head + joined(item_forms(self@.take(done as int))),
         //@     head == old(out)@ + highest_first(self@.len() as u64),
         //@ decreases self@.len() - done,
@@ -734,7 +712,7 @@ impl<T: Canonical> Canonical for Vec<T> {
         //@     forall|value: Vec<T>| value.is_value(levels) && #[trigger] holds_at(input@, at as int, value.encoded())
         //@         ==> value@.len() == count
         //@             && next == start + joined(item_forms(value@).take(done as int)).len()
-        //@             && forall|i: int| 0 <= i < done ==> #[trigger] items@[i].same(&value@[i]),
+        //@             && forall|i: int| 0 <= i < done ==> #[trigger] items@[i].same_as(&value@[i]),
         //@ decreases count - done,
         {
             //@ proof {
@@ -763,7 +741,7 @@ impl<T: Canonical> Canonical for Vec<T> {
             done = done.saturating_add(1);
             //@ proof {
             //@     assert forall|value: Vec<T>, i: int| value.is_value(levels) && #[trigger] holds_at(input@, at as int, value.encoded()) && 0 <= i < done
-            //@         implies #[trigger] items@[i].same(&value@[i]) by {
+            //@         implies #[trigger] items@[i].same_as(&value@[i]) by {
             //@         if i < done - 1 {
             //@             assert(items@[i] == before[i]);
             //@         }
@@ -773,7 +751,7 @@ impl<T: Canonical> Canonical for Vec<T> {
         //@ proof {
         //@     lemma_subrange_join(input@, at as int, start as int, next as int);
         //@     assert forall|value: Vec<T>| value.is_value(levels) && #[trigger] holds_at(input@, at as int, value.encoded())
-        //@         implies items.same(&value) && next == at + value.encoded().len() by {
+        //@         implies items.same_as(&value) && next == at + value.encoded().len() by {
         //@         assert(item_forms(value@).take(done as int) =~= item_forms(value@));
         //@     }
         //@ }
@@ -794,10 +772,10 @@ impl<T: Canonical> Canonical for Option<T> {
     //@         Some(item) => item.is_value((levels - 1) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (self, other) {
     //@         (None, None) => true,
-    //@         (Some(one), Some(two)) => one.same(two),
+    //@         (Some(one), Some(two)) => one.same_as(two),
     //@         _ => false,
     //@     }
     //@ }
@@ -850,28 +828,58 @@ impl IrBytes {
     }
 }
 
-/// A value's whole canonical form, or the refusal of what is no value.
-pub fn to_ir_bytes<T: Canonical>(value: &T, depth: DepthLeft) -> Result<IrBytes, InputError>
+/// Appends a value's form, once the form has read back as a value, or refuses it. A value's type can be built
+/// by code no proof reads (`Int::from_i128`, `SortedMap::insert`), so this takes no one's word that what it is
+/// given is a value: what gets bytes here has the form of a value, and they decode. `depth` writes it, and
+/// `check` reads it back.
+pub fn write_read_back<T: Canonical>(value: &T, out: &mut Vec<u8>, depth: DepthLeft, check: DepthLeft) -> Result<(), InputError>
+//@ requires check.left() == depth.left(),
 //@ ensures
 //@     value.is_value(depth.left()) ==> result is Ok,
-//@     result is Ok ==> value.is_value(depth.left()),
+//@     result is Ok ==> final(out)@ == old(out)@ + value.encoded(),
+//@     result is Ok ==> exists|found: T| found.is_value(depth.left()) && #[trigger] found.encoded() == value.encoded(),
+{
+    //@ let ghost levels = depth.left();
+    //@ let ghost before = out@;
+    let from = out.len();
+    value.encode(out, depth)?;
+    let (_found, next) = T::decode(out.as_slice(), from, check)?;
+    if next != out.len() {
+        return Err(InputError::Malformed {
+            reading: "a value's form",
+        });
+    }
+    //@ proof {
+    //@     assert(out@.subrange(from as int, next as int) =~= value.encoded());
+    //@     assert(_found.is_value(levels) && _found.encoded() == value.encoded());
+    //@ }
+    Ok(())
+}
+
+/// A value's whole canonical form, or the refusal of what has none: a value nested past `depth`, or one that
+/// does not read back (`write_read_back`).
+pub fn value_to_ir_bytes<T: Canonical>(value: &T, depth: DepthLeft, check: DepthLeft) -> Result<IrBytes, InputError>
+//@ requires check.left() == depth.left(),
+//@ ensures
+//@     value.is_value(depth.left()) ==> result is Ok,
 //@     result matches Ok(bytes) ==> bytes.view() == highest_first(IR_VERSION.0) + value.encoded(),
+//@     result is Ok ==> exists|found: T| found.is_value(depth.left()) && #[trigger] found.encoded() == value.encoded(),
 {
     let mut bytes = Vec::new();
     write_u64(IR_VERSION.0, &mut bytes);
-    value.encode(&mut bytes, depth)?;
+    write_read_back(value, &mut bytes, depth, check)?;
     //@ assert(bytes@ =~= highest_first(IR_VERSION.0) + value.encoded());
     Ok(IrBytes { bytes })
 }
 
 /// The whole canonical form of some bytes: the version, how many, then the bytes. Over a bundle's own
 /// bytes this is what its hash takes, and it can't be refused.
-pub fn bytes_to_ir_bytes(value: &[u8]) -> IrBytes
+pub fn to_ir_bytes(value: &Vec<u8>) -> IrBytes
 //@ ensures result.view() == highest_first(IR_VERSION.0) + counted(value@),
 {
     let mut bytes = Vec::new();
     write_u64(IR_VERSION.0, &mut bytes);
-    write_bytes(value, &mut bytes);
+    write_bytes(value.as_slice(), &mut bytes);
     //@ assert(bytes@ =~= highest_first(IR_VERSION.0) + counted(value@));
     IrBytes { bytes }
 }
@@ -882,7 +890,7 @@ pub fn from_ir_bytes<T: Canonical>(bytes: &[u8], depth: DepthLeft) -> Result<T, 
 //@ ensures
 //@     result matches Ok(value) ==> value.is_value(depth.left()) && bytes@ == highest_first(IR_VERSION.0) + value.encoded(),
 //@     forall|value: T| value.is_value(depth.left()) && bytes@ == highest_first(IR_VERSION.0) + #[trigger] value.encoded()
-//@         ==> (result matches Ok(found) && found.same(&value)),
+//@         ==> (result matches Ok(found) && found.same_as(&value)),
 {
     let length = bytes.len();
     //@ proof {

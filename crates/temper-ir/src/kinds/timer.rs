@@ -1,12 +1,13 @@
 //! Timer: the one timer kind, cron and wait included (S-IR-04). Nothing arms on entry: an action arms
 //! one by a follow-on in its commit, and its fire is a separate later move.
 
-use crate::ids::ActionName;
 use crate::kinds::expr::Expr;
 use crate::values::{Name, Text};
 //@ use vstd::prelude::*;
 
 //@ verus! {
+
+/*~ data { ~*/
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Timer {
@@ -15,7 +16,7 @@ pub struct Timer {
     pub record: Name,
     pub when: TimerWhen,
     /// The action its fire runs.
-    pub fires: ActionName,
+    pub fires: Name,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,4 +27,5 @@ pub enum TimerWhen {
     Cron { schedule: Text, zone: Text },
 }
 
+/*~ } ~*/
 //@ } // verus!

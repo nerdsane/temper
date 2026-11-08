@@ -7,18 +7,20 @@
 //! generates them as it is made, [`step`] takes no verdict, no cause that skips them and no switch, and
 //! the step over values is private to this crate, so no other code runs a move that skips [`step`].
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use temper_ir::ids::ActionName;
 use temper_ir::kinds::App;
+use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::schema::CheckedInput;
-use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
+use crate::calendar::part_of;
 use crate::interpret::{Decided, Planned, Refusal, Tables, transition};
 use crate::on_values::{MoveFacts, OnValues};
 use crate::rule_checks::{GeneratedCheck, generate_checks};
+use crate::value_side::StepError;
 
 /// One app's transition table with the rule checks generated from it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,11 +63,11 @@ impl ActorRecords {
     }
 
     /// Adds one stored record, its stamps among its fields.
-    pub fn with_stored(mut self, record: &Name, id: &OpaqueId, fields: SortedMap<Name, Value>) -> Self {
+    pub fn with_stored(mut self, record: &Name, id: &OpaqueId, fields: BTreeMap<Name, Value>) -> Self {
         let table = self
             .tables
             .entry(record.clone())
-            .or_insert_with(|| Value::Map(SortedMap::new()));
+            .or_insert_with(|| Value::Map(BTreeMap::new()));
         if let Value::Map(rows) = table {
             rows.insert(id_value(record, id), Value::Record(fields));
         }
@@ -73,7 +75,7 @@ impl ActorRecords {
     }
 
     /// One record's fields, its stamps among them, if it is there.
-    pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<&SortedMap<Name, Value>> {
+    pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<&BTreeMap<Name, Value>> {
         let Value::Map(rows) = self.tables.get(record)? else {
             return None;
         };
@@ -93,7 +95,7 @@ impl ActorRecords {
         {
             tables
                 .entry(declared.name.clone())
-                .or_insert_with(|| Value::Map(SortedMap::new()));
+                .or_insert_with(|| Value::Map(BTreeMap::new()));
         }
         tables
     }
@@ -102,7 +104,7 @@ impl ActorRecords {
 /// One move, whatever caused it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Move {
-    pub action: ActionName,
+    pub action: Name,
     /// The record it moves, or for an initial action, the one it makes.
     pub record: OpaqueId,
     pub input: CheckedInput,
@@ -139,7 +141,7 @@ impl Moved {
 /// A refused kernel move has no caller to answer, so this is what S-WORK-09 journals with its cause.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefusedMove {
-    pub action: ActionName,
+    pub action: Name,
     pub cause: Cause,
     pub refusal: Refusal,
 }
@@ -182,6 +184,11 @@ pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOu
     let moved = match transition(&mut side, app, action, &before, &id) {
         Ok(Decided::Applied(moved)) => moved,
         Ok(Decided::Refused(refusal)) => return refused(refusal),
+        // A time the calendar can't say is the move's and no effect's.
+        Err(StepError::EffectCannotApply { .. }) if part_of(CalendarPart::Year, &one.now.0).is_err() => {
+            return refused(Refusal::CouldNotRun(StepError::TimeOffTheCalendar));
+        }
+        Err(StepError::EffectCannotApply { effect }) => return refused(Refusal::EffectCannotApply { effect }),
         Err(why) => return refused(Refusal::CouldNotRun(why)),
     };
     for check in table.checks() {

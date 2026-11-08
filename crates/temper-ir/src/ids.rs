@@ -132,7 +132,7 @@ impl ActionName {
 impl Canonical for ActionName {
     //@ open spec fn encoded(&self) -> Seq<u8> { counted(self@) }
     //@ open spec fn is_value(&self, levels: nat) -> bool { is_name_text(self@) }
-    //@ open spec fn same(&self, other: &Self) -> bool { self@ == other@ }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self@ == other@ }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         name_text(self.text.as_slice(), "an action name")?;
@@ -159,7 +159,7 @@ pub enum KernelEvent {
 impl Canonical for KernelEvent {
     //@ open spec fn encoded(&self) -> Seq<u8> { match self { KernelEvent::Deleted => seq![0u8] } }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         match self {

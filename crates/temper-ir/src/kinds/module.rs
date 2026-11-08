@@ -9,6 +9,8 @@ use crate::values::{Name, Type};
 
 //@ verus! {
 
+/*~ data { ~*/
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleContract {
     pub name: Name,
@@ -39,4 +41,5 @@ pub struct Constraint {
     pub must_never_fail: bool,
 }
 
+/*~ } ~*/
 //@ } // verus!

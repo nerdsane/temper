@@ -6,7 +6,6 @@
 
 use alloc::vec::Vec;
 
-use crate::ids::ActionName;
 use crate::kinds::Sentence;
 use crate::kinds::expr::Expr;
 use crate::kinds::message::AppMessage;
@@ -18,10 +17,12 @@ use crate::values::Name;
 
 //@ verus! {
 
+/*~ data { ~*/
+
 /// One row of the transition table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Action {
-    pub name: ActionName,
+    pub name: Name,
     /// The record type this action moves, which says which actor it runs in.
     pub record: Name,
     pub sources: Sources,
@@ -45,6 +46,9 @@ pub enum Sources {
     Absent,
     /// A declared list of the record's statuses.
     Statuses(Vec<Name>),
+    /// An action declared opening: on an absent id it runs from the type's blank record as a first move,
+    /// on a present id as a normal move from these statuses (S-COMMIT-04).
+    Opening(Vec<Name>),
 }
 
 /// One link of a guard: the library's `require(condition, sentence)`.
@@ -83,13 +87,13 @@ pub enum Target {
 pub enum FollowOn {
     /// A later move on the same actor (S-WORK-05).
     Intent {
-        action: ActionName,
+        action: Name,
         on: Target,
         input: SortedMap<Name, Expr>,
     },
     /// A change to another actor of this app (S-WORK-05).
     Message {
-        action: ActionName,
+        action: Name,
         to: Expr,
         input: SortedMap<Name, Expr>,
         paths: OutcomePaths,
@@ -119,20 +123,25 @@ pub enum FollowOn {
     Grant(GrantChange),
 }
 
+/*~ } ~*/
+
+/*~ verus! { ~*/
+
 /// The moves a follow-on's typed outcome goes on to, each naming an action of the sender's actor.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OutcomePaths {
     /// It was applied, or answered.
-    pub applied: Option<ActionName>,
-    pub failed: Option<ActionName>,
-    pub unknown: Option<ActionName>,
-    pub refused: Option<ActionName>,
+    pub applied: Option<Name>,
+    pub failed: Option<Name>,
+    pub unknown: Option<Name>,
+    pub refused: Option<Name>,
 }
 
+/*~ } ~*/
 //@ } // verus!
 
 impl OutcomePaths {
-    pub fn named(&self) -> impl Iterator<Item = &ActionName> {
+    pub fn named(&self) -> impl Iterator<Item = &Name> {
         [&self.applied, &self.failed, &self.unknown, &self.refused]
             .into_iter()
             .flatten()
@@ -140,6 +149,8 @@ impl OutcomePaths {
 }
 
 //@ verus! {
+
+/*~ data { ~*/
 
 /// A message to the app's control actor naming holder, what it grants, scope, expiry and budget, which
 /// ends in a typed outcome (S-IR-04).
@@ -154,4 +165,5 @@ pub struct GrantChange {
     pub paths: OutcomePaths,
 }
 
+/*~ } ~*/
 //@ } // verus!

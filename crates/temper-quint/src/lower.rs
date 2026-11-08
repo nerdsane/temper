@@ -11,12 +11,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::ids::ActionName;
-use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, ManyOp, MatchArm as IrArm, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, ManyOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::principal::{CallerKind, cause_named};
 use temper_ir::kinds::record::Stamp;
 use temper_ir::limits::{Count, DepthLeft, LOWERED_NODES};
-use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Int, Name, Value};
 use temper_quint_parser::{
     ArmPattern, ArmPayload, BinaryOperator, Binder, Definition, Expr, ExprKind, MatchArm, OperatorDefinition,
@@ -40,6 +38,7 @@ pub enum Shape {
     /// A set or list of these.
     Items(Box<Shape>),
     Integer(i128),
+    Text(String),
 }
 
 /// One lowered value, with how many nodes it holds, which is what copying it costs.
@@ -149,20 +148,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
     }
 
-    /// Text a form gives as an action's name, parsed by the one rule of an action's name (S-IR-05).
-    pub fn action_of(&self, module: usize, text: &str, span: Span) -> Result<ActionName, Refusal> {
-        match ActionName::parse(text.as_bytes()) {
-            Ok(name) => Ok(name),
-            Err(_) => self.refuse_named(module, span, Reason::NotAName, text),
-        }
-    }
-
-    /// An action's wire name in this module.
-    pub fn action_wire(&self, module: usize, quint: &str, span: Span) -> Result<ActionName, Refusal> {
-        let wire = self.wire(module, quint, span)?;
-        self.action_of(module, wire.as_str(), span)
-    }
-
     /// Spends what a value's nodes cost against the file's budget, so a helper that copies its argument
     /// stops with a typed limit and not by taking the admission's memory (S-TENANT-06).
     fn charge(&mut self, module: usize, span: Span, nodes: u64) -> Result<(), Refusal> {
@@ -254,8 +239,8 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 plain(self.node(module, span, Ir::Literal(Value::Bool(*value)), Shape::Plain, &[])?)
             }
             ExprKind::Text(text) => {
-                let made = Ir::Literal(Value::Text(text.text.into()));
-                plain(self.node(module, span, made, Shape::Plain, &[])?)
+                let made = Ir::Literal(Value::Text(text.text.to_string()));
+                plain(self.node(module, span, made, Shape::Text(text.text.to_string()), &[])?)
             }
             ExprKind::Call { operator, arguments } => {
                 let arguments: Vec<&'a Expr<'a>> = arguments.iter().collect();
@@ -632,7 +617,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
         match spread {
             None => {
-                let mut fields = SortedMap::new();
+                let mut fields = BTreeMap::new();
                 let mut nodes = 1_u64;
                 for (label, value) in values {
                     nodes = nodes.saturating_add(value.nodes);
@@ -650,7 +635,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 for (label, value) in values {
                     let field = match &result.shape {
                         Shape::Record(record) => self.field_wire(record, label, module, span)?,
-                        Shape::Plain | Shape::Table(_) | Shape::Items(_) | Shape::Integer(_) => {
+                        Shape::Plain | Shape::Table(_) | Shape::Items(_) | Shape::Integer(_) | Shape::Text(_) => {
                             self.name_of(module, label, span)?
                         }
                     };
@@ -1113,7 +1098,9 @@ impl<'p, 'a> Lowering<'p, 'a> {
             ("get", [map, key]) => {
                 let shape = match &map.shape {
                     Shape::Table(record) => Shape::Record(record.clone()),
-                    Shape::Plain | Shape::Record(_) | Shape::Items(_) | Shape::Integer(_) => Shape::Plain,
+                    Shape::Plain | Shape::Record(_) | Shape::Items(_) | Shape::Integer(_) | Shape::Text(_) => {
+                        Shape::Plain
+                    }
                 };
                 self.binary_node(module, span, BinaryOp::Get, map, key, shape)
             }
@@ -1306,6 +1293,46 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 )?)))
             }
             "format" => self.lower_format(module, arguments, span, env, below.child()).map(Some),
+            "digest" => {
+                let given = self.lower_values(module, arguments, env, below.child())?;
+                let [text] = given.as_slice() else {
+                    return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
+                };
+                let made = Ir::Digest(Box::new(text.expr.clone()));
+                Ok(Some(Held::Value(self.node(
+                    module,
+                    span,
+                    made,
+                    Shape::Plain,
+                    &[text],
+                )?)))
+            }
+            "utc_year" | "utc_month" | "utc_day" | "utc_hour" | "utc_minute" | "utc_second" | "utc_weekday" => {
+                let given = self.lower_values(module, arguments, env, below.child())?;
+                let [time] = given.as_slice() else {
+                    return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
+                };
+                let part = match named {
+                    "utc_year" => CalendarPart::Year,
+                    "utc_month" => CalendarPart::Month,
+                    "utc_day" => CalendarPart::Day,
+                    "utc_hour" => CalendarPart::Hour,
+                    "utc_minute" => CalendarPart::Minute,
+                    "utc_second" => CalendarPart::Second,
+                    _ => CalendarPart::Weekday,
+                };
+                let made = Ir::Calendar {
+                    part,
+                    of: Box::new(time.expr.clone()),
+                };
+                Ok(Some(Held::Value(self.node(
+                    module,
+                    span,
+                    made,
+                    Shape::Plain,
+                    &[time],
+                )?)))
+            }
             "as_text" | "require" | "rule" | "rule_proved" | "step_rule" | "leads_to" | "leads_to_by" => {
                 self.refuse_named(module, span, Reason::NotLiteral, named)
             }
@@ -1399,10 +1426,16 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
         let parts: Vec<&Lowered> = lowered.iter().collect();
         let made = Ir::Format {
-            template: template.into(),
+            template: template.to_string(),
             values: lowered.iter().map(|value| value.expr.clone()).collect(),
         };
-        Ok(Held::Value(self.node(module, span, made, Shape::Plain, &parts)?))
+        Ok(Held::Value(self.node(
+            module,
+            span,
+            made,
+            Shape::Text(String::new()),
+            &parts,
+        )?))
     }
 }
 
@@ -1426,7 +1459,7 @@ fn as_text_of<'a>(value: &'a Expr<'a>) -> &'a Expr<'a> {
 fn item_of(shape: &Shape) -> Shape {
     match shape {
         Shape::Items(item) => (**item).clone(),
-        Shape::Plain | Shape::Record(_) | Shape::Table(_) | Shape::Integer(_) => Shape::Plain,
+        Shape::Plain | Shape::Record(_) | Shape::Table(_) | Shape::Integer(_) | Shape::Text(_) => Shape::Plain,
     }
 }
 

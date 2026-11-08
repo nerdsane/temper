@@ -10,6 +10,8 @@ use crate::values::Name;
 
 //@ verus! {
 
+/*~ data { ~*/
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Converter {
     /// The record type, in this version.
@@ -22,4 +24,5 @@ pub struct Converter {
     pub fields: SortedMap<Name, Expr>,
 }
 
+/*~ } ~*/
 //@ } // verus!

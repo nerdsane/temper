@@ -31,11 +31,9 @@ use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::{App, KINDS};
 use temper_ir::limits::Milliseconds;
-use temper_ir::ids::ActionName;
 use temper_ir::schema::InputSource;
-use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor};
+use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_quint::Reason;
@@ -232,11 +230,6 @@ impl Renaming {
         Name::parse(&self.name_or_word(name.as_str())).map_err(|why| format!("{}: {why:?}", name.as_str()))
     }
 
-    fn action(&self, action: &ActionName) -> Result<ActionName, String> {
-        let shown = action.to_string();
-        ActionName::parse(self.name_or_word(&shown).as_bytes()).map_err(|why| format!("{shown}: {why:?}"))
-    }
-
     /// The spec with every identifier renamed, and each string that is exactly a declared name.
     fn spec(&self, spec: &str) -> String {
         let mut out = String::new();
@@ -372,21 +365,16 @@ fn int(number: usize) -> Int {
 }
 
 /// A value of this type a caller may give, or none for what only the kernel knows.
-/// An id, by the one way one enters v2.
-fn opaque(text: &str) -> OpaqueId {
-    OpaqueId::parse(text).expect("a plain id parses")
-}
-
 fn sample(ty: &Type, walker: &mut Walker) -> Option<Value> {
     Some(match ty {
         Type::Bool => Value::Bool(walker.below(2) == 0),
         Type::Int => Value::Int(int(walker.below(3))),
-        Type::Text => Value::Text(format!("w{}", walker.below(3)).into()),
+        Type::Text => Value::Text(format!("w{}", walker.below(3))),
         Type::Time => Value::Time(Time(int(walker.below(1000)))),
         Type::Milliseconds => Value::Milliseconds(int(walker.below(1000))),
         Type::Blob | Type::Principal => return None,
         Type::Record(fields) => {
-            let mut sampled = SortedMap::new();
+            let mut sampled = BTreeMap::new();
             for (name, field) in fields {
                 sampled.insert(name.clone(), sample(field, walker)?);
             }
@@ -418,23 +406,23 @@ fn sample(ty: &Type, walker: &mut Walker) -> Option<Value> {
         }
         Type::Id(record) => Value::Id {
             record: record.clone(),
-            id: opaque(&format!("r{}", walker.below(3))),
+            id: OpaqueId::new(format!("r{}", walker.below(3))),
         },
         Type::ForeignId(alias) => Value::ForeignId {
             alias: alias.clone(),
-            id: opaque(&format!("f{}", walker.below(2))),
+            id: OpaqueId::new(format!("f{}", walker.below(2))),
         },
-        Type::User => Value::User(opaque(&format!("u{}", walker.below(2)))),
+        Type::User => Value::User(OpaqueId::new(format!("u{}", walker.below(2)))),
     })
 }
 
 fn principal(walker: &mut Walker) -> Principal {
-    let person = || opaque("person");
+    let person = || OpaqueId::new("person".to_string());
     match walker.below(8) {
-        0 => Principal::verified(CallerKind::Anonymous, opaque("nobody"), None),
-        1 => Principal::verified(CallerKind::App, opaque("app"), None),
-        2 => Principal::verified(CallerKind::Platform, opaque("platform"), None),
-        3 | 4 => Principal::verified(CallerKind::AgentForPerson, opaque("agent"), Some(person())),
+        0 => Principal::verified(CallerKind::Anonymous, OpaqueId::new("nobody".to_string()), None),
+        1 => Principal::verified(CallerKind::App, OpaqueId::new("app".to_string()), None),
+        2 => Principal::verified(CallerKind::Platform, OpaqueId::new("platform".to_string()), None),
+        3 | 4 => Principal::verified(CallerKind::AgentForPerson, OpaqueId::new("agent".to_string()), Some(person())),
         _ => Principal::verified(CallerKind::Person, person(), Some(person())),
     }
 }
@@ -478,9 +466,12 @@ fn walk_over(app: &App) -> Result<Vec<Step>, String> {
             cause,
             request: MoveRequest {
                 action: action.name.clone(),
-                record: opaque(&format!("r{}", walker.below(3))),
+                record: OpaqueId::new(format!("r{}", walker.below(3))),
                 input,
                 principal: principal(&mut walker),
+                key: "a walk's key".to_string(),
+                trace_context: Vec::new(),
+                platform_positions: Vec::new(),
             },
         });
     }
@@ -498,10 +489,13 @@ fn renamed_walk(steps: &[Step], renaming: &Renaming) -> Result<Vec<Step>, String
         renamed.push(Step {
             cause: step.cause,
             request: MoveRequest {
-                action: renaming.action(&step.request.action)?,
+                action: renaming.name(&step.request.action)?,
                 record: step.request.record.clone(),
                 input,
                 principal: step.request.principal.clone(),
+                key: step.request.key.clone(),
+                trace_context: step.request.trace_context.clone(),
+                platform_positions: step.request.platform_positions.clone(),
             },
         });
     }
@@ -512,7 +506,7 @@ fn renamed_value(value: &Value, renaming: &Renaming) -> Result<Value, String> {
     let each = |value: &Value| renamed_value(value, renaming);
     Ok(match value {
         Value::Record(fields) => {
-            let mut renamed = SortedMap::new();
+            let mut renamed = BTreeMap::new();
             for (name, field) in fields {
                 renamed.insert(renaming.name(name)?, each(field)?);
             }
@@ -521,7 +515,7 @@ fn renamed_value(value: &Value, renaming: &Renaming) -> Result<Value, String> {
         Value::List(items) => Value::List(items.iter().map(each).collect::<Result<_, _>>()?),
         Value::Set(items) => Value::Set(items.iter().map(each).collect::<Result<_, _>>()?),
         Value::Map(entries) => {
-            let mut renamed = SortedMap::new();
+            let mut renamed = BTreeMap::new();
             for (key, entry) in entries {
                 renamed.insert(each(key)?, each(entry)?);
             }
@@ -686,9 +680,9 @@ fn show_value(value: &Value, turn: &dyn Fn(&str) -> String) -> String {
             Some(payload) => format!("{}({})", turn(variant.as_str()), each(payload)),
             None => turn(variant.as_str()),
         },
-        Value::Id { record, id } => format!("{}#{id}", turn(record.as_str())),
-        Value::ForeignId { alias, id } => format!("{}##{id}", turn(alias.as_str())),
-        Value::User(id) => format!("user {id}"),
+        Value::Id { record, id } => format!("{}#{}", turn(record.as_str()), id.as_str()),
+        Value::ForeignId { alias, id } => format!("{}##{}", turn(alias.as_str()), id.as_str()),
+        Value::User(id) => format!("user {}", id.as_str()),
         Value::Principal(principal) => format!("{principal:?}"),
     }
 }
@@ -706,6 +700,7 @@ fn show_refusal(reason: &RefusedFor, turn: &dyn Fn(&str) -> String) -> String {
         RefusedFor::ChildExists { record } => format!("child exists {}", turn(record.as_str())),
         RefusedFor::RuleBroken { rule, sentence } => format!("rule {} broken: {:?}", turn(rule.as_str()), sentence.0),
         RefusedFor::RuleUnreadable { rule, why } => format!("rule {} unreadable: {}", turn(rule.as_str()), quoted_words(why, turn)),
+        RefusedFor::EffectCannotApply { effect } => format!("effect {} cannot apply", turn(effect.as_str())),
         RefusedFor::CouldNotRun { why } => format!("could not run: {}", quoted_words(why, turn)),
     }
 }
@@ -718,7 +713,7 @@ fn show_commit(commit: &CommitRecord, turn: &dyn Fn(&str) -> String) -> String {
             format!(
                 "{}#{} {}",
                 turn(one.record.as_str()),
-                one.id,
+                one.id.as_str(),
                 show_value(&Value::Record(one.fields.clone()), turn),
             )
         })
@@ -727,7 +722,7 @@ fn show_commit(commit: &CommitRecord, turn: &dyn Fn(&str) -> String) -> String {
     format!(
         "at {} {} by {:?} as {:?} at {:?} wrote [{}] refused {}",
         commit.position,
-        turn(&commit.action.to_string()),
+        turn(commit.action.as_str()),
         commit.cause,
         commit.principal,
         commit.commit_time,
@@ -751,9 +746,16 @@ struct Trace {
     written: BTreeSet<Vec<u8>>,
 }
 
+fn serving() -> Serving {
+    Serving {
+        bundle: "a fixture's bundle".to_string(),
+        control_position: 0,
+    }
+}
+
 /// One walk on the real machine. `turn` says a name the way the trace to compare with does.
 fn run_walk(app: &App, steps: &[Step], turn: &dyn Fn(&str) -> String) -> Result<Trace, String> {
-    let mut machine = MoveMachine::new(TransitionTable::new(app.clone()));
+    let mut machine = MoveMachine::new(TransitionTable::new(app.clone()), serving());
     let shown = |commit: &CommitRecord| show_commit(commit, turn);
     let mut rows = Rows {
         rows: BTreeMap::new(),
@@ -793,7 +795,7 @@ fn run_walk(app: &App, steps: &[Step], turn: &dyn Fn(&str) -> String) -> Result<
         if let Ok(MoveReply::Applied { .. }) = reply
             && step.cause == Cause::Request
         {
-            applied.insert(step.request.action.to_string());
+            applied.insert(step.request.action.as_str().to_string());
         }
     }
     Ok(Trace {
@@ -922,8 +924,8 @@ fn rename_one(bundle: &Bundle) -> Result<Vec<String>, String> {
     if name == "registry" {
         for action in &first.ir.actions {
             let owned = first.ir.record(&action.record).is_some_and(|record| record.parent.is_some());
-            if !owned && !one.applied.contains(&action.name.to_string()) {
-                broken.push(format!("{name}: {} never applied, so the walk shows nothing of it", action.name));
+            if !owned && !one.applied.contains(action.name.as_str()) {
+                broken.push(format!("{name}: {} never applied, so the walk shows nothing of it", action.name.as_str()));
             }
         }
     }
@@ -964,7 +966,7 @@ fn reads(bundles: &[String]) -> Result<Vec<String>, String> {
 
 /// What the machine reads when what it was handed is no move: where a reader of an old layout would look.
 fn bad_bytes(app: &App, same: &dyn Fn(&str) -> String) -> BTreeSet<Vec<u8>> {
-    let mut machine = MoveMachine::new(TransitionTable::new(app.clone()));
+    let mut machine = MoveMachine::new(TransitionTable::new(app.clone()), serving());
     let shown = |commit: &CommitRecord| show_commit(commit, same);
     let mut rows = Rows {
         rows: BTreeMap::new(),

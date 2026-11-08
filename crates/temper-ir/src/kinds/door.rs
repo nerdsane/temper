@@ -3,12 +3,13 @@
 //! A destination is a name the bundle declares, and no address reaches the door any other way
 //! (S-DOOR-07), so nothing here is built from a request or a record.
 
-use crate::ids::ActionName;
 use crate::limits::Milliseconds;
 use crate::values::{Name, Text};
 //@ use vstd::prelude::*;
 
 //@ verus! {
+
+/*~ data { ~*/
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Door {
@@ -17,6 +18,7 @@ pub enum Door {
     Destination(Destination),
 }
 
+/*~ } ~*/
 //@ } // verus!
 
 impl Door {
@@ -31,13 +33,15 @@ impl Door {
 
 //@ verus! {
 
+/*~ data { ~*/
+
 /// An inbound route, which runs one declared action for a caller its verifier accepts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
     pub name: Name,
     pub path: Text,
     pub verifier: Verifier,
-    pub action: ActionName,
+    pub action: Name,
 }
 
 /// What checks a route's caller: a verifier the kernel ships, by name, and the key handle it checks
@@ -82,6 +86,7 @@ pub struct Destination {
     pub reach: Reach,
 }
 
+/*~ } ~*/
 //@ } // verus!
 
 impl Destination {
@@ -93,6 +98,8 @@ impl Destination {
 }
 
 //@ verus! {
+
+/*~ data { ~*/
 
 /// What a destination reaches.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,4 +143,5 @@ pub enum StreamDecoder {
     TextDeltasInNewlineDelimitedJson,
 }
 
+/*~ } ~*/
 //@ } // verus!

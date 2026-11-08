@@ -10,11 +10,10 @@
 //! holds those. Reads a reference makes at run time are the step's too: the types here say only that a
 //! guard or effect can't name a record type outside its action's entity group (S-READ-01).
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::ids::ActionName;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Route};
@@ -22,13 +21,12 @@ use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Grantable, ReadFields, Statement, What, Who};
-use temper_ir::kinds::record::{Field, Record, STAMP_NAMES};
+use temper_ir::kinds::record::{Field, OUTSIDE_CHANGE_RECORD, Record, STAMP_NAMES};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, KINDS, Kind};
 use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
-use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, Type};
 
 /// What the host allows, handed in by whatever runs the loader, since each limit is read from one
@@ -55,6 +53,8 @@ pub enum Problem {
     Undeclared(Name),
     /// A field takes the name of a time the kernel keeps on every record.
     FieldTakesStampName(Name),
+    /// A record takes the name of the type the kernel journals its outside changes under.
+    RecordTakesKernelName(Name),
     /// A record's status mark names a field that is not a payload-free sum.
     StatusNotPayloadFree(Name),
     /// A personal field names an owner that is not a user field.
@@ -91,8 +91,11 @@ pub enum Problem {
     ContextOutsideAMove,
     /// No binder holds this name.
     Unbound(Name),
-    /// A rule reads text the library's format function built.
+    /// A rule reads what one of the library's opaque functions built: format's text, a digest or a
+    /// calendar part.
     RuleReadsFormatText,
+    /// An action declared opening runs from the type's blank record, and this field has no initial value.
+    OpeningWithNoBlankValue(Name),
     /// A follow-on gives a server-derived key of what it starts.
     FollowOnGivesServerKey(Name),
     /// A follow-on leaves out a key the caller gives of what it starts.
@@ -151,56 +154,38 @@ fn check_kind(app: &App, kind: Kind, ceilings: &Ceilings) -> Result<(), LoaderRe
     }
 }
 
-/// What a refusal names a declaration by. An action keeps its own type up to here, the one place it is
-/// written out as any other declaration.
-trait Declared {
-    fn declared(&self) -> Name;
-}
-
-impl Declared for Name {
-    fn declared(&self) -> Name {
-        self.clone()
-    }
-}
-
-impl Declared for ActionName {
-    fn declared(&self) -> Name {
-        Name::from(self)
-    }
-}
-
-fn refuse<T>(kind: Kind, within: &impl Declared, problem: Problem) -> Result<T, LoaderRefusal> {
+fn refuse<T>(kind: Kind, within: &Name, problem: Problem) -> Result<T, LoaderRefusal> {
     Err(LoaderRefusal {
         kind,
-        within: within.declared(),
+        within: within.clone(),
         problem,
     })
 }
 
-fn refuse_if(when: bool, kind: Kind, within: &impl Declared, problem: Problem) -> Result<(), LoaderRefusal> {
+fn refuse_if(when: bool, kind: Kind, within: &Name, problem: Problem) -> Result<(), LoaderRefusal> {
     if when { refuse(kind, within, problem) } else { Ok(()) }
 }
 
-fn no_repeats<'a, N: Declared + Ord + 'a>(kind: Kind, names: impl Iterator<Item = &'a N>) -> Result<(), LoaderRefusal> {
+fn no_repeats<'a>(kind: Kind, names: impl Iterator<Item = &'a Name>) -> Result<(), LoaderRefusal> {
     let mut seen = BTreeSet::new();
     for name in names {
         if !seen.insert(name) {
-            return refuse(kind, name, Problem::Repeated(name.declared()));
+            return refuse(kind, name, Problem::Repeated(name.clone()));
         }
     }
     Ok(())
 }
 
-fn must_declare(found: bool, kind: Kind, within: &impl Declared, name: &impl Declared) -> Result<(), LoaderRefusal> {
-    refuse_if(!found, kind, within, Problem::Undeclared(name.declared()))
+fn must_declare(found: bool, kind: Kind, within: &Name, name: &Name) -> Result<(), LoaderRefusal> {
+    refuse_if(!found, kind, within, Problem::Undeclared(name.clone()))
 }
 
-fn must_have_sentence(blank: bool, kind: Kind, within: &impl Declared) -> Result<(), LoaderRefusal> {
+fn must_have_sentence(blank: bool, kind: Kind, within: &Name) -> Result<(), LoaderRefusal> {
     refuse_if(blank, kind, within, Problem::NoSentence)
 }
 
 /// A type names only record types and imports this bundle declares.
-fn check_type(app: &App, ty: &Type, kind: Kind, within: &impl Declared) -> Result<(), LoaderRefusal> {
+fn check_type(app: &App, ty: &Type, kind: Kind, within: &Name) -> Result<(), LoaderRefusal> {
     for part in ty.with_every_part() {
         if let Type::Id(record) = part {
             must_declare(app.record(record).is_some(), kind, within, record)?;
@@ -341,7 +326,7 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
             }
         }
         Expr::Field { record, field, .. } => site.check_field(record, field)?,
-        Expr::Format { .. } => {
+        Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. } => {
             if site.format_text.is_some() {
                 return site.refuse(Problem::RuleReadsFormatText);
             }
@@ -405,8 +390,8 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
 
 /// Every expression an app's declarations hold, with the declaration that holds it, for what holds of
 /// each whatever site it sits in.
-fn every_expression(app: &App) -> Vec<(Name, &Expr)> {
-    let mut found: Vec<(Name, &Expr)> = Vec::new();
+fn every_expression(app: &App) -> Vec<(&Name, &Expr)> {
+    let mut found: Vec<(&Name, &Expr)> = Vec::new();
     for action in &app.actions {
         let mut held: Vec<&Expr> = action.guard.iter().map(|require| &require.condition).collect();
         for effect in &action.effects {
@@ -424,14 +409,14 @@ fn every_expression(app: &App) -> Vec<(Name, &Expr)> {
         for follow_on in &action.follow_ons {
             held.extend(follow_on_expressions(follow_on));
         }
-        found.extend(held.into_iter().map(|expr| (action.name.declared(), expr)));
+        found.extend(held.into_iter().map(|expr| (&action.name, expr)));
     }
     for rule in &app.rules {
-        found.extend(rule_expressions(rule).into_iter().map(|expr| (rule.name.clone(), expr)));
+        found.extend(rule_expressions(rule).into_iter().map(|expr| (&rule.name, expr)));
     }
     for timer in &app.timers {
         match &timer.when {
-            TimerWhen::Wait { after } => found.push((timer.name.clone(), after)),
+            TimerWhen::Wait { after } => found.push((&timer.name, after)),
             TimerWhen::Cron { .. } => {}
         }
     }
@@ -440,18 +425,18 @@ fn every_expression(app: &App) -> Vec<(Name, &Expr)> {
             contract
                 .constraints
                 .iter()
-                .map(|constraint| (contract.name.clone(), &constraint.holds)),
+                .map(|constraint| (&contract.name, &constraint.holds)),
         );
     }
     for converter in &app.converters {
-        found.extend(converter.fields.values().map(|value| (converter.record.clone(), value)));
+        found.extend(converter.fields.values().map(|value| (&converter.record, value)));
     }
     for statement in &app.policy.statements {
         found.extend(
             statement
                 .condition
                 .iter()
-                .map(|condition| (statement_record(statement).clone(), condition)),
+                .map(|condition| (statement_record(statement), condition)),
         );
     }
     found
@@ -524,7 +509,7 @@ fn rule_expressions(rule: &Rule) -> Vec<&Expr> {
 #[derive(Default)]
 struct FormatText<'a> {
     fields: BTreeSet<(&'a Name, &'a Name)>,
-    inputs: BTreeSet<(&'a ActionName, &'a Name)>,
+    inputs: BTreeSet<(&'a Name, &'a Name)>,
 }
 
 impl<'a> FormatText<'a> {
@@ -581,10 +566,10 @@ impl<'a> FormatText<'a> {
         }
     }
 
-    fn holds_text(&self, action: &ActionName, expr: &Expr) -> bool {
+    fn holds_text(&self, action: &Name, expr: &Expr) -> bool {
         let mut pending = alloc::vec![expr];
         while let Some(current) = pending.pop() {
-            if let Expr::Format { .. } = current {
+            if matches!(current, Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. }) {
                 return true;
             }
             if let Expr::Field { record, field, .. } = current
@@ -616,6 +601,12 @@ fn check_records(app: &App) -> Result<(), LoaderRefusal> {
     let kind = Kind::Record;
     no_repeats(kind, app.records.iter().map(|record| &record.name))?;
     for record in &app.records {
+        refuse_if(
+            record.name == *OUTSIDE_CHANGE_RECORD,
+            kind,
+            &record.name,
+            Problem::RecordTakesKernelName(record.name.clone()),
+        )?;
         no_repeats(kind, record.fields.iter().map(|field| &field.name))?;
         for field in &record.fields {
             check_field_marks(app, record, field)?;
@@ -727,7 +718,7 @@ fn check_destroyed_by(
     record: &Record,
     field: &Field,
     destroyed_otherwise: bool,
-    destroyed_by: &Option<ActionName>,
+    destroyed_by: &Option<Name>,
 ) -> Result<(), LoaderRefusal> {
     let kind = Kind::Record;
     let Some(action) = destroyed_by else {
@@ -739,13 +730,13 @@ fn check_destroyed_by(
         );
     };
     let Some(declared) = app.action(action) else {
-        return refuse(kind, &record.name, Problem::Undeclared(action.declared()));
+        return refuse(kind, &record.name, Problem::Undeclared(action.clone()));
     };
     refuse_if(
         declared.record != record.name,
         kind,
         &record.name,
-        Problem::ActionOfAnotherRecord(action.declared()),
+        Problem::ActionOfAnotherRecord(action.clone()),
     )
 }
 
@@ -815,18 +806,17 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
         }
         check_sources(action, record)?;
         check_input_schema(app, action, record)?;
-        let within = action.name.declared();
         // A first move's record does not exist yet, so there is nothing for `This` to read.
         let this = match &action.sources {
             Sources::Absent => None,
-            Sources::Statuses(_) => Some(&action.record),
+            Sources::Statuses(_) | Sources::Opening(_) => Some(&action.record),
         };
         let site = Site {
             this,
             tables: Tables::GroupOf(&action.record),
             input: Some(&action.input),
             context: true,
-            ..Site::new(app, kind, &within)
+            ..Site::new(app, kind, &action.name)
         };
         for require in &action.guard {
             must_have_sentence(require.sentence.is_blank(), kind, &action.name)?;
@@ -842,7 +832,7 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
 
 fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
-    let Sources::Statuses(from) = &action.sources else {
+    let (Sources::Statuses(from) | Sources::Opening(from)) = &action.sources else {
         return Ok(());
     };
     refuse_if(from.is_empty(), kind, &action.name, Problem::NoSourceStatus)?;
@@ -850,6 +840,11 @@ fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> 
     for status in from {
         let declared = record.statuses().is_some_and(|statuses| statuses.contains_key(status));
         must_declare(declared, kind, &action.name, status)?;
+    }
+    if matches!(action.sources, Sources::Opening(_))
+        && let Some(field) = record.fields.iter().find(|field| field.initial.is_none())
+    {
+        return refuse(kind, &action.name, Problem::OpeningWithNoBlankValue(field.name.clone()));
     }
     Ok(())
 }
@@ -956,12 +951,7 @@ fn check_target<'a>(app: &'a App, action: &Action, on: &Target, site: &Site<'_>)
     }
 }
 
-fn check_spawn(
-    app: &App,
-    action: &Action,
-    spawned: &Name,
-    fields: &SortedMap<Name, Expr>,
-) -> Result<(), LoaderRefusal> {
+fn check_spawn(app: &App, action: &Action, spawned: &Name, fields: &BTreeMap<Name, Expr>) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
     let Some(record) = app.record(spawned) else {
         return refuse(kind, &action.name, Problem::Undeclared(spawned.clone()));
@@ -1044,7 +1034,7 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
                 !on_type,
                 kind,
                 &action.name,
-                Problem::ActionOfAnotherRecord(target.declared()),
+                Problem::ActionOfAnotherRecord(target.clone()),
             )?;
             check_action_input(app, action, target, input)?;
         }
@@ -1090,16 +1080,16 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
     Ok(())
 }
 
-fn check_same_actor_action(app: &App, action: &Action, target: &ActionName) -> Result<(), LoaderRefusal> {
+fn check_same_actor_action(app: &App, action: &Action, target: &Name) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
     let Some(declared) = app.action(target) else {
-        return refuse(kind, &action.name, Problem::Undeclared(target.declared()));
+        return refuse(kind, &action.name, Problem::Undeclared(target.clone()));
     };
     refuse_if(
         !app.same_group(&action.record, &declared.record),
         kind,
         &action.name,
-        Problem::OutsideItsActor(target.declared()),
+        Problem::OutsideItsActor(target.clone()),
     )
 }
 
@@ -1108,12 +1098,12 @@ fn check_same_actor_action(app: &App, action: &Action, target: &ActionName) -> R
 fn check_action_input(
     app: &App,
     action: &Action,
-    target: &ActionName,
-    input: &SortedMap<Name, Expr>,
+    target: &Name,
+    input: &BTreeMap<Name, Expr>,
 ) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
     let Some(declared) = app.action(target) else {
-        return refuse(kind, &action.name, Problem::Undeclared(target.declared()));
+        return refuse(kind, &action.name, Problem::Undeclared(target.clone()));
     };
     for key in input.keys() {
         let Some(found) = declared.input.key(key) else {
@@ -1165,7 +1155,7 @@ fn check_grant(app: &App, action: &Action, change: &GrantChange) -> Result<(), L
     check_paths(app, action, &change.paths)
 }
 
-fn check_destination_named(app: &App, kind: Kind, within: &impl Declared, name: &Name) -> Result<(), LoaderRefusal> {
+fn check_destination_named(app: &App, kind: Kind, within: &Name, name: &Name) -> Result<(), LoaderRefusal> {
     match app.door(name) {
         None => refuse(kind, within, Problem::Undeclared(name.clone())),
         Some(Door::Destination(_)) => Ok(()),
@@ -1242,13 +1232,13 @@ fn check_timer(app: &App, timer: &Timer) -> Result<(), LoaderRefusal> {
     let kind = Kind::Timer;
     must_declare(app.record(&timer.record).is_some(), kind, &timer.name, &timer.record)?;
     let Some(fires) = app.action(&timer.fires) else {
-        return refuse(kind, &timer.name, Problem::Undeclared(timer.fires.declared()));
+        return refuse(kind, &timer.name, Problem::Undeclared(timer.fires.clone()));
     };
     refuse_if(
         !app.same_group(&timer.record, &fires.record),
         kind,
         &timer.name,
-        Problem::OutsideItsActor(timer.fires.declared()),
+        Problem::OutsideItsActor(timer.fires.clone()),
     )?;
     match &timer.when {
         TimerWhen::Wait { after } => Site {
@@ -1298,7 +1288,7 @@ fn check_app_message(app: &App, action: &Action, message: &AppMessage) -> Result
         .iter()
         .find(|input| input.action == message.action);
     let Some(published) = published else {
-        return refuse(kind, &action.name, Problem::Undeclared(message.action.declared()));
+        return refuse(kind, &action.name, Problem::Undeclared(message.action.clone()));
     };
     for key in message.input.keys() {
         let declared = published.keys.iter().any(|published_key| published_key.name == *key);
@@ -1497,13 +1487,13 @@ fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal
             must_declare(app.record(&record.0).is_some(), kind, &record.0, &record.0)?;
             for action in actions {
                 let Some(declared) = app.action(&action.0) else {
-                    return refuse(kind, &record.0, Problem::Undeclared(action.0.declared()));
+                    return refuse(kind, &record.0, Problem::Undeclared(action.0.clone()));
                 };
                 refuse_if(
                     declared.record != record.0,
                     kind,
                     &record.0,
-                    Problem::ActionOfAnotherRecord(action.0.declared()),
+                    Problem::ActionOfAnotherRecord(action.0.clone()),
                 )?;
             }
             &record.0
@@ -1567,7 +1557,7 @@ fn check_no_kernel_value_in_spec(app: &App) -> Result<(), LoaderRefusal> {
         let mut pending = alloc::vec![expr];
         while let Some(current) = pending.pop() {
             if let Expr::Literal(value) = current {
-                refuse_if(value.holds_kernel_value(), kind, &within, problem())?;
+                refuse_if(value.holds_kernel_value(), kind, within, problem())?;
             }
             pending.extend(current.parts());
         }

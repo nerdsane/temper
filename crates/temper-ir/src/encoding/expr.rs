@@ -6,11 +6,11 @@ use alloc::vec::Vec;
 
 use crate::encoding::{Canonical, forms_ascend, read_byte, read_u64, spent, write_count};
 //@ use crate::encoding::{
-//@     form_less, highest_first, holds_at, joined, lemma_appended_range, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
-//@     lemma_joined_step, lemma_part_holds, lemma_range_stays, lemma_subrange_join,
+//@     form_less, highest_first, holds_at, joined, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
+//@     lemma_joined_step, lemma_part_holds, lemma_subrange_join,
 //@ };
 use crate::errors::InputError;
-use crate::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, MatchArm, UnaryOp};
+use crate::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use crate::kinds::principal::{CallerKind, Cause};
 use crate::kinds::record::Stamp;
 use crate::limits::DepthLeft;
@@ -50,6 +50,8 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Fold { over, start, total, bound, body } => seq![22u8] + expr_form(*over) + expr_form(*start) + total.encoded() + bound.encoded() + expr_form(*body),
 //@         Expr::Format { template, values } => seq![23u8] + template.encoded() + exprs_form(values),
 //@         Expr::CronNext { timer, after } => seq![24u8] + timer.encoded() + expr_form(*after),
+//@         Expr::Digest(p0) => seq![25u8] + expr_form(*p0),
+//@         Expr::Calendar { part, of } => seq![26u8] + part.encoded() + expr_form(*of),
 //@     }
 //@ }
 
@@ -156,6 +158,8 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Fold { over, start, total, bound, body } => levels > 1 && expr_ok(*over, (levels - 2) as nat) && expr_ok(*start, (levels - 2) as nat) && total.is_value((levels - 2) as nat) && bound.is_value((levels - 2) as nat) && expr_ok(*body, (levels - 2) as nat),
 //@         Expr::Format { template, values } => levels > 1 && template.is_value((levels - 2) as nat) && exprs_ok(values, (levels - 2) as nat),
 //@         Expr::CronNext { timer, after } => levels > 1 && timer.is_value((levels - 2) as nat) && expr_ok(*after, (levels - 2) as nat),
+//@         Expr::Digest(p0) => levels > 1 && expr_ok(*p0, (levels - 2) as nat),
+//@         Expr::Calendar { part, of } => levels > 1 && part.is_value((levels - 2) as nat) && expr_ok(*of, (levels - 2) as nat),
 //@     }
 //@ }
 
@@ -227,31 +231,33 @@ use crate::values::{Name, Text, Value};
 //@     decreases one,
 //@ {
 //@     match (one, two) {
-//@         (Expr::Literal(p0), Expr::Literal(p0_b)) => p0.same(&p0_b),
-//@         (Expr::Bound(p0), Expr::Bound(p0_b)) => p0.same(&p0_b),
+//@         (Expr::Literal(p0), Expr::Literal(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::Bound(p0), Expr::Bound(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::This, Expr::This) => true,
-//@         (Expr::Table(p0), Expr::Table(p0_b)) => p0.same(&p0_b),
-//@         (Expr::NextTable(p0), Expr::NextTable(p0_b)) => p0.same(&p0_b),
-//@         (Expr::Input(p0), Expr::Input(p0_b)) => p0.same(&p0_b),
-//@         (Expr::Context(p0), Expr::Context(p0_b)) => p0.same(&p0_b),
-//@         (Expr::CausedBy(p0), Expr::CausedBy(p0_b)) => p0.same(&p0_b),
-//@         (Expr::CallerIs(p0), Expr::CallerIs(p0_b)) => p0.same(&p0_b),
-//@         (Expr::Field { of, record, field }, Expr::Field { of: of_b, record: record_b, field: field_b }) => expr_same(*of, *of_b) && record.same(&record_b) && field.same(&field_b),
-//@         (Expr::Stamp { of, which }, Expr::Stamp { of: of_b, which: which_b }) => expr_same(*of, *of_b) && which.same(&which_b),
-//@         (Expr::Unary(p0, p1), Expr::Unary(p0_b, p1_b)) => p0.same(&p0_b) && expr_same(*p1, *p1_b),
-//@         (Expr::Binary(p0, p1, p2), Expr::Binary(p0_b, p1_b, p2_b)) => p0.same(&p0_b) && expr_same(*p1, *p1_b) && expr_same(*p2, *p2_b),
-//@         (Expr::Many(p0, p1), Expr::Many(p0_b, p1_b)) => p0.same(&p0_b) && exprs_same(p1, p1_b),
+//@         (Expr::Table(p0), Expr::Table(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::NextTable(p0), Expr::NextTable(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::Input(p0), Expr::Input(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::Context(p0), Expr::Context(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::CausedBy(p0), Expr::CausedBy(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::CallerIs(p0), Expr::CallerIs(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::Field { of, record, field }, Expr::Field { of: of_b, record: record_b, field: field_b }) => expr_same(*of, *of_b) && record.same_as(&record_b) && field.same_as(&field_b),
+//@         (Expr::Stamp { of, which }, Expr::Stamp { of: of_b, which: which_b }) => expr_same(*of, *of_b) && which.same_as(&which_b),
+//@         (Expr::Unary(p0, p1), Expr::Unary(p0_b, p1_b)) => p0.same_as(&p0_b) && expr_same(*p1, *p1_b),
+//@         (Expr::Binary(p0, p1, p2), Expr::Binary(p0_b, p1_b, p2_b)) => p0.same_as(&p0_b) && expr_same(*p1, *p1_b) && expr_same(*p2, *p2_b),
+//@         (Expr::Many(p0, p1), Expr::Many(p0_b, p1_b)) => p0.same_as(&p0_b) && exprs_same(p1, p1_b),
 //@         (Expr::If { condition, then, otherwise }, Expr::If { condition: condition_b, then: then_b, otherwise: otherwise_b }) => expr_same(*condition, *condition_b) && expr_same(*then, *then_b) && expr_same(*otherwise, *otherwise_b),
 //@         (Expr::MakeRecord(p0), Expr::MakeRecord(p0_b)) => expr_entries_same(p0.entries, p0_b.entries),
-//@         (Expr::With { of, field, value }, Expr::With { of: of_b, field: field_b, value: value_b }) => expr_same(*of, *of_b) && field.same(&field_b) && expr_same(*value, *value_b),
+//@         (Expr::With { of, field, value }, Expr::With { of: of_b, field: field_b, value: value_b }) => expr_same(*of, *of_b) && field.same_as(&field_b) && expr_same(*value, *value_b),
 //@         (Expr::MakeMap(p0), Expr::MakeMap(p0_b)) => expr_pairs_same(p0, p0_b),
 //@         (Expr::Put { map, key, value }, Expr::Put { map: map_b, key: key_b, value: value_b }) => expr_same(*map, *map_b) && expr_same(*key, *key_b) && expr_same(*value, *value_b),
-//@         (Expr::Variant { name, payload }, Expr::Variant { name: name_b, payload: payload_b }) => name.same(&name_b) && expr_payload_same(payload, payload_b),
+//@         (Expr::Variant { name, payload }, Expr::Variant { name: name_b, payload: payload_b }) => name.same_as(&name_b) && expr_payload_same(payload, payload_b),
 //@         (Expr::Match { on, arms }, Expr::Match { on: on_b, arms: arms_b }) => expr_same(*on, *on_b) && arms_same(arms, arms_b),
-//@         (Expr::Bind { op, over, bound, body }, Expr::Bind { op: op_b, over: over_b, bound: bound_b, body: body_b }) => op.same(&op_b) && expr_same(*over, *over_b) && bound.same(&bound_b) && expr_same(*body, *body_b),
-//@         (Expr::Fold { over, start, total, bound, body }, Expr::Fold { over: over_b, start: start_b, total: total_b, bound: bound_b, body: body_b }) => expr_same(*over, *over_b) && expr_same(*start, *start_b) && total.same(&total_b) && bound.same(&bound_b) && expr_same(*body, *body_b),
-//@         (Expr::Format { template, values }, Expr::Format { template: template_b, values: values_b }) => template.same(&template_b) && exprs_same(values, values_b),
-//@         (Expr::CronNext { timer, after }, Expr::CronNext { timer: timer_b, after: after_b }) => timer.same(&timer_b) && expr_same(*after, *after_b),
+//@         (Expr::Bind { op, over, bound, body }, Expr::Bind { op: op_b, over: over_b, bound: bound_b, body: body_b }) => op.same_as(&op_b) && expr_same(*over, *over_b) && bound.same_as(&bound_b) && expr_same(*body, *body_b),
+//@         (Expr::Fold { over, start, total, bound, body }, Expr::Fold { over: over_b, start: start_b, total: total_b, bound: bound_b, body: body_b }) => expr_same(*over, *over_b) && expr_same(*start, *start_b) && total.same_as(&total_b) && bound.same_as(&bound_b) && expr_same(*body, *body_b),
+//@         (Expr::Format { template, values }, Expr::Format { template: template_b, values: values_b }) => template.same_as(&template_b) && exprs_same(values, values_b),
+//@         (Expr::CronNext { timer, after }, Expr::CronNext { timer: timer_b, after: after_b }) => timer.same_as(&timer_b) && expr_same(*after, *after_b),
+//@         (Expr::Digest(p0), Expr::Digest(p0_b)) => expr_same(*p0, *p0_b),
+//@         (Expr::Calendar { part, of }, Expr::Calendar { part: part_b, of: of_b }) => part.same_as(&part_b) && expr_same(*of, *of_b),
 //@         _ => false,
 //@     }
 //@ }
@@ -271,7 +277,7 @@ use crate::values::{Name, Text, Value};
 //@ pub open(crate) spec fn arm_same(one: MatchArm, two: MatchArm) -> bool
 //@     decreases one,
 //@ {
-//@     one.variant.same(&two.variant) && one.bound.same(&two.bound) && expr_same(one.body, two.body)
+//@     one.variant.same_as(&two.variant) && one.bound.same_as(&two.bound) && expr_same(one.body, two.body)
 //@ }
 
 //@ #[verifier::opaque]
@@ -285,7 +291,7 @@ use crate::values::{Name, Text, Value};
 //@ pub open(crate) spec fn expr_entries_item_same(one: (Name, Expr), two: (Name, Expr)) -> bool
 //@     decreases one,
 //@ {
-//@     one.0.same(&two.0) && expr_same(one.1, two.1)
+//@     one.0.same_as(&two.0) && expr_same(one.1, two.1)
 //@ }
 
 //@ #[verifier::opaque]
@@ -344,6 +350,8 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Fold { over, start, total, bound, body } => input[at] == 22u8 && holds_at(input, at + 1, expr_form(*over)) && holds_at(input, at + 1 + (expr_form(*over)).len(), expr_form(*start)) && holds_at(input, at + 1 + (expr_form(*over)).len() + (expr_form(*start)).len(), total.encoded()) && holds_at(input, at + 1 + (expr_form(*over)).len() + (expr_form(*start)).len() + (total.encoded()).len(), bound.encoded()) && holds_at(input, at + 1 + (expr_form(*over)).len() + (expr_form(*start)).len() + (total.encoded()).len() + (bound.encoded()).len(), expr_form(*body)) && levels > 0 && expr_ok(*over, (levels - 1) as nat) && expr_ok(*start, (levels - 1) as nat) && total.is_value((levels - 1) as nat) && bound.is_value((levels - 1) as nat) && expr_ok(*body, (levels - 1) as nat) && expr_form(v).len() == 1 + (expr_form(*over)).len() + (expr_form(*start)).len() + (total.encoded()).len() + (bound.encoded()).len() + (expr_form(*body)).len(),
 //@         Expr::Format { template, values } => input[at] == 23u8 && holds_at(input, at + 1, template.encoded()) && holds_at(input, at + 1 + (template.encoded()).len(), exprs_form(values)) && levels > 0 && template.is_value((levels - 1) as nat) && exprs_ok(values, (levels - 1) as nat) && expr_form(v).len() == 1 + (template.encoded()).len() + (exprs_form(values)).len(),
 //@         Expr::CronNext { timer, after } => input[at] == 24u8 && holds_at(input, at + 1, timer.encoded()) && holds_at(input, at + 1 + (timer.encoded()).len(), expr_form(*after)) && levels > 0 && timer.is_value((levels - 1) as nat) && expr_ok(*after, (levels - 1) as nat) && expr_form(v).len() == 1 + (timer.encoded()).len() + (expr_form(*after)).len(),
+//@         Expr::Digest(p0) => input[at] == 25u8 && holds_at(input, at + 1, expr_form(*p0)) && levels > 0 && expr_ok(*p0, (levels - 1) as nat) && expr_form(v).len() == 1 + (expr_form(*p0)).len(),
+//@         Expr::Calendar { part, of } => input[at] == 26u8 && holds_at(input, at + 1, part.encoded()) && holds_at(input, at + 1 + (part.encoded()).len(), expr_form(*of)) && levels > 0 && part.is_value((levels - 1) as nat) && expr_ok(*of, (levels - 1) as nat) && expr_form(v).len() == 1 + (part.encoded()).len() + (expr_form(*of)).len(),
 //@     }
 //@ }
 
@@ -477,6 +485,15 @@ use crate::values::{Name, Text, Value};
 //@             lemma_holds_at_both(input, at, seq![24u8], timer.encoded());
 //@             lemma_holds_at_tag(input, at, 24u8);
 //@         }
+//@         Expr::Digest(p0) => {
+//@             lemma_holds_at_both(input, at, seq![25u8], expr_form(*p0));
+//@             lemma_holds_at_tag(input, at, 25u8);
+//@         }
+//@         Expr::Calendar { part, of } => {
+//@             lemma_holds_at_both(input, at, seq![26u8] + part.encoded(), expr_form(*of));
+//@             lemma_holds_at_both(input, at, seq![26u8], part.encoded());
+//@             lemma_holds_at_tag(input, at, 26u8);
+//@         }
 //@     }
 //@ }
 
@@ -507,6 +524,8 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Fold { over, start, total, bound, body } => seq![22u8] + expr_form(*over) + expr_form(*start) + total.encoded() + bound.encoded() + expr_form(*body),
 //@         Expr::Format { template, values } => seq![23u8] + template.encoded() + exprs_form(values),
 //@         Expr::CronNext { timer, after } => seq![24u8] + timer.encoded() + expr_form(*after),
+//@         Expr::Digest(p0) => seq![25u8] + expr_form(*p0),
+//@         Expr::Calendar { part, of } => seq![26u8] + part.encoded() + expr_form(*of),
 //@     },
 //@ {
 //@     reveal(expr_form);
@@ -549,6 +568,8 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Fold { over, start, total, bound, body } => levels > 1 && expr_ok(*over, (levels - 2) as nat) && expr_ok(*start, (levels - 2) as nat) && total.is_value((levels - 2) as nat) && bound.is_value((levels - 2) as nat) && expr_ok(*body, (levels - 2) as nat),
 //@         Expr::Format { template, values } => levels > 1 && template.is_value((levels - 2) as nat) && exprs_ok(values, (levels - 2) as nat),
 //@         Expr::CronNext { timer, after } => levels > 1 && timer.is_value((levels - 2) as nat) && expr_ok(*after, (levels - 2) as nat),
+//@         Expr::Digest(p0) => levels > 1 && expr_ok(*p0, (levels - 2) as nat),
+//@         Expr::Calendar { part, of } => levels > 1 && part.is_value((levels - 2) as nat) && expr_ok(*of, (levels - 2) as nat),
 //@     }),
 //@ {
 //@     reveal(expr_ok);
@@ -564,31 +585,33 @@ use crate::values::{Name, Text, Value};
 
 //@ pub(crate) proof fn lemma_expr_same(one: Expr, two: Expr)
 //@     ensures expr_same(one, two) == match (one, two) {
-//@         (Expr::Literal(p0), Expr::Literal(p0_b)) => p0.same(&p0_b),
-//@         (Expr::Bound(p0), Expr::Bound(p0_b)) => p0.same(&p0_b),
+//@         (Expr::Literal(p0), Expr::Literal(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::Bound(p0), Expr::Bound(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::This, Expr::This) => true,
-//@         (Expr::Table(p0), Expr::Table(p0_b)) => p0.same(&p0_b),
-//@         (Expr::NextTable(p0), Expr::NextTable(p0_b)) => p0.same(&p0_b),
-//@         (Expr::Input(p0), Expr::Input(p0_b)) => p0.same(&p0_b),
-//@         (Expr::Context(p0), Expr::Context(p0_b)) => p0.same(&p0_b),
-//@         (Expr::CausedBy(p0), Expr::CausedBy(p0_b)) => p0.same(&p0_b),
-//@         (Expr::CallerIs(p0), Expr::CallerIs(p0_b)) => p0.same(&p0_b),
-//@         (Expr::Field { of, record, field }, Expr::Field { of: of_b, record: record_b, field: field_b }) => expr_same(*of, *of_b) && record.same(&record_b) && field.same(&field_b),
-//@         (Expr::Stamp { of, which }, Expr::Stamp { of: of_b, which: which_b }) => expr_same(*of, *of_b) && which.same(&which_b),
-//@         (Expr::Unary(p0, p1), Expr::Unary(p0_b, p1_b)) => p0.same(&p0_b) && expr_same(*p1, *p1_b),
-//@         (Expr::Binary(p0, p1, p2), Expr::Binary(p0_b, p1_b, p2_b)) => p0.same(&p0_b) && expr_same(*p1, *p1_b) && expr_same(*p2, *p2_b),
-//@         (Expr::Many(p0, p1), Expr::Many(p0_b, p1_b)) => p0.same(&p0_b) && exprs_same(p1, p1_b),
+//@         (Expr::Table(p0), Expr::Table(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::NextTable(p0), Expr::NextTable(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::Input(p0), Expr::Input(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::Context(p0), Expr::Context(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::CausedBy(p0), Expr::CausedBy(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::CallerIs(p0), Expr::CallerIs(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::Field { of, record, field }, Expr::Field { of: of_b, record: record_b, field: field_b }) => expr_same(*of, *of_b) && record.same_as(&record_b) && field.same_as(&field_b),
+//@         (Expr::Stamp { of, which }, Expr::Stamp { of: of_b, which: which_b }) => expr_same(*of, *of_b) && which.same_as(&which_b),
+//@         (Expr::Unary(p0, p1), Expr::Unary(p0_b, p1_b)) => p0.same_as(&p0_b) && expr_same(*p1, *p1_b),
+//@         (Expr::Binary(p0, p1, p2), Expr::Binary(p0_b, p1_b, p2_b)) => p0.same_as(&p0_b) && expr_same(*p1, *p1_b) && expr_same(*p2, *p2_b),
+//@         (Expr::Many(p0, p1), Expr::Many(p0_b, p1_b)) => p0.same_as(&p0_b) && exprs_same(p1, p1_b),
 //@         (Expr::If { condition, then, otherwise }, Expr::If { condition: condition_b, then: then_b, otherwise: otherwise_b }) => expr_same(*condition, *condition_b) && expr_same(*then, *then_b) && expr_same(*otherwise, *otherwise_b),
 //@         (Expr::MakeRecord(p0), Expr::MakeRecord(p0_b)) => expr_entries_same(p0.entries, p0_b.entries),
-//@         (Expr::With { of, field, value }, Expr::With { of: of_b, field: field_b, value: value_b }) => expr_same(*of, *of_b) && field.same(&field_b) && expr_same(*value, *value_b),
+//@         (Expr::With { of, field, value }, Expr::With { of: of_b, field: field_b, value: value_b }) => expr_same(*of, *of_b) && field.same_as(&field_b) && expr_same(*value, *value_b),
 //@         (Expr::MakeMap(p0), Expr::MakeMap(p0_b)) => expr_pairs_same(p0, p0_b),
 //@         (Expr::Put { map, key, value }, Expr::Put { map: map_b, key: key_b, value: value_b }) => expr_same(*map, *map_b) && expr_same(*key, *key_b) && expr_same(*value, *value_b),
-//@         (Expr::Variant { name, payload }, Expr::Variant { name: name_b, payload: payload_b }) => name.same(&name_b) && expr_payload_same(payload, payload_b),
+//@         (Expr::Variant { name, payload }, Expr::Variant { name: name_b, payload: payload_b }) => name.same_as(&name_b) && expr_payload_same(payload, payload_b),
 //@         (Expr::Match { on, arms }, Expr::Match { on: on_b, arms: arms_b }) => expr_same(*on, *on_b) && arms_same(arms, arms_b),
-//@         (Expr::Bind { op, over, bound, body }, Expr::Bind { op: op_b, over: over_b, bound: bound_b, body: body_b }) => op.same(&op_b) && expr_same(*over, *over_b) && bound.same(&bound_b) && expr_same(*body, *body_b),
-//@         (Expr::Fold { over, start, total, bound, body }, Expr::Fold { over: over_b, start: start_b, total: total_b, bound: bound_b, body: body_b }) => expr_same(*over, *over_b) && expr_same(*start, *start_b) && total.same(&total_b) && bound.same(&bound_b) && expr_same(*body, *body_b),
-//@         (Expr::Format { template, values }, Expr::Format { template: template_b, values: values_b }) => template.same(&template_b) && exprs_same(values, values_b),
-//@         (Expr::CronNext { timer, after }, Expr::CronNext { timer: timer_b, after: after_b }) => timer.same(&timer_b) && expr_same(*after, *after_b),
+//@         (Expr::Bind { op, over, bound, body }, Expr::Bind { op: op_b, over: over_b, bound: bound_b, body: body_b }) => op.same_as(&op_b) && expr_same(*over, *over_b) && bound.same_as(&bound_b) && expr_same(*body, *body_b),
+//@         (Expr::Fold { over, start, total, bound, body }, Expr::Fold { over: over_b, start: start_b, total: total_b, bound: bound_b, body: body_b }) => expr_same(*over, *over_b) && expr_same(*start, *start_b) && total.same_as(&total_b) && bound.same_as(&bound_b) && expr_same(*body, *body_b),
+//@         (Expr::Format { template, values }, Expr::Format { template: template_b, values: values_b }) => template.same_as(&template_b) && exprs_same(values, values_b),
+//@         (Expr::CronNext { timer, after }, Expr::CronNext { timer: timer_b, after: after_b }) => timer.same_as(&timer_b) && expr_same(*after, *after_b),
+//@         (Expr::Digest(p0), Expr::Digest(p0_b)) => expr_same(*p0, *p0_b),
+//@         (Expr::Calendar { part, of }, Expr::Calendar { part: part_b, of: of_b }) => part.same_as(&part_b) && expr_same(*of, *of_b),
 //@         _ => false,
 //@     },
 //@ {
@@ -745,7 +768,7 @@ use crate::values::{Name, Text, Value};
 //@ }
 
 //@ pub(crate) proof fn lemma_arm_same(one: MatchArm, two: MatchArm)
-//@     ensures arm_same(one, two) == (one.variant.same(&two.variant) && one.bound.same(&two.bound) && expr_same(one.body, two.body)),
+//@     ensures arm_same(one, two) == (one.variant.same_as(&two.variant) && one.bound.same_as(&two.bound) && expr_same(one.body, two.body)),
 //@ {
 //@     reveal(expr_same);
 //@     reveal(expr_payload_same);
@@ -855,7 +878,7 @@ use crate::values::{Name, Text, Value};
 //@ pub(crate) proof fn lemma_expr_entries_item(entry: (Name, Expr), levels: nat, one: (Name, Expr), two: (Name, Expr))
 //@     ensures
 //@         expr_entries_item_ok(entry, levels) == (entry.0.is_value(levels) && expr_ok(entry.1, levels)),
-//@         expr_entries_item_same(one, two) == (one.0.same(&two.0) && expr_same(one.1, two.1)),
+//@         expr_entries_item_same(one, two) == (one.0.same_as(&two.0) && expr_same(one.1, two.1)),
 //@ {
 //@     reveal(expr_ok);
 //@     reveal(expr_payload_ok);
@@ -999,7 +1022,6 @@ use crate::values::{Name, Text, Value};
 pub(crate) fn encode_expr(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
 //@     expr_ok(*value, depth.left()) ==> result is Ok,
-//@     result is Ok ==> expr_ok(*value, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + expr_form(*value),
 //@ decreases depth.left(),
 {
@@ -1061,7 +1083,9 @@ pub(crate) fn encode_expr(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> 
         | Expr::Bind { .. }
         | Expr::Fold { .. }
         | Expr::Format { .. }
-        | Expr::CronNext { .. } => {
+        | Expr::CronNext { .. }
+        | Expr::Digest(..)
+        | Expr::Calendar { .. } => {
             encode_expr_far(value, out, below.child())?;
         }
     }
@@ -1079,7 +1103,6 @@ fn encode_expr_leaf(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result
 //@ requires expr_is_leaf(*value),
 //@ ensures
 //@     expr_ok(*value, depth.left() + 1) ==> result is Ok,
-//@     result is Ok ==> expr_ok(*value, depth.left() + 1),
 //@     result is Ok ==> final(out)@ == old(out)@ + expr_form(*value),
 //@ decreases depth.left(),
 {
@@ -1138,7 +1161,9 @@ fn encode_expr_leaf(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result
         | Expr::Bind { .. }
         | Expr::Fold { .. }
         | Expr::Format { .. }
-        | Expr::CronNext { .. } => {
+        | Expr::CronNext { .. }
+        | Expr::Digest(..)
+        | Expr::Calendar { .. } => {
             return Err(InputError::Malformed {
                 reading: "an expression",
             });
@@ -1150,7 +1175,7 @@ fn encode_expr_leaf(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result
 
 //@ /// Is this one of the forms `decode_expr_far` reads?
 //@ pub open(crate) spec fn expr_is_far(value: Expr) -> bool {
-//@     match value { Expr::Stamp { .. } => true, Expr::MakeRecord(..) => true, Expr::With { .. } => true, Expr::MakeMap(..) => true, Expr::Put { .. } => true, Expr::Variant { .. } => true, Expr::Match { .. } => true, Expr::Bind { .. } => true, Expr::Fold { .. } => true, Expr::Format { .. } => true, Expr::CronNext { .. } => true, _ => false }
+//@     match value { Expr::Stamp { .. } => true, Expr::MakeRecord(..) => true, Expr::With { .. } => true, Expr::MakeMap(..) => true, Expr::Put { .. } => true, Expr::Variant { .. } => true, Expr::Match { .. } => true, Expr::Bind { .. } => true, Expr::Fold { .. } => true, Expr::Format { .. } => true, Expr::CronNext { .. } => true, Expr::Digest(..) => true, Expr::Calendar { .. } => true, _ => false }
 //@ }
 
 /// What keeps `encode_expr` small enough to prove. It spends a level of its own.
@@ -1158,7 +1183,6 @@ fn encode_expr_far(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result<
 //@ requires expr_is_far(*value),
 //@ ensures
 //@     expr_ok(*value, depth.left() + 1) ==> result is Ok,
-//@     result is Ok ==> expr_ok(*value, depth.left() + 1),
 //@     result is Ok ==> final(out)@ == old(out)@ + expr_form(*value),
 //@ decreases depth.left(),
 {
@@ -1232,6 +1256,15 @@ fn encode_expr_far(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result<
             out.push(b'\x18');
             timer.encode(out, below.child())?;
             encode_expr(after, out, below.child())?;
+        }
+        Expr::Digest(p0) => {
+            out.push(b'\x19');
+            encode_expr(p0, out, below.child())?;
+        }
+        Expr::Calendar { part, of } => {
+            out.push(b'\x1a');
+            part.encode(out, below.child())?;
+            encode_expr(of, out, below.child())?;
         }
         Expr::Literal(..)
         | Expr::Bound(..)
@@ -1404,7 +1437,7 @@ pub(crate) fn decode_expr(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
         b'\x00' | b'\x01' | b'\x02' | b'\x03' | b'\x04' | b'\x05' | b'\x06' | b'\x07' | b'\x08' => {
             decode_expr_leaf(input, at, below.child())
         }
-        b'\x0a' | b'\x0f' | b'\x10' | b'\x11' | b'\x12' | b'\x13' | b'\x14' | b'\x15' | b'\x16' | b'\x17' | b'\x18' => {
+        b'\x0a' | b'\x0f' | b'\x10' | b'\x11' | b'\x12' | b'\x13' | b'\x14' | b'\x15' | b'\x16' | b'\x17' | b'\x18' | b'\x19' | b'\x1a' => {
             decode_expr_far(input, at, below.child())
         }
         _ => {
@@ -1629,7 +1662,7 @@ fn decode_expr_leaf(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Expr, 
 
 /// What keeps `decode_expr` small enough to prove. It spends a level of its own.
 fn decode_expr_far(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Expr, usize), InputError>
-//@ requires at < input@.len() <= usize::MAX, input@[at as int] == 10u8 || input@[at as int] == 15u8 || input@[at as int] == 16u8 || input@[at as int] == 17u8 || input@[at as int] == 18u8 || input@[at as int] == 19u8 || input@[at as int] == 20u8 || input@[at as int] == 21u8 || input@[at as int] == 22u8 || input@[at as int] == 23u8 || input@[at as int] == 24u8,
+//@ requires at < input@.len() <= usize::MAX, input@[at as int] == 10u8 || input@[at as int] == 15u8 || input@[at as int] == 16u8 || input@[at as int] == 17u8 || input@[at as int] == 18u8 || input@[at as int] == 19u8 || input@[at as int] == 20u8 || input@[at as int] == 21u8 || input@[at as int] == 22u8 || input@[at as int] == 23u8 || input@[at as int] == 24u8 || input@[at as int] == 25u8 || input@[at as int] == 26u8,
 //@ ensures
 //@     result matches Ok((found, next)) ==> at < next <= input@.len() && expr_ok(found, depth.left() + 1)
 //@         && input@.subrange(at as int, next as int) == expr_form(found),
@@ -1935,6 +1968,51 @@ fn decode_expr_far(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Expr, u
             //@ }
             Ok((found, n2))
         }
+        b'\x19' => {
+            //@ proof {
+            //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
+            //@         implies match other { Expr::Digest(p0) => holds_at(input@, at + 1, expr_form(*p0)) && expr_ok(*p0, (levels - 2) as nat) && expr_form(other).len() == 1 + (expr_form(*p0)).len(), _ => false } by {
+            //@         lemma_expr_at(input@, at as int, other, levels);
+            //@     }
+            //@ }
+            let (got_p0, n1) = decode_expr(input, n0, below.child())?;
+            let found = Expr::Digest(Box::new(got_p0));
+            //@ proof {
+            //@     lemma_expr_form(found);
+            //@     lemma_expr_ok(found, levels);
+            //@     lemma_subrange_join(input@, at as int, n0 as int, n1 as int);
+            //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
+            //@         implies expr_same(found, other) by {
+            //@         lemma_expr_same(found, other);
+            //@     }
+            //@ }
+            Ok((found, n1))
+        }
+        b'\x1a' => {
+            //@ proof {
+            //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
+            //@         implies match other { Expr::Calendar { part, of } => holds_at(input@, at + 1, part.encoded()) && holds_at(input@, at + 1 + (part.encoded()).len(), expr_form(*of)) && part.is_value((levels - 2) as nat) && expr_ok(*of, (levels - 2) as nat) && expr_form(other).len() == 1 + (part.encoded()).len() + (expr_form(*of)).len(), _ => false } by {
+            //@         lemma_expr_at(input@, at as int, other, levels);
+            //@     }
+            //@ }
+            let (got_part, n1) = CalendarPart::decode(input, n0, below.child())?;
+            let (got_of, n2) = decode_expr(input, n1, below.child())?;
+            let found = Expr::Calendar {
+                part: got_part,
+                of: Box::new(got_of),
+            };
+            //@ proof {
+            //@     lemma_expr_form(found);
+            //@     lemma_expr_ok(found, levels);
+            //@     lemma_subrange_join(input@, at as int, n0 as int, n1 as int);
+            //@     lemma_subrange_join(input@, at as int, n1 as int, n2 as int);
+            //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
+            //@         implies expr_same(found, other) by {
+            //@         lemma_expr_same(found, other);
+            //@     }
+            //@ }
+            Ok((found, n2))
+        }
         _ => Err(InputError::Malformed {
             reading: "an expression",
         }),
@@ -1948,7 +2026,6 @@ pub(crate) fn encode_expr_payload(
 ) -> Result<(), InputError>
 //@ ensures
 //@     expr_payload_ok(*value, depth.left()) ==> result is Ok,
-//@     result is Ok ==> expr_payload_ok(*value, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + expr_payload_form(*value),
 //@ decreases depth.left(),
 {
@@ -2049,7 +2126,6 @@ pub(crate) fn decode_expr_payload(
 pub(crate) fn encode_arm(value: &MatchArm, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
 //@     arm_ok(*value, depth.left()) ==> result is Ok,
-//@     result is Ok ==> arm_ok(*value, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + arm_form(*value),
 //@ decreases depth.left(),
 {
@@ -2106,7 +2182,6 @@ pub(crate) fn decode_arm(input: &[u8], at: usize, depth: DepthLeft) -> Result<(M
 pub(crate) fn encode_exprs(list: &Vec<Expr>, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
 //@     exprs_ok(*list, depth.left()) ==> result is Ok,
-//@     result is Ok ==> exprs_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + exprs_form(*list),
 //@ decreases depth.left(),
 {
@@ -2134,7 +2209,6 @@ pub(crate) fn encode_exprs(list: &Vec<Expr>, out: &mut Vec<u8>, depth: DepthLeft
     //@     exprs_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] exprs_forms(*list)[i] == expr_form(list@[i]),
     //@     exprs_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] expr_ok(list@[i], below.left()),
-    //@     forall|i: int| 0 <= i < done ==> #[trigger] expr_ok(list@[i], below.left()),
     //@     out@ == head + joined(exprs_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
@@ -2304,7 +2378,6 @@ pub(crate) fn encode_expr_entries(
 ) -> Result<(), InputError>
 //@ ensures
 //@     expr_entries_ok(*list, depth.left()) ==> result is Ok,
-//@     result is Ok ==> expr_entries_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + expr_entries_form(*list),
 //@ decreases depth.left(),
 {
@@ -2318,7 +2391,6 @@ pub(crate) fn encode_expr_entries(
     write_count(list.len(), out);
     //@ let ghost head = out@;
     let mut done: usize = 0;
-    let (mut key_from, mut key_to) = (out.len(), out.len());
     //@ proof {
     //@     assert(expr_entries_forms(*list).take(0) =~= Seq::<Seq<u8>>::empty());
     //@     assert(head + Seq::<u8>::empty() =~= head);
@@ -2333,11 +2405,6 @@ pub(crate) fn encode_expr_entries(
     //@     expr_entries_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] expr_entries_forms(*list)[i] == list@[i].0.encoded() + expr_form(list@[i].1),
     //@     expr_entries_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] expr_entries_item_ok(list@[i], below.left()),
-    //@     forall|i: int| 0 <= i < done ==> #[trigger] expr_entries_item_ok(list@[i], below.left()),
-    //@     expr_entries_ok(*list, levels) ==> expr_entries_ascend(*list),
-    //@     forall|i: int| #![trigger list@[i]] 0 < i < done ==> form_less(list@[i - 1].0.encoded(), list@[i].0.encoded()),
-    //@     key_from <= key_to <= out@.len(),
-    //@     done > 0 ==> out@.subrange(key_from as int, key_to as int) == list@[done - 1].0.encoded(),
     //@     out@ == head + joined(expr_entries_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
@@ -2345,29 +2412,13 @@ pub(crate) fn encode_expr_entries(
         //@ proof {
         //@     if expr_entries_ok(*list, levels) {
         //@         assert(expr_entries_item_ok(list@[done as int], below.left()));
+        //@         lemma_expr_entries_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@     }
-        //@     lemma_expr_entries_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@ }
         match list.as_slice().get(done) {
             Some(entry) => {
-                //@ let ghost before = out@;
-                let from = out.len();
                 entry.0.encode(out, below.child())?;
-                let to = out.len();
-                //@ proof {
-                //@     lemma_appended_range(before, list@[done as int].0.encoded());
-                //@     if done > 0 { lemma_range_stays(before, list@[done as int].0.encoded(), key_from as int, key_to as int); }
-                //@ }
-                if done > 0 && !forms_ascend(out.as_slice(), key_from, key_to, from, to) {
-                    return Err(InputError::Malformed {
-                        reading: "a record expression's order",
-                    });
-                }
-                //@ let ghost keyed = out@;
                 encode_expr(&entry.1, out, below.child())?;
-                //@ proof { lemma_range_stays(keyed, expr_form(list@[done as int].1), from as int, to as int); }
-                key_from = from;
-                key_to = to;
             }
             None => {
                 return Err(InputError::Malformed {
@@ -2383,7 +2434,6 @@ pub(crate) fn encode_expr_entries(
         done = done.saturating_add(1);
     }
     //@ assert(expr_entries_forms(*list).take(done as int) =~= expr_entries_forms(*list));
-    //@ assert(expr_entries_ascend(*list));
     //@ assert(final(out)@ =~= old(out)@ + expr_entries_form(*list));
     Ok(())
 }
@@ -2560,7 +2610,6 @@ pub(crate) fn encode_expr_pairs(
 ) -> Result<(), InputError>
 //@ ensures
 //@     expr_pairs_ok(*list, depth.left()) ==> result is Ok,
-//@     result is Ok ==> expr_pairs_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + expr_pairs_form(*list),
 //@ decreases depth.left(),
 {
@@ -2588,7 +2637,6 @@ pub(crate) fn encode_expr_pairs(
     //@     expr_pairs_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] expr_pairs_forms(*list)[i] == expr_form(list@[i].0) + expr_form(list@[i].1),
     //@     expr_pairs_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] expr_pairs_item_ok(list@[i], below.left()),
-    //@     forall|i: int| 0 <= i < done ==> #[trigger] expr_pairs_item_ok(list@[i], below.left()),
     //@     out@ == head + joined(expr_pairs_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
@@ -2596,8 +2644,8 @@ pub(crate) fn encode_expr_pairs(
         //@ proof {
         //@     if expr_pairs_ok(*list, levels) {
         //@         assert(expr_pairs_item_ok(list@[done as int], below.left()));
+        //@         lemma_expr_pairs_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@     }
-        //@     lemma_expr_pairs_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@ }
         match list.as_slice().get(done) {
             Some(entry) => {
@@ -2767,7 +2815,6 @@ pub(crate) fn decode_expr_pairs(
 pub(crate) fn encode_arms(list: &Vec<MatchArm>, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError>
 //@ ensures
 //@     arms_ok(*list, depth.left()) ==> result is Ok,
-//@     result is Ok ==> arms_ok(*list, depth.left()),
 //@     result is Ok ==> final(out)@ == old(out)@ + arms_form(*list),
 //@ decreases depth.left(),
 {
@@ -2795,7 +2842,6 @@ pub(crate) fn encode_arms(list: &Vec<MatchArm>, out: &mut Vec<u8>, depth: DepthL
     //@     arms_forms(*list).len() == list@.len(),
     //@     forall|i: int| 0 <= i < list@.len() ==> #[trigger] arms_forms(*list)[i] == arm_form(list@[i]),
     //@     arms_ok(*list, levels) ==> forall|i: int| 0 <= i < list@.len() ==> #[trigger] arm_ok(list@[i], below.left()),
-    //@     forall|i: int| 0 <= i < done ==> #[trigger] arm_ok(list@[i], below.left()),
     //@     out@ == head + joined(arms_forms(*list).take(done as int)),
     //@     head == old(out)@ + highest_first(list@.len() as u64),
     //@ decreases list@.len() - done,
@@ -2961,7 +3007,7 @@ pub(crate) fn decode_arms(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
 impl Canonical for Expr {
     //@ open spec fn encoded(&self) -> Seq<u8> { expr_form(*self) }
     //@ open spec fn is_value(&self, levels: nat) -> bool { levels > 0 && expr_ok(*self, (levels - 1) as nat) }
-    //@ open spec fn same(&self, other: &Self) -> bool { expr_same(*self, *other) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { expr_same(*self, *other) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;

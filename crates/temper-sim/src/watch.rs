@@ -11,8 +11,8 @@
 //! boot or one roll, where a sum over the seeds would let one held step anywhere stand for all of them.
 use super::{Event, FaultKind, IoId, Sim, Step, Window};
 use std::collections::{BTreeMap, BTreeSet};
-use temper_kernel::ActorMachine;
-use temperd_dst::Harm;
+use temper_kernel::MakesMachine;
+use temperd_dst::{Harm, ProbeBits};
 use temperd_ownership::Process;
 
 /// The words a run fails with when a lasting fault stops before its time.
@@ -221,6 +221,8 @@ pub(super) struct Line {
     booted: BTreeMap<u64, usize>,
     /// The code paths each process had taken when this first saw it.
     taken: BTreeMap<Process, BTreeSet<&'static str>>,
+    /// What `taken` has been told of each process, as bits.
+    taken_bits: BTreeMap<Process, ProbeBits>,
 }
 impl Line {
     fn apart(&self, a: u64, b: u64) -> bool {
@@ -251,7 +253,7 @@ pub(super) struct Lookout {
     pub(super) longest: BTreeMap<(Window, FaultKind), u64>,
 }
 
-impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+impl<M: MakesMachine> Sim<M> {
     // ---- Partitions ----
 
     /// Take this down as the partition is now, before anyone can change it.
@@ -294,6 +296,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             wakes: BTreeSet::new(),
             booted: BTreeMap::new(),
             taken,
+            taken_bits: BTreeMap::new(),
         });
     }
 
@@ -399,10 +402,18 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 continue;
             };
             if line.cuts_off(node) {
-                let taken = line.taken.entry(engine.node().process()).or_default();
-                for path in self.cluster.probes_of(node) {
-                    if taken.insert(path) {
-                        heard.push(path);
+                let process = engine.node().process();
+                let bits = self.cluster.probe_bits_of(node);
+                // Bits this process has shown before hold no path new to it.
+                if line.taken_bits.get(&process) != bits.as_ref() {
+                    let taken = line.taken.entry(process).or_default();
+                    for path in self.cluster.probes_of(node) {
+                        if taken.insert(path) {
+                            heard.push(path);
+                        }
+                    }
+                    if let Some(bits) = bits {
+                        line.taken_bits.insert(process, bits);
                     }
                 }
             }

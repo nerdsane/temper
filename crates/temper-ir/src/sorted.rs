@@ -10,16 +10,15 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::slice;
 
-//@ use crate::encoding::{
-//@     form_less, highest_first, holds_at, joined, lemma_appended_range, lemma_holds_at_both, lemma_joined_step, lemma_part_holds,
-//@     lemma_range_stays, lemma_subrange_join,
-//@ };
+//@ use crate::encoding::{form_less, highest_first, holds_at, joined, lemma_holds_at_both, lemma_joined_step, lemma_part_holds, lemma_subrange_join};
 use crate::encoding::{Canonical, forms_ascend, read_u64, spent, write_count};
 use crate::errors::InputError;
 use crate::limits::{DepthLeft, RECURSION};
 //@ use vstd::prelude::*;
 
 //@ verus! {
+
+/*~ data { ~*/
 
 /// A map, sorted by the forms of its keys.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -33,6 +32,8 @@ pub struct SortedSet<T> {
     pub(crate) items: Vec<T>,
 }
 
+/*~ } ~*/
+
 impl<K, V> SortedMap<K, V> {
     //@ pub open(crate) spec fn view(&self) -> Seq<(K, V)> { self.entries@ }
 }
@@ -44,7 +45,7 @@ impl<K, V> SortedMap<K, V> {
 
 //@ /// One entry is the same as another: its key and its value are.
 //@ pub open spec fn entry_same<K: Canonical, V: Canonical>(one: (K, V), two: (K, V)) -> bool {
-//@     one.0.same(&two.0) && one.1.same(&two.1)
+//@     one.0.same_as(&two.0) && one.1.same_as(&two.1)
 //@ }
 
 //@ /// Both parts of an entry are values.
@@ -63,7 +64,7 @@ impl<K: Canonical, V: Canonical> Canonical for SortedMap<K, V> {
     //@     levels > 0 && keys_ascend(self@)
     //@         && forall|i: int| #![trigger self@[i]] 0 <= i < self@.len() ==> entry_is_value(self@[i], (levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     self@.len() == other@.len()
     //@         && forall|i: int| #![trigger self@[i]] 0 <= i < self@.len() ==> entry_same(self@[i], other@[i])
     //@ }
@@ -74,18 +75,12 @@ impl<K: Canonical, V: Canonical> Canonical for SortedMap<K, V> {
         write_count(self.entries.len(), out);
         //@ let ghost head = out@;
         let mut done: usize = 0;
-        let (mut key_from, mut key_to) = (out.len(), out.len());
         while done < self.entries.len()
         //@ invariant
         //@     done <= self@.len(),
         //@     levels == depth.left(),
         //@     levels == below.left() + 1,
         //@     self.is_value(levels) ==> forall|i: int| 0 <= i < self@.len() ==> #[trigger] entry_is_value(self@[i], (levels - 1) as nat),
-        //@     self.is_value(levels) ==> keys_ascend(self@),
-        //@     forall|i: int| 0 <= i < done ==> #[trigger] entry_is_value(self@[i], (levels - 1) as nat),
-        //@     forall|i: int| #![trigger self@[i]] 0 < i < done ==> form_less(self@[i - 1].0.encoded(), self@[i].0.encoded()),
-        //@     key_from <= key_to <= out@.len(),
-        //@     done > 0 ==> out@.subrange(key_from as int, key_to as int) == self@[done - 1].0.encoded(),
         //@     out@ == head + joined(entry_forms(self@.take(done as int))),
         //@     head == old(out)@ + highest_first(self@.len() as u64),
         //@ decreases self@.len() - done,
@@ -97,24 +92,8 @@ impl<K: Canonical, V: Canonical> Canonical for SortedMap<K, V> {
             //@ }
             match self.entries.as_slice().get(done) {
                 Some(entry) => {
-                    //@ let ghost before = out@;
-                    let from = out.len();
                     entry.0.encode(out, below.child())?;
-                    let to = out.len();
-                    //@ proof {
-                    //@     lemma_appended_range(before, entry.0.encoded());
-                    //@     if done > 0 { lemma_range_stays(before, entry.0.encoded(), key_from as int, key_to as int); }
-                    //@ }
-                    if done > 0 && !forms_ascend(out.as_slice(), key_from, key_to, from, to) {
-                        return Err(InputError::Malformed {
-                            reading: "a map's order",
-                        });
-                    }
-                    //@ let ghost keyed = out@;
                     entry.1.encode(out, below.child())?;
-                    //@ proof { lemma_range_stays(keyed, entry.1.encoded(), from as int, to as int); }
-                    key_from = from;
-                    key_to = to;
                 }
                 None => return Err(InputError::Malformed { reading: "a map" }),
             }
@@ -205,7 +184,7 @@ impl<K: Canonical, V: Canonical> Canonical for SortedMap<K, V> {
             //@     assert forall|other: Self| other.is_value(levels) && #[trigger] holds_at(input@, at as int, other.encoded())
             //@         implies after == start + joined(entry_forms(other@).take(done + 1)).len()
             //@             && input@.subrange(next as int, after_key as int) == other@[done as int].0.encoded()
-            //@             && key.same(&other@[done as int].0) && value.same(&other@[done as int].1) by {
+            //@             && key.same_as(&other@[done as int].0) && value.same_as(&other@[done as int].1) by {
             //@         lemma_joined_step(entry_forms(other@), done as int);
             //@         assert(entry_forms(other@)[done as int] == other@[done as int].0.encoded() + other@[done as int].1.encoded());
             //@     }

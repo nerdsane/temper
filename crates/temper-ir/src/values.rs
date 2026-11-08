@@ -23,7 +23,7 @@ use core::ops::Deref;
 use crate::encoding::{Canonical, read_byte, read_bytes, utf8, write_bytes};
 use crate::errors::{InputError, LimitReached};
 use crate::ids::{id_text, name_text};
-//@ use crate::ids::{is_id_text, is_name_text};
+//@ use crate::ids::{is_id_text, is_name_text, starts_a_name};
 use crate::kinds::principal::Principal;
 use crate::limits::{Bytes, DepthLeft};
 use crate::sorted::{SortedMap, SortedSet};
@@ -31,11 +31,15 @@ use crate::sorted::{SortedMap, SortedSet};
 
 //@ verus! {
 
+/*~ data { ~*/
+
 /// Text, as its UTF-8 bytes. `Text::new` takes it from a `&str`, and the decoder checks it.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Text {
     utf8: Vec<u8>,
 }
+
+/*~ } ~*/
 
 impl Text {
     //@ pub closed spec fn view(&self) -> Seq<u8> { self.utf8@ }
@@ -44,7 +48,7 @@ impl Text {
 impl Canonical for Text {
     //@ open spec fn encoded(&self) -> Seq<u8> { counted(self@) }
     //@ open spec fn is_value(&self, levels: nat) -> bool { is_utf8(self@) }
-    //@ open spec fn same(&self, other: &Self) -> bool { self@ == other@ }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self@ == other@ }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         let holds = utf8(self.utf8.as_slice());
@@ -66,35 +70,180 @@ impl Canonical for Text {
     }
 }
 
+/*~ verus! { ~*/
+
 /// A bare name an app declares, parsed once where it enters v2 (S-IR-05). The kernel qualifies it with
-/// its tenant and app (S-TENANT-02). Names compare exactly, case included. An action's name is no `Name`
-/// but a `crate::ids::ActionName`.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Name {
-    text: Vec<u8>,
+/// its tenant and app (S-TENANT-02). Names compare exactly, case included.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Name(String);
+
+impl Clone for Name {
+    fn clone(&self) -> Self /*~ named copy ~*/
+    /*~ ensures copy@ == self@, ~*/ {
+        Self(self.0.clone())
+    }
 }
 
 impl Name {
-    //@ pub closed spec fn view(&self) -> Seq<u8> { self.text@ }
+    /// Are these one name? The same as `==`, said so a proof can read it.
+    pub fn same(&self, other: &Self) -> bool /*~ named same ~*/
+    /*~ ensures same == (self@ == other@), ~*/ {
+        self.0.eq(&other.0)
+    }
+}
+
+/*~
+impl View for Name {
+    type V = Seq<char>;
+
+    closed spec fn view(&self) -> Seq<char> {
+        self.0@
+    }
+}
+~*/
+
+/*~ } ~*/
+
+//@ /// A byte for each of these characters, which says all of them once they are ASCII.
+//@ pub open spec fn one_byte_each(text: Seq<char>) -> Seq<u8> {
+//@     Seq::new(text.len(), |i: int| text[i] as u8)
+//@ }
+
+impl Name {
+    //@ pub closed spec fn view(&self) -> Seq<u8> { one_byte_each(self.0@) }
+    //@ pub closed spec fn is_ascii(&self) -> bool { self.0.is_ascii() }
 }
 
 impl Canonical for Name {
     //@ open spec fn encoded(&self) -> Seq<u8> { counted(self@) }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { is_name_text(self@) }
-    //@ open spec fn same(&self, other: &Self) -> bool { self@ == other@ }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { self.is_ascii() && is_name_text(self@) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self@ == other@ }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        name_text(self.text.as_slice(), "a declared name")?;
-        write_bytes(self.text.as_slice(), out);
+        let text = self.0.as_str();
+        if !text.is_ascii() {
+            return Err(InputError::Malformed {
+                reading: "a declared name",
+            });
+        }
+        //@ assert(text@ == self.0@);
+        write_bytes(text.as_bytes(), out);
         Ok(())
     }
 
     fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
         let (bytes, next) = read_bytes(input, at)?;
         let text = name_text(bytes.as_slice(), "a declared name")?;
-        Ok((Self { text }, next))
+        let found = Self(name_string(text.as_slice()));
+        //@ assert(found@ == bytes@);
+        //@ assert(found.is_ascii());
+        Ok((found, next))
     }
 }
+
+/// The character of a byte a name holds. A byte is one character there, and the proof reads no other way from
+/// a byte to a character that kernel code may write, so the list is written out.
+fn name_character(byte: u8) -> char
+//@ requires starts_a_name(byte) || (b'0' <= byte <= b'9'),
+//@ ensures result as u32 == byte as u32,
+{
+    match byte {
+        b'0' => '0',
+        b'1' => '1',
+        b'2' => '2',
+        b'3' => '3',
+        b'4' => '4',
+        b'5' => '5',
+        b'6' => '6',
+        b'7' => '7',
+        b'8' => '8',
+        b'9' => '9',
+        b'a' => 'a',
+        b'b' => 'b',
+        b'c' => 'c',
+        b'd' => 'd',
+        b'e' => 'e',
+        b'f' => 'f',
+        b'g' => 'g',
+        b'h' => 'h',
+        b'i' => 'i',
+        b'j' => 'j',
+        b'k' => 'k',
+        b'l' => 'l',
+        b'm' => 'm',
+        b'n' => 'n',
+        b'o' => 'o',
+        b'p' => 'p',
+        b'q' => 'q',
+        b'r' => 'r',
+        b's' => 's',
+        b't' => 't',
+        b'u' => 'u',
+        b'v' => 'v',
+        b'w' => 'w',
+        b'x' => 'x',
+        b'y' => 'y',
+        b'z' => 'z',
+        b'A' => 'A',
+        b'B' => 'B',
+        b'C' => 'C',
+        b'D' => 'D',
+        b'E' => 'E',
+        b'F' => 'F',
+        b'G' => 'G',
+        b'H' => 'H',
+        b'I' => 'I',
+        b'J' => 'J',
+        b'K' => 'K',
+        b'L' => 'L',
+        b'M' => 'M',
+        b'N' => 'N',
+        b'O' => 'O',
+        b'P' => 'P',
+        b'Q' => 'Q',
+        b'R' => 'R',
+        b'S' => 'S',
+        b'T' => 'T',
+        b'U' => 'U',
+        b'V' => 'V',
+        b'W' => 'W',
+        b'X' => 'X',
+        b'Y' => 'Y',
+        b'Z' => 'Z',
+        _ => '_',
+    }
+}
+
+/// The characters of a name's bytes.
+fn name_string(bytes: &[u8]) -> String
+//@ requires is_name_text(bytes@),
+//@ ensures one_byte_each(result@) == bytes@, result.is_ascii(),
+{
+    let mut text = String::new();
+    let mut done: usize = 0;
+    while done < bytes.len()
+    //@ invariant
+    //@     done <= bytes@.len(),
+    //@     is_name_text(bytes@),
+    //@     text@.len() == done,
+    //@     forall|i: int| #![trigger text@[i]] 0 <= i < done ==> text@[i] as u32 == bytes@[i] as u32,
+    //@     forall|i: int| #![trigger text@[i]] 0 <= i < done ==> (text@[i] as u32) < 128,
+    //@ decreases bytes@.len() - done,
+    {
+        match bytes.get(done) {
+            Some(byte) => {
+                //@ assert(starts_a_name(bytes@[done as int]) || (b'0' <= bytes@[done as int] <= b'9'));
+                text.push(name_character(*byte));
+            }
+            None => {}
+        }
+        done = done.saturating_add(1);
+    }
+    //@ assert(one_byte_each(text@) =~= bytes@);
+    text
+}
+
+/*~ data { ~*/
 
 /// An id no code reads into: it can be stored, compared for equality and sent, and nothing else. It is one
 /// typed value, parsed once where it enters v2 (S-IR-05): `OpaqueId::parse` and the decoder share one rule,
@@ -103,6 +252,8 @@ impl Canonical for Name {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OpaqueId(Text);
 
+/*~ } ~*/
+
 impl OpaqueId {
     //@ pub closed spec fn view(&self) -> Seq<u8> { self.0@ }
 }
@@ -110,7 +261,7 @@ impl OpaqueId {
 impl Canonical for OpaqueId {
     //@ open spec fn encoded(&self) -> Seq<u8> { counted(self@) }
     //@ open spec fn is_value(&self, levels: nat) -> bool { is_id_text(self@) }
-    //@ open spec fn same(&self, other: &Self) -> bool { self@ == other@ }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self@ == other@ }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         //@ assert(self@ == self.0@);
@@ -132,6 +283,8 @@ impl Canonical for OpaqueId {
     }
 }
 
+/*~ data { ~*/
+
 /// An unbounded integer, as sign and magnitude. The magnitude's bytes run most significant first with
 /// no leading zero byte, and zero has no bytes and is not negative, so each number has one form.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,6 +292,8 @@ pub struct Int {
     negative: bool,
     magnitude: Vec<u8>,
 }
+
+/*~ } ~*/
 
 impl Int {
     //@ /// Is this below zero?
@@ -153,7 +308,7 @@ impl Canonical for Int {
     //@     (self.magnitude_bytes().len() == 0 ==> !self.is_below_zero())
     //@         && (self.magnitude_bytes().len() > 0 ==> self.magnitude_bytes()[0] != 0)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     self.is_below_zero() == other.is_below_zero() && self.magnitude_bytes() == other.magnitude_bytes()
     //@ }
 
@@ -205,6 +360,8 @@ impl Canonical for Int {
     }
 }
 
+/*~ data { ~*/
+
 /// A moment, as milliseconds since the Unix epoch. The commit's time is "now" for guards and effects.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Time(pub Int);
@@ -216,6 +373,8 @@ pub struct Blob {
     pub size: Bytes,
 }
 
+/*~ } ~*/
+
 //@ #[verifier::external_type_specification]
 //@ pub struct ExType(Type);
 
@@ -223,6 +382,8 @@ pub struct Blob {
 //@ pub struct ExValue(Value);
 
 //@ } // verus!
+
+/*~ data { ~*/
 
 /// The closed set of value types.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -250,6 +411,10 @@ pub enum Type {
     Principal,
 }
 
+/*~ } ~*/
+
+/*~ data { ~*/
+
 /// A value of one of the closed types.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Value {
@@ -269,6 +434,8 @@ pub enum Value {
     User(OpaqueId),
     Principal(Principal),
 }
+
+/*~ } ~*/
 
 impl Text {
     pub fn new(text: &str) -> Self {
@@ -315,36 +482,19 @@ impl Name {
     /// A name is a letter or an underscore, then letters, digits and underscores. A skin's own form of
     /// a qualified name is lowered to this before it reaches the IR.
     pub fn parse(text: &str) -> Result<Self, InputError> {
-        Ok(Self {
-            text: name_text(text.as_bytes(), "a declared name")?,
-        })
+        name_text(text.as_bytes(), "a declared name")?;
+        Ok(Self(String::from(text)))
     }
 
     pub fn as_str(&self) -> &str {
-        core::str::from_utf8(&self.text).unwrap_or_default()
+        &self.0
     }
 }
 
 /// A name reads the same as the text it was parsed from.
 impl PartialEq<str> for Name {
     fn eq(&self, text: &str) -> bool {
-        self.as_str() == text
-    }
-}
-
-impl From<&crate::ids::ActionName> for Name {
-    /// An action named where any declaration can be, as in a loader's refusal. Both hold the same bytes
-    /// by the same rule, and no text goes through a string operation on the way.
-    fn from(action: &crate::ids::ActionName) -> Self {
-        Self {
-            text: action.text_bytes().to_vec(),
-        }
-    }
-}
-
-impl fmt::Debug for Name {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str(self.as_str())
+        self.0 == text
     }
 }
 

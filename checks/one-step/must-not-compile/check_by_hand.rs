@@ -7,7 +7,7 @@ use temper_step::rule_checks::{CheckOver, GeneratedCheck, Reads};
 pub fn by_hand(rule: Name) -> GeneratedCheck {
     GeneratedCheck {
         rule,
-        sentence: Sentence("".into()),
+        sentence: Sentence(String::new()),
         over: CheckOver::NextTables { group: None },
         holds: Expr::This,
         reads: Reads::default(),

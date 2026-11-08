@@ -3,7 +3,6 @@
 
 use alloc::vec::Vec;
 
-use crate::ids::ActionName;
 use crate::kinds::Sentence;
 use crate::limits::Milliseconds;
 use crate::sorted::SortedMap;
@@ -11,6 +10,8 @@ use crate::values::{Name, Type, Value};
 //@ use vstd::prelude::*;
 
 //@ verus! {
+
+/*~ data { ~*/
 
 /// One record type.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,7 +62,7 @@ pub struct ThirdParty {
     /// The user field of this record that holds its owner.
     pub owner: Option<Name>,
     /// The action of this record type that destroys the key.
-    pub destroyed_by: Option<ActionName>,
+    pub destroyed_by: Option<Name>,
 }
 
 /// A value sealed under a key a later move or a stated expiry destroys, with no columnar copy, whose
@@ -69,7 +70,7 @@ pub struct ThirdParty {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShortLived {
     /// The action of this record type that destroys the key.
-    pub destroyed_by: Option<ActionName>,
+    pub destroyed_by: Option<Name>,
     pub expires_after: Option<Milliseconds>,
 }
 
@@ -93,10 +94,15 @@ pub enum Stamp {
     Updated,
 }
 
+/*~ } ~*/
 //@ } // verus!
 
 /// The names of the times a record exposes.
 pub const STAMP_NAMES: [&str; 2] = ["created", "updated"];
+
+/// The record type of a commit's changes to the stores outside every actor (S-LOG-04). The kernel writes
+/// it, and no app may declare it, so nothing an app writes can read as such a change.
+pub const OUTSIDE_CHANGE_RECORD: &str = "kernel_outside_change";
 
 impl Record {
     pub fn field(&self, name: &Name) -> Option<&Field> {

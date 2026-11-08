@@ -2,9 +2,11 @@
 #![no_std]
 
 extern crate alloc;
+/*~ use vstd::prelude::*; ~*/
 
 pub mod encoding;
 pub mod errors;
+pub mod hash;
 pub mod ids;
 pub mod kinds;
 pub mod limits;

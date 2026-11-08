@@ -8,13 +8,12 @@ use crate::encoding::fields::*;
 use crate::encoding::{Canonical, read_byte, spent};
 //@ use crate::encoding::{holds_at, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag, lemma_subrange_join};
 use crate::errors::InputError;
-use crate::ids::ActionName;
 use crate::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
 use crate::kinds::converter::Converter;
 use crate::kinds::door::{
     Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder, Verifier,
 };
-use crate::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, UnaryOp};
+use crate::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, UnaryOp};
 use crate::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use crate::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use crate::kinds::policy::{
@@ -38,7 +37,7 @@ impl Canonical for Sentence {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && self.0.is_value((levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.0.same(&other.0) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -59,7 +58,7 @@ impl Canonical for Bytes {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && self.0.is_value((levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.0.same(&other.0) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -80,7 +79,7 @@ impl Canonical for Milliseconds {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && self.0.is_value((levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.0.same(&other.0) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -101,7 +100,7 @@ impl Canonical for Count {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && self.0.is_value((levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.0.same(&other.0) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -122,7 +121,7 @@ impl Canonical for Superstate {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.statuses.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.statuses.same(&other.statuses) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.statuses.same_as(&other.statuses) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -147,7 +146,7 @@ impl Canonical for AlternateId {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.fields.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.fields.same(&other.fields) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.fields.same_as(&other.fields) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -172,7 +171,7 @@ impl Canonical for ThirdParty {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.owner.is_value((levels - 2) as nat) && self.destroyed_by.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.owner.same(&other.owner) && self.destroyed_by.same(&other.destroyed_by) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.owner.same_as(&other.owner) && self.destroyed_by.same_as(&other.destroyed_by) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -182,7 +181,7 @@ impl Canonical for ThirdParty {
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         let below = spent(depth.deeper())?;
         let ((got_owner, got_destroyed_by), next) =
-            read2::<Option<Name>, Option<ActionName>>(input, at, below.child())?;
+            read2::<Option<Name>, Option<Name>>(input, at, below.child())?;
         Ok((
             ThirdParty {
                 owner: got_owner,
@@ -198,7 +197,7 @@ impl Canonical for ShortLived {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.destroyed_by.is_value((levels - 2) as nat) && self.expires_after.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.destroyed_by.same(&other.destroyed_by) && self.expires_after.same(&other.expires_after) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.destroyed_by.same_as(&other.destroyed_by) && self.expires_after.same_as(&other.expires_after) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -208,7 +207,7 @@ impl Canonical for ShortLived {
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         let below = spent(depth.deeper())?;
         let ((got_destroyed_by, got_expires_after), next) =
-            read2::<Option<ActionName>, Option<Milliseconds>>(input, at, below.child())?;
+            read2::<Option<Name>, Option<Milliseconds>>(input, at, below.child())?;
         Ok((
             ShortLived {
                 destroyed_by: got_destroyed_by,
@@ -224,7 +223,7 @@ impl Canonical for Field {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.ty.is_value((levels - 2) as nat) && self.index.is_value((levels - 2) as nat) && self.server_derived.is_value((levels - 2) as nat) && self.personal_to.is_value((levels - 2) as nat) && self.initial.is_value((levels - 2) as nat) && self.elements_owned_by.is_value((levels - 2) as nat) && self.third_party.is_value((levels - 2) as nat) && self.short_lived.is_value((levels - 2) as nat) && self.sentence.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.ty.same(&other.ty) && self.index.same(&other.index) && self.server_derived.same(&other.server_derived) && self.personal_to.same(&other.personal_to) && self.initial.same(&other.initial) && self.elements_owned_by.same(&other.elements_owned_by) && self.third_party.same(&other.third_party) && self.short_lived.same(&other.short_lived) && self.sentence.same(&other.sentence) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.ty.same_as(&other.ty) && self.index.same_as(&other.index) && self.server_derived.same_as(&other.server_derived) && self.personal_to.same_as(&other.personal_to) && self.initial.same_as(&other.initial) && self.elements_owned_by.same_as(&other.elements_owned_by) && self.third_party.same_as(&other.third_party) && self.short_lived.same_as(&other.short_lived) && self.sentence.same_as(&other.sentence) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -285,7 +284,7 @@ impl Canonical for Record {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.fields.is_value((levels - 2) as nat) && self.status.is_value((levels - 2) as nat) && self.status_sentences.is_value((levels - 2) as nat) && self.superstates.is_value((levels - 2) as nat) && self.alternate_ids.is_value((levels - 2) as nat) && self.parent.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.fields.same(&other.fields) && self.status.same(&other.status) && self.status_sentences.same(&other.status_sentences) && self.superstates.same(&other.superstates) && self.alternate_ids.same(&other.alternate_ids) && self.parent.same(&other.parent) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.fields.same_as(&other.fields) && self.status.same_as(&other.status) && self.status_sentences.same_as(&other.status_sentences) && self.superstates.same_as(&other.superstates) && self.alternate_ids.same_as(&other.alternate_ids) && self.parent.same_as(&other.parent) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -330,7 +329,7 @@ impl Canonical for InputKey {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.ty.is_value((levels - 2) as nat) && self.source.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.ty.same(&other.ty) && self.source.same(&other.source) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.ty.same_as(&other.ty) && self.source.same_as(&other.source) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -356,7 +355,7 @@ impl Canonical for InputSchema {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && self.keys.is_value((levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.keys.same(&other.keys) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.keys.same_as(&other.keys) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -377,7 +376,7 @@ impl Canonical for Require {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.condition.is_value((levels - 2) as nat) && self.sentence.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.condition.same(&other.condition) && self.sentence.same(&other.sentence) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.condition.same_as(&other.condition) && self.sentence.same_as(&other.sentence) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -402,7 +401,7 @@ impl Canonical for OutcomePaths {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.applied.is_value((levels - 2) as nat) && self.failed.is_value((levels - 2) as nat) && self.unknown.is_value((levels - 2) as nat) && self.refused.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.applied.same(&other.applied) && self.failed.same(&other.failed) && self.unknown.same(&other.unknown) && self.refused.same(&other.refused) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.applied.same_as(&other.applied) && self.failed.same_as(&other.failed) && self.unknown.same_as(&other.unknown) && self.refused.same_as(&other.refused) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -419,10 +418,10 @@ impl Canonical for OutcomePaths {
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         let below = spent(depth.deeper())?;
         let ((got_applied, got_failed, got_unknown, got_refused), next) = read4::<
-            Option<ActionName>,
-            Option<ActionName>,
-            Option<ActionName>,
-            Option<ActionName>,
+            Option<Name>,
+            Option<Name>,
+            Option<Name>,
+            Option<Name>,
         >(input, at, below.child())?;
         Ok((
             OutcomePaths {
@@ -441,7 +440,7 @@ impl Canonical for GrantChange {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.gives.is_value((levels - 2) as nat) && self.holder.is_value((levels - 2) as nat) && self.what.is_value((levels - 2) as nat) && self.scope.is_value((levels - 2) as nat) && self.expiry.is_value((levels - 2) as nat) && self.budget.is_value((levels - 2) as nat) && self.paths.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.gives.same(&other.gives) && self.holder.same(&other.holder) && self.what.same(&other.what) && self.scope.same(&other.scope) && self.expiry.same(&other.expiry) && self.budget.same(&other.budget) && self.paths.same(&other.paths) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.gives.same_as(&other.gives) && self.holder.same_as(&other.holder) && self.what.same_as(&other.what) && self.scope.same_as(&other.scope) && self.expiry.same_as(&other.expiry) && self.budget.same_as(&other.budget) && self.paths.same_as(&other.paths) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -479,7 +478,7 @@ impl Canonical for Action {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.record.is_value((levels - 2) as nat) && self.sources.is_value((levels - 2) as nat) && self.input.is_value((levels - 2) as nat) && self.guard.is_value((levels - 2) as nat) && self.effects.is_value((levels - 2) as nat) && self.follow_ons.is_value((levels - 2) as nat) && self.published.is_value((levels - 2) as nat) && self.sentence.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.record.same(&other.record) && self.sources.same(&other.sources) && self.input.same(&other.input) && self.guard.same(&other.guard) && self.effects.same(&other.effects) && self.follow_ons.same(&other.follow_ons) && self.published.same(&other.published) && self.sentence.same(&other.sentence) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.record.same_as(&other.record) && self.sources.same_as(&other.sources) && self.input.same_as(&other.input) && self.guard.same_as(&other.guard) && self.effects.same_as(&other.effects) && self.follow_ons.same_as(&other.follow_ons) && self.published.same_as(&other.published) && self.sentence.same_as(&other.sentence) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -508,7 +507,7 @@ impl Canonical for Action {
         //@ broadcast use lemma_holds_at_both;
         let below = spent(depth.deeper())?;
         let ((got_name, got_record, got_sources, got_input, got_guard), n1) =
-            read5::<ActionName, Name, Sources, InputSchema, Vec<Require>>(input, at, below.child())?;
+            read5::<Name, Name, Sources, InputSchema, Vec<Require>>(input, at, below.child())?;
         let ((got_effects, got_follow_ons, got_published, got_sentence), next) =
             read4::<Vec<Effect>, Vec<FollowOn>, bool, Option<Sentence>>(input, n1, below.child())?;
         //@ proof { lemma_subrange_join(input@, at as int, n1 as int, next as int); }
@@ -534,7 +533,7 @@ impl Canonical for HelperFact {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.holds.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.holds.same(&other.holds) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.holds.same_as(&other.holds) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -559,7 +558,7 @@ impl Canonical for ProofStep {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.claim.is_value((levels - 2) as nat) && self.cites.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.claim.same(&other.claim) && self.cites.same(&other.cites) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.claim.same_as(&other.claim) && self.cites.same_as(&other.cites) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -584,7 +583,7 @@ impl Canonical for Rule {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.sentence.is_value((levels - 2) as nat) && self.form.is_value((levels - 2) as nat) && self.helper_facts.is_value((levels - 2) as nat) && self.proof_steps.is_value((levels - 2) as nat) && self.leads_to_outline.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.sentence.same(&other.sentence) && self.form.same(&other.form) && self.helper_facts.same(&other.helper_facts) && self.proof_steps.same(&other.proof_steps) && self.leads_to_outline.same(&other.leads_to_outline) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.sentence.same_as(&other.sentence) && self.form.same_as(&other.form) && self.helper_facts.same_as(&other.helper_facts) && self.proof_steps.same_as(&other.proof_steps) && self.leads_to_outline.same_as(&other.leads_to_outline) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -626,7 +625,7 @@ impl Canonical for Timer {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.record.is_value((levels - 2) as nat) && self.when.is_value((levels - 2) as nat) && self.fires.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.record.same(&other.record) && self.when.same(&other.when) && self.fires.same(&other.fires) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.record.same_as(&other.record) && self.when.same_as(&other.when) && self.fires.same_as(&other.fires) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -636,7 +635,7 @@ impl Canonical for Timer {
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         let below = spent(depth.deeper())?;
         let ((got_name, got_record, got_when, got_fires), next) =
-            read4::<Name, Name, TimerWhen, ActionName>(input, at, below.child())?;
+            read4::<Name, Name, TimerWhen, Name>(input, at, below.child())?;
         Ok((
             Timer {
                 name: got_name,
@@ -654,7 +653,7 @@ impl Canonical for PublishedKey {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.ty.is_value((levels - 2) as nat) && self.personal.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.ty.same(&other.ty) && self.personal.same(&other.personal) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.ty.same_as(&other.ty) && self.personal.same_as(&other.personal) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -680,7 +679,7 @@ impl Canonical for PublishedInput {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.action.is_value((levels - 2) as nat) && self.keys.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.action.same(&other.action) && self.keys.same(&other.keys) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.action.same_as(&other.action) && self.keys.same_as(&other.keys) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -689,7 +688,7 @@ impl Canonical for PublishedInput {
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         let below = spent(depth.deeper())?;
-        let ((got_action, got_keys), next) = read2::<ActionName, Vec<PublishedKey>>(input, at, below.child())?;
+        let ((got_action, got_keys), next) = read2::<Name, Vec<PublishedKey>>(input, at, below.child())?;
         Ok((
             PublishedInput {
                 action: got_action,
@@ -705,7 +704,7 @@ impl Canonical for PinnedContract {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && self.inputs.is_value((levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.inputs.same(&other.inputs) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.inputs.same_as(&other.inputs) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -726,7 +725,7 @@ impl Canonical for Import {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.alias.is_value((levels - 2) as nat) && self.app_id.is_value((levels - 2) as nat) && self.contract.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.alias.same(&other.alias) && self.app_id.same(&other.app_id) && self.contract.same(&other.contract) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.alias.same_as(&other.alias) && self.app_id.same_as(&other.app_id) && self.contract.same_as(&other.contract) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -753,7 +752,7 @@ impl Canonical for AppMessage {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.alias.is_value((levels - 2) as nat) && self.action.is_value((levels - 2) as nat) && self.foreign_id.is_value((levels - 2) as nat) && self.input.is_value((levels - 2) as nat) && self.paths.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.alias.same(&other.alias) && self.action.same(&other.action) && self.foreign_id.same(&other.foreign_id) && self.input.same(&other.input) && self.paths.same(&other.paths) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.alias.same_as(&other.alias) && self.action.same_as(&other.action) && self.foreign_id.same_as(&other.foreign_id) && self.input.same_as(&other.input) && self.paths.same_as(&other.paths) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -771,7 +770,7 @@ impl Canonical for AppMessage {
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         let below = spent(depth.deeper())?;
         let ((got_alias, got_action, got_foreign_id, got_input, got_paths), next) =
-            read5::<Name, ActionName, Option<Expr>, SortedMap<Name, Expr>, OutcomePaths>(input, at, below.child())?;
+            read5::<Name, Name, Option<Expr>, SortedMap<Name, Expr>, OutcomePaths>(input, at, below.child())?;
         Ok((
             AppMessage {
                 alias: got_alias,
@@ -790,7 +789,7 @@ impl Canonical for Verifier {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.key.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.key.same(&other.key) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.key.same_as(&other.key) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -815,7 +814,7 @@ impl Canonical for Route {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.path.is_value((levels - 2) as nat) && self.verifier.is_value((levels - 2) as nat) && self.action.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.path.same(&other.path) && self.verifier.same(&other.verifier) && self.action.same(&other.action) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.path.same_as(&other.path) && self.verifier.same_as(&other.verifier) && self.action.same_as(&other.action) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -825,7 +824,7 @@ impl Canonical for Route {
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         let below = spent(depth.deeper())?;
         let ((got_name, got_path, got_verifier, got_action), next) =
-            read4::<Name, Text, Verifier, ActionName>(input, at, below.child())?;
+            read4::<Name, Text, Verifier, Name>(input, at, below.child())?;
         Ok((
             Route {
                 name: got_name,
@@ -843,7 +842,7 @@ impl Canonical for KeyHandle {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.place.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.place.same(&other.place) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.place.same_as(&other.place) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -868,7 +867,7 @@ impl Canonical for StatusQuery {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && self.path.is_value((levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.path.same(&other.path) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.path.same_as(&other.path) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -889,7 +888,7 @@ impl Canonical for Endpoint {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.scheme.is_value((levels - 2) as nat) && self.host.is_value((levels - 2) as nat) && self.port.is_value((levels - 2) as nat) && self.path_prefix.is_value((levels - 2) as nat) && self.streamed.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.scheme.same(&other.scheme) && self.host.same(&other.host) && self.port.same(&other.port) && self.path_prefix.same(&other.path_prefix) && self.streamed.same(&other.streamed) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.scheme.same_as(&other.scheme) && self.host.same_as(&other.host) && self.port.same_as(&other.port) && self.path_prefix.same_as(&other.path_prefix) && self.streamed.same_as(&other.streamed) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -926,7 +925,7 @@ impl Canonical for Destination {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.deadline.is_value((levels - 2) as nat) && self.honours_keys.is_value((levels - 2) as nat) && self.may_carry_personal_data.is_value((levels - 2) as nat) && self.keeps_keys_for.is_value((levels - 2) as nat) && self.status_query.is_value((levels - 2) as nat) && self.at_most_once.is_value((levels - 2) as nat) && self.reach.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.deadline.same(&other.deadline) && self.honours_keys.same(&other.honours_keys) && self.may_carry_personal_data.same(&other.may_carry_personal_data) && self.keeps_keys_for.same(&other.keeps_keys_for) && self.status_query.same(&other.status_query) && self.at_most_once.same(&other.at_most_once) && self.reach.same(&other.reach) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.deadline.same_as(&other.deadline) && self.honours_keys.same_as(&other.honours_keys) && self.may_carry_personal_data.same_as(&other.may_carry_personal_data) && self.keeps_keys_for.same_as(&other.keeps_keys_for) && self.status_query.same_as(&other.status_query) && self.at_most_once.same_as(&other.at_most_once) && self.reach.same_as(&other.reach) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -979,7 +978,7 @@ impl Canonical for Constraint {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.answer.is_value((levels - 2) as nat) && self.holds.is_value((levels - 2) as nat) && self.must_never_fail.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.answer.same(&other.answer) && self.holds.same(&other.holds) && self.must_never_fail.same(&other.must_never_fail) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.answer.same_as(&other.answer) && self.holds.same_as(&other.holds) && self.must_never_fail.same_as(&other.must_never_fail) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -1005,7 +1004,7 @@ impl Canonical for ModuleContract {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.source_hash.is_value((levels - 2) as nat) && self.form.is_value((levels - 2) as nat) && self.input.is_value((levels - 2) as nat) && self.answer.is_value((levels - 2) as nat) && self.constraints.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.name.same(&other.name) && self.source_hash.same(&other.source_hash) && self.form.same(&other.form) && self.input.same(&other.input) && self.answer.same(&other.answer) && self.constraints.same(&other.constraints) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.source_hash.same_as(&other.source_hash) && self.form.same_as(&other.form) && self.input.same_as(&other.input) && self.answer.same_as(&other.answer) && self.constraints.same_as(&other.constraints) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -1041,7 +1040,7 @@ impl Canonical for Converter {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.record.is_value((levels - 2) as nat) && self.from_version.is_value((levels - 2) as nat) && self.fields.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.record.same(&other.record) && self.from_version.same(&other.from_version) && self.fields.same(&other.fields) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.record.same_as(&other.record) && self.from_version.same_as(&other.from_version) && self.fields.same_as(&other.fields) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -1068,7 +1067,7 @@ impl Canonical for Statement {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.decision.is_value((levels - 2) as nat) && self.who.is_value((levels - 2) as nat) && self.what.is_value((levels - 2) as nat) && self.condition.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.decision.same(&other.decision) && self.who.same(&other.who) && self.what.same(&other.what) && self.condition.same(&other.condition) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.decision.same_as(&other.decision) && self.who.same_as(&other.who) && self.what.same_as(&other.what) && self.condition.same_as(&other.condition) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -1103,7 +1102,7 @@ impl Canonical for Policy {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.groups.is_value((levels - 2) as nat) && self.roles.is_value((levels - 2) as nat) && self.statements.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.groups.same(&other.groups) && self.roles.same(&other.roles) && self.statements.same(&other.statements) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.groups.same_as(&other.groups) && self.roles.same_as(&other.roles) && self.statements.same_as(&other.statements) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -1130,7 +1129,7 @@ impl Canonical for RecordRef {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && self.0.is_value((levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.0.same(&other.0) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -1151,7 +1150,7 @@ impl Canonical for ActionRef {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && self.0.is_value((levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.0.same(&other.0) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -1162,7 +1161,7 @@ impl Canonical for ActionRef {
         let below = spent(depth.deeper())?;
         //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
         //@     implies holds_at(input@, at as int, value.0.encoded()) by {}
-        let (got_0, next) = ActionName::decode(input, at, below.child())?;
+        let (got_0, next) = Name::decode(input, at, below.child())?;
         Ok((ActionRef(got_0), next))
     }
 }
@@ -1172,7 +1171,7 @@ impl Canonical for GroupRef {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && self.0.is_value((levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.0.same(&other.0) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -1193,7 +1192,7 @@ impl Canonical for RoleRef {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && self.0.is_value((levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.0.same(&other.0) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -1214,7 +1213,7 @@ impl Canonical for App {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 1 && self.records.is_value((levels - 2) as nat) && self.actions.is_value((levels - 2) as nat) && self.rules.is_value((levels - 2) as nat) && self.timers.is_value((levels - 2) as nat) && self.imports.is_value((levels - 2) as nat) && self.doors.is_value((levels - 2) as nat) && self.module_contracts.is_value((levels - 2) as nat) && self.converters.is_value((levels - 2) as nat) && self.policy.is_value((levels - 2) as nat) && self.limits.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool { self.records.same(&other.records) && self.actions.same(&other.actions) && self.rules.same(&other.rules) && self.timers.same(&other.timers) && self.imports.same(&other.imports) && self.doors.same(&other.doors) && self.module_contracts.same(&other.module_contracts) && self.converters.same(&other.converters) && self.policy.same(&other.policy) && self.limits.same(&other.limits) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.records.same_as(&other.records) && self.actions.same_as(&other.actions) && self.rules.same_as(&other.rules) && self.timers.same_as(&other.timers) && self.imports.same_as(&other.imports) && self.doors.same_as(&other.doors) && self.module_contracts.same_as(&other.module_contracts) && self.converters.same_as(&other.converters) && self.policy.same_as(&other.policy) && self.limits.same_as(&other.limits) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -1289,13 +1288,13 @@ impl Canonical for BundleLimit {
     //@         BundleLimit::BlobSize { record, field, size } => levels > 1 && record.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat) && size.is_value((levels - 2) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
-    //@         (BundleLimit::ModuleFuel { module, fuel }, BundleLimit::ModuleFuel { module: module_b, fuel: fuel_b }) => module.same(&module_b) && fuel.same(&fuel_b),
-    //@         (BundleLimit::ModuleMemory { module, memory }, BundleLimit::ModuleMemory { module: module_b, memory: memory_b }) => module.same(&module_b) && memory.same(&memory_b),
-    //@         (BundleLimit::ModuleCalls { module, calls }, BundleLimit::ModuleCalls { module: module_b, calls: calls_b }) => module.same(&module_b) && calls.same(&calls_b),
-    //@         (BundleLimit::ChainBound { follow_ons }, BundleLimit::ChainBound { follow_ons: follow_ons_b }) => follow_ons.same(&follow_ons_b),
-    //@         (BundleLimit::BlobSize { record, field, size }, BundleLimit::BlobSize { record: record_b, field: field_b, size: size_b }) => record.same(&record_b) && field.same(&field_b) && size.same(&size_b),
+    //@         (BundleLimit::ModuleFuel { module, fuel }, BundleLimit::ModuleFuel { module: module_b, fuel: fuel_b }) => module.same_as(&module_b) && fuel.same_as(&fuel_b),
+    //@         (BundleLimit::ModuleMemory { module, memory }, BundleLimit::ModuleMemory { module: module_b, memory: memory_b }) => module.same_as(&module_b) && memory.same_as(&memory_b),
+    //@         (BundleLimit::ModuleCalls { module, calls }, BundleLimit::ModuleCalls { module: module_b, calls: calls_b }) => module.same_as(&module_b) && calls.same_as(&calls_b),
+    //@         (BundleLimit::ChainBound { follow_ons }, BundleLimit::ChainBound { follow_ons: follow_ons_b }) => follow_ons.same_as(&follow_ons_b),
+    //@         (BundleLimit::BlobSize { record, field, size }, BundleLimit::BlobSize { record: record_b, field: field_b, size: size_b }) => record.same_as(&record_b) && field.same_as(&field_b) && size.same_as(&size_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -1417,10 +1416,10 @@ impl Canonical for InputSource {
     //@         InputSource::Server(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
     //@         (InputSource::Caller, InputSource::Caller) => true,
-    //@         (InputSource::Server(p0), InputSource::Server(p0_b)) => p0.same(&p0_b),
+    //@         (InputSource::Server(p0), InputSource::Server(p0_b)) => p0.same_as(&p0_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -1486,12 +1485,12 @@ impl Canonical for ServerSource {
     //@         ServerSource::StoredBytes => true,
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
     //@         (ServerSource::Principal, ServerSource::Principal) => true,
     //@         (ServerSource::ActingFor, ServerSource::ActingFor) => true,
     //@         (ServerSource::CommitTime, ServerSource::CommitTime) => true,
-    //@         (ServerSource::Spec(p0), ServerSource::Spec(p0_b)) => p0.same(&p0_b),
+    //@         (ServerSource::Spec(p0), ServerSource::Spec(p0_b)) => p0.same_as(&p0_b),
     //@         (ServerSource::StoredBytes, ServerSource::StoredBytes) => true,
     //@         _ => false,
     //@     }
@@ -1556,18 +1555,21 @@ impl Canonical for Sources {
     //@     match *self {
     //@         Sources::Absent => seq![0u8],
     //@         Sources::Statuses(p0) => seq![1u8] + fields1(p0),
+    //@         Sources::Opening(p0) => seq![2u8] + fields1(p0),
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && match *self {
     //@         Sources::Absent => true,
     //@         Sources::Statuses(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@         Sources::Opening(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
     //@         (Sources::Absent, Sources::Absent) => true,
-    //@         (Sources::Statuses(p0), Sources::Statuses(p0_b)) => p0.same(&p0_b),
+    //@         (Sources::Statuses(p0), Sources::Statuses(p0_b)) => p0.same_as(&p0_b),
+    //@         (Sources::Opening(p0), Sources::Opening(p0_b)) => p0.same_as(&p0_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -1580,6 +1582,11 @@ impl Canonical for Sources {
             }
             Sources::Statuses(p0) => {
                 out.push(b'\x01');
+                //@ proof { lemma_fields1(*p0); }
+                p0.encode(out, below.child())?;
+            }
+            Sources::Opening(p0) => {
+                out.push(b'\x02');
                 //@ proof { lemma_fields1(*p0); }
                 p0.encode(out, below.child())?;
             }
@@ -1607,6 +1614,18 @@ impl Canonical for Sources {
                 //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((Sources::Statuses(got_p0), next))
             }
+            b'\x02' => {
+                //@ proof {
+                //@     assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded()) && value is Opening
+                //@         implies holds_at(input@, n0 as int, value->Opening_0.encoded())
+                //@             && fields1(value->Opening_0) == value->Opening_0.encoded() by {
+                //@         lemma_fields1(value->Opening_0);
+                //@     }
+                //@ }
+                let (got_p0, next) = Vec::<Name>::decode(input, n0, below.child())?;
+                //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((Sources::Opening(got_p0), next))
+            }
             _ => Err(InputError::Malformed {
                 reading: "an action's sources",
             }),
@@ -1627,10 +1646,10 @@ impl Canonical for Target {
     //@         Target::Child { record, id } => levels > 1 && record.is_value((levels - 2) as nat) && id.is_value((levels - 2) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
     //@         (Target::This, Target::This) => true,
-    //@         (Target::Child { record, id }, Target::Child { record: record_b, id: id_b }) => record.same(&record_b) && id.same(&id_b),
+    //@         (Target::Child { record, id }, Target::Child { record: record_b, id: id_b }) => record.same_as(&record_b) && id.same_as(&id_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -1688,10 +1707,10 @@ impl Canonical for Effect {
     //@         Effect::Spawn { record, id, fields } => levels > 1 && record.is_value((levels - 2) as nat) && id.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
-    //@         (Effect::Set { on, field, value }, Effect::Set { on: on_b, field: field_b, value: value_b }) => on.same(&on_b) && field.same(&field_b) && value.same(&value_b),
-    //@         (Effect::Spawn { record, id, fields }, Effect::Spawn { record: record_b, id: id_b, fields: fields_b }) => record.same(&record_b) && id.same(&id_b) && fields.same(&fields_b),
+    //@         (Effect::Set { on, field, value }, Effect::Set { on: on_b, field: field_b, value: value_b }) => on.same_as(&on_b) && field.same_as(&field_b) && value.same_as(&value_b),
+    //@         (Effect::Spawn { record, id, fields }, Effect::Spawn { record: record_b, id: id_b, fields: fields_b }) => record.same_as(&record_b) && id.same_as(&id_b) && fields.same_as(&fields_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -1773,16 +1792,16 @@ impl Canonical for FollowOn {
     //@         FollowOn::Grant(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
-    //@         (FollowOn::Intent { action, on, input }, FollowOn::Intent { action: action_b, on: on_b, input: input_b }) => action.same(&action_b) && on.same(&on_b) && input.same(&input_b),
-    //@         (FollowOn::Message { action, to, input, paths }, FollowOn::Message { action: action_b, to: to_b, input: input_b, paths: paths_b }) => action.same(&action_b) && to.same(&to_b) && input.same(&input_b) && paths.same(&paths_b),
-    //@         (FollowOn::ToOtherApp(p0), FollowOn::ToOtherApp(p0_b)) => p0.same(&p0_b),
-    //@         (FollowOn::ArmTimer { timer, input }, FollowOn::ArmTimer { timer: timer_b, input: input_b }) => timer.same(&timer_b) && input.same(&input_b),
-    //@         (FollowOn::CancelTimer { timer }, FollowOn::CancelTimer { timer: timer_b }) => timer.same(&timer_b),
-    //@         (FollowOn::OutsideCall { destination, request, paths }, FollowOn::OutsideCall { destination: destination_b, request: request_b, paths: paths_b }) => destination.same(&destination_b) && request.same(&request_b) && paths.same(&paths_b),
-    //@         (FollowOn::ModuleCall { module, input, paths }, FollowOn::ModuleCall { module: module_b, input: input_b, paths: paths_b }) => module.same(&module_b) && input.same(&input_b) && paths.same(&paths_b),
-    //@         (FollowOn::Grant(p0), FollowOn::Grant(p0_b)) => p0.same(&p0_b),
+    //@         (FollowOn::Intent { action, on, input }, FollowOn::Intent { action: action_b, on: on_b, input: input_b }) => action.same_as(&action_b) && on.same_as(&on_b) && input.same_as(&input_b),
+    //@         (FollowOn::Message { action, to, input, paths }, FollowOn::Message { action: action_b, to: to_b, input: input_b, paths: paths_b }) => action.same_as(&action_b) && to.same_as(&to_b) && input.same_as(&input_b) && paths.same_as(&paths_b),
+    //@         (FollowOn::ToOtherApp(p0), FollowOn::ToOtherApp(p0_b)) => p0.same_as(&p0_b),
+    //@         (FollowOn::ArmTimer { timer, input }, FollowOn::ArmTimer { timer: timer_b, input: input_b }) => timer.same_as(&timer_b) && input.same_as(&input_b),
+    //@         (FollowOn::CancelTimer { timer }, FollowOn::CancelTimer { timer: timer_b }) => timer.same_as(&timer_b),
+    //@         (FollowOn::OutsideCall { destination, request, paths }, FollowOn::OutsideCall { destination: destination_b, request: request_b, paths: paths_b }) => destination.same_as(&destination_b) && request.same_as(&request_b) && paths.same_as(&paths_b),
+    //@         (FollowOn::ModuleCall { module, input, paths }, FollowOn::ModuleCall { module: module_b, input: input_b, paths: paths_b }) => module.same_as(&module_b) && input.same_as(&input_b) && paths.same_as(&paths_b),
+    //@         (FollowOn::Grant(p0), FollowOn::Grant(p0_b)) => p0.same_as(&p0_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -1847,7 +1866,7 @@ impl Canonical for FollowOn {
         match tag {
             b'\x00' => {
                 let ((got_action, got_on, got_input), next) =
-                    read3::<ActionName, Target, SortedMap<Name, Expr>>(input, n0, below.child())?;
+                    read3::<Name, Target, SortedMap<Name, Expr>>(input, n0, below.child())?;
                 //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((
                     FollowOn::Intent {
@@ -1860,7 +1879,7 @@ impl Canonical for FollowOn {
             }
             b'\x01' => {
                 let ((got_action, got_to, got_input, got_paths), next) =
-                    read4::<ActionName, Expr, SortedMap<Name, Expr>, OutcomePaths>(input, n0, below.child())?;
+                    read4::<Name, Expr, SortedMap<Name, Expr>, OutcomePaths>(input, n0, below.child())?;
                 //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((
                     FollowOn::Message {
@@ -1967,12 +1986,12 @@ impl Canonical for RuleForm {
     //@         RuleForm::Step { record, holds } => levels > 1 && record.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
-    //@         (RuleForm::SingleRecord { record, holds }, RuleForm::SingleRecord { record: record_b, holds: holds_b }) => record.same(&record_b) && holds.same(&holds_b),
-    //@         (RuleForm::CrossRecord { holds }, RuleForm::CrossRecord { holds: holds_b }) => holds.same(&holds_b),
-    //@         (RuleForm::Liveness { when, leads_to }, RuleForm::Liveness { when: when_b, leads_to: leads_to_b }) => when.same(&when_b) && leads_to.same(&leads_to_b),
-    //@         (RuleForm::Step { record, holds }, RuleForm::Step { record: record_b, holds: holds_b }) => record.same(&record_b) && holds.same(&holds_b),
+    //@         (RuleForm::SingleRecord { record, holds }, RuleForm::SingleRecord { record: record_b, holds: holds_b }) => record.same_as(&record_b) && holds.same_as(&holds_b),
+    //@         (RuleForm::CrossRecord { holds }, RuleForm::CrossRecord { holds: holds_b }) => holds.same_as(&holds_b),
+    //@         (RuleForm::Liveness { when, leads_to }, RuleForm::Liveness { when: when_b, leads_to: leads_to_b }) => when.same_as(&when_b) && leads_to.same_as(&leads_to_b),
+    //@         (RuleForm::Step { record, holds }, RuleForm::Step { record: record_b, holds: holds_b }) => record.same_as(&record_b) && holds.same_as(&holds_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2073,10 +2092,10 @@ impl Canonical for TimerWhen {
     //@         TimerWhen::Cron { schedule, zone } => levels > 1 && schedule.is_value((levels - 2) as nat) && zone.is_value((levels - 2) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
-    //@         (TimerWhen::Wait { after }, TimerWhen::Wait { after: after_b }) => after.same(&after_b),
-    //@         (TimerWhen::Cron { schedule, zone }, TimerWhen::Cron { schedule: schedule_b, zone: zone_b }) => schedule.same(&schedule_b) && zone.same(&zone_b),
+    //@         (TimerWhen::Wait { after }, TimerWhen::Wait { after: after_b }) => after.same_as(&after_b),
+    //@         (TimerWhen::Cron { schedule, zone }, TimerWhen::Cron { schedule: schedule_b, zone: zone_b }) => schedule.same_as(&schedule_b) && zone.same_as(&zone_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2149,11 +2168,11 @@ impl Canonical for Door {
     //@         Door::Destination(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
-    //@         (Door::Route(p0), Door::Route(p0_b)) => p0.same(&p0_b),
-    //@         (Door::KeyHandle(p0), Door::KeyHandle(p0_b)) => p0.same(&p0_b),
-    //@         (Door::Destination(p0), Door::Destination(p0_b)) => p0.same(&p0_b),
+    //@         (Door::Route(p0), Door::Route(p0_b)) => p0.same_as(&p0_b),
+    //@         (Door::KeyHandle(p0), Door::KeyHandle(p0_b)) => p0.same_as(&p0_b),
+    //@         (Door::Destination(p0), Door::Destination(p0_b)) => p0.same_as(&p0_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2241,10 +2260,10 @@ impl Canonical for KeyPlace {
     //@         KeyPlace::QueryParameter(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
-    //@         (KeyPlace::Header(p0), KeyPlace::Header(p0_b)) => p0.same(&p0_b),
-    //@         (KeyPlace::QueryParameter(p0), KeyPlace::QueryParameter(p0_b)) => p0.same(&p0_b),
+    //@         (KeyPlace::Header(p0), KeyPlace::Header(p0_b)) => p0.same_as(&p0_b),
+    //@         (KeyPlace::QueryParameter(p0), KeyPlace::QueryParameter(p0_b)) => p0.same_as(&p0_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2317,10 +2336,10 @@ impl Canonical for Reach {
     //@         Reach::ConnectionService { service, tool } => levels > 1 && service.is_value((levels - 2) as nat) && tool.is_value((levels - 2) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
-    //@         (Reach::Endpoint(p0), Reach::Endpoint(p0_b)) => p0.same(&p0_b),
-    //@         (Reach::ConnectionService { service, tool }, Reach::ConnectionService { service: service_b, tool: tool_b }) => service.same(&service_b) && tool.same(&tool_b),
+    //@         (Reach::Endpoint(p0), Reach::Endpoint(p0_b)) => p0.same_as(&p0_b),
+    //@         (Reach::ConnectionService { service, tool }, Reach::ConnectionService { service: service_b, tool: tool_b }) => service.same_as(&service_b) && tool.same_as(&tool_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2391,10 +2410,10 @@ impl Canonical for ModuleForm {
     //@         ModuleForm::Calling { destinations } => levels > 0 && destinations.is_value((levels - 1) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
     //@         (ModuleForm::Pure, ModuleForm::Pure) => true,
-    //@         (ModuleForm::Calling { destinations }, ModuleForm::Calling { destinations: destinations_b }) => destinations.same(&destinations_b),
+    //@         (ModuleForm::Calling { destinations }, ModuleForm::Calling { destinations: destinations_b }) => destinations.same_as(&destinations_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2463,12 +2482,12 @@ impl Canonical for Who {
     //@         Who::ImportedApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
-    //@         (Who::Caller(p0), Who::Caller(p0_b)) => p0.same(&p0_b),
-    //@         (Who::Group(p0), Who::Group(p0_b)) => p0.same(&p0_b),
-    //@         (Who::Role(p0), Who::Role(p0_b)) => p0.same(&p0_b),
-    //@         (Who::ImportedApp(p0), Who::ImportedApp(p0_b)) => p0.same(&p0_b),
+    //@         (Who::Caller(p0), Who::Caller(p0_b)) => p0.same_as(&p0_b),
+    //@         (Who::Group(p0), Who::Group(p0_b)) => p0.same_as(&p0_b),
+    //@         (Who::Role(p0), Who::Role(p0_b)) => p0.same_as(&p0_b),
+    //@         (Who::ImportedApp(p0), Who::ImportedApp(p0_b)) => p0.same_as(&p0_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2575,10 +2594,10 @@ impl Canonical for What {
     //@         What::Reads { record, fields } => levels > 1 && record.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
-    //@         (What::Moves { record, actions }, What::Moves { record: record_b, actions: actions_b }) => record.same(&record_b) && actions.same(&actions_b),
-    //@         (What::Reads { record, fields }, What::Reads { record: record_b, fields: fields_b }) => record.same(&record_b) && fields.same(&fields_b),
+    //@         (What::Moves { record, actions }, What::Moves { record: record_b, actions: actions_b }) => record.same_as(&record_b) && actions.same_as(&actions_b),
+    //@         (What::Reads { record, fields }, What::Reads { record: record_b, fields: fields_b }) => record.same_as(&record_b) && fields.same_as(&fields_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2647,10 +2666,10 @@ impl Canonical for ReadFields {
     //@         ReadFields::Only(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
     //@         (ReadFields::All, ReadFields::All) => true,
-    //@         (ReadFields::Only(p0), ReadFields::Only(p0_b)) => p0.same(&p0_b),
+    //@         (ReadFields::Only(p0), ReadFields::Only(p0_b)) => p0.same_as(&p0_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2718,12 +2737,12 @@ impl Canonical for Grantable {
     //@         Grantable::Approver => true,
     //@     }
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
-    //@         (Grantable::Group(p0), Grantable::Group(p0_b)) => p0.same(&p0_b),
-    //@         (Grantable::Role(p0), Grantable::Role(p0_b)) => p0.same(&p0_b),
-    //@         (Grantable::ConsequenceClass(p0), Grantable::ConsequenceClass(p0_b)) => p0.same(&p0_b),
-    //@         (Grantable::KeyUse { module, destination }, Grantable::KeyUse { module: module_b, destination: destination_b }) => module.same(&module_b) && destination.same(&destination_b),
+    //@         (Grantable::Group(p0), Grantable::Group(p0_b)) => p0.same_as(&p0_b),
+    //@         (Grantable::Role(p0), Grantable::Role(p0_b)) => p0.same_as(&p0_b),
+    //@         (Grantable::ConsequenceClass(p0), Grantable::ConsequenceClass(p0_b)) => p0.same_as(&p0_b),
+    //@         (Grantable::KeyUse { module, destination }, Grantable::KeyUse { module: module_b, destination: destination_b }) => module.same_as(&module_b) && destination.same_as(&destination_b),
     //@         (Grantable::Ownership, Grantable::Ownership) => true,
     //@         (Grantable::Approver, Grantable::Approver) => true,
     //@         _ => false,
@@ -2826,7 +2845,7 @@ impl Canonical for Grantable {
 impl Canonical for Context {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { Context::Now => 0u8, Context::Principal => 1u8, Context::ActingFor => 2u8 }] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(match self {
@@ -2852,10 +2871,51 @@ impl Canonical for Context {
     }
 }
 
+impl Canonical for CalendarPart {
+    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { CalendarPart::Year => 0u8, CalendarPart::Month => 1u8, CalendarPart::Day => 2u8, CalendarPart::Hour => 3u8, CalendarPart::Minute => 4u8, CalendarPart::Second => 5u8, CalendarPart::Weekday => 6u8 }] }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
+
+    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        out.push(match self {
+            CalendarPart::Year => b'\x00',
+            CalendarPart::Month => b'\x01',
+            CalendarPart::Day => b'\x02',
+            CalendarPart::Hour => b'\x03',
+            CalendarPart::Minute => b'\x04',
+            CalendarPart::Second => b'\x05',
+            CalendarPart::Weekday => b'\x06',
+        });
+        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        //@ broadcast use lemma_holds_at_tag;
+        let (tag, next) = read_byte(input, at)?;
+        //@ proof { lemma_byte_form(input@, at as int); }
+        let value = match tag {
+            b'\x00' => CalendarPart::Year,
+            b'\x01' => CalendarPart::Month,
+            b'\x02' => CalendarPart::Day,
+            b'\x03' => CalendarPart::Hour,
+            b'\x04' => CalendarPart::Minute,
+            b'\x05' => CalendarPart::Second,
+            b'\x06' => CalendarPart::Weekday,
+            _ => {
+                return Err(InputError::Malformed {
+                    reading: "a calendar part",
+                });
+            }
+        };
+        Ok((value, next))
+    }
+}
+
 impl Canonical for UnaryOp {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { UnaryOp::Not => 0u8, UnaryOp::Negate => 1u8, UnaryOp::Size => 2u8, UnaryOp::Length => 3u8, UnaryOp::Head => 4u8, UnaryOp::Tail => 5u8, UnaryOp::Keys => 6u8, UnaryOp::PersonOf => 7u8 }] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(match self {
@@ -2898,7 +2958,7 @@ impl Canonical for UnaryOp {
 impl Canonical for BinaryOp {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { BinaryOp::Implies => 0u8, BinaryOp::Iff => 1u8, BinaryOp::Equal => 2u8, BinaryOp::NotEqual => 3u8, BinaryOp::Add => 4u8, BinaryOp::Subtract => 5u8, BinaryOp::Multiply => 6u8, BinaryOp::Divide => 7u8, BinaryOp::Remainder => 8u8, BinaryOp::Less => 9u8, BinaryOp::LessOrEqual => 10u8, BinaryOp::Greater => 11u8, BinaryOp::GreaterOrEqual => 12u8, BinaryOp::TimePlus => 13u8, BinaryOp::TimeBetween => 14u8, BinaryOp::Contains => 15u8, BinaryOp::Union => 16u8, BinaryOp::Intersection => 17u8, BinaryOp::Difference => 18u8, BinaryOp::IsSubset => 19u8, BinaryOp::Append => 20u8, BinaryOp::Concat => 21u8, BinaryOp::At => 22u8, BinaryOp::Get => 23u8, BinaryOp::ChildId => 24u8 }] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(match self {
@@ -2975,7 +3035,7 @@ impl Canonical for BinaryOp {
 impl Canonical for ManyOp {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { ManyOp::And => 0u8, ManyOp::Or => 1u8, ManyOp::MakeSet => 2u8, ManyOp::MakeList => 3u8 }] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(match self {
@@ -3006,7 +3066,7 @@ impl Canonical for ManyOp {
 impl Canonical for BindOp {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { BindOp::ForAll => 0u8, BindOp::Exists => 1u8, BindOp::Filter => 2u8, BindOp::Transform => 3u8 }] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(match self {
@@ -3037,7 +3097,7 @@ impl Canonical for BindOp {
 impl Canonical for Stamp {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { Stamp::Created => 0u8, Stamp::Updated => 1u8 }] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(match self {
@@ -3064,7 +3124,7 @@ impl Canonical for Stamp {
 impl Canonical for CallerKind {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { CallerKind::Person => 0u8, CallerKind::AgentForPerson => 1u8, CallerKind::App => 2u8, CallerKind::Platform => 3u8, CallerKind::Anonymous => 4u8 }] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(match self {
@@ -3101,7 +3161,7 @@ impl Canonical for CallerKind {
 impl Canonical for Cause {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { Cause::Request => 0u8, Cause::TimerFire => 1u8, Cause::IntentDelivery => 2u8, Cause::Message => 3u8, Cause::ModuleAnswer => 4u8, Cause::EffectAnswer => 5u8 }] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(match self {
@@ -3136,7 +3196,7 @@ impl Canonical for Cause {
 impl Canonical for Decision {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { Decision::Permit => 0u8, Decision::Forbid => 1u8 }] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(match self {
@@ -3163,7 +3223,7 @@ impl Canonical for Decision {
 impl Canonical for Scheme {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { Scheme::Http => 0u8, Scheme::Https => 1u8 }] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(match self {
@@ -3190,7 +3250,7 @@ impl Canonical for Scheme {
 impl Canonical for StreamDecoder {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { StreamDecoder::TextDeltasInServerSentEvents => 0u8, StreamDecoder::TextDeltasInNewlineDelimitedJson => 1u8 }] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same(&self, other: &Self) -> bool { *self == *other }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(match self {

@@ -8,9 +8,11 @@
 //! Every term is well sorted from the moment it exists. The constructors refuse anything else, so a
 //! rule that builds a conclusion can't build one that means nothing.
 //!
-//! Sorts are Bool, Int, sorts a question declares, datatypes it declares, and arrays of those. A type
-//! the language has no sort for has no term, and a proof about it counts for nothing, which is what
-//! S-VERIFY-03 asks of an unsupported type or construct.
+//! Sorts are Bool, Int, sorts a question declares, datatypes it declares, and arrays of those, keyed by
+//! what holds no array. A type the language has no sort for has no term, and a proof about it counts for
+//! nothing, which is what S-VERIFY-03 asks of an unsupported type or construct. Lean's proofs of the
+//! rules speak only of the signatures it can say, so a shape the Rust reads and Lean can't say is a proof
+//! with no theorem behind it: `declare_datatype` and `array_sort` refuse those.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
@@ -19,9 +21,34 @@ use alloc::vec::Vec;
 use temper_ir::errors::LimitReached;
 use temper_ir::limits::{Count, DepthLeft, TERM_NODES};
 
+/*@ verus! { @*/
+
 /// One term in its arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TermId(usize);
+
+/// The term `false`, as a proof can read it. Only this file can make a term.
+const FALSE_TERM: TermId = TermId(1);
+
+impl TermId {
+    /*@
+    /// Is this the term `false`?
+    pub closed spec fn means_false(self) -> bool {
+        self == FALSE_TERM
+    }
+    @*/
+
+    /// Is this the term `false`? Terms share an arena, so a term is `false` exactly when its id is.
+    pub fn is_false(self) -> bool /*@ named is_false @*/
+    /*@ ensures is_false == self.means_false(), @*/ {
+        self.0 == FALSE_TERM.0
+    }
+}
+
+/*@ } @*/
+
+/// The term `false`.
+pub const FALSE: TermId = FALSE_TERM;
 
 /// One sort in its arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,9 +64,6 @@ pub const BOOL: SortId = SortId(0);
 pub const INT: SortId = SortId(1);
 /// The term `true`.
 pub const TRUE: TermId = TermId(0);
-/// The term `false`.
-pub const FALSE: TermId = TermId(1);
-
 /// What a sort is.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SortNode {

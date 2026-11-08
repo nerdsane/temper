@@ -2,10 +2,10 @@ check: 43-small-checker
 why: S-VERIFY-03: a datatype with no finite value is read again, which has no model, so a proof that takes a value of it for granted proves false from a question no solver reads.
 
 diff --git a/crates/temper-step/src/terms.rs b/crates/temper-step/src/terms.rs
-index ac7cbb7..048ec99 100644
+index e88bdb6..650f0f0 100644
 --- a/crates/temper-step/src/terms.rs
 +++ b/crates/temper-step/src/terms.rs
-@@ -430,11 +430,8 @@ impl Terms {
+@@ -432,11 +432,8 @@ impl Terms {
              }
              has_a_value |= fields_have_values;
          }

@@ -8,7 +8,6 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use temper_ir::ids::ActionName;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
@@ -27,7 +26,6 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, Sentence};
 use temper_ir::limits::{Bytes, Count, DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
-use temper_ir::sorted::{SortedMap, SortedSet};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_quint_parser::{
     BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, Span, Type, TypeKind,
@@ -45,7 +43,7 @@ type Ir = temper_ir::kinds::expr::Expr;
 type IrType = temper_ir::values::Type;
 
 /// A move value: the action it names, its keys, and the module that declares it, if this file does.
-type MoveValue = (ActionName, SortedMap<Name, Ir>, Option<usize>);
+type MoveValue = (Name, BTreeMap<Name, Ir>, Option<usize>);
 
 /// A template's text is in the file: this keeps its prefix and hash for the sheet (S-IR-01).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,11 +94,11 @@ pub fn lower_spec(program: &Program<'_>) -> Result<SpecRead, Refusal> {
 struct Reading<'p, 'a> {
     lowering: Lowering<'p, 'a>,
     /// Each move value's constructor: the module that declares the action, and its wire name.
-    moves: BTreeMap<String, (usize, ActionName)>,
+    moves: BTreeMap<String, (usize, Name)>,
     /// Each action's Quint name, and its wire name.
-    quint_moves: BTreeMap<&'a str, ActionName>,
+    quint_moves: BTreeMap<&'a str, Name>,
     /// Each published action's constructor, and its wire name.
-    imported_moves: BTreeMap<String, ActionName>,
+    imported_moves: BTreeMap<String, Name>,
 }
 
 /// A call on a child's table: which operator, on what table, at what key, with what row.
@@ -274,7 +272,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 return self.not_literal(index, module.module.span, "moves");
             };
             for one in moves {
-                let wire = self.lowering.action_wire(index, one.name, one.span)?;
+                let wire = self.lowering.wire(index, one.name, one.span)?;
                 self.moves.insert(move_value(one.name), (index, wire.clone()));
                 self.quint_moves.insert(one.name, wire);
             }
@@ -409,7 +407,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 Box::new(self.ir_type(module, result, held, below.child())?),
             ),
             TypeKind::Record(row) if row.rest.is_none() => {
-                let mut fields = SortedMap::new();
+                let mut fields = BTreeMap::new();
                 for field in &row.fields {
                     let name = self.lowering.wire(module, field.label.text, field.label.span)?;
                     fields.insert(name, self.ir_type(module, &field.field_type, held, below.child())?);
@@ -524,7 +522,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .map(|parameter| parameter.text)
                     .zip(arguments.iter().cloned())
                     .collect();
-                let mut made = SortedMap::new();
+                let mut made = BTreeMap::new();
                 for variant in variants {
                     let payload = match &variant.payload {
                         Some(payload) => Some(self.ir_type(behind, payload, &held, below.child())?),
@@ -580,7 +578,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             name,
             fields,
             status: self.lowering.wire(index, status, span)?,
-            status_sentences: SortedMap::new(),
+            status_sentences: BTreeMap::new(),
             superstates: Vec::new(),
             alternate_ids: Vec::new(),
             parent: None,
@@ -633,7 +631,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let int_of = |value: i128| Int::from_i128(value);
         Ok(match (&expr.kind, ty) {
             (ExprKind::Boolean(value), IrType::Bool) => Value::Bool(*value),
-            (ExprKind::Text(text), IrType::Text) => Value::Text(text.text.into()),
+            (ExprKind::Text(text), IrType::Text) => Value::Text(text.text.to_string()),
             (ExprKind::Integer(_) | ExprKind::Negate(_), IrType::Int) => {
                 Value::Int(int_of(self.literal_int(module, expr)?))
             }
@@ -649,7 +647,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 Value::List(made)
             }
             (ExprKind::Call { operator, arguments }, IrType::Set(item)) if operator.last().text == "Set" => {
-                let mut made = SortedSet::new();
+                let mut made = BTreeSet::new();
                 for each in arguments {
                     made.insert(self.literal_value(module, each, item, below.child())?);
                 }
@@ -658,10 +656,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             (ExprKind::Call { operator, arguments }, IrType::Map(..))
                 if operator.last().text == "Map" && arguments.is_empty() =>
             {
-                Value::Map(SortedMap::new())
+                Value::Map(BTreeMap::new())
             }
             (ExprKind::Record { spread: None, fields }, IrType::Record(declared)) => {
-                let mut made = SortedMap::new();
+                let mut made = BTreeMap::new();
                 for field in fields {
                     let name = self.lowering.wire(module, field.label.text, field.label.span)?;
                     let Some(field_type) = declared.get(&name) else {
@@ -746,12 +744,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.marked_field(index, record, field, span)?.short_lived = Some(short_lived);
             }
             "FieldSays" => {
-                let says = Sentence(self.literal_text(index, payload, "says")?.into());
+                let says = Sentence(self.literal_text(index, payload, "says")?.to_string());
                 let field = self.literal_text(index, payload, "field")?;
                 self.marked_field(index, record, field, span)?.sentence = Some(says);
             }
             "StatusSays" => {
-                let says = Sentence(self.literal_text(index, payload, "says")?.into());
+                let says = Sentence(self.literal_text(index, payload, "says")?.to_string());
                 let status = self.field_wire(index, payload, "status")?;
                 record.status_sentences.insert(status, says);
             }
@@ -804,7 +802,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    fn optional_move(&self, index: usize, payload: &'a Expr<'a>, label: &str) -> Result<Option<ActionName>, Refusal> {
+    fn optional_move(&self, index: usize, payload: &'a Expr<'a>, label: &str) -> Result<Option<Name>, Refusal> {
         match self.literal_option(index, payload, label)? {
             None => Ok(None),
             Some(inner) => match text_of(inner) {
@@ -815,10 +813,10 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// An action, by its Quint name in a form.
-    fn move_named(&self, index: usize, text: &str, span: Span) -> Result<ActionName, Refusal> {
+    fn move_named(&self, index: usize, text: &str, span: Span) -> Result<Name, Refusal> {
         match self.quint_moves.get(text) {
             Some(wire) => Ok(wire.clone()),
-            None => self.lowering.action_of(index, text, span),
+            None => self.lowering.name_of(index, text, span),
         }
     }
 
@@ -931,7 +929,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         record: &Name,
         one: &crate::forms::MoveForm<'a>,
     ) -> Result<Action, Refusal> {
-        let name = self.lowering.action_wire(index, one.name, one.span)?;
+        let name = self.lowering.wire(index, one.name, one.span)?;
         let sources = match &one.from {
             None => Sources::Absent,
             Some(statuses) => {
@@ -942,7 +940,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                     };
                     from.push(self.lowering.wire(index, label, status.span)?);
                 }
-                Sources::Statuses(from)
+                if one.opening {
+                    Sources::Opening(from)
+                } else {
+                    Sources::Statuses(from)
+                }
             }
         };
         let guard_definition = self.part_of_move(index, module, one, "_guard")?;
@@ -979,7 +981,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     Some(("MoveSays", Some(payload)))
                         if field_of(payload, "move").and_then(text_of) == Some(one.name) =>
                     {
-                        sentence = Some(Sentence(self.literal_text(index, payload, "says")?.into()));
+                        sentence = Some(Sentence(self.literal_text(index, payload, "says")?.to_string()));
                     }
                     Some(_) | None => {}
                 }
@@ -1087,7 +1089,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         match (form, &inner.kind) {
             ("SpecInt", _) => Ok(Value::Int(Int::from_i128(self.literal_int(index, inner)?))),
-            ("SpecText", ExprKind::Text(text)) => Ok(Value::Text(text.text.into())),
+            ("SpecText", ExprKind::Text(text)) => Ok(Value::Text(text.text.to_string())),
             ("SpecBool", ExprKind::Boolean(value)) => Ok(Value::Bool(*value)),
             _ => self.not_literal(index, held.span, form),
         }
@@ -1157,7 +1159,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let condition = self.lowering.lower_value(module, condition, env, below.child())?;
             out.push(Require {
                 condition: condition.expr,
-                sentence: Sentence(sentence.into()),
+                sentence: Sentence(sentence.to_string()),
             });
             return Ok(());
         }
@@ -1744,7 +1746,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .lowering
                 .refuse_named(module, expr.span, Reason::MoveValueNotLiteral, label);
         };
-        let mut input = SortedMap::new();
+        let mut input = BTreeMap::new();
         match payload.map(|payload| (&payload.kind, payload)) {
             None => {}
             Some((ExprKind::Name(name), _)) if name.last().text == "Nothing" => {}
@@ -1871,7 +1873,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .map_err(|reached| self.lowering.limit_at(index, span, reached))?;
         let sentence_of = |reading: &Self, expr: &'a Expr<'a>| -> Result<Sentence, Refusal> {
             match text_of(expr) {
-                Some(text) => Ok(Sentence(text.into())),
+                Some(text) => Ok(Sentence(text.to_string())),
                 None => reading.lowering.refuse(index, expr.span, Reason::SentenceNotLiteral),
             }
         };
@@ -2065,7 +2067,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.lowering.used.insert((index, definition.name.last().text));
         Ok(Rule {
             name,
-            sentence: Sentence(sentence.into()),
+            sentence: Sentence(sentence.to_string()),
             form: RuleForm::Step {
                 record,
                 holds: every_record,
@@ -2113,8 +2115,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     TimerWhen::Wait { after }
                 }
                 ("CronAt", Some(cron)) => TimerWhen::Cron {
-                    schedule: self.literal_text(index, cron, "schedule")?.into(),
-                    zone: self.literal_text(index, cron, "zone")?.into(),
+                    schedule: self.literal_text(index, cron, "schedule")?.to_string(),
+                    zone: self.literal_text(index, cron, "zone")?.to_string(),
                 },
                 _ => return self.not_literal(index, when.span, form),
             };
@@ -2201,7 +2203,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let mut inputs = Vec::new();
             for input in published {
                 let action_text = self.literal_text(index, input, "move")?;
-                let action = self.lowering.action_of(index, action_text, input.span)?;
+                let action = self.lowering.name_of(index, action_text, input.span)?;
                 self.imported_moves.insert(move_value(action_text), action.clone());
                 let personal = self.literal_field(index, input, "personal")?;
                 let personal = self.literal_names(index, personal)?;
@@ -2222,13 +2224,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .collect();
                 inputs.push(PublishedInput { action, keys });
             }
-            let app = self.literal_text(index, item, "app")?;
-            let Ok(app_id) = OpaqueId::parse(app) else {
-                return self.lowering.refuse_named(index, item.span, Reason::NotAName, app);
-            };
             made.push(Import {
                 alias: self.literal_name(index, item, "alias")?,
-                app_id,
+                app_id: OpaqueId::new(self.literal_text(index, item, "app")?.to_string()),
                 contract: PinnedContract { inputs },
             });
         }
@@ -2261,7 +2259,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             made.push(match form {
                 "RouteDoor" => Door::Route(Route {
                     name: self.literal_name(index, payload, "name")?,
-                    path: self.literal_text(index, payload, "path")?.into(),
+                    path: self.literal_text(index, payload, "path")?.to_string(),
                     verifier: Verifier {
                         name: self.literal_name(index, payload, "verifier")?,
                         key: self.literal_name(index, payload, "key")?,
@@ -2283,11 +2281,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         let place = self.literal_field(index, payload, "place")?;
         match constructor_of(place) {
             Some(("InHeader", Some(inner))) => match text_of(inner) {
-                Some(text) => Ok(KeyPlace::Header(text.into())),
+                Some(text) => Ok(KeyPlace::Header(text.to_string())),
                 None => self.not_literal(index, inner.span, "place"),
             },
             Some(("InQuery", Some(inner))) => match text_of(inner) {
-                Some(text) => Ok(KeyPlace::QueryParameter(text.into())),
+                Some(text) => Ok(KeyPlace::QueryParameter(text.to_string())),
                 None => self.not_literal(index, inner.span, "place"),
             },
             _ => self.not_literal(index, place.span, "place"),
@@ -2301,7 +2299,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         let status_query = match self.literal_option(index, payload, "status_query")? {
             Some(inner) => match text_of(inner) {
-                Some(path) => Some(StatusQuery { path: path.into() }),
+                Some(path) => Some(StatusQuery { path: path.to_string() }),
                 None => return self.not_literal(index, inner.span, "status_query"),
             },
             None => None,
@@ -2347,9 +2345,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
                 Ok(Reach::Endpoint(Endpoint {
                     scheme,
-                    host: self.literal_text(index, payload, "host")?.into(),
+                    host: self.literal_text(index, payload, "host")?.to_string(),
                     port,
-                    path_prefix: self.literal_text(index, payload, "path_prefix")?.into(),
+                    path_prefix: self.literal_text(index, payload, "path_prefix")?.to_string(),
                     streamed,
                 }))
             }
@@ -2510,7 +2508,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     nodes: 1,
                 }),
             )];
-            let mut lowered = SortedMap::new();
+            let mut lowered = BTreeMap::new();
             for field in fields {
                 let wire = self.lowering.wire(owner, field.label.text, field.label.span)?;
                 let value = self

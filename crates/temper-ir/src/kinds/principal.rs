@@ -13,6 +13,8 @@ use crate::values::OpaqueId;
 
 //@ verus! {
 
+/*~ data { ~*/
+
 /// The caller kinds, by section 0's names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CallerKind {
@@ -32,6 +34,8 @@ pub struct Principal {
     acting_for: Option<OpaqueId>,
 }
 
+/*~ } ~*/
+
 impl Principal {
     //@ /// Which kind of caller.
     //@ pub closed spec fn caller_kind(&self) -> CallerKind { self.kind }
@@ -50,9 +54,9 @@ impl Canonical for Principal {
     //@         && self.caller_id().is_value((levels - 1) as nat)
     //@         && self.caller_acts_for().is_value((levels - 1) as nat)
     //@ }
-    //@ open spec fn same(&self, other: &Self) -> bool {
-    //@     self.caller_kind().same(&other.caller_kind()) && self.caller_id().same(&other.caller_id())
-    //@         && self.caller_acts_for().same(&other.caller_acts_for())
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
+    //@     self.caller_kind().same_as(&other.caller_kind()) && self.caller_id().same_as(&other.caller_id())
+    //@         && self.caller_acts_for().same_as(&other.caller_acts_for())
     //@ }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
@@ -102,6 +106,8 @@ impl Principal {
 
 //@ verus! {
 
+/*~ data { ~*/
+
 /// Why a move runs: a request, or the follow-on that started it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Cause {
@@ -113,6 +119,7 @@ pub enum Cause {
     EffectAnswer,
 }
 
+/*~ } ~*/
 //@ } // verus!
 
 /// The cause a library condition names: a skin reads a cause by its word and can write none (S-IR-04).

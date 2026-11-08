@@ -25,7 +25,6 @@ pub mod timer;
 
 use alloc::vec::Vec;
 
-use crate::ids::ActionName;
 use crate::limits::{Bytes, Count};
 use crate::values::{Name, Text};
 use action::{Action, Sources};
@@ -38,6 +37,8 @@ use record::Record;
 use rule::Rule;
 use timer::Timer;
 //@ use vstd::prelude::*;
+
+/*~ data { ~*/
 
 /// The closed set of kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -54,6 +55,8 @@ pub enum Kind {
     PrincipalAndCause,
 }
 
+/*~ } ~*/
+
 /// Every kind, in the order the loader reads them: what an action names, a record's check has settled.
 pub const KINDS: [Kind; 10] = [
     Kind::Record,
@@ -67,6 +70,8 @@ pub const KINDS: [Kind; 10] = [
     Kind::Policy,
     Kind::PrincipalAndCause,
 ];
+
+/*~ data { ~*/
 
 /// How a kind is proved, and what is checked of it at proof time. There is no method that passes a
 /// kind unchecked.
@@ -103,6 +108,8 @@ pub enum ProofMethod {
     StepTypesOnlyTheKernelBuilds,
 }
 
+/*~ } ~*/
+
 impl Kind {
     pub const fn proof_method(self) -> ProofMethod {
         match self {
@@ -122,11 +129,15 @@ impl Kind {
 
 //@ verus! {
 
+/*~ verus! { ~*/
+
 /// The sentence a guard or a rule is written with, which the policy sheet shows (S-POLICY-08).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sentence(pub Text);
 
 //@ } // verus!
+
+/*~ } ~*/
 
 impl Sentence {
     pub fn is_blank(&self) -> bool {
@@ -135,6 +146,8 @@ impl Sentence {
 }
 
 //@ verus! {
+
+/*~ data { ~*/
 
 /// One app's IR: a typed list per kind that has declarations, plus its own limits, which add no kind.
 /// Principal and cause have no list, since no app declares one.
@@ -163,19 +176,38 @@ pub enum BundleLimit {
     BlobSize { record: Name, field: Name, size: Bytes },
 }
 
+/*~ } ~*/
 //@ } // verus!
+
+/*~ verus! { ~*/
 
 impl App {
     pub fn record(&self, name: &Name) -> Option<&Record> {
-        self.records.iter().find(|record| record.name == *name)
-    }
-
-    pub fn action(&self, name: &ActionName) -> Option<&Action> {
-        self.actions.iter().find(|action| action.name == *name)
+        let mut found = None;
+        for record in &self.records {
+            if found.is_none() && record.name.same(name) {
+                found = Some(record);
+            }
+        }
+        found
     }
 
     pub fn timer(&self, name: &Name) -> Option<&Timer> {
-        self.timers.iter().find(|timer| timer.name == *name)
+        let mut found = None;
+        for timer in &self.timers {
+            if found.is_none() && timer.name.same(name) {
+                found = Some(timer);
+            }
+        }
+        found
+    }
+}
+
+/*~ } ~*/
+
+impl App {
+    pub fn action(&self, name: &Name) -> Option<&Action> {
+        self.actions.iter().find(|action| action.name == *name)
     }
 
     pub fn import(&self, alias: &Name) -> Option<&Import> {
@@ -209,7 +241,7 @@ impl App {
         let is_left = |status: &Name| {
             self.actions.iter().any(|action| {
                 action.record == record.name
-                    && matches!(&action.sources, Sources::Statuses(from) if from.contains(status))
+                    && matches!(&action.sources, Sources::Statuses(from) | Sources::Opening(from) if from.contains(status))
             })
         };
         let statuses = record.statuses().into_iter().flat_map(|statuses| statuses.keys());

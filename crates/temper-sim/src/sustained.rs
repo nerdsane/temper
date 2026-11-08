@@ -8,7 +8,7 @@
 //!
 //! A full disk is the simulated disk's: see `Step::FillDisk`. Here is only when it starts and ends.
 use super::{BTreeSet, CutShape, Plant, Process, Sim, Step, Window};
-use temper_kernel::ActorMachine;
+use temper_kernel::MakesMachine;
 use temperd_dst::messaging::KEEPALIVE_MS;
 
 /// One partition in this many is sure to outlast keepalive, however short the lease.
@@ -41,7 +41,7 @@ impl Partition {
     }
 }
 
-impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+impl<M: MakesMachine> Sim<M> {
     /// The seed picks a side and what it loses: the other nodes, the bucket, or both, or the whole
     /// cluster loses the bucket. It always outlasts a lease, and some outlast keepalive on any lease.
     pub(super) fn begin_partition(&mut self, on: &[u64]) {

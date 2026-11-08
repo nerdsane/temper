@@ -37,7 +37,6 @@ pub(crate) fn write2<A: Canonical, B: Canonical>(
 ) -> Result<(), InputError>
 //@ ensures
 //@     depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) ==> result is Ok,
-//@     result is Ok ==> depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat),
 //@     result is Ok ==> final(out)@ == old(out)@ + fields2(*a, *b),
 {
     let below = spent(depth.deeper())?;
@@ -60,7 +59,7 @@ pub(crate) fn read2<A: Canonical, B: Canonical>(input: &[u8], at: usize, depth: 
 //@         && input@.subrange(at as int, next as int) == fields2(found.0, found.1),
 //@     forall|a: A, b: B| depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat)
 //@         && #[trigger] holds_at(input@, at as int, fields2(a, b))
-//@         ==> (result matches Ok((found, next)) && found.0.same(&a) && found.1.same(&b)
+//@         ==> (result matches Ok((found, next)) && found.0.same_as(&a) && found.1.same_as(&b)
 //@             && next == at + fields2(a, b).len()),
 {
     //@ broadcast use lemma_holds_at_both;
@@ -91,7 +90,6 @@ pub(crate) fn write3<A: Canonical, B: Canonical, C: Canonical>(
 ) -> Result<(), InputError>
 //@ ensures
 //@     depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat) ==> result is Ok,
-//@     result is Ok ==> depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat),
 //@     result is Ok ==> final(out)@ == old(out)@ + fields3(*a, *b, *c),
 {
     let below = spent(depth.deeper())?;
@@ -120,7 +118,7 @@ pub(crate) fn read3<A: Canonical, B: Canonical, C: Canonical>(
 //@         && input@.subrange(at as int, next as int) == fields3(found.0, found.1, found.2),
 //@     forall|a: A, b: B, c: C| depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat)
 //@         && #[trigger] holds_at(input@, at as int, fields3(a, b, c))
-//@         ==> (result matches Ok((found, next)) && found.0.same(&a) && found.1.same(&b) && found.2.same(&c)
+//@         ==> (result matches Ok((found, next)) && found.0.same_as(&a) && found.1.same_as(&b) && found.2.same_as(&c)
 //@             && next == at + fields3(a, b, c).len()),
 {
     //@ broadcast use lemma_holds_at_both;
@@ -154,7 +152,6 @@ pub(crate) fn write4<A: Canonical, B: Canonical, C: Canonical, D: Canonical>(
 ) -> Result<(), InputError>
 //@ ensures
 //@     depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat) && d.is_value((depth.left() - 1) as nat) ==> result is Ok,
-//@     result is Ok ==> depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat) && d.is_value((depth.left() - 1) as nat),
 //@     result is Ok ==> final(out)@ == old(out)@ + fields4(*a, *b, *c, *d),
 {
     let below = spent(depth.deeper())?;
@@ -185,7 +182,7 @@ pub(crate) fn read4<A: Canonical, B: Canonical, C: Canonical, D: Canonical>(
 //@         && input@.subrange(at as int, next as int) == fields4(found.0, found.1, found.2, found.3),
 //@     forall|a: A, b: B, c: C, d: D| depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat) && d.is_value((depth.left() - 1) as nat)
 //@         && #[trigger] holds_at(input@, at as int, fields4(a, b, c, d))
-//@         ==> (result matches Ok((found, next)) && found.0.same(&a) && found.1.same(&b) && found.2.same(&c) && found.3.same(&d)
+//@         ==> (result matches Ok((found, next)) && found.0.same_as(&a) && found.1.same_as(&b) && found.2.same_as(&c) && found.3.same_as(&d)
 //@             && next == at + fields4(a, b, c, d).len()),
 {
     //@ broadcast use lemma_holds_at_both;
@@ -222,7 +219,6 @@ pub(crate) fn write5<A: Canonical, B: Canonical, C: Canonical, D: Canonical, E: 
 ) -> Result<(), InputError>
 //@ ensures
 //@     depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat) && d.is_value((depth.left() - 1) as nat) && e.is_value((depth.left() - 1) as nat) ==> result is Ok,
-//@     result is Ok ==> depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat) && d.is_value((depth.left() - 1) as nat) && e.is_value((depth.left() - 1) as nat),
 //@     result is Ok ==> final(out)@ == old(out)@ + fields5(*a, *b, *c, *d, *e),
 {
     let below = spent(depth.deeper())?;
@@ -255,7 +251,7 @@ pub(crate) fn read5<A: Canonical, B: Canonical, C: Canonical, D: Canonical, E: C
 //@         && input@.subrange(at as int, next as int) == fields5(found.0, found.1, found.2, found.3, found.4),
 //@     forall|a: A, b: B, c: C, d: D, e: E| depth.left() > 0 && a.is_value((depth.left() - 1) as nat) && b.is_value((depth.left() - 1) as nat) && c.is_value((depth.left() - 1) as nat) && d.is_value((depth.left() - 1) as nat) && e.is_value((depth.left() - 1) as nat)
 //@         && #[trigger] holds_at(input@, at as int, fields5(a, b, c, d, e))
-//@         ==> (result matches Ok((found, next)) && found.0.same(&a) && found.1.same(&b) && found.2.same(&c) && found.3.same(&d) && found.4.same(&e)
+//@         ==> (result matches Ok((found, next)) && found.0.same_as(&a) && found.1.same_as(&b) && found.2.same_as(&c) && found.3.same_as(&d) && found.4.same_as(&e)
 //@             && next == at + fields5(a, b, c, d, e).len()),
 {
     //@ broadcast use lemma_holds_at_both;

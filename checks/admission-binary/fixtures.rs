@@ -15,7 +15,7 @@ use temper_admission::tool_lock::{LOCK, UsedBy, compare_at};
 use temper_check::checker::hash::sha256;
 use temper_check::checker::table::this_checker;
 use temper_io::{files_in, read_text, run_with_input};
-use temper_ir::encoding::bytes_to_ir_bytes;
+use temper_ir::encoding::to_ir_bytes;
 use temper_ir::limits::{
     BYTES_PER_EXPLORED_STATE, CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START,
     CVC5_UNITS_WHOLE_APP, CVC5_WORK, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP, POLYNOMIAL_TERMS,
@@ -30,7 +30,10 @@ use temper_kernel::admitted::{Load, Standing, decide_load, verdicts_among};
 /// Every version of the proof checker a release has named, with its rule table's hash, oldest first, and the
 /// same for B-04's budget. A row never changes: new values take a new version in `THIS_RELEASE`, which
 /// re-admits every app (S-EVOLVE-12), and a new row here, so a new hash under an old version fails.
-const CHECKER_RELEASES: [(u64, &str); 1] = [(1, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674")];
+const CHECKER_RELEASES: [(u64, &str); 2] = [
+    (1, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
+    (2, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
+];
 const BUDGET_RELEASES: [(u64, &str); 2] = [
     (1, "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5"),
     (2, "17d5953eb6b1052a90899d1752cc8a29db31300a7399fa1eccdc5579204c46b1"),
@@ -132,7 +135,7 @@ fn no_modes(built: &Path, findings: &mut Vec<String>) {
 fn hash_holds_the_ir_version(findings: &mut Vec<String>) {
     let bundles: [&[u8]; 3] = [b"", b"module fixture { }\n", &[0xff, 0x00, 0xfe]];
     for bundle in bundles {
-        let canonical = sha256(bytes_to_ir_bytes(&bundle).as_slice()).hex();
+        let canonical = sha256(to_ir_bytes(&bundle.to_vec()).as_slice()).hex();
         if bundle_hash(bundle) != canonical {
             findings.push(format!("the hash of {bundle:?} is not taken over its canonical form, with the IR version inside"));
         }

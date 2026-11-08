@@ -23,9 +23,9 @@
 //!   other crate can get the one from there and the rule for modules can follow the other;
 //! - the client has one parse, one connect check and one place that dials. A request needs a target,
 //!   and a target's fields are private to its own module, so the compiler holds the rest of the kernel
-//!   to that module, where only the parse builds one and nothing can change one. `connect` resolves, checks
-//!   every address the name gave and stops at a refusal, dials what it checked, and compares what it
-//!   reached with that and stops if they differ; it is what sending calls;
+//!   to that module. That module, `connect`, `check_address` and `is_same_place` are held word for word in
+//!   `checks/one-way-out/held.rs`, so no guard or refusal in them can come to run only sometimes, for an
+//!   operator's endpoint say, or refuse less, without that file changing too. Sending goes through `connect`;
 //! - the client offers `on_this_host`, `over` and `send` and nothing else, so no caller gets a connection
 //!   to write its own HTTP on;
 //! - the module host names none of the client and none of what gives a guest the network, and no crate it
@@ -43,11 +43,10 @@
 //! crate no kernel crate may link, so no real start can do that yet: settling that is not this file's to do.
 //!
 //! What this can't see: a service missing from the list below, code for a service under a name that
-//! says nothing of it, and a URL built from pieces. The rules on the client hold its shape, word for
-//! word where it says so, and not its behaviour: a refusal still written but no longer reached, as
-//! `check_address` returning early would be, or a parse that no longer calls `checked_host`, wait for a
-//! scenario of the door's, which needs a simulated network no scenario has yet. Rules about a crate not
-//! built yet start to bite when it joins the workspace.
+//! says nothing of it, and a URL built from pieces. It holds the parse and the connect check as words, so
+//! it can't say those words are right, and nothing here has run them: that waits for a scenario of the
+//! door's, which needs a simulated network no scenario has yet. Rules about a crate not built yet start to
+//! bite when it joins the workspace.
 //!
 //! The script builds this file alone, as a program (see `reading.rs`).
 
@@ -132,72 +131,44 @@ const MODULE_SETTINGS: &str = "checks/one-way-out/modules";
 const REFUSED_CALL: &str = "clippy::disallowed_methods";
 /// Programs that open a connection for whoever runs them.
 const NETWORK_PROGRAMS: [&str; 9] = ["curl", "ftp", "nc", "ncat", "scp", "socat", "ssh", "telnet", "wget"];
-/// What a target's module may not have: `mut`, so nothing in it can change one; a module, which could read
-/// its private fields; and a default, which would be a target no parse made.
-const NOT_IN_A_TARGET: [&str; 3] = ["mut", "mod", "Default"];
-/// `connect`, in its parts. Each is what it says it is only as a whole, so each is held word for word.
-const CONNECT_STEPS: [(&str, &str); 7] = [
-    (
-        "let addresses = self . network . resolve (",
-        "what it checks must be what the name gave",
-    ),
-    (
-        "for address in & addresses { check_address ( address . ip ( ) ) ? ; }",
-        "every address the name gave must pass, and a refusal must end the call, before any is dialled",
-    ),
-    (
-        "let protection = match target . scheme ( ) { Scheme :: Http = > Protection :: Plain , Scheme :: Https = > Protection :: Tls { server_name : target . host ( ) , } , } ;",
-        "https must ask for TLS for the name it parsed, so nothing here sends it out in clear",
-    ),
-    ("for address in addresses {", "it must dial only what it checked"),
-    (
-        ". open ( address , protection ,",
-        "it must dial the address it checked, under the protection its scheme asks for",
-    ),
-    (
-        "let reached = stream . peer ( )",
-        "it must ask what the connection reached",
-    ),
-    (
-        "if ! is_same_place ( reached , address ) { let checked = address ; return Err (",
-        "it must compare what it reached with what it checked, and stop if they differ",
-    ),
-];
-/// What `connect` binds once: a second would stand in for what the steps above hold.
-const CONNECT_BINDS_ONCE: [&str; 2] = ["addresses", "protection"];
-/// All `is_same_place` says, since either half alone would let another place pass for the one checked.
-const SAME_PLACE: &str =
-    "{ one . ip ( ) . to_canonical ( ) = = other . ip ( ) . to_canonical ( ) & & one . port ( ) = = other . port ( ) }";
-/// What `check_address` tests, each by the words it says it in. A test gone is an address that passes,
-/// and one written without the first would let an IPv4 address through as IPv6. More may join them.
-const ADDRESS_TESTS: [&str; 8] = [
-    "address . to_canonical ( )",
-    "v4 . is_unspecified ( )",
-    "v4 . is_multicast ( )",
-    "v4 . is_broadcast ( )",
-    "v4 . is_link_local ( )",
-    "v6 . is_unspecified ( )",
-    "v6 . is_multicast ( )",
-    "v6 . is_unicast_link_local ( )",
-];
-/// The parse's refusal of a user in the authority, where one parser's host is another's user.
-const NO_USER_IN_A_TARGET: &str = "if authority . contains ( '@' ) { return Err ( ParseRefused :: Credentials ) ; }";
+/// The one parse and the one connect check, as they must read. Who changes them changes this too.
+const HELD: &str = "checks/one-way-out/held.rs";
+/// The module of the one parse, held whole.
+const HELD_MODULE: &str = "target";
+/// The one connect check, each function held whole. What each is made of says what it is only as a whole:
+/// a word found anywhere in one can't tell whether it always runs.
+const HELD_FUNCTIONS: [&str; 3] = ["connect", "check_address", "is_same_place"];
 /// A request's fields. A path of its own would reach the wire past the parse.
 const REQUEST_FIELDS: [&str; 4] = ["method", "target", "headers", "body"];
 /// A word that says what the kernel has none of.
 const ADAPTERS: [&str; 2] = ["adapter", "adapters"];
 /// Services the kernel has no code for. Words differ and services are many, so this can only catch the
-/// ones it lists. A name in two words, such as `GitHub`, is read both ways.
-const SERVICES: [&str; 30] = [
+/// ones it lists. A name in two words, such as `GitHub`, is read both ways. `executor` alone says something
+/// else too, so here it stands only in two words that say the service: its plugin, client and API, and the
+/// apps, tools, workflows and connections it keeps, in the plural too since that is how its paths say them.
+const SERVICES: [&str; 43] = [
     "anthropic",
     "atlassian",
     "auth0",
     "aws",
     "azure",
     "bitbucket",
+    "composio",
     "confluence",
     "datadog",
     "discord",
+    "executorapi",
+    "executorapp",
+    "executorapps",
+    "executorclient",
+    "executorconnection",
+    "executorconnections",
+    "executorplugin",
+    "executorservice",
+    "executortool",
+    "executortools",
+    "executorworkflow",
+    "executorworkflows",
     "gcp",
     "github",
     "gitlab",
@@ -220,6 +191,9 @@ const SERVICES: [&str; 30] = [
     "twilio",
     "zendesk",
 ];
+/// Services whose name alone says something else too, as `executor` does of what runs code, so of the name
+/// alone only a module says the service.
+const SERVICE_MODULES: [&str; 1] = ["executor"];
 /// How a host a string names ends.
 const TOP_LEVEL_DOMAINS: [&str; 9] = ["ai", "app", "cloud", "co", "com", "dev", "io", "net", "org"];
 
@@ -663,6 +637,14 @@ fn no_service(tokens: &[String], source: &str) -> Vec<String> {
             ));
         }
     }
+    for pair in tokens.windows(2).filter(|pair| pair[0] == "mod") {
+        if SERVICE_MODULES.contains(&pair[1].as_str()) {
+            found.insert(format!(
+                "a module named {} is that service's code; the kernel has none, and what runs code needs another name",
+                pair[1]
+            ));
+        }
+    }
     for literal in string_literals(source) {
         if let Some(said) = says_a_service(&literal.text) {
             found.insert(format!(
@@ -703,9 +685,11 @@ fn hosts_in(text: &str) -> Vec<String> {
 
 fn no_network_program(source: &str) -> Vec<String> {
     let literals = string_literals(source);
-    let named = literals
-        .iter()
-        .filter(|literal| NETWORK_PROGRAMS.contains(&literal.text.trim()));
+    // A path to a program names it too, as `/usr/bin/curl` does.
+    let named = literals.iter().filter(|literal| {
+        let program = literal.text.trim().rsplit('/').next().unwrap_or_default();
+        NETWORK_PROGRAMS.contains(&program)
+    });
     named
         .map(|literal| {
             format!(
@@ -762,10 +746,11 @@ fn the_client(root: &Path) -> Vec<String> {
             .into_iter()
             .map(|line| format!("{CLIENT}: {line}")),
     );
+    let held = tokens_of(root, HELD, &mut broken);
     broken.extend(
-        one_way_to_a_target(body_of(&client, "mod", "target").unwrap_or_default())
+        held_word_for_word(&client, &held)
             .into_iter()
-            .map(|line| format!("{CLIENT}: the target module: {line}")),
+            .map(|line| format!("{CLIENT}: {line}")),
     );
     broken
 }
@@ -866,11 +851,6 @@ fn says(tokens: &[String], words: &str) -> bool {
     tokens.iter().map(String::as_str).eq(words.split_whitespace())
 }
 
-/// Where the first call of `name` is in these tokens.
-fn first_call(tokens: &[String], name: &str) -> Option<usize> {
-    tokens.windows(2).position(|two| two[0] == name && two[1] == "(")
-}
-
 /// How many method calls of `name` these tokens hold, by either spelling.
 fn calls(tokens: &[String], name: &str) -> usize {
     let is_call = |three: &&[String]| matches!(three[0].as_str(), "." | "::") && three[1] == name && three[2] == "(";
@@ -895,37 +875,6 @@ fn one_door_in_the_client(tokens: &[String]) -> Vec<String> {
     broken.extend(what_a_request_holds(tokens));
 
     broken.extend(what_the_client_offers(tokens));
-
-    let checks = function(tokens, "check_address");
-    match checks.as_slice() {
-        [(_, _, body)] => {
-            if !body.iter().any(|token| token == "Err") {
-                broken.push("check_address refuses nothing, so it is no check".to_string());
-            }
-            let gone = ADDRESS_TESTS.iter().filter(|test| !holds(body, test));
-            broken
-                .extend(gone.map(|test| format!("check_address does not say `{test}`, so what that refuses can pass")));
-        }
-        _ => broken.push(format!("{} check_address functions; the client has one", checks.len())),
-    }
-
-    let comparisons = function(tokens, "is_same_place");
-    match comparisons.as_slice() {
-        [(_, _, body)] if says(body, SAME_PLACE) => {}
-        [_] => broken.push(format!(
-            "is_same_place does not say `{SAME_PLACE}`, so another place can pass for the one checked"
-        )),
-        _ => broken.push(format!(
-            "{} is_same_place functions; the client has one",
-            comparisons.len()
-        )),
-    }
-
-    let connects = function(tokens, "connect");
-    match connects.as_slice() {
-        [(at, header, body)] => broken.extend(connect_rules(tokens, *at, header, body)),
-        _ => broken.push(format!("{} connect functions; the client has one", connects.len())),
-    }
 
     let sends = function(tokens, "send");
     match sends.as_slice() {
@@ -1007,44 +956,6 @@ fn what_the_client_offers(tokens: &[String]) -> Vec<String> {
     broken
 }
 
-/// `connect` is private, takes a parsed target, and resolves, checks, dials and looks at what it
-/// reached, in that order.
-fn connect_rules(tokens: &[String], at: usize, header: &[String], body: &[String]) -> Vec<String> {
-    let mut broken = Vec::new();
-    let from = at.saturating_sub(2);
-    if tokens[from..at].iter().any(|token| token == "pub") {
-        broken.push("connect is public, which hands a raw connection to any caller".to_string());
-    }
-    if !header.iter().any(|token| token == "Target") {
-        broken.push("connect takes no Target, so it can skip the one parse".to_string());
-    }
-    let order = ["resolve", "check_address", "open", "peer", "is_same_place"];
-    let places: Vec<Option<usize>> = order.iter().map(|name| first_call(body, name)).collect();
-    for (name, place) in order.iter().zip(&places) {
-        if place.is_none() {
-            broken.push(format!("connect does not call {name}"));
-        }
-    }
-    let known: Vec<usize> = places.into_iter().flatten().collect();
-    if known.windows(2).any(|two| two[0] >= two[1]) {
-        broken.push(format!("connect must call {order:?} in that order"));
-    }
-    for (words, why) in CONNECT_STEPS {
-        if !holds(body, words) {
-            broken.push(format!("connect does not say `{words}`: {why}"));
-        }
-    }
-    for name in CONNECT_BINDS_ONCE {
-        let bound = body.windows(2).filter(|two| two[0] == "let" && two[1] == name);
-        if bound.count() != 1 {
-            broken.push(format!(
-                "connect names {name} twice, so what it does may not be what it checked"
-            ));
-        }
-    }
-    broken
-}
-
 /// A request goes where a parsed target says, and carries no other place. Which `Target` that is,
 /// `one_target_type` says.
 fn what_a_request_holds(tokens: &[String]) -> Vec<String> {
@@ -1075,45 +986,38 @@ fn what_a_request_holds(tokens: &[String]) -> Vec<String> {
     broken
 }
 
-/// A target is built inside the one parse, and nothing changes one once it is built. The compiler keeps
-/// everything outside its module from its fields, and these keep the module itself.
-fn one_way_to_a_target(tokens: &[String]) -> Vec<String> {
-    let mut broken = Vec::new();
-    match body_of(tokens, "struct", "Target") {
-        Some(body) if !body.iter().any(|token| token == "pub") => {}
-        Some(_) => broken.push("a public field of Target lets a caller past the one parse".to_string()),
-        None => broken.push("no struct Target".to_string()),
-    }
-    for word in NOT_IN_A_TARGET {
-        if tokens.iter().any(|token| token == word) {
-            broken.push(format!(
-                "{word} is here, and nothing but the one parse may make or change a target"
-            ));
+/// The one parse and the one connect check against what they are held to, so that a guard made conditional,
+/// a refusal narrowed or a step left out fails here. Only the code counts, not its comments.
+fn held_word_for_word(client: &[String], held: &[String]) -> Vec<String> {
+    let whole = |tokens: &[String], name: &str| -> Option<Vec<String>> {
+        match function(tokens, name).as_slice() {
+            [(_, header, body)] => Some([*header, *body].concat()),
+            _ => None,
         }
-    }
-    let parses = function(tokens, "parse");
-    let [(at, header, body)] = parses.as_slice() else {
-        broken.push(format!("{} parse functions; the client has one", parses.len()));
-        return broken;
     };
-    if !body.iter().any(|token| token == "Err") {
-        broken.push("parse refuses nothing, so it is no check".to_string());
+    let module = |tokens: &[String]| body_of(tokens, "mod", HELD_MODULE).map(<[String]>::to_vec);
+    let mut pairs = vec![(format!("mod {HELD_MODULE}"), module(client), module(held))];
+    for name in HELD_FUNCTIONS {
+        pairs.push((format!("fn {name}"), whole(client, name), whole(held, name)));
     }
-    if !holds(body, NO_USER_IN_A_TARGET) {
-        broken.push(format!(
-            "parse does not say `{NO_USER_IN_A_TARGET}`, so a host can hide behind a user"
-        ));
-    }
-    let parse_ends = at + header.len() + body.len();
-    for i in (0..*at).chain(parse_ends..tokens.len()) {
-        let is_its_name = matches!(tokens[i].as_str(), "Target" | "Self");
-        let opens = tokens.get(i + 1).is_some_and(|next| matches!(next.as_str(), "{" | "("));
-        let names_the_type = i > 0 && matches!(tokens[i - 1].as_str(), "struct" | "impl" | "for");
-        if is_its_name && opens && !names_the_type {
-            broken.push(format!(
-                "{} is built outside parse, where nothing has checked what it holds",
-                tokens[i]
-            ));
+    let mut broken = Vec::new();
+    for (name, real, kept) in pairs {
+        match (real, kept) {
+            (Some(real), Some(kept)) if real == kept => {}
+            (Some(real), Some(kept)) => {
+                let same = real.iter().zip(&kept).take_while(|(one, other)| one == other).count();
+                let from_there =
+                    |tokens: &[String]| tokens[same..].iter().take(8).cloned().collect::<Vec<_>>().join(" ");
+                broken.push(format!(
+                    "{name} is not what {HELD} holds: it says `{}` where that says `{}`. A refusal may be added to both; narrowing one or letting a caller skip one needs Sesh's words",
+                    from_there(&real),
+                    from_there(&kept)
+                ));
+            }
+            (None, _) => broken.push(format!(
+                "there is not one {name}, so the one parse and connect check are not there"
+            )),
+            (_, None) => broken.push(format!("{HELD} does not hold one {name}")),
         }
     }
     broken

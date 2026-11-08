@@ -19,9 +19,12 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
+use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::Stamp;
 use temper_ir::values::{Name, Value};
+
+/*@ data { @*/
 
 /// Why evaluating part of a move could not go on. The move is refused for it, and a rule that could not
 /// be read counts as broken, never as passed. Nothing here holds text from a value (C-03).
@@ -62,12 +65,21 @@ pub enum StepError {
     NoPerson,
     /// A format's template and its values don't fit each other.
     FormatArguments,
-    /// A parent's id and a part make no child's id: the part is empty or holds a `.`, or the whole is no id.
-    NotAChildId,
     /// A cron's next time is S-WORK-10's, and that function has not landed. A cron timer's move is
     /// refused until it does.
     NoCronFunction,
+    /// Something above stopped this declared effect, named by what it writes or where it goes. The move is
+    /// refused by that name (S-COMMIT-02), and what stopped it stays out of the answer.
+    EffectCannotApply {
+        effect: Name,
+    },
+    /// A time too far from the epoch to have a calendar date.
+    TimeOffTheCalendar,
 }
+
+/*@ } @*/
+
+/*@ verus! { @*/
 
 pub type Step<T> = Result<T, StepError>;
 
@@ -177,4 +189,8 @@ pub trait ValueSide {
     // The library's opaque functions, which the checker reads as opaque.
     fn format(&mut self, template: &str, values: Vec<Self::Term>) -> Step<Self::Term>;
     fn cron_next(&mut self, schedule: &str, zone: &str, after: &Self::Term) -> Step<Self::Term>;
+    fn digest(&mut self, text: &Self::Term) -> Step<Self::Term>;
+    fn calendar(&mut self, part: CalendarPart, time: &Self::Term) -> Step<Self::Term>;
 }
+
+/*@ } @*/

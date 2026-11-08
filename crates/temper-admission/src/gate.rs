@@ -6,7 +6,7 @@ use temper_check::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use temper_check::checker::hash::sha256;
 use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
-use temper_ir::encoding::bytes_to_ir_bytes;
+use temper_ir::encoding::to_ir_bytes;
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::verdict_record::{Basis, PinnedTool, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord};
 
@@ -32,7 +32,7 @@ const THE_SPEC: &str = "spec.qnt";
 /// A bundle's content hash, in hex. It is taken over the IR's canonical form, which starts with the
 /// encoding's version, so the version, and the Temper library it versions, is inside the hash.
 pub fn bundle_hash(bundle: &[u8]) -> String {
-    sha256(bytes_to_ir_bytes(bundle).as_slice()).hex()
+    sha256(to_ir_bytes(&bundle.to_vec()).as_slice()).hex()
 }
 
 /// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate.

@@ -6,8 +6,13 @@
 //! it stands: `declare-sort`, `declare-const`, `declare-fun`, `declare-datatype` and `assert`. Anything
 //! else is refused as unsupported, a definition included, since a fact must state the whole of what it
 //! says.
+//!
+//! A proof is judged against what the reader here reads, and a stored proof asks no solver. So a question
+//! has to mean to this reader what it means to cvc5 and Z3, and text they could read otherwise is refused:
+//! a quoted name, a character past printable ASCII, and what they refuse. `both/signatures.txt` under
+//! `proofs/lean/checker` holds the shapes, and what each solver says of them.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -120,12 +125,28 @@ pub fn write_sexp(sexp: &Sexp<'_>, out: &mut String, depth: DepthLeft) -> Result
     Ok(())
 }
 
-/// What the language's text reserves. A question can't declare these, so a term means one thing.
+/// What the language's text reserves, and SMT-LIB and its solvers do. A question can't declare these, so
+/// a term means one thing. A solver reads `let`, `!` and `lambda` as its own forms, and `@` and `.` start
+/// the names it keeps for itself.
 fn is_reserved(word: &str) -> bool {
     word.starts_with('@')
+        || word.starts_with('.')
         || matches!(
             word,
             "true" | "false" | "forall" | "exists" | "var" | "is" | "purify" | "witness" | "list" | "_"
+        )
+        || matches!(
+            word,
+            "!" | "as"
+                | "let"
+                | "match"
+                | "par"
+                | "lambda"
+                | "BINARY"
+                | "DECIMAL"
+                | "HEXADECIMAL"
+                | "NUMERAL"
+                | "STRING"
         )
         || Op::named(word).is_some()
         || word.parse::<i128>().is_ok()
@@ -140,7 +161,71 @@ fn is_number_of_any_size(word: &str) -> bool {
 
 /// A sort's name a solver holds for itself. `(declare-sort Int 0)` is no sort the text could then name.
 fn is_builtin_sort(word: &str) -> bool {
-    matches!(word, "Bool" | "Int" | "Array" | "Real" | "String" | "RegLan")
+    matches!(
+        word,
+        "Bool"
+            | "Int"
+            | "Array"
+            | "Real"
+            | "String"
+            | "RegLan"
+            | "BitVec"
+            | "FloatingPoint"
+            | "Float16"
+            | "Float32"
+            | "Float64"
+            | "Float128"
+            | "RoundingMode"
+            | "Seq"
+            | "Set"
+            | "UnitTuple"
+            | "Relation"
+            | "Table"
+    )
+}
+
+/// Whether a question's text holds only what every reader of it takes the same way: printable ASCII, a
+/// line's end and a tab. Rust's whitespace holds a no-break space and more that a solver reads as part of a
+/// word, so `(assert` and `false)` around one is a fact to Rust and none to Z3. A comment is held to this
+/// too: nothing that writes a question needs more, and a reader that ends a comment elsewhere can't then.
+fn is_plain_text(text: &str) -> bool {
+    text.chars().all(|c| matches!(c, ' '..='~' | '\n' | '\t'))
+}
+
+/// Whether SMT-LIB reads a word as what it looks like: a numeral, or a simple symbol. A bar starts a quoted
+/// name, and `|x|` is `x`, so to read a bar as a letter is to read two names where a solver reads one, or
+/// words where a solver reads a name holding them. `1x`, `1.5`, `#x0A`, `007` and `:k` are other things to a
+/// solver, or nothing. A leading `-` is here as both solvers read it: `-5` is the number and `-x` a symbol.
+fn is_plain_word(word: &str) -> bool {
+    let unsigned = word.strip_prefix('-').unwrap_or(word);
+    if unsigned.starts_with(|c: char| c.is_ascii_digit()) {
+        return unsigned.chars().all(|c| c.is_ascii_digit()) && (unsigned == "0" || !unsigned.starts_with('0'));
+    }
+    word.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "~!@$%^&*_-+=<>.?/".contains(c))
+}
+
+/// Refuses a question with any word `is_plain_word` doesn't take, wherever it stands.
+fn refuse_words_a_solver_reads_otherwise(commands: &[Sexp<'_>]) -> Result<(), Why> {
+    let mut waiting: Vec<&Sexp<'_>> = commands.iter().collect();
+    while let Some(sexp) = waiting.pop() {
+        match sexp {
+            Sexp::Word(word) if !is_plain_word(word) => return Err(Why::Unsupported),
+            Sexp::List(items) => waiting.extend(items),
+            Sexp::Word(_) | Sexp::Quoted(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// One name said once in a question. cvc5 and Z3 refuse the same declaration said again. The arena takes it,
+/// as what a question and a lemma it cites both declare is one declaration, so this is said here.
+fn said_once<'t>(said: &mut BTreeSet<&'t str>, name: &'t str) -> Result<(), Why> {
+    if said.insert(name) {
+        Ok(())
+    } else {
+        Err(Why::Term(temper_step::terms::TermError::DeclaredTwice))
+    }
 }
 
 /// A question as the checker holds it: its facts, and the hash that names it (S-VERIFY-04's obligation
@@ -152,7 +237,13 @@ pub struct Question {
 
 /// Reads a question into an arena. Its facts are closed: the text has no way to write a free variable.
 pub fn read_question(terms: &mut Terms, text: &str) -> Result<Question, Why> {
+    if !is_plain_text(text) {
+        return Err(Why::Unsupported);
+    }
     let commands = read_sexps(text)?;
+    refuse_words_a_solver_reads_otherwise(&commands)?;
+    let mut sorts_said = BTreeSet::new();
+    let mut functions_said = BTreeSet::new();
     let mut facts = Vec::new();
     let mut canonical = String::new();
     for command in &commands {
@@ -162,15 +253,18 @@ pub fn read_question(terms: &mut Terms, text: &str) -> Result<Question, Why> {
         match items {
             [Sexp::Word("declare-sort"), Sexp::Word(name), Sexp::Word("0")] => {
                 refuse_reserved_sort(name)?;
+                said_once(&mut sorts_said, name)?;
                 terms.declare_sort(name)?;
             }
             [Sexp::Word("declare-const"), Sexp::Word(name), sort] => {
                 refuse_reserved(name)?;
+                said_once(&mut functions_said, name)?;
                 let result = read_sort(terms, sort, DepthLeft::of(RECURSION))?;
                 terms.declare_function(name, Vec::new(), result)?;
             }
             [Sexp::Word("declare-fun"), Sexp::Word(name), Sexp::List(params), result] => {
                 refuse_reserved(name)?;
+                said_once(&mut functions_said, name)?;
                 let mut sorts = Vec::new();
                 for param in params {
                     sorts.push(read_sort(terms, param, DepthLeft::of(RECURSION))?);
@@ -184,6 +278,7 @@ pub fn read_question(terms: &mut Terms, text: &str) -> Result<Question, Why> {
                 Sexp::List(constructors),
             ] => {
                 refuse_reserved_sort(name)?;
+                said_once(&mut sorts_said, name)?;
                 declare_datatype(terms, name, constructors)?;
             }
             [Sexp::Word("assert"), fact] => {
@@ -343,18 +438,25 @@ impl TermReader<'_> {
                         let index = index.parse::<usize>().map_err(|_| Why::Malformed)?;
                         Ok(self.terms.witness(of, index)?)
                     }
-                    [Sexp::Word("is"), Sexp::Word(constructor), of] => {
+                    // No solver reads this way of writing a tester, so only a proof may use it.
+                    [Sexp::Word("is"), Sexp::Word(constructor), of] if !self.in_question => {
                         let of = self.read(of, scope, below.child())?;
                         self.read_tester(constructor, of)
                     }
                     [Sexp::List(head), of] => match head.as_slice() {
                         [Sexp::Word("_"), Sexp::Word("is"), Sexp::Word(constructor)] => {
+                            self.refuse_hidden_head(constructor, scope)?;
                             let of = self.read(of, scope, below.child())?;
                             self.read_tester(constructor, of)
                         }
                         _ => Err(Why::Unsupported),
                     },
                     [Sexp::Word(head), arguments @ ..] => {
+                        // `(x)` is no term of SMT-LIB's.
+                        if self.in_question && arguments.is_empty() {
+                            return Err(Why::Unsupported);
+                        }
+                        self.refuse_hidden_head(head, scope)?;
                         let mut args = Vec::new();
                         for argument in arguments {
                             args.push(self.read(argument, scope, below.child())?);
@@ -365,6 +467,15 @@ impl TermReader<'_> {
                 }
             }
         }
+    }
+
+    /// A binder hides a function or constructor of its name, so in a question a solver reads `(f 1)` under a
+    /// binder named `f` as applying a variable. This reader looks a call up among declarations alone.
+    fn refuse_hidden_head(&self, head: &str, scope: &[(&str, TermId)]) -> Result<(), Why> {
+        if self.in_question && scope.iter().any(|(name, _)| *name == head) {
+            return Err(Why::Unsupported);
+        }
+        Ok(())
     }
 
     fn read_word(&mut self, word: &str, scope: &[(&str, TermId)]) -> Result<TermId, Why> {

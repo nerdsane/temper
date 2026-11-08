@@ -12,7 +12,9 @@
 #![no_std]
 
 extern crate alloc;
+/*@ use vstd::prelude::*; @*/
 
+mod calendar;
 pub mod explore;
 pub mod integers;
 pub mod interpret;

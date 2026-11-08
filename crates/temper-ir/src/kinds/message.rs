@@ -3,7 +3,6 @@
 
 use alloc::vec::Vec;
 
-use crate::ids::ActionName;
 use crate::kinds::action::OutcomePaths;
 use crate::kinds::expr::Expr;
 use crate::sorted::SortedMap;
@@ -11,6 +10,8 @@ use crate::values::{Name, OpaqueId, Type};
 //@ use vstd::prelude::*;
 
 //@ verus! {
+
+/*~ data { ~*/
 
 /// A declared import. An address and a contract, not code, and inside the bundle hash.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +30,7 @@ pub struct PinnedContract {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublishedInput {
-    pub action: ActionName,
+    pub action: Name,
     pub keys: Vec<PublishedKey>,
 }
 
@@ -44,11 +45,12 @@ pub struct PublishedKey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppMessage {
     pub alias: Name,
-    pub action: ActionName,
+    pub action: Name,
     /// An opaque alias-qualified value the sender can only store and send.
     pub foreign_id: Option<Expr>,
     pub input: SortedMap<Name, Expr>,
     pub paths: OutcomePaths,
 }
 
+/*~ } ~*/
 //@ } // verus!
