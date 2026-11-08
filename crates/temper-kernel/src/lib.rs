@@ -17,6 +17,7 @@ pub mod journal;
 pub mod keys;
 pub mod log;
 pub mod outside;
+pub mod platform;
 pub mod read_models;
 pub mod scope;
 pub mod seal;
