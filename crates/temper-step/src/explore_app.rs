@@ -37,8 +37,8 @@ use core::hash::{Hash, Hasher};
 
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, FollowOn as Declared, OutcomePaths, Sources};
-use temper_ir::kinds::expr::{BinaryOp, Expr, UnaryOp};
+use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
+use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::limits::{Bytes, DepthLeft, RECURSION};
@@ -50,7 +50,10 @@ use crate::explore::{
     RuleFacts, RuleKind, Taken,
 };
 use crate::integers;
-use crate::interpret::{Frame, Planned, Refusal, Tables, evaluate};
+use crate::interpret::{
+    Frame, Planned, Refusal, Tables, actions_it_sends_to, actions_it_sends_to_input, compared_literals, evaluate,
+    tables_gone_through,
+};
 use crate::on_values::{MoveFacts, OnValues};
 use crate::one_move::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, step};
 use crate::rule_checks::Reads;
@@ -445,10 +448,7 @@ struct Compared {
 }
 
 impl Compared {
-    fn note(&mut self, literal: &Expr) {
-        let Expr::Literal(value) = literal else {
-            return;
-        };
+    fn note(&mut self, value: &Value) {
         let list = match value {
             Value::Int(_) => &mut self.numbers,
             Value::Milliseconds(_) => &mut self.milliseconds,
@@ -470,23 +470,8 @@ impl Compared {
     }
 
     fn read(&mut self, expr: &Expr) {
-        let mut pending = alloc::vec![expr];
-        while let Some(current) = pending.pop() {
-            if let Expr::Binary(op, one, two) = current
-                && matches!(
-                    op,
-                    BinaryOp::Equal
-                        | BinaryOp::NotEqual
-                        | BinaryOp::Less
-                        | BinaryOp::LessOrEqual
-                        | BinaryOp::Greater
-                        | BinaryOp::GreaterOrEqual
-                )
-            {
-                self.note(one);
-                self.note(two);
-            }
-            pending.extend(current.parts());
+        for value in compared_literals(expr) {
+            self.note(value);
         }
     }
 
@@ -542,18 +527,12 @@ fn rule_facts(app: &App, rule: &Rule) -> RuleFacts {
     let mut compared = Vec::new();
     for expr in rule_exprs(rule) {
         named.extend(Reads::of(expr).record_types().cloned());
-        let mut gone_through: Vec<Name> = about_one.iter().cloned().collect();
-        let mut pending = alloc::vec![expr];
-        while let Some(current) = pending.pop() {
-            if let Expr::Unary(UnaryOp::Keys, table) = current
-                && let Expr::Table(record) | Expr::NextTable(record) = table.as_ref()
-            {
-                if gone_through.contains(record) {
-                    compared.push(record.clone());
-                }
-                gone_through.push(record.clone());
+        let mut gone_through: Vec<&Name> = about_one.iter().collect();
+        for record in tables_gone_through(expr) {
+            if gone_through.contains(&record) {
+                compared.push(record.clone());
             }
-            pending.extend(current.parts());
+            gone_through.push(record);
         }
     }
     let places = |records: &[Name]| {
@@ -579,11 +558,8 @@ fn messages_of(app: &App) -> Vec<(usize, usize)> {
         let Some(from) = type_index(app, &action.record) else {
             continue;
         };
-        for follow_on in &action.follow_ons {
-            if let Declared::Intent { action: target, .. } | Declared::Message { action: target, .. } = follow_on {
-                messages.extend(receiver(target).map(|to| (from, to)));
-            }
-        }
+        let sent_to = actions_it_sends_to(action).into_iter().filter_map(&receiver);
+        messages.extend(sent_to.map(|to| (from, to)));
     }
     for (child, record) in app.records.iter().enumerate() {
         let parent = record.parent.as_ref().and_then(|parent| type_index(app, parent));
@@ -663,15 +639,13 @@ fn variant_value(
 
 /// Does this action send this key's value to a first move, so that a fresh id is one to try?
 fn names_a_first_move(app: &App, action: &Action, key: &Name) -> bool {
-    action.follow_ons.iter().any(|follow_on| {
-        let Declared::Message { action: target, to, .. } = follow_on else {
-            return false;
-        };
-        matches!(to, Expr::Input(input) if input == key)
-            && app
-                .action(target)
-                .is_some_and(|target| matches!(target.sources, Sources::Absent | Sources::Opening(_)))
-    })
+    let is_first_move = |target: &&Name| {
+        app.action(target)
+            .is_some_and(|target| matches!(target.sources, Sources::Absent | Sources::Opening(_)))
+    };
+    actions_it_sends_to_input(action, key)
+        .iter()
+        .any(|target| is_first_move(target))
 }
 
 /// What one input key of an action tries (S-VERIFY-04): a whole number or a count of milliseconds, the constants
