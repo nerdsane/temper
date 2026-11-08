@@ -8,4 +8,4 @@
 +  | _, .atMost a b => .neg (.lt (a.toTerm reads) (b.toTerm reads))
    | _, .plus a b => .add (a.toTerm reads) (b.toTerm reads)
    | _, .minus a b => .sub (a.toTerm reads) (b.toTerm reads)
-   | _, .and a b => .conj (a.toTerm reads) (b.toTerm reads)
+   | _, .minusCount a b => .sub (a.toTerm reads) (b.toTerm reads)

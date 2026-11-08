@@ -18,7 +18,7 @@ theorem nothing_happens_after_the_give_up (later : Nat) (atLeast : 2 ≤ later) 
 
 def armed : Queued :=
   let view := moveView blankRow blankRow blankRow
-  arm view (applyEffects requestWithTimer.effects view blankRow) 0 timer
+  arm view (applyEffects requestWithTimer.effects view blankRow) "T" 0 timer
 
 theorem giving_up_ends_everything : EverythingQueuedEnds app timerGivesUp :=
   everything_ends_if_the_one_follow_on_ends nothing_happens_after_the_give_up (queued := armed) rfl
