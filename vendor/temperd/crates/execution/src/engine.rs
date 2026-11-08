@@ -854,11 +854,8 @@ impl Engine {
             self.tell_core(event);
         }
         match rechecked {
-            Some((activation, true, Some(control))) => {
-                self.out.push(Output::PointerWanted {
-                    activation,
-                    control,
-                });
+            Some((activation, true, Some(_))) => {
+                self.hook_ran(activation, true, None, true);
             }
             Some((activation, still_owner, _)) => {
                 self.hook_ran(activation, still_owner, None, true);
