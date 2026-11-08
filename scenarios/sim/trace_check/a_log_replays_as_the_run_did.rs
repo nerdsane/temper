@@ -35,9 +35,11 @@ fn hold_named(log: &str, start: &str) -> Option<String> {
 fn load_with_no_claim(log: &str) -> Option<String> {
     without(log, &format!("Acquire {}", hold_named(log, "Recover ")?))
 }
-/// The first check to pass, with the first file of its area taken out of the store.
-fn check_with_no_file(log: &str) -> Option<String> {
-    without(log, &format!("StoreReceive {} file=1 ", hold_named(log, "Recheck ")?))
+/// The first file the program said the store holds, taken out of the store. It looks for that word of
+/// the program's and not for a check that passed, because that word is what refuses this log, and a run
+/// can pass no check at all when faults take each holder before its read comes back.
+fn durable_with_no_file(log: &str) -> Option<String> {
+    without(log, &format!("StoreReceive {} file=1 ", hold_named(log, "Durable ")?))
 }
 
 fn must_be_refused(what: &str, log: Option<String>) -> Result<(), String> {
@@ -63,7 +65,7 @@ pub fn run(seed: u64) -> Ending {
         )),
         Ok(_) => must_be_refused("a claim the store never took", without(&log, "EpochWritten "))
             .and_then(|()| must_be_refused("a load no one claimed", load_with_no_claim(&log)))
-            .and_then(|()| must_be_refused("a file the store never took", check_with_no_file(&log)))
+            .and_then(|()| must_be_refused("a file the store never took", durable_with_no_file(&log)))
             .and_then(|()| must_be_refused("a line nothing allows", Some(format!("{log}\n{ILLEGAL}"))))
             .and_then(|()| match replay(&format!("{log}\n{UNREADABLE}")) {
                 Err(Refused::Unreadable { .. }) => Ok(()),

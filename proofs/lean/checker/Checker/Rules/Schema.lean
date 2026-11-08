@@ -15,7 +15,7 @@ soundness for every use of it, so a row's own proof never mentions matching.
 namespace Checker
 
 /-- What a row's variable may hold. `any` is a term of any sort, `array` a map, and `index` a term of
-a scalar sort, which is what can key a map. -/
+a sort that can key a map. -/
 inductive Kind where
   | bool | int | any | array | index
   deriving DecidableEq, Repr
@@ -56,13 +56,13 @@ mutual
 end
 
 mutual
-  /-- Builds a shape from what its variables stand for. A shape holds no binder. -/
+  /-- Builds a shape from what its variables stand for. A shape holds no quantifier and no witness. -/
   def buildShape (σ : Matching) : Term → Option Term
     | .var v => σ.lookup v
     | .bool b => some (.bool b)
     | .int n => some (.int n)
     | .app h ps => (buildShapes σ ps).map (.app h)
-    | .bind _ _ _ => none
+    | .quant _ _ _ | .witness _ _ => none
 
   def buildShapes (σ : Matching) : List Term → Option (List Term)
     | [] => some []
@@ -76,11 +76,11 @@ end
 def Kind.fits (sig : Signature) (t : Term) : Kind → Bool
   | .bool => sortOf sig t == some .bool
   | .int => sortOf sig t == some .int
-  | .any => true
+  | .any => (sortOf sig t).isSome
   | .array => match sortOf sig t with
       | some (.map _ _) => true
       | _ => false
-  | .index => (sortOf sig t).any Ty.isScalar
+  | .index => (sortOf sig t).any sig.isKey
 
 def Row.kindsFit (r : Row) (sig : Signature) (σ : Matching) : Bool :=
   r.vars.all fun (x, k) =>
@@ -104,7 +104,7 @@ def Kind.Holds {C : Name → Type} (k : Kind) (v : Value C) : Prop :=
   | .int => ∃ n, v = .ofInt n
   | .any => True
   | .array => ∃ entries, v = .map entries
-  | .index => ∃ s, v = .scalar s
+  | .index => ∃ k : Key C, v = k.toValue
 
 /-- A row is valid: at any values of its variables, of its kinds, its premises give its conclusion. -/
 def Row.Valid (r : Row) : Prop :=
@@ -115,13 +115,6 @@ def Row.Valid (r : Row) : Prop :=
 section Soundness
 
 variable {sig : Signature} {m : Model sig} {env : Env m}
-
-/-- What a matching makes its variables worth. -/
-noncomputable def valuesOf (m : Model sig) (env : Env m) (σ : Matching) : Env m :=
-  fun v =>
-    match σ.lookup v with
-    | some t => eval m t env
-    | none => env v
 
 mutual
   /-- Building a shape gives a term with the shape's value at what its variables are worth. -/
@@ -136,7 +129,7 @@ mutual
         simp only [buildShape, Option.map_eq_some_iff] at h
         obtain ⟨ts, hts, rfl⟩ := h
         simp only [eval, evalList_buildShapes σ hts]
-    | .bind _ _ _, t, h => by simp [buildShape] at h
+    | .quant _ _ _, t, h | .witness _ _, t, h => by simp [buildShape] at h
 
   theorem evalList_buildShapes (σ : Matching) : ∀ {ps ts : List Term}, buildShapes σ ps = some ts →
       evalList m ts env = evalList m ps (valuesOf m env σ)
@@ -169,7 +162,7 @@ mutual
         simp only [buildShape, Option.map_eq_some_iff] at h ⊢
         obtain ⟨ts, hts, rfl⟩ := h
         exact ⟨ts, buildShapes_grows hg hts, rfl⟩
-    | .bind _ _ _, t, h => by simp [buildShape] at h
+    | .quant _ _ _, t, h | .witness _ _, t, h => by simp [buildShape] at h
 
   theorem buildShapes_grows {σ σ' : Matching} (hg : Grows σ σ') : ∀ {ps ts : List Term},
       buildShapes σ ps = some ts → buildShapes σ' ps = some ts
@@ -227,10 +220,13 @@ mutual
           exact ⟨hg, by simp [buildShape, hb]⟩
         · simp at h
     | .bool _, .var _, _, _, h | .bool _, .int _, _, _, h | .bool _, .app _ _, _, _, h
-    | .bool _, .bind _ _ _, _, _, h | .int _, .var _, _, _, h | .int _, .bool _, _, _, h
-    | .int _, .app _ _, _, _, h | .int _, .bind _ _ _, _, _, h | .app _ _, .var _, _, _, h
-    | .app _ _, .bool _, _, _, h | .app _ _, .int _, _, _, h | .app _ _, .bind _ _ _, _, _, h
-    | .bind _ _ _, _, _, _, h => by simp [matchShape] at h
+    | .bool _, .quant _ _ _, _, _, h | .bool _, .witness _ _, _, _, h
+    | .int _, .var _, _, _, h | .int _, .bool _, _, _, h
+    | .int _, .app _ _, _, _, h | .int _, .quant _ _ _, _, _, h | .int _, .witness _ _, _, _, h
+    | .app _ _, .var _, _, _, h
+    | .app _ _, .bool _, _, _, h | .app _ _, .int _, _, _, h | .app _ _, .quant _ _ _, _, _, h
+    | .app _ _, .witness _ _, _, _, h
+    | .quant _ _ _, _, _, _, h | .witness _ _, _, _, _, h => by simp [matchShape] at h
 
   theorem matchShapes_spec : ∀ {ps ts : List Term} {σ σ' : Matching},
       matchShapes ps ts σ = some σ' → Grows σ σ' ∧ buildShapes σ' ps = some ts
@@ -267,14 +263,13 @@ theorem Kind.holds_of_fits (hEnv : env.Sorted) {k : Kind} {t : Term} (h : k.fits
         have hv := eval_sorted m hEnv t hty
         generalize eval m t env = v at hv ⊢
         cases hv with
-        | scalar hs => cases hs
-        | map _ => exact ⟨_, rfl⟩
+        | map _ _ _ => exact ⟨_, rfl⟩
       · simp at h
   | index =>
       simp only [Kind.fits, Option.any_eq_true] at h
       obtain ⟨ty, hty, hs⟩ := h
-      obtain ⟨s, hv, _⟩ := (eval_sorted m hEnv t hty).scalar_of hs
-      exact ⟨s, hv⟩
+      obtain ⟨k, hv, _⟩ := (eval_sorted m hEnv t hty).key_of hs
+      exact ⟨k, hv⟩
 
 /-- **A valid row is a sound rule.** Whatever a step gives it, what the row builds is true. -/
 theorem Row.apply_is_sound {r : Row} (hr : r.Valid) : Sound r.apply := by

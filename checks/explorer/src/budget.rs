@@ -114,8 +114,21 @@ unsafe extern "C" {
     fn syscall(number: i64, ...) -> i64;
 }
 
-/// The instructions `work` executes in user code, its threads included.
-fn instructions_during<T>(work: impl FnOnce() -> T) -> Result<(T, u64), String> {
+/// What the kernel answers when this machine has no such counter, as on a VM: `ENOENT`, `ENODEV` and
+/// `EOPNOTSUPP`. Being refused the counter, by `perf_event_paranoid` say, is another matter.
+const NO_SUCH_COUNTER: [i32; 3] = [2, 19, 95];
+
+/// Whether this machine can count instructions at all.
+pub fn has_instruction_counter() -> Result<bool, String> {
+    match instruction_counter() {
+        Ok(_) => Ok(true),
+        Err(e) if e.raw_os_error().is_some_and(|code| NO_SUCH_COUNTER.contains(&code)) => Ok(false),
+        Err(e) => Err(format!("perf_event_open: {e}")),
+    }
+}
+
+/// A counter of the instructions this process executes from here on in user code, its threads included.
+fn instruction_counter() -> std::io::Result<File> {
     let attr = PerfEventAttr {
         kind: HARDWARE,
         size: size_of::<PerfEventAttr>() as u32,
@@ -139,10 +152,15 @@ fn instructions_during<T>(work: impl FnOnce() -> T) -> Result<(T, u64), String> 
         )
     };
     if fd < 0 {
-        return Err(format!("perf_event_open: {}", std::io::Error::last_os_error()));
+        return Err(std::io::Error::last_os_error());
     }
     // SAFETY: the kernel just gave this descriptor to this process, and nothing else holds it.
-    let mut counter = unsafe { File::from_raw_fd(fd as RawFd) };
+    Ok(unsafe { File::from_raw_fd(fd as RawFd) })
+}
+
+/// The instructions `work` executes in user code, its threads included.
+fn instructions_during<T>(work: impl FnOnce() -> T) -> Result<(T, u64), String> {
+    let mut counter = instruction_counter().map_err(|e| format!("perf_event_open: {e}"))?;
     let result = work();
     let mut count = [0; 8];
     counter

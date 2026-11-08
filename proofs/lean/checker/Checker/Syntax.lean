@@ -1,8 +1,10 @@
 /-!
 # What a proof talks about: sorts, terms and the declarations of a question
 
-This is the term language of the checker's one proof language. A term is plain data, so a
-checker can compare terms and build new ones. What a term means is in `Meaning.lean`.
+This is the term language of the checker's one proof language, node for node as the Rust terms
+have it (`crates/temper-step/src/terms.rs`): a binder takes a list of distinct variables, and a
+skolem is a `witness` of a closed `forall`. A term is plain data, so a checker can compare terms and
+build new ones. What a term means is in `Meaning.lean`.
 -/
 
 namespace Checker
@@ -19,13 +21,8 @@ inductive Ty where
   | map (key value : Ty)
   deriving DecidableEq, Repr
 
-/-- A value of a scalar sort holds no map, so it can be the key of a map or a field of a
-datatype. -/
-def Ty.isScalar : Ty → Bool
-  | .map _ _ => false
-  | _ => true
-
-/-- A variable is its name and its sort, as in cvc5's `(@var "x" Int)`. -/
+/-- A variable is its name and its sort, as the Rust terms have it: one name and sort is one
+variable, wherever it is written. -/
 structure Var where
   name : Name
   ty : Ty
@@ -45,10 +42,8 @@ inductive Head where
   | field (datatype ctor : Name) (index : Nat)
   deriving DecidableEq, Repr
 
-/-- `choose x. P` means some `x` with `P` if there is one, which is how a skolem constant is
-written here: as a term that says what it stands for. -/
-inductive Binder where
-  | forall_ | exists_ | choose
+inductive Quantifier where
+  | forall_ | exists_
   deriving DecidableEq, Repr
 
 inductive Term where
@@ -56,7 +51,10 @@ inductive Term where
   | bool (b : Bool)
   | int (n : Int)
   | app (head : Head) (args : List Term)
-  | bind (binder : Binder) (v : Var) (body : Term)
+  /-- A quantifier over a list of variables. The sort check holds them distinct and not empty. -/
+  | quant (q : Quantifier) (vs : List Var) (body : Term)
+  /-- The `index`th witness of a closed `forall` being false: a solver's skolem. -/
+  | witness (of : Term) (index : Nat)
   deriving Repr
 
 namespace Term
@@ -69,7 +67,8 @@ mutual
     | .bool a, .bool b => a == b
     | .int a, .int b => a == b
     | .app h a, .app g b => h == g && beqList a b
-    | .bind p v a, .bind q w b => p == q && v == w && beq a b
+    | .quant p v a, .quant q w b => p == q && v == w && beq a b
+    | .witness a i, .witness b j => i == j && beq a b
     | _, _ => false
   def beqList : List Term → List Term → Bool
     | [], [] => true
@@ -81,13 +80,18 @@ mutual
   theorem beq_iff : ∀ a b : Term, beq a b = true ↔ a = b
     | .var a, .var b | .bool a, .bool b | .int a, .int b => by simp [beq]
     | .app h a, .app g b => by simp [beq, beqList_iff a b]
-    | .bind p v a, .bind q w b => by simp [beq, beq_iff a b, and_assoc]
-    | .var _, .bool _ | .var _, .int _ | .var _, .app _ _ | .var _, .bind _ _ _
-    | .bool _, .var _ | .bool _, .int _ | .bool _, .app _ _ | .bool _, .bind _ _ _
-    | .int _, .var _ | .int _, .bool _ | .int _, .app _ _ | .int _, .bind _ _ _
-    | .app _ _, .var _ | .app _ _, .bool _ | .app _ _, .int _ | .app _ _, .bind _ _ _
-    | .bind _ _ _, .var _ | .bind _ _ _, .bool _ | .bind _ _ _, .int _
-    | .bind _ _ _, .app _ _ => by simp [beq]
+    | .quant p v a, .quant q w b => by simp [beq, beq_iff a b, and_assoc]
+    | .witness a i, .witness b j => by simp [beq, beq_iff a b, and_comm]
+    | .var _, .bool _ | .var _, .int _ | .var _, .app _ _ | .var _, .quant _ _ _ | .var _, .witness _ _
+    | .bool _, .var _ | .bool _, .int _ | .bool _, .app _ _ | .bool _, .quant _ _ _
+    | .bool _, .witness _ _
+    | .int _, .var _ | .int _, .bool _ | .int _, .app _ _ | .int _, .quant _ _ _ | .int _, .witness _ _
+    | .app _ _, .var _ | .app _ _, .bool _ | .app _ _, .int _ | .app _ _, .quant _ _ _
+    | .app _ _, .witness _ _
+    | .quant _ _ _, .var _ | .quant _ _ _, .bool _ | .quant _ _ _, .int _ | .quant _ _ _, .app _ _
+    | .quant _ _ _, .witness _ _
+    | .witness _ _, .var _ | .witness _ _, .bool _ | .witness _ _, .int _ | .witness _ _, .app _ _
+    | .witness _ _, .quant _ _ _ => by simp [beq]
   theorem beqList_iff : ∀ a b : List Term, beqList a b = true ↔ a = b
     | [], [] => by simp [beqList]
     | a :: as, b :: bs => by simp [beqList, beq_iff a b, beqList_iff as bs]
@@ -116,10 +120,41 @@ instance : DecidableEq Term := fun a b =>
 @[match_pattern] abbrev le (a b : Term) : Term := .app .le [a, b]
 @[match_pattern] abbrev gt (a b : Term) : Term := .app .gt [a, b]
 @[match_pattern] abbrev ge (a b : Term) : Term := .app .ge [a, b]
-@[match_pattern] abbrev forall_ (v : Var) (body : Term) : Term := .bind .forall_ v body
-@[match_pattern] abbrev exists_ (v : Var) (body : Term) : Term := .bind .exists_ v body
+@[match_pattern] abbrev forall_ (vs : List Var) (body : Term) : Term := .quant .forall_ vs body
+@[match_pattern] abbrev exists_ (vs : List Var) (body : Term) : Term := .quant .exists_ vs body
 @[match_pattern] abbrev true_ : Term := .bool true
 @[match_pattern] abbrev false_ : Term := .bool false
+
+/-! ## Free variables -/
+
+mutual
+  /-- The variables free in a term. A witness has none: it stands for one value. -/
+  def freeVars : Term → List Var
+    | .var v => [v]
+    | .bool _ | .int _ | .witness _ _ => []
+    | .app _ args => freeVarsList args
+    | .quant _ vs body => (freeVars body).filter fun x => !vs.contains x
+
+  def freeVarsList : List Term → List Var
+    | [] => []
+    | t :: ts => freeVars t ++ freeVarsList ts
+end
+
+/-- Whether `x` occurs free in a term. -/
+def hasFree (x : Var) (t : Term) : Bool := (freeVars t).contains x
+
+/-- A formula that can be a question's fact: closed, and holding no solver's name. A question has no
+way to write a free variable, a `purify` or a `witness`. -/
+def isPlainFact (t : Term) : Bool := (freeVars t).isEmpty && noSkolem t
+where
+  noSkolem : Term → Bool
+    | .var _ | .bool _ | .int _ => true
+    | .witness _ _ => false
+    | .app h args => h != .purify && h != .list && noSkolemList args
+    | .quant _ _ body => noSkolem body
+  noSkolemList : List Term → Bool
+    | [] => true
+    | t :: ts => noSkolem t && noSkolemList ts
 
 end Term
 
@@ -145,12 +180,71 @@ def ctorsOf (sig : Signature) (d : Name) : List (Name × List Ty) :=
 def fieldsOf (sig : Signature) (d c : Name) : Option (List Ty) :=
   (sig.ctorsOf d).lookup c
 
-/-- A sort a question may use: every one of them has at least one value in a model. -/
+/-! ## What can key a map
+
+A map's keys are values holding no map: a map from maps can't be written as a Lean function here, and
+cvc5 refuses one. A datatype holding a map, however deep, is no key. -/
+
+/-- Holds no map, given which datatypes hold none. -/
+def noMapGiven (keyData : List Name) : Ty → Bool
+  | .map _ _ => false
+  | .data d => keyData.contains d
+  | _ => true
+
+/-- Takes out the datatypes that hold a map, given which were thought to hold none. -/
+def stillNoMap (sig : Signature) (keyData : List Name) : List Name :=
+  keyData.filter fun d => (sig.ctorsOf d).all fun c => c.2.all (noMapGiven keyData)
+
+/-- Takes out a datatype that holds a map, as many times as there are datatypes. -/
+def keySearch (sig : Signature) : List Name :=
+  Nat.repeat sig.stillNoMap sig.datatypes.length (sig.datatypes.map (·.1))
+
+/-- The datatypes that hold no map. If the search has not settled it has no answer, and none count. -/
+def keyDatatypes (sig : Signature) : List Name :=
+  if sig.stillNoMap sig.keySearch = sig.keySearch then sig.keySearch else []
+
+/-- A sort that can key a map. -/
+def isKey (sig : Signature) : Ty → Bool
+  | .map _ _ => false
+  | .data d => sig.keyDatatypes.contains d
+  | _ => true
+
+/-- A sort a question may use. -/
 def declared (sig : Signature) : Ty → Bool
   | .bool | .int => true
   | .sort n => sig.sorts.contains n
   | .data d => !(sig.ctorsOf d).isEmpty
-  | .map k v => k.isScalar && sig.declared k && sig.declared v
+  | .map k v => sig.isKey k && sig.declared k && sig.declared v
+
+/-! ## Which signatures have a model
+
+A signature with no model would make every theorem here empty, so the checker refuses one. It has a
+model when everything it declares uses declared sorts, and every datatype has a finite value, which
+SMT-LIB asks of a datatype and cvc5 and Z3 both refuse otherwise (`model_exists`, `Models.lean`). -/
+
+/-- A sort with a value, given which datatypes have one. A map has one if its values do. -/
+def hasValueGiven (sig : Signature) (known : List Name) : Ty → Bool
+  | .bool | .int => true
+  | .sort n => sig.sorts.contains n
+  | .data d => known.contains d
+  | .map _ v => sig.hasValueGiven known v
+
+/-- The datatypes with a constructor whose fields all have values, given which datatypes have them. -/
+def valuesGrow (sig : Signature) (known : List Name) : List Name :=
+  (sig.datatypes.map (·.1)).filter fun d =>
+    (sig.ctorsOf d).any fun c =>
+      sig.fieldsOf d c.1 == some c.2 && c.2.all (sig.hasValueGiven known)
+
+/-- The datatypes with a finite value. -/
+def datatypesWithValues (sig : Signature) : List Name :=
+  Nat.repeat sig.valuesGrow sig.datatypes.length []
+
+/-- Whether this signature has a model. -/
+def wellFormed (sig : Signature) : Bool :=
+  (sig.datatypes.all fun d =>
+    !(sig.ctorsOf d.1).isEmpty && sig.datatypesWithValues.contains d.1 &&
+      (sig.ctorsOf d.1).all fun c => c.2.all sig.declared) &&
+  sig.symbols.all fun s => s.2.1.all sig.declared && sig.declared s.2.2
 
 end Signature
 

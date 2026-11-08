@@ -26,7 +26,7 @@ use temper_ir::limits::{
 use temper_ir::verdict_record::THIS_RELEASE;
 use temper_step::explore::ExploreStep;
 
-use crate::budget::compare_instructions;
+use crate::budget::{compare_instructions, has_instruction_counter};
 use crate::compare::Log;
 use crate::fixtures::approvals::Approvals;
 use crate::fixtures::calls::Calls;
@@ -827,15 +827,22 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     a_state_costs_what_b04_allows(Seats, log);
     a_state_costs_what_b04_allows(Registry, log);
     a_state_costs_what_b04_allows(Wide, log);
-    let counted = compare_instructions(log);
+    if has_instruction_counter()? {
+        compare_instructions(log)?;
+    } else {
+        println!(
+            "judged elsewhere: B-04's instructions per generated state beside Stateright's. This machine has no \
+             hardware counter, so the laptop judges them hourly, by `checks/48-explorer-search instructions`, and \
+             its result is in run/corpus-latest"
+        );
+    }
     println!(
         "not yet, so B-04 is not met in full: real corpus apps, since no rule's questions come from an app until the \
          translation lands and no app reaches the explorer until the skin does, so what is here stands in for them; \
          the explorer's step and a rule's questions being one app's, and admission's own run of these budgets, which \
          waits on the loader"
     );
-    // A promise already broken says more than a counter this machine does not have.
-    if log.failures.is_empty() { counted } else { Ok(()) }
+    Ok(())
 }
 
 /// What the numbers in `proofs/budget/calibration.txt` were worked out from: run once, on the reference

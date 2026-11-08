@@ -369,27 +369,31 @@ impl Audit {
         }
         Ok(())
     }
-    /// A message a handler of an actor this audit cannot read sent left, with the message whose run
-    /// sent it, which is `None` for a timer's. It may leave only with a released success.
+    /// A message a handler of an actor this audit cannot read sent left, with the runs that sent it,
+    /// each named by its message, which is `None` for a timer's. It may leave only with a released
+    /// success, and each run's copy leaves once.
     pub(super) fn delivered_opaque(
         &mut self,
         process: Process,
         from: &str,
         out: u64,
-        by: Option<Option<u64>>,
+        runs: Option<&mut Vec<Option<u64>>>,
     ) -> Result<(), String> {
-        let Some(by) = by else {
+        let Some(runs) = runs else {
             return self.reject(format!("{from} sent message {out}, which no handler sent"));
         };
-        let released = |id: u64| {
-            let reply = self.opaque_replies.get(&(process, id));
-            reply.is_some_and(|r| r.released && !r.failed)
+        let released = |by: &Option<u64>| {
+            by.is_none_or(|id| {
+                let reply = self.opaque_replies.get(&(process, id));
+                reply.is_some_and(|r| r.released && !r.failed)
+            })
         };
-        if by.is_some_and(|id| !released(id)) {
+        let Some(at) = runs.iter().position(released) else {
             return self.reject(format!(
                 "message {out} left before its run's reply was released"
             ));
-        }
+        };
+        runs.remove(at);
         Ok(())
     }
     /// A node died. Every caller waiting on it sees its connection break.
