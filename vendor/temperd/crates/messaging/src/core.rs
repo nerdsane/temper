@@ -673,7 +673,13 @@ impl Messaging {
             Target::Here => self.attempt_here(now, sequence),
             Target::Peer { node, address } => {
                 let waiting = self.peer_waiting.get(&node).copied().unwrap_or(0);
-                if waiting >= self.config.peer_waiting_limit {
+                // A wake can wait for a later scan, and a caller cannot. So wakes stop at half, and a
+                // backlog of them leaves callers the other half.
+                let limit = match y.payload {
+                    Payload::Body(_) => self.config.peer_waiting_limit,
+                    Payload::Wake(_) => self.config.peer_waiting_limit.div_ceil(2),
+                };
+                if waiting >= limit {
                     self.counts.over_peer_limit += 1;
                     self.reached.hit(Probe::PeerLimitReached);
                     self.finish(sequence, Err(SendError::NeverRan(NeverRan::TooManyWaiting)));

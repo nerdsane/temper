@@ -62,7 +62,8 @@ pub struct Config {
     /// Failed opens in a row before a send stops following new lookups.
     pub open_limit: u32,
     pub max_message_bytes: usize,
-    /// Sends waiting on one peer. Past this, a send ends with the never-ran error.
+    /// Sends waiting on one peer. Past this, a send ends with the never-ran error. A timer's wake ends
+    /// at half of this, so wakes never fill it.
     pub peer_waiting_limit: usize,
     /// Arriving messages waiting for a lookup. Past this, each is refused as overloaded.
     pub arrival_limit: usize,

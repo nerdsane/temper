@@ -1816,6 +1816,39 @@ fn a_stopped_node_sends_no_wake_and_a_stop_ends_one_in_progress() {
 }
 
 #[test]
+fn wakes_stop_at_half_of_a_peers_waiting_limit_and_callers_keep_the_rest() {
+    let mut r = Rig::with(Config {
+        peer_waiting_limit: 4,
+        ..Config::default()
+    });
+    r.wake_on_wire(2);
+    let second = r.wake(NONE);
+    assert_eq!(transmits(&second).len(), 1, "{second:?}");
+    assert_eq!(r.m.sends_in_progress(), 2);
+    // Its entry stays for a later scan, and nobody is told.
+    let third = r.wake(NONE);
+    assert!(third.is_empty(), "{third:?}");
+    assert_eq!(r.m.sends_in_progress(), 2);
+    assert_eq!(r.m.counts().wakes_ended, 1);
+    // Callers still have the limit they were promised, with the wakes counted in it.
+    assert_eq!(transmits(&r.caller(1, "a")).len(), 1);
+    assert_eq!(transmits(&r.caller(2, "a")).len(), 1);
+    let out = r.caller(3, "a");
+    assert_eq!(never_ran(ended(&out)), NeverRan::TooManyWaiting);
+    r.m.validate().unwrap();
+}
+
+#[test]
+fn a_wake_still_goes_where_a_peers_waiting_limit_is_one() {
+    let mut r = Rig::with(Config {
+        peer_waiting_limit: 1,
+        ..Config::default()
+    });
+    r.wake_on_wire(2);
+    assert_eq!(r.m.sends_in_progress(), 1);
+}
+
+#[test]
 fn a_wake_is_not_held_to_the_limit_on_a_messages_body() {
     let mut r = Rig::with(Config {
         max_message_bytes: 1,
