@@ -58,6 +58,10 @@ fn plain_field(field: &str, ty: Type, initial: Option<Value>) -> Field {
         server_derived: false,
         personal_to: None,
         initial,
+        elements_owned_by: None,
+        third_party: None,
+        short_lived: None,
+        sentence: None,
     }
 }
 
@@ -72,6 +76,7 @@ fn record(record: &str, parent: Option<&str>, statuses: &[&str], fields: Vec<Fie
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: parent.map(name),
+        status_sentences: BTreeMap::new(),
     }
 }
 
@@ -93,6 +98,7 @@ fn move_of(action: &str, record: &str, from: &[&str], effects: Vec<Effect>, foll
         effects,
         follow_ons,
         published: false,
+        sentence: None,
     }
 }
 
