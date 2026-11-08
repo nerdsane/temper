@@ -485,7 +485,7 @@ fn write_app_part(program: &Program<'_>, out: &mut String) {
         .iter()
         .filter(|module| !module.is_library && record_of(module).is_some())
         .collect();
-    out.push_str("  var now: Time\n  action init: bool = all {\n    now' = 0,\n");
+    out.push_str("  var now: Time\n  action init: bool = all {\n    now' = wrapper_start,\n");
     for record in &records {
         out.push_str("    ");
         out.push_str(record.name);

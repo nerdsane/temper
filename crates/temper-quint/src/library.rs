@@ -309,6 +309,7 @@ module temper {
     later.keys().fold(table, (so_far, key) => so_far.put(key, later.get(key)))
   // What the wrapper picks from for Quint's simulator, and nothing else can name.
   pure val wrapper_ids: Set[Id] = Set(IdOf(["r0"]), IdOf(["r1"]))
+  pure val wrapper_start: Time = 0
   pure val wrapper_times: Set[Time] = Set(0, 1000)
   pure val wrapper_spans: Set[Millis] = Set(0, 1000)
   pure val wrapper_users: Set[User] = Set(UserOf("p0"), UserOf("p1"))
