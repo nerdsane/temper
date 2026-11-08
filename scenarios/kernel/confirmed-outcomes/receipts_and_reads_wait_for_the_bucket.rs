@@ -83,9 +83,10 @@ fn the_file_lands(run: &mut Run<Caller>) -> Result<(), Failure> {
 
 fn the_node_dies_first(run: &mut Run<Caller>) -> Result<(), Failure> {
     let (held, seeing) = held_back(run)?;
+    let keep_back = |step: &Step| !to_the_bucket_from_1(step);
     run.sim.apply(Step::LoseNode(1), &mut run.checks)?;
-    run.pass(LEASE_PASSED_MS, &[2, 3])?;
-    run.settle()?;
+    run.sim
+        .pass_where(LEASE_PASSED_MS, keep_back, &[2, 3], &mut run.checks)?;
     let outcome = run.heard_of(&held).and_then(|heard| heard.write_outcome());
     if !matches!(outcome, Some(WriteOutcome::Unknown { .. })) {
         return run.fail(format!(
@@ -99,11 +100,21 @@ fn the_node_dies_first(run: &mut Run<Caller>) -> Result<(), Failure> {
             said_of_read(&outcome)
         ));
     }
-    let (fields, reflects) = run.found(3, ORDER, &read(ORDER))?;
-    if number_of(&fields, "last") != Some(OPENED) || reflects.position != Some(0) {
+    // The next holder lists what the bucket has, with the lost node's file still on its way.
+    let looked = read(ORDER);
+    run.send(3, ORDER, &looked)?;
+    run.sim.drive(&mut run.checks, keep_back, |_| false)?;
+    let outcome = run.heard_of(&looked).and_then(|heard| heard.read_outcome());
+    let held_only_the_first = match &outcome {
+        Some(ReadOutcome::Found { fields, reflects }) => {
+            number_of(fields, "last") == Some(OPENED) && reflects.position == Some(0)
+        }
+        _ => false,
+    };
+    if !held_only_the_first {
         return run.fail(format!(
-            "the bucket held only the first move, and a restore reads {:?} at {reflects:?}",
-            number_of(&fields, "last")
+            "the bucket held only the first move, and a restore was told {}",
+            said_of_read(&outcome)
         ));
     }
     Ok(())

@@ -6,7 +6,7 @@
 //! failed has no commit of its move in any log, a caller whose handler may have run is told unknown, a receipt
 //! names where its move is, every answer names its actor, and absent is never said of an order with a receipt
 //! (L2-001, L2-024, L2-064). Once the faults end, each order reads as its log holds it.
-use super::truth::{Run, Tally, Truth};
+use super::truth::{Run, Tally, Truth, under_faults};
 use crate::Ending;
 use crate::workload::folded;
 use temper_sim::Options;
@@ -21,7 +21,7 @@ pub fn run(seed: u64) -> Ending {
     for one in seed..seed.saturating_add(RUNS) {
         let options = Options {
             steps: STEPS,
-            ..Options::default()
+            ..under_faults()
         };
         let mut run = match Run::start(one, options, Truth::working()) {
             Ok(run) => run,

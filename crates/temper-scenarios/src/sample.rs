@@ -498,22 +498,39 @@ pub fn shipping_app(second: bool) -> App {
     }
 }
 
-/// The real machine, as a host makes one by `Default`, serving the bundle the actor's own row names. That
-/// row, and [`DAMAGE`], are all this adds to it.
+/// The real machine, as a host makes one by `Default`, serving the bundle the actor's own row names, which it
+/// reads as it starts, so that a request's own reads are the machine's. That row, and [`DAMAGE`], are all this
+/// adds to it.
 #[derive(Debug, Default)]
-pub struct Shipping;
+pub struct Shipping {
+    second: bool,
+}
 
-fn shipping_machine(txn: &mut impl Txn) -> Result<MoveMachine, MachineError> {
-    let second = txn.get(BUNDLE_ROW)?.is_some();
-    let (bundle, control_position) = if second { (SECOND_BUNDLE, 2) } else { (FIRST_BUNDLE, 1) };
-    let table = TransitionTable::new(shipping_app(second));
-    Ok(MoveMachine::serving(table, bundle, control_position))
+impl Shipping {
+    fn machine(&self) -> MoveMachine {
+        let (bundle, control_position) = if self.second {
+            (SECOND_BUNDLE, 2)
+        } else {
+            (FIRST_BUNDLE, 1)
+        };
+        MoveMachine::serving(
+            TransitionTable::new(shipping_app(self.second)),
+            bundle,
+            control_position,
+        )
+    }
 }
 
 impl ActorMachine for Shipping {
+    fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
+        // A new actor has no table to read yet, and so no bundle but the first.
+        self.second = matches!(txn.get(BUNDLE_ROW), Ok(Some(_)));
+        Ok(())
+    }
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         if request == DEPLOY {
             txn.put(BUNDLE_ROW, SECOND_BUNDLE.as_bytes())?;
+            self.second = true;
             return Ok(DEPLOY.to_vec());
         }
         if request == DAMAGE {
@@ -522,9 +539,9 @@ impl ActorMachine for Shipping {
             txn.put(&log_key(at), b"no commit wrote this")?;
             return Ok(DAMAGE.to_vec());
         }
-        shipping_machine(txn)?.handle(request, txn)
+        self.machine().handle(request, txn)
     }
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        shipping_machine(txn)?.on_timer(timer, txn)
+        self.machine().on_timer(timer, txn)
     }
 }

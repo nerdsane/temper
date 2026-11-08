@@ -7,9 +7,9 @@
 //! now apply, and a rule is false of a shipped order. Then the actor is rebuilt by the second bundle's machine,
 //! on a new holder after a crash, and on another after a node is lost with its disk. Each time the records read
 //! as they were stored, the log is what it was, row for row, and no label has appeared.
-use super::truth::{Caller, Run, note, number_of, read, read_of, scripted, status_is, write};
+use super::truth::{Caller, Run, note, number_of, read, read_of, scripted, status_is, until_it_fires, write};
 use crate::Ending;
-use crate::sample::{DEPLOY, SOON_MS, name_of};
+use crate::sample::{DEPLOY, name_of};
 use temper_kernel::commit::{CommitRecord, RefusedFor};
 use temper_sim::{Failure, Options, Step};
 
@@ -75,8 +75,7 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
     run.committed(1, CLOSED, &write("Open", CLOSED, 10))?;
     run.committed(1, CLOSED, &write("Arm", CLOSED, 11))?;
     run.committed(1, CLOSED, &write("Close", CLOSED, 12))?;
-    run.pass(u64::try_from(2 * SOON_MS).unwrap_or(u64::MAX), &[1, 2, 3])?;
-    let closed_log = run.log_on(1, CLOSED)?;
+    let closed_log = until_it_fires(run, 1, CLOSED)?;
     let refusal = closed_log.iter().find(|commit| commit.action == name_of("Expired"));
     if !refusal.is_some_and(|fire| fire.refused == Some(RefusedFor::WrongStatus) && fire.written.is_empty()) {
         return run.fail(format!(

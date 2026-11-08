@@ -225,6 +225,8 @@ pub enum Step {
     CorruptDiskBytes(u64, Vec<u8>),
     /// From now on reads of this node's disk fail, or they stop failing.
     FailReads(u64, bool),
+    /// The next read of this node's disk says what it read is damaged, or with `false` it no longer does.
+    DamageNextRead(u64, bool),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -275,7 +277,7 @@ pub enum Harm {
     DiskFull,
     /// A byte of a node's disk changed where it lay.
     DiskCorrupted,
-    /// A read of a node's disk failed.
+    /// A read of a node's disk failed, or said what it read is damaged.
     ReadFailed,
 }
 
@@ -1409,10 +1411,13 @@ impl<A: Actor> Cluster<A> {
             Step::FailReads(n, on) => {
                 let disk = self.disks.get(&n).ok_or("node never booted")?.clone();
                 disk.fail_reads(on);
-                if disk.take_failed_reads() > 0 {
-                    self.coverage.insert("a read of a disk failed");
-                    self.harmed(n, Harm::ReadFailed);
-                }
+                self.note_reads_gone_wrong(n, &disk);
+                Ok(())
+            }
+            Step::DamageNextRead(n, on) => {
+                let disk = self.disks.get(&n).ok_or("node never booted")?.clone();
+                disk.damage_next_read(on);
+                self.note_reads_gone_wrong(n, &disk);
                 Ok(())
             }
             Step::FillDisk(n, room) => {
@@ -1421,6 +1426,13 @@ impl<A: Actor> Cluster<A> {
                 self.disks.get(&n).ok_or("node never booted")?.fill(room);
                 Ok(())
             }
+        }
+    }
+    /// What a read of this disk that went wrong did, since this last asked.
+    fn note_reads_gone_wrong(&mut self, node: u64, disk: &temperd_simdisk::SimDisk) {
+        if disk.take_failed_reads() > 0 {
+            self.coverage.insert("a read of a disk went wrong");
+            self.harmed(node, Harm::ReadFailed);
         }
     }
     /// How many writes this node's disk has refused for lack of room since the last time this asked.

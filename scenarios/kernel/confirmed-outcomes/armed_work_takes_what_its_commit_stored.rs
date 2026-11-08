@@ -7,10 +7,9 @@
 //! say otherwise, and the holder crashes before the timer is due. On the new holder the fire commits as the
 //! agent, for the person, with the stored argument, under a cause of its own that names the commit that armed
 //! it. `Expired` is guarded so that only a timer's fire can run it, so a cause copied from its parent is refused.
-use super::truth::{Caller, Run, a_person, number_of, read, scripted, the_agent, write, write_as};
+use super::truth::{Caller, Run, a_person, number_of, read, scripted, the_agent, until_it_fires, write, write_as};
 use crate::Ending;
-use crate::sample::{SOON_MS, name_of};
-use temper_kernel::commit::CommitRecord;
+use crate::sample::name_of;
 use temper_sim::{Failure, Options, Step};
 
 const ORDER: &str = "armed";
@@ -19,10 +18,6 @@ const ARMED: i128 = 2;
 const MOVED_ON: i128 = 3;
 /// Past the longest lease a seed can draw, and so past the timer's due time.
 const LEASE_PASSED_MS: u64 = 25_000;
-
-fn fire_in(log: &[CommitRecord]) -> Option<&CommitRecord> {
-    log.iter().find(|commit| commit.action == name_of("Expired"))
-}
 
 fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
     run.committed(1, ORDER, &write("Open", ORDER, OPENED))?;
@@ -39,14 +34,10 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
     run.sim.apply(Step::Crash(1), &mut run.checks)?;
     run.pass(LEASE_PASSED_MS, &[2, 3])?;
     run.found(2, ORDER, &read(ORDER))?;
-    run.pass(u64::try_from(2 * SOON_MS).unwrap_or(u64::MAX), &[1, 2, 3])?;
 
-    let log = run.log_on(2, ORDER)?;
-    let Some(fire) = fire_in(&log) else {
-        return run.fail(format!(
-            "the timer came due and the log holds no fire, in {} commits",
-            log.len()
-        ));
+    let log = until_it_fires(run, 2, ORDER)?;
+    let Some(fire) = log.iter().find(|commit| commit.action == name_of("Expired")) else {
+        return run.fail("the log that holds a fire holds no fire");
     };
     if fire.refused.is_some() {
         return run.fail(format!(

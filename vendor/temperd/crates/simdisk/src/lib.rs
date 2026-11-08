@@ -80,7 +80,9 @@ struct State {
     refused_files: u64,
     /// Reads of a file fail, as a drive's can, until this is switched off.
     reads_fail: bool,
-    /// Reads that failed so, since the last time someone asked.
+    /// The next read of a file says what it read is damaged, as a drive's can.
+    next_read_damaged: bool,
+    /// Reads that went wrong either way, since the last time someone asked.
     failed_reads: u64,
 }
 
@@ -281,7 +283,12 @@ impl SimDisk {
     pub fn fail_reads(&self, on: bool) {
         self.inner.lock().reads_fail = on;
     }
-    /// How many reads failed so since the last time someone asked.
+    /// The next read of a file says what it read is damaged, or with `false` it no longer does. SQLite fails
+    /// that one statement and keeps no page, where an I/O error ends its whole transaction.
+    pub fn damage_next_read(&self, on: bool) {
+        self.inner.lock().next_read_damaged = on;
+    }
+    /// How many reads went wrong either way since the last time someone asked.
     pub fn take_failed_reads(&self) -> u64 {
         std::mem::take(&mut self.inner.lock().failed_reads)
     }
@@ -580,6 +587,11 @@ unsafe extern "C" fn x_read(
             if state.reads_fail {
                 state.failed_reads += 1;
                 return ffi::SQLITE_IOERR_READ;
+            }
+            if state.next_read_damaged {
+                state.next_read_damaged = false;
+                state.failed_reads += 1;
+                return ffi::SQLITE_CORRUPT;
             }
             let Some(file) = state.files.get(path) else {
                 return ffi::SQLITE_IOERR;
