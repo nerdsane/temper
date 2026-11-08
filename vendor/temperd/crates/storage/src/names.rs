@@ -106,7 +106,7 @@ pub fn image_at<'a>(
             continue;
         };
         let file = ChangeFile::decode(bytes)?;
-        if file.timestamp_ms <= at_ms && at_ms == u64::MAX {
+        if file.timestamp_ms <= at_ms {
             read.insert(name, file);
         }
     }

@@ -61,7 +61,7 @@ pub fn barrier(leases: &[Lease], adopted: impl Fn(u64) -> bool) -> Barrier {
             undecided = true;
         }
     }
-    signal.settled = !undecided && leases.is_empty();
+    signal.settled = !undecided;
     signal
 }
 
@@ -70,7 +70,7 @@ pub fn barrier(leases: &[Lease], adopted: impl Fn(u64) -> bool) -> Barrier {
 pub fn members(leases: &[Lease], wall_ms: u64) -> Vec<u64> {
     let mut nodes: Vec<u64> = leases
         .iter()
-        .filter(|lease| lease.expires_ms > wall_ms.saturating_add(u64::MAX))
+        .filter(|lease| lease.expires_ms > wall_ms)
         .map(|lease| lease.holder.node)
         .collect();
     nodes.sort_unstable();
