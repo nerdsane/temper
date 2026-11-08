@@ -17,13 +17,13 @@ theorem move_on_the_left_keeps_the_rule {holds : Expr TwoRecords .bool}
     (valid : (keepsPairOnLeft holds rightHelper action).Valid)
     {stored : Option Row} {before right : Row} (input context : Row)
     (starts : startingRow action stored = some before)
-    (guardPasses : action.guard.eval (moveView before input context) = true)
+    (goes : action.goesThrough (moveView before input context) = true)
     (helperHolds : rightHelper.eval (oneRecordView right) = true)
     (heldBefore : stored = some before → holds.eval (twoRecordsView before right) = true) :
     holds.eval (twoRecordsView
       (applyEffects action.effects (moveView before input context) before) right) = true := by
   have seen := allowed_move_meets_the_question action stored before right input context starts
-    guardPasses
+    goes
   have answer := valid (assignmentFor before right input context)
   have assumed :
       (assumingBefore action (holds.toTerm (pairReads movedRecord otherRecord))).eval
@@ -47,13 +47,13 @@ theorem move_on_the_right_keeps_the_rule {holds : Expr TwoRecords .bool}
     (valid : (keepsPairOnRight holds leftHelper action).Valid)
     {stored : Option Row} {before left : Row} (input context : Row)
     (starts : startingRow action stored = some before)
-    (guardPasses : action.guard.eval (moveView before input context) = true)
+    (goes : action.goesThrough (moveView before input context) = true)
     (helperHolds : leftHelper.eval (oneRecordView left) = true)
     (heldBefore : stored = some before → holds.eval (twoRecordsView left before) = true) :
     holds.eval (twoRecordsView left
       (applyEffects action.effects (moveView before input context) before)) = true := by
   have seen := allowed_move_meets_the_question action stored before left input context starts
-    guardPasses
+    goes
   have answer := valid (assignmentFor before left input context)
   have assumed :
       (assumingBefore action (holds.toTerm (pairReads otherRecord movedRecord))).eval
@@ -116,7 +116,7 @@ theorem cross_record_rule_holds {app : App} {leftType rightType : String}
     · rw [same] at storedLeft storedRight
       exact ih leftId rightId left right storedLeft storedRight different
     · rw [written] at storedLeft storedRight
-      obtain ⟨before, starts, isView, guardPasses⟩ := allowed_view_is_the_moves_view allowed
+      obtain ⟨before, starts, isView, goes⟩ := allowed_view_is_the_moves_view allowed
       subst isView
       by_cases onLeft : leftType = move.action.recordType ∧ leftId = move.target
       · have notOnRight : ¬(rightType = move.action.recordType ∧ rightId = move.target) := by
@@ -130,7 +130,7 @@ theorem cross_record_rule_holds {app : App} {leftType rightType : String}
         subst storedLeft
         exact move_on_the_left_keeps_the_rule
           (leftValid _ (attempted_action_is_asked_about attempted sameType))
-          move.input move.context starts guardPasses
+          move.input move.context starts goes
           (helper_holds_on_every_run rightHelperValid run n rightId right storedRight)
           fun storedIsBefore =>
             ih move.target rightId before right (by rw [sameType]; exact storedIsBefore) storedRight
@@ -144,7 +144,7 @@ theorem cross_record_rule_holds {app : App} {leftType rightType : String}
           subst storedRight
           exact move_on_the_right_keeps_the_rule
             (rightValid _ (attempted_action_is_asked_about attempted sameType))
-            move.input move.context starts guardPasses
+            move.input move.context starts goes
             (helper_holds_on_every_run leftHelperValid run n leftId left storedLeft)
             fun storedIsBefore =>
               ih leftId move.target left before storedLeft (by rw [sameType]; exact storedIsBefore)
@@ -178,13 +178,13 @@ theorem left_side_questions_are_enough {app : App} {leftType : String}
       · obtain ⟨sameType, sameId⟩ := here
         subst sameId
         rw [sameType, writing_a_row_reads_back] at stored
-        obtain ⟨before, starts, isView, guardPasses⟩ := allowed_view_is_the_moves_view allowed
+        obtain ⟨before, starts, isView, goes⟩ := allowed_view_is_the_moves_view allowed
         subst isView
         simp only [Option.some.injEq] at stored
         subst stored
         exact move_on_the_left_keeps_the_rule
           (leftValid _ (attempted_action_is_asked_about attempted sameType))
-          move.input move.context starts guardPasses helperHolds
+          move.input move.context starts goes helperHolds
           fun storedIsBefore => ih move.target before (by rw [sameType]; exact storedIsBefore)
       · rw [writing_a_row_leaves_the_others _ _ _ _ _ _ here] at stored
         exact ih leftId left stored

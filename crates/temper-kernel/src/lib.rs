@@ -17,6 +17,7 @@ pub mod commit;
 pub mod journal;
 pub mod keys;
 pub mod log;
+pub mod outcome;
 pub mod outside;
 pub mod read_models;
 pub mod scope;

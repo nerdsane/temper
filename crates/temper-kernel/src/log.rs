@@ -60,6 +60,25 @@ pub(crate) fn put_count(count: usize, out: &mut Vec<u8>) {
     u64::try_from(count).unwrap_or(u64::MAX).encode(out);
 }
 
+/// A position of a log, if there is one to name.
+pub(crate) fn put_position(position: Option<u64>, out: &mut Vec<u8>) {
+    match position {
+        Some(position) => {
+            out.push(1);
+            position.encode(out);
+        }
+        None => out.push(0),
+    }
+}
+
+pub(crate) fn read_position(reader: &mut Reader<'_>) -> Result<Option<u64>, InputError> {
+    if reader.present()? {
+        Ok(Some(reader.number()?))
+    } else {
+        Ok(None)
+    }
+}
+
 fn caller_kind_tag(kind: CallerKind) -> u8 {
     match kind {
         CallerKind::Person => b'p',

@@ -1,0 +1,11 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -114,7 +114,7 @@
+ 
+ /-- The guard passes and nothing the move evaluates stops (`Action.goesThrough`). -/
+ def moveGoesThrough (action : Action) : Question :=
+-  .conj (action.guard.toTerm (moveReads (recordBefore action))) (.neg (moveStops action))
++  action.guard.toTerm (moveReads (recordBefore action))
+ 
+ /-- The action may start and it goes through. So a question that concludes this, as `endingArrives` does,
+ asks that the move can't stop, and one that assumes it asks nothing of a move that stops. -/

@@ -68,6 +68,11 @@ pub enum StepError {
     /// A cron's next time is S-WORK-10's, and that function has not landed. A cron timer's move is
     /// refused until it does.
     NoCronFunction,
+    /// Something above stopped this declared effect, named by what it writes or where it goes. The move is
+    /// refused by that name (S-COMMIT-02), and what stopped it stays out of the answer.
+    EffectCannotApply {
+        effect: Name,
+    },
     /// A time too far from the epoch to have a calendar date.
     TimeOffTheCalendar,
 }

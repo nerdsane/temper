@@ -430,7 +430,9 @@ pub enum Refusal {
     /// This rule could not be read on the next records, and a rule nobody could read is not a rule that
     /// held.
     RuleUnreadable { rule: Name, why: StepError },
-    /// A guard or an effect could not be evaluated.
+    /// One of the action's declared effects could not be applied, and this names it (S-COMMIT-02).
+    EffectCannotApply { effect: Name },
+    /// What the action asks of the record, or a guard, could not be evaluated.
     CouldNotRun(StepError),
 }
 
@@ -554,6 +556,33 @@ fn stop_short<T>(refusal: Refusal) -> Step<Decided<T>> /*@ named stopped @*/
 /*@ ensures stopped matches Ok(Decided::Refused(_)), @*/
 {
     Ok(Decided::Refused(refusal))
+}
+
+/// What stops the step when a declared effect can't go on: over values [`one_move`](crate::one_move) refuses
+/// the move by this name, and over solver terms it stays what stopped the formula.
+fn cannot_apply(effect: &Name) -> StepError {
+    StepError::EffectCannotApply { effect: effect.clone() }
+}
+
+/// What an effect that can't go on is refused by.
+const fn effect_writes(effect: &Effect) -> &Name {
+    match effect {
+        Effect::Set { field, .. } => field,
+        Effect::Spawn { record, .. } => record,
+    }
+}
+
+/// What a follow-on that can't go on is refused by. A change of a grant goes nowhere of its own, so the action
+/// that declares it says which.
+const fn follow_on_names<'a>(action: &'a Action, follow_on: &'a FollowOn) -> &'a Name {
+    match follow_on {
+        FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => action,
+        FollowOn::ToOtherApp(message) => &message.action,
+        FollowOn::ArmTimer { timer, .. } | FollowOn::CancelTimer { timer } => timer,
+        FollowOn::OutsideCall { destination, .. } => destination,
+        FollowOn::ModuleCall { module, .. } => module,
+        FollowOn::Grant(_) => &action.name,
+    }
 }
 
 /// A first record of a type: its declared initial values and the commit's time as both stamps. Effects
@@ -756,7 +785,11 @@ pub fn transition<S: Evaluates>(
     @*/
     {
         /*@ let ghost before = writes.written@; @*/
-        if let Some(refusal) = apply_effect(side, app, action, effect, &id, &frame, &mut writes)? {
+        let applied = apply_effect(side, app, action, effect, &id, &frame, &mut writes);
+        let Ok(applied) = applied else {
+            return Err(cannot_apply(effect_writes(effect)));
+        };
+        if let Some(refusal) = applied {
             return stop_short(refusal);
         }
         /*@
@@ -776,7 +809,10 @@ pub fn transition<S: Evaluates>(
                 ==> plans(action.follow_ons@[at], #[trigger] follow_ons@[at]),
     @*/
     {
-        follow_ons.push(plan(side, app, action, follow_on, &id, &frame, &writes.next)?);
+        let Ok(planned) = plan(side, app, action, follow_on, &id, &frame, &writes.next) else {
+            return Err(cannot_apply(follow_on_names(action, follow_on)));
+        };
+        follow_ons.push(planned);
     }
     Ok(Decided::Applied(Transition {
         next: writes.next,
