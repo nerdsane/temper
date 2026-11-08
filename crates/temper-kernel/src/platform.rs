@@ -816,7 +816,8 @@ impl Asked<'_> {
     /// Whether this owner has, or once had, an app by this name: a retired one's stays taken for that owner alone.
     fn name_is_taken(&self, owner: &Value, readable: &Value) -> bool {
         self.facts.all_of(fact::APP).any(|(_, app)| {
-            field_in(app, field::INSTALLING_OWNER) == Some(owner) && field_in(app, field::READABLE_NAME) == Some(readable)
+            field_in(app, field::INSTALLING_OWNER) == Some(owner)
+                && field_in(app, field::READABLE_NAME) == Some(readable)
         })
     }
 
