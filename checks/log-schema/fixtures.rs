@@ -37,6 +37,7 @@ use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep
 use temper_kernel::scope::{RunningScope, ScopeHandle, mint_running};
 use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::outside::{Journaled, OutsideChange};
+use temper_kernel::platform::PlatformMachine;
 use temper_kernel::read_models;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, open, seal};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
@@ -832,8 +833,28 @@ fn sealing_keeps_to_the_rfc(broken: &mut Vec<String>) {
     }
 }
 
+/// A platform log arms no timer, so nothing a simulator runs fires one. One that came anyway writes no row.
+fn a_platform_log_writes_nothing_for_a_timer(broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let mut rows = Rows {
+        rows: BTreeMap::new(),
+        left: 0,
+    };
+    let timer = DueTimer {
+        name: "stray".to_string(),
+        deadline_ms: NOW,
+        attempt: 0,
+        payload: Vec::new(),
+    };
+    PlatformMachine::default().on_timer(&timer, &mut rows)?;
+    if !rows.rows.is_empty() || rows.left != 0 {
+        broken.push("a platform log wrote or sent something for a timer it never armed".to_string());
+    }
+    Ok(())
+}
+
 fn run(broken: &mut Vec<String>) -> Result<(), MachineError> {
     sealing_keeps_to_the_rfc(broken);
+    a_platform_log_writes_nothing_for_a_timer(broken)?;
     let mut rows = moves_leave_only_the_log(broken)?;
     the_schema_is_versioned(&rows, broken);
     no_app_declares_that_record(broken);
