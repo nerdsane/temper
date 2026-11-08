@@ -40,7 +40,7 @@ enum Undecided {
     /// The request is past what may reach the evaluator.
     Limit(LimitReached),
     /// Evaluating it would spend more than the app's budget.
-    PastTheBudget { work: u64, budget: u64 },
+    PastTheBudget { work: Count, budget: Count },
     /// The request could not be put in Cedar's form.
     RequestUnbuilt,
     /// Cedar could not evaluate this statement, and it is never skipped.
@@ -222,8 +222,8 @@ impl CedarDoor {
         POLICY_WORK.within(Count(work))?;
         if work > self.budget.0 {
             return Err(Undecided::PastTheBudget {
-                work,
-                budget: self.budget.0,
+                work: Count(work),
+                budget: self.budget,
             });
         }
         Ok(())

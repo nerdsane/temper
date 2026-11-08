@@ -23,7 +23,6 @@ use reading::{Result, Workspace, closer, finish, real_path, scan, workspace};
 const POLICY_DATA: &str = "crates/temper-ir/src/kinds/policy.rs";
 const DOOR: &str = "temper-policy";
 const WITH_MIR: &str = "tools/temper-v2/src/structure/rustc-with-mir";
-const CEDAR_CRATE: &str = "cedar_policy_core";
 const CEDAR_PACKAGE: &str = "cedar";
 
 /// What a statement is made of, with exactly the variants it may have. A new one is a SPEC change.
@@ -37,18 +36,18 @@ const CLOSED: [(&str, &[&str]); 4] = [
 /// Types that could hold a name no declaration resolves. The data names things by `Name` under a typed reference.
 const FREE_TEXT: [&str; 7] = ["String", "str", "char", "Cow", "Box", "Value", "u8"];
 
-/// In a call's path, what says it reads text or a form of policy that is not the syntax tree.
+/// In a call's path, what says it reads text or a form of policy that is not the syntax tree. The compiler shortens
+/// a path whose last name is unique, so Cedar's own parser can print as plain `parse_policy`, with no crate to go by.
+/// So this holds whoever's it is: the door has no text of anyone's to read.
 const READS_TEXT: [&str; 6] = ["parse", "from_str", "from_json", "from_normalized", "::parser::", "::est::"];
 
 /// The one thing Cedar is asked to read: a type's name, since it can make one no other way. These are the door's own
 /// fixed names, in one place.
 const THE_ONE_READ: &str = "parse::<cedar_policy_core::ast::EntityType>";
 
-/// What the door must call, so that a door that decides without Cedar, or builds nothing, fails.
-const MUST_CALL: [&str; 2] = [
-    "cedar_policy_core::authorizer::Authorizer::is_authorized",
-    "cedar_policy_core::ast::StaticPolicy::new",
-];
+/// What the door must call, however the compiler shortens it, so that a door that decides without Cedar, or builds
+/// no policy from the syntax tree, fails.
+const MUST_CALL: [&str; 2] = ["Authorizer::is_authorized", "StaticPolicy::new"];
 
 fn main() -> ExitCode {
     let data = workspace().and_then(|ws| {
@@ -136,25 +135,18 @@ fn the_door(ws: &Workspace) -> Result<Vec<String>> {
         return Err("the door's MIR holds no call, so this read nothing".to_string());
     }
     for must in MUST_CALL {
-        if !calls.iter().any(|call| without_generics(call) == must) {
+        if !calls.iter().any(|call| without_generics(call).ends_with(must)) {
             broken.push(format!("{DOOR} never calls {must}, so Cedar is not what decides"));
         }
     }
     let mut reads = 0;
     for call in &calls {
-        if !call.contains(CEDAR_CRATE) {
-            continue;
-        }
         if call.ends_with(THE_ONE_READ) {
             reads += 1;
             continue;
         }
         let path = without_generics(call);
-        let of_cedar = path.contains(CEDAR_CRATE);
-        let reads_text = READS_TEXT.iter().any(|word| path.contains(word));
-        // `str::parse` of anything of Cedar's has Cedar in its generics alone.
-        let parses_for_cedar = call.contains("parse::<") && !of_cedar;
-        if (of_cedar && reads_text) || parses_for_cedar {
+        if READS_TEXT.iter().any(|word| path.contains(word)) {
             broken.push(format!("{DOOR} calls {call}, which reads text on a serve path"));
         }
     }
