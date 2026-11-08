@@ -24,7 +24,7 @@ use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor as MoveRefusedFor};
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
+use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_sim::outside::{Heard, Outside};
 use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::TransitionTable;
@@ -72,8 +72,10 @@ const ASK: &str = "ask";
 const CALL_REFUSED: &str = "call_refused";
 /// How long one wait for a move's answer goes before it asks again.
 const STEPS_PER_WAIT: usize = 300;
-/// How many waits go by with faults on, and how many after they end.
+/// How many waits go by with the faults on, and how many after they end.
 const WAITS: usize = 6;
+/// The nodes of a run, as `Options` has them by default.
+const NODES: [u64; 3] = [1, 2, 3];
 /// How many times a call is tried again, when a fault of the seed's or a node's death ended it.
 const ATTEMPTS: usize = 64;
 
@@ -236,6 +238,10 @@ pub struct Checks {
     asking: Option<Request>,
     waiting_for: Option<Vec<u8>>,
     answer: Option<Vec<u8>>,
+    /// Whether to keep the actor's log as its holder has it when a move is answered, and what was kept. A
+    /// holder can stop or hand the actor on right after it answers, and then nobody holds it.
+    keep_the_log: bool,
+    kept_log: Vec<Row>,
 }
 impl Checks {
     /// The address the door may reach is one a scenario has allowed: a dial is what S-DOOR-08 refuses,
@@ -261,10 +267,20 @@ impl Scenario for Checks {
     fn next_request(&mut self, _rng: &mut Schedule) -> Option<Request> {
         self.asking.take()
     }
-    fn heard(&mut self, event: &Event, _world: &World<'_>) -> Result<(), String> {
+    fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         match event {
             Event::Answered { body, reply, .. } if self.waiting_for.as_ref() == Some(body) => {
                 self.answer = Some(reply.clone());
+                if self.keep_the_log {
+                    for node in world.nodes() {
+                        if node.ready(ACTOR)
+                            && let Ok(Some(rows)) = node.rows(ACTOR, LOG_PREFIX)
+                            && rows.len() > self.kept_log.len()
+                        {
+                            self.kept_log = rows;
+                        }
+                    }
+                }
             }
             Event::NotAnswered { actor, body, .. } if self.waiting_for.as_ref() == Some(body) => {
                 self.asking = Some(Request {
@@ -416,6 +432,8 @@ impl Run {
             asking: None,
             waiting_for: None,
             answer: None,
+            keep_the_log: false,
+            kept_log: vec![],
         };
         let options = Options {
             steps: STEPS_PER_WAIT,
@@ -443,28 +461,45 @@ impl Run {
         self.checks.allowed.insert(address);
     }
 
-    /// One move on the actor, under the faults, sent again until it is answered. Past a point the faults
-    /// end, as a last resort: a seed that never lets a move through tests nothing about the door.
+    /// One move on the actor, under the seed's schedule and its faults, sent again until it is answered.
+    /// Past a point the faults end and it goes as a last look goes, since a seed that never lets a move
+    /// through tests nothing about the door.
     fn commit(&mut self, request: &MoveRequest) -> Going<MoveReply> {
         let body = request.to_bytes().map_err(|why| Stop::Said(why.0))?;
         self.checks.waiting_for = Some(body.clone());
         self.checks.answer = None;
-        for wait in 0..2 * WAITS {
-            if wait == WAITS {
-                self.sim.quiet(&mut self.checks)?;
-            }
+        for _ in 0..WAITS {
             self.checks.asking.get_or_insert_with(|| Request {
                 actor: ACTOR.to_owned(),
                 body: body.clone(),
             });
             self.sim.run(&mut self.checks)?;
-            if let Some(reply) = self.checks.answer.take() {
-                self.checks.asking = None;
-                self.checks.waiting_for = None;
-                return MoveReply::from_bytes(&reply).map_err(|why| Stop::Said(why.0));
+            if self.checks.answer.is_some() {
+                return self.answered();
+            }
+        }
+        self.sim.quiet(&mut self.checks)?;
+        self.checks.asking = None;
+        for _ in 0..WAITS {
+            self.sim.send(1, ACTOR, &body, &mut self.checks)?;
+            self.sim.drive(&mut self.checks, |_| true, |_| false)?;
+            if self.checks.answer.is_some() {
+                return self.answered();
+            }
+            let lease_ms = self.sim.lease_ms();
+            self.sim.pass(lease_ms, &NODES, &mut self.checks)?;
+            if self.checks.answer.is_some() {
+                return self.answered();
             }
         }
         Err(Stop::Said(format!("{} was never answered", request.action.as_str())))
+    }
+
+    fn answered(&mut self) -> Going<MoveReply> {
+        self.checks.asking = None;
+        self.checks.waiting_for = None;
+        let reply = self.checks.answer.take().unwrap_or_default();
+        MoveReply::from_bytes(&reply).map_err(|why| Stop::Said(why.0))
     }
 
     /// A move that asks for a call makes a record of it.
@@ -540,23 +575,24 @@ impl Run {
         self.call(&get(&destination, path_and_query, &[]))
     }
 
-    /// The actor's log, read off its holder once the faults have ended and a last move has brought it back.
+    /// The actor's log as its holder had it when a last move was answered, with the faults over. That move
+    /// being in it says it is the holder's, and not a replaced holder's.
     fn log(&mut self) -> Going<Vec<CommitRecord>> {
         self.sim.quiet(&mut self.checks)?;
-        self.ask()?;
-        self.sim.drive(&mut self.checks, |_| true, |_| false)?;
-        let world = self.sim.world();
-        let mut longest = vec![];
-        for node in world.nodes() {
-            if node.ready(ACTOR)
-                && let Ok(Some(rows)) = node.rows(ACTOR, LOG_PREFIX)
-                && rows.len() > longest.len()
-            {
-                longest = rows;
+        self.checks.keep_the_log = true;
+        for _ in 0..WAITS {
+            self.checks.kept_log.clear();
+            let last = self.ask()?;
+            let rows = self.checks.kept_log.iter().map(|(_, row)| CommitRecord::from_row(row));
+            let log: Vec<CommitRecord> = rows.collect::<Result<_, _>>().map_err(|why| Stop::Said(why.0))?;
+            let is_last = |commit: &CommitRecord| commit.written.iter().any(|written| written.id == last);
+            if log.iter().any(is_last) {
+                return Ok(log);
             }
         }
-        let commits = longest.iter().map(|(_, row)| CommitRecord::from_row(row));
-        commits.collect::<Result<_, _>>().map_err(|why| Stop::Said(why.0))
+        Err(Stop::Said(
+            "no holder could be read when its last move was answered".to_owned(),
+        ))
     }
 
     /// Each refusal is in the actor's log, as the next move on its own record, cause and all.
