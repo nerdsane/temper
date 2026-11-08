@@ -18,12 +18,22 @@ impl<'a, T: Txn> JournalWriter<'a, T> {
     pub fn at(txn: &'a mut T, row: &'a [u8]) -> Self {
         Self { txn, row }
     }
+
+    /// The one store write of a view, to the row this holds, which `write` gave its prefix.
+    fn put(&mut self, view: &View<'_>) -> Result<(), MachineError> {
+        self.txn.put(self.row, &view.encoded())
+    }
 }
 
 impl<T: Txn> ViewWriter for JournalWriter<'_, T> {
     type Failed = MachineError;
 
     fn write(&mut self, view: &View<'_>) -> Result<(), MachineError> {
-        self.txn.put(&[JOURNAL_PREFIX, self.row].concat(), &view.encoded())
+        let row = [JOURNAL_PREFIX, self.row].concat();
+        JournalWriter {
+            txn: &mut *self.txn,
+            row: &row,
+        }
+        .put(view)
     }
 }
