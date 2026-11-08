@@ -1,11 +1,11 @@
 --- a/Translation/Meaning.lean
 +++ b/Translation/Meaning.lean
-@@ -133,7 +133,7 @@
-   | none => none
-   | some before =>
-     let view := moveView before move.input move.context
--    if move.action.guard.eval view then some view else none
-+    some view
+@@ -121,7 +121,7 @@
  
- /-- A follow-on's values in the commit that arms it. A guard, an effect and a follow-on's input read the
- records as they were before the move. A timer's wait is the one thing read later, on `after`, the record as
+ /-- Does a move that may start here go through? Its guard passes, and nothing it evaluates stops. -/
+ def Action.goesThrough (action : Action) (view : MoveSlot → Row) : Bool :=
+-  action.guard.eval view && !action.stops view
++  !action.stops view
+ 
+ /-- A follow-on waiting in a commit: its values are fixed when the commit that armed it runs, a timer's
+ `wait` here holding its due time and a message's `to` the record it goes to. `sender` is the record whose
