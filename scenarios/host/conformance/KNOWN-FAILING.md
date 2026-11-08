@@ -43,6 +43,12 @@ The same byte changed in the log file is another failure with no scenario of its
 
 Because of this, damage to a local disk runs only in this scenario, off in `Options::default` and left out of `every_fault_kind_fires`. The harness's standard names corruption among the faults, so whoever rules on this fact also rules on whether the ordinary set gets it back.
 
+## Off this list, and waiting on a ruling
+
+`timer_runs_with_no_faults_at_all` and `timer_is_delivered_while_set` hold now, on our copy of the runtime as `vendor/temperd/VENDORED.md` records it, so `--list` names them. Each file is byte for byte what it was: its first line still calls it known failing, it declares no covers line, and the header of `timer_is_delivered_on_one_node` still says the fact is known-failing on several nodes. Those lines change when someone with the authority rules on the covers line, and that change needs a new red, on a runtime with a wake looped back.
+
+The fact holds within what `vendor/temperd/docs/timers.md` says under "Limits": an elected scanner cut off from the other nodes holds up every timer on their unloaded actors until the split ends, and a timer whose owner is draining waits for its process to exit.
+
 ## Not run
 
 These have no scenario, because the simulator cannot reach them or the pinned runtime has nothing to run. Each is a part of the seam that does not exist on the pinned runtime or cannot be checked here, so none of them holds yet.
