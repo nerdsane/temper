@@ -260,7 +260,7 @@ const HOST_NAME_UNDER: &str = concat!(
 );
 /// The host's own uses of `Ctx`, from here on: its import, and `running_scope`'s parameter.
 const HOST_FILE_CTX_NAMED: usize = 2;
-/// The one move's transaction: what it holds, where it is made, and the one way to the actor's state.
+/// The one move's transaction: what it holds, where it is made, and what stands before the actor's state.
 const TXN: &str = "HandlerTxn";
 const TXN_FIELDS: &str = "< > { ctx : & mut Ctx , scope : Result < RunningScope , MachineError > , now_ms : u64 , }";
 const TXN_HEADER: &str = "< > HandlerTxn < >";
@@ -269,7 +269,7 @@ const TXN_FNS: [(&str, &str); 2] = [
         "new",
         "let now_ms = Now :: sample ( ) . wall_ms ; let scope = running_scope ( ctx ) . map_err ( MachineError :: from ) ; Self { ctx , scope , now_ms }",
     ),
-    ("state", "self . scope . as_ref ( ) . map_err ( Clone :: clone ) ? ; Ok ( & mut * self . ctx )"),
+    ("handle", "self . scope . as_ref ( ) . map_err ( Clone :: clone )"),
 ];
 const SEAM_HEADER: &str = "Txn for HandlerTxn < >";
 /// What in the seam is no read or write of the actor's state, and the send, which goes through the handle by name.
@@ -282,10 +282,10 @@ const SEAM_APART: [(&str, &str); 3] = [
     ),
 ];
 /// How every other op of the seam starts.
-const THROUGH_THE_HANDLE: &str = "self . state ( ) ?";
+const THROUGH_THE_HANDLE: &str = "self . handle ( ) ? ;";
 /// An activation goes no further on a name the door refused, whatever its machine does with `start`.
 const ACTIVATE_STARTS: &str =
-    "let mut machine = M :: machine ( ) ; let mut txn = HandlerTxn :: new ( ctx ) ; txn . state ( ) . map_err ( | e | e . 0 ) ? ;";
+    "let mut machine = M :: machine ( ) ; let mut txn = HandlerTxn :: new ( ctx ) ; txn . handle ( ) . map_err ( | e | e . 0 ) ? ;";
 const HOST_ACTOR: &str = "< M : temper_kernel :: MakesMachine > Actor for Hosted < M >";
 const HOST_RUNTIME_IMPORT: &str = "use temperd_execution :: actor :: { Actor , Ctx , Timer } ;";
 const CTX_PARAMETER: [&str; 5] = ["ctx", ":", "&", "mut", "Ctx"];
@@ -1050,7 +1050,9 @@ fn real_path(source: &Source) -> Vec<String> {
     let of_txn = || functions.iter().filter(|function| function.header == TXN_HEADER);
     for (name, body) in TXN_FNS {
         if !of_txn().any(|function| function.name == name && function.body == body) {
-            broken.push(format!("{TXN}::{name} must be `{body}`, so that each move has its own handle and nothing but it leads to state"));
+            broken.push(format!(
+                "{TXN}::{name} must be `{body}`, so that each move has its own handle and a refused name reaches nothing"
+            ));
         }
     }
     if of_txn().count() != TXN_FNS.len() {
@@ -1064,9 +1066,10 @@ fn real_path(source: &Source) -> Vec<String> {
         match SEAM_APART.iter().find(|(name, _)| *name == function.name) {
             Some((_, body)) if function.body == *body => {}
             Some((name, body)) => broken.push(format!("the seam's {name} must be `{body}`, and is `{}`", function.body)),
-            None if function.body.starts_with(THROUGH_THE_HANDLE) && !function.body.contains("self . ctx") => {}
+            None if function.body.starts_with(THROUGH_THE_HANDLE) => {}
             None => broken.push(format!(
-                "the seam's {} must start `{THROUGH_THE_HANDLE}` and reach state no other way, and is `{}`",
+                "the seam's {} must start `{THROUGH_THE_HANDLE}`, so that no read or write goes round this move's handle, \
+                 and is `{}`",
                 function.name, function.body
             )),
         }
