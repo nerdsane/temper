@@ -1797,7 +1797,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     self.advance();
                     let mut arguments = Vec::new();
                     if !self.accept(TokenKind::RightParen) {
-                        arguments = self.method_arguments(&spine)?;
+                        arguments = self.method_arguments(spine.child())?;
                     }
                     ExprKind::MethodCall {
                         receiver: Box::new(left),
@@ -1866,22 +1866,26 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
     }
 
     /// A method call's arguments, up to the parenthesis that closes them, which is taken too.
-    fn method_arguments(&mut self, spine: &Below) -> Result<Vec<Expr<'text>>, ParseError>
+    fn method_arguments(&mut self, depth: DepthLeft) -> Result<Vec<Expr<'text>>, ParseError>
 /*@
         requires
             old(self).well(),
         ensures
             goes_on(*old(self), *final(self)),
         decreases
-            spine.levels(), 1nat,
+            depth.levels(), 0nat,
     @*/ {
+        let below = match depth.deeper() {
+            Ok(below) => below,
+            Err(reached) => return Err(self.too_deep(reached)),
+        };
         self.items_until(
             TokenKind::RightParen,
             false,
             |parser: &mut Self| -> Result<Expr<'text>, ParseError> /*@ named out @*/
             /*@ requires old(parser).well(), ensures goes_on(*old(parser), *final(parser)), @*/
             {
-                parser.expression(Binding::Any, false, spine.child())
+                parser.expression(Binding::Any, false, below.child())
             },
         )
     }

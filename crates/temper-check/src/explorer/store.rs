@@ -57,21 +57,24 @@ pub enum Inserted {
 pub(super) fn place_of(index: u32) -> usize /*@ named place @*/
 /*@ ensures index as int == place as int || place == usize::MAX, @*/
 {
-    match usize::try_from(index) {
-        Ok(place) => place,
-        Err(_) => usize::MAX,
-    }
+    usize::try_from(index).ok().unwrap_or(usize::MAX)
 }
 
 /*@ } @*/
 
+/*@ verus! { @*/
+
 /// `count` copies of a value, or the store's defect when memory can't hold them.
 pub(super) fn filled<T: Clone>(value: T, count: usize) -> Result<Vec<T>, Defect> {
     let mut made = Vec::new();
-    made.try_reserve_exact(count).map_err(|_| Defect::StoreFull)?;
+    if made.try_reserve_exact(count).is_err() {
+        return Err(Defect::StoreFull);
+    }
     made.resize(count, value);
     Ok(made)
 }
+
+/*@ } @*/
 
 /// A word at a time, as a program reads memory: a state is compared in full, so this need not be strong.
 fn hash_of(bytes: &[u8]) -> u32 {
@@ -129,15 +132,25 @@ impl StateStore {
         bytes_at(self.entries@, self.bytes@, at)
     }
 
-    /// Where its states are is in order.
+    /// Where its states are is in order, and an index can name each.
     pub closed spec fn well(&self) -> bool {
-        ends_in_order(self.entries@, self.bytes@)
+        &&& ends_in_order(self.entries@, self.bytes@)
+        &&& self.entries@.len() <= u32::MAX
     }
 
     /// It holds what that one held, and maybe more after it.
     pub open spec fn keeps(&self, before: StateStore) -> bool {
         &&& self.held() >= before.held()
         &&& forall|at: int| 0 <= at < before.held() ==> #[trigger] self.state_at(at) == before.state_at(at)
+    }
+
+    /// An index can name each state.
+    pub proof fn index_names_each(&self)
+        requires
+            self.well(),
+        ensures
+            self.held() <= u32::MAX,
+    {
     }
 }
 @*/
@@ -146,10 +159,7 @@ impl StateStore {
     /// How many states it holds.
     pub fn len(&self) -> u32 /*@ named count @*/
     /*@ ensures count == (if self.held() <= u32::MAX { self.held() as int } else { u32::MAX as int }), @*/ {
-        match u32::try_from(self.entries.len()) {
-            Ok(count) => count,
-            Err(_) => u32::MAX,
-        }
+        u32::try_from(self.entries.len()).ok().unwrap_or(u32::MAX)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -167,26 +177,11 @@ impl StateStore {
             return None;
         }
         let start = match place.checked_sub(1) {
-            Some(before) => match self.entries.get(before) {
-                Some(entry) => entry.end,
-                None => return None,
-            },
+            Some(before) => self.entries.get(before)?.end,
             None => 0,
         };
-        let end = match self.entries.get(place) {
-            Some(entry) => entry.end,
-            None => return None,
-        };
+        let end = self.entries.get(place)?.end;
         self.bytes.as_slice().get(start..end)
-    }
-
-    /// The state this one was first found from, and which offered move led here. A start state names
-    /// itself, with which start state it is.
-    pub fn came_from(&self, index: u32) -> Option<(u32, u32)> {
-        match self.entries.get(place_of(index)) {
-            Some(entry) => Some((entry.parent, entry.ordinal)),
-            None => None,
-        }
     }
 
     /// The state with these exact bytes, if it is here. A table of 1 or 2 slots can be full, with no empty
@@ -199,10 +194,7 @@ impl StateStore {
         let mask = self.table.len().saturating_sub(1);
         let mut place = place_of(tag) & mask;
         for _ in 0..self.table.len() {
-            let slot = match self.table.get(place) {
-                Some(slot) => slot,
-                None => return None,
-            };
+            let slot = self.table.get(place)?;
             if slot.index_plus_one == 0 {
                 return None;
             }
@@ -331,6 +323,42 @@ impl StateStore {
     }
 }
 
+impl StateStore {
+    /// Puts in a state unless a state with these exact bytes is here already.
+    pub fn insert(&mut self, bytes: &[u8], parent: Option<u32>, ordinal: u32) -> Inserted /*@ named inserted @*/
+    /*@
+        requires
+            old(self).well(),
+        ensures
+            final(self).well(),
+            final(self).keeps(*old(self)),
+            match inserted {
+                Inserted::New(index) => {
+                    &&& index == old(self).held()
+                    &&& final(self).held() == old(self).held() + 1
+                    &&& final(self).state_at(index as int) == bytes@
+                },
+                Inserted::Seen(index) => {
+                    &&& index < old(self).held()
+                    &&& final(self).held() == old(self).held()
+                    &&& final(self).state_at(index as int) == bytes@
+                },
+                Inserted::Full => final(self).held() == old(self).held(),
+            },
+    @*/ {
+        self.insert_tagged(&ByHash, bytes, parent, ordinal)
+    }
+
+    /// What this store holds, in bytes: the states, where each ends, and the table. The budget counts this,
+    /// and `Walk::stored_bytes` adds what else a search keeps.
+    pub fn stored_bytes(&self) -> u64 {
+        let entries = self.entries.len().saturating_mul(size_of::<Entry>());
+        let table = self.table.len().saturating_mul(size_of::<Slot>());
+        let bytes = self.bytes.len().saturating_add(entries).saturating_add(table);
+        u64::try_from(bytes).ok().unwrap_or(u64::MAX)
+    }
+}
+
 /// Do these hold the same bytes?
 fn same_bytes(one: &[u8], other: &[u8]) -> bool /*@ named same @*/
 /*@ ensures same ==> one@ == other@, @*/
@@ -353,10 +381,19 @@ fn same_bytes(one: &[u8], other: &[u8]) -> bool /*@ named same @*/
     true
 }
 
-/*@ } @*/
-
 /// What a store tags its states with: a hash, and where it goes in the table.
 struct ByHash;
+
+/*@ } @*/
+
+impl StateStore {
+    /// The state this one was first found from, and which offered move led here. A start state names
+    /// itself, with which start state it is.
+    pub fn came_from(&self, index: u32) -> Option<(u32, u32)> {
+        let entry = self.entries.get(place_of(index))?;
+        Some((entry.parent, entry.ordinal))
+    }
+}
 
 impl Tags for ByHash {
     fn tag_of(&self, bytes: &[u8]) -> u32 {
@@ -378,21 +415,5 @@ impl Tags for ByHash {
             }
         }
         Some(bigger)
-    }
-}
-
-impl StateStore {
-    /// Puts in a state unless a state with these exact bytes is here already.
-    pub fn insert(&mut self, bytes: &[u8], parent: Option<u32>, ordinal: u32) -> Inserted {
-        self.insert_tagged(&ByHash, bytes, parent, ordinal)
-    }
-
-    /// What this store holds, in bytes: the states, where each ends, and the table. The budget counts this,
-    /// and `Walk::stored_bytes` adds what else a search keeps.
-    pub fn stored_bytes(&self) -> u64 {
-        let entries = self.entries.len().saturating_mul(size_of::<Entry>());
-        let table = self.table.len().saturating_mul(size_of::<Slot>());
-        let bytes = self.bytes.len().saturating_add(entries).saturating_add(table);
-        u64::try_from(bytes).unwrap_or(u64::MAX)
     }
 }
