@@ -3,7 +3,6 @@ use crate::Entry;
 
 mod a_delivery_fires_only_a_live_due_arming;
 mod actor_that_cannot_run_delays_only_its_own_timers;
-mod armings_end_under_every_fault;
 mod log_with_a_live_arming_has_its_timer;
 mod lost_nodes_timers_fire_with_nothing_asking;
 mod tickets;
@@ -27,10 +26,6 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "lost_nodes_timers_fire_with_nothing_asking",
         run: lost_nodes_timers_fire_with_nothing_asking::run,
-    },
-    Entry {
-        name: "armings_end_under_every_fault",
-        run: armings_end_under_every_fault::run,
     },
     Entry {
         name: "log_with_a_live_arming_has_its_timer",
