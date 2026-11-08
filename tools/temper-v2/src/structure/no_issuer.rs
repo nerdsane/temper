@@ -22,7 +22,7 @@
 //! - no function named only for making, `new` and `fresh` included, is inside what says a credential or a
 //!   token, or hands back text or bytes inside an issuer, unless that is a record of one: `impl TokenService
 //!   { fn create() }` and `impl Issuer { fn encode() -> String }`, where `impl IssuerBinding { fn encode() ->
-//!   Vec<u8> }` holds what the kernel verifies against. A word that only can mean making, such as `start`
+//!   Vec<u8> }` holds what the kernel verifies against. A word that can mean something else, such as `start`
 //!   or `rotate`, counts when it hands back text, bytes or the type it sits in;
 //! - no function signs with an HMAC unless its name says it reads and it answers with no text or bytes, or
 //!   in the door says it signs what the door sends: checking a webhook needs one, and making a value with
@@ -301,7 +301,10 @@ const SIGNED_INTO_ONE: [&str; 5] = ["cert", "certificate", "certificates", "cert
 const HELD_CREDENTIALS: [(&[&str], &[&str]); 3] = [
     (&["access", "api", "secret"], &["key", "keys"]),
     (&["client"], &["secret", "secrets"]),
-    (&["access", "guest", "guests", "visitor", "visitors"], &["pass", "passes"]),
+    (
+        &["access", "guest", "guests", "visitor", "visitors"],
+        &["pass", "passes"],
+    ),
 ];
 /// What a type's name says before `Issuer` when it is the kernel's own issuer, the words for a
 /// credential aside. `PlatformIssuer` and `TenantIssuer` name what the kernel verifies against.
@@ -948,9 +951,8 @@ fn signs_with_hmac(words: &[String]) -> bool {
 /// vault, for another service to check, and issues nothing of this cluster's. `sign_claims` and
 /// `sign_session` name what a caller presents, which the door never signs.
 fn signs_a_call(words: &[String]) -> bool {
-    let is_made_of_one = |word: &String| {
-        LIKE_CREDENTIALS.contains(&word.as_str()) && !DOOR_SIGNS_WITH.contains(&word.as_str())
-    };
+    let is_made_of_one =
+        |word: &String| LIKE_CREDENTIALS.contains(&word.as_str()) && !DOOR_SIGNS_WITH.contains(&word.as_str());
     let names_what_is_issued = says_a_credential(words)
         || any_of(words, &TOKENS)
         || any_of(words, &ISSUER_WORDS)
@@ -1260,9 +1262,11 @@ fn names_that_issue(
     for function in functions(tokens, place) {
         let called_at_boot = boot_calls.iter().any(|call| function.is_called_by(call));
         // The door may sign what it sends. A key's bytes, or a new key at boot, count there as anywhere.
-        let why = function
-            .holds_or_makes_a_key(called_at_boot)
-            .or_else(|| (!may_sign(&function.said_around())).then(|| function.breaks()).flatten());
+        let why = function.holds_or_makes_a_key(called_at_boot).or_else(|| {
+            (!may_sign(&function.said_around()))
+                .then(|| function.breaks())
+                .flatten()
+        });
         if let Some(why) = why {
             found.entry(function.name).or_insert(why);
         }
@@ -1410,7 +1414,9 @@ impl Function {
             .split(|word| word == "of" || word == "from")
             .next()
             .unwrap_or_default();
-        let hands_back_text = handed_back.iter().any(|returned| OWNED_TEXT.contains(&returned.as_str()));
+        let hands_back_text = handed_back
+            .iter()
+            .any(|returned| OWNED_TEXT.contains(&returned.as_str()));
         // `create_session() -> String`, `operator_login() -> Result<String, _>` and `encode_claims() ->
         // String`: `login_name` says something else.
         let says_what_is_presented = says_a_credential(said_of_what_is_back)
@@ -1418,10 +1424,7 @@ impl Function {
             || says_it_signs_in(said_of_what_is_back)
             || says_signed_in(said_of_what_is_back)
             || makes_what_is_presented(said_of_what_is_back);
-        if says_what_is_presented
-            && !is_about_a_link_value(said_of_what_is_back)
-            && hands_back_text
-            && !is_a_conversion
+        if says_what_is_presented && !is_about_a_link_value(said_of_what_is_back) && hands_back_text && !is_a_conversion
         {
             return Some(
                 "hands back a credential as text or bytes: a verifier answers with a typed principal or a bool, \
@@ -1543,7 +1546,10 @@ fn type_parameters(tokens: &[String], open: usize) -> Vec<String> {
                     break;
                 }
             }
-            name if depth == 1 && matches!(tokens[i - 1].as_str(), "<" | ",") && name.starts_with(char::is_uppercase) => {
+            name if depth == 1
+                && matches!(tokens[i - 1].as_str(), "<" | ",")
+                && name.starts_with(char::is_uppercase) =>
+            {
                 found.push(name.to_string());
             }
             _ => {}
@@ -1634,7 +1640,11 @@ fn returned_names(tokens: &[String], start: usize, this_type: Option<&String>) -
             }
             _ if !past_arrow || !is_name(token) || is_borrowed(tokens, i) => {}
             name => {
-                let name = if name == "Self" { this_type.cloned() } else { Some(name.to_string()) };
+                let name = if name == "Self" {
+                    this_type.cloned()
+                } else {
+                    Some(name.to_string())
+                };
                 if refused_within.is_none() {
                     answers.extend(name.clone());
                 }
@@ -1780,7 +1790,8 @@ fn body_names(body: &[String], type_parameters: &[String]) -> (Vec<String>, Vec<
                 "." if on != "self" => calls.push(call(None, true)),
                 "::" if stands_on(body, i - 1).is_some_and(is_any_type) => calls.push(call(None, false)),
                 "::" if on == ">" => {
-                    // `Vec::<u8>::new` is on `Vec`, and `<MoveMachine as Makes>::new` on `MoveMachine`.
+                    // `Vec::<u8>::new` is on `Vec`, and `<MoveMachine as Makes>::new` on `MoveMachine`, or a
+                    // trait's, which counts as a value's does.
                     let open = angle_opens(body, i - 2).unwrap_or(0);
                     let of_type = if before(open, 1) == "::" {
                         before(open, 2)
@@ -1789,9 +1800,8 @@ fn body_names(body: &[String], type_parameters: &[String]) -> (Vec<String>, Vec<
                     };
                     if of_type.starts_with(char::is_uppercase) {
                         calls.push(call(Some(of_type.to_string()), false));
-                    } else {
-                        calls.push(call(None, true));
                     }
+                    calls.push(call(None, true));
                 }
                 "::" if on.starts_with(char::is_uppercase) => calls.push(call(Some(on.to_string()), false)),
                 _ => calls.push(call(None, false)),
