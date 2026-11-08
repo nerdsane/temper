@@ -83,6 +83,13 @@ pub fn plan_restore(listed: &[Name]) -> Option<Plan> {
         run.push(*file);
     }
     let start = run.iter().rposition(|f| f.snapshot).unwrap_or(0);
+    let cached = listed.iter().filter(|n| n.snapshot).max_by_key(|n| n.txid).copied();
+    if let Some(cached) = cached.filter(|cached| run.get(start).is_some_and(|f| cached.txid > f.txid)) {
+        return Some(Plan {
+            epoch,
+            objects: vec![cached],
+        });
+    }
     Some(Plan {
         epoch,
         objects: run.get(start..).unwrap_or(&[]).to_vec(),
