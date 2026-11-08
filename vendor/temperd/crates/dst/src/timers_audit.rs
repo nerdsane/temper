@@ -4,6 +4,7 @@
 //! Most rules follow a property in `models/timer_firing.qnt` or `models/timer_entries.qnt`.
 use super::exec::{Op, TimerPayload};
 use super::replay::{self, TimerImage};
+use temperd_execution::actor::Actor;
 use super::{Activation, BTreeMap, BTreeSet, Cluster, IoId, Operation, Response};
 use temperd_ownership::actor_segment;
 use temperd_storage::db::TimerRow;
@@ -189,7 +190,7 @@ impl TimerAudit {
     }
 }
 
-impl Cluster {
+impl<A: Actor> Cluster<A> {
     /// Run every rule that one applied bucket request can break.
     pub(super) fn timers_applied(
         &mut self,

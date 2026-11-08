@@ -57,7 +57,7 @@ pub fn check_restore_choices(data: &str) -> Result<usize> {
 
 // ---- What the two drivers have in common ----
 
-impl Cluster {
+impl<A: temperd_execution::actor::Actor> Cluster<A> {
     pub(super) fn is_current(&self, id: IoId) -> bool {
         self.nodes
             .get(&id.process().node)
@@ -74,6 +74,9 @@ impl Cluster {
                 .get(&id.process().node)
                 .is_some_and(|h| h.node.storage().request_owner(req).is_some())
     }
+}
+
+impl Cluster {
     /// The ownership request this node's running process has outstanding, if any.
     fn core_flight(&self, n: u64, wanted: impl Fn(&Flight) -> bool) -> Option<IoId> {
         self.io

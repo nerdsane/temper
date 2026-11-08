@@ -9,6 +9,7 @@
 //! `models/messaging_observations.qnt` lists what else a journal cannot express.
 use super::exec::{self, ExecTuning, JobKind, Op};
 use super::messaging::MessagingTuning;
+use temperd_execution::actor::Actor;
 use super::{Cluster, Schedule, Step, Tuning};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -181,7 +182,7 @@ impl MessagingJournal {
             .find(|(_, s)| **s == sequence)
             .map(|(m, _)| *m)
     }
-    fn views(&self, c: &Cluster) -> BTreeMap<u64, SendView> {
+    fn views<A: Actor>(&self, c: &Cluster<A>) -> BTreeMap<u64, SendView> {
         let Some(core) = c
             .nodes
             .get(&SENDER)
@@ -195,12 +196,12 @@ impl MessagingJournal {
             .filter_map(|(m, s)| Some((*m, core.send_view(*s)?)))
             .collect()
     }
-    pub(super) fn record_step(&mut self, c: &mut Cluster, step: &Step) -> Result {
+    pub(super) fn record_step<A: Actor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
         self.steps = c.trace.len() + 1;
         self.run_step(c, step)
             .map_err(|e| format!("step {} {step:?}: {e}", self.steps))
     }
-    fn run_step(&mut self, c: &mut Cluster, step: &Step) -> Result {
+    fn run_step<A: Actor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
         let before = self.views(c);
         let answered = match step {
             Step::NetAnswer(stream) => c.net.answers.get(stream).cloned(),
@@ -286,7 +287,7 @@ impl MessagingJournal {
             }
         }
     }
-    fn before_step(&mut self, c: &Cluster, step: &Step) {
+    fn before_step<A: Actor>(&mut self, c: &Cluster<A>, step: &Step) {
         match step {
             Step::Send {
                 node: SENDER,
@@ -474,9 +475,9 @@ impl MessagingJournal {
             _ => {}
         }
     }
-    fn read_log(
+    fn read_log<A: Actor>(
         &mut self,
-        c: &Cluster,
+        c: &Cluster<A>,
         log: &[(u64, Output)],
         after: &BTreeMap<u64, SendView>,
     ) -> Result {
@@ -638,7 +639,7 @@ impl MessagingJournal {
         );
     }
     /// A node decided this message never runs here.
-    fn refused(&mut self, c: &Cluster, m: u64, a: u64, reason: &RefuseReason) -> Result {
+    fn refused<A: Actor>(&mut self, c: &Cluster<A>, m: u64, a: u64, reason: &RefuseReason) -> Result {
         let fate = self.arrivals.get(&(m, a)).map(|x| x.fate);
         if let Some(x) = self.arrivals.get_mut(&(m, a)) {
             x.fate = Fate::Told;
@@ -677,7 +678,7 @@ impl MessagingJournal {
     }
     /// The record's epoch rose and no load came of it: Rust claims before a hook fails, and the
     /// model does not. The record still names the node, which is an eviction after a claim.
-    fn claim_without_a_holder(&mut self, c: &Cluster) {
+    fn claim_without_a_holder<A: Actor>(&mut self, c: &Cluster<A>) {
         let (n, epoch) = c.record_now(ACTOR);
         if epoch > self.told_epoch {
             self.told_epoch = epoch;
@@ -713,9 +714,9 @@ impl MessagingJournal {
                 .map(|(key, _)| *key)
         })
     }
-    fn gave_up(
+    fn gave_up<A: Actor>(
         &mut self,
-        c: &Cluster,
+        c: &Cluster<A>,
         node: u64,
         result: GiveUpResult,
         after: &BTreeMap<u64, SendView>,
@@ -954,13 +955,13 @@ impl MessagingJournal {
     }
     /// What each node's Execution shows now.
     /// A lease that has run out, read the way any other node reads it.
-    fn lease_gone(c: &Cluster, node: u64) -> bool {
+    fn lease_gone<A: Actor>(c: &Cluster<A>, node: u64) -> bool {
         let now = c.nodes.get(&SENDER).map_or(0, |h| h.now().wall_ms);
         c.bucket
             .peek::<Lease>(&lease_key(node))
             .is_none_or(|lease| lease.expires_ms <= now)
     }
-    fn leases_ran_out(&mut self, c: &Cluster) {
+    fn leases_ran_out<A: Actor>(&mut self, c: &Cluster<A>) {
         let lapsing: Vec<u64> = self.lapsing.iter().copied().collect();
         for n in lapsing {
             if Self::lease_gone(c, n) {
@@ -993,7 +994,7 @@ impl MessagingJournal {
             }
         }
     }
-    fn look_at_nodes(&mut self, c: &Cluster) {
+    fn look_at_nodes<A: Actor>(&mut self, c: &Cluster<A>) {
         self.leases_ran_out(c);
         let (holder, epoch) = c.record_now(ACTOR);
         if epoch > self.told_epoch
@@ -1110,7 +1111,7 @@ fn why_of(reason: &RefuseReason) -> (&'static str, u64) {
     }
 }
 
-impl Cluster {
+impl<A: Actor> Cluster<A> {
     /// The record as it stands in the bucket: the node it names, and its epoch.
     #[must_use]
     pub fn record_now(&self, actor: &str) -> (u64, u64) {

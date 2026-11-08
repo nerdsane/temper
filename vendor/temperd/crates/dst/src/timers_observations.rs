@@ -5,6 +5,7 @@
 //!
 //! The tours at the bottom only choose what happens next. They read nothing of the models.
 use super::exec::{ExecTuning, Op};
+use temperd_execution::actor::Actor;
 use super::{BTreeMap, BTreeSet, Cluster, IoId, Operation, Response, Schedule, Step, Tuning, owns};
 use serde::Serialize;
 use temperd_ownership::{Owner, OwnerLookup, owner_key};
@@ -112,7 +113,7 @@ impl TimerJournal {
     }
 }
 
-impl Cluster {
+impl<A: Actor> Cluster<A> {
     /// Begin recording. Call on a fresh cluster.
     pub fn record_timer_journal(&mut self, kind: JournalKind) {
         self.timer_journal = Some(TimerJournal::new(kind));

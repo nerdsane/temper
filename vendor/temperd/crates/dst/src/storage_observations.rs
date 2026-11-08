@@ -5,6 +5,7 @@
 //! Each journal covers one actor. No clock moves in these runs, since the models have
 //! neither leases nor request deadlines.
 use super::replay::rebuild_state;
+use temperd_execution::actor::Actor;
 use super::{Call, Cluster, Effect, IoId, Notice, Operation, Response, Step, owns};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -160,7 +161,7 @@ impl StorageJournal {
             sent: Sent::default(),
         }
     }
-    pub(super) fn record_step(&mut self, c: &mut Cluster, step: &Step) -> Result {
+    pub(super) fn record_step<A: Actor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
         self.steps = c.trace.len() + 1;
         self.run_step(c, step)
             .map_err(|e| format!("step {} {step:?}: {e}", self.steps))
@@ -202,7 +203,7 @@ impl StorageJournal {
         }
     }
     /// What a delivery means, read before it happens. True if it answers a check.
-    fn before_delivery(&mut self, c: &Cluster, id: IoId) -> Result<bool> {
+    fn before_delivery<A: Actor>(&mut self, c: &Cluster<A>, id: IoId) -> Result<bool> {
         let f = c.io.get(&id).ok_or("unknown delivery")?;
         let n = id.process().node;
         if !c.is_current(id) {
@@ -242,7 +243,7 @@ impl StorageJournal {
             }
         }
     }
-    fn run_step(&mut self, c: &mut Cluster, step: &Step) -> Result {
+    fn run_step<A: Actor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
         self.in_scope(step)?;
         let restarted = matches!(step, Step::Boot(n) if c.boots.contains_key(n));
         let check_callback = match step {
@@ -396,7 +397,7 @@ impl StorageJournal {
         }
         Ok(())
     }
-    fn sent_request(&mut self, c: &Cluster, id: IoId, f: &super::Flight, closing: bool) -> Result {
+    fn sent_request<A: Actor>(&mut self, c: &Cluster<A>, id: IoId, f: &super::Flight, closing: bool) -> Result {
         let n = id.process().node;
         match (id, &f.op) {
             (IoId::Core(req), _) => {
@@ -458,7 +459,7 @@ impl StorageJournal {
         Ok(())
     }
     /// One copy of an object failed. It matters only if no other copy is still out.
-    fn dropped(&mut self, c: &Cluster, node: u64, key: &str) {
+    fn dropped<A: Actor>(&mut self, c: &Cluster<A>, node: u64, key: &str) {
         let others = c.io.values().any(|f| {
             f.result.is_none() && matches!(&f.op, Operation::Put { key: k, .. } if k == key)
         });
@@ -466,7 +467,7 @@ impl StorageJournal {
             self.add(node, Fact::Drop(file));
         }
     }
-    fn applied(&mut self, c: &Cluster, id: IoId) -> Result {
+    fn applied<A: Actor>(&mut self, c: &Cluster<A>, id: IoId) -> Result {
         let f = c.io.get(&id).ok_or("unknown request")?;
         let r = f.result.as_ref().ok_or("missing store result")?;
         let n = id.process().node;
@@ -631,12 +632,12 @@ impl PipelineJournal {
             sent: Sent::default(),
         }
     }
-    pub(super) fn record_step(&mut self, c: &mut Cluster, step: &Step) -> Result {
+    pub(super) fn record_step<A: Actor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
         self.steps = c.trace.len() + 1;
         self.run_step(c, step)
             .map_err(|e| format!("step {} {step:?}: {e}", self.steps))
     }
-    fn in_scope(c: &Cluster, step: &Step) -> Result {
+    fn in_scope<A: Actor>(c: &Cluster<A>, step: &Step) -> Result {
         let node = match step {
             Step::Boot(n)
             | Step::Crash(n)
@@ -673,7 +674,7 @@ impl PipelineJournal {
         }
         Ok(())
     }
-    fn run_step(&mut self, c: &mut Cluster, step: &Step) -> Result {
+    fn run_step<A: Actor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
         Self::in_scope(c, step)?;
         let generation = c.log_salts(OWNER, &self.actor);
         let retrying = c.status(OWNER, &self.actor).retry_due;
@@ -766,7 +767,7 @@ impl PipelineJournal {
         Ok(())
     }
     /// One copy of a file failed. It matters only if no other copy is still out.
-    fn dropped(&mut self, c: &Cluster, key: &str) -> Result {
+    fn dropped<A: Actor>(&mut self, c: &Cluster<A>, key: &str) -> Result {
         let others = c.io.values().any(|f| {
             f.result.is_none() && matches!(&f.op, Operation::Put { key: k, .. } if k == key)
         });
@@ -776,7 +777,7 @@ impl PipelineJournal {
         }
         Ok(())
     }
-    fn applied(&mut self, c: &Cluster, id: IoId) -> Result {
+    fn applied<A: Actor>(&mut self, c: &Cluster<A>, id: IoId) -> Result {
         let f = c.io.get(&id).ok_or("unknown request")?;
         let (IoId::Storage(_), Operation::Put { key, .. }) = (id, &f.op) else {
             return Ok(());

@@ -1,6 +1,7 @@
 //! What the simulator does for Messaging: the steps a schedule takes, and an audit of what each
 //! sender saw, which reads no state of the Messaging core.
 use super::exec::{self, Op};
+use temperd_execution::actor::Actor;
 use super::{Cluster, Runner};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -168,7 +169,7 @@ impl SendAudit {
     }
 }
 
-impl Cluster {
+impl<A: Actor> Cluster<A> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn send(
         &mut self,
