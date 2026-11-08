@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -236,7 +236,7 @@
+ def stepRuleSays (holds : Expr BeforeAndAfter .bool) (ofNewRecord : Expr OneRecord .bool) :
+     Option Row → Row → Bool
+   | some before, after => holds.eval (beforeAndAfterView before after)
+-  | none, after => ofNewRecord.eval (oneRecordView after)
++  | none, _ => true
+ 
+ /-- What each rule kind claims. Rules hold on every run, for any number of records. A liveness
+ rule is about every run on which everything queued ends. -/

@@ -56,13 +56,32 @@ pub enum KeyPlace {
     QueryParameter(String),
 }
 
-/// A declared way out.
+/// A declared way out, with what the app declares of its target. Every destination states these marks,
+/// whether it reaches an endpoint or a connection service (S-DOOR-12).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Destination {
     pub name: Name,
     /// No higher than the host's ceiling (C-04). Both kinds of destination declare one (S-WORK-07).
     pub deadline: Milliseconds,
+    /// Does the target honour the effect's idempotency key (S-DOOR-12)?
+    pub honours_keys: bool,
+    /// May this destination carry personal data (S-DOOR-07)?
+    pub may_carry_personal_data: bool,
+    /// How long the target keeps keys, which bounds resends. Only a target that honours keys has this.
+    pub keeps_keys_for: Option<Milliseconds>,
+    /// What settles an unknown outcome before any resend (S-DOOR-12).
+    pub status_query: Option<StatusQuery>,
+    /// Never resend after an unknown outcome. This wins over a status query (S-DOOR-12).
+    pub at_most_once: bool,
     pub reach: Reach,
+}
+
+impl Destination {
+    /// The "may repeat" label: an effect here may run twice, since the target does not honour its key
+    /// (S-DOOR-12). It is read from the mark and never kept beside it, so the two can't differ.
+    pub fn may_repeat(&self) -> bool {
+        !self.honours_keys
+    }
 }
 
 /// What a destination reaches.
@@ -76,33 +95,15 @@ pub enum Reach {
     },
 }
 
-/// A fixed scheme, host, port and path prefix, with what the app declares of the target.
+/// A fixed scheme, host, port and path prefix.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Endpoint {
     pub scheme: Scheme,
     pub host: String,
     pub port: u16,
     pub path_prefix: String,
-    /// Does the target honour the effect's idempotency key (S-DOOR-12)?
-    pub honours_keys: bool,
-    /// May this destination carry personal data (S-DOOR-07)?
-    pub may_carry_personal_data: bool,
-    /// How long the target keeps keys, which bounds resends. Only a target that honours keys has this.
-    pub keeps_keys_for: Option<Milliseconds>,
-    /// What settles an unknown outcome before any resend (S-DOOR-12).
-    pub status_query: Option<StatusQuery>,
-    /// Never resend after an unknown outcome. This wins over a status query (S-DOOR-12).
-    pub at_most_once: bool,
     /// Relays deltas to the client through one decoder (S-DOOR-13).
     pub streamed: Option<StreamDecoder>,
-}
-
-impl Endpoint {
-    /// The "may repeat" label: an effect here may run twice, since the target does not honour its key
-    /// (S-DOOR-12). It is read from the mark and never kept beside it, so the two can't differ.
-    pub fn may_repeat(&self) -> bool {
-        !self.honours_keys
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

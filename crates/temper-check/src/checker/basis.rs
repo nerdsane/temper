@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::table::CheckerId;
-use super::verdict::{Facts, RefusedAs, Verdict, verdict_of};
+use super::verdict::{Exploration, Facts, RefusedAs, Verdict, verdict_of};
 
 /// What the kernel's proofs, and so every proven verdict, rest on (C-12).
 pub const TRUSTED_BASE: [&str; 11] = [
@@ -82,32 +82,58 @@ impl Basis {
 }
 
 /// A verdict as admission gives it. There is no other way to have one with a basis, and no field for a
-/// warning.
+/// warning. Its verdict is not held: `verdict_of`, which Verus proves, works it out from its facts each
+/// time it is asked, so nothing here can say more than those facts allow.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Issued {
-    pub verdict: Verdict,
-    pub facts: Facts,
-    pub basis: Basis,
-    /// The run that shows it false, as the explorer printed it, when there is one.
-    pub run: Option<String>,
-    /// What would fix a refusal.
-    pub suggested_fix: Option<&'static str>,
+    facts: Facts,
+    basis: Basis,
+    run: Option<String>,
 }
 
-/// Decides a rule's verdict and carries what it rests on.
-pub fn issue(facts: Facts, basis: Basis, run: Option<String>) -> Issued {
-    let verdict = verdict_of(&facts);
-    Issued {
-        verdict,
-        suggested_fix: suggested_fix(verdict),
-        facts,
-        basis,
-        run,
+impl Issued {
+    /// The one verdict its facts allow.
+    pub fn verdict(&self) -> Verdict {
+        verdict_of(&self.facts)
+    }
+
+    /// All that decided it.
+    pub fn facts(&self) -> &Facts {
+        &self.facts
+    }
+
+    /// What it rests on.
+    pub fn basis(&self) -> &Basis {
+        &self.basis
+    }
+
+    /// The run that shows the rule false, as the explorer printed it, when the verdict says so.
+    pub fn run(&self) -> Option<&str> {
+        self.run.as_deref()
+    }
+
+    /// What would fix a refusal.
+    pub fn suggested_fix(&self) -> Option<&'static str> {
+        suggested_fix(self.verdict())
     }
 }
 
+/// A run was handed in with facts that say the explorer found none, or the other way round. A refusal as
+/// false comes with its run and no other verdict has one, so this is a fault in what called `issue`, and
+/// no verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunDoesNotFit;
+
+/// A rule's verdict, with what it rests on.
+pub fn issue(facts: Facts, basis: Basis, run: Option<String>) -> Result<Issued, RunDoesNotFit> {
+    if matches!(facts.exploration, Exploration::FoundARun) != run.is_some() {
+        return Err(RunDoesNotFit);
+    }
+    Ok(Issued { facts, basis, run })
+}
+
 /// What would fix a refusal of each kind.
-pub fn suggested_fix(verdict: Verdict) -> Option<&'static str> {
+fn suggested_fix(verdict: Verdict) -> Option<&'static str> {
     match verdict {
         Verdict::Proven | Verdict::RuntimeEnforced => None,
         Verdict::Rejected(RefusedAs::False) => {

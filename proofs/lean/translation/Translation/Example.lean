@@ -60,17 +60,17 @@ theorem without_its_helper_the_rule_has_an_invalid_question :
 def amountNeverChanges : Expr BeforeAndAfter .bool :=
   .equal (.read .before amount) (.read .after amount)
 
-def amountRule : Rule := .stepRule "Invoice" amountNeverChanges
+/-- A first move has no amount before it to compare, so it answers `amountIsPositive` instead. -/
+def amountRule : Rule := .stepRule "Invoice" amountNeverChanges amountIsPositive
 
 theorem amount_rule_questions_are_valid :
-    ∀ question ∈ stepRuleQuestions billing "Invoice" amountNeverChanges, question.Valid := by
-  have onExisting : (actionsOn billing "Invoice").filter (·.startsOnExisting) =
-      [payInvoice, expireInvoice] := rfl
-  simp only [stepRuleQuestions, onExisting, List.map_cons, List.map_nil, List.mem_cons,
+    ∀ question ∈ stepRuleQuestions billing "Invoice" amountNeverChanges amountIsPositive,
+      question.Valid := by
+  simp only [stepRuleQuestions, invoice_actions, List.map_cons, List.map_nil, List.mem_cons,
     List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
-  refine ⟨?_, ?_⟩ <;> the_answer_is_valid [amountNeverChanges]
+  refine ⟨?_, ?_, ?_⟩ <;> the_answer_is_valid [amountNeverChanges, amountIsPositive]
 
-/-- No move on an invoice changes its amount. -/
+/-- An invoice starts with a positive amount, and no later move on it changes that amount. -/
 theorem amount_never_changes : amountRule.HoldsOnEveryRun billing :=
   valid_questions_mean_the_rule_holds billing amountRule _ rfl amount_rule_questions_are_valid
 
@@ -121,7 +121,8 @@ theorem settles_rule_questions_are_valid :
   simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> the_answer_is_valid [isOpen, isSettled]
 
-/-- Every open invoice settles on every fair run, whatever people do or do not do. -/
+/-- Every open invoice settles on every run on which everything queued ends, whatever people do or
+do not do. -/
 theorem every_open_invoice_settles : settlesRule.HoldsOnEveryRun billing :=
   valid_questions_mean_the_rule_holds billing settlesRule _ rfl
     (settles_rule_questions_are_valid _ rfl)

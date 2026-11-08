@@ -44,6 +44,13 @@ impl Name {
     }
 }
 
+/// A name reads the same as the text it was parsed from.
+impl PartialEq<str> for Name {
+    fn eq(&self, text: &str) -> bool {
+        self.0 == text
+    }
+}
+
 /// An id no code reads into: it can be stored, compared for equality and sent, and nothing else.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OpaqueId(String);

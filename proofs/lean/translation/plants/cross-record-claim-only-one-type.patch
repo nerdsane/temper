@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -248,7 +248,7 @@
+     ∀ run n leftId rightId left right,
+       (worldAt app run n).records leftType leftId = some left →
+       (worldAt app run n).records rightType rightId = some right →
+-      ¬(leftType = rightType ∧ leftId = rightId) →
++      leftType = rightType → ¬(leftType = rightType ∧ leftId = rightId) →
+       holds.eval (twoRecordsView left right) = true
+   | .stepRule recordType holds ofNewRecord =>
+     ∀ run n move view,

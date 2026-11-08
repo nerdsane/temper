@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -183,7 +183,7 @@
+       if isDue queued context then
+         match app.actionNamed queued.action with
+         | some action =>
+-          some ⟨action, queued.target, if queued.answeredOutside then answer else queued.input,
++          some ⟨action, queued.target, queued.input,
+             context⟩
+         | none => none
+       else none

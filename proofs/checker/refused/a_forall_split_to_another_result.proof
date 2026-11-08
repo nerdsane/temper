@@ -1,0 +1,11 @@
+; `quant-miniscope-and`: the right side must be the forall of each item.
+(proves @this)
+(step @e quant-miniscope-and () ((= (forall ((x Int)) (and true true)) false)))
+(step @u quant-unused-vars () ((= (forall ((x Int)) (and true true)) (and true true))))
+(step @su symm (@u) ())
+(step @c trans (@su @e) ())
+(step @v evaluate () ((and true true)))
+(step @sv symm (@v) ())
+(step @tf trans (@sv @c) ())
+(step @n distinct_values () (true false))
+(step @done contra (@tf @n) () false)
