@@ -25,25 +25,25 @@ const BLOB_BYTES: usize = 5_000;
 const SPILL_BYTES: usize = 512 << 10;
 
 fn log_key(position: usize) -> Vec<u8> {
-    format!("log/{position:016}").into_bytes()
+    format!("test-actor/log/{position:016}").into_bytes()
 }
 /// A firing of this setting got as far as doing its work.
 #[must_use]
 pub fn fired_key(setting: u64) -> Vec<u8> {
-    format!("timer/fired/{setting:016}").into_bytes()
+    format!("test-actor/timer/fired/{setting:016}").into_bytes()
 }
 /// A failing firing of this setting wrote this, and its rollback must undo it.
 #[must_use]
 pub fn undone_key(setting: u64) -> Vec<u8> {
-    format!("timer/undone/{setting:016}").into_bytes()
+    format!("test-actor/timer/undone/{setting:016}").into_bytes()
 }
 /// This setting was cancelled or replaced.
 #[must_use]
 pub fn ended_key(setting: u64) -> Vec<u8> {
-    format!("timer/ended/{setting:016}").into_bytes()
+    format!("test-actor/timer/ended/{setting:016}").into_bytes()
 }
 fn blob_key(id: u64) -> Vec<u8> {
-    format!("blob/{id:016}").into_bytes()
+    format!("test-actor/blob/{id:016}").into_bytes()
 }
 fn id_of(value: &[u8]) -> Result<u64> {
     Ok(u64::from_be_bytes(
@@ -75,7 +75,7 @@ pub fn write_log(txn: &mut Txn<'_>, id: u64) -> Result<Vec<u64>> {
 }
 /// The test actor's log, as a handler sees it.
 pub fn read_log(txn: &mut Txn<'_>) -> Result<Vec<u64>> {
-    txn.list(b"log/")?
+    txn.list(b"test-actor/log/")?
         .iter()
         .map(|(_, value)| id_of(value))
         .collect()
@@ -88,10 +88,10 @@ pub fn spill(txn: &mut Txn<'_>, id: u64) -> Result<()> {
 }
 /// Both of the test actor's tables, as a handler sees them.
 pub fn read_state(txn: &mut Txn<'_>) -> Result<ActorState> {
-    let blobs = txn.list(b"blob/")?;
+    let blobs = txn.list(b"test-actor/blob/")?;
     let ids = blobs.iter().map(|(key, _)| {
         let id = key
-            .strip_prefix(b"blob/")
+            .strip_prefix(b"test-actor/blob/")
             .and_then(|id| std::str::from_utf8(id).ok());
         id.and_then(digits)
             .ok_or_else(|| "a blob row has a bad key".to_owned())
@@ -522,7 +522,7 @@ pub fn read_timers(mut image: Vec<u8>) -> Result<TimerImage> {
     }
     drop(rows);
     let mut kv = c
-        .prepare("SELECT key FROM _temperd_kv WHERE key >= CAST('timer/' AS BLOB) ORDER BY key")
+        .prepare("SELECT key FROM _temperd_kv WHERE key >= CAST('test-actor/timer/' AS BLOB) ORDER BY key")
         .map_err(text)?;
     let keys = kv.query_map([], |r| r.get::<_, Vec<u8>>(0)).map_err(text)?;
     for key in keys {
@@ -530,7 +530,7 @@ pub fn read_timers(mut image: Vec<u8>) -> Result<TimerImage> {
         let Ok(key) = std::str::from_utf8(&key) else {
             continue;
         };
-        let Some(rest) = key.strip_prefix("timer/") else {
+        let Some(rest) = key.strip_prefix("test-actor/timer/") else {
             break;
         };
         let Some((kind, setting)) = rest.split_once('/') else {
@@ -593,9 +593,9 @@ fn read_image_at(mut image: Vec<u8>) -> Result<(ActorState, u64)> {
         .map_err(text)?;
     for row in rows {
         let (key, value) = row.map_err(text)?;
-        if key.starts_with(b"log/") {
+        if key.starts_with(b"test-actor/log/") {
             state.log.push(id_of(&value)?);
-        } else if let Some(id) = key.strip_prefix(b"blob/") {
+        } else if let Some(id) = key.strip_prefix(b"test-actor/blob/") {
             let id = std::str::from_utf8(id).ok().and_then(digits);
             state.blobs.insert(id.ok_or("a blob row has a bad key")?);
         }
