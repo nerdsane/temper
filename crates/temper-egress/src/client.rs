@@ -28,12 +28,21 @@ pub use target::{ParseRefused, Scheme, Target};
 mod target {
     use core::net::{Ipv4Addr, Ipv6Addr};
 
-    /// What a request speaks on the wire. Each one's discriminant is the port it uses when a target names
-    /// none.
+    /// What a request speaks on the wire.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Scheme {
-        Http = 80,
-        Https = 443,
+        Http,
+        Https,
+    }
+
+    impl Scheme {
+        /// The port it uses when a target names none, as a target would name it.
+        fn default_port(self) -> Result<u16, ParseRefused> {
+            checked_port(match self {
+                Self::Http => "80",
+                Self::Https => "443",
+            })
+        }
     }
 
     /// A destination that passed the one parse. It does not print, since a query can hold what a caller
@@ -87,7 +96,7 @@ mod target {
             }
             let (host, port) = split_authority(authority)?;
             let host = checked_host(host)?;
-            let port = port.map_or(Ok(scheme as u16), checked_port)?;
+            let port = port.map_or_else(|| scheme.default_port(), checked_port)?;
             let path_and_query = if tail.starts_with('/') {
                 tail.to_string()
             } else {
@@ -126,7 +135,7 @@ mod target {
             } else {
                 self.host.clone()
             };
-            if self.port == self.scheme as u16 {
+            if self.scheme.default_port() == Ok(self.port) {
                 host
             } else {
                 format!("{host}:{}", self.port)
@@ -516,12 +525,18 @@ async fn read_reply(stream: Box<dyn Stream>, method: Method, bounds: Bounds) -> 
     loop {
         let status = status_of(&incoming.line().await?)?;
         let headers = incoming.headers().await?;
-        // A status is a class and a detail. Class 1 is interim, and its detail 1 is a switch of protocol.
-        match (status / 100, status % 100) {
-            (1, 1) => return Err(malformed("a switch of protocol no request asked for")),
-            (1, _) => {}
+        match status {
+            101 => return Err(malformed("a switch of protocol no request asked for")),
+            interim if interim / 100 == 1 => {}
+            204 | 304 => {
+                return Ok(Reply {
+                    status,
+                    headers,
+                    body: Vec::new(),
+                });
+            }
             _ => {
-                let body = match framing_of(method, status, &headers)? {
+                let body = match framing_of(method, &headers)? {
                     Framing::Empty => Vec::new(),
                     Framing::Length(length) => incoming.take(length).await?,
                     Framing::Chunked => incoming.chunks().await?,
@@ -569,11 +584,9 @@ fn header_of(line: &[u8]) -> Result<(String, String), ClientError> {
 }
 
 /// How the body ends. A reply that says it two ways can be read two ways, so it is refused.
-fn framing_of(method: Method, status: u16, headers: &[(String, String)]) -> Result<Framing, ClientError> {
-    match status {
-        204 | 304 => return Ok(Framing::Empty),
-        _ if method == Method::Head => return Ok(Framing::Empty),
-        _ => {}
+fn framing_of(method: Method, headers: &[(String, String)]) -> Result<Framing, ClientError> {
+    if method == Method::Head {
+        return Ok(Framing::Empty);
     }
     let named = |name: &str| -> Vec<&str> {
         let found = headers.iter().filter(|(own, _)| own == name);
