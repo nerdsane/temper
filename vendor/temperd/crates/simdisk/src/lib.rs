@@ -64,10 +64,18 @@ struct State {
     next_temp: u64,
     /// Syncs say they worked and keep nothing.
     lose_syncs: bool,
-    /// How many have, since the last power loss.
+    /// How many have, with new bytes to keep, since the last power loss.
     lost_syncs: u64,
     /// The disk fails after this many more writes.
     writes_left: Option<u32>,
+    /// Since this was last asked, the disk failed a write for having run out of them.
+    ran_out: bool,
+    /// Every write that landed.
+    writes: u64,
+    /// A write that needs more room fails.
+    full: bool,
+    /// How many have, since this was last asked.
+    refused: u64,
 }
 
 /// What a power loss left behind.
@@ -196,6 +204,23 @@ impl SimDisk {
     /// The disk fails after this many more writes, with every open handle, as at a crash.
     pub fn fail_after_writes(&self, writes: u32) {
         self.inner.lock().writes_left = Some(writes);
+    }
+    /// A write failed for having run out of them, since this was last asked.
+    pub fn take_ran_out(&self) -> bool {
+        std::mem::take(&mut self.inner.lock().ran_out)
+    }
+    /// Every write that has landed on this disk.
+    #[must_use]
+    pub fn writes(&self) -> u64 {
+        self.inner.lock().writes
+    }
+    /// From now on a write that needs more room fails, until this is switched off.
+    pub fn fill(&self, on: bool) {
+        self.inner.lock().full = on;
+    }
+    /// How many writes a full disk refused, since this was last asked.
+    pub fn take_refused(&self) -> u64 {
+        std::mem::take(&mut self.inner.lock().refused)
     }
     /// A file's current image. Empty if it does not exist.
     #[must_use]
@@ -455,18 +480,25 @@ unsafe extern "C" fn x_write(
             if let Some(left) = state.writes_left {
                 if left == 0 {
                     fail_handles(state);
+                    state.ran_out = true;
                     return ffi::SQLITE_IOERR;
                 }
                 state.writes_left = Some(left - 1);
             }
+            let full = state.full;
             let Some(file) = state.files.get_mut(path) else {
                 return ffi::SQLITE_IOERR;
             };
             let end = offset as usize + src.len();
+            if full && file.current.len() < end {
+                state.refused += 1;
+                return ffi::SQLITE_FULL;
+            }
             if file.current.len() < end {
                 file.current.resize(end, 0);
             }
             file.current[offset as usize..end].copy_from_slice(src);
+            state.writes += 1;
             ffi::SQLITE_OK
         })
     }
@@ -487,7 +519,8 @@ unsafe extern "C" fn x_sync(f: *mut ffi::sqlite3_file, _flags: c_int) -> c_int {
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
             if state.lose_syncs {
-                state.lost_syncs += 1;
+                let new_bytes = state.files.get(path).is_some_and(|f| f.current != f.synced);
+                state.lost_syncs += u64::from(new_bytes);
             } else if let Some(file) = state.files.get_mut(path) {
                 file.synced.clone_from(&file.current);
             }
