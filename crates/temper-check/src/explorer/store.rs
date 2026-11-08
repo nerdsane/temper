@@ -102,7 +102,8 @@ impl StateStore {
         Some((entry.parent, entry.ordinal))
     }
 
-    /// All this search stores for its states, in bytes, which the budget counts.
+    /// What this store holds, in bytes: the states, where each ends, and the table. The budget counts this,
+    /// and `Walk::stored_bytes` adds what else a search keeps.
     pub fn stored_bytes(&self) -> u64 {
         let entries = self.entries.len().saturating_mul(size_of::<Entry>());
         let table = self.table.len().saturating_mul(size_of::<Slot>());
@@ -130,8 +131,7 @@ impl StateStore {
     }
 
     /// Puts in a state unless a state with these exact bytes is here already. It looks first, so seeing a
-    /// state again spends nothing: what `stored_bytes` says, and so where a budget stops, depends only on
-    /// what is stored.
+    /// state again spends nothing here: what `stored_bytes` says depends only on what is stored.
     pub fn insert(&mut self, bytes: &[u8], parent: Option<u32>, ordinal: u32) -> Inserted {
         let tag = hash_of(bytes);
         if let Some(found) = self.find(tag, bytes) {

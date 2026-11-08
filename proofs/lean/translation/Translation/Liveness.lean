@@ -3,15 +3,29 @@ import Translation.Moves
 /-!
 # Liveness rules: one hop, over a follow-on the kernel owes
 
-The rule is "whenever `whenever` holds of a record, `eventually` holds of it later", on every fair
-run. The outline names one follow-on. The proof is UNITY's `ensures`: a waiting record stays waiting
-until it arrives, and a waiting record always has the follow-on armed, whose fire and give-up each
-make it arrive. The only thing assumed about a run is that everything queued ends
+A rule says that from any state where `whenever` holds, `eventually` holds at that state or a later one, on
+every fair run. Its questions are about one record, so what they give is this: a record for which the trigger
+holds gets what it leads to, later. `each_record_arrives` is that. "There is a record such that" on both
+sides follows, since the record that started waiting is the one that arrives, and that is the only form of
+rule that gets questions.
+
+The outline names one follow-on and the actions whose moves arrive. The proof is UNITY's `ensures`: a
+waiting record stays waiting until it arrives, and a waiting record always has the follow-on armed, each of
+whose ends makes it arrive. The only thing assumed about a run is that everything queued ends
 (`EverythingQueuedEnds`), so nothing here relies on a person or an agent doing anything.
 
-Here a move is refused only for its status or its guard, so `ending_action_arrives` shows a due fire is
-not refused for those. The real kernel may also refuse it for a reached budget or chain bound (S-WORK-09),
-at the door (S-AUTH-06) or by a run-time rule check (S-VERIFY-06). Those paths are not modeled, so a run
+Its ends are the follow-on's delivery and every other outcome (S-VERIFY-03: "on each of those paths"). A call
+that declares a path for each outcome can meet that. A timer or an intent can't: they declare no path, so a
+give-up writes no record and a waiting record stays waiting. So a rule resting on one of those alone gets a
+question that is not valid, and `the_timer_alone_has_an_invalid_question` shows it. What such a rule can have
+is `Rule.HoldsWhileNothingGivesUp`, from the same proof with `everyPath` false: `Translation.lean` says what
+that leaves open.
+
+Here a move is refused only for its status or its guard, so `ending_action_arrives` shows an action is not
+refused for those. The real kernel may also refuse it for a reached budget or chain bound (S-WORK-09), at the
+door (S-AUTH-06) or by a run-time rule check (S-VERIFY-06). Those paths are not modeled. A refusal of a fire
+or an intent for one of them writes no record, which is the step `.giveUp` here, and so is a refusal of a
+message or a call that takes a declared path. A refusal of the move a path names has no step here, so a run
 that takes one is not a run this proof covers. `Translation.lean` says so too.
 
 Outlines of more than one hop are not covered.
@@ -20,17 +34,18 @@ Outlines of more than one hop are not covered.
 namespace Translation
 
 variable {app : App} {recordType : String} {whenever eventually : Expr OneRecord .bool}
-  {outline : LeadsToOutline}
+  {outline : LeadsToOutline} {everyPath : Bool}
 
 /-- A record is waiting: its trigger holds and what it leads to does not yet. -/
 def isWaiting (whenever eventually : Expr OneRecord .bool) (row : Row) : Bool :=
   whenever.eval (oneRecordView row) && !eventually.eval (oneRecordView row)
 
-/-- This queued follow-on is the one the outline names, for this record. -/
-structure Queued.IsOutlined (queued : Queued) (outline : LeadsToOutline) (id : Nat) : Prop where
-  action : queued.action = outline.onFire
-  giveUp : queued.giveUpAction = some outline.onGiveUp
-  target : queued.target = id
+/-- This queued follow-on is one of the outline's, for this record: it was sent by the record and its ends
+arrive. -/
+structure Queued.IsOutlined (queued : Queued) (everyPath : Bool) (outline : LeadsToOutline) (id : Nat) :
+    Prop where
+  sender : queued.sender = id
+  ends : queued.kind.endsIn everyPath outline.arrivals = true
 
 theorem waiting_over_terms (record : RowTerms) (values : Assignment) :
     (waiting whenever eventually record).eval values =
@@ -176,16 +191,19 @@ theorem other_entry_survives_erase {α : Type} {list : List α} {position : Nat}
 theorem follow_on_stays_until_it_ends {world : World} {next : Step} {queued : Queued}
     (isQueued : queued ∈ world.pending) (notEnded : ¬ Ends world next queued) :
     queued ∈ (takeFollowOn world next).pending := by
-  cases next with
-  | idle => exact isQueued
-  | call action target input context => exact isQueued
-  | deliver position answer context =>
-    simp only [takeFollowOn]
+  have taken : ∀ position context,
+      (¬ (world.pending[position]? = some queued ∧ isDue queued context = true)) →
+      queued ∈ (match world.pending[position]? with
+        | some taken =>
+          if isDue taken context = true then
+            ({ world with pending := world.pending.eraseIdx position } : World) else world
+        | none => world).pending := by
+    intro position context notThisOne
     split
     · rename_i taken here
       split
       · rename_i due
-        refine other_entry_survives_erase isQueued fun other otherHere isSame => notEnded ?_
+        refine other_entry_survives_erase isQueued fun other otherHere isSame => notThisOne ?_
         rw [here] at otherHere
         simp only [Option.some.injEq] at otherHere
         subst otherHere
@@ -193,10 +211,11 @@ theorem follow_on_stays_until_it_ends {world : World} {next : Step} {queued : Qu
         exact ⟨here, due⟩
       · exact isQueued
     · exact isQueued
-  | giveUp position answer context =>
-    refine other_entry_survives_erase isQueued fun other otherHere isSame => notEnded ?_
-    subst isSame
-    exact otherHere
+  cases next with
+  | idle => exact isQueued
+  | call action target input context => exact isQueued
+  | deliver position answer context => exact taken position context notEnded
+  | giveUp position outcome answer context => exact taken position context notEnded
 
 /-- A committed or refused move only ever adds to the queue. -/
 theorem moves_keep_the_queue {world : World} {move : Attempt} {queued : Queued}
@@ -214,78 +233,74 @@ theorem steps_keep_what_they_do_not_end {world : World} {next : Step} {queued : 
   unfold step
   simp only
   split
-  · exact moves_keep_the_queue stays
+  · exact List.mem_append_left _ (moves_keep_the_queue stays)
   · exact stays
+
+/-- A commit keeps what a follow-on's kind says of its ends. -/
+theorem arming_keeps_the_ends (view : MoveSlot → Row) (after : Row) (ownId : Nat) (followOn : FollowOn)
+    (arrivals : List String) :
+    (arm view after ownId followOn).kind.endsIn everyPath arrivals =
+      followOn.kind.endsIn everyPath arrivals := by
+  simp only [arm]
+  cases followOn.kind <;> rfl
 
 /-- A move that arms the outline's follow-on queues it for its own record. -/
 theorem arming_queues_the_follow_on {world : World} {move : Attempt} {view : MoveSlot → Row}
     (allowed : allowedView world move = some view)
-    (arms : move.action.arms outline = true) :
-    ∃ queued ∈ (tryMove world move).pending, queued.IsOutlined outline move.target := by
+    (arms : move.action.arms everyPath outline = true) :
+    ∃ queued ∈ (tryMove world move).pending, queued.IsOutlined everyPath outline move.target := by
   unfold Action.arms at arms
   obtain ⟨followOn, isDeclared, isTheOne⟩ := List.any_eq_true.mp arms
   simp only [Bool.and_eq_true, beq_iff_eq] at isTheOne
-  obtain ⟨⟨⟨_, firesAction⟩, givesUp⟩, ownRecord⟩ := isTheOne
-  refine ⟨arm view move.target followOn, ?_, ⟨firesAction, ?_, ?_⟩⟩
+  let after := applyEffects move.action.effects view (view .record)
+  refine ⟨arm view after move.target followOn, ?_, ⟨rfl, ?_⟩⟩
   · simp only [tryMove, allowed]
     exact List.mem_append_right _ (List.mem_map.mpr ⟨followOn, isDeclared, rfl⟩)
-  · exact givesUp
-  · simp only [arm]
-    split
-    · rfl
-    · rename_i targetHere
-      rw [targetHere] at ownRecord
-      simp at ownRecord
+  · rw [arming_keeps_the_ends]
+    exact isTheOne.2
 
 /-! ## What the questions give -/
 
 /-- Everything a liveness rule's valid questions give, one field per kind of question. -/
-structure LivenessAnswers (app : App) (recordType : String)
-    (whenever eventually : Expr OneRecord .bool) (outline : LeadsToOutline)
-    (fire giveUp : Action) : Prop where
-  fireNamed : app.actionNamed outline.onFire = some fire
-  giveUpNamed : app.actionNamed outline.onGiveUp = some giveUp
-  fireOnType : fire.recordType = recordType
-  giveUpOnType : giveUp.recordType = recordType
-  fireOnExisting : fire.startsOnExisting = true
-  giveUpOnExisting : giveUp.startsOnExisting = true
-  fireArrives : (endingArrives eventually whenever fire).Valid
-  giveUpArrives : (endingArrives eventually whenever giveUp).Valid
+structure LivenessAnswers (everyPath : Bool) (app : App) (recordType : String)
+    (whenever eventually : Expr OneRecord .bool) (outline : LeadsToOutline) : Prop where
+  arrivals : ∀ name ∈ outline.arrivals, ∃ action, app.actionNamed name = some action ∧
+    action.recordType = recordType ∧ action.startsOnExisting = true ∧
+    (endingArrives eventually whenever action).Valid
   stays : ∀ action ∈ actionsOn app recordType, action.startsOnExisting = true →
     (staysWaitingOrArrives whenever eventually action).Valid
-  cannotStart : ∀ action ∈ actionsOn app recordType, action.arms outline = false →
+  cannotStart : ∀ action ∈ actionsOn app recordType, action.arms everyPath outline = false →
     (cannotStartWaiting whenever eventually action).Valid
 
 /-- The questions for an outline are exactly what `LivenessAnswers` asks for. -/
 theorem answers_from_the_questions {questions : List Question}
-    (translated : livenessQuestions app recordType whenever eventually outline = some questions)
+    (translated : livenessQuestions everyPath app recordType whenever eventually outline = some questions)
     (valid : ∀ question ∈ questions, question.Valid) :
-    ∃ fire giveUp, LivenessAnswers app recordType whenever eventually outline fire giveUp := by
+    LivenessAnswers everyPath app recordType whenever eventually outline := by
   unfold livenessQuestions at translated
   split at translated
-  · rename_i fire giveUp fireNamed giveUpNamed
-    split at translated
-    · rename_i checks
-      simp only [Bool.and_eq_true, beq_iff_eq] at checks
-      obtain ⟨⟨⟨fireOnType, giveUpOnType⟩, fireOnExisting⟩, giveUpOnExisting⟩ := checks
-      simp only [Option.some.injEq] at translated
-      subst translated
-      refine ⟨fire, giveUp, fireNamed, giveUpNamed, fireOnType, giveUpOnType, fireOnExisting,
-        giveUpOnExisting, valid _ (by simp), valid _ (by simp), ?_, ?_⟩
-      · intro action isAsked onExisting
-        refine valid _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ ?_))
-        refine List.mem_flatMap.mpr ⟨action, isAsked, ?_⟩
-        simp [livenessQuestionsOf, onExisting]
-      · intro action isAsked armsNothing
-        refine valid _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ ?_))
-        refine List.mem_flatMap.mpr ⟨action, isAsked, ?_⟩
-        simp [livenessQuestionsOf, armsNothing]
-    · simp at translated
+  · rename_i real
+    simp only [Option.some.injEq] at translated
+    subst translated
+    refine ⟨?_, ?_, ?_⟩
+    · intro name isListed
+      have isReal := List.all_eq_true.mp real name isListed
+      cases named : app.actionNamed name with
+      | none => simp [named] at isReal
+      | some action =>
+        simp only [named, Option.any_some, Bool.and_eq_true, beq_iff_eq] at isReal
+        refine ⟨action, rfl, isReal.1, isReal.2, valid _ (List.mem_append_left _ ?_)⟩
+        exact List.mem_map.mpr
+          ⟨action, List.mem_filterMap.mpr ⟨name, isListed, named⟩, rfl⟩
+    · intro action isAsked onExisting
+      refine valid _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨action, isAsked, ?_⟩))
+      simp [livenessQuestionsOf, onExisting]
+    · intro action isAsked armsNothing
+      refine valid _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨action, isAsked, ?_⟩))
+      simp [livenessQuestionsOf, armsNothing]
   · simp at translated
 
-variable {fire giveUp : Action}
-
-/-- The step on a waiting record runs one of the two ending actions: the record arrives. -/
+/-- The step on a waiting record runs one of the ending actions: the record arrives. -/
 theorem ending_action_writes_arrival {world : World} {next : Step} {id : Nat} {row : Row}
     {action : Action} {input context : Row}
     (attempted : attemptOf app world next = some ⟨action, id, input, context⟩)
@@ -306,37 +321,85 @@ theorem ending_action_writes_arrival {world : World} {next : Step} {id : Nat} {r
   simp only [step, attempted, tryMove, allowed, sameRecords, onType]
   exact writing_a_row_reads_back _ _ _ _
 
-/-- A step that ends the outline's follow-on on a waiting record makes that record arrive, whether
-the follow-on was delivered or given up. -/
-theorem ending_the_follow_on_arrives 
-    (answers : LivenessAnswers app recordType whenever eventually outline fire giveUp)
+/-- A delivery that runs an action on the record that armed the follow-on: what that means for a row. -/
+theorem delivery_runs_on_the_sender {queued : Queued} {name : String} (answer : Row)
+    (delivered : queued.kind.deliveredOnOwn = some name) :
+    ∃ input, queued.delivery answer = some (name, queued.sender, input) := by
+  unfold Queued.delivery
+  cases kind : queued.kind with
+  | timer fires dueAt =>
+    rw [kind] at delivered
+    simp only [FollowOnKind.deliveredOnOwn, Option.some.injEq] at delivered
+    exact ⟨queued.input, by rw [delivered]⟩
+  | intent action =>
+    rw [kind] at delivered
+    simp only [FollowOnKind.deliveredOnOwn, Option.some.injEq] at delivered
+    exact ⟨queued.input, by rw [delivered]⟩
+  | message action to paths =>
+    rw [kind] at delivered
+    simp [FollowOnKind.deliveredOnOwn] at delivered
+  | call paths =>
+    rw [kind] at delivered
+    simp only [FollowOnKind.deliveredOnOwn] at delivered
+    exact ⟨answer, by simp [delivered]⟩
+
+/-- A step that ends the outline's follow-on on a waiting record makes that record arrive, whichever way
+it ended. `allowedEnd` says a give-up is one of the ends asked about, or that this step is not one. -/
+theorem ending_the_follow_on_arrives
+    (answers : LivenessAnswers everyPath app recordType whenever eventually outline)
     {world : World} {next : Step} {queued : Queued} {id : Nat} {row : Row}
-    (ended : Ends world next queued) (outlined : queued.IsOutlined outline id)
+    (allowedEnd : everyPath = true ∨
+      ∀ position outcome answer context, next ≠ .giveUp position outcome answer context)
+    (ended : Ends world next queued) (outlined : queued.IsOutlined everyPath outline id)
     (stored : world.records recordType id = some row)
     (waitingNow : isWaiting whenever eventually row = true) :
     ∃ later, (step app world next).records recordType id = some later ∧
       eventually.eval (oneRecordView later) = true := by
+  have ends := outlined.ends
+  simp only [FollowOnKind.endsIn, Bool.and_eq_true] at ends
+  obtain ⟨deliveryArrives, pathsArrive⟩ := ends
   cases next with
   | idle => exact ended.elim
   | call name target input context => exact ended.elim
   | deliver position answer context =>
     obtain ⟨here, due⟩ := ended
-    have attempted : attemptOf app world (.deliver position answer context) =
-        some ⟨fire, id, if queued.answeredOutside then answer else queued.input, context⟩ := by
-      simp only [attemptOf, here, due, ite_true, outlined.action, answers.fireNamed, outlined.target]
-    exact ending_action_writes_arrival attempted answers.fireOnType answers.fireOnExisting
-      answers.fireArrives stored waitingNow
-  | giveUp position answer context =>
-    have here : world.pending[position]? = some queued := ended
-    have attempted : attemptOf app world (.giveUp position answer context) =
-        some ⟨giveUp, id, answer, context⟩ := by
-      simp only [attemptOf, here, outlined.giveUp, answers.giveUpNamed, outlined.target]
-    exact ending_action_writes_arrival attempted answers.giveUpOnType answers.giveUpOnExisting
-      answers.giveUpArrives stored waitingNow
+    cases delivered : queued.kind.deliveredOnOwn with
+    | none => simp [delivered] at deliveryArrives
+    | some name =>
+      simp only [delivered, Option.any_some, List.contains_iff_mem] at deliveryArrives
+      obtain ⟨action, named, onType, onExisting, arrives⟩ := answers.arrivals name deliveryArrives
+      obtain ⟨input, runs⟩ := delivery_runs_on_the_sender answer delivered
+      have attempted : attemptOf app world (.deliver position answer context) =
+          some ⟨action, id, input, context⟩ := by
+        simp only [attemptOf, here, due, ite_true, runs, named, outlined.sender]
+      exact ending_action_writes_arrival attempted onType onExisting arrives stored waitingNow
+  | giveUp position outcome answer context =>
+    obtain ⟨here, due⟩ := ended
+    have isEveryPath : everyPath = true := by
+      rcases allowedEnd with isEvery | notGiveUp
+      · exact isEvery
+      · exact absurd rfl (notGiveUp position outcome answer context)
+    subst isEveryPath
+    simp only [Bool.not_true, Bool.false_or, List.all_eq_true, List.mem_cons, List.not_mem_nil,
+      or_false, forall_eq_or_imp, forall_eq] at pathsArrive
+    have pathArrives : (queued.kind.pathOn outcome).any outline.arrivals.contains = true := by
+      cases outcome with
+      | failed => exact pathsArrive.1
+      | unknown => exact pathsArrive.2.1
+      | refused => exact pathsArrive.2.2
+    cases path : queued.kind.pathOn outcome with
+    | none => simp [path] at pathArrives
+    | some name =>
+      simp only [path, Option.any_some, List.contains_iff_mem] at pathArrives
+      obtain ⟨action, named, onType, onExisting, arrives⟩ := answers.arrivals name pathArrives
+      have attempted : attemptOf app world (.giveUp position outcome answer context) =
+          some ⟨action, id, answer, context⟩ := by
+        simp only [attemptOf, here, due, ite_true, path, named, outlined.sender]
+      exact ending_action_writes_arrival attempted onType onExisting arrives stored waitingNow
 
 /-- A waiting record, one step on: still waiting, or arrived. -/
-theorem waiting_record_one_step_on 
-    (answers : LivenessAnswers app recordType whenever eventually outline fire giveUp)
+theorem waiting_record_one_step_on
+    (answers : LivenessAnswers everyPath app recordType whenever eventually outline)
     (world : World) (next : Step) {id : Nat} {row : Row}
     (stored : world.records recordType id = some row)
     (waitingNow : isWaiting whenever eventually row = true) :
@@ -373,23 +436,25 @@ theorem waiting_record_one_step_on
         Or.inl waitingNow⟩
 
 /-- One step keeps the fact that every waiting record has the outline's follow-on queued. -/
-theorem waiting_records_stay_armed 
-    (answers : LivenessAnswers app recordType whenever eventually outline fire giveUp)
+theorem waiting_records_stay_armed
+    (answers : LivenessAnswers everyPath app recordType whenever eventually outline)
     (world : World) (next : Step)
+    (allowedEnd : everyPath = true ∨
+      ∀ position outcome answer context, next ≠ .giveUp position outcome answer context)
     (armed : ∀ id row, world.records recordType id = some row →
       isWaiting whenever eventually row = true →
-      ∃ queued ∈ world.pending, queued.IsOutlined outline id)
+      ∃ queued ∈ world.pending, queued.IsOutlined everyPath outline id)
     (id : Nat) (row : Row)
     (stored : (step app world next).records recordType id = some row)
     (waitingNow : isWaiting whenever eventually row = true) :
-    ∃ queued ∈ (step app world next).pending, queued.IsOutlined outline id := by
+    ∃ queued ∈ (step app world next).pending, queued.IsOutlined everyPath outline id := by
   by_cases wasWaiting : ∃ earlier, world.records recordType id = some earlier ∧
       isWaiting whenever eventually earlier = true
   · obtain ⟨earlier, storedEarlier, waitingEarlier⟩ := wasWaiting
     obtain ⟨queued, isQueued, outlined⟩ := armed id earlier storedEarlier waitingEarlier
     refine ⟨queued, steps_keep_what_they_do_not_end isQueued fun ended => ?_, outlined⟩
-    obtain ⟨later, storedLater, arrived⟩ := ending_the_follow_on_arrives answers ended outlined
-      storedEarlier waitingEarlier
+    obtain ⟨later, storedLater, arrived⟩ := ending_the_follow_on_arrives answers allowedEnd ended
+      outlined storedEarlier waitingEarlier
     rw [stored] at storedLater
     simp only [Option.some.injEq] at storedLater
     subst storedLater
@@ -405,14 +470,14 @@ theorem waiting_records_stay_armed
         rw [sameType, writing_a_row_reads_back] at stored
         simp only [Option.some.injEq] at stored
         have sameRecords := taking_a_follow_on_keeps_the_records world next
-        cases arms : move.action.arms outline with
+        cases arms : move.action.arms everyPath outline with
         | true =>
           have stillAllowed : allowedView (takeFollowOn world next) move = some view := by
             rw [allowed_view_reads_only_the_records sameRecords, allowed]
           obtain ⟨queued, isQueued, outlined⟩ := arming_queues_the_follow_on stillAllowed arms
           refine ⟨queued, ?_, outlined⟩
           simp only [step, attempted]
-          exact isQueued
+          exact List.mem_append_left _ isQueued
         | false =>
           obtain ⟨before, starts, isView, guardPasses⟩ := allowed_view_is_the_moves_view allowed
           subst isView
@@ -432,32 +497,36 @@ theorem waiting_records_stay_armed
         exact absurd ⟨row, stored, waitingNow⟩ wasWaiting
 
 /-- On every run, a waiting record has the outline's follow-on queued. -/
-theorem waiting_record_has_its_follow_on 
-    (answers : LivenessAnswers app recordType whenever eventually outline fire giveUp)
-    (run : Nat → Step) (n id : Nat) (row : Row)
+theorem waiting_record_has_its_follow_on
+    (answers : LivenessAnswers everyPath app recordType whenever eventually outline)
+    (run : Nat → Step)
+    (allowedEnds : everyPath = true ∨ NothingGivesUp run) (n id : Nat) (row : Row)
     (stored : (worldAt app run n).records recordType id = some row)
     (waitingNow : isWaiting whenever eventually row = true) :
-    ∃ queued ∈ (worldAt app run n).pending, queued.IsOutlined outline id := by
+    ∃ queued ∈ (worldAt app run n).pending, queued.IsOutlined everyPath outline id := by
   induction n generalizing id row with
   | zero => simp [worldAt, World.empty] at stored
   | succ n ih =>
-    exact waiting_records_stay_armed answers (worldAt app run n) (run n) ih id row stored waitingNow
+    exact waiting_records_stay_armed answers (worldAt app run n) (run n)
+      (allowedEnds.imp (fun isEvery => isEvery) fun none => none n) ih id row stored waitingNow
 
-/-- A liveness rule's questions being valid means: on every run on which everything queued ends,
-whenever the trigger holds of a record, what it leads to holds of that record at that point or later. -/
-theorem liveness_rule_holds {questions : List Question}
-    (translated : livenessQuestions app recordType whenever eventually outline = some questions)
-    (valid : ∀ question ∈ questions, question.Valid) :
-    Rule.HoldsOnEveryRun app (.liveness recordType whenever eventually (some outline)) := by
-  obtain ⟨fire, giveUp, answers⟩ := answers_from_the_questions translated valid
-  intro run everythingEnds n id row stored triggered
+/-- What the questions give: on every run on which everything queued ends, whenever the trigger holds of a
+record, what it leads to holds of that record at that point or later. -/
+theorem each_record_arrives
+    (answers : LivenessAnswers everyPath app recordType whenever eventually outline)
+    (run : Nat → Step) (everythingEnds : EverythingQueuedEnds app run)
+    (allowedEnds : everyPath = true ∨ NothingGivesUp run) (n id : Nat) (row : Row)
+    (stored : (worldAt app run n).records recordType id = some row)
+    (triggered : whenever.eval (oneRecordView row) = true) :
+    ∃ m, n ≤ m ∧ ∃ later, (worldAt app run m).records recordType id = some later ∧
+      eventually.eval (oneRecordView later) = true := by
   cases arrivedNow : eventually.eval (oneRecordView row) with
   | true => exact ⟨n, Nat.le_refl n, row, stored, arrivedNow⟩
   | false =>
     have waitingNow : isWaiting whenever eventually row = true := by
       simp [isWaiting, triggered, arrivedNow]
     obtain ⟨queued, isQueued, outlined⟩ :=
-      waiting_record_has_its_follow_on answers run n id row stored waitingNow
+      waiting_record_has_its_follow_on answers run allowedEnds n id row stored waitingNow
     obtain ⟨endsAt, later, ended⟩ := everythingEnds n queued isQueued
     -- Until the follow-on ends, the record is waiting or has already arrived.
     have untilItEnds : ∀ k, n ≤ k →
@@ -478,8 +547,48 @@ theorem liveness_rule_holds {questions : List Question}
           · exact Or.inl ⟨k + 1, Nat.le.step atLeast, next, storedNext, arrived⟩
     rcases untilItEnds endsAt later with arrivedEarlier | ⟨current, storedCurrent, waitingCurrent⟩
     · exact arrivedEarlier
-    · obtain ⟨reached, storedReached, arrived⟩ := ending_the_follow_on_arrives answers ended outlined
-        storedCurrent waitingCurrent
+    · obtain ⟨reached, storedReached, arrived⟩ := ending_the_follow_on_arrives answers
+        (allowedEnds.imp (fun isEvery => isEvery) fun none => none endsAt) ended outlined storedCurrent waitingCurrent
       exact ⟨endsAt + 1, by omega, reached, storedReached, arrived⟩
+
+/-- The rule, from what its questions give: the record that started waiting is the one that arrives. -/
+theorem leads_to_from_the_questions {questions : List Question} {first second : TablesExpr}
+    (translated : livenessRuleQuestions everyPath app outline first second = some questions)
+    (valid : ∀ question ∈ questions, question.Valid) (run : Nat → Step)
+    (everythingEnds : EverythingQueuedEnds app run)
+    (allowedEnds : everyPath = true ∨ NothingGivesUp run) : LeadsToOn app run first second := by
+  match first, second, translated with
+  | .someRecord recordType whenever, .someRecord otherType eventually, translated =>
+    simp only [livenessRuleQuestions] at translated
+    split at translated
+    · rename_i sameType
+      have sameType : recordType = otherType := beq_iff_eq.mp sameType
+      subst sameType
+      have answers := answers_from_the_questions translated valid
+      rintro n ⟨id, row, stored, triggered⟩
+      obtain ⟨m, atLeast, later, storedLater, arrived⟩ :=
+        each_record_arrives answers run everythingEnds allowedEnds n id row stored triggered
+      exact ⟨m, atLeast, id, later, storedLater, arrived⟩
+    · simp at translated
+
+/-- A liveness rule's questions being valid means: on every run on which everything queued ends, from any
+state where the trigger holds, what it leads to holds at that point or later. -/
+theorem liveness_rule_holds {questions : List Question} {first second : TablesExpr}
+    {given : Option LeadsToOutline}
+    (translated : livenessRuleQuestions true app outline first second = some questions)
+    (valid : ∀ question ∈ questions, question.Valid) :
+    Rule.HoldsOnEveryRun app (.liveness first second given) :=
+  fun run everythingEnds =>
+    leads_to_from_the_questions translated valid run everythingEnds (Or.inl rfl)
+
+/-- The questions asked of delivery alone, being valid, mean the same on every run on which nothing gives
+up. This is all a rule resting on a timer can get: `Rule.HoldsWhileNothingGivesUp`. -/
+theorem liveness_rule_holds_while_nothing_gives_up {questions : List Question}
+    {first second : TablesExpr} {given : Option LeadsToOutline}
+    (translated : livenessRuleQuestions false app outline first second = some questions)
+    (valid : ∀ question ∈ questions, question.Valid) :
+    Rule.HoldsWhileNothingGivesUp app (.liveness first second given) :=
+  fun run everythingEnds nothingGivesUp =>
+    leads_to_from_the_questions translated valid run everythingEnds (Or.inr nothingGivesUp)
 
 end Translation
