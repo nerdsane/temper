@@ -189,6 +189,14 @@ fn endpoint() -> Endpoint {
         host: "pay.example.com".to_string(),
         port: 443,
         path_prefix: "/v1/".to_string(),
+        streamed: None,
+    }
+}
+
+fn stated_destination(destination_name: &str, reach: Reach) -> Destination {
+    Destination {
+        name: name(destination_name),
+        deadline: Milliseconds(5_000),
         honours_keys: true,
         may_carry_personal_data: false,
         keeps_keys_for: Some(Milliseconds(86_400_000)),
@@ -196,16 +204,12 @@ fn endpoint() -> Endpoint {
             path: "/v1/status".to_string(),
         }),
         at_most_once: false,
-        streamed: None,
+        reach,
     }
 }
 
 fn destination(destination_name: &str, reach: Reach) -> Door {
-    Door::Destination(Destination {
-        name: name(destination_name),
-        deadline: Milliseconds(5_000),
-        reach,
-    })
+    Door::Destination(stated_destination(destination_name, reach))
 }
 
 /// One app that uses every kind, every mark and every follow-on, and must load.
@@ -582,15 +586,12 @@ fn whole_app() -> App {
                 place: KeyPlace::Header("X-Signature".to_string()),
             }),
             destination("payments", Reach::Endpoint(endpoint())),
-            destination(
-                "mailer",
-                Reach::Endpoint(Endpoint {
-                    honours_keys: false,
-                    keeps_keys_for: None,
-                    at_most_once: true,
-                    ..endpoint()
-                }),
-            ),
+            Door::Destination(Destination {
+                honours_keys: false,
+                keeps_keys_for: None,
+                at_most_once: true,
+                ..stated_destination("mailer", Reach::Endpoint(endpoint()))
+            }),
             destination(
                 "model",
                 Reach::Endpoint(Endpoint {
@@ -881,18 +882,15 @@ fn whole_app_loads(broken: &mut Vec<String>) {
     if app.final_statuses(order).into_iter().cloned().collect::<Vec<_>>() != wanted {
         broken.push("Closed is the one status no action leaves, and the IR says otherwise".to_string());
     }
-    if !endpoint_of(&app, "mailer").may_repeat() || endpoint_of(&app, "payments").may_repeat() {
+    if !destination_of(&app, "mailer").may_repeat() || destination_of(&app, "payments").may_repeat() {
         broken.push("\"may repeat\" must be exactly the destinations that do not honour keys".to_string());
     }
 }
 
-fn endpoint_of<'a>(app: &'a App, destination_name: &str) -> &'a Endpoint {
+fn destination_of<'a>(app: &'a App, destination_name: &str) -> &'a Destination {
     match app.door(&name(destination_name)) {
-        Some(Door::Destination(Destination {
-            reach: Reach::Endpoint(endpoint),
-            ..
-        })) => endpoint,
-        _ => unreachable!("the fixture's destination has an endpoint"),
+        Some(Door::Destination(destination)) => destination,
+        _ => unreachable!("the fixture declares this destination"),
     }
 }
 
@@ -2129,7 +2127,7 @@ fn other_kind_breaks() -> Vec<Break> {
         },
         Break {
             what: "how long a target keeps keys it does not honour",
-            change: |app| the_endpoint(app, "payments").honours_keys = false,
+            change: |app| the_destination(app, "payments").honours_keys = false,
             kind: Kind::Door,
             problem: Problem::KeepsKeysItDoesNotHonour,
         },
@@ -2160,7 +2158,7 @@ fn other_kind_breaks() -> Vec<Break> {
         Break {
             what: "a status query with a query string of its own",
             change: |app| {
-                the_endpoint(app, "payments").status_query = Some(StatusQuery {
+                the_destination(app, "payments").status_query = Some(StatusQuery {
                     path: "/v1/status?as=admin".to_string(),
                 });
             },

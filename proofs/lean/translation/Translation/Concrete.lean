@@ -17,7 +17,7 @@ macro "the_question_is_valid" "[" facts:Lean.Parser.Tactic.simpLemma,* "]" : tac
   simp [keepsFact, keepsPairOnLeft, keepsPairOnRight, keepsStepRule, staysWaitingOrArrives,
     cannotStartWaiting, endingArrives, waiting, factAbout, assumingBefore, moveAllowed,
     recordBefore, termsAfter, effectOn, moveReads, pairReads, beforeAndAfterReads, movedRecord,
-    otherRecord, blankRecord, blankRow, blankValue, statusIsOneOf, nothingMore, Expr.toTerm,
+    otherRecord, initialRecord, blankRow, blankValue, statusIsOneOf, nothingMore, Expr.toTerm,
     Term.eval, $facts,*]
   try grind))
 
@@ -39,19 +39,20 @@ theorem idling_changes_nothing {app : App} {run : Nat → Step} {start : Nat}
     simp only [worldAt, idles n atLeast, step, takeFollowOn, attemptOf]
     exact ih
 
-/-- A run that never queues anything is fair: fairness asks nothing of it. -/
-theorem fair_if_nothing_is_ever_queued {app : App} {run : Nat → Step}
-    (nothing : ∀ n, (worldAt app run n).pending = []) : Fair app run := by
+/-- A run that never queues anything has nothing left to end. -/
+theorem everything_ends_if_nothing_is_ever_queued {app : App} {run : Nat → Step}
+    (nothing : ∀ n, (worldAt app run n).pending = []) : EverythingQueuedEnds app run := by
   intro n queued isQueued
   rw [nothing n] at isQueued
   simp at isQueued
 
-/-- A run whose second step ends the one follow-on its first step queued, then idles, is fair. -/
-theorem fair_if_the_one_follow_on_ends {app : App} {run : Nat → Step} {queued : Queued}
+/-- A run whose second step ends the one follow-on its first step queued, then idles, leaves nothing
+queued. -/
+theorem everything_ends_if_the_one_follow_on_ends {app : App} {run : Nat → Step} {queued : Queued}
     (idles : ∀ later, 2 ≤ later → run later = .idle)
     (armed : (worldAt app run 1).pending = [queued])
     (ended : Ends (worldAt app run 1) (run 1) queued)
-    (emptied : (worldAt app run 2).pending = []) : Fair app run := by
+    (emptied : (worldAt app run 2).pending = []) : EverythingQueuedEnds app run := by
   intro n other isQueued
   match n, isQueued with
   | 0, isQueued => simp [worldAt, World.empty] at isQueued

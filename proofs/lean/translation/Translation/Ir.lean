@@ -96,9 +96,14 @@ structure Effect where
   value : Expr MoveSlot field.type
 
 /-- How a move may start: a first move needs the record not to exist, any other needs it to
-exist in one of the action's source statuses (S-IR-02's two templates). -/
+exist in one of the action's source statuses (S-IR-02's two templates).
+
+`initial` is the row a first move starts from: what its record type declares a record starts with
+(`Field.initial` in `temper-ir`). A field that declares nothing still has a value here, since a row
+gives every field one. No real app can depend on that value: the loader refuses a first move that
+leaves such a field unset, and refuses one that reads the record it is making. -/
 inductive Start where
-  | firstMove
+  | firstMove (initial : Row)
   | fromStatuses (statuses : List String)
 
 /-- Which record a follow-on goes to. -/
@@ -141,12 +146,17 @@ structure LeadsToOutline where
 /-- The rule kinds S-IR-04 lists, and the step rule of its default.
 
 - `helper` is an agent's helper fact, proved along with the rule.
-- `leftHelper` and `rightHelper` are single-record facts about each side of a cross-record rule. -/
+- `leftHelper` and `rightHelper` are single-record facts about each side of a cross-record rule.
+- A step rule is checked on every move. `holds` reads a record before and after a move on it.
+  `ofNewRecord` reads the record a first move makes, which has no before: S-IR-04's "records before
+  the move" hold no row for it, as `rule_checks.rs` runs it. `.literal true` is how a rule says it asks
+  nothing of a new record, which is written in the rule and asked of the rule's author. -/
 inductive Rule where
   | singleRecord (recordType : String) (holds helper : Expr OneRecord .bool)
   | crossRecord (leftType rightType : String) (holds : Expr TwoRecords .bool)
       (leftHelper rightHelper : Expr OneRecord .bool)
   | stepRule (recordType : String) (holds : Expr BeforeAndAfter .bool)
+      (ofNewRecord : Expr OneRecord .bool)
   | liveness (recordType : String) (whenever eventually : Expr OneRecord .bool)
       (outline : Option LeadsToOutline)
 

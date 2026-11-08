@@ -116,14 +116,22 @@ theorem starting_on_existing_reads_the_stored_row {action : Action} {stored : Op
     · simp at starts
 
 /-- A first move needs the record not to exist. -/
-theorem first_move_needs_no_record {action : Action} {stored : Option Row} {before : Row}
-    (startsHere : action.start = .firstMove) (starts : startingRow action stored = some before) :
-    stored = none ∧ before = blankRow := by
+theorem first_move_needs_no_record {action : Action} {stored : Option Row} {before initial : Row}
+    (startsHere : action.start = .firstMove initial)
+    (starts : startingRow action stored = some before) :
+    stored = none ∧ before = initial := by
   unfold startingRow at starts
   rw [startsHere] at starts
   cases stored with
   | none => simp_all
   | some row => simp at starts
+
+/-- A move on an existing record reads the moved record's variables. -/
+theorem existing_action_starts_from_moved_record {action : Action} {statuses : List String}
+    (startsHere : action.start = .fromStatuses statuses) :
+    recordBefore action = movedRecord := by
+  unfold recordBefore
+  rw [startsHere]
 
 /-- A step leaves the tables alone, or one allowed move writes one row. -/
 theorem step_writes_at_most_one_row (app : App) (world : World) (next : Step) :

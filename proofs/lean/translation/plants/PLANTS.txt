@@ -1,23 +1,45 @@
 # One planted bug per line: patch name, then what its patch must do.
 #   refutes <witness>   the proof must fail, and the witness must prove the main claim false there
-#   empties             the real runs must fail to build, since the theorem would hold of nothing
+#   real-runs           the real runs must fail to build: the theorem would hold of nothing, or the
+#                       meaning is wrong in a way no proof about rules has to notice
 #   survives            the proof and the example must still build: what this proof cannot catch
-drop-an-action                     refutes Witness.DropAnAction
-drop-first-moves                   refutes Witness.DropFirstMoves
-ignores-effects                    refutes Witness.IgnoresEffects
-effects-in-sequence                refutes Witness.EffectsInSequence
-and-becomes-or                     refutes Witness.AndBecomesOr
-at-most-swapped                    refutes Witness.AtMostSwapped
-assumes-the-rule-after             refutes Witness.AssumesTheRuleAfter
-helper-never-proved                refutes Witness.HelperNeverProved
-cross-drops-first-moves            refutes Witness.CrossDropsFirstMoves
-cross-checks-one-record            refutes Witness.CrossChecksOneRecord
-liveness-without-outline-counts    refutes Witness.LivenessWithoutOutlineCounts
-liveness-drops-give-up             refutes Witness.LivenessDropsGiveUp
-liveness-drops-arming              refutes Witness.LivenessDropsArming
-step-skips-the-guard               refutes Witness.StepSkipsTheGuard
-step-skips-source-statuses         refutes Witness.StepSkipsSourceStatuses
-valid-means-some-value             refutes Witness.ValidMeansSomeValue
-no-move-commits                    empties
-fairness-never-holds               empties
-same-mistake-on-both-sides         survives
+drop-an-action                          refutes Witness.DropAnAction
+drop-first-moves                        refutes Witness.DropFirstMoves
+ignores-effects                         refutes Witness.IgnoresEffects
+effects-in-sequence                     refutes Witness.EffectsInSequence
+and-becomes-or                          refutes Witness.AndBecomesOr
+at-most-swapped                         refutes Witness.AtMostSwapped
+assumes-the-rule-after                  refutes Witness.AssumesTheRuleAfter
+helper-never-proved                     refutes Witness.HelperNeverProved
+cross-drops-first-moves                 refutes Witness.CrossDropsFirstMoves
+cross-checks-one-record                 refutes Witness.CrossChecksOneRecord
+liveness-without-outline-counts         refutes Witness.LivenessWithoutOutlineCounts
+liveness-drops-give-up                  refutes Witness.LivenessDropsGiveUp
+liveness-drops-arming                   refutes Witness.LivenessDropsArming
+step-skips-the-guard                    refutes Witness.StepSkipsTheGuard
+step-skips-source-statuses              refutes Witness.StepSkipsSourceStatuses
+step-skips-first-moves                  refutes Witness.StepSkipsFirstMoves
+step-swaps-before-and-after             refutes Witness.StepSwapsBeforeAndAfter
+question-ignores-initial-values         refutes Witness.QuestionIgnoresInitialValues
+valid-means-some-value                  refutes Witness.ValidMeansSomeValue
+no-move-commits                         real-runs
+fairness-never-holds                    real-runs
+any-step-ends-a-follow-on               real-runs
+follow-on-input-is-dropped              real-runs
+timer-fires-before-it-is-due            real-runs
+outside-answer-is-ignored               real-runs
+give-up-answer-is-blank                 real-runs
+refused-move-still-queues               real-runs
+step-rule-claims-only-the-first-step    real-runs
+step-rule-claim-skips-first-moves       real-runs
+initial-values-ignored-on-both-sides    real-runs
+put-row-ignores-the-type                real-runs
+a-commit-drops-the-queue                real-runs
+give-up-goes-to-record-zero             real-runs
+a-fire-loses-its-time                   real-runs
+single-record-claim-only-at-the-start   real-runs
+single-record-claim-only-record-zero    real-runs
+cross-record-claim-only-one-type        real-runs
+liveness-claim-only-at-the-start        real-runs
+liveness-claim-says-only-it-exists      real-runs
+same-mistake-on-both-sides              survives

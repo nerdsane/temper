@@ -1,0 +1,7 @@
+; `quant-var-elim-eq`: the right side must be what is left once the variable has its value.
+(proves @this)
+(step @e quant-var-elim-eq () ((= (forall ((x Int)) (not (= x 1))) true)))
+(step @f true_elim (@e) ())
+(step @i instantiate (@f) ((list 1)))
+(step @r refl () (1))
+(step @done contra (@r @i) () false)

@@ -27,7 +27,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::limits::{Below, DepthLeft, RECURSION};
 
 use crate::error::{ParseError, ParseErrorKind, Wanted};
 use crate::lexer::{Token, TokenKind, read_tokens};
@@ -951,7 +951,7 @@ impl<'text> Parser<'text> {
             }));
         }
         let name = self.operator_name()?;
-        let signature = self.signature(owes_body)?;
+        let signature = self.signature(owes_body, &below)?;
         let mut body = None;
         if self.accept(TokenKind::Equal) {
             body = Some(self.expression(Binding::Any, owes_body, below.child())?);
@@ -1035,7 +1035,7 @@ impl<'text> Parser<'text> {
     /// The parameters and annotation after a definition's name. A parenthesis here may be no parameters
     /// at all: in `val x (y)` it can be the body of `x`, a definition with no `=`. Quint counts that reading
     /// even before an `=`, where it ends in a refusal for writing `(y) = 1`, so this does too.
-    fn signature(&mut self, owes_body: bool) -> Result<Signature<'text>, ParseError> {
+    fn signature(&mut self, owes_body: bool, below: &Below) -> Result<Signature<'text>, ParseError> {
         let open = self.position;
         let mut parameters = Vec::new();
         if self.kind() == TokenKind::LeftParen {
@@ -1046,7 +1046,7 @@ impl<'text> Parser<'text> {
             let could_be_body =
                 shape == ParameterShape::Plain && owes_body && after != TokenKind::Colon && reads_as_expression;
             if shape == ParameterShape::Annotated {
-                return self.annotated_signature(owes_body);
+                return self.annotated_signature(owes_body, below);
             }
             let is_exit = could_be_body && self.exits.contains(&open);
             if shape == ParameterShape::Plain && !is_exit {
@@ -1061,21 +1061,21 @@ impl<'text> Parser<'text> {
         }
         let mut annotation = None;
         if self.accept(TokenKind::Colon) {
-            annotation = Some(self.type_expression(TypeBinding::Any, owes_body, DepthLeft::of(RECURSION))?);
+            annotation = Some(self.type_expression(TypeBinding::Any, owes_body, below.child())?);
         }
         Ok(Signature::Plain { parameters, annotation })
     }
 
-    fn annotated_signature(&mut self, owes_body: bool) -> Result<Signature<'text>, ParseError> {
+    fn annotated_signature(&mut self, owes_body: bool, below: &Below) -> Result<Signature<'text>, ParseError> {
         self.require(TokenKind::LeftParen)?;
         let parameters = self.items_until(TokenKind::RightParen, true, |parser| {
             let binder = parser.binder()?;
             parser.require(TokenKind::Colon)?;
-            let annotation = parser.type_expression(TypeBinding::Any, false, DepthLeft::of(RECURSION))?;
+            let annotation = parser.type_expression(TypeBinding::Any, false, below.child())?;
             Ok(AnnotatedParameter { binder, annotation })
         })?;
         self.require(TokenKind::Colon)?;
-        let result = self.type_expression(TypeBinding::Any, owes_body, DepthLeft::of(RECURSION))?;
+        let result = self.type_expression(TypeBinding::Any, owes_body, below.child())?;
         Ok(Signature::Annotated { parameters, result })
     }
 
