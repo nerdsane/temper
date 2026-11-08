@@ -18,8 +18,8 @@ theorem nothing_happens_after_the_give_up (later : Nat) (atLeast : 2 ≤ later) 
     timerGivesUp later = .idle :=
   run_of_steps_idles_after_them [call "request", .giveUp 0 blankRow blankRow] later atLeast
 
-theorem giving_up_is_fair : Fair app timerGivesUp :=
-  fair_if_the_one_follow_on_ends nothing_happens_after_the_give_up
+theorem giving_up_ends_everything : EverythingQueuedEnds app timerGivesUp :=
+  everything_ends_if_the_one_follow_on_ends nothing_happens_after_the_give_up
     (queued := arm (moveView blankRow blankRow blankRow) 0 timer) rfl rfl rfl
 
 theorem plant_is_unsound : ¬ ValidQuestionsMeanTheRuleHolds app rule := by
@@ -35,7 +35,7 @@ theorem plant_is_unsound : ¬ ValidQuestionsMeanTheRuleHolds app rule := by
       the_question_is_valid [expire, shrug, laterMove, setStatus, isWaiting, isDone]
   · intro holds
     obtain ⟨m, _, later, stored, arrived⟩ :=
-      holds timerGivesUp giving_up_is_fair 1 0 _ rfl (by decide)
+      holds timerGivesUp giving_up_ends_everything 1 0 _ rfl (by decide)
     match m, stored with
     | 0, stored => simp [worldAt, World.empty] at stored
     | 1, stored =>

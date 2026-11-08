@@ -10,9 +10,13 @@
 # route = "proven"
 set -uo pipefail
 
-# The pinned solver set, with the proof checkers and the calculus that ship beside it, as each workspace
-# keeps them.
-tools="$HOME/opt/solvers"
+# The pinned solver set, with the proof checkers and the calculus that ship beside it, in the folder
+# TEMPER_V2_SOLVERS names: cvc5, z3, ethos, logos and cpc/, the calculus's rule files.
+tools="${TEMPER_V2_SOLVERS:-}"
+if [ -z "$tools" ]; then
+    echo "small-checker: TEMPER_V2_SOLVERS does not say where the solver tools are" >&2
+    exit 2
+fi
 cvc5="$tools/cvc5"
 z3="$tools/z3"
 ethos="$tools/ethos"
@@ -36,6 +40,12 @@ case "$("$cvc5" --version | head -1) / $("$z3" --version)" in
         exit 2
         ;;
 esac
+# A variable can name any folder. So that no judge can be swapped by naming another, their bytes are pinned.
+tools_pin=91719e24fc424e43d40a8f5df90576434f447768323beb16ed12f7c92ca9b57f
+if [ "$(cd "$tools" && { sha256sum cvc5 z3 ethos logos; find -L cpc -type f | LC_ALL=C sort | xargs sha256sum; } | sha256sum | cut -d' ' -f1)" != "$tools_pin" ]; then
+    echo "small-checker: the tools in $tools are not the pinned bytes" >&2
+    exit 2
+fi
 
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT

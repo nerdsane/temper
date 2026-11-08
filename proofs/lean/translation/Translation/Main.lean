@@ -7,7 +7,7 @@ import Translation.Liveness
 # The main theorem (decision 51, C-12)
 
 If every question the translation asks is valid, the rule holds on every run, for any number of
-records. For a liveness rule, "every run" means every fair run.
+records. For a liveness rule, "every run" means every run on which everything queued ends.
 -/
 
 namespace Translation
@@ -25,7 +25,7 @@ theorem valid_questions_mean_the_rule_holds (app : App) (rule : Rule) :
     simp only [questionsFor, Option.some.injEq] at translated
     subst translated
     exact cross_record_rule_holds valid
-  | stepRule recordType holds =>
+  | stepRule recordType holds ofNewRecord =>
     simp only [questionsFor, Option.some.injEq] at translated
     subst translated
     exact step_rule_holds valid
