@@ -11,6 +11,7 @@ pub mod kernel_panic;
 pub mod second_implementation;
 pub mod suppression;
 pub mod test_code;
+pub mod unlisted_crate;
 pub mod world_reach;
 
 use std::env;
@@ -174,6 +175,7 @@ impl SetUp for LintStore {
             harness_reach::STRUCTURE_HARNESS_REACH,
             suppression::STRUCTURE_SUPPRESSION,
             kernel_panic::STRUCTURE_KERNEL_PANIC,
+            unlisted_crate::STRUCTURE_UNLISTED_CRATE,
         ];
         self.register_lints(lints);
         self.register_group(true, "structure", None, lints.iter().map(|lint| LintId::of(lint)).collect());
@@ -183,6 +185,7 @@ impl SetUp for LintStore {
         self.register_late_pass(|_| Box::new(harness_reach::HarnessReach));
         self.register_late_pass(|_| Box::new(suppression::Suppression));
         self.register_late_pass(|_| Box::new(kernel_panic::KernelPanic));
+        self.register_late_pass(|_| Box::new(unlisted_crate::UnlistedCrate));
     }
 }
 

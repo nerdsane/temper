@@ -125,6 +125,7 @@ that belongs to a project.
 | `structure_harness_reach` | A path or call that lands on the runtime's harness outside the simulator, or anywhere unlisted from the simulator and the scenarios |
 | `structure_suppression` | `#[allow]`, `#[expect]`, `#[warn]` and a hand-written `#[automatically_derived]`, however produced, and a lint lowered on the command line |
 | `structure_kernel_panic` | `unwrap`, `expect` and panicking macros, `assert!` among them, inside a macro or not |
+| `structure_unlisted_crate` | A package the list has no row for |
 
 Refused cfgs report as rustc's own `unexpected_cfgs`, at the group's level. A crate
 held to the listed cfgs may ask after nothing but `LISTED_CFGS`.
