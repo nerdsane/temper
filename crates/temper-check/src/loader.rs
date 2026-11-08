@@ -68,13 +68,17 @@ pub fn load(files: &[BundleFile], ceilings: &Ceilings) -> Result<Admitted, LoadR
         }
         if file.path.ends_with(QUINT_SKIN) {
             if spec.is_some() {
-                return Err(LoadRefusal::SecondSpec { path: file.path.clone() });
+                return Err(LoadRefusal::SecondSpec {
+                    path: file.path.clone(),
+                });
             }
             spec = Some(file);
         } else if file.path.ends_with(MODULE_SOURCE) {
             sources.push((file, sha256(file.text.as_bytes()).0.to_vec()));
         } else {
-            return Err(LoadRefusal::NotOfABundle { path: file.path.clone() });
+            return Err(LoadRefusal::NotOfABundle {
+                path: file.path.clone(),
+            });
         }
     }
     let Some(spec) = spec else {
@@ -88,7 +92,9 @@ pub fn load(files: &[BundleFile], ceilings: &Ceilings) -> Result<Admitted, LoadR
     }
     for (file, source) in &sources {
         if !read.module_hashes.contains(source) {
-            return Err(LoadRefusal::ModuleNotNamed { path: file.path.clone() });
+            return Err(LoadRefusal::ModuleNotNamed {
+                path: file.path.clone(),
+            });
         }
     }
     check_app(&read.app, ceilings).map_err(LoadRefusal::Checks)?;

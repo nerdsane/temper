@@ -10,10 +10,10 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
+use temper_ir::errors::LimitReached;
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, ManyOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::principal::{CallerKind, cause_named};
 use temper_ir::kinds::record::Stamp;
-use temper_ir::errors::LimitReached;
 use temper_ir::limits::{Count, DepthLeft, LOWERED_NODES};
 use temper_ir::values::{Int, Name, Value};
 use temper_quint_parser::{
@@ -67,7 +67,10 @@ pub enum Held<'a> {
     /// The move's context.
     Context,
     /// A parent's view of its entity group.
-    View { record: Name, module: usize },
+    View {
+        record: Name,
+        module: usize,
+    },
     /// The move's own id, which is only a child's parent.
     OwnId,
     Function(Closure<'a>),
@@ -156,8 +159,17 @@ impl<'p, 'a> Lowering<'p, 'a> {
     }
 
     /// A node over these parts.
-    fn node(&mut self, module: usize, span: Span, expr: Ir, shape: Shape, parts: &[&Lowered]) -> Result<Lowered, Refusal> {
-        let nodes = parts.iter().fold(1_u64, |so_far, part| so_far.saturating_add(part.nodes));
+    fn node(
+        &mut self,
+        module: usize,
+        span: Span,
+        expr: Ir,
+        shape: Shape,
+        parts: &[&Lowered],
+    ) -> Result<Lowered, Refusal> {
+        let nodes = parts
+            .iter()
+            .fold(1_u64, |so_far, part| so_far.saturating_add(part.nodes));
         self.charge(module, span, nodes)?;
         Ok(Lowered { expr, shape, nodes })
     }
@@ -190,7 +202,9 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.limit_at(module, expr.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.limit_at(module, expr.span, reached))?;
         let held = self.lower(module, expr, env, below.child())?;
         self.value(module, expr.span, held)
     }
@@ -232,7 +246,11 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 let arguments: Vec<&'a Expr<'a>> = arguments.iter().collect();
                 self.lower_call(module, operator, &arguments, span, env, below.child())
             }
-            ExprKind::MethodCall { receiver, operator, arguments } => {
+            ExprKind::MethodCall {
+                receiver,
+                operator,
+                arguments,
+            } => {
                 let mut all: Vec<&'a Expr<'a>> = vec![&**receiver];
                 all.extend(arguments.iter());
                 self.lower_call(module, operator, &all, span, env, below.child())
@@ -259,7 +277,9 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 );
                 plain(self.lower_binary(module, *operator, &left, &right, span)?)
             }
-            ExprKind::AndBlock(items) => plain(self.lower_many(module, ManyOp::And, items, span, env, below.child())?),
+            ExprKind::AndBlock(items) => {
+                plain(self.lower_many(module, ManyOp::And, items, span, env, below.child())?)
+            }
             ExprKind::OrBlock(items) => plain(self.lower_many(module, ManyOp::Or, items, span, env, below.child())?),
             ExprKind::Match { scrutinee, arms } => {
                 plain(self.lower_match(module, scrutinee, arms, span, env, below.child())?)
@@ -331,7 +351,12 @@ impl<'p, 'a> Lowering<'p, 'a> {
         let held = if parameters.is_empty() {
             self.lower(module, body, env, below.child())?
         } else {
-            Held::Function(Closure { parameters, body, module, env: env.clone() })
+            Held::Function(Closure {
+                parameters,
+                body,
+                module,
+                env: env.clone(),
+            })
         };
         env.push((inner.name.last().text, held));
         Ok(())
@@ -353,12 +378,18 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
         let named = name.last().text;
         match self.program.find_value(module, name) {
-            Some(Found::Constructor { module: behind, constructor }) => {
+            Some(Found::Constructor {
+                module: behind,
+                constructor,
+            }) => {
                 if constructor.variant.payload.is_some() {
                     return self.refuse_named(module, span, Reason::FunctionNotLiteral, named);
                 }
                 let variant = self.wire(behind, named, span)?;
-                let made = Ir::Variant { name: variant, payload: None };
+                let made = Ir::Variant {
+                    name: variant,
+                    payload: None,
+                };
                 Ok(Held::Value(self.node(module, span, made, Shape::Plain, &[])?))
             }
             Some(Found::Variable { .. }) => {
@@ -369,7 +400,10 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 let made = Ir::Table(record.clone());
                 Ok(Held::Value(self.node(module, span, made, Shape::Table(record), &[])?))
             }
-            Some(Found::Definition { module: behind, definition }) => {
+            Some(Found::Definition {
+                module: behind,
+                definition,
+            }) => {
                 self.used.insert((behind, named));
                 let parameters = parameter_names(definition);
                 if parameters.is_empty() {
@@ -381,18 +415,35 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 let Some(body) = &definition.body else {
                     return self.refuse_named(module, span, Reason::DefinitionWithNoBody, named);
                 };
-                Ok(Held::Function(Closure { parameters, body, module: behind, env: Vec::new() }))
+                Ok(Held::Function(Closure {
+                    parameters,
+                    body,
+                    module: behind,
+                    env: Vec::new(),
+                }))
             }
             Some(Found::Constant { .. }) | None => self.refuse_named(module, span, Reason::OperatorNotClosed, named),
         }
     }
 
     /// One field of what an expression holds.
-    pub fn lower_field(&mut self, module: usize, of: Held<'a>, label: &'a str, span: Span) -> Result<Held<'a>, Refusal> {
+    pub fn lower_field(
+        &mut self,
+        module: usize,
+        of: Held<'a>,
+        label: &'a str,
+        span: Span,
+    ) -> Result<Held<'a>, Refusal> {
         match of {
             Held::Input => {
                 let key = self.wire(module, label, span)?;
-                Ok(Held::Value(self.node(module, span, Ir::Input(key), Shape::Plain, &[])?))
+                Ok(Held::Value(self.node(
+                    module,
+                    span,
+                    Ir::Input(key),
+                    Shape::Plain,
+                    &[],
+                )?))
             }
             Held::Context => {
                 let made = match label {
@@ -450,7 +501,14 @@ impl<'p, 'a> Lowering<'p, 'a> {
         self.wire(owner, label, span)
     }
 
-    fn unary_node(&mut self, module: usize, span: Span, op: UnaryOp, of: &Lowered, shape: Shape) -> Result<Lowered, Refusal> {
+    fn unary_node(
+        &mut self,
+        module: usize,
+        span: Span,
+        op: UnaryOp,
+        of: &Lowered,
+        shape: Shape,
+    ) -> Result<Lowered, Refusal> {
         self.node(module, span, Ir::Unary(op, Box::new(of.expr.clone())), shape, &[of])
     }
 
@@ -566,7 +624,11 @@ impl<'p, 'a> Lowering<'p, 'a> {
                     fields.insert(self.name_of(module, label, span)?, value.expr);
                 }
                 self.charge(module, span, nodes)?;
-                Ok(Lowered { expr: Ir::MakeRecord(fields), shape: Shape::Plain, nodes })
+                Ok(Lowered {
+                    expr: Ir::MakeRecord(fields),
+                    shape: Shape::Plain,
+                    nodes,
+                })
             }
             Some(spread) => {
                 let mut result = self.lower_value(module, spread, env, below.child())?;
@@ -609,8 +671,10 @@ impl<'p, 'a> Lowering<'p, 'a> {
             match &arm.pattern {
                 ArmPattern::Wildcard(_) => {}
                 ArmPattern::Variant { label, payload } => {
-                    let Some(Found::Constructor { module: behind, constructor }) =
-                        self.program.find_value(module, &plain_name(*label))
+                    let Some(Found::Constructor {
+                        module: behind,
+                        constructor,
+                    }) = self.program.find_value(module, &plain_name(*label))
                     else {
                         return self.refuse_named(module, label.span, Reason::UnknownName, label.text);
                     };
@@ -662,7 +726,10 @@ impl<'p, 'a> Lowering<'p, 'a> {
         let shape = lowered_arms.first().map_or(Shape::Plain, |first| first.shape.clone());
         let mut parts: Vec<&Lowered> = lowered_arms.iter().collect();
         parts.push(&on);
-        let expr = Ir::Match { on: Box::new(on.expr.clone()), arms: made };
+        let expr = Ir::Match {
+            on: Box::new(on.expr.clone()),
+            arms: made,
+        };
         self.node(module, span, expr, shape, &parts)
     }
 
@@ -677,7 +744,9 @@ impl<'p, 'a> Lowering<'p, 'a> {
         if function.parameters.len() != arguments.len() {
             return self.refuse(function.module, span, Reason::WrongArgumentCount);
         }
-        let below = depth.deeper().map_err(|reached| self.limit_at(function.module, span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.limit_at(function.module, span, reached))?;
         let mut inner = function.env.clone();
         for (parameter, argument) in function.parameters.iter().zip(arguments) {
             if let Some(name) = parameter {
@@ -711,8 +780,16 @@ impl<'p, 'a> Lowering<'p, 'a> {
         Ok((binders, body))
     }
 
-    fn function_of(&mut self, module: usize, argument: &'a Expr<'a>, env: &Env<'a>, depth: DepthLeft) -> Result<Closure<'a>, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.limit_at(module, argument.span, reached))?;
+    fn function_of(
+        &mut self,
+        module: usize,
+        argument: &'a Expr<'a>,
+        env: &Env<'a>,
+        depth: DepthLeft,
+    ) -> Result<Closure<'a>, Refusal> {
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.limit_at(module, argument.span, reached))?;
         match self.lower(module, argument, env, below.child())? {
             Held::Function(function) => Ok(function),
             Held::Value(_) | Held::Input | Held::Context | Held::View { .. } | Held::OwnId => {
@@ -748,10 +825,16 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 };
                 let payload = self.lower_value(module, payload, env, below.child())?;
                 let variant = self.wire(behind, named, span)?;
-                let made = Ir::Variant { name: variant, payload: Some(Box::new(payload.expr.clone())) };
+                let made = Ir::Variant {
+                    name: variant,
+                    payload: Some(Box::new(payload.expr.clone())),
+                };
                 Ok(Held::Value(self.node(module, span, made, Shape::Plain, &[&payload])?))
             }
-            Some(Found::Definition { module: behind, definition }) => {
+            Some(Found::Definition {
+                module: behind,
+                definition,
+            }) => {
                 self.used.insert((behind, named));
                 if self.program.is_from_library(behind)
                     && let Some(primitive) = self.lower_primitive(module, named, arguments, span, env, below.child())?
@@ -765,7 +848,9 @@ impl<'p, 'a> Lowering<'p, 'a> {
             Some(Found::Variable { .. } | Found::Constant { .. }) => {
                 self.refuse_named(module, span, Reason::FunctionNotLiteral, named)
             }
-            None => self.lower_builtin(module, named, arguments, span, env, below.child()).map(Held::Value),
+            None => self
+                .lower_builtin(module, named, arguments, span, env, below.child())
+                .map(Held::Value),
         }
     }
 
@@ -795,7 +880,9 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Vec<Held<'a>>, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.limit_at(module, Span { start: 0, end: 0 }, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.limit_at(module, Span { start: 0, end: 0 }, reached))?;
         let mut given = Vec::new();
         for argument in arguments {
             given.push(self.lower(module, argument, env, below.child())?);
@@ -810,7 +897,9 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Vec<Lowered>, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.limit_at(module, Span { start: 0, end: 0 }, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.limit_at(module, Span { start: 0, end: 0 }, reached))?;
         let mut given = Vec::new();
         for argument in arguments {
             given.push(self.lower_value(module, argument, env, below.child())?);
@@ -866,7 +955,8 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 };
                 let over = self.lower_value(module, over, env, below.child())?;
                 let function = self.function_of(module, function, env, below.child())?;
-                let (binders, body) = self.bind_function(module, &function, &[item_of(&over.shape)], span, below.child())?;
+                let (binders, body) =
+                    self.bind_function(module, &function, &[item_of(&over.shape)], span, below.child())?;
                 let [bound] = binders.as_slice() else {
                     return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
                 };
@@ -906,7 +996,14 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
     }
 
-    fn put_node(&mut self, module: usize, span: Span, map: &Lowered, key: &Lowered, value: &Lowered) -> Result<Lowered, Refusal> {
+    fn put_node(
+        &mut self,
+        module: usize,
+        span: Span,
+        map: &Lowered,
+        key: &Lowered,
+        value: &Lowered,
+    ) -> Result<Lowered, Refusal> {
         let made = Ir::Put {
             map: Box::new(map.expr.clone()),
             key: Box::new(key.expr.clone()),
@@ -1001,7 +1098,9 @@ impl<'p, 'a> Lowering<'p, 'a> {
             ("get", [map, key]) => {
                 let shape = match &map.shape {
                     Shape::Table(record) => Shape::Record(record.clone()),
-                    Shape::Plain | Shape::Record(_) | Shape::Items(_) | Shape::Integer(_) | Shape::Text(_) => Shape::Plain,
+                    Shape::Plain | Shape::Record(_) | Shape::Items(_) | Shape::Integer(_) | Shape::Text(_) => {
+                        Shape::Plain
+                    }
                 };
                 self.binary_node(module, span, BinaryOp::Get, map, key, shape)
             }
@@ -1057,7 +1156,12 @@ impl<'p, 'a> Lowering<'p, 'a> {
         let mut entries = Vec::new();
         let mut nodes = 1_u64;
         for argument in arguments {
-            let ExprKind::Binary { operator: BinaryOperator::Pair, left, right } = &argument.kind else {
+            let ExprKind::Binary {
+                operator: BinaryOperator::Pair,
+                left,
+                right,
+            } = &argument.kind
+            else {
                 return self.refuse(module, argument.span, Reason::NotLiteral);
             };
             let key = self.lower_value(module, left, env, below.child())?;
@@ -1066,7 +1170,11 @@ impl<'p, 'a> Lowering<'p, 'a> {
             entries.push((key.expr, value.expr));
         }
         self.charge(module, span, nodes)?;
-        Ok(Lowered { expr: Ir::MakeMap(entries), shape: Shape::Plain, nodes })
+        Ok(Lowered {
+            expr: Ir::MakeMap(entries),
+            shape: Shape::Plain,
+            nodes,
+        })
     }
 
     /// The library's primitives: what the kernel computes, or says of the move, and Quint only stands in for.
@@ -1101,7 +1209,9 @@ impl<'p, 'a> Lowering<'p, 'a> {
             return Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[])?)));
         }
         if matches!(named, "milliseconds" | "seconds" | "minutes" | "hours" | "whole_days") {
-            return self.lower_duration(module, named, arguments, span, env, below.child()).map(Some);
+            return self
+                .lower_duration(module, named, arguments, span, env, below.child())
+                .map(Some);
         }
         match named {
             "after" | "between" => {
@@ -1109,26 +1219,58 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 let [one, two] = given.as_slice() else {
                     return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
                 };
-                let op = if named == "after" { BinaryOp::TimePlus } else { BinaryOp::TimeBetween };
-                Ok(Some(Held::Value(self.binary_node(module, span, op, one, two, Shape::Plain)?)))
+                let op = if named == "after" {
+                    BinaryOp::TimePlus
+                } else {
+                    BinaryOp::TimeBetween
+                };
+                Ok(Some(Held::Value(self.binary_node(
+                    module,
+                    span,
+                    op,
+                    one,
+                    two,
+                    Shape::Plain,
+                )?)))
             }
             "person_of" => {
                 let given = self.lower_values(module, arguments, env, below.child())?;
                 let [one] = given.as_slice() else {
                     return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
                 };
-                Ok(Some(Held::Value(self.unary_node(module, span, UnaryOp::PersonOf, one, Shape::Plain)?)))
+                Ok(Some(Held::Value(self.unary_node(
+                    module,
+                    span,
+                    UnaryOp::PersonOf,
+                    one,
+                    Shape::Plain,
+                )?)))
             }
             "created_at" | "updated_at" => {
                 let given = self.lower_values(module, arguments, env, below.child())?;
                 let [one] = given.as_slice() else {
                     return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
                 };
-                let which = if named == "created_at" { Stamp::Created } else { Stamp::Updated };
-                let made = Ir::Stamp { of: Box::new(one.expr.clone()), which };
-                Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[one])?)))
+                let which = if named == "created_at" {
+                    Stamp::Created
+                } else {
+                    Stamp::Updated
+                };
+                let made = Ir::Stamp {
+                    of: Box::new(one.expr.clone()),
+                    which,
+                };
+                Ok(Some(Held::Value(self.node(
+                    module,
+                    span,
+                    made,
+                    Shape::Plain,
+                    &[one],
+                )?)))
             }
-            "child_id" => self.lower_child_id(module, arguments, span, env, below.child()).map(Some),
+            "child_id" => self
+                .lower_child_id(module, arguments, span, env, below.child())
+                .map(Some),
             "cron_next" => {
                 let [timer, after] = arguments else {
                     return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
@@ -1138,8 +1280,17 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 };
                 let timer = self.name_of(module, timer, span)?;
                 let after = self.lower_value(module, after, env, below.child())?;
-                let made = Ir::CronNext { timer, after: Box::new(after.expr.clone()) };
-                Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[&after])?)))
+                let made = Ir::CronNext {
+                    timer,
+                    after: Box::new(after.expr.clone()),
+                };
+                Ok(Some(Held::Value(self.node(
+                    module,
+                    span,
+                    made,
+                    Shape::Plain,
+                    &[&after],
+                )?)))
             }
             "format" => self.lower_format(module, arguments, span, env, below.child()).map(Some),
             "as_text" | "require" | "rule" | "rule_proved" | "step_rule" | "leads_to" | "leads_to_by" => {
@@ -1200,7 +1351,14 @@ impl<'p, 'a> Lowering<'p, 'a> {
             self.value(module, span, parent)?
         };
         let part = self.lower_value(module, part, env, below.child())?;
-        Ok(Held::Value(self.binary_node(module, span, BinaryOp::ChildId, &parent, &part, Shape::Plain)?))
+        Ok(Held::Value(self.binary_node(
+            module,
+            span,
+            BinaryOp::ChildId,
+            &parent,
+            &part,
+            Shape::Plain,
+        )?))
     }
 
     fn lower_format(
@@ -1231,7 +1389,13 @@ impl<'p, 'a> Lowering<'p, 'a> {
             template: template.to_string(),
             values: lowered.iter().map(|value| value.expr.clone()).collect(),
         };
-        Ok(Held::Value(self.node(module, span, made, Shape::Text(String::new()), &parts)?))
+        Ok(Held::Value(self.node(
+            module,
+            span,
+            made,
+            Shape::Text(String::new()),
+            &parts,
+        )?))
     }
 }
 
@@ -1267,5 +1431,8 @@ fn binder_name<'a>(binder: &Binder<'a>) -> Option<&'a str> {
 }
 
 fn plain_name<'a>(name: temper_quint_parser::Name<'a>) -> QualifiedName<'a> {
-    QualifiedName { first: name, rest: Vec::new() }
+    QualifiedName {
+        first: name,
+        rest: Vec::new(),
+    }
 }

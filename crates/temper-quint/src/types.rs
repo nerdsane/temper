@@ -93,7 +93,10 @@ pub struct Row {
 
 impl Row {
     pub fn closed(fields: BTreeMap<String, Ty>) -> Self {
-        Self { fields, tail: Tail::Closed }
+        Self {
+            fields,
+            tail: Tail::Closed,
+        }
     }
 }
 
@@ -308,16 +311,40 @@ impl Unifier {
             }
             (Tail::Var(first), Tail::Var(second)) => {
                 let shared = self.fresh_tail();
-                self.bind_tail(*first, Row { fields: only_two, tail: shared.clone() });
-                self.bind_tail(*second, Row { fields: only_one, tail: shared });
+                self.bind_tail(
+                    *first,
+                    Row {
+                        fields: only_two,
+                        tail: shared.clone(),
+                    },
+                );
+                self.bind_tail(
+                    *second,
+                    Row {
+                        fields: only_one,
+                        tail: shared,
+                    },
+                );
                 Ok(())
             }
             (Tail::Var(variable), other) if only_one.is_empty() => {
-                self.bind_tail(*variable, Row { fields: only_two, tail: other.clone() });
+                self.bind_tail(
+                    *variable,
+                    Row {
+                        fields: only_two,
+                        tail: other.clone(),
+                    },
+                );
                 Ok(())
             }
             (other, Tail::Var(variable)) if only_two.is_empty() => {
-                self.bind_tail(*variable, Row { fields: only_one, tail: other.clone() });
+                self.bind_tail(
+                    *variable,
+                    Row {
+                        fields: only_one,
+                        tail: other.clone(),
+                    },
+                );
                 Ok(())
             }
             (Tail::Closed, Tail::Closed) if only_one.is_empty() && only_two.is_empty() => Ok(()),
@@ -376,7 +403,10 @@ impl Unifier {
         for (label, ty) in &flat.fields {
             fields.insert(label.clone(), self.resolve(ty, below.child())?);
         }
-        Ok(Row { fields, tail: flat.tail })
+        Ok(Row {
+            fields,
+            tail: flat.tail,
+        })
     }
 }
 
@@ -412,7 +442,7 @@ pub fn generalize(ty: &Ty, depth: DepthLeft) -> Result<Ty, LimitReached> {
 }
 
 fn generalize_row(row: &Row, depth: DepthLeft) -> Result<Row, LimitReached> {
-        let below = depth.deeper()?;
+    let below = depth.deeper()?;
     let mut fields = BTreeMap::new();
     for (label, field) in &row.fields {
         fields.insert(label.clone(), generalize(field, below.child())?);
@@ -456,8 +486,20 @@ fn instantiate_with(
             }
         },
         Ty::Int | Ty::Bool | Ty::Str | Ty::Var(_) | Ty::Constant(_) | Ty::Nominal(..) => ty.clone(),
-        Ty::Set(item) => Ty::Set(Box::new(instantiate_with(unifier, item, below.child(), seen, seen_tails)?)),
-        Ty::List(item) => Ty::List(Box::new(instantiate_with(unifier, item, below.child(), seen, seen_tails)?)),
+        Ty::Set(item) => Ty::Set(Box::new(instantiate_with(
+            unifier,
+            item,
+            below.child(),
+            seen,
+            seen_tails,
+        )?)),
+        Ty::List(item) => Ty::List(Box::new(instantiate_with(
+            unifier,
+            item,
+            below.child(),
+            seen,
+            seen_tails,
+        )?)),
         Ty::Map(key, value) => Ty::Map(
             Box::new(instantiate_with(unifier, key, below.child(), seen, seen_tails)?),
             Box::new(instantiate_with(unifier, value, below.child(), seen, seen_tails)?),
@@ -472,7 +514,10 @@ fn instantiate_with(
         Ty::Record(row) | Ty::Sum(row) => {
             let mut fields = BTreeMap::new();
             for (label, field) in &row.fields {
-                fields.insert(label.clone(), instantiate_with(unifier, field, below.child(), seen, seen_tails)?);
+                fields.insert(
+                    label.clone(),
+                    instantiate_with(unifier, field, below.child(), seen, seen_tails)?,
+                );
             }
             let tail = match &row.tail {
                 Tail::Named(name) => match seen_tails.get(name) {
@@ -497,7 +542,10 @@ fn instantiate_with(
             for argument in arguments {
                 made.push(instantiate_with(unifier, argument, below.child(), seen, seen_tails)?);
             }
-            Ty::Oper(made, Box::new(instantiate_with(unifier, result, below.child(), seen, seen_tails)?))
+            Ty::Oper(
+                made,
+                Box::new(instantiate_with(unifier, result, below.child(), seen, seen_tails)?),
+            )
         }
     })
 }
@@ -594,7 +642,7 @@ fn write_list(
     names: &mut BTreeMap<String, String>,
     out: &mut String,
 ) -> Result<(), LimitReached> {
-        let below = depth.deeper()?;
+    let below = depth.deeper()?;
     let mut first = true;
     for item in items {
         if !first {
@@ -613,7 +661,7 @@ fn write_row(
     names: &mut BTreeMap<String, String>,
     out: &mut String,
 ) -> Result<(), LimitReached> {
-        let below = depth.deeper()?;
+    let below = depth.deeper()?;
     let mut first = true;
     for (label, ty) in &row.fields {
         if !first {

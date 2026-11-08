@@ -36,12 +36,20 @@ pub fn marked_part(text: &str, span: Span) -> Result<Option<Marked>, Refusal> {
         let stripped = line.trim();
         if stripped == BEGIN {
             if begin.is_some() {
-                return Err(Refusal::plain(text, Span { start: at, end: at }, Reason::MarkerMisplaced));
+                return Err(Refusal::plain(
+                    text,
+                    Span { start: at, end: at },
+                    Reason::MarkerMisplaced,
+                ));
             }
             begin = Some(at);
         } else if stripped == END {
             if begin.is_none() || end.is_some() {
-                return Err(Refusal::plain(text, Span { start: at, end: at }, Reason::MarkerMisplaced));
+                return Err(Refusal::plain(
+                    text,
+                    Span { start: at, end: at },
+                    Reason::MarkerMisplaced,
+                ));
             }
             end = Some(at.saturating_add(line.len()));
         }
@@ -50,9 +58,11 @@ pub fn marked_part(text: &str, span: Span) -> Result<Option<Marked>, Refusal> {
     match (begin, end) {
         (None, None) => Ok(None),
         (Some(start), Some(end)) => Ok(Some(Marked { start, end })),
-        (Some(start), None) | (None, Some(start)) => {
-            Err(Refusal::plain(text, Span { start, end: start }, Reason::MarkerMisplaced))
-        }
+        (Some(start), None) | (None, Some(start)) => Err(Refusal::plain(
+            text,
+            Span { start, end: start },
+            Reason::MarkerMisplaced,
+        )),
     }
 }
 
@@ -69,7 +79,12 @@ pub fn move_value(name: &str) -> String {
 }
 
 fn refuse_missing<T>(module: &Indexed<'_>, named: &str) -> Result<T, Refusal> {
-    Err(Refusal::at(module.text, module.module.span, Reason::MissingDeclaration, named))
+    Err(Refusal::at(
+        module.text,
+        module.module.span,
+        Reason::MissingDeclaration,
+        named,
+    ))
 }
 
 /// A stretch of text, as written.
@@ -112,7 +127,12 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
         return refuse_missing(module, "record");
     };
     let Some(moves) = moves_of(module) else {
-        return Err(Refusal::at(module.text, module.module.span, Reason::NotLiteral, "moves"));
+        return Err(Refusal::at(
+            module.text,
+            module.module.span,
+            Reason::NotLiteral,
+            "moves",
+        ));
     };
     let children = children_of(program, wire_name);
     let table = module.name;
@@ -219,7 +239,15 @@ fn write_template(
             out.push_str(table);
             out.push_str("_rows.get(id),\n");
             for child in children {
-                out.extend(["      ", child.name, "_rows: children_of(", child.name, "::", child.name, "_rows, id),\n"]);
+                out.extend([
+                    "      ",
+                    child.name,
+                    "_rows: children_of(",
+                    child.name,
+                    "::",
+                    child.name,
+                    "_rows, id),\n",
+                ]);
             }
             out.push_str("    }\n");
             "v".to_string()
@@ -292,7 +320,17 @@ fn write_template(
     for child in children {
         out.extend(["      ", child.name, "::", child.name, "_rows' = "]);
         if has_view {
-            out.extend(["written_over(", child.name, "::", child.name, "_rows, ", &call, ".next.", child.name, "_rows),\n"]);
+            out.extend([
+                "written_over(",
+                child.name,
+                "::",
+                child.name,
+                "_rows, ",
+                &call,
+                ".next.",
+                child.name,
+                "_rows),\n",
+            ]);
         } else {
             out.extend([child.name, "::", child.name, "_rows,\n"]);
         }
@@ -337,8 +375,13 @@ fn write_move_pick(
 ) -> Result<(), Refusal> {
     let mut apply = String::from(name);
     apply.push_str("_apply");
-    let parameter = module.definitions.get(apply.as_str()).and_then(|definition| annotated(definition));
-    let input = parameter.as_ref().and_then(|(parameters, _)| parameters.iter().rev().nth(1).copied());
+    let parameter = module
+        .definitions
+        .get(apply.as_str())
+        .and_then(|definition| annotated(definition));
+    let input = parameter
+        .as_ref()
+        .and_then(|(parameters, _)| parameters.iter().rev().nth(1).copied());
     out.push_str("      { ");
     let mut literal = String::from("Nothing");
     let named = input.and_then(|ty| match &ty.kind {

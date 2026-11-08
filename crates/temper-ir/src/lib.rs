@@ -15,5 +15,5 @@ pub mod schema;
 pub mod scope;
 pub mod values;
 pub mod verdict_record;
-mod wire;
 pub mod views;
+mod wire;

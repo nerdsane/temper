@@ -9,7 +9,10 @@ use crate::program::Indexed;
 
 /// A definition's literal value: `pure val <name>: T = <this>`.
 pub fn value_of<'a>(module: &Indexed<'a>, name: &str) -> Option<&'a Expr<'a>> {
-    module.definitions.get(name).and_then(|definition| definition.body.as_ref())
+    module
+        .definitions
+        .get(name)
+        .and_then(|definition| definition.body.as_ref())
 }
 
 /// The items of a literal list: `[a, b]` or `List(a, b)`.
@@ -30,7 +33,10 @@ pub fn field_of<'a>(expr: &'a Expr<'a>, label: &str) -> Option<&'a Expr<'a>> {
     let ExprKind::Record { spread: None, fields } = &expr.kind else {
         return None;
     };
-    fields.iter().find(|field| field.label.text == label).map(|field| &field.value)
+    fields
+        .iter()
+        .find(|field| field.label.text == label)
+        .map(|field| &field.value)
 }
 
 /// Literal text.
@@ -64,12 +70,14 @@ pub fn texts_of<'a>(expr: &'a Expr<'a>) -> Option<Vec<&'a str>> {
 /// A definition's parameter types, in order, with the type of its result.
 pub fn annotated<'a>(definition: &'a OperatorDefinition<'a>) -> Option<(Vec<&'a Type<'a>>, &'a Type<'a>)> {
     match &definition.signature {
-        Signature::Annotated { parameters, result } => {
-            Some((parameters.iter().map(|parameter| &parameter.annotation).collect(), result))
-        }
-        Signature::Plain { parameters, annotation: Some(annotation) } if parameters.is_empty() => {
-            Some((Vec::new(), annotation))
-        }
+        Signature::Annotated { parameters, result } => Some((
+            parameters.iter().map(|parameter| &parameter.annotation).collect(),
+            result,
+        )),
+        Signature::Plain {
+            parameters,
+            annotation: Some(annotation),
+        } if parameters.is_empty() => Some((Vec::new(), annotation)),
         Signature::Plain { .. } => None,
     }
 }
@@ -95,7 +103,11 @@ pub fn moves_of<'a>(module: &Indexed<'a>) -> Option<Vec<MoveForm<'a>>> {
             ("Statuses", Some(list)) => Some(list_items(list)?),
             _ => return None,
         };
-        found.push(MoveForm { name, from, span: item.span });
+        found.push(MoveForm {
+            name,
+            from,
+            span: item.span,
+        });
     }
     Some(found)
 }
@@ -103,7 +115,10 @@ pub fn moves_of<'a>(module: &Indexed<'a>) -> Option<Vec<MoveForm<'a>>> {
 /// The wire name of a record module: `record.name`, and the field that is its status.
 pub fn record_of<'a>(module: &Indexed<'a>) -> Option<(&'a str, &'a str)> {
     let record = value_of(module, "record")?;
-    Some((text_of(field_of(record, "name")?)?, text_of(field_of(record, "status")?)?))
+    Some((
+        text_of(field_of(record, "name")?)?,
+        text_of(field_of(record, "status")?)?,
+    ))
 }
 
 /// The record a module's `ChildOf` mark names: the parent that owns it.

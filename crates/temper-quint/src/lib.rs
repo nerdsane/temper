@@ -68,9 +68,21 @@ fn index_with_library<'a>(
     let names = builtin_names(builtin_spec);
     let is_builtin = |name: &str| names.contains(name) || builtins::is_builtin_form(name);
     let sources = [
-        Source { text: builtins::SIGNATURES, spec: builtin_spec, is_library: true },
-        Source { text: library::TEXT, spec: library_spec, is_library: true },
-        Source { text, spec: file_spec, is_library: false },
+        Source {
+            text: builtins::SIGNATURES,
+            spec: builtin_spec,
+            is_library: true,
+        },
+        Source {
+            text: library::TEXT,
+            spec: library_spec,
+            is_library: true,
+        },
+        Source {
+            text,
+            spec: file_spec,
+            is_library: false,
+        },
     ];
     Program::index(&sources, &is_builtin)
 }
@@ -97,7 +109,12 @@ pub fn read_spec(text: &str) -> Result<SpecRead, Refusal> {
     }
     for (index, module) in program.modules.iter().enumerate().filter(|(index, _)| authored(*index)) {
         let Some(marked) = marked_part(text, module.module.span)? else {
-            return Err(Refusal::at(text, module.module.span, Reason::GeneratedPartMissing, module.name));
+            return Err(Refusal::at(
+                text,
+                module.module.span,
+                Reason::GeneratedPartMissing,
+                module.name,
+            ));
         };
         let expected = generated_part(&program, index)?;
         if text.get(marked.start..marked.end) != Some(expected.as_str()) {
@@ -112,7 +129,10 @@ pub fn read_spec(text: &str) -> Result<SpecRead, Refusal> {
     if let Some(refusal) = typed.first_refusal(authored) {
         return Err(refusal);
     }
-    let has_a_record = program.modules.iter().any(|module| !module.is_library && record_of(module).is_some());
+    let has_a_record = program
+        .modules
+        .iter()
+        .any(|module| !module.is_library && record_of(module).is_some());
     if !has_a_record {
         return Err(Refusal {
             location: Location { line: 1, column: 1 },
@@ -126,7 +146,11 @@ pub fn read_spec(text: &str) -> Result<SpecRead, Refusal> {
 /// The sources a file imports, the builtins first: what a caller outside a loader, the gate's comparison with
 /// Quint, types a file and its library with.
 pub fn sources_with_builtins<'a>(builtin_spec: &'a Spec<'a>, rest: &[Source<'a>]) -> alloc::vec::Vec<Source<'a>> {
-    let mut sources = vec![Source { text: builtins::SIGNATURES, spec: builtin_spec, is_library: true }];
+    let mut sources = vec![Source {
+        text: builtins::SIGNATURES,
+        spec: builtin_spec,
+        is_library: true,
+    }];
     sources.extend_from_slice(rest);
     sources
 }

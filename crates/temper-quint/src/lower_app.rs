@@ -27,7 +27,9 @@ use temper_ir::kinds::{App, BundleLimit, Sentence};
 use temper_ir::limits::{Bytes, Count, DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_quint_parser::{BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, Span, Type, TypeKind};
+use temper_quint_parser::{
+    BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, Span, Type, TypeKind,
+};
 
 use crate::forms::{annotated, constructor_of, field_of, list_items, moves_of, record_of, text_of, texts_of, value_of};
 use crate::generate::{marked_part, move_value};
@@ -101,7 +103,11 @@ struct Reading<'p, 'a> {
 
 /// A call on a child's table: which operator, on what table, at what key, with what row.
 fn table_call<'a>(expr: &'a Expr<'a>) -> Option<(&'a str, &'a Expr<'a>, &'a Expr<'a>, &'a Expr<'a>)> {
-    if let ExprKind::MethodCall { receiver, operator, arguments } = &expr.kind
+    if let ExprKind::MethodCall {
+        receiver,
+        operator,
+        arguments,
+    } = &expr.kind
         && let [key, row] = arguments.as_slice()
     {
         return Some((operator.last().text, receiver, key, row));
@@ -247,7 +253,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     let quint = self.literal_text(index, item, "quint")?;
                     let wire = self.literal_name(index, item, "wire")?;
                     if wires.insert(quint.to_string(), wire).is_some() {
-                        return self.lowering.refuse_named(index, item.span, Reason::RepeatedName, quint);
+                        return self
+                            .lowering
+                            .refuse_named(index, item.span, Reason::RepeatedName, quint);
                     }
                 }
             }
@@ -348,8 +356,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             if in_marked_part(declaration, marked) {
                 continue;
             }
-            if let temper_quint_parser::DeclarationKind::Definition(temper_quint_parser::Definition::Operator(definition)) =
-                &declaration.kind
+            if let temper_quint_parser::DeclarationKind::Definition(temper_quint_parser::Definition::Operator(
+                definition,
+            )) = &declaration.kind
             {
                 let name = definition.name.last().text;
                 let is_form = RECORD_FORMS.contains(&name) || APP_FORMS.contains(&name);
@@ -375,14 +384,20 @@ impl<'p, 'a> Reading<'p, 'a> {
         held: &BTreeMap<&'a str, IrType>,
         depth: DepthLeft,
     ) -> Result<IrType, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, ty.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, ty.span, reached))?;
         Ok(match &ty.kind {
             TypeKind::Int => IrType::Int,
             TypeKind::Str => IrType::Text,
             TypeKind::Bool => IrType::Bool,
             TypeKind::Variable(name) => match held.get(name.text) {
                 Some(known) => known.clone(),
-                None => return self.lowering.refuse_named(module, ty.span, Reason::TypeNotInTheIr, name.text),
+                None => {
+                    return self
+                        .lowering
+                        .refuse_named(module, ty.span, Reason::TypeNotInTheIr, name.text);
+                }
             },
             TypeKind::Named(name) => self.named_ir_type(module, name, &[], ty.span, below.child())?,
             TypeKind::Set(item) => IrType::Set(Box::new(self.ir_type(module, item, held, below.child())?)),
@@ -420,11 +435,22 @@ impl<'p, 'a> Reading<'p, 'a> {
         span: Span,
         depth: DepthLeft,
     ) -> Result<IrType, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, span, reached))?;
         let Some((behind, declared)) = self.program().find_type(module, name) else {
-            return self.lowering.refuse_named(module, span, Reason::UnknownType, name.last().text);
+            return self
+                .lowering
+                .refuse_named(module, span, Reason::UnknownType, name.last().text);
         };
-        self.declared_ir_type((module, span), behind, name.last().text, declared, arguments, below.child())
+        self.declared_ir_type(
+            (module, span),
+            behind,
+            name.last().text,
+            declared,
+            arguments,
+            below.child(),
+        )
     }
 
     /// A declared type in the IR's terms. A refusal stands at `span`, in `at`, where the type is named.
@@ -438,7 +464,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
     ) -> Result<IrType, Refusal> {
         let (at, span) = place;
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(at, span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(at, span, reached))?;
         if self.program().is_from_library(behind) {
             match named {
                 "Time" => return Ok(IrType::Time),
@@ -478,7 +506,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                         return Ok(IrType::ForeignId(self.lowering.name_of(at, alias, span)?));
                     }
                 }
-                self.declared_ir_type(place, target_module, target.text, target_declared, arguments, below.child())
+                self.declared_ir_type(
+                    place,
+                    target_module,
+                    target.text,
+                    target_declared,
+                    arguments,
+                    below.child(),
+                )
             }
             TypeDeclared::Sum { head, variants } => {
                 let held: BTreeMap<&'a str, IrType> = head
@@ -493,7 +528,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                         Some(payload) => Some(self.ir_type(behind, payload, &held, below.child())?),
                         None => None,
                     };
-                    made.insert(self.lowering.wire(behind, variant.label.text, variant.label.span)?, payload);
+                    made.insert(
+                        self.lowering.wire(behind, variant.label.text, variant.label.span)?,
+                        payload,
+                    );
                 }
                 Ok(IrType::Sum(made))
             }
@@ -512,10 +550,14 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         let name = self.lowering.name_of(index, wire_name, span)?;
         let Some(TypeDeclared::Alias { aliased, .. }) = module.types.get("Row").copied() else {
-            return self.lowering.refuse_named(index, span, Reason::MissingDeclaration, "Row");
+            return self
+                .lowering
+                .refuse_named(index, span, Reason::MissingDeclaration, "Row");
         };
         let TypeKind::Record(row) = &aliased.kind else {
-            return self.lowering.refuse_named(index, aliased.span, Reason::TypeNotInTheIr, "Row");
+            return self
+                .lowering
+                .refuse_named(index, aliased.span, Reason::TypeNotInTheIr, "Row");
         };
         let mut fields = Vec::new();
         for field in &row.fields {
@@ -563,19 +605,29 @@ impl<'p, 'a> Reading<'p, 'a> {
         for field in fields {
             let name = self.lowering.wire(index, field.label.text, field.label.span)?;
             let Some(declared) = record.fields.iter_mut().find(|declared| declared.name == name) else {
-                return self
-                    .lowering
-                    .refuse_named(index, field.label.span, Reason::MissingDeclaration, field.label.text);
+                return self.lowering.refuse_named(
+                    index,
+                    field.label.span,
+                    Reason::MissingDeclaration,
+                    field.label.text,
+                );
             };
-            declared.initial =
-                Some(self.literal_value(index, &field.value, &declared.ty, DepthLeft::of(RECURSION))?);
+            declared.initial = Some(self.literal_value(index, &field.value, &declared.ty, DepthLeft::of(RECURSION))?);
         }
         Ok(())
     }
 
     /// A value the spec writes, of the type its place declares.
-    fn literal_value(&self, module: usize, expr: &'a Expr<'a>, ty: &IrType, depth: DepthLeft) -> Result<Value, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+    fn literal_value(
+        &self,
+        module: usize,
+        expr: &'a Expr<'a>,
+        ty: &IrType,
+        depth: DepthLeft,
+    ) -> Result<Value, Refusal> {
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
         let int_of = |value: i128| Int::from_i128(value);
         Ok(match (&expr.kind, ty) {
             (ExprKind::Boolean(value), IrType::Bool) => Value::Bool(*value),
@@ -601,7 +653,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
                 Value::Set(made)
             }
-            (ExprKind::Call { operator, arguments }, IrType::Map(..)) if operator.last().text == "Map" && arguments.is_empty() => {
+            (ExprKind::Call { operator, arguments }, IrType::Map(..))
+                if operator.last().text == "Map" && arguments.is_empty() =>
+            {
                 Value::Map(BTreeMap::new())
             }
             (ExprKind::Record { spread: None, fields }, IrType::Record(declared)) => {
@@ -611,7 +665,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                     let Some(field_type) = declared.get(&name) else {
                         return self.not_literal(module, field.label.span, field.label.text);
                     };
-                    made.insert(name, self.literal_value(module, &field.value, field_type, below.child())?);
+                    made.insert(
+                        name,
+                        self.literal_value(module, &field.value, field_type, below.child())?,
+                    );
                 }
                 Value::Record(made)
             }
@@ -622,9 +679,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let variant = self.lowering.wire(module, label, expr.span)?;
                 let held = match (variants.get(&variant), payload) {
                     (Some(None), None) => None,
-                    (Some(Some(payload_type)), Some(payload)) => {
-                        Some(Box::new(self.literal_value(module, payload, payload_type, below.child())?))
-                    }
+                    (Some(Some(payload_type)), Some(payload)) => Some(Box::new(self.literal_value(
+                        module,
+                        payload,
+                        payload_type,
+                        below.child(),
+                    )?)),
                     (Some(_) | None, _) => return self.not_literal(module, expr.span, label),
                 };
                 Value::Sum { variant, payload: held }
@@ -778,7 +838,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         let name = self.lowering.wire(index, field, span)?;
         match record.fields.iter_mut().find(|declared| declared.name == name) {
             Some(found) => Ok(found),
-            None => self.lowering.refuse_named(index, span, Reason::MissingDeclaration, field),
+            None => self
+                .lowering
+                .refuse_named(index, span, Reason::MissingDeclaration, field),
         }
     }
 
@@ -815,7 +877,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.lowering.used.insert((index, *name));
                 Ok(*definition)
             }
-            None => self.lowering.refuse_named(index, one.span, Reason::MissingDeclaration, &named),
+            None => self
+                .lowering
+                .refuse_named(index, one.span, Reason::MissingDeclaration, &named),
         }
     }
 
@@ -831,12 +895,19 @@ impl<'p, 'a> Reading<'p, 'a> {
         let (view, input, context) = match (names.as_slice(), one.from.is_some()) {
             ([Some(view), Some(input), Some(context)], true) => (Some(*view), *input, *context),
             ([Some(input), Some(context)], false) => (None, *input, *context),
-            _ => return self.lowering.refuse_named(index, definition.span, Reason::ApplyNotAMove, one.name),
+            _ => {
+                return self
+                    .lowering
+                    .refuse_named(index, definition.span, Reason::ApplyNotAMove, one.name);
+            }
         };
         let mut env: Env<'a> = Vec::new();
         if let Some(view) = view {
             let held = if self.has_children(record) {
-                Held::View { record: record.clone(), module: index }
+                Held::View {
+                    record: record.clone(),
+                    module: index,
+                }
             } else {
                 Held::Value(Lowered {
                     expr: Ir::This,
@@ -886,22 +957,34 @@ impl<'p, 'a> Reading<'p, 'a> {
         let guard_env = self.env_of_move(index, record, one, guard_definition)?;
         let mut guard = Vec::new();
         let Some(guard_body) = &guard_definition.body else {
-            return self.lowering.refuse_named(index, guard_definition.span, Reason::DefinitionWithNoBody, one.name);
+            return self
+                .lowering
+                .refuse_named(index, guard_definition.span, Reason::DefinitionWithNoBody, one.name);
         };
         self.guard_chain(index, guard_body, &guard_env, DepthLeft::of(RECURSION), &mut guard)?;
 
         let apply_env = self.env_of_move(index, record, one, apply_definition)?;
         let Some(apply_body) = &apply_definition.body else {
-            return self.lowering.refuse_named(index, apply_definition.span, Reason::DefinitionWithNoBody, one.name);
+            return self
+                .lowering
+                .refuse_named(index, apply_definition.span, Reason::DefinitionWithNoBody, one.name);
         };
-        let (effects, follow_ons) =
-            self.read_apply(index, record, one.from.is_none(), apply_body, &apply_env, DepthLeft::of(RECURSION))?;
+        let (effects, follow_ons) = self.read_apply(
+            index,
+            record,
+            one.from.is_none(),
+            apply_body,
+            &apply_env,
+            DepthLeft::of(RECURSION),
+        )?;
         let (mut published, mut sentence) = (false, None);
         if let Some(items) = value_of(module, "marks").and_then(list_items) {
             for mark in items {
                 match constructor_of(mark) {
                     Some(("Published", Some(payload))) if text_of(payload) == Some(one.name) => published = true,
-                    Some(("MoveSays", Some(payload))) if field_of(payload, "move").and_then(text_of) == Some(one.name) => {
+                    Some(("MoveSays", Some(payload)))
+                        if field_of(payload, "move").and_then(text_of) == Some(one.name) =>
+                    {
                         sentence = Some(Sentence(self.literal_text(index, payload, "says")?.to_string()));
                     }
                     Some(_) | None => {}
@@ -930,10 +1013,14 @@ impl<'p, 'a> Reading<'p, 'a> {
         apply: &'a OperatorDefinition<'a>,
     ) -> Result<InputSchema, Refusal> {
         let Some((parameters, _)) = annotated(apply) else {
-            return self.lowering.refuse_named(index, apply.span, Reason::NotFullyTyped, one.name);
+            return self
+                .lowering
+                .refuse_named(index, apply.span, Reason::NotFullyTyped, one.name);
         };
         let Some(ty) = parameters.iter().rev().nth(1).copied() else {
-            return self.lowering.refuse_named(index, apply.span, Reason::ApplyNotAMove, one.name);
+            return self
+                .lowering
+                .refuse_named(index, apply.span, Reason::ApplyNotAMove, one.name);
         };
         let lowered = self.ir_type_of_input(index, ty)?;
         let mut keys = Vec::new();
@@ -942,7 +1029,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         for (name, key_type) in fields {
             let source = self.source_of_key(index, module, one.name, name.as_str())?;
-            keys.push(InputKey { name, ty: key_type, source });
+            keys.push(InputKey {
+                name,
+                ty: key_type,
+                source,
+            });
         }
         Ok(InputSchema { keys })
     }
@@ -963,7 +1054,13 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// Where a key's value comes from: a mark says if the kernel gives it (S-IR-06).
-    fn source_of_key(&self, index: usize, module: &Indexed<'a>, move_name: &str, key: &str) -> Result<InputSource, Refusal> {
+    fn source_of_key(
+        &self,
+        index: usize,
+        module: &Indexed<'a>,
+        move_name: &str,
+        key: &str,
+    ) -> Result<InputSource, Refusal> {
         let Some(items) = value_of(module, "marks").and_then(list_items) else {
             return Ok(InputSource::Caller);
         };
@@ -1011,7 +1108,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         out: &mut Vec<Require>,
     ) -> Result<(), Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
         if matches!(expr.kind, ExprKind::Boolean(true)) {
             return Ok(());
         }
@@ -1021,7 +1120,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             return Ok(());
         }
-        if let ExprKind::Binary { operator: BinaryOperator::And, left, right } = &expr.kind {
+        if let ExprKind::Binary {
+            operator: BinaryOperator::And,
+            left,
+            right,
+        } = &expr.kind
+        {
             self.guard_chain(module, left, env, below.child(), out)?;
             return self.guard_chain(module, right, env, below.child(), out);
         }
@@ -1042,7 +1146,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             return Ok(());
         }
-        let Some(Found::Definition { module: behind, definition }) = self.program().find_value(module, operator) else {
+        let Some(Found::Definition {
+            module: behind,
+            definition,
+        }) = self.program().find_value(module, operator)
+        else {
             return self.lowering.refuse(module, expr.span, Reason::GuardNotAChain);
         };
         if named == "require" && self.program().is_from_library(behind) {
@@ -1084,9 +1192,15 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &mut Env<'a>,
         depth: DepthLeft,
     ) -> Result<(), Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, Span { start: 0, end: 0 }, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, Span { start: 0, end: 0 }, reached))?;
         let temper_quint_parser::Definition::Operator(inner) = definition else {
-            return Err(Refusal::plain(self.text_of(module), Span { start: 0, end: 0 }, Reason::Destructuring));
+            return Err(Refusal::plain(
+                self.text_of(module),
+                Span { start: 0, end: 0 },
+                Reason::Destructuring,
+            ));
         };
         let Some(body) = &inner.body else {
             return self.lowering.refuse(module, inner.span, Reason::DefinitionWithNoBody);
@@ -1109,7 +1223,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<(Vec<Effect>, Vec<FollowOn>), Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
         if let ExprKind::Record { spread: None, .. } = &expr.kind {
             let (Some(next), Some(follow)) = (field_of(expr, "next"), field_of(expr, "follow")) else {
                 return self.lowering.refuse(module, expr.span, Reason::ApplyNotAMove);
@@ -1129,7 +1245,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         let ExprKind::Call { operator, arguments } = &expr.kind else {
             return self.lowering.refuse(module, expr.span, Reason::ApplyNotAMove);
         };
-        let Some(Found::Definition { module: behind, definition }) = self.program().find_value(module, operator) else {
+        let Some(Found::Definition {
+            module: behind,
+            definition,
+        }) = self.program().find_value(module, operator)
+        else {
             return self.lowering.refuse(module, expr.span, Reason::ApplyNotAMove);
         };
         self.lowering.used.insert((behind, operator.last().text));
@@ -1156,14 +1276,20 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Vec<Effect>, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, next.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, next.span, reached))?;
         let mut effects = Vec::new();
         let is_view = !first_move && self.has_children(record);
         if !is_view {
             let identity = (!first_move).then_some(Ir::This);
             let changed = self.next_fields(module, record, identity.as_ref(), next, env, below.child())?;
             for (field, value) in changed {
-                effects.push(Effect::Set { on: Target::This, field, value: value.expr });
+                effects.push(Effect::Set {
+                    on: Target::This,
+                    field,
+                    value: value.expr,
+                });
             }
             return Ok(effects);
         }
@@ -1180,9 +1306,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             match field.label.text {
                 "self" => {
                     let identity = Ir::This;
-                    let changed = self.next_fields(module, record, Some(&identity), &field.value, env, below.child())?;
+                    let changed =
+                        self.next_fields(module, record, Some(&identity), &field.value, env, below.child())?;
                     for (name, value) in changed {
-                        effects.push(Effect::Set { on: Target::This, field: name, value: value.expr });
+                        effects.push(Effect::Set {
+                            on: Target::This,
+                            field: name,
+                            value: value.expr,
+                        });
                     }
                 }
                 "id" => {}
@@ -1205,7 +1336,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         effects: &mut Vec<Effect>,
     ) -> Result<(), Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
         let called = table_call(expr);
         let Some((operator, table, key, row)) = called else {
             let held = self.lowering.lower_value(module, expr, env, below.child())?;
@@ -1227,11 +1360,18 @@ impl<'p, 'a> Reading<'p, 'a> {
                 Ok(())
             }
             "set" => {
-                let identity = Ir::Binary(BinaryOp::Get, Box::new(Ir::Table(child.clone())), Box::new(key.expr.clone()));
+                let identity = Ir::Binary(
+                    BinaryOp::Get,
+                    Box::new(Ir::Table(child.clone())),
+                    Box::new(key.expr.clone()),
+                );
                 let changed = self.next_fields(module, child, Some(&identity), row, env, below.child())?;
                 for (field, value) in changed {
                     effects.push(Effect::Set {
-                        on: Target::Child { record: child.clone(), id: key.expr.clone() },
+                        on: Target::Child {
+                            record: child.clone(),
+                            id: key.expr.clone(),
+                        },
                         field,
                         value: value.expr,
                     });
@@ -1252,7 +1392,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<BTreeMap<Name, Lowered>, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
         let field_of_identity = |field: &Name| {
             identity.map(|of| Ir::Field {
                 of: Box::new(of.clone()),
@@ -1266,7 +1408,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 None => BTreeMap::new(),
             };
             for field in fields {
-                let name = self.lowering.field_wire(record, field.label.text, module, field.label.span)?;
+                let name = self
+                    .lowering
+                    .field_wire(record, field.label.text, module, field.label.span)?;
                 let value = self.lowering.lower_value(module, &field.value, env, below.child())?;
                 if field_of_identity(&name).as_ref() == Some(&value.expr) {
                     changed.remove(&name);
@@ -1279,7 +1423,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         if let ExprKind::If { branches, otherwise } = &expr.kind {
             let mut result = self.next_fields(module, record, identity, otherwise, env, below.child())?;
             for branch in branches.iter().rev() {
-                let condition = self.lowering.lower_value(module, &branch.condition, env, below.child())?;
+                let condition = self
+                    .lowering
+                    .lower_value(module, &branch.condition, env, below.child())?;
                 let then = self.next_fields(module, record, identity, &branch.then, env, below.child())?;
                 result = self.merge_branches(module, expr.span, &condition, then, result, &field_of_identity)?;
             }
@@ -1316,7 +1462,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut merged = BTreeMap::new();
         for name in names {
             let side = |map: &BTreeMap<Name, Lowered>| -> Option<Ir> {
-                map.get(&name).map(|value| value.expr.clone()).or_else(|| unchanged(&name))
+                map.get(&name)
+                    .map(|value| value.expr.clone())
+                    .or_else(|| unchanged(&name))
             };
             let (Some(when_then), Some(when_not)) = (side(&then), side(&otherwise)) else {
                 return self.lowering.refuse(module, span, Reason::NextNotAView);
@@ -1351,14 +1499,20 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         out: &mut Vec<FollowOn>,
     ) -> Result<(), Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
         if let Some(items) = list_items(expr) {
             for item in items {
                 out.push(self.read_follow(module, item, env, below.child())?);
             }
             return Ok(());
         }
-        if let ExprKind::MethodCall { receiver, operator, arguments } = &expr.kind
+        if let ExprKind::MethodCall {
+            receiver,
+            operator,
+            arguments,
+        } = &expr.kind
             && operator.last().text == "concat"
         {
             self.read_follows(module, receiver, env, below.child(), out)?;
@@ -1384,12 +1538,16 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<FollowOn, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
         let Some((form, payload)) = constructor_of(expr) else {
             return self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral);
         };
         let Some(payload) = payload else {
-            return self.lowering.refuse_named(module, expr.span, Reason::FollowOnNotLiteral, form);
+            return self
+                .lowering
+                .refuse_named(module, expr.span, Reason::FollowOnNotLiteral, form);
         };
         let value_of_field = |reading: &mut Self, label: &str| -> Result<Lowered, Refusal> {
             let held = reading.literal_field(module, payload, label)?;
@@ -1398,23 +1556,41 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(match form {
             "Intent" => {
                 let (action, input, _) = self.read_move_value(module, payload, env, below.child())?;
-                FollowOn::Intent { action, on: Target::This, input }
+                FollowOn::Intent {
+                    action,
+                    on: Target::This,
+                    input,
+                }
             }
             "IntentOnChild" => {
-                let id = self.lower_child_key(module, self.literal_field(module, payload, "child")?, env, below.child())?;
+                let id = self.lower_child_key(
+                    module,
+                    self.literal_field(module, payload, "child")?,
+                    env,
+                    below.child(),
+                )?;
                 let (action, input, owner) =
                     self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
                 let Some(record) = owner.and_then(|owner| self.lowering.records.get(&owner).cloned()) else {
                     return self.lowering.refuse(module, expr.span, Reason::MoveValueNotLiteral);
                 };
-                FollowOn::Intent { action, on: Target::Child { record, id: id.expr }, input }
+                FollowOn::Intent {
+                    action,
+                    on: Target::Child { record, id: id.expr },
+                    input,
+                }
             }
             "SendToRecord" => {
                 let to = value_of_field(self, "to")?;
                 let (action, input, _) =
                     self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
-                FollowOn::Message { action, to: to.expr, input, paths }
+                FollowOn::Message {
+                    action,
+                    to: to.expr,
+                    input,
+                    paths,
+                }
             }
             "SendToApp" => {
                 let alias = self.literal_name(module, payload, "alias")?;
@@ -1425,19 +1601,31 @@ impl<'p, 'a> Reading<'p, 'a> {
                     None => None,
                 };
                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
-                FollowOn::ToOtherApp(AppMessage { alias, action, foreign_id, input, paths })
+                FollowOn::ToOtherApp(AppMessage {
+                    alias,
+                    action,
+                    foreign_id,
+                    input,
+                    paths,
+                })
             }
             "ArmTimer" => {
                 let timer = self.literal_name(module, payload, "timer")?;
-                let (_, input, _) =
-                    self.read_move_value(module, self.literal_field(module, payload, "input")?, env, below.child())?;
+                let (_, input, _) = self.read_move_value(
+                    module,
+                    self.literal_field(module, payload, "input")?,
+                    env,
+                    below.child(),
+                )?;
                 FollowOn::ArmTimer { timer, input }
             }
             "CancelTimer" => {
                 let Some(timer) = text_of(payload) else {
                     return self.not_literal(module, payload.span, form);
                 };
-                FollowOn::CancelTimer { timer: self.lowering.name_of(module, timer, payload.span)? }
+                FollowOn::CancelTimer {
+                    timer: self.lowering.name_of(module, timer, payload.span)?,
+                }
             }
             "CallOutside" => FollowOn::OutsideCall {
                 destination: self.literal_name(module, payload, "destination")?,
@@ -1449,8 +1637,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                 input: value_of_field(self, "input")?.expr,
                 paths: self.read_paths(module, self.literal_field(module, payload, "paths")?)?,
             },
-            "GiveGrant" | "TakeGrant" => FollowOn::Grant(self.read_grant(module, form == "GiveGrant", payload, env, below.child())?),
-            _ => return self.lowering.refuse_named(module, expr.span, Reason::FollowOnNotLiteral, form),
+            "GiveGrant" | "TakeGrant" => {
+                FollowOn::Grant(self.read_grant(module, form == "GiveGrant", payload, env, below.child())?)
+            }
+            _ => {
+                return self
+                    .lowering
+                    .refuse_named(module, expr.span, Reason::FollowOnNotLiteral, form);
+            }
         })
     }
 
@@ -1461,7 +1655,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
         self.lowering.lower_value(module, expr, env, below.child())
     }
 
@@ -1473,13 +1669,17 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<GrantChange, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, payload.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, payload.span, reached))?;
         let holder = self.literal_field(module, payload, "holder")?;
         let holder = self.lowering.lower_value(module, holder, env, below.child())?.expr;
         let what = self.read_grantable(module, self.literal_field(module, payload, "what")?)?;
         let optional = |reading: &mut Self, label: &str| -> Result<Option<Ir>, Refusal> {
             match reading.literal_option(module, payload, label)? {
-                Some(inner) => Ok(Some(reading.lowering.lower_value(module, inner, env, below.child())?.expr)),
+                Some(inner) => Ok(Some(
+                    reading.lowering.lower_value(module, inner, env, below.child())?.expr,
+                )),
                 None => Ok(None),
             }
         };
@@ -1487,7 +1687,15 @@ impl<'p, 'a> Reading<'p, 'a> {
         let expiry = optional(self, "expiry")?;
         let budget = optional(self, "budget")?;
         let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
-        Ok(GrantChange { gives, holder, what, scope, expiry, budget, paths })
+        Ok(GrantChange {
+            gives,
+            holder,
+            what,
+            scope,
+            expiry,
+            budget,
+            paths,
+        })
     }
 
     fn read_grantable(&self, module: usize, expr: &'a Expr<'a>) -> Result<Grantable, Refusal> {
@@ -1527,7 +1735,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<MoveValue, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
         let Some((label, payload)) = constructor_of(expr) else {
             return self.lowering.refuse(module, expr.span, Reason::MoveValueNotLiteral);
         };
@@ -1536,7 +1746,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         } else if let Some(wire) = self.imported_moves.get(label) {
             (wire.clone(), None)
         } else {
-            return self.lowering.refuse_named(module, expr.span, Reason::MoveValueNotLiteral, label);
+            return self
+                .lowering
+                .refuse_named(module, expr.span, Reason::MoveValueNotLiteral, label);
         };
         let mut input = BTreeMap::new();
         match payload.map(|payload| (&payload.kind, payload)) {
@@ -1544,12 +1756,18 @@ impl<'p, 'a> Reading<'p, 'a> {
             Some((ExprKind::Name(name), _)) if name.last().text == "Nothing" => {}
             Some((ExprKind::Record { spread: None, fields }, _)) => {
                 for field in fields {
-                    let key = self.lowering.wire(owner.unwrap_or(module), field.label.text, field.label.span)?;
+                    let key = self
+                        .lowering
+                        .wire(owner.unwrap_or(module), field.label.text, field.label.span)?;
                     let value = self.lowering.lower_value(module, &field.value, env, below.child())?;
                     input.insert(key, value.expr);
                 }
             }
-            Some(_) => return self.lowering.refuse_named(module, expr.span, Reason::MoveValueNotLiteral, label),
+            Some(_) => {
+                return self
+                    .lowering
+                    .refuse_named(module, expr.span, Reason::MoveValueNotLiteral, label);
+            }
         }
         Ok((action, input, owner))
     }
@@ -1562,7 +1780,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             if name.last().text == "no_paths" {
                 return Ok(paths);
             }
-            let Some(Found::Definition { module: behind, definition }) = self.program().find_value(module, name) else {
+            let Some(Found::Definition {
+                module: behind,
+                definition,
+            }) = self.program().find_value(module, name)
+            else {
                 return self.not_literal(module, expr.span, "paths");
             };
             let Some(body) = &definition.body else {
@@ -1716,13 +1938,17 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// `every(table, r => ...)` reading only `r` is a single-record rule. Any other condition is cross-record.
     fn read_condition(&mut self, index: usize, condition: &'a Expr<'a>, depth: DepthLeft) -> Result<RuleForm, Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(index, condition.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(index, condition.span, reached))?;
         let env: Env<'a> = Vec::new();
         if let ExprKind::Call { operator, arguments } = &condition.kind
             && operator.last().text == "every"
             && let [table, function] = arguments.as_slice()
-            && let Held::Value(Lowered { shape: Shape::Table(record), .. }) =
-                self.lowering.lower(index, table, &env, below.child())?
+            && let Held::Value(Lowered {
+                shape: Shape::Table(record),
+                ..
+            }) = self.lowering.lower(index, table, &env, below.child())?
         {
             let before = self.lowering.tables_read;
             let this = Held::Value(Lowered {
@@ -1734,10 +1960,15 @@ impl<'p, 'a> Reading<'p, 'a> {
             let Held::Function(function) = function else {
                 return self.lowering.refuse(index, condition.span, Reason::FunctionNotLiteral);
             };
-            let holds = self.lowering.apply(&function, vec![this], condition.span, below.child())?;
+            let holds = self
+                .lowering
+                .apply(&function, vec![this], condition.span, below.child())?;
             let holds = self.lowering.value(index, condition.span, holds)?;
             if self.lowering.tables_read == before {
-                return Ok(RuleForm::SingleRecord { record, holds: holds.expr });
+                return Ok(RuleForm::SingleRecord {
+                    record,
+                    holds: holds.expr,
+                });
             }
         }
         let holds = self.lowering.lower_value(index, condition, &env, below.child())?;
@@ -1750,7 +1981,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         notes: &'a Expr<'a>,
         depth: DepthLeft,
     ) -> Result<(Vec<HelperFact>, Vec<ProofStep>), Refusal> {
-        let below = depth.deeper().map_err(|reached| self.lowering.limit_at(index, notes.span, reached))?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(index, notes.span, reached))?;
         let Some(items) = list_items(notes) else {
             return self.not_literal(index, notes.span, "notes");
         };
@@ -1817,7 +2050,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             (*before, held_of(row_of(Ir::Table(record.clone())))),
             (*after, held_of(row_of(Ir::NextTable(record.clone())))),
         ];
-        let holds = self.lowering.lower_value(index, condition, &env, DepthLeft::of(RECURSION))?;
+        let holds = self
+            .lowering
+            .lower_value(index, condition, &env, DepthLeft::of(RECURSION))?;
         let is_still_there = Ir::Binary(
             BinaryOp::Contains,
             Box::new(Ir::Unary(UnaryOp::Keys, Box::new(Ir::NextTable(record.clone())))),
@@ -1827,13 +2062,20 @@ impl<'p, 'a> Reading<'p, 'a> {
             op: BindOp::ForAll,
             over: Box::new(Ir::Unary(UnaryOp::Keys, Box::new(Ir::Table(record.clone())))),
             bound: key.clone(),
-            body: Box::new(Ir::Binary(BinaryOp::Implies, Box::new(is_still_there), Box::new(holds.expr))),
+            body: Box::new(Ir::Binary(
+                BinaryOp::Implies,
+                Box::new(is_still_there),
+                Box::new(holds.expr),
+            )),
         };
         self.lowering.used.insert((index, definition.name.last().text));
         Ok(Rule {
             name,
             sentence: Sentence(sentence.to_string()),
-            form: RuleForm::Step { record, holds: every_record },
+            form: RuleForm::Step {
+                record,
+                holds: every_record,
+            },
             helper_facts: Vec::new(),
             proof_steps: Vec::new(),
             leads_to_outline: Vec::new(),
@@ -1868,7 +2110,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             let when = match (form, payload) {
                 ("WaitFor", Some(duration)) => {
                     let total = i128::from(self.literal_millis(index, duration)?);
-                    TimerWhen::Wait { after: Ir::Literal(Value::Milliseconds(Int::from_i128(total))) }
+                    TimerWhen::Wait {
+                        after: Ir::Literal(Value::Milliseconds(Int::from_i128(total))),
+                    }
                 }
                 ("WaitFromRecord", None) => {
                     let after = self.read_timer_wait(index, module, &record, name_text, item.span)?;
@@ -1880,7 +2124,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                 },
                 _ => return self.not_literal(index, when.span, form),
             };
-            made.push(Timer { name, record: record.clone(), when, fires });
+            made.push(Timer {
+                name,
+                record: record.clone(),
+                when,
+                fires,
+            });
         }
         Ok(made)
     }
@@ -1896,17 +2145,30 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut wait = String::from(timer);
         wait.push_str("_wait");
         let Some((name, definition)) = module.definitions.get_key_value(wait.as_str()) else {
-            return self.lowering.refuse_named(index, span, Reason::MissingDeclaration, &wait);
+            return self
+                .lowering
+                .refuse_named(index, span, Reason::MissingDeclaration, &wait);
         };
         self.lowering.used.insert((index, *name));
-        let this = Held::Value(Lowered { expr: Ir::This, shape: Shape::Record(record.clone()), nodes: 1 });
+        let this = Held::Value(Lowered {
+            expr: Ir::This,
+            shape: Shape::Record(record.clone()),
+            nodes: 1,
+        });
         self.body_with(index, definition, vec![this])
     }
 
     /// A pure def of a form, with these held in its parameters.
-    fn body_with(&mut self, index: usize, definition: &'a OperatorDefinition<'a>, held: Vec<Held<'a>>) -> Result<Ir, Refusal> {
+    fn body_with(
+        &mut self,
+        index: usize,
+        definition: &'a OperatorDefinition<'a>,
+        held: Vec<Held<'a>>,
+    ) -> Result<Ir, Refusal> {
         let Some(body) = &definition.body else {
-            return self.lowering.refuse(index, definition.span, Reason::DefinitionWithNoBody);
+            return self
+                .lowering
+                .refuse(index, definition.span, Reason::DefinitionWithNoBody);
         };
         let parameters = parameter_names(definition);
         if parameters.len() != held.len() {
@@ -1918,7 +2180,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                 env.push((name, value));
             }
         }
-        Ok(self.lowering.lower_value(index, body, &env, DepthLeft::of(RECURSION))?.expr)
+        Ok(self
+            .lowering
+            .lower_value(index, body, &env, DepthLeft::of(RECURSION))?
+            .expr)
     }
 
     // ---- the app's declarations ----
@@ -1949,11 +2214,17 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let shape = self.literal_text(index, input, "shape")?;
                 let lowered = self.named_alias(index, module, shape, input.span)?;
                 let IrType::Record(fields) = lowered else {
-                    return self.lowering.refuse_named(index, input.span, Reason::TypeNotInTheIr, shape);
+                    return self
+                        .lowering
+                        .refuse_named(index, input.span, Reason::TypeNotInTheIr, shape);
                 };
                 let keys = fields
                     .into_iter()
-                    .map(|(name, ty)| PublishedKey { personal: personal.contains(&name), name, ty })
+                    .map(|(name, ty)| PublishedKey {
+                        personal: personal.contains(&name),
+                        name,
+                        ty,
+                    })
                     .collect();
                 inputs.push(PublishedInput { action, keys });
             }
@@ -2132,18 +2403,31 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok((made, hashes))
     }
 
-    fn read_constraint(&mut self, index: usize, module: &Indexed<'a>, expr: &'a Expr<'a>) -> Result<Constraint, Refusal> {
+    fn read_constraint(
+        &mut self,
+        index: usize,
+        module: &Indexed<'a>,
+        expr: &'a Expr<'a>,
+    ) -> Result<Constraint, Refusal> {
         let holds = self.literal_text(index, expr, "holds")?;
         let Some((name, definition)) = module.definitions.get_key_value(holds) else {
-            return self.lowering.refuse_named(index, expr.span, Reason::MissingDeclaration, holds);
+            return self
+                .lowering
+                .refuse_named(index, expr.span, Reason::MissingDeclaration, holds);
         };
         self.lowering.used.insert((index, *name));
         let parameters = parameter_names(definition);
         let [Some(answer)] = parameters.as_slice() else {
-            return self.lowering.refuse_named(index, expr.span, Reason::WrongArgumentCount, holds);
+            return self
+                .lowering
+                .refuse_named(index, expr.span, Reason::WrongArgumentCount, holds);
         };
         let bound = self.lowering.name_of(index, answer, expr.span)?;
-        let held = Held::Value(Lowered { expr: Ir::Bound(bound.clone()), shape: Shape::Plain, nodes: 1 });
+        let held = Held::Value(Lowered {
+            expr: Ir::Bound(bound.clone()),
+            shape: Shape::Plain,
+            nodes: 1,
+        });
         Ok(Constraint {
             answer: bound,
             holds: self.body_with(index, definition, vec![held])?,
@@ -2193,33 +2477,47 @@ impl<'p, 'a> Reading<'p, 'a> {
             let record = self.literal_name(index, item, "record")?;
             let by = self.literal_text(index, item, "by")?;
             let Some(owner) = self.record_module(&record) else {
-                return self.lowering.refuse_named(index, item.span, Reason::MissingDeclaration, record.as_str());
+                return self
+                    .lowering
+                    .refuse_named(index, item.span, Reason::MissingDeclaration, record.as_str());
             };
             let Some(owning) = self.program().module(owner) else {
                 continue;
             };
             let Some((name, definition)) = owning.definitions.get_key_value(by) else {
-                return self.lowering.refuse_named(index, item.span, Reason::MissingDeclaration, by);
+                return self
+                    .lowering
+                    .refuse_named(index, item.span, Reason::MissingDeclaration, by);
             };
             self.lowering.used.insert((owner, *name));
             let parameters = parameter_names(definition);
             let [Some(old)] = parameters.as_slice() else {
-                return self.lowering.refuse_named(index, item.span, Reason::WrongArgumentCount, by);
+                return self
+                    .lowering
+                    .refuse_named(index, item.span, Reason::WrongArgumentCount, by);
             };
             let Some(body) = &definition.body else {
-                return self.lowering.refuse_named(index, item.span, Reason::DefinitionWithNoBody, by);
+                return self
+                    .lowering
+                    .refuse_named(index, item.span, Reason::DefinitionWithNoBody, by);
             };
             let ExprKind::Record { spread: None, fields } = &body.kind else {
                 return self.lowering.refuse_named(index, item.span, Reason::NotLiteral, by);
             };
             let env: Env<'a> = vec![(
                 *old,
-                Held::Value(Lowered { expr: Ir::This, shape: Shape::Record(record.clone()), nodes: 1 }),
+                Held::Value(Lowered {
+                    expr: Ir::This,
+                    shape: Shape::Record(record.clone()),
+                    nodes: 1,
+                }),
             )];
             let mut lowered = BTreeMap::new();
             for field in fields {
                 let wire = self.lowering.wire(owner, field.label.text, field.label.span)?;
-                let value = self.lowering.lower_value(owner, &field.value, &env, DepthLeft::of(RECURSION))?;
+                let value = self
+                    .lowering
+                    .lower_value(owner, &field.value, &env, DepthLeft::of(RECURSION))?;
                 lowered.insert(wire, value.expr);
             }
             made.push(Converter {
@@ -2260,7 +2558,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                 statements.push(self.read_statement(index, item)?);
             }
         }
-        Ok(Policy { groups, roles, statements })
+        Ok(Policy {
+            groups,
+            roles,
+            statements,
+        })
     }
 
     fn read_statement(&mut self, index: usize, item: &'a Expr<'a>) -> Result<Statement, Refusal> {
@@ -2283,21 +2585,36 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             _ => return self.not_literal(index, when.span, "when"),
         };
-        Ok(Statement { decision, who, what, condition })
+        Ok(Statement {
+            decision,
+            who,
+            what,
+            condition,
+        })
     }
 
     fn read_policy_condition(&mut self, index: usize, record: &Name, named: &str, span: Span) -> Result<Ir, Refusal> {
         let Some(owner) = self.record_module(record) else {
-            return self.lowering.refuse_named(index, span, Reason::MissingDeclaration, record.as_str());
+            return self
+                .lowering
+                .refuse_named(index, span, Reason::MissingDeclaration, record.as_str());
         };
         let Some(module) = self.program().module(owner) else {
-            return self.lowering.refuse_named(index, span, Reason::MissingDeclaration, record.as_str());
+            return self
+                .lowering
+                .refuse_named(index, span, Reason::MissingDeclaration, record.as_str());
         };
         let Some((name, definition)) = module.definitions.get_key_value(named) else {
-            return self.lowering.refuse_named(index, span, Reason::MissingDeclaration, named);
+            return self
+                .lowering
+                .refuse_named(index, span, Reason::MissingDeclaration, named);
         };
         self.lowering.used.insert((owner, *name));
-        let this = Held::Value(Lowered { expr: Ir::This, shape: Shape::Record(record.clone()), nodes: 1 });
+        let this = Held::Value(Lowered {
+            expr: Ir::This,
+            shape: Shape::Record(record.clone()),
+            nodes: 1,
+        });
         self.body_with(owner, definition, vec![this, Held::Context])
     }
 
@@ -2340,7 +2657,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                 for text in texts {
                     actions.push(ActionRef(self.move_named(index, text, moves.span)?));
                 }
-                Ok((What::Moves { record: RecordRef(record.clone()), actions }, record))
+                Ok((
+                    What::Moves {
+                        record: RecordRef(record.clone()),
+                        actions,
+                    },
+                    record,
+                ))
             }
             "ReadsOf" => {
                 let reads = self.literal_field(index, payload, "fields")?;
@@ -2358,7 +2681,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                     }
                     _ => return self.not_literal(index, reads.span, form),
                 };
-                Ok((What::Reads { record: RecordRef(record.clone()), fields }, record))
+                Ok((
+                    What::Reads {
+                        record: RecordRef(record.clone()),
+                        fields,
+                    },
+                    record,
+                ))
             }
             _ => self.not_literal(index, what.span, form),
         }
@@ -2395,7 +2724,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     module: self.literal_name(index, payload, "mod")?,
                     calls: Count(count("calls")?),
                 },
-                "ChainBoundLimit" => BundleLimit::ChainBound { follow_ons: Count(self.literal_count(index, payload)?) },
+                "ChainBoundLimit" => BundleLimit::ChainBound {
+                    follow_ons: Count(self.literal_count(index, payload)?),
+                },
                 "BlobSizeLimit" => BundleLimit::BlobSize {
                     record: self.literal_name(index, payload, "record")?,
                     field: self.literal_name(index, payload, "field")?,
@@ -2417,7 +2748,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some(items) = texts_of(parents) else {
             return self.not_literal(index, parents.span, "parents");
         };
-        items.into_iter().map(|text| self.hash_from_hex(index, text, parents.span)).collect()
+        items
+            .into_iter()
+            .map(|text| self.hash_from_hex(index, text, parents.span))
+            .collect()
     }
 
     fn read_templates(&self, index: usize) -> Result<Vec<TemplateUse>, Refusal> {

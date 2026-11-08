@@ -59,11 +59,7 @@ struct Judged {
 fn judge(bundle: &[u8]) -> Judged {
     let (hash, refused_at, steps_run) = match core::str::from_utf8(bundle).map(load_bytes) {
         Ok(Ok(admitted)) => (admitted.hash.hex(), NO_RULE_VERDICT.to_string(), 1),
-        Ok(Err(refusal)) => (
-            bundle_hash(bundle),
-            format!("{REFUSED_BY_THE_LOADER}: {refusal:?}"),
-            0,
-        ),
+        Ok(Err(refusal)) => (bundle_hash(bundle), format!("{REFUSED_BY_THE_LOADER}: {refusal:?}"), 0),
         Err(_) => (bundle_hash(bundle), NOT_TEXT.to_string(), 0),
     };
     Judged {

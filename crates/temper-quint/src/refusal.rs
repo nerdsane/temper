@@ -123,7 +123,10 @@ pub enum Reason {
     TransitionInsideOneStep,
 
     // ---- What a type or a name can be (the typechecker, against Quint's)
-    TypeMismatch { expected: TypeWord, found: TypeWord },
+    TypeMismatch {
+        expected: TypeWord,
+        found: TypeWord,
+    },
     OrderingOrArithmeticOnAnId,
     /// Two rows of fields or variants differ by a label.
     LabelsDiffer,

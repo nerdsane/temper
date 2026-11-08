@@ -48,7 +48,12 @@ pub fn check_module(program: &Program<'_>, index: usize, marked: Option<Marked>)
         imports_library |= check_declaration(program, index, module, declaration)?;
     }
     if !imports_library {
-        return Err(Refusal::at(module.text, module.module.span, Reason::MissingDeclaration, LIBRARY_MODULE));
+        return Err(Refusal::at(
+            module.text,
+            module.module.span,
+            Reason::MissingDeclaration,
+            LIBRARY_MODULE,
+        ));
     }
     Ok(())
 }
@@ -147,7 +152,8 @@ fn check_definition(
     let mut binders: Vec<&str> = parameter_names(definition).into_iter().flatten().collect();
     let reads_tables = matches!(definition.qualifier, Qualifier::Val);
     let mut visit = |at: At<'_, '_>| check_node(program, index, module, at, reads_tables);
-    walk(body, &mut binders, DepthLeft::of(RECURSION), &mut visit).map_err(|refusal| located(text, definition.span, refusal))
+    walk(body, &mut binders, DepthLeft::of(RECURSION), &mut visit)
+        .map_err(|refusal| located(text, definition.span, refusal))
 }
 
 /// A walk that ran out of depth knows no place: this is the definition it was in.
@@ -169,7 +175,12 @@ fn check_rule_form(program: &Program<'_>, index: usize, definition: &OperatorDef
     if is_rule {
         Ok(())
     } else {
-        Err(Refusal::at(text, definition.span, Reason::NotARule, definition.name.last().text))
+        Err(Refusal::at(
+            text,
+            definition.span,
+            Reason::NotARule,
+            definition.name.last().text,
+        ))
     }
 }
 
@@ -190,8 +201,14 @@ fn check_node(
         ExprKind::Tuple(_) | ExprKind::TupleItem { .. } | ExprKind::TupleLambda { .. } | ExprKind::Unit => {
             refuse(Reason::Tuple)
         }
-        ExprKind::Binary { operator: BinaryOperator::Power, .. } => refuse(Reason::Power),
-        ExprKind::Binary { operator: BinaryOperator::LeadsTo, .. } => refuse(Reason::TemporalOperator),
+        ExprKind::Binary {
+            operator: BinaryOperator::Power,
+            ..
+        } => refuse(Reason::Power),
+        ExprKind::Binary {
+            operator: BinaryOperator::LeadsTo,
+            ..
+        } => refuse(Reason::TemporalOperator),
         ExprKind::Let { definitions, .. } => check_let(text, span, definitions),
         ExprKind::Name(name) => check_name(program, index, module, name, at.binders, span, reads_tables),
         ExprKind::Call { operator, .. } | ExprKind::MethodCall { operator, .. } => {
@@ -261,14 +278,20 @@ fn check_name(
             }
         }
         Some(Found::Constant { .. }) => refuse(Reason::Constant),
-        Some(Found::Constructor { module: behind, constructor }) => {
+        Some(Found::Constructor {
+            module: behind,
+            constructor,
+        }) => {
             if program.is_from_library(behind) && OPAQUE_TYPES.contains(&constructor.type_name) {
                 refuse(Reason::OpaqueConstructor)
             } else {
                 Ok(())
             }
         }
-        Some(Found::Definition { module: behind, definition }) => {
+        Some(Found::Definition {
+            module: behind,
+            definition,
+        }) => {
             if program.is_from_library(behind) {
                 if WRAPPER_ONLY.contains(&named) || named.starts_with("wrapper_") {
                     return refuse(Reason::OperatorNotClosed);

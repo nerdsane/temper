@@ -26,10 +26,19 @@ pub struct Source<'a> {
 /// What a `type` declares.
 #[derive(Clone, Copy)]
 pub enum TypeDeclared<'a> {
-    Alias { head: &'a TypeHead<'a>, aliased: &'a Type<'a> },
+    Alias {
+        head: &'a TypeHead<'a>,
+        aliased: &'a Type<'a>,
+    },
     /// `type T = B`, an alias of the name `B`.
-    Bare { head: &'a TypeHead<'a>, target: &'a temper_quint_parser::Name<'a> },
-    Sum { head: &'a TypeHead<'a>, variants: &'a [SumVariant<'a>] },
+    Bare {
+        head: &'a TypeHead<'a>,
+        target: &'a temper_quint_parser::Name<'a>,
+    },
+    Sum {
+        head: &'a TypeHead<'a>,
+        variants: &'a [SumVariant<'a>],
+    },
     Abstract,
 }
 
@@ -62,10 +71,22 @@ pub struct Indexed<'a> {
 /// What a name in a module is.
 #[derive(Clone, Copy)]
 pub enum Found<'a> {
-    Definition { module: usize, definition: &'a OperatorDefinition<'a> },
-    Variable { module: usize, annotation: &'a Type<'a> },
-    Constant { module: usize, annotation: &'a Type<'a> },
-    Constructor { module: usize, constructor: Constructor<'a> },
+    Definition {
+        module: usize,
+        definition: &'a OperatorDefinition<'a>,
+    },
+    Variable {
+        module: usize,
+        annotation: &'a Type<'a>,
+    },
+    Constant {
+        module: usize,
+        annotation: &'a Type<'a>,
+    },
+    Constructor {
+        module: usize,
+        constructor: Constructor<'a>,
+    },
 }
 
 /// Every module of a spec, the library's first and each after what it imports.
@@ -145,18 +166,27 @@ impl<'a> Program<'a> {
     fn own_value(&self, index: usize, name: &str) -> Option<Found<'a>> {
         let module = self.module(index)?;
         if let Some(definition) = module.definitions.get(name) {
-            return Some(Found::Definition { module: index, definition });
+            return Some(Found::Definition {
+                module: index,
+                definition,
+            });
         }
         if let Some(annotation) = module.variables.get(name) {
-            return Some(Found::Variable { module: index, annotation });
+            return Some(Found::Variable {
+                module: index,
+                annotation,
+            });
         }
         if let Some(annotation) = module.constants.get(name) {
-            return Some(Found::Constant { module: index, annotation });
+            return Some(Found::Constant {
+                module: index,
+                annotation,
+            });
         }
-        module
-            .constructors
-            .get(name)
-            .map(|constructor| Found::Constructor { module: index, constructor: *constructor })
+        module.constructors.get(name).map(|constructor| Found::Constructor {
+            module: index,
+            constructor: *constructor,
+        })
     }
 
     /// The type this name means in this module, and the module that declares it.
@@ -269,17 +299,30 @@ fn index_declaration<'a>(
             into.types.insert(name_of(name), TypeDeclared::Abstract);
         }
         DeclarationKind::TypeAlias { head, aliased } => {
-            declare_type(text, span, into, name_of(&head.name), TypeDeclared::Alias { head, aliased })?;
+            declare_type(
+                text,
+                span,
+                into,
+                name_of(&head.name),
+                TypeDeclared::Alias { head, aliased },
+            )?;
         }
         DeclarationKind::BareTypeName { head, target } => {
-            declare_type(text, span, into, name_of(&head.name), TypeDeclared::Bare { head, target })?;
+            declare_type(
+                text,
+                span,
+                into,
+                name_of(&head.name),
+                TypeDeclared::Bare { head, target },
+            )?;
         }
         DeclarationKind::SumType { head, variants } => {
             let type_name = name_of(&head.name);
             declare_type(text, span, into, type_name, TypeDeclared::Sum { head, variants })?;
             for variant in variants {
                 value_name(into, variant.label.text)?;
-                into.constructors.insert(variant.label.text, Constructor { type_name, variant });
+                into.constructors
+                    .insert(variant.label.text, Constructor { type_name, variant });
             }
         }
         DeclarationKind::Import(import) => index_import(text, span, import, earlier, into)?,
@@ -320,9 +363,10 @@ fn check_parameters(
 pub fn parameter_names<'a>(definition: &OperatorDefinition<'a>) -> Vec<Option<&'a str>> {
     match &definition.signature {
         Signature::Plain { parameters, .. } => parameters.iter().map(binder_name).collect(),
-        Signature::Annotated { parameters, .. } => {
-            parameters.iter().map(|parameter| binder_name(&parameter.binder)).collect()
-        }
+        Signature::Annotated { parameters, .. } => parameters
+            .iter()
+            .map(|parameter| binder_name(&parameter.binder))
+            .collect(),
     }
 }
 
@@ -336,7 +380,11 @@ fn index_import<'a>(
     let module_name = name_of(&import.module);
     let Some(behind) = earlier.iter().position(|module| module.name == module_name) else {
         // A loader's sources hold the library and this file, and nothing resolves a path to anything else.
-        let reason = if import.source.is_some() { Reason::ImportFromOutsideTheBundle } else { Reason::UnknownModule };
+        let reason = if import.source.is_some() {
+            Reason::ImportFromOutsideTheBundle
+        } else {
+            Reason::UnknownModule
+        };
         return Err(Refusal::at(text, span, reason, module_name));
     };
     match &import.selection {
@@ -396,7 +444,9 @@ where
         | ExprKind::Any(arguments)
         | ExprKind::Tuple(arguments)
         | ExprKind::List(arguments) => all(arguments, binders, visit),
-        ExprKind::MethodCall { receiver, arguments, .. } => {
+        ExprKind::MethodCall {
+            receiver, arguments, ..
+        } => {
             walk(receiver, binders, below.child(), visit)?;
             all(arguments, binders, visit)
         }
@@ -404,7 +454,11 @@ where
         | ExprKind::TupleItem { tuple: inner, .. }
         | ExprKind::Negate(inner)
         | ExprKind::Assign { value: inner, .. } => walk(inner, binders, below.child(), visit),
-        ExprKind::Index { list: left, index: right } | ExprKind::Binary { left, right, .. } => {
+        ExprKind::Index {
+            list: left,
+            index: right,
+        }
+        | ExprKind::Binary { left, right, .. } => {
             walk(left, binders, below.child(), visit)?;
             walk(right, binders, below.child(), visit)
         }
@@ -412,7 +466,10 @@ where
             walk(scrutinee, binders, below.child(), visit)?;
             for arm in arms {
                 let bound = match &arm.pattern {
-                    ArmPattern::Variant { payload: ArmPayload::Named(name), .. } => Some(name.text),
+                    ArmPattern::Variant {
+                        payload: ArmPayload::Named(name),
+                        ..
+                    } => Some(name.text),
                     ArmPattern::Wildcard(_) | ArmPattern::Variant { .. } => None,
                 };
                 with_binders(bound.into_iter().collect(), binders, |binders| {
@@ -473,11 +530,7 @@ where
     }
 }
 
-fn with_binders<'a, T>(
-    added: Vec<&'a str>,
-    binders: &mut Vec<&'a str>,
-    run: impl FnOnce(&mut Vec<&'a str>) -> T,
-) -> T {
+fn with_binders<'a, T>(added: Vec<&'a str>, binders: &mut Vec<&'a str>, run: impl FnOnce(&mut Vec<&'a str>) -> T) -> T {
     let count = added.len();
     binders.extend(added);
     let result = run(binders);

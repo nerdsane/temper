@@ -417,7 +417,17 @@ macro_rules! wire_enum {
     };
 }
 
-wire_newtype!(Sentence, Time, Bytes, Count, Milliseconds, RecordRef, ActionRef, GroupRef, RoleRef);
+wire_newtype!(
+    Sentence,
+    Time,
+    Bytes,
+    Count,
+    Milliseconds,
+    RecordRef,
+    ActionRef,
+    GroupRef,
+    RoleRef
+);
 
 wire_struct!(Blob { hash, size });
 wire_enum!(CallerKind, "a caller kind", {
@@ -466,47 +476,117 @@ wire_enum!(InputSource, "an input source", { 0 => Caller, 1 => Server(source) })
 wire_struct!(InputKey { name, ty, source });
 wire_struct!(InputSchema { keys });
 wire_struct!(ThirdParty { owner, destroyed_by });
-wire_struct!(ShortLived { destroyed_by, expires_after });
+wire_struct!(ShortLived {
+    destroyed_by,
+    expires_after
+});
 wire_struct!(Field {
-    name, ty, index, server_derived, personal_to, initial, elements_owned_by, third_party, short_lived, sentence,
+    name,
+    ty,
+    index,
+    server_derived,
+    personal_to,
+    initial,
+    elements_owned_by,
+    third_party,
+    short_lived,
+    sentence,
 });
 wire_struct!(Superstate { name, statuses });
 wire_struct!(AlternateId { name, fields });
-wire_struct!(Record { name, fields, status, status_sentences, superstates, alternate_ids, parent });
+wire_struct!(Record {
+    name,
+    fields,
+    status,
+    status_sentences,
+    superstates,
+    alternate_ids,
+    parent
+});
 wire_enum!(Sources, "where an action starts", { 0 => Absent, 1 => Statuses(from) });
 wire_struct!(Require { condition, sentence });
 wire_enum!(Target, "a target", { 0 => This, 1 => Child { record, id } });
 wire_enum!(Effect, "an effect", {
     0 => Set { on, field, value }, 1 => Spawn { record, id, fields },
 });
-wire_struct!(OutcomePaths { applied, failed, unknown, refused });
+wire_struct!(OutcomePaths {
+    applied,
+    failed,
+    unknown,
+    refused
+});
 wire_enum!(Grantable, "what a grant gives", {
     0 => Group(group), 1 => Role(role), 2 => ConsequenceClass(class), 3 => KeyUse { module, destination },
     4 => Ownership, 5 => Approver,
 });
-wire_struct!(GrantChange { gives, holder, what, scope, expiry, budget, paths });
-wire_struct!(AppMessage { alias, action, foreign_id, input, paths });
+wire_struct!(GrantChange {
+    gives,
+    holder,
+    what,
+    scope,
+    expiry,
+    budget,
+    paths
+});
+wire_struct!(AppMessage {
+    alias,
+    action,
+    foreign_id,
+    input,
+    paths
+});
 wire_enum!(FollowOn, "a follow-on", {
     0 => Intent { action, on, input }, 1 => Message { action, to, input, paths }, 2 => ToOtherApp(message),
     3 => ArmTimer { timer, input }, 4 => CancelTimer { timer }, 5 => OutsideCall { destination, request, paths },
     6 => ModuleCall { module, input, paths }, 7 => Grant(change),
 });
-wire_struct!(Action { name, record, sources, input, guard, effects, follow_ons, published, sentence });
+wire_struct!(Action {
+    name,
+    record,
+    sources,
+    input,
+    guard,
+    effects,
+    follow_ons,
+    published,
+    sentence
+});
 wire_struct!(HelperFact { name, holds });
 wire_struct!(ProofStep { claim, cites });
 wire_enum!(RuleForm, "a rule's form", {
     0 => SingleRecord { record, holds }, 1 => CrossRecord { holds }, 2 => Liveness { when, leads_to },
     3 => Step { record, holds },
 });
-wire_struct!(Rule { name, sentence, form, helper_facts, proof_steps, leads_to_outline });
+wire_struct!(Rule {
+    name,
+    sentence,
+    form,
+    helper_facts,
+    proof_steps,
+    leads_to_outline
+});
 wire_enum!(TimerWhen, "a timer's time", { 0 => Wait { after }, 1 => Cron { schedule, zone } });
-wire_struct!(Timer { name, record, when, fires });
+wire_struct!(Timer {
+    name,
+    record,
+    when,
+    fires
+});
 wire_struct!(PublishedKey { name, ty, personal });
 wire_struct!(PublishedInput { action, keys });
 wire_struct!(PinnedContract { inputs });
-wire_struct!(Import { alias, app_id, contract });
+wire_struct!(Import {
+    alias,
+    app_id,
+    contract
+});
 wire_struct!(Verifier { name, key });
-wire_struct!(Route { name, path, verifier, action });
+wire_struct!(Route {
+    name,
+    path,
+    verifier,
+    action
+});
 wire_enum!(KeyPlace, "a key's place", { 0 => Header(name), 1 => QueryParameter(name) });
 wire_struct!(KeyHandle { name, place });
 wire_enum!(Scheme, "a scheme", { 0 => Http, 1 => Https });
@@ -514,16 +594,44 @@ wire_struct!(StatusQuery { path });
 wire_enum!(StreamDecoder, "a stream decoder", {
     0 => TextDeltasInServerSentEvents, 1 => TextDeltasInNewlineDelimitedJson,
 });
-wire_struct!(Endpoint { scheme, host, port, path_prefix, streamed });
+wire_struct!(Endpoint {
+    scheme,
+    host,
+    port,
+    path_prefix,
+    streamed
+});
 wire_enum!(Reach, "what a destination reaches", { 0 => Endpoint(endpoint), 1 => ConnectionService { service, tool } });
 wire_struct!(Destination {
-    name, deadline, honours_keys, may_carry_personal_data, keeps_keys_for, status_query, at_most_once, reach,
+    name,
+    deadline,
+    honours_keys,
+    may_carry_personal_data,
+    keeps_keys_for,
+    status_query,
+    at_most_once,
+    reach,
 });
 wire_enum!(Door, "a door", { 0 => Route(route), 1 => KeyHandle(handle), 2 => Destination(destination) });
 wire_enum!(ModuleForm, "a module's form", { 0 => Pure, 1 => Calling { destinations } });
-wire_struct!(Constraint { answer, holds, must_never_fail });
-wire_struct!(ModuleContract { name, source_hash, form, input, answer, constraints });
-wire_struct!(Converter { record, from_version, fields });
+wire_struct!(Constraint {
+    answer,
+    holds,
+    must_never_fail
+});
+wire_struct!(ModuleContract {
+    name,
+    source_hash,
+    form,
+    input,
+    answer,
+    constraints
+});
+wire_struct!(Converter {
+    record,
+    from_version,
+    fields
+});
 wire_enum!(Decision, "a decision", { 0 => Permit, 1 => Forbid });
 wire_enum!(Who, "who a statement is about", {
     0 => Caller(kind), 1 => Group(group), 2 => Role(role), 3 => ImportedApp(alias),
@@ -532,11 +640,36 @@ wire_enum!(ReadFields, "which fields", { 0 => All, 1 => Only(fields) });
 wire_enum!(What, "what a statement is about", {
     0 => Moves { record, actions }, 1 => Reads { record, fields },
 });
-wire_struct!(Statement { decision, who, what, condition });
-wire_struct!(Policy { groups, roles, statements });
+wire_struct!(Statement {
+    decision,
+    who,
+    what,
+    condition
+});
+wire_struct!(Policy {
+    groups,
+    roles,
+    statements
+});
 wire_enum!(BundleLimit, "a bundle's limit", {
     0 => ModuleFuel { module, fuel }, 1 => ModuleMemory { module, memory }, 2 => ModuleCalls { module, calls },
     3 => ChainBound { follow_ons }, 4 => BlobSize { record, field, size },
 });
-wire_struct!(App { records, actions, rules, timers, imports, doors, module_contracts, converters, policy, limits });
-wire_struct!(BundleContent { ir, spec_source, module_sources, parents });
+wire_struct!(App {
+    records,
+    actions,
+    rules,
+    timers,
+    imports,
+    doors,
+    module_contracts,
+    converters,
+    policy,
+    limits
+});
+wire_struct!(BundleContent {
+    ir,
+    spec_source,
+    module_sources,
+    parents
+});
