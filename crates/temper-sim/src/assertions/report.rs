@@ -48,7 +48,7 @@ fn every_fault_of_a_run() -> impl Iterator<Item = FaultKind> {
 }
 
 /// An actor with a little to do, on every node a seed sends it to: each request commits a write, its
-/// pair and a timer.
+/// pair and a timer, and one in four sends another actor a message that does the same.
 #[derive(Debug, Default)]
 struct WritesAndTimers;
 impl ActorMachine for WritesAndTimers {
@@ -57,6 +57,10 @@ impl ActorMachine for WritesAndTimers {
         txn.put(format!("row/{id}").as_bytes(), b"1")?;
         txn.put(format!("pair/{id}").as_bytes(), b"1")?;
         txn.set_timer(&id, txn.now() + TIMER_DUE_IN_MS, b"", 0)?;
+        if let Some(number) = id.parse::<u64>().ok().filter(|number| number % 4 == 0) {
+            let to = ACTORS[usize::try_from(number).unwrap_or(0) % ACTORS.len()];
+            txn.send(to, number, format!("message {id}").into_bytes());
+        }
         Ok(Vec::new())
     }
     fn on_timer(&mut self, _: &DueTimer, _: &mut impl Txn) -> Result<(), MachineError> {
@@ -71,25 +75,6 @@ impl ActorMachine for TimersOnly {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let id = String::from_utf8_lossy(request);
         txn.set_timer(&id, txn.now() + TIMER_DUE_IN_MS, b"", 0)?;
-        Ok(Vec::new())
-    }
-    fn on_timer(&mut self, _: &DueTimer, _: &mut impl Txn) -> Result<(), MachineError> {
-        Ok(())
-    }
-}
-
-/// An actor whose every request writes its pair of rows and sends another actor a message that does too.
-#[derive(Debug, Default)]
-struct Relays;
-impl ActorMachine for Relays {
-    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        let id = String::from_utf8_lossy(request);
-        txn.put(format!("row/{id}").as_bytes(), b"1")?;
-        txn.put(format!("pair/{id}").as_bytes(), b"1")?;
-        if let Ok(number) = id.parse::<u64>() {
-            let to = ACTORS[usize::try_from(number).unwrap_or(0) % ACTORS.len()];
-            txn.send(to, number, format!("message {id}").into_bytes());
-        }
         Ok(Vec::new())
     }
     fn on_timer(&mut self, _: &DueTimer, _: &mut impl Txn) -> Result<(), MachineError> {
@@ -231,12 +216,12 @@ impl WrongTurn for ForgetsWrites {
     }
 }
 
-/// Every move leaves its commit row half written.
+/// A move at a position ending in 3 leaves its commit row half written.
 #[derive(Debug, Default)]
-struct TearsItsCommit;
-impl WrongTurn for TearsItsCommit {
+struct TearsACommit;
+impl WrongTurn for TearsACommit {
     fn after(_: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
-        if let Some(last) = keys_under(LOG_PREFIX, txn)?.last() {
+        if let Some(last) = keys_under(LOG_PREFIX, txn)?.last().filter(|last| last.ends_with(b"3")) {
             txn.put(last, b"half")?;
         }
         Ok(())
@@ -687,7 +672,7 @@ fn every_property_breaks_on_a_real_run(report: &mut Report) {
     case(
         "a_commit_is_all_or_nothing",
         "the kernel's machine with its commit row torn",
-        &|p| breaks::<Then<KernelMoves, TearsItsCommit>>(p, &plain, moves),
+        &|p| breaks::<Then<KernelMoves, TearsACommit>>(p, &plain, moves),
     );
     case(
         "a_restore_holds_every_answered_write",
@@ -712,7 +697,7 @@ fn every_property_breaks_on_a_real_run(report: &mut Report) {
     case(
         "a_message_comes_only_from_a_current_holder",
         "a real message with its sender's end unheard",
-        &|p| breaks::<Relays>(p, &plain, || hearing(no_run_finished)),
+        &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(no_run_finished)),
     );
     case(
         "a_timer_runs_only_if_a_commit_set_it",
