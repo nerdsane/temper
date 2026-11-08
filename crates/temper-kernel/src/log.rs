@@ -23,9 +23,11 @@ use crate::MachineError;
 /// for its own test actor's.
 pub const LOG_PREFIX: &[u8] = b"commit/";
 
-/// The key of the commit row at this position of the actor's log.
+/// The key of the commit row at this position of the actor's log: the position goes highest byte first.
 pub fn log_key(position: u64) -> Vec<u8> {
-    format!("commit/{position:020}").into_bytes()
+    let mut key = LOG_PREFIX.to_vec();
+    position.encode(&mut key);
+    key
 }
 
 impl From<InputError> for MachineError {
