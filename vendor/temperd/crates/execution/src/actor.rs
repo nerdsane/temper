@@ -57,6 +57,8 @@ pub struct Timer {
 #[derive(Debug)]
 pub struct Ctx {
     actor: String,
+    /// The epoch this node holds the actor under.
+    epoch: u64,
     slot: Arc<Slot>,
     sends: Vec<Outgoing>,
     read_only: bool,
@@ -66,9 +68,10 @@ pub struct Ctx {
 impl Ctx {
     /// For a handler, whose transaction the executor has begun.
     #[must_use]
-    pub const fn handler(actor: String, slot: Arc<Slot>) -> Self {
+    pub const fn handler(actor: String, epoch: u64, slot: Arc<Slot>) -> Self {
         Self {
             actor,
+            epoch,
             slot,
             sends: vec![],
             read_only: false,
@@ -77,9 +80,10 @@ impl Ctx {
     }
     /// For an activation hook, which may read and nothing else.
     #[must_use]
-    pub const fn hook(actor: String, slot: Arc<Slot>) -> Self {
+    pub const fn hook(actor: String, epoch: u64, slot: Arc<Slot>) -> Self {
         Self {
             actor,
+            epoch,
             slot,
             sends: vec![],
             read_only: true,
@@ -89,6 +93,10 @@ impl Ctx {
     #[must_use]
     pub fn actor(&self) -> &str {
         &self.actor
+    }
+    #[must_use]
+    pub const fn epoch(&self) -> u64 {
+        self.epoch
     }
     /// Run one call against the database, with the lock held for the call alone.
     pub fn with<T>(&mut self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> Result<T> {
