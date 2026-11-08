@@ -830,6 +830,9 @@ version = "0.1.0"
 [[package]]
 name = "temper-kernel"
 version = "0.1.0"
+dependencies = [
+ "temper-ir",
+]
 
 [[package]]
 name = "temper-quint"
