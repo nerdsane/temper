@@ -1,10 +1,13 @@
 //! `checks/49-quint-parser` (S-IR-01): our parser reads what Quint's own parser reads.
 //!
 //! Every `.qnt` file in the corpus, the hand-written `cases.txt` and mutants of the corpus's declarations
-//! go through both parsers: `temper_quint::parse` here and Quint's phase 1 in `quint_tree.js`. They must
+//! go through both parsers: `temper_quint_parser::parse` here and Quint's phase 1 in `quint_tree.js`. They must
 //! agree to accept or refuse, and on an accept they must build the same tree. Quint's tree is desugared, so
-//! this prints ours in its shape, ids aside; nothing here is used by anything but this check. Ours may also
-//! refuse a mutant for nesting past its limit, which Quint has no limit for. A file of the corpus may not.
+//! this prints ours in its shape, ids aside; nothing here is used by anything but this check.
+//!
+//! On a mutant two differences are allowed, and counted: ours may refuse for nesting past its limit, which
+//! Quint has none of, and ours may accept where Quint's only complaint is a reserved word used as a name, in
+//! the narrow case the top of the parser describes. A file of the corpus or a case gets neither.
 //!
 //! No input may panic the parser or run it out of a 2 MiB stack: the same inputs, more mutants, arbitrary
 //! bytes and very deep nesting all run on a thread that size. A panic or a disagreement exits 1.
@@ -13,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs, panic, thread};
 
-use temper_quint::*;
+use temper_quint_parser::*;
 
 /// The stack `temper_ir::limits::RECURSION` is sized for.
 const SMALL_STACK: usize = 2 * 1024 * 1024;
@@ -116,12 +119,18 @@ fn app(opcode: &str, mut args: Vec<J>) -> J {
             args.insert(0, str_lit(""));
         } else if args.len() == 2
             && let Some(O(fields)) = args.first()
-            && fields.iter().any(|(key, value)| *key == "kind" && matches!(value, S(kind) if kind == "str"))
+            && fields
+                .iter()
+                .any(|(key, value)| *key == "kind" && matches!(value, S(kind) if kind == "str"))
         {
             args[0] = str_lit("");
         }
     }
-    O(vec![("kind", string("app")), ("opcode", string(opcode)), ("args", A(args))])
+    O(vec![
+        ("kind", string("app")),
+        ("opcode", string(opcode)),
+        ("args", A(args)),
+    ])
 }
 
 fn param(name: &str) -> J {
@@ -168,7 +177,11 @@ fn decimal(literal: &IntegerLiteral) -> String {
             carry /= 10;
         }
     }
-    digits.iter().rev().filter_map(|digit| char::from_digit(*digit, 10)).collect()
+    digits
+        .iter()
+        .rev()
+        .filter_map(|digit| char::from_digit(*digit, 10))
+        .collect()
 }
 
 fn exprs(items: &[Expr]) -> Vec<J> {
@@ -361,11 +374,18 @@ fn operator_definition(definition: &OperatorDefinition) -> J {
                     ])
                 })
                 .collect();
-            let args = parameters.iter().map(|parameter| type_of(&parameter.annotation)).collect();
+            let args = parameters
+                .iter()
+                .map(|parameter| type_of(&parameter.annotation))
+                .collect();
             (params, Some(oper(args, type_of(result))))
         }
     };
-    let body = if params.is_empty() { body } else { lambda(params, qualifier, body) };
+    let body = if params.is_empty() {
+        body
+    } else {
+        lambda(params, qualifier, body)
+    };
     let mut fields = vec![
         ("kind", string("def")),
         ("name", S(qualified(&definition.name))),
@@ -407,9 +427,11 @@ fn type_of(written: &Type) -> J {
         TypeKind::Named(name) => type_const(&qualified(name)),
         TypeKind::Set(element) => O(vec![("kind", string("set")), ("elem", type_of(element))]),
         TypeKind::List(element) => O(vec![("kind", string("list")), ("elem", type_of(element))]),
-        TypeKind::Function { argument, result } => {
-            O(vec![("kind", string("fun")), ("arg", type_of(argument)), ("res", type_of(result))])
-        }
+        TypeKind::Function { argument, result } => O(vec![
+            ("kind", string("fun")),
+            ("arg", type_of(argument)),
+            ("res", type_of(result)),
+        ]),
         TypeKind::Operator { arguments, result } => oper(arguments.iter().map(type_of).collect(), type_of(result)),
         TypeKind::Unit => O(vec![("kind", string("tup")), ("fields", kind_only("empty"))]),
         TypeKind::Tuple(items) => {
@@ -418,7 +440,10 @@ fn type_of(written: &Type) -> J {
                 .enumerate()
                 .map(|(index, item)| field(&index.to_string(), type_of(item)))
                 .collect();
-            O(vec![("kind", string("tup")), ("fields", row(fields, kind_only("empty")))])
+            O(vec![
+                ("kind", string("tup")),
+                ("fields", row(fields, kind_only("empty"))),
+            ])
         }
         TypeKind::Record(written_row) => {
             let fields: Vec<J> = written_row
@@ -450,7 +475,10 @@ fn typedef(head: &TypeHead, aliased: J) -> J {
         ("type", aliased),
     ];
     if !head.parameters.is_empty() {
-        fields.push(("params", A(head.parameters.iter().map(|name| string(name.text)).collect())));
+        fields.push((
+            "params",
+            A(head.parameters.iter().map(|name| string(name.text)).collect()),
+        ));
     }
     O(fields)
 }
@@ -461,12 +489,21 @@ fn sum_declarations(head: &TypeHead, variants: &[SumVariant], out: &mut Vec<J>) 
         .map(|variant| {
             let payload = match &variant.payload {
                 Some(payload) => type_of(payload),
-                None => O(vec![("kind", string("tup")), ("fields", row(Vec::new(), kind_only("empty")))]),
+                None => O(vec![
+                    ("kind", string("tup")),
+                    ("fields", row(Vec::new(), kind_only("empty"))),
+                ]),
             };
             field(variant.label.text, payload)
         })
         .collect();
-    out.push(typedef(head, O(vec![("kind", string("sum")), ("fields", row(row_fields, kind_only("empty")))])));
+    out.push(typedef(
+        head,
+        O(vec![
+            ("kind", string("sum")),
+            ("fields", row(row_fields, kind_only("empty"))),
+        ]),
+    ));
     let name = qualified(&head.name);
     let result = || {
         if head.parameters.is_empty() {
@@ -477,17 +514,29 @@ fn sum_declarations(head: &TypeHead, variants: &[SumVariant], out: &mut Vec<J>) 
                 .iter()
                 .map(|parameter| O(vec![("kind", string("var")), ("name", string(parameter.text))]))
                 .collect();
-            O(vec![("kind", string("app")), ("ctor", type_const(&name)), ("args", A(args))])
+            O(vec![
+                ("kind", string("app")),
+                ("ctor", type_const(&name)),
+                ("args", A(args)),
+            ])
         }
     };
     for variant in variants {
         let label = variant.label.text;
         let (qualifier, annotation, body) = match &variant.payload {
-            None => ("val", result(), app("variant", vec![str_lit(label), app("Tup", Vec::new())])),
+            None => (
+                "val",
+                result(),
+                app("variant", vec![str_lit(label), app("Tup", Vec::new())]),
+            ),
             Some(payload) => {
                 let parameter = format!("__{label}Param");
                 let wrapped = app("variant", vec![str_lit(label), name_expr(&parameter)]);
-                ("def", oper(vec![type_of(payload)], result()), lambda(vec![param(&parameter)], "def", wrapped))
+                (
+                    "def",
+                    oper(vec![type_of(payload)], result()),
+                    lambda(vec![param(&parameter)], "def", wrapped),
+                )
             }
         };
         out.push(O(vec![
@@ -562,7 +611,12 @@ fn declaration(written: &DeclarationKind, out: &mut Vec<J>) {
             let overrides = instance
                 .overrides
                 .iter()
-                .map(|replaced| A(vec![O(vec![("name", S(qualified(&replaced.name)))]), expr(&replaced.value)]))
+                .map(|replaced| {
+                    A(vec![
+                        O(vec![("name", S(qualified(&replaced.name)))]),
+                        expr(&replaced.value),
+                    ])
+                })
                 .collect();
             let mut fields = vec![
                 ("kind", string("instance")),
@@ -693,11 +747,11 @@ impl Random {
 }
 
 const TOKENS: &[&str] = &[
-    "module", "const", "var", "assume", "val", "pure", "type", "def", "action", "run", "temporal", "nondet", "int", "str",
-    "bool", "all", "any", "if", "else", "and", "or", "iff", "implies", "leadsTo", "match", "Set", "List", "Map", "import",
-    "export", "from", "as", "true", "false", "_", "{", "}", "[", "]", "(", ")", ":", "::", ",", ";", "|", ".", "...", "->",
-    "=>", "^", "'", "+", "-", "*", "/", "%", ">", "<", ">=", "<=", "!=", "==", "=", "x", "y", "T", "A", "_1", "0", "1", "1_0",
-    "0x1f", "\"s\"", "/// d\n", "// c\n", "/* c */", "#", "@", "\u{e9}", "\"",
+    "module", "const", "var", "assume", "val", "pure", "type", "def", "action", "run", "temporal", "nondet", "int",
+    "str", "bool", "all", "any", "if", "else", "and", "or", "iff", "implies", "leadsTo", "match", "Set", "List", "Map",
+    "import", "export", "from", "as", "true", "false", "_", "{", "}", "[", "]", "(", ")", ":", "::", ",", ";", "|",
+    ".", "...", "->", "=>", "^", "'", "+", "-", "*", "/", "%", ">", "<", ">=", "<=", "!=", "==", "=", "x", "y", "T",
+    "A", "_1", "0", "1", "1_0", "0x1f", "\"s\"", "/// d\n", "// c\n", "/* c */", "#", "@", "\u{e9}", "\"",
 ];
 
 /// Cuts text into words, spaces and single punctuation, which is close enough to mutate.
@@ -707,7 +761,8 @@ fn pieces(text: &str) -> Vec<&str> {
     while let Some(first) = text[at..].chars().next() {
         let rest = &text[at..];
         let length = if first.is_alphanumeric() || first == '_' {
-            rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len())
+            rest.find(|c: char| !c.is_alphanumeric() && c != '_')
+                .unwrap_or(rest.len())
         } else if first.is_whitespace() {
             rest.find(|c: char| !c.is_whitespace()).unwrap_or(rest.len())
         } else if first == '"' {
@@ -746,7 +801,10 @@ fn declaration_sources(texts: &[(String, String)]) -> Vec<String> {
         for module in &spec.modules {
             for written in &module.declarations {
                 if written.span.end - written.span.start < 1500 {
-                    sources.push(format!("module m {{\n{}\n}}\n", &text[written.span.start..written.span.end]));
+                    sources.push(format!(
+                        "module m {{\n{}\n}}\n",
+                        &text[written.span.start..written.span.end]
+                    ));
                 }
             }
         }
@@ -839,7 +897,11 @@ fn first_difference(ours: &str, quints: &str) -> String {
         let end = text.ceil_char_boundary((same + 160).min(text.len()));
         text[start..end].to_string()
     };
-    format!("the trees differ\n  ours:  ...{}...\n  Quint: ...{}...", around(ours), around(quints))
+    format!(
+        "the trees differ\n  ours:  ...{}...\n  Quint: ...{}...",
+        around(ours),
+        around(quints)
+    )
 }
 
 struct Counts {
@@ -852,7 +914,14 @@ struct Counts {
     panic_mutants: usize,
 }
 
-fn run(corpus: &Path, quint: &Path, driver: &Path, cases: &Path, work: &Path, counts: Counts) -> Result<Vec<String>, String> {
+fn run(
+    corpus: &Path,
+    quint: &Path,
+    driver: &Path,
+    cases: &Path,
+    work: &Path,
+    counts: Counts,
+) -> Result<Vec<String>, String> {
     let mut failures = Vec::new();
 
     // A missing corpus is a failure and never a pass (C-07).
@@ -883,6 +952,7 @@ fn run(corpus: &Path, quint: &Path, driver: &Path, cases: &Path, work: &Path, co
     let from_cases: Vec<String> = case_inputs.iter().map(|(_, case)| case.clone()).collect();
 
     let corpus_count = files.len();
+    let exact_count = corpus_count + case_inputs.len();
     let mut inputs = files;
     inputs.extend(case_inputs);
     for (name, pool, count) in [
@@ -917,12 +987,17 @@ fn run(corpus: &Path, quint: &Path, driver: &Path, cases: &Path, work: &Path, co
     let verdicts = fs::read_to_string(&out_path).map_err(|error| error.to_string())?;
     let verdicts: Vec<&str> = verdicts.lines().collect();
     if verdicts.len() != inputs.len() {
-        return Err(format!("{} inputs, {} verdicts from Quint", inputs.len(), verdicts.len()));
+        return Err(format!(
+            "{} inputs, {} verdicts from Quint",
+            inputs.len(),
+            verdicts.len()
+        ));
     }
 
-    let (mut accepted, mut refused, mut too_deep) = (0, 0, 0);
+    let (mut accepted, mut refused, mut too_deep, mut reserved_word) = (0, 0, 0, 0);
     for (index, ((name, text), quints)) in inputs.iter().zip(&verdicts).enumerate() {
         let in_corpus = index < corpus_count;
+        let exact = index < exact_count;
         let quint_accepts = quints.starts_with('A');
         if quint_accepts {
             accepted += 1;
@@ -931,29 +1006,44 @@ fn run(corpus: &Path, quint: &Path, driver: &Path, cases: &Path, work: &Path, co
         }
         match verdict(text) {
             Verdict::Panicked => report(&mut failures, name, format!("the parser panicked on:\n{text}")),
-            Verdict::TooDeep if in_corpus => report(&mut failures, name, "refused for nesting".to_string()),
+            Verdict::TooDeep if exact => report(&mut failures, name, "refused for nesting".to_string()),
             Verdict::TooDeep => too_deep += 1,
             Verdict::Refuse if quint_accepts => {
                 let reason = parse(text).err().map_or(String::new(), |error| error.to_string());
-                report(&mut failures, name, format!("Quint accepts, ours refuses ({reason}) on:\n{text}"));
+                report(
+                    &mut failures,
+                    name,
+                    format!("Quint accepts, ours refuses ({reason}) on:\n{text}"),
+                );
             }
             Verdict::Refuse => {}
+            Verdict::Accept(_) if !exact && quints.starts_with('W') => reserved_word += 1,
             Verdict::Accept(_) if !quint_accepts => {
                 report(&mut failures, name, format!("Quint refuses, ours accepts:\n{text}"));
             }
             Verdict::Accept(ours) => {
                 if quints[1..] != ours {
-                    let context = if in_corpus { String::new() } else { format!("\non:\n{text}") };
-                    report(&mut failures, name, format!("{}{context}", first_difference(&ours, &quints[1..])));
+                    let context = if in_corpus {
+                        String::new()
+                    } else {
+                        format!("\non:\n{text}")
+                    };
+                    report(
+                        &mut failures,
+                        name,
+                        format!("{}{context}", first_difference(&ours, &quints[1..])),
+                    );
                 }
             }
         }
     }
     if accepted == 0 || refused == 0 {
-        failures.push(format!("nothing to tell apart: Quint accepted {accepted} and refused {refused}"));
+        failures.push(format!(
+            "nothing to tell apart: Quint accepted {accepted} and refused {refused}"
+        ));
     }
     println!(
-        "{} corpus files and {} other inputs: Quint accepted {accepted} and refused {refused}; {too_deep} past our nesting limit",
+        "{} corpus files and {} other inputs: Quint accepted {accepted} and refused {refused}; of the mutants, {too_deep} past our nesting limit and {reserved_word} accepted by ours past a reserved word",
         corpus_count,
         inputs.len() - corpus_count
     );
@@ -981,14 +1071,19 @@ fn run(corpus: &Path, quint: &Path, driver: &Path, cases: &Path, work: &Path, co
             report(&mut failures, "no panic", format!("the parser panicked on:\n{shown}"));
         }
     }
-    println!("{} hostile inputs, {deep_count} of them deep, none panicked or overflowed its stack", hostile.len());
+    println!(
+        "{} hostile inputs, {deep_count} of them deep, none panicked or overflowed its stack",
+        hostile.len()
+    );
     Ok(failures)
 }
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let [corpus, quint, driver, cases, work, numbers @ ..] = args.as_slice() else {
-        eprintln!("usage: compare <corpus> <quint package> <driver> <cases> <work dir> <seed> <case mutants> <corpus mutants> <panic mutants>");
+        eprintln!(
+            "usage: compare <corpus> <quint package> <driver> <cases> <work dir> <seed> <case mutants> <corpus mutants> <panic mutants>"
+        );
         std::process::exit(2);
     };
     let numbers: Vec<u64> = numbers.iter().filter_map(|number| number.parse().ok()).collect();

@@ -15,9 +15,9 @@ case "$(node -p "require('$quint_package/package.json').version")" in
     *) echo "Quint is not the pinned 0.33.x"; exit 1 ;;
 esac
 # Exit 1 means the parsers disagree, so a build that fails has to say something else.
-CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-quint || exit 2
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-quint-parser || exit 2
 rustc --edition 2024 -o "$built/compare" -L "dependency=$built/target/debug/deps" \
-    --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
+    --extern "temper_quint_parser=$built/target/debug/libtemper_quint_parser.rlib" \
     checks/quint-parser/compare.rs || exit 2
 "$built/compare" "$corpus" "$quint_package" checks/quint-parser/quint_tree.js checks/quint-parser/cases.txt \
     "$built" 1 5000 0 100000

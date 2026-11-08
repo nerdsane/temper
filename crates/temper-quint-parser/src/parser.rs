@@ -12,6 +12,14 @@
 //! owed, and when a body turns out to be missing it marks the latest place as an `exit` and reads that one
 //! definition again. Each mark goes in once and only the definition holding it is read again, so the
 //! work stays in proportion to the file and no input can make it grow past that.
+//!
+//! Two corners of that are not as Quint reads them, since Quint's prediction weighs readings this does
+//! not try, and `checks/49-quint-parser` holds no case of either. Both need a definition in front of an
+//! expression and a second one after it that can also be read as owing a body, in a file that parses
+//! either way. Where the first has no `=` and a type `T [b]`, as in `val x = val y: T [b] val z = val w: T
+//! [b] c`, Quint takes `[b]` as its body and this takes it as the type's. And in `val x = val y = a (b)
+//! val z = val w = a (b) and c`, Quint also weighs `and` as a name, and refuses the file for that, where
+//! this accepts it.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;

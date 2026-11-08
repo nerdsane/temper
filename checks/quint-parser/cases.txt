@@ -332,3 +332,44 @@ module m { val x = "é" /// é
 }
 // ---- case
 module m { action a = { x' = 1 } action b = all { x' = 1, y' = 2 } run r = a.then(b).fail() temporal t = always(x) nondet n = oneOf(S) }
+// ---- case
+module m {
+  def a(p) = {
+    val y = p
+    (y, 1)
+  }
+  def b(p) = {
+    val y = p
+    [y]
+  }
+  def c(p) = {
+    val y = p
+    -y
+  }
+  def d(p) = {
+    val y = p.f(q)
+    (y)
+  }
+  def e(p) = {
+    val y = f(p)
+    [y, 1]
+  }
+  def g(p) = {
+    val y = p and { q }
+    and { y, q }
+  }
+  def h(p: int): bool = {
+    pure val y: int = p + 1
+    val z: Set[int] = Set(y)
+    def i(q: int): int = q
+    nondet n = oneOf(z)
+    if (y > 1) { z.contains(i(y)) } else { false }
+  }
+  action j(p: int): bool = all {
+    require(p > 0),
+    x' = x.put(p, { ...x.get(p), f: p }),
+    y' = match z { | A(q) => q | B => 1 | _ => 0 },
+  }
+  run k = { j(1).then(j(2)).expect(x == 1) }
+  temporal l = always(eventually(p)) implies weakFair(q, r)
+}
