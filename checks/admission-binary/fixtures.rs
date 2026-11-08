@@ -9,12 +9,17 @@ use std::fs;
 use std::path::Path;
 use std::process::exit;
 
+use temper_admission::gate::{bundle_hash, verdict_on};
 use temper_admission::store::{journal, record_text};
 use temper_admission::tool_lock::{LOCK, UsedBy, compare_at};
+use temper_check::checker::hash::sha256;
 use temper_check::checker::table::this_checker;
 use temper_io::{files_in, read_text, run_with_input};
+use temper_ir::encoding::to_ir_bytes;
+use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, CVC5_WORK, POLYNOMIAL_TERMS, RENAMINGS_PER_STATE, TERM_NODES, Z3_WORK};
 use temper_ir::verdict_record::{
-    Basis, PROOF_CHECKER_TABLE, PinnedTool, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord, Versions,
+    BUDGET_VALUES, Basis, LogPosition, PROOF_CHECKER_TABLE, PinnedTool, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey,
+    VerdictRecord, Versions,
 };
 use temper_kernel::admitted::{Load, Standing, decide_load, verdicts_among};
 
@@ -27,12 +32,20 @@ fn main() {
     match args.as_slice() {
         [_, mode, built] if mode == "no-modes" => no_modes(Path::new(built), &mut findings),
         [_, mode, built] if mode == "out-of-serve" => out_of_serve(Path::new(built), &mut findings),
+        [_, mode, bundle] if mode == "key-of" => {
+            let Ok(bytes) = fs::read(bundle) else {
+                eprintln!("could not read {bundle}");
+                exit(2);
+            };
+            println!("{}", this_releases_key(&bytes));
+            exit(0);
+        }
         [_, mode, store, bundle] if mode == "would-load" => {
             let read = read_store(store, bundle).unwrap_or_default();
             exit(i32::from(decide_load(bundle, &THIS_RELEASE, &read) == Load::Refused));
         }
         _ => {
-            eprintln!("usage: fixtures no-modes <built> | out-of-serve <built> | would-load <store> <bundle>");
+            eprintln!("usage: fixtures no-modes <built> | out-of-serve <built> | key-of <bundle> | would-load <store> <bundle>");
             exit(2);
         }
     }
@@ -40,6 +53,15 @@ fn main() {
         println!("{finding}");
     }
     exit(if findings.is_empty() { 0 } else { 1 });
+}
+
+/// Where a verdict on these bytes belongs under a store, by the real hash and this release's versions.
+fn this_releases_key(bundle: &[u8]) -> String {
+    let key = VerdictKey {
+        bundle: bundle_hash(bundle),
+        versions: THIS_RELEASE,
+    };
+    format!("{}/{}", key.bundle, key.file_name())
 }
 
 /// What a serving node reads of the store for one bundle. A store with nothing for it holds none.
@@ -87,7 +109,21 @@ fn no_modes(built: &Path, findings: &mut Vec<String>) {
         other => findings.push(format!("another build of cvc5 was not refused by name: {other:?}")),
     }
 
+    hash_holds_the_ir_version(findings);
     checker_is_the_releases(findings);
+    budget_is_the_releases(findings);
+}
+
+/// A bundle's hash is taken over its canonical form, which starts with the encoding's version, so a new
+/// version of the encoding, or of the Temper library it versions, is another hash.
+fn hash_holds_the_ir_version(findings: &mut Vec<String>) {
+    let bundles: [&[u8]; 3] = [b"", b"module fixture { }\n", &[0xff, 0x00, 0xfe]];
+    for bundle in bundles {
+        let canonical = sha256(to_ir_bytes(&bundle.to_vec()).as_slice()).hex();
+        if bundle_hash(bundle) != canonical {
+            findings.push(format!("the hash of {bundle:?} is not taken over its canonical form, with the IR version inside"));
+        }
+    }
 }
 
 /// The key serve reads is the key of the checker admission runs.
@@ -99,6 +135,28 @@ fn checker_is_the_releases(findings: &mut Vec<String>) {
             "this release's key names {version} with table {PROOF_CHECKER_TABLE}, and the checker is {} with table {}: move both together in temper_ir::verdict_record",
             checker.version,
             checker.table.hex()
+        ));
+    }
+}
+
+/// The key serve reads names the budget admission runs under: B-04's work limits, each of which changes what
+/// admission can finish. Values that move with the key standing would leave old verdicts reading as this
+/// version's, with no re-admission, and the same key recomputing to something else.
+fn budget_is_the_releases(findings: &mut Vec<String>) {
+    let values = [
+        CVC5_WORK.value().0,
+        Z3_WORK.value().0,
+        BYTES_PER_EXPLORED_STATE.value().0,
+        RENAMINGS_PER_STATE.value().0,
+        POLYNOMIAL_TERMS.value().0,
+        TERM_NODES.value().0,
+    ];
+    let text = values.map(|value| value.to_string()).join(" ");
+    let hash = sha256(text.as_bytes()).hex();
+    if hash != BUDGET_VALUES {
+        findings.push(format!(
+            "this release's key names budget {} with values hashing to {BUDGET_VALUES}, and the budget is {text}, hashing to {hash}: move both together in temper_ir::verdict_record",
+            THIS_RELEASE.calibration
         ));
     }
 }
@@ -149,6 +207,7 @@ fn record(bundle: &str, versions: Versions, rules: &[(&str, RuleOutcome)]) -> Ve
                 outcome: *outcome,
             })
             .collect(),
+        log_positions: Vec::new(),
         basis: basis(),
     }
 }
@@ -183,6 +242,10 @@ fn cases() -> Vec<Case> {
         expect,
     };
     let at = |versions| record(BUNDLE, versions, good);
+    let refused_at_review = |versions| VerdictRecord {
+        refused_at: Some("module review".to_string()),
+        ..at(versions)
+    };
     vec![
         case("no verdict at all", vec![], Refused),
         case(
@@ -242,6 +305,42 @@ fn cases() -> Vec<Case> {
             "of two reviewers' verdicts, the later",
             vec![at(versions(3, 3, 3, 2, 3)), at(own)],
             Under(own, OwnVersion),
+        ),
+        case(
+            "a stored review stands: an admitting verdict under an earlier reviewer, beside a refusal under this one",
+            vec![at(versions(3, 3, 3, 2, 3)), refused_at_review(own)],
+            Under(versions(3, 3, 3, 2, 3), OwnVersion),
+        ),
+        case(
+            "an admitting verdict under this reviewer, beside a refusal under an earlier one",
+            vec![refused_at_review(versions(3, 3, 3, 2, 3)), at(own)],
+            Under(own, OwnVersion),
+        ),
+        case(
+            "a step refused it under its own version with a rule rejected, and the previous verdict stands with that rule named",
+            vec![
+                at(earlier),
+                VerdictRecord {
+                    refused_at: Some("a verdict for every rule".to_string()),
+                    ..record(BUNDLE, own, rejects)
+                },
+            ],
+            Under(
+                earlier,
+                Standing::PreviousAfterRejection {
+                    rejected_rules: vec!["balance_stays_positive".to_string()],
+                },
+            ),
+        ),
+        case(
+            "a step refused it under its own version with no rule to name, and the previous verdict stands",
+            vec![at(earlier), refused_at_review(own)],
+            Under(
+                earlier,
+                Standing::PreviousAfterRejection {
+                    rejected_rules: Vec::new(),
+                },
+            ),
         ),
         case(
             "a verdict under a later reviewer than this serve's",
@@ -313,6 +412,16 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
     let store = top.join("round-trip").to_string_lossy().into_owned();
     let mut whole = record(BUNDLE, versions(1, 2, 3, 4, 5), &[("r", RuleOutcome::RejectedNotYetProven)]);
     whole.refused_at = Some("a verdict for every rule".to_string());
+    whole.log_positions = vec![
+        LogPosition {
+            actor: "account/1".to_string(),
+            position: 7,
+        },
+        LogPosition {
+            actor: "control".to_string(),
+            position: 12,
+        },
+    ];
     let path = match journal(&store, &whole) {
         Ok(path) => path,
         Err(failure) => {
@@ -333,6 +442,23 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
             findings.push(format!("a record's basis does not name the pinned solver set: no {line:?}"));
         }
     }
+    for line in ["log-position account/1 7", "log-position control 12"] {
+        if !text.lines().any(|held| held == line) {
+            findings.push(format!("a record does not name the log positions it read: no {line:?}"));
+        }
+    }
+
+    // What the real gate writes goes in under this release's key, where a serving node looks.
+    let bytes = b"module fixture { }\n";
+    let store = top.join("the-gate").to_string_lossy().into_owned();
+    match journal(&store, &verdict_on(bytes, Vec::new())) {
+        Ok(path) if path == format!("{store}/{}", this_releases_key(bytes)) => {}
+        Ok(path) => findings.push(format!(
+            "the gate journaled at {path}, and this release's key is {}",
+            this_releases_key(bytes)
+        )),
+        Err(failure) => findings.push(format!("the gate's verdict was not journaled: {failure:?}")),
+    }
 
     // Serve reads no less than a whole record, under the key it names.
     let own = versions(1, 2, 3, 4, 5);
@@ -344,6 +470,7 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
     let trailing = format!("{good_text}tool extra 1 cc\n");
     let unknown_word = good_text.replace("end\n", "warning this rule only warns\nend\n");
     let unknown_verdict = good_text.replace("rule r proven", "rule r warned");
+    let bad_position = good_text.replace("end\n", "log-position control soon\nend\n");
     let other_key = record_text(&record(BUNDLE, versions(1, 2, 3, 4, 2), &[("r", RuleOutcome::Proven)])).unwrap_or_default();
     let unusable = [
         ("names only the bundle's hash", hash_only.as_str()),
@@ -351,6 +478,7 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
         ("goes on past its end", trailing.as_str()),
         ("holds a word no record holds", unknown_word.as_str()),
         ("holds a verdict there is no such thing as", unknown_verdict.as_str()),
+        ("names a log position that is no position", bad_position.as_str()),
         ("sits under another key's name", other_key.as_str()),
         ("is empty", ""),
     ];
@@ -368,4 +496,5 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
     }
 
     checker_is_the_releases(findings);
+    budget_is_the_releases(findings);
 }

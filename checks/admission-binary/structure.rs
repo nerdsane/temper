@@ -6,7 +6,7 @@
 //! and `fixtures.rs` the real journal and load decision.
 //!
 //! What this can't see: a method call, which the dump does not resolve, on a value a function it may name
-//! returned; a host file named by a path made at run time and handed to a read it may name; and a flag whose
+//! returned; another path handed to the read in the two functions that may read a file; and a flag whose
 //! name is not one literal. And today admission refuses every bundle at its first step, since the loader has
 //! not landed, so its runs here compare refusals. Records of rule verdicts are `fixtures.rs`'s until it lands.
 //! And the serving binary has no crate yet, so what binds it here binds the crates it will be built from, and
@@ -34,13 +34,11 @@ const IO: &str = "temper-io";
 const IR: &str = "temper-ir";
 /// What the admission crate may name of the I/O crate: its declared inputs (its arguments, its bundle, the
 /// search path that finds its pinned tools), the store it journals to and the tools it runs.
-const ADMISSION_MAY_NAME: [&str; 12] = [
+const ADMISSION_MAY_NAME: [&str; 10] = [
     "arguments",
-    "files_in",
     "find_on_path",
     "make_directories",
     "read_bytes",
-    "read_text",
     "run_with_input",
     "say",
     "write_durably",
@@ -48,6 +46,12 @@ const ADMISSION_MAY_NAME: [&str; 12] = [
     "Finished",
     "IoFailure",
 ];
+/// How admission reads a whole file, and what alone may call it: the program's `run`, for the bundle it was
+/// told of, and the library's `tool_lock::compare`, for a tool the lock pins. A read anywhere else is a
+/// settings file, whatever path it was handed, and a setting is what admission must not have.
+const READS_A_FILE: &str = "temper_io::read_bytes";
+const PROGRAM_READS_IN: &str = "run";
+const LIBRARY_READS_IN: &str = "tool_lock::compare";
 /// What the serving crate may name of it, once it exists. It can read the store. It can't write it, or run a
 /// program.
 const SERVE_MAY_NAME: [&str; 5] = ["arguments", "files_in", "read_text", "say", "IoFailure"];
@@ -55,7 +59,7 @@ const SERVE_MAY_NAME: [&str; 5] = ["arguments", "files_in", "read_text", "say", 
 const MACHINE: [&str; 6] = ["std::env", "std::fs", "std::net", "std::os", "std::thread", "std::time"];
 /// What the I/O functions admission reaches may name of those parts. Anything else there is a clock, a
 /// variable or machine state: `current_dir`, `temp_dir`, `metadata`, `available_parallelism`.
-const MACHINE_ALLOWED: [&str; 15] = [
+const MACHINE_ALLOWED: [&str; 13] = [
     "std::env",
     "std::env::Args",
     "std::env::args",
@@ -65,8 +69,6 @@ const MACHINE_ALLOWED: [&str; 15] = [
     "std::fs::File",
     "std::fs::create_dir_all",
     "std::fs::read",
-    "std::fs::read_dir",
-    "std::fs::read_to_string",
     "std::fs::rename",
     "std::fs::write",
     "std::thread",
@@ -208,6 +210,18 @@ fn beyond(who: &str, dump: &Dump, allowed: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// What in this code reads a file, past the one function that may. An import reads nothing.
+fn reads_elsewhere(who: &str, dump: &Dump, only_in: &str) -> Vec<String> {
+    let reading = dump.names.iter().filter(|(_, names)| names.contains(READS_A_FILE));
+    let elsewhere = reading.map(|(owner, _)| owner).filter(|owner| {
+        let last = owner.rsplit("::").next().unwrap_or(owner);
+        owner.as_str() != only_in && !last.starts_with("{use#")
+    });
+    elsewhere
+        .map(|owner| format!("{who} reads a file in {owner}, and only {only_in} may, for what it was told of"))
+        .collect()
+}
+
 fn is_machine(name: &str) -> bool {
     MACHINE
         .iter()
@@ -332,8 +346,13 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
     }
     let library = dump(&root, built, ADMISSION, &["--lib"])?;
     let program = dump(&root, built, ADMISSION, &["--bin", ADMISSION])?;
-    for (who, code) in [("admission's library", &library), ("admission's program", &program)] {
+    let targets = [
+        ("admission's library", &library, LIBRARY_READS_IN),
+        ("admission's program", &program, PROGRAM_READS_IN),
+    ];
+    for (who, code, reads_in) in targets {
         broken.extend(beyond(who, code, &ADMISSION_MAY_NAME));
+        broken.extend(reads_elsewhere(who, code, reads_in));
         for name in code.all_names().filter(|name| is_machine(name)) {
             broken.push(format!("{who} names {name}, which reads the machine outside the I/O crate"));
         }
@@ -355,11 +374,29 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
         broken.push(format!("admission's program holds the flag {flag}"));
     }
 
-    broken.extend(what_io_reaches(&root, built)?);
-    broken.extend(linter_findings(&root, built)?);
-    let debug = build_programs(&root, built)?;
+    match past_the_names(&root, built, &mut broken) {
+        Ok(()) => Ok(broken),
+        Err(why) => could_not_finish("admission-no-modes", broken, why),
+    }
+}
+
+/// What the I/O crate reaches, what the linter says, the fixtures and the real program.
+fn past_the_names(root: &Path, built: &Path, broken: &mut Vec<String>) -> Result<()> {
+    broken.extend(what_io_reaches(root, built)?);
+    broken.extend(linter_findings(root, built)?);
+    let debug = build_programs(root, built)?;
     broken.extend(run_fixtures(built, "no-modes")?);
     broken.extend(runs(&debug, built)?);
+    Ok(())
+}
+
+/// The rest of a check could not run. What it already found stands, and says more than that does: a machine
+/// without the pinned tools must not hide a rule that is broken. With nothing found, it could not tell.
+fn could_not_finish(check: &str, broken: Vec<String>, why: String) -> Result<Vec<String>> {
+    if broken.is_empty() {
+        return Err(why);
+    }
+    println!("{check}: the rest of this could not run: {why}");
     Ok(broken)
 }
 
@@ -696,6 +733,16 @@ fn runs(debug: &Path, built: &Path) -> Result<Vec<String>> {
         return Ok(broken);
     };
 
+    // It journals under the bundle's hash and this release's versions, the key a serving node looks under.
+    let told = succeed(
+        Command::new(built.join("fixtures")).args(["key-of", bundle.as_str()]),
+        "the fixtures",
+    )?;
+    let this_release = String::from_utf8_lossy(&told.stdout).trim().to_string();
+    if *key != this_release {
+        broken.push(format!("admission journaled under {key}, and this release's key is {this_release}"));
+    }
+
     let elsewhere = new_dir(work.join("elsewhere"))?;
     let other_store = work.join("other-store").to_string_lossy().into_owned();
     let variables: [(&str, &str); 11] = [
@@ -714,7 +761,11 @@ fn runs(debug: &Path, built: &Path) -> Result<Vec<String>> {
     // The same builds found somewhere else on the search path are the same tools.
     let pinned_elsewhere = new_dir(work.join("pinned-elsewhere"))?;
     link_tools(&tools, &pinned_elsewhere)?;
-    let told = ["--bundle", bundle.as_str(), "--store", other_store.as_str()];
+    // The same bytes under another name too, since a verdict rests on what a bundle holds and not on where.
+    let moved = elsewhere.join("the-same-bytes.qnt");
+    fs::copy(&bundle, &moved).map_err(|e| format!("{}: {e}", moved.display()))?;
+    let moved = moved.to_string_lossy().into_owned();
+    let told = ["--bundle", moved.as_str(), "--store", other_store.as_str()];
     let again = admission(&program, &told, &pinned_elsewhere, &variables, &elsewhere)?;
     let same_as_first = |again: &Run, store: &str| -> Result<bool> {
         let written = files_under(Path::new(store))?;
@@ -722,7 +773,7 @@ fn runs(debug: &Path, built: &Path) -> Result<Vec<String>> {
     };
     if !same_as_first(&again, &other_store)? {
         broken.push(format!(
-            "admission wrote something else under another environment and directory: {}",
+            "admission wrote something else under another environment and directory, the same bytes at another path: {}",
             again.said.trim()
         ));
     }
@@ -868,7 +919,12 @@ fn out_of_serve(built: &Path) -> Result<Vec<String>> {
         println!("admission-out-of-serve: not yet: the serving binary has no crate, so its own links and code wait");
     }
 
-    build_programs(&root, built)?;
-    broken.extend(run_fixtures(built, "out-of-serve")?);
-    Ok(broken)
+    let fixtures = build_programs(&root, built).and_then(|_| run_fixtures(built, "out-of-serve"));
+    match fixtures {
+        Ok(found) => {
+            broken.extend(found);
+            Ok(broken)
+        }
+        Err(why) => could_not_finish("admission-out-of-serve", broken, why),
+    }
 }
