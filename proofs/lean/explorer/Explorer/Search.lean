@@ -1,0 +1,131 @@
+import Explorer.System
+
+/-!
+# The search
+
+A breadth-first search, one level at a time. It is written to be read and proved, not to be fast:
+`Verus` proves that the Rust explorer does this search (SPEC C-12), and no Lean code runs at install.
+-/
+
+namespace Explorer
+
+variable {State Move Seen : Type}
+
+/-- Where the search remembers what it has seen. `Seen` is whatever the store keeps. Search never
+looks inside: `empty`, `insert` and `contains` are all it uses. -/
+structure Store (State Seen : Type) where
+  empty : Seen
+  insert : State → Seen → Seen
+  contains : Seen → State → Bool
+
+/-- What a store must do: it holds exactly what was put in it. `Explorer/Hashing.lean` shows that a
+hash table comparing full states does, for any hash function, and that fingerprints alone don't. -/
+structure Store.Lawful (store : Store State Seen) : Prop where
+  contains_empty : ∀ state, store.contains store.empty state = false
+  contains_insert : ∀ seen added state,
+    store.contains (store.insert added seen) state = true ↔
+      state = added ∨ store.contains seen state = true
+
+/-- A state and the run that got there, newest move first. -/
+structure Trail (State Move : Type) where
+  start : State
+  newestFirst : List Move
+  last : State
+
+/-- The trail's moves in the order they ran. -/
+def Trail.run (trail : Trail State Move) : List Move := trail.newestFirst.reverse
+
+def Trail.atStart (state : State) : Trail State Move := ⟨state, [], state⟩
+
+def Trail.extend (trail : Trail State Move) (move : Move) (after : State) : Trail State Move :=
+  ⟨trail.start, move :: trail.newestFirst, after⟩
+
+/-- Everything one more move can do from the end of `trail`. -/
+def successors (sys : System State Move) (trail : Trail State Move) : List (Trail State Move) :=
+  (sys.moves trail.last).filterMap fun move => (sys.step trail.last move).map (trail.extend move)
+
+/-- Keeps, in order, each trail whose state the store hasn't seen, and remembers those states. -/
+def keepNew (store : Store State Seen) :
+    Seen → List (Trail State Move) → Seen × List (Trail State Move)
+  | seen, [] => (seen, [])
+  | seen, trail :: rest =>
+    if store.contains seen trail.last then
+      keepNew store seen rest
+    else
+      let kept := keepNew store (store.insert trail.last seen) rest
+      (kept.1, trail :: kept.2)
+
+/-- Why the search stopped. -/
+inductive Ending (State Move : Type)
+  /-- This trail's last state breaks the rule. -/
+  | foundViolation (trail : Trail State Move)
+  /-- Nothing new was left. -/
+  | exhausted
+  /-- It stopped at `Bounds.maxDepth`. -/
+  | hitDepthBound
+  /-- The next level would have gone over `Bounds.maxStates`. -/
+  | ranOutOfBudget
+
+/-- What the search prints. S-VERIFY-04: "admission reports ... the depth a search reached". -/
+structure Report (State Move : Type) where
+  ending : Ending State Move
+  /-- The deepest level the search finished. -/
+  depthReached : Nat
+  /-- Every state it stored, once each, with a run to it. -/
+  visited : List (Trail State Move)
+
+/-- How far a search may go. Work counts in levels and stored states, never in wall-clock time. -/
+structure Bounds where
+  maxDepth : Nat
+  maxStates : Nat
+
+/-- Level 0: the initial states, once each. -/
+def firstLevel (sys : System State Move) (store : Store State Seen) :
+    Seen × List (Trail State Move) :=
+  keepNew store store.empty (sys.initial.map Trail.atStart)
+
+/-- The new states one move past this level, and the store with them added. -/
+def nextLevel (sys : System State Move) (store : Store State Seen) (seen : Seen)
+    (frontier : List (Trail State Move)) : Seen × List (Trail State Move) :=
+  keepNew store seen (frontier.flatMap (successors sys))
+
+/-- Checks one level, then builds the next one from it. -/
+def searchLevels (sys : System State Move) (store : Store State Seen) (bad : State → Bool)
+    (maxStates : Nat) (levelsLeft depth : Nat) (seen : Seen)
+    (visited frontier : List (Trail State Move)) : Report State Move :=
+  match frontier.find? (fun trail => bad trail.last) with
+  | some trail => ⟨.foundViolation trail, depth, visited⟩
+  | none =>
+    if frontier.isEmpty then
+      ⟨.exhausted, depth, visited⟩
+    else
+      match levelsLeft with
+      | 0 => ⟨.hitDepthBound, depth, visited⟩
+      | levelsLeft + 1 =>
+        if maxStates < visited.length + (nextLevel sys store seen frontier).2.length then
+          ⟨.ranOutOfBudget, depth, visited⟩
+        else
+          searchLevels sys store bad maxStates levelsLeft (depth + 1)
+            (nextLevel sys store seen frontier).1
+            (visited ++ (nextLevel sys store seen frontier).2)
+            (nextLevel sys store seen frontier).2
+
+/-- The search. Level 0 is always stored and checked: the bounds limit the levels after it. -/
+def search (sys : System State Move) (store : Store State Seen) (bad : State → Bool)
+    (bounds : Bounds) : Report State Move :=
+  searchLevels sys store bad bounds.maxStates bounds.maxDepth 0
+    (firstLevel sys store).1 (firstLevel sys store).2 (firstLevel sys store).2
+
+/-- The report's list of stored states. -/
+def Report.visitedStates (report : Report State Move) : List State :=
+  report.visited.map Trail.last
+
+/-- The moves on `candidates` that no stored state enables. S-VERIFY-04 prints "the actions never
+enabled". -/
+def Report.neverEnabled [DecidableEq Move] (sys : System State Move) (report : Report State Move)
+    (candidates : List Move) : List Move :=
+  candidates.filter fun move =>
+    report.visitedStates.all fun state =>
+      !(decide (move ∈ sys.moves state) && (sys.step state move).isSome)
+
+end Explorer
