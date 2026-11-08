@@ -28,7 +28,7 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | Admission | The install gate binary. Pipes SMT-LIB text to solvers, runs Verus and rustc | `temper-admission` |
 | Bundle | What an author runs on a bundle's files before proposing it: writes a spec's marked part, loads a directory | `temper-bundle` |
 
-Core crates: `temper-ir`, `temper-step`, `temper-check`, `temper-kernel`, `temper-quint`, `temper-quint-parser`. They are no_std with alloc, declare no features, and have no dependencies outside the core, so they can be proved with Verus and built for a target with no operating system.
+Core crates: `temper-ir`, `temper-step`, `temper-check`, `temper-kernel`, `temper-quint`, `temper-quint-parser`. They are no_std with alloc and declare no features. Beyond each other, a core crate may use only the outside no_std crates on its `uses` line in `checks/crates.txt`. So they can be built for a target with no operating system, and proved with Verus except for what those crates do.
 
 ## The seam
 

@@ -8,6 +8,8 @@
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::values::Int;
 
+use crate::value_side::StepError;
+
 /// The eras a time moves on by, the days from the 1 March that starts an era to the epoch (1 March 1600 to 1 January
 /// 1970), and the year that era starts in.
 const ANCHOR: [i64; 3] = [0x2000, 0x20FA8, 0x640];
@@ -30,8 +32,12 @@ const MONTHS: [[i64; 3]; 12] = [
 /// The weekday of each day of a week counted from an era's first day, a Wednesday, with Monday as 1.
 const WEEKDAYS: [i64; 7] = [0x3, 0x4, 0x5, 0x6, 0x7, 0x1, 0x2];
 
-/// This part of this moment, or nothing for a moment too far off to count in milliseconds from its anchor.
-pub(crate) fn part_of(part: CalendarPart, moment: &Int) -> Option<i64> {
+/// This part of this moment, which a moment too far off to count in milliseconds from its anchor doesn't have.
+pub(crate) fn part_of(part: CalendarPart, moment: &Int) -> Result<i64, StepError> {
+    counted_part(part, moment).ok_or(StepError::TimeOffTheCalendar)
+}
+
+fn counted_part(part: CalendarPart, moment: &Int) -> Option<i64> {
     let [eras_back, days_into_an_era, first_year] = ANCHOR;
     let days_back = eras_back.wrapping_mul(146_097).wrapping_add(days_into_an_era);
     let millis = moment.magnitude().iter().try_fold(0_i64, |so_far, byte| {
@@ -46,27 +52,27 @@ pub(crate) fn part_of(part: CalendarPart, moment: &Int) -> Option<i64> {
     if anchored.is_negative() {
         return None;
     }
-    let seconds = anchored.wrapping_div(1000);
-    let minutes = seconds.wrapping_div(60);
-    let hours = minutes.wrapping_div(60);
-    let days = hours.wrapping_div(24);
+    let seconds = anchored.checked_div(1000)?;
+    let minutes = seconds.checked_div(60)?;
+    let hours = minutes.checked_div(60)?;
+    let days = hours.checked_div(24)?;
     Some(match part {
-        CalendarPart::Hour => hours.wrapping_rem(24),
-        CalendarPart::Minute => minutes.wrapping_rem(60),
-        CalendarPart::Second => seconds.wrapping_rem(60),
-        CalendarPart::Weekday => *WEEKDAYS.get(usize::try_from(days.wrapping_rem(7)).ok()?)?,
+        CalendarPart::Hour => hours.checked_rem(24)?,
+        CalendarPart::Minute => minutes.checked_rem(60)?,
+        CalendarPart::Second => seconds.checked_rem(60)?,
+        CalendarPart::Weekday => *WEEKDAYS.get(usize::try_from(days.checked_rem(7)?).ok()?)?,
         CalendarPart::Year | CalendarPart::Month | CalendarPart::Day => {
-            let era = days.wrapping_div(146_097);
-            let day_of_era = days.wrapping_rem(146_097);
+            let era = days.checked_div(146_097)?;
+            let day_of_era = days.checked_rem(146_097)?;
             let year_of_era = day_of_era
-                .wrapping_sub(day_of_era.wrapping_div(1460))
-                .wrapping_add(day_of_era.wrapping_div(36_524))
-                .wrapping_sub(day_of_era.wrapping_div(146_096))
-                .wrapping_div(365);
+                .wrapping_sub(day_of_era.checked_div(1460)?)
+                .wrapping_add(day_of_era.checked_div(36_524)?)
+                .wrapping_sub(day_of_era.checked_div(146_096)?)
+                .checked_div(365)?;
             let days_before_it = year_of_era
                 .wrapping_mul(365)
-                .wrapping_add(year_of_era.wrapping_div(4))
-                .wrapping_sub(year_of_era.wrapping_div(100));
+                .wrapping_add(year_of_era.checked_div(4)?)
+                .wrapping_sub(year_of_era.checked_div(100)?);
             let day_of_year = day_of_era.wrapping_sub(days_before_it);
             let [starts, month, next_year] = *MONTHS
                 .iter()

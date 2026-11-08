@@ -1,0 +1,5 @@
+(proves @this)
+(assume @at_least (>= a 5))
+(assume @not_at_most (not (<= (+ a) (+ 5))))
+(step @at_most arith_sum_ub (@at_least) ())
+(step @done contra (@at_most @not_at_most) () false)

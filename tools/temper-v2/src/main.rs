@@ -26,6 +26,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use json::quote;
@@ -42,7 +43,7 @@ usage: temper-v2 <command>
   status [--json]            the promise ledger as of the last green gate, how the gate stands
   dst <scenario|a,b|all> [--seeds N] [--seed S] [--twice]
                              run DST and print each trace hash; --twice checks each seed repeats
-  plant <ID|ID/name|all>     apply each planted bug in a throwaway worktree; its check must fail
+  plant <ID|ID/name|all>     apply each planted bug in a worktree kept for plants; its check must fail
   core-build                 the core is no_std, with no features or outside dependencies
   crate-graph                the crate-graph rules, from cargo metadata and the sources
   no-escapes                 kernel crates hold no lint suppressions or trust escapes
@@ -226,7 +227,13 @@ fn is_ancestor(dir: &Path, a: &str, b: &str) -> bool {
 /// files hide changes from it. So hash them all afresh, in an index of their own. Only the build
 /// output is left out.
 fn tree_hash(root: &Path) -> Result<String> {
-    let index = state_dir(root)?.join(format!("tree-check-{}", std::process::id()));
+    // Plants hash their trees side by side in one process, each with an index of its own.
+    static NEXT_INDEX: AtomicUsize = AtomicUsize::new(0);
+    let index = state_dir(root)?.join(format!(
+        "tree-check-{}-{}",
+        std::process::id(),
+        NEXT_INDEX.fetch_add(1, Ordering::Relaxed)
+    ));
     let hash = |args: &[&str]| -> Result<String> {
         let out = Command::new("git")
             .arg("-C")
@@ -559,19 +566,6 @@ fn check_cmd() -> Result<bool> {
     }
     println!("{}", if ok { "all checks pass" } else { "checks failed" });
     Ok(ok)
-}
-
-/// Removes a throwaway worktree however its run ends.
-struct Worktree<'a> {
-    root: &'a Path,
-    path: PathBuf,
-}
-
-impl Drop for Worktree<'_> {
-    fn drop(&mut self) {
-        let path = self.path.to_string_lossy().to_string();
-        git(self.root, &["worktree", "remove", "--force", &path]).ok();
-    }
 }
 
 /// `main`, as far as this machine knows it: GitHub's if that has moved past this checkout's.

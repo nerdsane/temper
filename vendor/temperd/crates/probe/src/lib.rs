@@ -46,6 +46,11 @@ impl<P: Probe> Reached<P> {
     pub fn hit(&mut self, probe: P) {
         self.bits |= 1 << probe.index();
     }
+    /// The probes taken, one bit each, so a reader can tell cheaply that none is new.
+    #[must_use]
+    pub const fn bits(&self) -> u64 {
+        self.bits
+    }
     /// The probes taken, in declaration order.
     pub fn iter(&self) -> impl Iterator<Item = P> + '_ {
         P::ALL

@@ -5,16 +5,17 @@
 # or pass), or holds a key to sign with; no function whose name says a credential or a token, or that it
 # signs someone in or makes what a caller presents, hands back owned text or bytes, or a bare token or
 # session, whatever word it reads with, since a verifier answers with a typed principal or a bool and past
-# `of` or `from` a name says what it read; no function named only for making sits in what says a credential
-# or a token, or hands back text or bytes in an issuer; no function signs with an HMAC unless it says it
-# reads and answers with no text or bytes, or in the door says it signs what it sends, so a digest that is
+# `of` or `from` a name says what it read; no function named only for making, `new` included, sits in what
+# says a credential or a token, or hands back text or bytes in an issuer; no function signs with an HMAC
+# unless it says it reads and answers with no text or bytes, or in the door says it signs what it sends, so a digest that is
 # no credential, as a principal id is (S-AUTH-01), takes a keyed hash such as blake3::keyed_hash; nothing
-# that runs at boot, or that boot calls in any file however many calls away, by name or on a value when
-# one kernel function alone has that name, and nothing main calls itself, names a credential or makes a
-# new key; no file in one holds a private key, no constant in one holds the bytes of a key or a credential,
-# no constant, binding or function whose name can only mean a credential holds any literal, and none builds
-# from outside its directory. Read from the resolved crate graph, with every feature on, and every file of
-# every kernel crate.
+# that runs at boot, or that boot calls in any file however many calls away, by name, on a type parameter
+# whatever else has that name, or on a value when one kernel function alone has it, and nothing main calls
+# itself, names a credential or makes a new key, in the door as anywhere; no file in one holds a private
+# key, no constant in one holds the bytes of a key or a credential, no constant, binding or function whose
+# name can only mean a credential or a key to sign with holds any literal, in the door as anywhere, and
+# none builds from outside its directory. Read from the resolved crate graph, with every feature on, and
+# every file of every kernel crate.
 # covers = ["S-AUTH-09"]
 # route = "structure"
 set -euo pipefail
