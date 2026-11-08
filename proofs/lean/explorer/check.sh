@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Checks these proofs from nothing: the pinned Lean, no shortcuts in the source, a clean build with
-# warnings as errors, Lean's three standard axioms and no others, and every planted bug caught.
+# warnings as errors, Lean's three standard axioms and no others, every planted bug caught, and what the
+# search says of random systems, which checks/48-explorer-search holds the Rust explorer to.
 #
-#   ./check.sh            fails if the axioms or the plants differ from what is kept here
-#   ./check.sh --update   writes them to AXIOMS.txt and plants/RESULTS.txt instead
+#   ./check.sh            fails if the axioms, the plants or the endings differ from what is kept here
+#   ./check.sh --update   writes them to AXIOMS.txt, plants/RESULTS.txt and agreement/*.endings instead
 #
 # `lake` and `lean` must be on PATH. Runs in a memory-limited systemd scope where scopes work.
 set -euo pipefail
@@ -39,7 +40,8 @@ echo "clean build, no warnings"
 
 axioms=$(mktemp)
 results=$(mktemp)
-trap 'rm -f "$axioms" "$results"' EXIT
+endings=$(mktemp -d)
+trap 'rm -rf "$axioms" "$results" "$endings"' EXIT
 
 # A long line of axioms comes wrapped: put each theorem back on one line.
 lake env lean PrintAxioms.lean |
@@ -59,12 +61,23 @@ if [ "$status" -ne 0 ]; then
   exit 1
 fi
 
+for set in bytes plain sym; do
+  lake env lean --run agreement/Agreement.lean "agreement/$set.systems" >"$endings/$set"
+done
+echo "the search has its say on $(cat agreement/*.systems | wc -l) random systems"
+
 if [ "$update" = "--update" ]; then
   cp "$axioms" AXIOMS.txt
   cp "$results" plants/RESULTS.txt
-  echo "updated AXIOMS.txt and plants/RESULTS.txt"
+  for set in bytes plain sym; do
+    cp "$endings/$set" "agreement/$set.endings"
+  done
+  echo "updated AXIOMS.txt, plants/RESULTS.txt and agreement/*.endings"
 else
   diff AXIOMS.txt "$axioms" || { echo "FAIL: AXIOMS.txt differs"; exit 1; }
   diff plants/RESULTS.txt "$results" || { echo "FAIL: plants/RESULTS.txt differs"; exit 1; }
+  for set in bytes plain sym; do
+    diff -q "agreement/$set.endings" "$endings/$set" || { echo "FAIL: agreement/$set.endings differs"; exit 1; }
+  done
 fi
 echo "all checked"

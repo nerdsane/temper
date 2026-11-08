@@ -1,10 +1,12 @@
 //! The small step functions, each with its TLA+ twin in `tla/`, written from the same few lines of
-//! description and sharing no code.
+//! description and sharing no code, and `altered`, which changes one of them in one way.
 
+pub mod altered;
 pub mod approvals;
 pub mod calls;
 pub mod door;
 pub mod orders;
+pub mod quarantine;
 pub mod registry;
 pub mod seats;
 pub mod wide;

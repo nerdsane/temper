@@ -2,7 +2,8 @@
 //! deterministic (C-02). It is a rustc driver and compares definitions, so what fools the token scan in
 //! `source.rs`, a rename or a re-export does not fool it. It also holds what no lint on code can see:
 //! which crates it read at all, and what they read while compiling. The scan stays beside it. Exit 1
-//! is a finding and exit 2 means it could not run, as in `structure.rs`.
+//! is a finding and exit 2 means it could not run, as in `structure.rs`. Its structure lints go on from
+//! there, over the whole workspace: what each crate may hold and reach, after expansion.
 //!
 //! What this can't see. A lint reads the crate it compiles, so what a linted crate gets from the
 //! pinned runtime is invisible, and that is the design: `temper_sdk`'s `time` and `rand` are real
@@ -48,6 +49,9 @@ const PROFILES: [&[&str]; 2] = [&[], &["--release"]];
 /// means this entry is stale or the driver did not read the tree.
 const KEPT_FILE: &str = "scenarios/sim/foundation/plant_hashmap_decision_changes_the_trace.rs";
 const KEPT_LINT: &str = "nondeterministic_hash_map_type";
+/// In the driver's environment, this turns the structure lints on, makes a finding fail the build, and
+/// leaves determinism to the run above. No flag or attribute lowers it.
+const STRUCTURE_GATE: &str = "DETERMINISM_STRUCTURE";
 
 struct Linter {
     channel: String,
@@ -96,26 +100,44 @@ impl Linter {
     /// `cargo determinism check` has it. Every target and feature. What a `cfg` leaves out even so,
     /// `cfg(not(feature = "x"))` or another target's, the driver refuses to let in at all. The compiler
     /// and its wrappers are named here too, so that no config file outside the tree can name others.
-    fn check(&self, root: &Path, crates: &BTreeSet<String>, target: &Path, profile: &[&str]) -> Result<Output> {
+    fn cargo_check(&self, target: &Path) -> Command {
         let mut command = cargo();
         command
             .args(["check", "--quiet", "--locked", "--all-targets", "--all-features"])
             .arg("--message-format=json")
-            .args(profile);
-        for name in crates {
-            command.args(["-p", name]);
-        }
-        command
             .env("RUSTUP_TOOLCHAIN", &self.channel)
-            .env("CARGO_ENCODED_RUSTFLAGS", FORCED)
             .env("RUSTC", &self.rustc)
             .env("RUSTC_WRAPPER", "")
             .env("RUSTC_WORKSPACE_WRAPPER", &self.driver)
             .env("DETERMINISM_DRIVER", &self.build)
             .env("LD_LIBRARY_PATH", &self.library_path)
             .env("CARGO_TARGET_DIR", target)
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// The determinism lints, over these crates.
+    fn check(&self, root: &Path, crates: &BTreeSet<String>, target: &Path, profile: &[&str]) -> Result<Output> {
+        let mut command = self.cargo_check(target);
+        command
+            .args(profile)
+            .env("CARGO_ENCODED_RUSTFLAGS", FORCED)
+            .current_dir(root);
+        for name in crates {
+            command.args(["-p", name]);
+        }
+        command.output().map_err(|e| format!("cargo check: {e}"))
+    }
+
+    /// The structure lints, over the whole workspace. Going on past a crate with a finding, so one crate's
+    /// does not hide another's. No flags, by the variable that outranks every config file.
+    fn check_structure(&self, root: &Path, target: &Path) -> Result<Output> {
+        self.cargo_check(target)
+            .args(["--workspace", "--keep-going"])
+            .env("CARGO_ENCODED_RUSTFLAGS", "")
+            .env("CARGO_INCREMENTAL", "0")
+            .env(STRUCTURE_GATE, "1")
             .current_dir(root)
-            .stdin(Stdio::null())
             .output()
             .map_err(|e| format!("cargo check: {e}"))
     }
@@ -157,14 +179,23 @@ fn messages(stdout: &[u8]) -> Vec<Json> {
     text.lines().filter_map(|line| Json::parse(line).ok()).collect()
 }
 
-/// What the driver reports: its own lints, and an expectation no finding met. The compiler's error
-/// code is what says so, and not any text the code can print.
-fn findings(lines: &[Json]) -> BTreeSet<Finding> {
+/// What the driver reports for determinism: its own lints, and an expectation no finding met.
+fn is_determinism_finding(lint: &str) -> bool {
+    lint.starts_with("nondeterministic_") || lint == "unfulfilled_lint_expectations" || lint == UNSAFE_LINT
+}
+
+/// What the driver reports for structure: its own lints, and a `cfg` it took off rustc's list.
+fn is_structure_finding(lint: &str) -> bool {
+    lint.starts_with("structure_") || lint == "unexpected_cfgs"
+}
+
+/// The findings of one run. The compiler's error code is what says so, and not any text the code can print.
+fn findings(lines: &[Json], counts: fn(&str) -> bool) -> BTreeSet<Finding> {
     let mut found = BTreeSet::new();
     for line in lines {
         let message = line.get("message");
         let lint = message.get("code").get("code").str().unwrap_or_default();
-        if !lint.starts_with("nondeterministic_") && lint != "unfulfilled_lint_expectations" && lint != UNSAFE_LINT {
+        if !counts(lint) {
             continue;
         }
         let spans = message.get("spans").arr();
@@ -201,7 +232,9 @@ fn refused(lines: &[Json], stderr: &[u8]) -> String {
 pub fn determinism_cmd() -> Result<bool> {
     run_in_box()?;
     let root = repo_root()?;
-    lint(&root, &deterministic_crates(&root)?, &PROFILES)
+    let deterministic = lint(&root, &deterministic_crates(&root)?, &PROFILES)?;
+    let structure = lint_structure(&root)?;
+    Ok(deterministic && structure)
 }
 
 /// Those of these crates that must be deterministic, in the profile the simulator runs. The gate
@@ -240,7 +273,9 @@ fn lint(root: &Path, crates: &BTreeSet<String>, profiles: &[&[&str]]) -> Result<
     for profile in profiles {
         let out = linter.check(root, crates, &target.join("check"), profile)?;
         let lines = messages(&out.stdout);
-        let found = findings(&lines).into_iter().filter(|f| dirs.contains(&f.dir));
+        let found = findings(&lines, is_determinism_finding)
+            .into_iter()
+            .filter(|f| dirs.contains(&f.dir));
         let found = found.filter(|f| !(f.lint == ENTRY_LINT && (f.in_a_program || program_dirs.contains(&f.dir))));
         // A macro reports at its call, and one call can name it any number of times.
         let (kept, others): (Vec<Finding>, Vec<Finding>) =
@@ -265,4 +300,24 @@ fn lint(root: &Path, crates: &BTreeSet<String>, profiles: &[&[&str]]) -> Result<
         }
     }
     verdict("determinism", &broken.into_iter().collect::<Vec<_>>())
+}
+
+/// The structure lints, over every crate of the workspace. What the pinned runtime's crates say under
+/// plain rustc is no finding: `unexpected_cfgs` is rustc's own lint too.
+fn lint_structure(root: &Path) -> Result<bool> {
+    let (members, target) = members(root)?;
+    let target = target.join("determinism");
+    let linter = Linter::build(root, &target.join("driver"))?;
+    let out = linter.check_structure(root, &target.join("structure"))?;
+    let lines = messages(&out.stdout);
+    let dirs: BTreeSet<&PathBuf> = members.iter().map(|m| &m.dir).collect();
+    let found = findings(&lines, is_structure_finding).into_iter();
+    let broken: Vec<String> = found.filter(|f| dirs.contains(&f.dir)).map(|f| f.shown).collect();
+    if !out.status.success() && broken.is_empty() {
+        let why = refused(&lines, &out.stderr);
+        return Err(format!(
+            "cargo check with the structure lints did not finish, so it judged nothing:\n{why}"
+        ));
+    }
+    verdict("structure lints", &broken)
 }
