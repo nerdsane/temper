@@ -411,12 +411,18 @@ fn root_table(root: [u8; 32]) -> KeyTable<RootKey> {
     KeyTable::new(CLUSTER, wrapper).expect("a fixture's cluster is one segment")
 }
 
-/// The commit that names these changes, read back from its row as a store's writer would.
-fn journaled(rows: &mut Rows, changes: &[OutsideChange]) -> Result<CommitRecord, MachineError> {
+/// The commit that names these changes, read back from its row as a store's writer would after a crash, and
+/// which must say what the move that journaled them said.
+fn journaled(rows: &mut Rows, changes: &[OutsideChange], broken: &mut Vec<String>) -> Result<CommitRecord, MachineError> {
     let machine = MoveMachine::new(TransitionTable::new(orders()));
-    let commit = machine.journal_outside(name("KernelChange"), Cause::Request, someone(), changes, rows)?;
-    let row = rows.rows.get(&log_key(commit.position));
-    CommitRecord::from_row(row.ok_or_else(|| MachineError("no row for that commit".to_string()))?)
+    let told = machine.journal_outside(&request("KernelChange", "the-store"), Cause::Request, changes, rows)?;
+    let last = rows.rows.last_key_value().filter(|(key, _)| key.starts_with(LOG_PREFIX));
+    let row = last.ok_or_else(|| MachineError("no commit for that move".to_string()))?.1;
+    let commit = CommitRecord::from_row(row)?;
+    if commit.outside_changes()? != told {
+        broken.push(format!("journaling {changes:?} said {told:?}, and its commit says otherwise"));
+    }
+    Ok(commit)
 }
 
 fn only_change(commit: &CommitRecord) -> Result<Journaled, MachineError> {
@@ -425,6 +431,34 @@ fn only_change(commit: &CommitRecord) -> Result<Journaled, MachineError> {
         .into_iter()
         .next()
         .ok_or_else(|| MachineError("a commit named no change".to_string()))
+}
+
+/// Each change's record, written out here, so one that holds anything more or names anything else is found:
+/// a commit names the key or the hash and never carries the value or the bytes.
+fn each_change_holds_only_what_names_it(rows: &mut Rows, broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let word = |word: &str| (name("change"), Value::Text(word.to_string()));
+    let blob = Blob {
+        hash: vec![0xab; 32],
+        size: Bytes(1_024),
+    };
+    let held = (name("blob"), Value::Blob(blob));
+    let (key, hash) = (key_id().text(), "ab".repeat(32));
+    let wanted: [(&str, BTreeMap<Name, Value>); 6] = [
+        (key.as_str(), [word("key_made")].into()),
+        (key.as_str(), [word("key_destroyed")].into()),
+        ("stripe", [word("vault_sealed")].into()),
+        ("stripe", [word("vault_removed")].into()),
+        (hash.as_str(), [word("blob_stored"), held.clone()].into()),
+        (hash.as_str(), [word("blob_removed"), held].into()),
+    ];
+    let commit = journaled(rows, &every_change(), broken)?;
+    let all = commit.written.iter().zip(wanted);
+    for (written, (id, fields)) in all {
+        if written.record != *OUTSIDE_CHANGE_RECORD || written.id.as_str() != id || written.fields != fields {
+            broken.push(format!("a change's record holds {written:?}"));
+        }
+    }
+    Ok(())
 }
 
 fn holds_a_run_of(row: &[u8], secret: &[u8]) -> bool {
@@ -437,7 +471,7 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
     asks.push(every_change());
     for changes in asks {
         let (rows_before, left_before) = (rows.rows.len(), rows.left);
-        let commit = journaled(&mut rows, &changes)?;
+        let commit = journaled(&mut rows, &changes, broken)?;
         if rows.rows.len() != rows_before + 1 || rows.left != left_before {
             broken.push(format!("journaling {changes:?} did more than append one commit"));
         }
@@ -452,7 +486,7 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
     every_row_is_the_log_or_folds_from_it(&rows, broken);
 
     // No key, plain or wrapped, in the log.
-    let made = journaled(&mut rows, &[OutsideChange::KeyMade { key: key_id() }])?;
+    let made = journaled(&mut rows, &[OutsideChange::KeyMade { key: key_id() }], broken)?;
     let table = root_table(ROOT);
     let plain = KeyMaterial::from_bytes(PLAIN);
     let ObjectStep::Write { bytes, .. } = table
@@ -481,7 +515,7 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
     }
 
     // A record of that type that holds anything more, or is not what its id says, is no change.
-    let mut commit = journaled(&mut rows, &[OutsideChange::KeyMade { key: key_id() }])?;
+    let mut commit = journaled(&mut rows, &[OutsideChange::KeyMade { key: key_id() }], broken)?;
     let Some(written) = commit.written.first_mut() else {
         broken.push("a journaled change wrote no record".to_string());
         return Ok(());
@@ -490,7 +524,7 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
     if commit.outside_changes().is_ok() {
         broken.push("a change carrying a value read as a change".to_string());
     }
-    let mut commit = journaled(&mut rows, &[every_change().remove(4)])?;
+    let mut commit = journaled(&mut rows, &[every_change().remove(4)], broken)?;
     if let Some(written) = commit.written.first_mut() {
         written.id = opaque("cd");
     }
@@ -525,7 +559,7 @@ fn each_id_has_one_object_and_one_text(rows: &mut Rows, broken: &mut Vec<String>
             broken.push(format!("{id:?} and {other:?} share an object"));
         }
         // It reads back from the log, and from the destroyed-key list, as itself.
-        let commit = journaled(rows, &[OutsideChange::KeyDestroyed { key: id.clone() }])?;
+        let commit = journaled(rows, &[OutsideChange::KeyDestroyed { key: id.clone() }], broken)?;
         if *only_change(&commit)?.change() != (OutsideChange::KeyDestroyed { key: id.clone() }) {
             broken.push(format!("{id:?} does not read back from the log"));
         }
@@ -592,7 +626,7 @@ fn a_key_is_wrapped_and_opens_only_as_itself(rows: &mut Rows, broken: &mut Vec<S
     let table = root_table(ROOT);
     let id = key_id();
     let plain = KeyMaterial::from_bytes(PLAIN);
-    let made = journaled(rows, &[OutsideChange::KeyMade { key: id.clone() }])?;
+    let made = journaled(rows, &[OutsideChange::KeyMade { key: id.clone() }], broken)?;
     let step = table
         .make(&only_change(&made)?, &plain, &NONCE)
         .map_err(|why| MachineError(format!("{why:?}")))?;
@@ -632,7 +666,7 @@ fn a_key_is_wrapped_and_opens_only_as_itself(rows: &mut Rows, broken: &mut Vec<S
             broken.push(format!("an object cut to {cut} bytes opens"));
         }
     }
-    let wrong = journaled(rows, &[OutsideChange::KeyDestroyed { key: id.clone() }])?;
+    let wrong = journaled(rows, &[OutsideChange::KeyDestroyed { key: id.clone() }], broken)?;
     if table.make(&only_change(&wrong)?, &plain, &NONCE) != Err(KeyTableError::NotWhatWasJournaled) {
         broken.push("a commit that destroys a key made one".to_string());
     }
@@ -647,10 +681,10 @@ fn destroying_lists_the_id_and_deletes_the_object(rows: &mut Rows, broken: &mut 
     let id = key_id();
     let plain = KeyMaterial::from_bytes(PLAIN);
     let misread = |why: KeyTableError| MachineError(format!("{why:?}"));
-    let made = journaled(rows, &[OutsideChange::KeyMade { key: id.clone() }])?;
+    let made = journaled(rows, &[OutsideChange::KeyMade { key: id.clone() }], broken)?;
     let mut store = Objects::default();
     store.run(&table.make(&only_change(&made)?, &plain, &NONCE).map_err(misread)?);
-    let destroyed = journaled(rows, &[OutsideChange::KeyDestroyed { key: id.clone() }])?;
+    let destroyed = journaled(rows, &[OutsideChange::KeyDestroyed { key: id.clone() }], broken)?;
     let steps = table.destroy(&only_change(&destroyed)?).map_err(misread)?;
     let [first, second] = steps.as_slice() else {
         broken.push(format!("destroying a key takes {steps:?}, and not its two steps"));
@@ -728,7 +762,7 @@ impl KeyWrapper for Plugin {
 fn a_plugin_wraps_as_the_root_key_does(rows: &mut Rows, broken: &mut Vec<String>) -> Result<(), MachineError> {
     let table = KeyTable::new(CLUSTER, Plugin).map_err(|why| MachineError(format!("{why:?}")))?;
     let plain = KeyMaterial::from_bytes(PLAIN);
-    let made = journaled(rows, &[OutsideChange::KeyMade { key: key_id() }])?;
+    let made = journaled(rows, &[OutsideChange::KeyMade { key: key_id() }], broken)?;
     let step = table.make(&only_change(&made)?, &plain, &NONCE);
     let wanted = ObjectStep::Write {
         object: table.object_of(&key_id()),
@@ -797,6 +831,7 @@ fn run(broken: &mut Vec<String>) -> Result<(), MachineError> {
     a_key_is_wrapped_and_opens_only_as_itself(&mut rows, broken)?;
     destroying_lists_the_id_and_deletes_the_object(&mut rows, broken)?;
     a_plugin_wraps_as_the_root_key_does(&mut rows, broken)?;
+    each_change_holds_only_what_names_it(&mut rows, broken)?;
     a_change_is_one_commit_that_names_it(rows, broken)
 }
 

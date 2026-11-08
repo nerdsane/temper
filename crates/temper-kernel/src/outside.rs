@@ -3,8 +3,8 @@
 //! [`OutsideChange`] can hold nothing else: its forms hold no value and no bytes.
 //!
 //! It adds no second form to the log. A change is one of a commit's written records, under the record type
-//! [`OUTSIDE_CHANGE_RECORD`], which the loader refuses an app, and reading it back from a commit is the only
-//! way to a [`Journaled`], which is what a store's writer asks for.
+//! [`OUTSIDE_CHANGE_RECORD`], which the loader refuses an app, and a commit is the only way to a [`Journaled`],
+//! which is what a store's writer asks for.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -129,8 +129,8 @@ impl OutsideChange {
     }
 }
 
-/// A change a commit holds, at that commit's position. Nothing but [`CommitRecord::outside_changes`] makes
-/// one, so whoever holds one has a commit that names the change.
+/// A change a commit holds, at that commit's position. Only the move that journals it and
+/// [`CommitRecord::outside_changes`] make one, so whoever holds one has a commit that names the change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Journaled {
     position: u64,
@@ -147,18 +147,23 @@ impl Journaled {
     }
 }
 
+/// The changes these records of a commit at this position hold.
+pub(crate) fn journaled_in(position: u64, written: &[WrittenRecord]) -> Result<Vec<Journaled>, MachineError> {
+    let mut changes = Vec::new();
+    for one in written {
+        if one.record == *OUTSIDE_CHANGE_RECORD {
+            changes.push(Journaled {
+                position,
+                change: OutsideChange::from_written(one)?,
+            });
+        }
+    }
+    Ok(changes)
+}
+
 impl CommitRecord {
     /// What this commit changed outside every actor.
     pub fn outside_changes(&self) -> Result<Vec<Journaled>, MachineError> {
-        let mut changes = Vec::new();
-        for written in &self.written {
-            if written.record == *OUTSIDE_CHANGE_RECORD {
-                changes.push(Journaled {
-                    position: self.position,
-                    change: OutsideChange::from_written(written)?,
-                });
-            }
-        }
-        Ok(changes)
+        journaled_in(self.position, &self.written)
     }
 }

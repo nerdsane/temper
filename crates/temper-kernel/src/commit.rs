@@ -33,7 +33,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::log::{LOG_PREFIX, Reader, log_key, put_count, put_schema_version, put_text, read_value, write_value};
-use crate::outside::OutsideChange;
+use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// What a caller asks of an actor: one move on one of its records.
@@ -453,6 +453,19 @@ impl MoveMachine {
                 (alloc::vec![written], None)
             }
         };
+        Self::append_commit(request, cause, now, position, written, refused, txn)
+    }
+
+    /// Appends one move's commit, at the position it was decided at, and says what its caller hears.
+    fn append_commit(
+        request: &MoveRequest,
+        cause: Cause,
+        now: Time,
+        position: u64,
+        written: Vec<WrittenRecord>,
+        refused: Option<RefusedFor>,
+        txn: &mut impl Txn,
+    ) -> Result<MoveReply, MachineError> {
         let reply = match refused.clone() {
             Some(reason) => MoveReply::Refused { reason },
             None => MoveReply::Applied { position },
@@ -470,30 +483,23 @@ impl MoveMachine {
         Ok(reply)
     }
 
-    /// One journaled move that changes stores outside every actor (S-LOG-04): a commit that names each
-    /// change and holds no value or bytes of it. Its [`outside_changes`](CommitRecord::outside_changes) are
-    /// what those stores' writers ask for.
+    /// One journaled move that changes stores outside every actor (S-LOG-04): a commit under this request's
+    /// action and principal that names each change and holds no value or bytes of it, and what those stores'
+    /// writers ask for. It runs no step, since it changes no record of the app's.
     pub fn journal_outside(
         &self,
-        action: Name,
+        request: &MoveRequest,
         cause: Cause,
-        principal: Principal,
         changes: &[OutsideChange],
         txn: &mut impl Txn,
-    ) -> Result<CommitRecord, MachineError> {
+    ) -> Result<Vec<Journaled>, MachineError> {
+        let now = Time(Int::from_i128(i128::from(txn.now())));
         let (_, position) = fold_log(txn)?;
         let written: Result<Vec<_>, InputError> = changes.iter().map(OutsideChange::to_written).collect();
-        let commit = CommitRecord {
-            position,
-            action,
-            cause,
-            principal,
-            commit_time: Time(Int::from_i128(i128::from(txn.now()))),
-            written: written?,
-            refused: None,
-        };
-        txn.put(&log_key(position), &commit.to_row()?)?;
-        Ok(commit)
+        let written = written?;
+        let journaled = journaled_in(position, &written)?;
+        Self::append_commit(request, cause, now, position, written, None, txn)?;
+        Ok(journaled)
     }
 }
 

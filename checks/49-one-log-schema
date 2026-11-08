@@ -27,14 +27,14 @@ compile() {
         --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
         "${@:2}"
 }
-compile fixtures checks/log-schema/fixtures.rs || exit 2
-"$built/fixtures" || exit
 # This program holds every form of a change and all each holds. With a value in one, its build stops, which is
 # the rule broken and not the check unable to run: the crates themselves just built.
 if ! compile pins --emit=metadata --crate-type=lib checks/log-schema/must-compile/changes_hold_only_names.rs; then
     echo "one-log-schema: a change to a store outside every actor holds something other than what names it"
     exit 1
 fi
+compile fixtures checks/log-schema/fixtures.rs || exit 2
+"$built/fixtures" || exit
 # Each of these does one thing the compiler must refuse, for the error beside it and no other, so a slip in the
 # program can't pass for a refusal.
 while read -r program wanted; do
