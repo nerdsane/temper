@@ -16,7 +16,11 @@ use temper_check::checker::hash::sha256;
 use temper_check::checker::table::this_checker;
 use temper_io::{files_in, read_text, run_with_input};
 use temper_ir::encoding::to_ir_bytes;
-use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, CVC5_WORK, POLYNOMIAL_TERMS, RENAMINGS_PER_STATE, TERM_NODES, Z3_WORK};
+use temper_ir::limits::{
+    BYTES_PER_EXPLORED_STATE, CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START,
+    CVC5_UNITS_WHOLE_APP, CVC5_WORK, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP, POLYNOMIAL_TERMS,
+    RENAMINGS_PER_STATE, TERM_NODES, Z3_UNITS_PER_RULE, Z3_UNITS_PER_START, Z3_UNITS_WHOLE_APP, Z3_WORK,
+};
 use temper_ir::verdict_record::{
     Basis, CALIBRATED_VALUES, LogPosition, PROOF_CHECKER_TABLE, PinnedTool, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey,
     VerdictRecord, Versions,
@@ -150,6 +154,16 @@ fn budget_is_the_releases(findings: &mut Vec<String>) {
         RENAMINGS_PER_STATE.value().0,
         POLYNOMIAL_TERMS.value().0,
         TERM_NODES.value().0,
+        CVC5_UNITS_PER_RULE.value().0,
+        CVC5_UNITS_WHOLE_APP.value().0,
+        CVC5_UNITS_PER_START.value().0,
+        Z3_UNITS_PER_RULE.value().0,
+        Z3_UNITS_WHOLE_APP.value().0,
+        Z3_UNITS_PER_START.value().0,
+        CHECKER_STEPS_PER_RULE.value().0,
+        CHECKER_STEPS_WHOLE_APP.value().0,
+        EXPLORED_STATES_PER_RULE.value().0,
+        EXPLORED_STATES_WHOLE_APP.value().0,
     ];
     let text = values.map(|value| value.to_string()).join(" ");
     let hash = sha256(text.as_bytes()).hex();

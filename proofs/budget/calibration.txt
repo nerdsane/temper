@@ -2,8 +2,9 @@
 # a second on the reference machine. `explorer-check calibrate` printed the rates, each the least of
 # seven runs on a shared machine, and each here is the slowest that kind of work showed at about a budget's
 # size, so the second holds whichever way an app spends it. `checks/82-proof-budget` holds crates/temper-ir's
-# numbers to this. Moving a row up, or the version, needs Sesh's approval.
-version 1
+# numbers to this. Moving a row up, or the version, needs Sesh's approval. Version 1 named the few work limits
+# there were before this calibration, so this is the first and only one made.
+version 2
 machine Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz, 16 CPUs, the workspace the build runs on
 measured 2026-11-08, cvc5 1.4.2, z3 4.15.4, this checker and explorer in a release build
 #    what      ms of the second  counted per ms  ms to start  a rule's share
