@@ -2,13 +2,12 @@
 # S-LOG-01: every move in an actor's one log was checked against that actor's state at the exact position
 # it extends, in the one transaction that appends it, and reads and writes that actor alone.
 #
-# The proof, for any size, over the host's facts: Verus with no trust escape on the protocol's own steps.
-# S-1(a) is its invariant, `history_is_valid`: a handler decides on the fold of the whole history it sees,
-# and its commit fills the very next position. theorem_a_move_reads_only_its_scope and
-# theorem_a_move_writes_only_its_scope say a move's reads and writes stay in its actor.
+# The proof, for any size: Verus with no trust escape on the proof over the host's facts, as it stands in
+# models/kernel/verus/, and what S-LOG-01 asks of it, stated at the end of this file where no plant can touch
+# it. S-1(a) is the proof's invariant: a commit is valid on the fold of exactly the commits before it.
 #
-# The program, since a proof of the design says nothing of the code: S-LOG-01's defect planted in production
-# must be caught by a scenario naming this ID. every_move_is_checked_at_the_position_it_fills runs the one
+# The program, since a proof of the design says nothing of the code: SPEC has S-LOG-01's defect planted in
+# production caught by a scenario naming this ID. every_move_is_checked_at_the_position_it_fills runs the one
 # step again, on every node's view of every log, on what the rows before each commit leave.
 #
 # Exit 1 means the proof failed or the scenario found a broken promise. Anything else that stops this is no
@@ -18,19 +17,13 @@
 set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"
-proof="$root/models/kernel/verus/kernel_on_host_proof.rs"
-for theorem in history_is_valid theorem_every_run theorem_a_move_reads_only_its_scope \
-    theorem_a_move_writes_only_its_scope; do
-    if ! grep -qE "\b$theorem\b" "$proof"; then
-        echo "the proof no longer states $theorem"
-        exit 1
-    fi
-done
-
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+cat "$root/models/kernel/verus/kernel_on_host_proof.rs" >"$work/proof.rs" || exit 2
+sed -e '1,/^# ---- what S-LOG-01 asks of the proof ----$/d' "$0" >>"$work/proof.rs" || exit 2
+
 code=0
-(cd "$work" && timeout 900 verus --no-cheating --num-threads 2 "$proof") >"$work/said" 2>&1 || code=$?
+(cd "$work" && timeout 900 verus --no-cheating --num-threads 2 proof.rs) >"$work/said" 2>&1 || code=$?
 result="$(grep -E '^verification results::' "$work/said" | tail -n 1)"
 case "$code" in
 0)
@@ -46,22 +39,70 @@ case "$code" in
     ;;
 *)
     grep -E '^error' "$work/said" | head -n 20
-    if [ -z "$result" ]; then
-        echo "verus refused the proof before verifying"
-    else
-        echo "$result"
-    fi
+    echo "${result:-verus refused the proof before verifying}"
     exit 1
     ;;
 esac
 
 # Only the scenario's own word counts: any other failure is a crash of this check.
+scenario=every_move_is_checked_at_the_position_it_fills
 cd "$root" || exit 2
 code=0
-said="$(cargo run -q --locked -p temper-v2 -- dst every_move_is_checked_at_the_position_it_fills --seeds 16 2>&1)" || code=$?
+said="$(cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds 16 2>&1)" || code=$?
 if [ "$code" -ne 0 ]; then
     tail -n 5 <<<"$said" | cut -c1-400
-    grep -qE '^every_move_is_checked_at_the_position_it_fills seed [0-9]+ trace [0-9a-f-]+ FAILED: ' <<<"$said" && exit 1
+    grep -qE "^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: " <<<"$said" && exit 1
     exit 2
 fi
-echo "the program: 16 seeds"
+echo "the program: $scenario on 16 seeds"
+exit 0
+
+# ---- what S-LOG-01 asks of the proof ----
+verus! {
+
+/// Every commit in every actor's log, in every state of every run, was valid on the fold of exactly the
+/// commits before it.
+pub proof fn every_commit_is_valid_at_the_position_it_extends(c: Consts, run: Seq<State>, i: int, a: Scope, j: int)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        c.scopes.contains(a),
+        0 <= j < history_of(run[i], a).len(),
+    ensures
+        valid(c, a, fold(c, a, history_of(run[i], a).take(j)), history_of(run[i], a)[j]),
+{
+    lemma_every_state_keeps_inv(c, run, i);
+    assert(actor_ok(c, run[i], a));
+    assert(valid_at(c, a, history_of(run[i], a), j));
+}
+
+/// A handler decides on the fold of the whole history it sees: its holder's last write included.
+pub proof fn a_handler_reads_all_of_its_history(c: Consts, a: Scope, work: Work)
+    ensures
+        state_a_handler_reads(c, a, work) == fold(c, a, work.history),
+{
+}
+
+/// What a move decides rests on its own actor's history alone.
+pub proof fn a_guard_reads_only_its_actor(c: Consts, s1: State, s2: State, a: Scope, generation: nat, input: Input, moment: Moment)
+    requires
+        s1.actors[a].work[generation].history == s2.actors[a].work[generation].history,
+    ensures
+        decision_at(c, s1, a, generation, input, moment) == decision_at(c, s2, a, generation, input, moment),
+{
+    theorem_a_move_reads_only_its_scope(c, s1, s2, a, generation, input, moment);
+}
+
+/// A move changes no other actor.
+pub proof fn a_move_writes_only_its_actor(c: Consts, s: State, s2: State, a: Scope, generation: nat, input: Input, moment: Moment, b: Scope)
+    requires
+        run_handler(c, s, s2, a, generation, input, moment),
+        b != a,
+        s.actors.contains_key(b),
+    ensures
+        s2.actors[b] == s.actors[b],
+{
+    theorem_a_move_writes_only_its_scope(c, s, s2, a, generation, input, moment);
+}
+
+} // verus!
