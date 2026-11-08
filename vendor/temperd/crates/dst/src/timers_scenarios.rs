@@ -460,6 +460,11 @@ pub fn storm_over_messaging(c: &mut Cluster, seed: u64, steps: usize) -> Result<
         swarm.crashes = false;
         swarm.power_loss = false;
     }
+    // A wake needs a third node to meet a route that has gone out of date, and that node is one the
+    // storm looks after like the others, or one left shutting down would own its actors for good.
+    if !swarm.nodes.contains(&THIRD_NODE) {
+        swarm.nodes.push(THIRD_NODE);
+    }
     // One storm in four leaves a node that stopped up for good, so that a wake's route can reach it.
     // Half of those start with one, and nothing here may end it or its connections before recovery.
     let leave_stopped = seed % 4 == 0;
@@ -483,9 +488,10 @@ const IDLE_AT_MOST_MS: u64 = 32_000;
 /// Long enough for the setting up below, whatever a seed's lease and idle time.
 const DUE_AFTER_SETTING_UP_MS: u64 = 4 * MINUTE_MS;
 /// The node each of these starts with, and the one whose route is out of date when the timer comes due.
+const THIRD_NODE: u64 = 3;
 const FIRST_OWNER: u64 = 1;
 const NEXT_OWNER: u64 = 2;
-const ROUTE_ON: u64 = 3;
+const ROUTE_ON: u64 = THIRD_NODE;
 
 /// Random schedules almost never leave a scanner a route that is out of date with both nodes up, so
 /// some storms start with one. Node 1 owns an actor with a timer on it, and node 3 knows the way there.
@@ -597,8 +603,7 @@ fn storm_part(
     c.step(Step::UseEngine(tuning(seed)))?;
     if messaging.is_some() {
         c.step(Step::UseRouter(messaging))?;
-        // A wake needs a third node to meet a route that has gone out of date.
-        c.step(Step::Boot(3))?;
+        c.step(Step::Boot(THIRD_NODE))?;
     }
     c.step(Step::Boot(1))?;
     c.step(Step::Boot(2))?;
