@@ -74,6 +74,14 @@ def checkLines (sig : Signature) (done : List Proved) : List Line → Option (Li
       | none => none
       | some p => checkLines sig (done ++ [p]) ls
 
+/-- The first line the checker refuses, for whoever is reading a refusal. -/
+def firstRefusedLine (sig : Signature) (done : List Proved) (i : Nat) : List Line → Option Nat
+  | [] => none
+  | l :: ls =>
+      match checkLine sig done l with
+      | none => some i
+      | some p => firstRefusedLine sig (done ++ [p]) (i + 1) ls
+
 /-- A line's claim is true: in every model, for any values of the free variables, whenever what
 it rests on holds, its conclusion holds. -/
 def Proved.Valid (sig : Signature) (p : Proved) : Prop :=
@@ -246,8 +254,7 @@ theorem no_accepted_proof_of_false {sig : Signature} (m : Model sig) (lines : Li
   apply Classical.byContradiction
   intro hne
   have hacc : accepts sig [] .false_ lines = true := by simpa using hne
-  have hsorted : Env.Sorted (fun v => m.someValue v.ty) := fun v hv => m.someValue_sorted _ hv
-  have := accepted_proof_means_the_claim_holds hacc m _ hsorted (by simp)
+  have := accepted_proof_means_the_claim_holds hacc m m.someEnv m.someEnv_sorted (by simp)
   simp at this
 
 end Checker

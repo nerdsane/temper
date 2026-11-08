@@ -37,14 +37,29 @@ theorem holds_clauseOf (ls : List Term) :
 
 end Lemmas
 
+/-- What is left of a clause without a literal. A clause that is itself that literal, such as an
+`or` that is one literal of a bigger clause, leaves nothing. -/
+def withoutLiteral (l c : Term) : List Term :=
+  if c = l then [] else (literalsOf c).filter (· ≠ l)
+
+theorem holds_withoutLiteral {sig : Signature} {m : Model sig} {env : Env m} {l c : Term}
+    (hc : Holds m env c) (hl : ¬ Holds m env l) :
+    ∃ k ∈ withoutLiteral l c, Holds m env k := by
+  unfold withoutLiteral
+  split
+  · rename_i he; subst he; exact (hl hc).elim
+  · obtain ⟨k, hk, ht⟩ := (holds_iff_literal c).1 hc
+    refine ⟨k, ?_, ht⟩
+    simp only [List.mem_filter, decide_eq_true_eq]
+    exact ⟨hk, fun he => hl (he ▸ ht)⟩
+
 /-- Resolve two clauses on `l`. With `pol` true, `l` is taken out of the first clause and `¬ l`
 out of the second; with `pol` false, the other way round. What is left of both is true. -/
 def resolution : RuleFn
   | _, [c₁, c₂], [.bool pol, l] =>
       let inFirst := if pol then l else .not l
       let inSecond := if pol then .not l else l
-      some (clauseOf ((literalsOf c₁).filter (· ≠ inFirst) ++
-        (literalsOf c₂).filter (· ≠ inSecond)))
+      some (clauseOf (withoutLiteral inFirst c₁ ++ withoutLiteral inSecond c₂))
   | _, _, _ => none
 
 theorem resolution_is_sound : Sound resolution := by
@@ -56,21 +71,16 @@ theorem resolution_is_sound : Sound resolution := by
     subst h
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hp
     obtain ⟨h₁, h₂⟩ := hp
-    rw [holds_iff_literal] at h₁ h₂
-    obtain ⟨l₁, hl₁, ht₁⟩ := h₁
-    obtain ⟨l₂, hl₂, ht₂⟩ := h₂
     rw [holds_clauseOf]
-    simp only [List.mem_append, List.mem_filter, decide_eq_true_eq]
-    have hnot := holds_not (m := m) (env := env) l
-    by_cases hl : Holds m env l <;> cases pol <;> simp_all
-    · refine ⟨l₁, .inl ⟨hl₁, ?_⟩, ht₁⟩
-      intro he; subst he; simp_all
-    · refine ⟨l₂, .inr ⟨hl₂, ?_⟩, ht₂⟩
-      intro he; subst he; simp_all
-    · refine ⟨l₂, .inr ⟨hl₂, ?_⟩, ht₂⟩
-      intro he; subst he; simp_all
-    · refine ⟨l₁, .inl ⟨hl₁, ?_⟩, ht₁⟩
-      intro he; subst he; simp_all
+    simp only [List.mem_append]
+    have hopposite : Holds m env (if pol then l else .not l) ↔
+        ¬ Holds m env (if pol then .not l else l) := by
+      cases pol <;> simp
+    by_cases hfirst : Holds m env (if pol then l else .not l)
+    · obtain ⟨k, hk, ht⟩ := holds_withoutLiteral h₂ (hopposite.1 hfirst)
+      exact ⟨k, .inr hk, ht⟩
+    · obtain ⟨k, hk, ht⟩ := holds_withoutLiteral h₁ hfirst
+      exact ⟨k, .inl hk, ht⟩
   · simp at h
 
 /-- A clause gives any clause holding at least its literals, in any order and with repeats. -/

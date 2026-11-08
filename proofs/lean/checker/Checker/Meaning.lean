@@ -110,6 +110,12 @@ def Env.set {sig : Signature} {m : Model sig} (env : Env m) (x : Var) (a : Value
 def Env.Sorted {sig : Signature} {m : Model sig} (env : Env m) : Prop :=
   ∀ v, sig.declared v.ty = true → HasSort sig (env v) v.ty
 
+/-- An environment giving every variable some value of its sort. -/
+def Model.someEnv {sig : Signature} (m : Model sig) : Env m := fun v => m.someValue v.ty
+
+theorem Model.someEnv_sorted {sig : Signature} (m : Model sig) : m.someEnv.Sorted :=
+  fun _ hv => m.someValue_sorted _ hv
+
 namespace Head
 
 variable {sig : Signature} (m : Model sig)
@@ -233,6 +239,10 @@ theorem evalList_eq_map (ts : List Term) : evalList m ts env = ts.map (eval m ·
   simp [eval, evalList_eq_map, Head.meaning]
 @[simp] theorem eval_mul (ts : List Term) :
     eval m (.mul ts) env = .ofInt (Head.productOf m (ts.map (eval m · env))) := by
+  simp [eval, evalList_eq_map, Head.meaning]
+
+@[simp] theorem eval_symbol (f : Name) (args : List Term) :
+    eval m (.app (.symbol f) args) env = m.interp f (args.map (eval m · env)) := by
   simp [eval, evalList_eq_map, Head.meaning]
 
 /-! ## When the common shapes hold -/
