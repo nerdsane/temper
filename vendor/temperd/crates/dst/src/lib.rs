@@ -211,6 +211,44 @@ pub enum Step {
 /// One row of an actor's database, as its key and its value.
 pub type Row = (Vec<u8>, Vec<u8>);
 
+/// What a fault did to the system, recorded where it happened. A fault that changed nothing leaves
+/// none of these, whatever step asked for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Harm {
+    /// A crash killed a node that was serving.
+    Killed,
+    /// A node died during its own recovery: not serving yet, or restoring an actor.
+    KilledRecovering,
+    /// A write of a commit failed, and the node died with it.
+    DiedInCommit,
+    /// A holder woke with time gone by that it had not seen.
+    HolderStalled,
+    /// A store's reply was lost after it applied the request.
+    ReplyLost,
+    /// A power loss left a file with part of what it had not synced.
+    Torn,
+    /// A power loss took what a sync had promised.
+    SyncLost,
+    /// A clock moved against the others.
+    Skewed,
+}
+
+/// One piece of harm, at which step of the run, and whether it came while the cluster was recovering:
+/// a node that has run was down or not serving, or some node was restoring an actor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Landed {
+    pub harm: Harm,
+    pub at_step: usize,
+    pub recovering: bool,
+}
+
+/// A crash that came inside a commit: the commit's writes that landed before the one that failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommitCrash {
+    pub node: u64,
+    pub writes_landed: u64,
+}
+
 /// The size of the change files in a bucket.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StoredFiles {
@@ -336,6 +374,8 @@ struct Host<A> {
     views: BTreeMap<String, Vec<u64>>,
     /// The handler left running on each actor by `Step::Begin`.
     running: BTreeMap<String, u64>,
+    /// Global time when this node was last paused.
+    paused_at_ms: u64,
     /// The log's generation at the capturer's last look, read from its file header.
     log_generation: BTreeMap<String, Vec<u8>>,
 }
@@ -432,6 +472,12 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     pub stored: Vec<(u64, Notice)>,
     /// Protocol paths this run reached. Storm tests assert on the union.
     pub coverage: BTreeSet<&'static str>,
+    /// What faults did, in order.
+    pub landed: Vec<Landed>,
+    /// Each crash that came inside a commit, in order.
+    pub commit_crashes: Vec<CommitCrash>,
+    /// The most writes any commit took.
+    pub largest_commit_writes: u64,
     _run: RunGuard,
 }
 
@@ -515,8 +561,47 @@ impl<A: Actor> Cluster<A> {
             notices: vec![],
             stored: vec![],
             coverage: BTreeSet::new(),
+            landed: vec![],
+            commit_crashes: vec![],
+            largest_commit_writes: 0,
             _run: begin_run(0).expect("one simulator run at a time"),
         }
+    }
+    /// Some node that has run is down or not serving, or some node is restoring an actor.
+    #[must_use]
+    pub fn recovering(&self) -> bool {
+        self.boots.keys().any(|n| !self.nodes.contains_key(n))
+            || self.nodes.values().any(|h| {
+                !h.node.ownership().is_live()
+                    || h.node
+                        .storage()
+                        .actors()
+                        .any(|a| !h.node.status(&a.actor).active)
+            })
+    }
+    pub(crate) fn harmed(&mut self, harm: Harm) {
+        let recovering = self.recovering();
+        let at_step = self.trace.len();
+        self.landed.push(Landed {
+            harm,
+            at_step,
+            recovering,
+        });
+    }
+    /// This node is on its way up, not stopped, or is restoring an actor.
+    fn node_recovering(&self, node: u64) -> bool {
+        self.nodes.get(&node).is_some_and(|h| {
+            (!h.node.ownership().is_live() && !self.stopped(node))
+                || h.node
+                    .storage()
+                    .actors()
+                    .any(|a| !h.node.status(&a.actor).active)
+        })
+    }
+    /// How many processes this node has had.
+    #[must_use]
+    pub fn boots(&self, node: u64) -> u64 {
+        self.boots.get(&node).copied().unwrap_or(0)
     }
     /// Negative control: make the store ignore these conditions from now on.
     pub const fn ignore_conditions(&mut self, absent: bool, matches: bool) {
@@ -916,11 +1001,27 @@ impl<A: Actor> Cluster<A> {
         self.trace.push(s.clone());
         match s {
             Step::Boot(node) => self.boot(node),
-            Step::Crash(n) => self.die(n, None),
+            Step::Crash(n) => {
+                if self.live(n) {
+                    self.harmed(Harm::Killed);
+                }
+                self.die(n, None)
+            }
             Step::PowerLoss(n, seed) => self.die(n, Some(seed)),
-            Step::Pause(n) | Step::Resume(n) => {
-                self.nodes.get_mut(&n).ok_or("node not booted")?.paused =
-                    matches!(s, Step::Pause(_));
+            Step::Pause(n) => {
+                let wall = self.wall;
+                let h = self.nodes.get_mut(&n).ok_or("node not booted")?;
+                h.paused = true;
+                h.paused_at_ms = wall;
+                Ok(())
+            }
+            Step::Resume(n) => {
+                let h = self.nodes.get_mut(&n).ok_or("node not booted")?;
+                h.paused = false;
+                let holds = h.node.storage().actors().next().is_some();
+                if holds && self.wall > h.paused_at_ms {
+                    self.harmed(Harm::HolderStalled);
+                }
                 Ok(())
             }
             Step::Advance(ms) => {
@@ -940,6 +1041,9 @@ impl<A: Actor> Cluster<A> {
                 h.clock
                     .wall_ms
                     .store(wall.saturating_add_signed(delta), Ordering::Relaxed);
+                if delta != 0 {
+                    self.harmed(Harm::Skewed);
+                }
                 Ok(())
             }
             Step::Timer(n) => {
@@ -1129,12 +1233,18 @@ impl<A: Actor> Cluster<A> {
                 if self.job_kind(n, work) != Some(exec::JobKind::Commit) {
                     return Err("no such commit".into());
                 }
-                self.disks
-                    .get(&n)
-                    .ok_or("node never booted")?
-                    .fail_after_writes(writes);
+                let disk = self.disks.get(&n).ok_or("node never booted")?.clone();
+                let before = disk.writes();
+                disk.fail_after_writes(writes);
                 self.run_job(n, work)?;
-                self.coverage.insert("a crash came inside a commit");
+                if disk.take_ran_out() {
+                    self.coverage.insert("a crash came inside a commit");
+                    self.commit_crashes.push(CommitCrash {
+                        node: n,
+                        writes_landed: disk.writes() - before,
+                    });
+                    self.harmed(Harm::DiedInCommit);
+                }
                 self.die(n, None)
             }
             Step::NetLose(frame) => self.net.lose(frame),
@@ -1161,6 +1271,9 @@ impl<A: Actor> Cluster<A> {
     }
     /// The process dies, or the machine loses power.
     fn die(&mut self, n: u64, power_loss: Option<u64>) -> Result<(), String> {
+        if self.node_recovering(n) {
+            self.harmed(Harm::KilledRecovering);
+        }
         // In this order: a closing connection must not reach the disk.
         let disk = self.disks.get(&n).ok_or("node never booted")?;
         match power_loss {
@@ -1168,10 +1281,12 @@ impl<A: Actor> Cluster<A> {
                 let loss = disk.power_loss(seed);
                 if loss.torn_files > 0 {
                     self.coverage.insert("a power loss tore a file");
+                    self.harmed(Harm::Torn);
                 }
                 if loss.lost_syncs > 0 {
                     self.coverage
                         .insert("a power loss took what a sync had promised");
+                    self.harmed(Harm::SyncLost);
                 }
                 self.lost_power.insert(n);
             }
@@ -1283,6 +1398,7 @@ impl<A: Actor> Cluster<A> {
                 paused: false,
                 views: BTreeMap::new(),
                 running: BTreeMap::new(),
+                paused_at_ms: 0,
                 log_generation: BTreeMap::new(),
             },
         );
@@ -1710,6 +1826,13 @@ impl<A: Actor> Cluster<A> {
         }
         let f = self.io.remove(&id).ok_or("unknown request")?;
         self.journal_delivered(id, &f.op, matches!(outcome, Outcome::Dropped));
+        let waiting = self
+            .nodes
+            .get(&process.node)
+            .is_some_and(|h| h.node.process() == process);
+        if waiting && matches!(outcome, Outcome::Lost) {
+            self.harmed(Harm::ReplyLost);
+        }
         let current = self
             .nodes
             .get(&process.node)

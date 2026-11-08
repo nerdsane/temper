@@ -924,6 +924,18 @@ impl<A: Actor> Cluster<A> {
             .insert("a disk error failed a capture or a checkpoint");
         self.finish_job(node, work, done)
     }
+    /// Run a commit, and keep the most writes one has taken.
+    fn counting_writes<T>(
+        disk: Option<&temperd_simdisk::SimDisk>,
+        largest: &mut u64,
+        commit: impl FnOnce() -> T,
+    ) -> T {
+        let before = disk.map_or(0, temperd_simdisk::SimDisk::writes);
+        let done = commit();
+        let taken = disk.map_or(0, temperd_simdisk::SimDisk::writes) - before;
+        *largest = (*largest).max(taken);
+        done
+    }
     /// One piece of disk work, or one part of a capture.
     pub(super) fn run_job(&mut self, node: u64, work: u64) -> Result<(), String> {
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
@@ -984,7 +996,11 @@ impl<A: Actor> Cluster<A> {
                 message,
                 slot,
                 current,
-            } => match run::save(&slot, current.as_ref()) {
+            } => match Self::counting_writes(
+                self.disks.get(&node),
+                &mut self.largest_commit_writes,
+                || run::save(&slot, current.as_ref()),
+            ) {
                 Ok(saved) => {
                     match message {
                         Some(message) => {
