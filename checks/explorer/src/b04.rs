@@ -132,7 +132,12 @@ fn rule_of(name: &str, questions: Vec<String>) -> RuleQuestions {
     }
 }
 
-fn prove(tools: &Tools, rules: &[RuleQuestions], budget: &ProofBudget, store: &ProofStore) -> Result<AppProof, String> {
+fn prove(
+    tools: &Tools,
+    rules: &[RuleQuestions],
+    budget: &ProofBudget,
+    store: &mut ProofStore,
+) -> Result<AppProof, String> {
     prove_app(tools, rules, budget, store).map_err(|failure| format!("a solver: {failure:?}"))
 }
 
