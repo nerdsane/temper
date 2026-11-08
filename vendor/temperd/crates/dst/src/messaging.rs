@@ -732,8 +732,16 @@ impl<A: Actor> Cluster<A> {
             });
         }
         // A wake is the only frame with no client's ID.
-        if id.is_none() && matches!(refused, Some(RefuseReason::Moved { .. })) {
-            self.coverage.insert("a wake was told the actor had moved");
+        if id.is_none() {
+            match refused {
+                Some(RefuseReason::Moved { .. }) => {
+                    self.coverage.insert("a wake was told the actor had moved");
+                }
+                Some(RefuseReason::Fenced | RefuseReason::ShuttingDown) if !self.live(a.by) => {
+                    self.coverage.insert("a stopped node refused a wake");
+                }
+                _ => {}
+            }
         }
         self.tell(
             a.to,

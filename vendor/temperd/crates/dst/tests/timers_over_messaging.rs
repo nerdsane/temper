@@ -8,9 +8,10 @@ use temperd_dst::timers_scenarios::storm_over_messaging;
 const STEPS: usize = 4_000;
 const SEEDS: u64 = 400;
 /// Paths the storms must reach, or their passing audit is vacuous.
-const REACHED: [&str; 10] = [
+const REACHED: [&str; 11] = [
     "a wake crossed to another node",
     "a wake was told the actor had moved",
+    "a stopped node refused a wake",
     "a wake was refused",
     "a timer fired",
     "a timer fired on an entry from an earlier owner",
@@ -22,8 +23,11 @@ const REACHED: [&str; 10] = [
 ];
 
 fn run(seed: u64) -> (Cluster, u64) {
+    run_steps(seed, STEPS)
+}
+fn run_steps(seed: u64, steps: usize) -> (Cluster, u64) {
     let mut c = Cluster::new();
-    match storm_over_messaging(&mut c, seed, STEPS) {
+    match storm_over_messaging(&mut c, seed, steps) {
         Ok(result) => (c, result.recovery_ms),
         Err(e) => panic!(
             "seed {seed}: {e}\nreplay this with temperd-dst replay:\n{}",
@@ -61,8 +65,36 @@ fn timer_storms_over_messaging_keep_the_audit_clean_and_every_timer_runs() {
         missing.is_empty(),
         "never reached: {missing:?}, {reached:#?}"
     );
+    // One storm in eight starts by setting each of these up, and what follows may lose the wake, so
+    // this says only that they have not gone back to being a matter of luck.
+    for path in [
+        "a wake was told the actor had moved",
+        "a stopped node refused a wake",
+    ] {
+        let runs = reached.get(path).copied().unwrap_or(0);
+        assert!(runs >= SEEDS / 40, "{path}: only {runs} runs of {SEEDS}");
+    }
     assert!(delivered > 0, "no wake reached Execution");
     assert!(ended > 0, "no wake ended short of Execution");
+}
+
+/// The storms that start with a route gone out of date, with no storm after it, so nothing else can take
+/// the route away. The rest of a storm mostly does, so this is what sees a stopped owner swallow wakes.
+#[test]
+fn a_timer_runs_past_a_route_gone_out_of_date_on_every_seed() {
+    for seed in 0..SEEDS {
+        let path = match seed % 8 {
+            0 => "a stopped node refused a wake",
+            7 => "a wake was told the actor had moved",
+            _ => continue,
+        };
+        let (c, _) = run_steps(seed, 0);
+        assert!(
+            c.coverage.contains(path),
+            "seed {seed}: {path} never happened"
+        );
+        assert_eq!(c.timers_fired(), 1, "seed {seed}");
+    }
 }
 
 #[test]

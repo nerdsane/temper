@@ -1280,25 +1280,85 @@ fn scanning() -> ExecTuning {
     }
 }
 
-#[test]
-fn a_scan_on_one_node_runs_a_timer_on_the_node_that_owns_its_actor() {
-    let mut run = Run::tuned(&[1, 2, 3], scanning(), MessagingTuning::default());
-    timer_on(&mut run, 2);
-    let epoch = |run: &Run| run.c.owner_of(ACTOR).map(|owner| owner.epoch);
-    run.time_passes(5_000);
-    assert!(run.c.activation(2, ACTOR).is_none(), "it has not unloaded");
-    let unloaded = epoch(&run);
-    for _ in 0..16 {
+/// Time passes until one node has won the scanner's election. Returns that node and the other two, so
+/// that a timer can be put on an actor whose wake has to cross. A scan on the actor's own node needs no
+/// crossing, which is how the looped-back wake passed.
+fn the_scanner_and_the_rest(run: &mut Run) -> (u64, u64, u64) {
+    for _ in 0..8 {
+        run.time_passes(10_000);
+        if let Some(scanner) = run.nodes.iter().copied().find(|n| run.c.scanner_view(*n).0) {
+            let mut rest = run.nodes.iter().copied().filter(|n| *n != scanner);
+            return (scanner, rest.next().unwrap(), rest.next().unwrap());
+        }
+    }
+    panic!("no node won the election");
+}
+fn until_a_timer_runs(run: &mut Run) {
+    for _ in 0..24 {
         run.time_passes(30_000);
         if run.c.timers_fired() > 0 {
             break;
         }
     }
+}
+
+#[test]
+fn a_scan_on_one_node_runs_a_timer_on_the_node_that_owns_its_actor() {
+    let mut run = Run::tuned(&[1, 2, 3], scanning(), MessagingTuning::default());
+    let (scanner, owner, other) = the_scanner_and_the_rest(&mut run);
+    timer_on(&mut run, owner);
+    let epoch = |run: &Run| run.c.owner_of(ACTOR).map(|owner| owner.epoch);
+    run.time_passes(5_000);
+    assert!(
+        run.c.activation(owner, ACTOR).is_none(),
+        "it has not unloaded"
+    );
+    let unloaded = epoch(&run);
+    until_a_timer_runs(&mut run);
     assert_eq!(run.c.timers_fired(), 1, "the timer never ran");
-    assert!(run.c.activation(1, ACTOR).is_none());
-    assert!(run.c.activation(3, ACTOR).is_none());
-    assert_eq!(run.c.owner_of(ACTOR).unwrap().holder.unwrap().node, 2);
+    assert!(run.c.activation(scanner, ACTOR).is_none());
+    assert!(run.c.activation(other, ACTOR).is_none());
+    assert_eq!(run.c.owner_of(ACTOR).unwrap().holder.unwrap().node, owner);
     assert!(epoch(&run) > unloaded, "it never loaded again");
+    assert!(
+        run.c.coverage.contains("a wake crossed to another node"),
+        "the scanner, node {scanner}, sent no wake to the owner, node {owner}"
+    );
+    assert_eq!(run.c.messaging_measures().wakes_delivered, 1);
+}
+
+#[test]
+fn a_stopped_owner_still_up_refuses_a_wake_and_another_node_runs_its_timer() {
+    let mut run = Run::tuned(&[1, 2, 3], scanning(), MessagingTuning::default());
+    let (scanner, owner, other) = the_scanner_and_the_rest(&mut run);
+    timer_on(&mut run, owner);
+    // Both the others know the way, so whichever scans has a route to the owner.
+    run.send(scanner, ACTOR, 2, vec![]);
+    run.settle();
+    run.send(other, ACTOR, 3, vec![]);
+    run.settle();
+    run.time_passes(5_000);
+    assert!(
+        run.c.activation(owner, ACTOR).is_none(),
+        "it has not unloaded"
+    );
+    // It stalls past its lease and stops. Its process stays up, and no connection breaks.
+    run.step(Step::Pause(owner));
+    run.nodes.retain(|n| *n != owner);
+    run.time_passes(2 * LEASE_MS);
+    run.step(Step::Resume(owner));
+    run.nodes.push(owner);
+    run.step(Step::Timer(owner));
+    run.settle();
+    assert!(run.c.stopped(owner), "the owner has not stopped");
+    until_a_timer_runs(&mut run);
+    assert!(
+        run.c.coverage.contains("a stopped node refused a wake"),
+        "no wake reached the stopped owner"
+    );
+    assert_eq!(run.c.timers_fired(), 1, "the timer never ran");
+    assert!(run.c.stopped(owner), "the owner came back");
+    assert_ne!(run.c.owner_of(ACTOR).unwrap().holder.unwrap().node, owner);
 }
 
 #[test]
@@ -1317,12 +1377,7 @@ fn a_scan_finds_the_new_owner_after_a_takeover() {
     run.step(Step::Boot(2));
     run.nodes.push(2);
     run.settle();
-    for _ in 0..16 {
-        run.time_passes(30_000);
-        if run.c.timers_fired() > 0 {
-            break;
-        }
-    }
+    until_a_timer_runs(&mut run);
     assert_eq!(run.c.timers_fired(), 1, "the timer never ran");
     assert_eq!(run.c.owner_of(ACTOR).unwrap().holder.unwrap().node, 3);
 }
