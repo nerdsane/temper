@@ -1,0 +1,11 @@
+wrong: the bytes budget is printed and never enforced
+must-break: searchLevels_keeps_to_bytes
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -143,5 +143,5 @@
+   if !next.2.isEmpty && decide (bounds.maxStates < storedSoFar + next.2.length) then
+     some (.states bounds.statesBudget)
+-  else if (storedSoFar + next.2.length) * bounds.bytesPerState ≤ store.bytes next.1 then
++  else if (storedSoFar + next.2.length) * bounds.bytesPerState < 0 then
+     some .bytesPerState
+   else

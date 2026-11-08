@@ -237,23 +237,31 @@ impl<'a> Site<'a> {
         refuse(self.kind, self.within, problem)
     }
 
-    fn check_table(&self, record: &Name) -> Result<(), LoaderRefusal> {
-        must_declare(self.app.record(record).is_some(), self.kind, self.within, record)?;
-        let allowed = match self.tables {
+    fn tables_reach(&self, record: &Name) -> bool {
+        match self.tables {
             Tables::None => false,
             Tables::GroupOf(root) => self.app.same_group(root, record),
             Tables::Any => true,
-        };
-        if allowed {
+        }
+    }
+
+    fn check_table(&self, record: &Name) -> Result<(), LoaderRefusal> {
+        must_declare(self.app.record(record).is_some(), self.kind, self.within, record)?;
+        if self.tables_reach(record) {
             Ok(())
         } else {
             self.refuse(Problem::OutsideItsActor(record.clone()))
         }
     }
 
+    /// A field read is held to the same actor as a table read, since a reference can hold a record of
+    /// any type. Where no table is in reach, only the one record `This` reads is.
     fn check_field(&self, record: &Name, field: &Name) -> Result<(), LoaderRefusal> {
         let declared = self.app.record(record);
         must_declare(declared.is_some(), self.kind, self.within, record)?;
+        if self.this != Some(record) && !self.tables_reach(record) {
+            return self.refuse(Problem::OutsideItsActor(record.clone()));
+        }
         if !self.reads_old_version {
             let has_field = declared.is_some_and(|found| found.field(field).is_some());
             must_declare(has_field, self.kind, self.within, field)?;

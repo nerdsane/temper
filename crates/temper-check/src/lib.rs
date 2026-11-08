@@ -4,4 +4,5 @@
 extern crate alloc;
 
 pub mod checker;
+pub mod explorer;
 pub mod loader_checks;

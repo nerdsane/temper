@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -123,7 +123,7 @@
+   | none => none
+   | some before =>
+     let view := moveView before move.input move.context
+-    if move.action.guard.eval view then some view else none
++    some view
+ 
+ /-- The value of one follow-on in the commit that arms it. -/
+ def arm (view : MoveSlot → Row) (ownId : Nat) (followOn : FollowOn) : Queued where

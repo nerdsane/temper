@@ -12,18 +12,22 @@ reaches, in `count` moves, exactly the canonical forms of what the real system r
 moves. So no violation is lost, none is made up, and the depth printed is the real depth.
 
 The Lean here takes `rename` as given. Whether an app's real step and rule do ignore renaming is what
-`RenamingsAreHarmless` assumes, and `Explorer/Examples.lean` shows what goes wrong when one doesn't.
+`RenamingsAreHarmless` assumes, and `Explorer/Counterexamples.lean` shows what goes wrong when one doesn't.
 
 A run the canonical search stores replays through `sys.canonically canon`, not through `sys`: each of
-its steps may rename the records. `canonical_state_is_real` says a real run of the same length exists.
-Finding it means undoing the renamings, which isn't modelled here.
+its steps may rename the records. `canonical_state_is_real` says a real run of the same length exists,
+and `Explorer/RealRun.lean` undoes the renamings to get it.
+
+The "never enabled" line has to be per action here. A renaming turns one move into its twin, so the
+search may never store a state where a given move runs though its twin does.
+`Examples.move_by_move_line_would_be_false_under_renaming` shows the line going wrong per move.
 -/
 
 namespace Explorer
 
 set_option linter.unusedSectionVars false
 
-variable {State Move Seen Renaming : Type} [DecidableEq Move]
+variable {State Move Seen Renaming Action : Type} [DecidableEq Move] [DecidableEq Action]
 
 /-- The same moves, with each state stored in canonical form. -/
 def System.canonically (sys : System State Move) (canon : State → State) : System State Move where
@@ -152,7 +156,8 @@ def Report.IsTrueUpToRenaming (report : Report State Move) (sys : System State M
       ∀ count state, count < report.depthReached → Reaches sys count state → bad state = false
   | .exhausted => ∀ state, Reachable sys state → bad state = false
   | .hitDepthBound => CleanWithin sys bad report.depthReached ∧ report.depthReached = bounds.maxDepth
-  | .ranOutOfBudget => CleanWithin sys bad report.depthReached ∧ report.depthReached < bounds.maxDepth
+  | .ranOutOfBudget _ => CleanWithin sys bad report.depthReached ∧ report.depthReached < bounds.maxDepth
+  | .checkerDefect _ => False
 
 /-- **Renaming keeps the report true.** Depth is exact, the states stored are exactly the canonical
 forms of the real ones within that depth, a reported violation is really reached, and a clean ending
@@ -160,7 +165,7 @@ means clean in the real system. -/
 theorem search_up_to_renaming_is_true {store : Store State Seen} (lawful : store.Lawful)
     (harmless : RenamingsAreHarmless sys bad canon rename renameMove) (bounds : Bounds) :
     (search (sys.canonically canon) store bad bounds).IsTrueUpToRenaming sys bad canon bounds := by
-  obtain ⟨visited, _, _, ending⟩ :=
+  obtain ⟨visited, _, _, _, ending⟩ :=
     search_report_is_true (sys := sys.canonically canon) lawful bad bounds
   generalize search (sys.canonically canon) store bad bounds = report at visited ending ⊢
   refine ⟨?_, ?_⟩
@@ -189,23 +194,65 @@ theorem search_up_to_renaming_is_true {store : Store State Seen} (lawful : store
     | hitDepthBound =>
       simp only [shape] at ending ⊢
       exact ⟨harmless.clean_within_of_canonical ending.1, ending.2.1⟩
-    | ranOutOfBudget =>
+    | ranOutOfBudget kind =>
       simp only [shape] at ending ⊢
       exact ⟨harmless.clean_within_of_canonical ending.1, ending.2.1⟩
+    | checkerDefect _ =>
+      simp only [shape] at ending
 
 /-- **Renaming loses no violation within the bounds.** A violation within `depth` moves of the real
-system is found, as long as the depth bound reaches it and the budget has room for the canonical
+system is found, as long as the depth bound reaches it and both budgets have room for the canonical
 states within `depth`. -/
 theorem search_up_to_renaming_finds_a_violation {store : Store State Seen} (lawful : store.Lawful)
     (harmless : RenamingsAreHarmless sys bad canon rename renameMove) {bounds : Bounds} {depth : Nat}
     {state : State} (within : WithinMoves sys depth state) (breaks : bad state = true)
     (deepEnough : depth ≤ bounds.maxDepth) {statesWithin : List State}
     (listed : ∀ other, WithinMoves (sys.canonically canon) depth other → other ∈ statesWithin)
-    (roomEnough : statesWithin.length ≤ bounds.maxStates) :
+    (roomForStates : statesWithin.length ≤ bounds.maxStates)
+    (roomForBytes : store.RoomForBytes bounds.bytesPerState statesWithin) :
     ∃ trail, (search (sys.canonically canon) store bad bounds).ending = .foundViolation trail := by
   obtain ⟨count, le, reached⟩ := within
   exact search_finds_a_violation_within_its_bounds lawful
     ⟨count, le, harmless.canonical_form_is_reached reached⟩
-    (by rw [harmless.rule_ignores_canon]; exact breaks) deepEnough listed roomEnough
+    (by rw [harmless.rule_ignores_canon]; exact breaks) deepEnough listed roomForStates roomForBytes
+
+/-- The canonical system tries the same moves and refuses the same ones, so the line reads the same
+through either. The Rust marks an action from the step's own answer, before it renames anything. -/
+theorem enables_canonically (actionOf : Move → Action) (state : State) (action : Action) :
+    enables (sys.canonically canon) actionOf state action = enables sys actionOf state action := by
+  simp [enables, System.canonically]
+
+/-- **With renaming on, the "never enabled" line is exactly true of the real system.** This is the
+mode admission runs. An action on the list has no move that runs in any real state within the depth
+reached, and every action it leaves off has one that does.
+
+It needs one thing more than `RenamingsAreHarmless`: a renamed move is a move of the same action. The
+Rust's `action_of` and `rename_move` must keep to that, and per move it is false: see
+`Examples.move_by_move_line_would_be_false_under_renaming`. -/
+theorem never_enabled_is_exact_up_to_renaming {store : Store State Seen} (lawful : store.Lawful)
+    (harmless : RenamingsAreHarmless sys bad canon rename renameMove) (bounds : Bounds)
+    {actionOf : Move → Action}
+    (sameAction : ∀ names move, actionOf (renameMove names move) = actionOf move)
+    (actions : List Action) (action : Action) :
+    action ∈ (search (sys.canonically canon) store bad bounds).neverEnabled sys actionOf actions ↔
+      action ∈ actions ∧
+        ∀ state, WithinMoves sys (search (sys.canonically canon) store bad bounds).depthReached state →
+          ∀ move after, Step sys state move after → actionOf move ≠ action := by
+  obtain ⟨visited, _⟩ := search_up_to_renaming_is_true (bad := bad) lawful harmless bounds
+  generalize search (sys.canonically canon) store bad bounds = report at visited ⊢
+  rw [mem_neverEnabled]
+  refine and_congr_right fun _ => ⟨?_, ?_⟩
+  · intro never state within move after step
+    obtain ⟨names, isRenaming⟩ := harmless.canon_is_a_renaming state
+    have stored : canon state ∈ report.visitedStates := (visited _).mpr ⟨state, within, rfl⟩
+    have renamed := harmless.renamed_step names _ _ _ step
+    rw [← isRenaming] at renamed
+    rw [← sameAction names move]
+    exact never _ stored _ _ renamed
+  · intro never state stored move after step
+    obtain ⟨real, within, rfl⟩ := (visited state).mp stored
+    obtain ⟨count, le, reached⟩ := within
+    exact never _ ⟨count, le, harmless.canonical_state_is_real
+      (harmless.canonical_form_is_reached reached)⟩ move after step
 
 end Explorer
