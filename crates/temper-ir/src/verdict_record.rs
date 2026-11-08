@@ -29,7 +29,7 @@ pub const THIS_RELEASE: Versions = Versions {
     verifier: 1,
     proof_checker: 1,
     reviewer: 0,
-    calibration: 2,
+    calibration: 1,
 };
 
 /// The hash of this release's rule table. Admission won't run unless it is its checker's, so a table that

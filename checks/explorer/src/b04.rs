@@ -132,23 +132,6 @@ fn rule_of(name: &str, questions: Vec<String>) -> RuleQuestions {
     }
 }
 
-/// Every run gets a store of its own, unless it is about the store.
-struct Stores {
-    root: String,
-    made: u32,
-}
-
-impl Stores {
-    fn fresh_root(&mut self) -> String {
-        self.made += 1;
-        format!("{}/store-{}", self.root, self.made)
-    }
-
-    fn fresh(&mut self) -> Result<ProofStore, String> {
-        ProofStore::open(&self.fresh_root()).map_err(|failure| format!("{failure:?}"))
-    }
-}
-
 fn prove(tools: &Tools, rules: &[RuleQuestions], budget: &ProofBudget, store: &ProofStore) -> Result<AppProof, String> {
     prove_app(tools, rules, budget, store).map_err(|failure| format!("a solver: {failure:?}"))
 }
@@ -297,7 +280,7 @@ fn the_numbers_stand_for_under_a_second(log: &mut Log) -> Result<(), String> {
 }
 
 /// Every stand-in app, proved from nothing. Each rule is proved and each app fits.
-fn the_apps_fit(tools: &Tools, stores: &mut Stores, log: &mut Log) -> Result<(), String> {
+fn the_apps_fit(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let apps = read_apps()?;
     let rules: usize = apps.iter().map(|(_, rules)| rules.len()).sum();
     // A corpus that shrank would be a promise kept by testing less of it.
@@ -309,7 +292,7 @@ fn the_apps_fit(tools: &Tools, stores: &mut Stores, log: &mut Log) -> Result<(),
     println!("budgets: {}", budget_line(&calibrated));
     for (name, rules) in &apps {
         let began = Instant::now();
-        let proof = prove(tools, rules, &calibrated, &stores.fresh()?)?;
+        let proof = prove(tools, rules, &calibrated, &mut ProofStore::default())?;
         let took = began.elapsed().as_millis();
         log.check(
             proof.out_of_budget().is_none(),
@@ -339,23 +322,26 @@ fn the_apps_fit(tools: &Tools, stores: &mut Stores, log: &mut Log) -> Result<(),
 /// A second run asks no solver at all, and it can't: the solvers named here don't exist. So what is
 /// reused really is reused, and the small checker, which judged each proof again, runs in this process.
 /// One changed obligation goes to a solver and the rest do not.
-fn a_change_reproves_only_what_it_changed(tools: &Tools, stores: &mut Stores, log: &mut Log) -> Result<(), String> {
+fn a_change_reproves_only_what_it_changed(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let apps = read_apps()?;
     let (name, rules) = apps.first().ok_or("no apps")?;
-    let store = stores.fresh()?;
+    let mut store = ProofStore::default();
     let questions: u64 = rules.iter().map(|rule| rule.questions.len() as u64).sum();
     let calibrated = ProofBudget::CALIBRATED;
-    let first = prove(tools, rules, &calibrated, &store)?;
+    let first = prove(tools, rules, &calibrated, &mut store)?;
     log.check(
         first.asked == questions && first.reused == 0,
         format!("{name}: the first run asks about all {questions} questions"),
     );
+    let text = store.text();
+    let mut reloaded = ProofStore::from_text(&text);
+    log.check(reloaded == store, "a store's text reads back as that store");
     let no_solvers = Tools {
         cvc5: "/no/cvc5".to_string(),
         z3: "/no/z3".to_string(),
         ..tools.clone()
     };
-    let again = prove(&no_solvers, rules, &calibrated, &store)?;
+    let again = prove(&no_solvers, rules, &calibrated, &mut reloaded)?;
     log.check(
         again.asked == 0 && again.reused == questions,
         format!(
@@ -384,7 +370,7 @@ fn a_change_reproves_only_what_it_changed(tools: &Tools, stores: &mut Stores, lo
     let last = changed.last_mut().ok_or("an app with no rules")?;
     let replaced = last.questions.len() as u64;
     last.questions = vec![chain("changed", 3)];
-    let after_change = prove(tools, &changed, &calibrated, &store)?;
+    let after_change = prove(tools, &changed, &calibrated, &mut store)?;
     log.check(
         after_change.asked == 1 && after_change.reused == questions - replaced,
         format!(
@@ -394,24 +380,30 @@ fn a_change_reproves_only_what_it_changed(tools: &Tools, stores: &mut Stores, lo
     );
 
     // A proof is reused only under the checker that accepted it: under any other name, this one finds none.
-    let store_root = stores.fresh_root();
-    let store = ProofStore::open(&store_root).map_err(|failure| format!("{failure:?}"))?;
-    prove(tools, rules, &calibrated, &store)?;
     let checker = this_checker();
-    let own = format!("{store_root}/{}-{}", checker.version, checker.table.hex());
-    fs::rename(&own, format!("{store_root}/another-checker")).map_err(|e| e.to_string())?;
-    let store = ProofStore::open(&store_root).map_err(|failure| format!("{failure:?}"))?;
+    let this_ones = format!("{}-{}-", checker.version, checker.table.hex());
     log.check(
-        prove_app(&no_solvers, rules, &calibrated, &store).is_err(),
+        text.contains(&this_ones),
+        "a store keeps its proofs under the checker that accepted them",
+    );
+    let mut another_checkers = ProofStore::from_text(&text.replace(&this_ones, "another-checker-"));
+    log.check(
+        prove_app(&no_solvers, rules, &calibrated, &mut another_checkers).is_err(),
         "with its proofs under another checker's name, it goes to a solver, and there is none",
     );
 
     // What is stored counts for nothing until the small checker accepts it.
-    prove(tools, rules, &calibrated, &store)?;
-    for proof in fs::read_dir(&own).map_err(|e| e.to_string())? {
-        fs::write(proof.map_err(|e| e.to_string())?.path(), "(step not a proof)\n").map_err(|e| e.to_string())?;
-    }
-    let damaged = prove(tools, rules, &calibrated, &store)?;
+    let damaged: String = text
+        .lines()
+        .map(|line| {
+            if line.starts_with("proof ") {
+                format!("{line}\n")
+            } else {
+                "(step not a proof)\n".to_string()
+            }
+        })
+        .collect();
+    let damaged = prove(tools, rules, &calibrated, &mut ProofStore::from_text(&damaged))?;
     log.check(
         damaged.reused == 0 && damaged.asked == questions,
         format!(
@@ -432,13 +424,13 @@ fn stopped_at(spent: u64, budget: Count, what: &str, log: &mut Log) {
 }
 
 /// A fixture app built to need twice the app's budget, each of its rules within a rule's.
-fn an_app_needing_twice_is_refused(tools: &Tools, stores: &mut Stores, log: &mut Log) -> Result<(), String> {
+fn an_app_needing_twice_is_refused(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let calibrated = ProofBudget::CALIBRATED;
     let rule_count = 2 * calibrated.cvc5_per_app.0 / CVC5_UNITS_PER_START.value().0 + 1;
     let rules: Vec<RuleQuestions> = (0..rule_count)
         .map(|at| rule_of(&format!("small_rule_{at}"), vec![chain(&format!("small_{at}"), 3)]))
         .collect();
-    let need = prove(tools, &rules, &wide_open(), &stores.fresh()?)?;
+    let need = prove(tools, &rules, &wide_open(), &mut ProofStore::default())?;
     let in_a_rule = need
         .rules
         .iter()
@@ -457,7 +449,7 @@ fn an_app_needing_twice_is_refused(tools: &Tools, stores: &mut Stores, log: &mut
         "with room for them all, each of its rules is proved, so a refusal is only its size",
     );
     let began = Instant::now();
-    let refused = prove(tools, &rules, &calibrated, &stores.fresh()?)?;
+    let refused = prove(tools, &rules, &calibrated, &mut ProofStore::default())?;
     let took = began.elapsed().as_millis();
     let named = refused.out_of_budget().map(|(rule, kind)| (rule.to_string(), kind));
     log.check(
@@ -475,11 +467,11 @@ fn an_app_needing_twice_is_refused(tools: &Tools, stores: &mut Stores, log: &mut
         log,
     );
     stopped_at(refused.spent.z3, calibrated.z3_per_app, "that app's z3 units", log);
-    let again = prove(tools, &rules, &calibrated, &stores.fresh()?)?;
+    let again = prove(tools, &rules, &calibrated, &mut ProofStore::default())?;
     log.check(again == refused, "that refusal is the same every time, to the unit");
-    let store = stores.fresh()?;
-    prove(tools, &rules, &calibrated, &store)?;
-    let retried = prove(tools, &rules, &calibrated, &store)?;
+    let mut store = ProofStore::default();
+    prove(tools, &rules, &calibrated, &mut store)?;
+    let retried = prove(tools, &rules, &calibrated, &mut store)?;
     log.check(
         retried.out_of_budget() == refused.out_of_budget() && retried.spent == refused.spent && retried.reused > 0,
         format!(
@@ -492,13 +484,13 @@ fn an_app_needing_twice_is_refused(tools: &Tools, stores: &mut Stores, log: &mut
 }
 
 /// A fixture rule that needs three times its own budget, in an app that fits overall.
-fn a_rule_needing_three_times_is_refused(tools: &Tools, stores: &mut Stores, log: &mut Log) -> Result<(), String> {
+fn a_rule_needing_three_times_is_refused(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let calibrated = ProofBudget::CALIBRATED;
     let per_rule = calibrated.cvc5_per_rule.0;
     let mut links = 10;
     let hard = loop {
         let rules = [rule_of("the_hard_rule", vec![chain("hard", links)])];
-        let need = prove(tools, &rules, &wide_open(), &stores.fresh()?)?;
+        let need = prove(tools, &rules, &wide_open(), &mut ProofStore::default())?;
         if need.spent.cvc5 >= 3 * per_rule {
             break rules;
         }
@@ -510,7 +502,7 @@ fn a_rule_needing_three_times_is_refused(tools: &Tools, stores: &mut Stores, log
         hard[0].clone(),
         rule_of("the_rule_after_it", vec![chain("after", 3)]),
     ];
-    let need = prove(tools, &rules, &wide_open(), &stores.fresh()?)?;
+    let need = prove(tools, &rules, &wide_open(), &mut ProofStore::default())?;
     let hard_needs = need.rules[1].spent.cvc5;
     log.check(
         hard_needs >= 3 * per_rule
@@ -533,7 +525,7 @@ fn a_rule_needing_three_times_is_refused(tools: &Tools, stores: &mut Stores, log
             .all(|rule| matches!(rule.outcome, ProofOutcome::Accepted(_))),
         "with room for it, the hard rule is proved, so a refusal is only its size",
     );
-    let refused = prove(tools, &rules, &calibrated, &stores.fresh()?)?;
+    let refused = prove(tools, &rules, &calibrated, &mut ProofStore::default())?;
     log.check(
         refused.out_of_budget() == Some(("the_hard_rule", ProofBudgetKind::Cvc5UnitsPerRule)),
         format!(
@@ -553,13 +545,13 @@ fn a_rule_needing_three_times_is_refused(tools: &Tools, stores: &mut Stores, log
 /// budget, or waited on by a clock, it would run on, and told what is left it stops there. cvc5 writes a
 /// proof out without looking at its count, so what it reached inside a budget can end past it: that is
 /// counted in full and refused, so an app admitted is always inside its budget. Here it never gets that far.
-fn a_solver_stops_at_what_is_left(tools: &Tools, stores: &mut Stores, log: &mut Log) -> Result<(), String> {
+fn a_solver_stops_at_what_is_left(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let calibrated = ProofBudget::CALIBRATED;
     let rules: Vec<RuleQuestions> = (0..6)
         .map(|at| rule_of(&format!("pigeons_{at}"), vec![pigeons(&format!("p{at}"), 8)]))
         .collect();
     let began = Instant::now();
-    let refused = prove(tools, &rules, &calibrated, &stores.fresh()?)?;
+    let refused = prove(tools, &rules, &calibrated, &mut ProofStore::default())?;
     let took = began.elapsed().as_millis();
     log.check(
         refused.out_of_budget() == Some(("pigeons_0", ProofBudgetKind::Cvc5UnitsPerRule)),
@@ -588,12 +580,12 @@ fn a_solver_stops_at_what_is_left(tools: &Tools, stores: &mut Stores, log: &mut 
 }
 
 /// Each unit is held by name, per rule and per app.
-fn each_proof_budget_is_refused_by_name(tools: &Tools, stores: &mut Stores, log: &mut Log) -> Result<(), String> {
+fn each_proof_budget_is_refused_by_name(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let rules = [
         rule_of("the_first_rule", vec![chain("first", 3)]),
         rule_of("the_second_rule", vec![chain("second", 3)]),
     ];
-    let need = prove(tools, &rules, &wide_open(), &stores.fresh()?)?;
+    let need = prove(tools, &rules, &wide_open(), &mut ProofStore::default())?;
     let first = need.rules[0].spent;
     let wide = wide_open();
     let cases = [
@@ -647,7 +639,7 @@ fn each_proof_budget_is_refused_by_name(tools: &Tools, stores: &mut Stores, log:
         ),
     ];
     for (budget, rule, kind) in cases {
-        let proof = prove(tools, &rules, &budget, &stores.fresh()?)?;
+        let proof = prove(tools, &rules, &budget, &mut ProofStore::default())?;
         log.check(
             proof.out_of_budget() == Some((rule, kind)),
             format!(
@@ -805,17 +797,13 @@ fn exploring_past_a_budget_is_refused(log: &mut Log) {
 
 pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     let tools = tools_at(solvers, scratch)?;
-    let mut stores = Stores {
-        root: scratch.to_string(),
-        made: 0,
-    };
     the_numbers_stand_for_under_a_second(log)?;
-    the_apps_fit(&tools, &mut stores, log)?;
-    a_change_reproves_only_what_it_changed(&tools, &mut stores, log)?;
-    an_app_needing_twice_is_refused(&tools, &mut stores, log)?;
-    a_rule_needing_three_times_is_refused(&tools, &mut stores, log)?;
-    a_solver_stops_at_what_is_left(&tools, &mut stores, log)?;
-    each_proof_budget_is_refused_by_name(&tools, &mut stores, log)?;
+    the_apps_fit(&tools, log)?;
+    a_change_reproves_only_what_it_changed(&tools, log)?;
+    an_app_needing_twice_is_refused(&tools, log)?;
+    a_rule_needing_three_times_is_refused(&tools, log)?;
+    a_solver_stops_at_what_is_left(&tools, log)?;
+    each_proof_budget_is_refused_by_name(&tools, log)?;
     mutants_are_rejected_inside_the_budgets("orders", Orders, log);
     mutants_are_rejected_inside_the_budgets("seats", Seats, log);
     mutants_are_rejected_inside_the_budgets("wide", Wide, log);

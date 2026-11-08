@@ -12,15 +12,17 @@
 //! only the obligations it changed: the rest ask no solver. A stored proof is worth nothing until the
 //! small checker accepts it again, which it does here, in this process. It is stored with what the solvers
 //! spent on it, and that is charged again, so what fits is the app's own and not its history's: no app gets
-//! in by trying again, or by growing a rule at a time.
+//! in by trying again, or by growing a rule at a time, and what the store holds can save work and never
+//! change an answer. Only admission's program reads a file (S-VERIFY-07), so the store here is in memory,
+//! and its text is what the program keeps beside its verdicts.
 
 use core::fmt;
+use std::collections::BTreeMap;
 
 use temper_check::checker::table::this_checker;
 use temper_check::checker::text::read_question;
 use temper_check::checker::verdict::ProofOutcome;
 use temper_check::checker::{Acceptance, Refusal, Trace, Why, check_within};
-use temper_io::{IoFailure, make_directories, read_text, write_durably};
 use temper_ir::limits::{
     CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START, CVC5_UNITS_WHOLE_APP,
     Count, Z3_UNITS_PER_RULE, Z3_UNITS_PER_START, Z3_UNITS_WHOLE_APP,
@@ -123,58 +125,60 @@ impl AppProof {
     }
 }
 
-/// Proofs by obligation hash, one directory per checker, so a proof is reused only under the checker
-/// that accepted it. A solver is no part of the key: it only proposes, and its change voids no proof.
-pub struct ProofStore {
-    directory: String,
-}
-
-impl ProofStore {
-    pub fn open(root: &str) -> Result<Self, IoFailure> {
-        let checker = this_checker();
-        let directory = format!("{root}/{}-{}", checker.version, checker.table.hex());
-        make_directories(&directory)?;
-        Ok(Self { directory })
-    }
-
-    fn path(&self, obligation: &str) -> String {
-        format!("{}/{obligation}.proof", self.directory)
-    }
-
-    /// What is stored for this obligation. A file that does not read as one is none.
-    fn read(&self, obligation: &str) -> Result<Option<Stored>, IoFailure> {
-        let text = match read_text(&self.path(obligation)) {
-            Ok(text) => text,
-            Err(failure) if failure.is_not_found() => return Ok(None),
-            Err(failure) => return Err(failure),
-        };
-        let Some((costs, proof)) = text.split_once('\n') else {
-            return Ok(None);
-        };
-        let Some((cvc5, z3)) = costs.split_once(' ') else {
-            return Ok(None);
-        };
-        let (Ok(cvc5), Ok(z3)) = (cvc5.parse(), z3.parse()) else {
-            return Ok(None);
-        };
-        Ok(Some(Stored {
-            cvc5,
-            z3,
-            proof: proof.to_string(),
-        }))
-    }
-
-    fn write(&self, obligation: &str, stored: &Stored) -> Result<(), IoFailure> {
-        let text = format!("{} {}\n{}", stored.cvc5, stored.z3, stored.proof);
-        write_durably(&self.path(obligation), &text)
-    }
-}
-
 /// A proof, and what the solvers spent on it, their starts included.
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Stored {
     cvc5: u64,
     z3: u64,
     proof: String,
+}
+
+/// Proofs by obligation hash under the checker that accepted them, so a proof is reused only under that
+/// checker. A solver is no part of the key: it only proposes, and its change voids no proof.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProofStore {
+    proofs: BTreeMap<String, Stored>,
+}
+
+impl ProofStore {
+    fn key(obligation: &str) -> String {
+        let checker = this_checker();
+        format!("{}-{}-{obligation}", checker.version, checker.table.hex())
+    }
+
+    /// What `text` wrote. Reading stops at what it can't read, since all that costs is work to do again.
+    pub fn from_text(text: &str) -> Self {
+        let mut proofs = BTreeMap::new();
+        let mut lines = text.lines();
+        while let Some(head) = lines.next() {
+            let words: Vec<&str> = head.split(' ').collect();
+            let ["proof", key, cvc5, z3, count] = words.as_slice() else {
+                break;
+            };
+            let (Ok(cvc5), Ok(z3), Ok(count)) = (cvc5.parse(), z3.parse(), count.parse::<usize>()) else {
+                break;
+            };
+            let body: Vec<&str> = lines.by_ref().take(count).collect();
+            if body.len() != count {
+                break;
+            }
+            let mut proof = body.join("\n");
+            proof.push('\n');
+            proofs.insert(key.to_string(), Stored { cvc5, z3, proof });
+        }
+        Self { proofs }
+    }
+
+    /// The store as text: for each proof, a line with its key, its costs and its length, and then its lines.
+    pub fn text(&self) -> String {
+        let mut text = String::new();
+        for (key, stored) in &self.proofs {
+            let count = stored.proof.lines().count();
+            text.push_str(&format!("proof {key} {} {} {count}\n", stored.cvc5, stored.z3));
+            text.push_str(&stored.proof);
+        }
+        text
+    }
 }
 
 /// How one question ended.
@@ -211,7 +215,7 @@ fn left_of(
 struct Prover<'a> {
     tools: &'a Tools,
     budget: &'a ProofBudget,
-    store: &'a ProofStore,
+    store: &'a mut ProofStore,
     rule: Spent,
     app: Spent,
     asked: u64,
@@ -311,7 +315,8 @@ impl Prover<'_> {
             })
         };
         // A stored proof the checker no longer accepts is as good as none.
-        if let Some(stored) = self.store.read(&hash)? {
+        let key = ProofStore::key(&hash);
+        if let Some(stored) = self.store.proofs.get(&key).cloned() {
             let (cvc5_left, cvc5_kind) = self.cvc5_left();
             if stored.cvc5 > cvc5_left {
                 return Ok(QuestionEnd::RanOut(cvc5_kind));
@@ -372,7 +377,7 @@ impl Prover<'_> {
                     z3: self.app.z3.saturating_sub(z3_before),
                     proof: translated,
                 };
-                self.store.write(&hash, &stored)?;
+                self.store.proofs.insert(key, stored);
                 Ok(accepted(acceptance))
             }
         }
@@ -384,7 +389,7 @@ pub fn prove_app(
     tools: &Tools,
     rules: &[RuleQuestions],
     budget: &ProofBudget,
-    store: &ProofStore,
+    store: &mut ProofStore,
 ) -> Result<AppProof, SolverFailure> {
     let mut prover = Prover {
         tools,
