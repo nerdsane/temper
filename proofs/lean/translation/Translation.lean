@@ -39,8 +39,9 @@ run exists on which a waiting record arrives.
 
 18 planted bugs under `plants/` each break the proof or `RealRuns`. For 16 of them a witness also
 proves the main claim false under that bug, so no other proof could exist either. A 19th stays on
-the list because it is not caught: see below. `check.sh` runs all of this, `plants/RESULTS.txt` keeps
-where each bug broke the proof, and `AXIOMS.txt` keeps the `#print axioms` output of every main theorem.
+the list because it is not caught: see below. The author of the proof wrote all of them, so they have
+had no independent round. `check.sh` runs all of this, `plants/RESULTS.txt` keeps where each bug broke
+the proof, and `AXIOMS.txt` keeps the `#print axioms` output of every main theorem.
 
 ## What is assumed
 
@@ -64,18 +65,26 @@ forward, or because of who may call, is not provable here.
 
 ## What is not done
 
-- Anything Rust: Verus proving the Rust builds exactly these questions, and the gate's comparison of
-  sampled moves between `Meaning` and the Rust step, since neither the IR crate nor the step exists.
-  `Meaning` can run, which `the_invoice_opens_and_expires` shows, but nothing calls it from outside.
-- Entity groups. A move here writes one record, and a guard reads only that one, so a cross-record
-  rule provable here must hold however its records combine. Most useful cross-record rules need an
-  entity group or a claim, so this is the next slice and the one most likely to change `Questions`.
+- Anything Rust. `temper-step` is still empty and `temper-check` has no obligation builder, so there
+  is nothing yet for Verus to prove builds these questions, and nothing for the gate to compare
+  `Meaning` with on sampled moves. `Meaning` can run, which `the_invoice_opens_and_expires` shows, but
+  nothing calls it from outside.
+- The IR as `temper-ir` has it, which is far richer than `Ir`. The differences that matter most:
+  - A cross-record rule there is one expression over whole tables, with folds. Here it is only
+    "for any two different records", so counts, sums and `exists` have no meaning here yet.
+  - Entity groups: `Target::Child` and `Effect::Spawn` there. A move here writes one record and a guard
+    reads only that one, so a cross-record rule provable here must hold however its records combine.
+    Most useful cross-record rules need an entity group or a claim, so this is the next slice and the
+    one most likely to change `Questions`.
+  - A leads-to outline there is a list of states, and a follow-on ends along typed outcome paths. Here
+    an outline names one follow-on, with one action for its fire and one for its give-up.
+  - Helper facts and proof steps are lists there, and here each rule has at most one helper per record.
 - Claims and unique keys, policy and principals, doors and module contracts as anything but any
   input, messages to other apps, timer cancel and replace, deletes, deploys and converters.
 - Value types beyond Booleans, integers, text, statuses and record ids: time, blobs, lists, sets, maps,
-  records and sums. Rules with `exists`, counts or sums. Rules over three or more records.
+  records and sums. Rules over three or more records.
 - Liveness outlines of more than one hop, or whose fire and give-up reach different states.
-- Vacuity witnesses, solver-side terms, and proof steps an agent adds.
+- Vacuity witnesses, and printing a question for a solver.
 - The other direction. An invalid question does not mean a false rule:
   `without_its_helper_the_rule_has_an_invalid_question` shows one that is true.
 
