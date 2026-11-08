@@ -34,6 +34,7 @@ mod wake_arrives_twice;
 mod wake_burst_leaves_a_caller_room;
 mod wake_follows_an_owner_change;
 mod wake_lost_on_its_way_leaves_the_entry;
+mod wake_past_a_peers_limit_goes_on_the_next_scan;
 mod wake_scripted;
 mod wake_to_a_node_that_just_died;
 mod wake_to_a_stopped_owner;
@@ -114,6 +115,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "wake_burst_leaves_a_caller_room",
         run: wake_burst_leaves_a_caller_room::run,
+    },
+    Entry {
+        name: "wake_past_a_peers_limit_goes_on_the_next_scan",
+        run: wake_past_a_peers_limit_goes_on_the_next_scan::run,
     },
     Entry {
         name: "lost_node_actors_are_taken_over",
