@@ -65,7 +65,7 @@ pub fn plan_restore(listed: &[Name]) -> Option<Plan> {
         .iter()
         .filter(|n| n.txid == 1)
         .map(|n| n.epoch)
-        .max_by_key(|e| listed.iter().filter(|n| n.epoch == *e).count())?;
+        .max()?;
     let mut files: Vec<Name> = listed
         .iter()
         .filter(|n| n.epoch == epoch)
