@@ -106,9 +106,10 @@ fn items_of(over: &Value, operation: &'static str) -> Step<Vec<Value>> {
 /// One collection's items back in the form they came in.
 fn same_form(over: &Value, items: Vec<Value>) -> Value {
     if matches!(over, Value::Set(_)) {
-        return Value::Set(items.into_iter().collect());
+        Value::Set(items.into_iter().collect())
+    } else {
+        Value::List(items)
     }
-    Value::List(items)
 }
 
 fn stamp_name(which: Stamp) -> Step<Name> {
@@ -151,7 +152,7 @@ fn plain_text(value: &Value) -> String {
         | Value::List(_)
         | Value::Set(_)
         | Value::Map(_)
-        | Value::Sum { payload: Some(_), .. }
+        | Value::Sum { .. }
         | Value::Principal(_)) => format!("{other:?}"),
     }
 }
