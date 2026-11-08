@@ -9,6 +9,8 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use crate::limits::CALIBRATION_VERSION;
+
 /// The versions a verdict is keyed by, beside the bundle's hash. A pinned solver is not one: a solver only
 /// proposes and a stored proof still stands, so the solver set goes in the basis (S-EVOLVE-12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,7 +31,7 @@ pub const THIS_RELEASE: Versions = Versions {
     verifier: 1,
     proof_checker: 1,
     reviewer: 0,
-    calibration: 1,
+    calibration: CALIBRATION_VERSION.value().0,
 };
 
 /// The hash of this release's rule table. Admission won't run unless it is its checker's, so a table that
@@ -39,7 +41,7 @@ pub const PROOF_CHECKER_TABLE: &str = "d241312109af6927144d04ce74703f8dd99f6ca22
 /// The hash of B-04's work limits as `limits.rs` holds them, as the admission check takes it. A verdict's key
 /// names the budget it was worked out under, so values that change can't keep the old key: move `calibration`
 /// with this.
-pub const CALIBRATED_VALUES: &str = "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5";
+pub const CALIBRATED_VALUES: &str = "17d5953eb6b1052a90899d1752cc8a29db31300a7399fa1eccdc5579204c46b1";
 
 /// What a verdict is held under.
 #[derive(Clone, Debug, PartialEq, Eq)]

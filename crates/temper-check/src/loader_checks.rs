@@ -21,7 +21,7 @@ use temper_ir::kinds::expr::{Expr, UnaryOp};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Grantable, ReadFields, Statement, What, Who};
-use temper_ir::kinds::record::{Field, Record, STAMP_NAMES, ShortLived};
+use temper_ir::kinds::record::{Field, OUTSIDE_CHANGE_RECORD, Record, STAMP_NAMES, ShortLived};
 use temper_ir::kinds::rule::{AggregateForm, Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, KINDS, Kind};
@@ -53,6 +53,8 @@ pub enum Problem {
     Undeclared(Name),
     /// A field takes the name of a time the kernel keeps on every record.
     FieldTakesStampName(Name),
+    /// A record takes the name of the type the kernel journals its outside changes under.
+    RecordTakesKernelName(Name),
     /// A record's status mark names a field that is not a payload-free sum.
     StatusNotPayloadFree(Name),
     /// A personal field names an owner that is not a user field.
@@ -627,6 +629,12 @@ fn check_records(app: &App) -> Result<(), LoaderRefusal> {
     let kind = Kind::Record;
     no_repeats(kind, app.records.iter().map(|record| &record.name))?;
     for record in &app.records {
+        refuse_if(
+            record.name == *OUTSIDE_CHANGE_RECORD,
+            kind,
+            &record.name,
+            Problem::RecordTakesKernelName(record.name.clone()),
+        )?;
         no_repeats(kind, record.fields.iter().map(|field| &field.name))?;
         for field in &record.fields {
             check_field_marks(app, record, field)?;

@@ -25,7 +25,8 @@ exit 0
 //! - A `static`, `thread_local!` included, holds plain constants, or a `ScopedMap` behind locks.
 //! - A shared holder (`Arc`, `Rc`, `Mutex`, `RwLock`, `OnceLock`, `LazyLock`, `Weak`, or a type of ours that
 //!   holds one) holds no map, set, cache, queue or list unless a `ScopedMap` keeps it, and that goes
-//!   through the kernel's own types, aliases and renames, and through one `let`.
+//!   through the kernel's own types, aliases and renames, through what a plain fn of theirs gives, and
+//!   through one `let`. A slice and a `vec!` are lists too, and only bytes are exempt.
 //! - Nothing is leaked into a process-wide value.
 //!
 //! Only sitting in a `ScopedMap` keeps a value under its scope. `impl Scoped for` says which scope that
@@ -37,11 +38,12 @@ exit 0
 //!
 //! The types themselves, from the tokens: each scope carries what SPEC says, a handle's scope is private,
 //! nothing but the one door and the two widenings makes a handle, in a `fn` or outside one, the door is
-//! called only with the runtime's name for the running actor, a `ScopedMap` has only the methods listed
-//! here and nothing else reads its entries, key text keeps its one form, and only the host's two bucket
-//! prefixes hand the runtime's path builders a name, each from a handle. In a crate that holds the runtime,
-//! no literal spells a path. Outside the kernel's scope file, no literal in a kernel crate writes an id as a
-//! key does, with `:032x}`: the door would mint whatever scope that text named.
+//! named only by its import and its one call, which is the whole of the host's `running_scope`, on the
+//! runtime's `Ctx`, a `ScopedMap` has only the methods listed here and nothing else reads its entries, key
+//! text keeps its one form, and only the host's two bucket prefixes hand the runtime's path builders a
+//! name, each from a handle. In a crate that holds the runtime, no literal holds a `/`, which is how a path
+//! is spelled. Outside the kernel's scope file, no literal in a kernel crate writes an id as a key does,
+//! with `:032x}`: the door would mint whatever scope that text named.
 //!
 //! By compiling against the real crate: a value can't become a handle, a handle reaches no sibling or
 //! narrower scope, and a `ScopedMap` can't be walked or reached with anything but its scope's handle.
@@ -55,14 +57,20 @@ exit 0
 //!   holder, and so reaches over a channel.
 //! - A map that reaches a holder by more than one `let` or through a parameter, or sits behind a trait
 //!   object or a generic parameter.
+//! - A map that reaches a holder through a method's return, a fn outside the kernel's crates, or a fn under
+//!   a `use .. as ..`: `Arc::new(load_catalog())` is seen, and `Arc::new(store.load_catalog())` and
+//!   `Arc::new(Store::load_catalog())` are not, since a method's name says nothing without its receiver's type.
 //! - Whether a type's `impl Scoped` names the right scope.
 //! - A bare name given to `Txn::send`.
 //! - Key text written from a bare name with no path in a literal, or in a crate that hands it to the host:
 //!   `format!("apps/{app_name}/blobs/{blob}")` in the host is seen, and the same `format!` in another crate,
 //!   with its result passed down, is not. Nor is an id written at key width some other way, as `:0>32x}`.
+//! - A fixed key with no `/` in it: `pub const CATALOG_KEY: &str = "catalog.json";` is one bucket object for
+//!   every tenant, and no literal's text can tell it from any other word.
 //! - A one-slot cache behind a holder: `Arc<Mutex<Option<(String, Vec<u8>)>>>`, or `Arc<Mutex<Option<Bundle>>>`
-//!   where `Bundle` holds only `Vec<u8>`. A slot is no named collection and `Vec<u8>` is exempt, so one value
-//!   every tenant resolves passes, and flagging every lock would be too broad.
+//!   where `Bundle` holds only `Vec<u8>`, or an array of such slots with its length written,
+//!   `Arc<[(String, Vec<u8>); 2]>`. A slot is no named collection and `Vec<u8>` is exempt, so one value every
+//!   tenant resolves passes, and flagging every lock would be too broad.
 //!
 //! What this doesn't hold yet, so `promises/held.txt` keeps the row from counting: that the door is on a real
 //! path. `running_scope` has no caller, `Hosted` and `HandlerTxn` reach all state through `ctx` and never mint
@@ -207,10 +215,12 @@ const DOOR_PARAMS: &str = "runtime_name : & str";
 const DOOR_RETURNS: &str = "Result < RunningScope , InputError >";
 const HOST_DOOR_CALL: [&str; 8] = [DOOR, "(", "ctx", ".", "actor", "(", ")", ")"];
 const HOST_CTX_TYPE: &str = "Ctx";
-const HOST_RUNNING: &str = "fn running_scope ( ctx : & Ctx )";
+/// The door's one call, as this whole fn: another body could make `ctx` something else, or never call it.
+const HOST_RUNNING: &str =
+    "pub fn running_scope ( ctx : & Ctx ) - > Result < RunningScope , InputError > { mint_running ( ctx . actor ( ) ) }";
 const HOST_CTX: &str = "use temperd_execution :: actor :: Ctx ;";
-/// What the runtime builds a path in the bucket from. Only the host's two prefixes below may call one.
-const RUNTIME_PATHS: [&str; 3] = ["actor_prefix", "actor_segment", "owner_key"];
+/// What the runtime builds or reads a path in the bucket with. Only the host's two prefixes below may call one.
+const RUNTIME_PATHS: [&str; 6] = ["actor_prefix", "actor_segment", "list_prefix", "object_key", "owner_key", "parse_key"];
 const HOST_PATH: &str = "actor_prefix";
 const HOST_PREFIXES: [(&str, &str); 2] = [
     ("tenant_bucket_prefix", "actor_prefix ( & tenant . tenant_key_prefix ( ) )"),
@@ -462,6 +472,39 @@ fn is_collection(name: &str) -> bool {
     is_type_name(name) && name != MAP && (ends_with(&KEYED_KINDS) || ends_with(&LIST_KINDS))
 }
 
+/// Is the `[` at `at` a list? A slice is, and so is a `vec!` or an array written out, unless it holds bytes.
+/// An index, an attribute and an array with its length written are not.
+fn opens_a_list(tokens: &[String], at: usize) -> bool {
+    let before = word(tokens, at.wrapping_sub(1));
+    let is_vec = before == "!" && word(tokens, at.wrapping_sub(2)) == "vec";
+    if !is_vec && before != "mut" && (is_name(before) || matches!(before, ")" | "]" | "#" | "!")) {
+        return false;
+    }
+    let Some(close) = closer(tokens, at) else { return false };
+    let inside = &tokens[at + 1..close];
+    let mut depth = 0_usize;
+    let has_length = inside.iter().any(|token| {
+        match token.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        token == ";" && depth == 0
+    });
+    let holds_bytes = inside.first().is_some_and(|first| first.ends_with("u8"));
+    !holds_bytes && (is_vec || !has_length)
+}
+
+/// Does the name at `at` call a plain fn? A method's name says nothing without its receiver's type.
+fn is_plain_call(tokens: &[String], at: usize) -> bool {
+    word(tokens, past_generics(tokens, at + 1)) == "(" && word(tokens, at.wrapping_sub(1)) != "."
+}
+
+/// What a plain fn's return is filed under.
+fn called(name: &str) -> String {
+    format!("{name}()")
+}
+
 /// What the kernel's own sources say about its types. A name means what its crate says, or else what the
 /// crates below it say.
 #[derive(Default)]
@@ -488,6 +531,11 @@ impl Types {
             }
             for (name, stands_for) in aliases(tokens) {
                 bodies.entry(name).or_default().push(stands_for);
+            }
+            // A plain fn's name is no type's, so what it gives goes under its name as a call.
+            for function in functions(tokens).iter().filter(|function| function.header.is_empty()) {
+                let gives = function.returns.split(' ').map(str::to_string).collect();
+                bodies.entry(called(function.name)).or_default().push(gives);
             }
         }
         loop {
@@ -563,10 +611,19 @@ impl Types {
                 at = past_generics(tokens, at + 1);
                 continue;
             }
-            for (owner, body) in self.find(krate, name) {
-                if seen.insert((owner.to_string(), name.to_string())) {
-                    if let Some(found) = self.unkeyed(owner, body, seen) {
-                        return Some(found);
+            if name == "[" && opens_a_list(tokens, at) {
+                return Some("a list in brackets".to_string());
+            }
+            let mut means = vec![name.to_string()];
+            if is_plain_call(tokens, at) {
+                means.push(called(name));
+            }
+            for name in &means {
+                for (owner, body) in self.find(krate, name) {
+                    if seen.insert((owner.to_string(), name.clone())) {
+                        if let Some(found) = self.unkeyed(owner, body, seen) {
+                            return Some(found);
+                        }
                     }
                 }
             }
@@ -756,12 +813,10 @@ fn hand_written_paths(source: &Source) -> Vec<String> {
         }
     }
     if source.runtime {
-        let spells_a_path = |text: &str| {
-            text.starts_with('/') || text.ends_with('/') || (text.contains('/') && text.contains('{'))
-        };
-        for literal in string_literals(&source.text).iter().filter(|literal| spells_a_path(&literal.text)) {
+        for literal in string_literals(&source.text).iter().filter(|literal| literal.text.contains('/')) {
             found.push(format!(
-                "{:?} writes key text by hand: a key comes from a handle, so that it carries the whole scope",
+                "{:?} writes key text by hand: a key comes from a handle, so that it carries the whole scope, and \
+                 in a crate that holds the runtime a `/` in a literal reads as a path",
                 literal.text
             ));
         }
@@ -1142,19 +1197,39 @@ fn wrong_maker(function: &Function) -> Option<String> {
     })
 }
 
-/// The door's one call hands it the name the runtime gave this handler.
+/// Is this item, as spaced tokens, in the file and in no block, `impl` or `mod`? There its names mean what
+/// the file's own imports say.
+fn at_top_level(text: &str, item: &str) -> bool {
+    text.find(item).is_some_and(|at| {
+        let before = text[..at].split(' ');
+        let (opened, closed) = before.fold((0, 0), |(opened, closed), token| match token {
+            "{" => (opened + 1, closed),
+            "}" => (opened, closed + 1),
+            _ => (opened, closed),
+        });
+        opened == closed
+    })
+}
+
+/// The door's one call hands it the name the runtime gave this handler, and that is all `running_scope` does.
 fn host_rules(source: &Source) -> Vec<String> {
     let tokens = &source.tokens;
     let text = spaced(tokens);
     let mut broken = Vec::new();
-    if !(0..tokens.len()).any(|at| is_runtime_call(tokens, at)) {
-        broken.push(format!("{DOOR} must be called here as `{}`", HOST_DOOR_CALL.join(" ")));
+    if !at_top_level(&text, HOST_RUNNING) {
+        broken.push(format!("the door's call must be this whole fn, at the top of the file: `{HOST_RUNNING}`"));
     }
-    if !text.contains(HOST_RUNNING) {
-        broken.push(format!("the door's call must sit in `{HOST_RUNNING}`"));
+    if !at_top_level(&text, HOST_CTX) {
+        broken.push(format!("`ctx` must be the runtime's, at the top of the file: `{HOST_CTX}`"));
     }
-    if !text.contains(HOST_CTX) {
-        broken.push(format!("`ctx` must be the runtime's: `{HOST_CTX}`"));
+    // Its import, and its one call in the fn above.
+    let named: Vec<usize> = (0..tokens.len()).filter(|&at| tokens[at] == DOOR).collect();
+    if named.len() != 2 || named.iter().filter(|&&at| is_private_import(tokens, at)).count() != 1 {
+        broken.push(format!(
+            "{DOOR} is named {} times: only its one import by name and its one call in running_scope may name it, \
+             or a value a request supplies could reach the door",
+            named.len()
+        ));
     }
     let functions = functions(tokens);
     for (name, body) in HOST_PREFIXES {
