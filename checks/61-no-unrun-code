@@ -60,6 +60,7 @@ export LLVM_PROFILE_FILE="$work/profiles/%p-%m.profraw"
 cargo build -q --locked --workspace || cannot_tell "the tree did not build with coverage on"
 
 # The scenarios as dst runs them: no environment but where the profile goes, in an empty directory.
+# Whether one passes is 60-dst's to say, and what it ran before it failed still ran.
 scenarios="$CARGO_TARGET_DIR/debug/temper-scenarios"
 (cd "$work/empty" && env -i "$scenarios" --list) >"$work/scenarios" || cannot_tell "temper-scenarios --list failed"
 while read -r name; do
@@ -68,10 +69,7 @@ while read -r name; do
     done
 done <"$work/scenarios" >"$work/runs"
 (cd "$work/empty" && xargs -P "$(nproc)" -L 1 env -i "LLVM_PROFILE_FILE=$LLVM_PROFILE_FILE" "$scenarios" --run \
-    <"$work/runs" >/dev/null 2>"$work/said") || {
-    tail -n 5 "$work/said" >&2
-    cannot_tell "a scenario failed, so what it runs is not known"
-}
+    <"$work/runs" >/dev/null 2>&1)
 
 for script in "${run_kernel_code[@]}"; do
     "checks/$script" >"$work/said" 2>&1 || {
