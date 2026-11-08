@@ -5,9 +5,10 @@
 use temper_check::explorer::bounds::instance_for;
 use temper_check::explorer::report::Ending;
 use temper_check::explorer::search::{Shortcut, search};
-use temper_step::explore::{ExploreStep, FollowOn, PendingRow, may_go_next};
+use temper_step::explore::{ExploreStep, FollowOn, PendingRow, Taken, may_go_next};
 
 use crate::compare::{Log, claimed_states, compare, no_limits, plain_bytes};
+use crate::fixtures::calls::{Calls, Move as CallMove, REFUSED};
 use crate::fixtures::door::{Door, Doors, Move as DoorMove};
 use crate::fixtures::orders::{Move as OrderMove, Order, Orders, PAID};
 use crate::fixtures::registry::Registry;
@@ -18,12 +19,15 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(Orders, tlc, log)?;
     compare(Doors, tlc, log)?;
     compare(Registry, tlc, log)?;
+    compare(Calls { journal_only: true }, tlc, log)?;
     a_state_in_between_is_seen(log);
     another_move_lands_first(log);
+    a_send_its_receiver_refuses(log);
     println!(
         "not yet, so S-WORK-12 is not met in full: apps through the one step and the proofs over solver terms wait on \
-         one-step and quint-skin; the control app's stale-Bring spec waits with them, and the actor machine calling \
-         may_go_next waits on the kernel"
+         one-step and quint-skin; the control app's stale-Bring spec and a v1 drop_ok porting to journal-only wait with \
+         them, the actor machine calling may_go_next waits on the kernel, and the policy sheet showing a journal-only \
+         refusal waits on the sheet"
     );
     Ok(())
 }
@@ -50,6 +54,7 @@ fn delivery_order(log: &mut Log) {
         follow_on,
         position,
         held,
+        journal_only: None,
         delivers: id,
     };
     let mut lists = vec![Vec::new()];
@@ -148,4 +153,96 @@ fn another_move_lands_first(log: &mut Log) {
     let everything = search(&Doors, &instance, None, Shortcut::None, &no_limits());
     let stored = claimed_states(&everything).contains(&plain_bytes(&Doors, &instance, &vec![closed, at_rest]));
     log.check(stored, "door: brought and closed is a state the search stores");
+}
+
+/// Does this run replay through the step, one move at a time, with its last move refused by its receiver?
+fn ends_refused(calls: &Calls, start: &[u8], moves: &[CallMove]) -> bool {
+    let branches = calls.facts().branches.len();
+    let Some(mut state) = calls.decode(start) else {
+        return false;
+    };
+    let mut refused = false;
+    for one_move in moves {
+        let mut taken = Taken::none_of(branches);
+        let Some(next) = calls.step(&state, one_move, &mut taken) else {
+            return false;
+        };
+        refused = taken.take_refused_send();
+        state = next;
+    }
+    refused && state.iter().any(|record| record.outcome == REFUSED)
+}
+
+/// A send with no path claims its receiver never refuses it, so a run where it does is returned as false,
+/// though no rule speaks of it. A journal-only send makes no such claim, and each run is kept to show.
+fn a_send_its_receiver_refuses(log: &mut Log) {
+    let claims = Calls { journal_only: false };
+    let facts = claims.facts();
+    let instance = instance_for(&facts, &facts.rules[1]);
+    for shortcut in [Shortcut::None, Shortcut::Renaming] {
+        let report = search(&claims, &instance, Some(1), shortcut, &no_limits()).report;
+        let run = match &report.ending {
+            Ending::SendRefused(run) => Some(run),
+            _ => None,
+        };
+        log.check(
+            run.is_some_and(|run| {
+                matches!(run.moves[..], [CallMove::Call { .. }, CallMove::Ring(_)])
+                    && ends_refused(&claims, &run.start, &run.moves)
+            }),
+            format!(
+                "calls ({shortcut:?}): a true rule's search returns a refused send as false, on a run that replays: {}",
+                report.ending_line()
+            ),
+        );
+        log.check(
+            report.refused_journal_only.is_empty(),
+            format!("calls ({shortcut:?}): a claim is no journal-only refusal"),
+        );
+    }
+    let states = search(&claims, &instance, None, Shortcut::None, &no_limits());
+    log.check(
+        states.report.ending == Ending::Exhausted,
+        "calls: a search for the state set alone claims nothing, and goes on",
+    );
+
+    let noted = Calls { journal_only: true };
+    for shortcut in [Shortcut::None, Shortcut::Renaming] {
+        let report = search(&noted, &instance, Some(1), shortcut, &no_limits()).report;
+        log.check(
+            report.ending == Ending::Exhausted,
+            format!("calls ({shortcut:?}): a journal-only send makes no claim, so the true rule stands"),
+        );
+        log.check(
+            !report.refused_journal_only.is_empty()
+                && report.refused_journal_only.iter().all(|refused| {
+                    !refused.sentence.is_empty() && ends_refused(&noted, &refused.run.start, &refused.run.moves)
+                }),
+            format!(
+                "calls ({shortcut:?}): each of the {} runs where it is refused replays, with its sentence",
+                report.refused_journal_only.len()
+            ),
+        );
+    }
+    // Every state with a pending ring its seat would refuse is one run, worked out with none of the search's code.
+    let by_hand = crate::reference::state_set(noted, &instance)
+        .iter()
+        .filter(|state| {
+            let mut rows = Vec::new();
+            noted.pending(state, &mut rows);
+            rows.iter().any(|row| {
+                let mut taken = Taken::none_of(noted.facts().branches.len());
+                noted.step(state, &row.delivers, &mut taken);
+                taken.take_refused_send()
+            })
+        })
+        .count();
+    let found = search(&noted, &instance, Some(1), Shortcut::None, &no_limits()).report;
+    log.check(
+        found.refused_journal_only.len() >= by_hand,
+        format!(
+            "calls: it keeps a run for every state that can refuse a ring, {} against {by_hand} such states",
+            found.refused_journal_only.len()
+        ),
+    );
 }

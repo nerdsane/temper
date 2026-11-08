@@ -2,6 +2,7 @@
 //! description and sharing no code.
 
 pub mod approvals;
+pub mod calls;
 pub mod door;
 pub mod orders;
 pub mod registry;

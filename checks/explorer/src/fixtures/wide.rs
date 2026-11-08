@@ -32,6 +32,8 @@ impl ExploreStep for Wide {
         let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect();
         AppFacts {
             record_types: names(&["Row"]),
+            messages: Vec::new(),
+            action_inputs: Vec::new(),
             actions: names(&["bump_first", "bump_second", "reset_first"]),
             branches: names(&["bump_first", "bump_second", "reset_first", "at_the_end"]),
             inputs: Vec::new(),

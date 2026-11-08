@@ -41,6 +41,9 @@ pub enum InputKind<V> {
     Unbounded { constants: Vec<V> },
     /// A wide input, picked whole from a small set.
     Wide { small_set: Vec<V> },
+    /// An id input or a stored reference: every id of the instance of this type, one absent id and,
+    /// for a first move, one fresh id.
+    Id { record_type: usize, first_move: bool },
 }
 
 /// One input of an action.
@@ -54,7 +57,11 @@ pub struct InputFacts<V> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppFacts<V> {
     pub record_types: Vec<String>,
+    /// Which types send messages to which, as `(from, to)` indexes into `record_types`.
+    pub messages: Vec<(usize, usize)>,
     pub actions: Vec<String>,
+    /// Which inputs each action takes, as `(action, input)` indexes. An action not here takes none.
+    pub action_inputs: Vec<(usize, usize)>,
     pub branches: Vec<String>,
     pub inputs: Vec<InputFacts<V>>,
     pub rules: Vec<RuleFacts>,
@@ -66,6 +73,8 @@ pub trait InputValue: Clone + Ord + core::fmt::Debug {
     fn first() -> Self;
     fn minus_one(&self) -> Option<Self>;
     fn plus_one(&self) -> Option<Self>;
+    /// The id whose record is in this slot. Past the last slot, it is an id no record has.
+    fn id(slot: usize) -> Self;
 }
 
 impl InputValue for i64 {
@@ -79,6 +88,10 @@ impl InputValue for i64 {
 
     fn plus_one(&self) -> Option<Self> {
         self.checked_add(1)
+    }
+
+    fn id(slot: usize) -> Self {
+        i64::try_from(slot).unwrap_or(i64::MAX)
     }
 }
 
@@ -188,10 +201,12 @@ impl Renaming {
     }
 }
 
-/// The branches of the step that some move went down, by index into `AppFacts::branches`.
+/// What a move did besides giving a next state: the branches of the step it went down, by index into
+/// `AppFacts::branches`, and whether a send's receiver refused it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Taken {
     marks: Vec<bool>,
+    refused_send: bool,
 }
 
 impl Taken {
@@ -199,6 +214,7 @@ impl Taken {
     pub fn none_of(branches: usize) -> Self {
         Self {
             marks: alloc::vec![false; branches],
+            refused_send: false,
         }
     }
 
@@ -211,6 +227,16 @@ impl Taken {
 
     pub fn was_taken(&self, branch: usize) -> bool {
         self.marks.get(branch).copied().unwrap_or(false)
+    }
+
+    /// Notes that this move delivered a send and its receiver refused it (S-WORK-12).
+    pub fn refuse_send(&mut self) {
+        self.refused_send = true;
+    }
+
+    /// Whether a send was refused since this was last asked.
+    pub fn take_refused_send(&mut self) -> bool {
+        core::mem::take(&mut self.refused_send)
     }
 }
 
@@ -249,6 +275,9 @@ pub struct PendingRow<M> {
     pub position: u64,
     /// The row's record is quarantined, so the row waits until it is released (S-EVOLVE-15).
     pub held: bool,
+    /// For a send marked journal-only, its sentence. A send with none claims its receiver never refuses
+    /// it, and a run where the receiver does is returned as false (S-WORK-12).
+    pub journal_only: Option<String>,
     /// The move that delivers this row, which is also what the row is known by. So a timer that arms
     /// itself again names its arming here: the next arming is a new row, not this one still pending.
     pub delivers: M,
@@ -319,6 +348,10 @@ pub trait ExploreStep {
 
     /// One move and no more, or `None` if the step refuses it here. Every state a record passes through
     /// stays visible, so this never runs a follow-on on the way (S-WORK-12).
+    ///
+    /// A send whose receiver refuses it, for its guard, its status, an absent record or an id already held,
+    /// still commits: this gives the state with the refusal journaled and the row gone, and calls
+    /// `Taken::refuse_send`.
     fn step(&self, state: &Self::State, one_move: &Self::Move, taken: &mut Taken) -> Option<Self::State>;
 
     /// Which of `AppFacts::actions` this move belongs to.

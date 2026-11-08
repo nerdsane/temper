@@ -34,6 +34,8 @@ impl ExploreStep for Seats {
         let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect();
         AppFacts {
             record_types: names(&["Reservation"]),
+            messages: Vec::new(),
+            action_inputs: vec![(0, 0)],
             actions: names(&["claim", "release"]),
             branches: names(&[
                 "claim",

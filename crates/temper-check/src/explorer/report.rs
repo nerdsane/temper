@@ -27,6 +27,14 @@ pub struct NeverAnsweredRun<M> {
     pub cycle: Vec<M>,
 }
 
+/// A run on which a journal-only send was refused, which claims nothing and is shown on the policy sheet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefusedJournalOnly<M> {
+    pub sentence: String,
+    /// It ends in the refused delivery.
+    pub run: BrokenRun<M>,
+}
+
 /// Which budget ran out. A refusal names it, and its rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BudgetKind {
@@ -56,6 +64,8 @@ pub enum Defect {
     CycleDoesNotClose,
     /// The run replays but is not fair, so it is no counterexample.
     RunNotFair,
+    /// The run replays, but the receiver takes the send it says is refused.
+    SendNotRefused,
 }
 
 /// Why a search stopped.
@@ -65,12 +75,21 @@ pub enum Ending<M> {
     Broken(BrokenRun<M>),
     /// A liveness rule is false, and this run, already replayed, shows it.
     NeverAnswered(NeverAnsweredRun<M>),
+    /// A send claims its receiver never refuses it, and this run, already replayed, ends in a refusal.
+    SendRefused(BrokenRun<M>),
     /// Nothing new was left.
     Exhausted,
     /// It stopped at the depth bound.
     HitDepthBound,
     /// The next level would have gone over this budget.
     RanOutOfBudget(BudgetKind),
+    /// One action has more assignments of its inputs than this budget holds, each counting as one
+    /// explored state, so nothing ran. `product` is `None` when it does not fit in 64 bits.
+    AssignmentsPastBudget {
+        action: String,
+        product: Option<u64>,
+        budget: BudgetKind,
+    },
     /// What it found can't stand, so the bundle is refused and the checker is what is wrong.
     CheckerDefect(Defect),
 }
@@ -87,6 +106,7 @@ pub struct Bounds {
     /// The types the search holds records of and did not rename.
     pub not_renamed: Vec<String>,
     pub max_depth: Levels,
+    /// Explored states, each stored state and each move tried counting as one.
     pub max_states: Count,
     pub bytes_per_state: Bytes,
 }
@@ -103,6 +123,9 @@ pub struct Report<M> {
     pub states: u64,
     /// How many times a move gave a next state, including the states it had seen.
     pub generated: u64,
+    /// How many moves it tried, refused ones included: each assignment of an action's inputs counts as
+    /// one explored state, wherever it leads.
+    pub tried: u64,
     /// What the budget counted as stored, at the end.
     pub stored_bytes: u64,
     pub bounds: Bounds,
@@ -110,6 +133,8 @@ pub struct Report<M> {
     pub never_enabled: Vec<String>,
     /// The branches no move it tried went down.
     pub never_taken: Vec<String>,
+    /// Each run it found where a journal-only send is refused.
+    pub refused_journal_only: Vec<RefusedJournalOnly<M>>,
 }
 
 impl<M> Report<M> {
@@ -117,13 +142,27 @@ impl<M> Report<M> {
     pub fn out_of_budget(&self) -> Option<BudgetKind> {
         match self.ending {
             Ending::RanOutOfBudget(kind) => Some(kind),
+            Ending::AssignmentsPastBudget { budget, .. } => Some(budget),
             _ => None,
         }
+    }
+
+    /// What it spent of its budget in explored states.
+    pub fn spent(&self) -> u64 {
+        self.tried.max(self.states)
     }
 
     /// What the budget counted per state, rounded down.
     pub fn bytes_per_state(&self) -> u64 {
         self.stored_bytes.checked_div(self.states).unwrap_or(0)
+    }
+}
+
+impl<M: Debug> Report<M> {
+    /// The first line of what it prints: how it ended.
+    pub fn ending_line(&self) -> String {
+        let printed = alloc::format!("{self}");
+        printed.lines().next().map(String::from).unwrap_or_default()
     }
 }
 
@@ -159,16 +198,36 @@ impl<M: Debug> Display for Report<M> {
                     run.to_cycle, run.cycle
                 )?;
             }
+            Ending::SendRefused(run) => {
+                writeln!(
+                    f,
+                    "{rule}: false: its receiver refuses a send, on this run: {:?}",
+                    run.moves
+                )?;
+            }
             Ending::Exhausted => writeln!(f, "{rule}: nothing new was left")?,
             Ending::HitDepthBound => writeln!(f, "{rule}: stopped at the depth bound")?,
             Ending::RanOutOfBudget(kind) => writeln!(f, "{rule}: refused: it ran out of {kind}")?,
+            Ending::AssignmentsPastBudget {
+                action,
+                product,
+                budget,
+            } => {
+                write!(f, "{rule}: refused, with zero states explored: action {action} has ")?;
+                match product {
+                    Some(product) => write!(f, "{product}")?,
+                    None => f.write_str("more than 64 bits can count")?,
+                }
+                writeln!(f, " assignments of its inputs, past its {budget}")?;
+            }
             Ending::CheckerDefect(defect) => writeln!(f, "{rule}: refused as a checker defect: {defect:?}")?,
         }
         writeln!(
             f,
-            "  explored to depth {}: {} states, {} generated, {} bytes per state",
+            "  explored to depth {}: {} states, {} moves tried, {} generated, {} bytes per state",
             self.depth_reached,
             self.states,
+            self.tried,
             self.generated,
             self.bytes_per_state()
         )?;
@@ -182,7 +241,7 @@ impl<M: Debug> Display for Report<M> {
         }
         writeln!(
             f,
-            " renamed: {}; not renamed: {}; depth at most {}, states at most {}, bytes per state under {}",
+            " renamed: {}; not renamed: {}; depth at most {}, explored states at most {}, bytes per state under {}",
             names(&bounds.renamed),
             names(&bounds.not_renamed),
             bounds.max_depth.0,
@@ -190,6 +249,14 @@ impl<M: Debug> Display for Report<M> {
             bounds.bytes_per_state.0
         )?;
         writeln!(f, "  actions never enabled: {}", names(&self.never_enabled))?;
-        writeln!(f, "  branches never taken: {}", names(&self.never_taken))
+        writeln!(f, "  branches never taken: {}", names(&self.never_taken))?;
+        for refused in &self.refused_journal_only {
+            writeln!(
+                f,
+                "  journal-only send refused ({}): {:?}",
+                refused.sentence, refused.run.moves
+            )?;
+        }
+        Ok(())
     }
 }

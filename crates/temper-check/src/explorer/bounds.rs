@@ -3,7 +3,9 @@
 
 use alloc::vec::Vec;
 
-use temper_ir::limits::{RECORDS_A_RULE_COMPARES, RECORDS_A_RULE_MENTIONS, RENAMINGS_PER_STATE};
+use temper_ir::limits::{
+    RECORDS_A_RULE_COMPARES, RECORDS_A_RULE_MENTIONS, RECORDS_MESSAGES_CONNECT, RENAMINGS_PER_STATE,
+};
 use temper_step::explore::{AppFacts, InputKind, InputValue, InputValues, Instance, RecordSlots, Renaming, RuleFacts};
 
 /// For an unbounded input: the constants that guards and rules compare it with, each plus and minus
@@ -26,19 +28,56 @@ pub fn input_candidates<V: InputValue>(constants: &[V]) -> Vec<V> {
     values
 }
 
-/// The records and input values of one rule's search: at least 2 records of each type it mentions and
-/// 3 when it compares records of that type, and for each input the values it tries.
-pub fn instance_for<V: InputValue>(facts: &AppFacts<V>, rule: &RuleFacts) -> Instance<V> {
-    let mut types: Vec<usize> = rule.mentions.iter().chain(&rule.compares).copied().collect();
+/// Every id an input may name: each of the type's records here, one id no record has and, for a first
+/// move, one more that no record has yet.
+fn id_candidates<V: InputValue>(slots: core::ops::Range<usize>, slot_count: usize, first_move: bool) -> Vec<V> {
+    let mut values: Vec<V> = slots.map(V::id).collect();
+    values.push(V::id(slot_count));
+    if first_move {
+        values.push(V::id(slot_count.saturating_add(1)));
+    }
+    values
+}
+
+/// The types a rule names, and every other type messages connect to them, followed both ways.
+fn types_of<V>(facts: &AppFacts<V>, rule: &RuleFacts) -> Vec<usize> {
+    let mut types: Vec<usize> = Vec::new();
+    for record_type in rule.mentions.iter().chain(&rule.compares) {
+        if !types.contains(record_type) {
+            types.push(*record_type);
+        }
+    }
+    let mut next = 0;
+    while let Some(record_type) = types.get(next).copied() {
+        next += 1;
+        for (from, to) in &facts.messages {
+            let other = match (*from == record_type, *to == record_type) {
+                (true, _) => *to,
+                (_, true) => *from,
+                _ => continue,
+            };
+            if !types.contains(&other) {
+                types.push(other);
+            }
+        }
+    }
     types.sort_unstable();
-    types.dedup();
+    types
+}
+
+/// The records and input values of one rule's search: at least 2 records of each type it mentions, 3
+/// when it compares records of that type and 1 of every other type connected by messages, and for each
+/// input the values it tries.
+pub fn instance_for<V: InputValue>(facts: &AppFacts<V>, rule: &RuleFacts) -> Instance<V> {
     let mut first_slot: usize = 0;
     let mut records = Vec::new();
-    for record_type in types {
+    for record_type in types_of(facts, rule) {
         let limit = if rule.compares.contains(&record_type) {
             RECORDS_A_RULE_COMPARES
-        } else {
+        } else if rule.mentions.contains(&record_type) {
             RECORDS_A_RULE_MENTIONS
+        } else {
+            RECORDS_MESSAGES_CONNECT
         };
         let count = usize::try_from(limit.value().0).unwrap_or(usize::MAX);
         records.push(RecordSlots {
@@ -48,17 +87,22 @@ pub fn instance_for<V: InputValue>(facts: &AppFacts<V>, rule: &RuleFacts) -> Ins
         });
         first_slot = first_slot.saturating_add(count);
     }
-    let values = facts.inputs.iter().enumerate().map(|(input, facts)| InputValues {
-        input,
-        values: match &facts.kind {
+    let mut instance = Instance {
+        records,
+        inputs: Vec::new(),
+    };
+    for (input, facts) in facts.inputs.iter().enumerate() {
+        let values = match &facts.kind {
             InputKind::Unbounded { constants } => input_candidates(constants),
             InputKind::Wide { small_set } => small_set.clone(),
-        },
-    });
-    Instance {
-        records,
-        inputs: values.collect(),
+            InputKind::Id {
+                record_type,
+                first_move,
+            } => id_candidates(instance.slots_of(*record_type), first_slot, *first_move),
+        };
+        instance.inputs.push(InputValues { input, values });
     }
+    instance
 }
 
 /// The renamings a search tries on each state, and the record types it had to leave out.

@@ -11,7 +11,7 @@ use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Ta
 
 use super::bounds::{Renamings, renamings};
 use super::replay::replay;
-use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, Report};
+use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedJournalOnly, Report};
 use super::store::{Inserted, StateStore};
 
 /// Whether two states that differ only by renaming records of one type count as one. Admission's search
@@ -27,6 +27,8 @@ pub enum Shortcut {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SearchLimits {
     pub max_depth: Levels,
+    /// Explored states: a search runs out past this many stored states or this many moves tried, and each
+    /// assignment of an action's inputs is one move. The first level is always checked.
     pub max_states: Count,
     /// Which budget `max_states` stands for, to name when it runs out.
     pub states_budget: BudgetKind,
@@ -83,6 +85,17 @@ pub(super) enum LevelsEnd {
     Exhausted,
     HitDepthBound,
     RanOutOfBudget(BudgetKind),
+    /// Nothing ran: this action has more assignments of its inputs than the budget holds.
+    AssignmentsPastBudget {
+        action: usize,
+        product: Option<u64>,
+    },
+    /// The move this offered at this stored state delivers a send that claims its receiver never refuses
+    /// it, and the receiver refused.
+    SendRefused {
+        index: u32,
+        ordinal: u32,
+    },
     Defect(Defect),
 }
 
@@ -98,6 +111,12 @@ pub(super) struct Walk<'a, S: ExploreStep> {
     enabled: Vec<bool>,
     taken: Taken,
     generated: u64,
+    tried: u64,
+    /// Whether a refused send that claims otherwise ends the search. A search for a state set alone
+    /// claims nothing.
+    stops_at_refused_send: bool,
+    /// Where a journal-only send was refused, by stored state and offered move, with its sentence.
+    refused_journal_only: Vec<(u32, u32, String)>,
     /// The range of the last level it finished.
     level_start: u32,
     level_end: u32,
@@ -114,6 +133,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         shortcut: Shortcut,
         limits: &SearchLimits,
         graph: Option<Graph>,
+        stops_at_refused_send: bool,
     ) -> Self {
         let facts = step.facts();
         let all = match shortcut {
@@ -134,6 +154,9 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             taken: Taken::none_of(facts.branches.len()),
             facts,
             generated: 0,
+            tried: 0,
+            stops_at_refused_send,
+            refused_journal_only: Vec::new(),
             level_start: 0,
             level_end: 0,
             depth: 0,
@@ -173,8 +196,26 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
     }
 
+    /// The first action with more assignments of its inputs than the budget holds, and how many. A product
+    /// exactly at the budget runs.
+    fn assignments_past_budget(&self) -> Option<LevelsEnd> {
+        (0..self.facts.actions.len()).find_map(|action| {
+            let inputs = self.facts.action_inputs.iter().filter(|(of, _)| *of == action);
+            let product = inputs.fold(Some(1_u64), |total, (_, input)| {
+                total?.checked_mul(self.instance.values_of(*input).len() as u64)
+            });
+            match product {
+                Some(product) if product <= self.limits.max_states.0 => None,
+                product => Some(LevelsEnd::AssignmentsPastBudget { action, product }),
+            }
+        })
+    }
+
     /// Runs the levels through to an ending. `rule` is what stops it, if anything does.
     pub(super) fn run_levels(&mut self, rule: Option<usize>) -> LevelsEnd {
+        if let Some(past) = self.assignments_past_budget() {
+            return past;
+        }
         let starts = self.step.start(self.instance);
         for (ordinal, state) in starts.iter().enumerate() {
             self.canonicalize(state);
@@ -228,7 +269,29 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             let mut offered = core::mem::take(&mut self.offered);
             offered_moves(self.step, self.instance, &state, &mut offered);
             for (ordinal, one_move) in offered.iter().enumerate() {
-                let Some(next) = self.step.step(&state, one_move, &mut self.taken) else {
+                if self.tried >= self.limits.max_states.0 {
+                    self.offered = offered;
+                    return Some(LevelsEnd::RanOutOfBudget(self.limits.states_budget));
+                }
+                self.tried = self.tried.saturating_add(1);
+                let next = self.step.step(&state, one_move, &mut self.taken);
+                if self.taken.take_refused_send() {
+                    let mut rows = Vec::new();
+                    self.step.pending(&state, &mut rows);
+                    let row = rows.into_iter().find(|row| row.delivers == *one_move);
+                    match row.and_then(|row| row.journal_only) {
+                        Some(sentence) => self.refused_journal_only.push((index, ordinal as u32, sentence)),
+                        None if self.stops_at_refused_send => {
+                            self.offered = offered;
+                            return Some(LevelsEnd::SendRefused {
+                                index,
+                                ordinal: ordinal as u32,
+                            });
+                        }
+                        None => {}
+                    }
+                }
+                let Some(next) = next else {
                     continue;
                 };
                 self.generated = self.generated.saturating_add(1);
@@ -274,6 +337,17 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     /// The report on the levels it finished. The last of them may not have been expanded, or only in
     /// part, and what the report says it never reached must hold for every state it claims.
     pub(super) fn into_searched(mut self, rule: Option<usize>, ending: Ending<S::Move>) -> Searched<S::Move> {
+        let mut ending = ending;
+        let mut refused_journal_only = Vec::new();
+        for (index, ordinal, sentence) in &self.refused_journal_only {
+            match self.refused_run(*index, *ordinal) {
+                Ok(run) => refused_journal_only.push(RefusedJournalOnly {
+                    sentence: sentence.clone(),
+                    run,
+                }),
+                Err(defect) => ending = Ending::CheckerDefect(defect),
+            }
+        }
         if !matches!(ending, Ending::Exhausted) {
             for index in self.level_start..self.level_end {
                 if let Ok(state) = self.decode(index) {
@@ -291,10 +365,12 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             depth_reached: self.depth,
             states: u64::from(self.level_end),
             generated: self.generated,
+            tried: self.tried,
             stored_bytes: self.stored_bytes(),
             bounds: self.bounds(),
             never_enabled: never_enabled.collect(),
             never_taken: never_taken.collect(),
+            refused_journal_only,
             ending,
         };
         Searched {
@@ -337,8 +413,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
 
     /// The real run to a stored state. The search stepped through canonical states, each renamed from
     /// what the step gave. So this works back to the moves that run without any renaming, from a start
-    /// state as `start` gives it.
-    fn real_run(&self, index: u32) -> Result<(S::State, Vec<S::Move>), Defect> {
+    /// state as `start` gives it, and past the stored state to the move offered there as `then`, if any.
+    fn real_run(&self, index: u32, then: Option<u32>) -> Result<(S::State, Vec<S::Move>), Defect> {
         let mut chain = alloc::vec![index];
         let mut at = index;
         loop {
@@ -370,6 +446,13 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             to_canonical = to_canonical.then(self.renaming_to(&after, *next)?);
             state = self.decode(*next)?;
         }
+        if let Some(ordinal) = then {
+            offered_moves(self.step, self.instance, &state, &mut offered);
+            let move_number = moves.len() as u64;
+            let one_move = offered.get(ordinal as usize);
+            let one_move = one_move.ok_or(Defect::DoesNotReplay { move_number })?;
+            moves.push(self.step.rename_move(one_move, &to_canonical.inverse()));
+        }
         Ok((start.clone(), moves))
     }
 
@@ -397,7 +480,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
 
     /// The real run to a state that breaks the rule, once it has replayed and shown that.
     fn broken_run(&self, rule: usize, index: u32) -> Result<BrokenRun<S::Move>, Defect> {
-        let (start, moves) = self.real_run(index)?;
+        let (start, moves) = self.real_run(index, None)?;
         let states = replay(self.step, self.instance, &start, &moves)?;
         if self.step.rule_at(rule, states.last().unwrap_or(&start)) != RuleAt::Broken {
             return Err(Defect::RuleNotBroken);
@@ -406,6 +489,43 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             start: self.plain_bytes(&start),
             moves,
         })
+    }
+
+    /// The real run that ends in a refused send, once it has replayed and shown that.
+    fn refused_run(&self, index: u32, ordinal: u32) -> Result<BrokenRun<S::Move>, Defect> {
+        let (start, moves) = self.real_run(index, Some(ordinal))?;
+        let states = replay(self.step, self.instance, &start, &moves)?;
+        let before = moves.len().checked_sub(2).and_then(|last| states.get(last));
+        let last_move = moves.last().ok_or(Defect::SendNotRefused)?;
+        let mut taken = Taken::none_of(self.facts.branches.len());
+        self.step.step(before.unwrap_or(&start), last_move, &mut taken);
+        if !taken.take_refused_send() {
+            return Err(Defect::SendNotRefused);
+        }
+        Ok(BrokenRun {
+            start: self.plain_bytes(&start),
+            moves,
+        })
+    }
+
+    /// The ending for what is said the same way of every rule.
+    pub(super) fn ending_of(&self, end: LevelsEnd) -> Ending<S::Move> {
+        match end {
+            LevelsEnd::Broken(_) => Ending::CheckerDefect(Defect::RuleNotBroken),
+            LevelsEnd::Exhausted => Ending::Exhausted,
+            LevelsEnd::HitDepthBound => Ending::HitDepthBound,
+            LevelsEnd::RanOutOfBudget(kind) => Ending::RanOutOfBudget(kind),
+            LevelsEnd::AssignmentsPastBudget { action, product } => Ending::AssignmentsPastBudget {
+                action: self.facts.actions.get(action).cloned().unwrap_or_default(),
+                product,
+                budget: self.limits.states_budget,
+            },
+            LevelsEnd::SendRefused { index, ordinal } => match self.refused_run(index, ordinal) {
+                Ok(run) => Ending::SendRefused(run),
+                Err(defect) => Ending::CheckerDefect(defect),
+            },
+            LevelsEnd::Defect(defect) => Ending::CheckerDefect(defect),
+        }
     }
 }
 
@@ -418,17 +538,13 @@ pub fn search<S: ExploreStep>(
     shortcut: Shortcut,
     limits: &SearchLimits,
 ) -> Searched<S::Move> {
-    let mut walk = Walk::new(step, instance, shortcut, limits, None);
+    let mut walk = Walk::new(step, instance, shortcut, limits, None, rule.is_some());
     let ending = match (walk.run_levels(rule), rule) {
         (LevelsEnd::Broken(index), Some(rule)) => match walk.broken_run(rule, index) {
             Ok(run) => Ending::Broken(run),
             Err(defect) => Ending::CheckerDefect(defect),
         },
-        (LevelsEnd::Broken(_), None) => Ending::CheckerDefect(Defect::RuleNotBroken),
-        (LevelsEnd::Exhausted, _) => Ending::Exhausted,
-        (LevelsEnd::HitDepthBound, _) => Ending::HitDepthBound,
-        (LevelsEnd::RanOutOfBudget(kind), _) => Ending::RanOutOfBudget(kind),
-        (LevelsEnd::Defect(defect), _) => Ending::CheckerDefect(defect),
+        (end, _) => walk.ending_of(end),
     };
     walk.into_searched(rule, ending)
 }

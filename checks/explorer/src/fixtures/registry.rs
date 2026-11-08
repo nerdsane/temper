@@ -63,6 +63,8 @@ impl ExploreStep for Registry {
         };
         AppFacts {
             record_types: names(&["Asker"]),
+            messages: Vec::new(),
+            action_inputs: Vec::new(),
             actions: names(&["ask", "drop", "deliver", "reply"]),
             branches: names(&[
                 "ask",
@@ -113,6 +115,7 @@ impl ExploreStep for Registry {
                     },
                     position: position as u64,
                     held: false,
+                    journal_only: None,
                     delivers: Move::Deliver { slot, position },
                 });
             }
@@ -124,6 +127,7 @@ impl ExploreStep for Registry {
                     },
                     position: 0,
                     held: false,
+                    journal_only: None,
                     delivers: Move::Reply(slot),
                 });
             }
