@@ -815,12 +815,27 @@ name = "temper-check"
 version = "0.1.0"
 
 [[package]]
+name = "temper-egress"
+version = "0.1.0"
+dependencies = [
+ "temper-io",
+ "temper-ir",
+]
+
+[[package]]
 name = "temper-host"
 version = "0.1.0"
 dependencies = [
  "temper-kernel",
  "temperd-execution",
  "temperd-ownership",
+]
+
+[[package]]
+name = "temper-io"
+version = "0.1.0"
+dependencies = [
+ "temper-ir",
 ]
 
 [[package]]
