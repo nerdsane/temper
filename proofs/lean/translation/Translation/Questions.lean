@@ -225,4 +225,11 @@ def questionsFor (app : App) : Rule → Option (List Question)
   | .liveness recordType whenever eventually (some outline) =>
     livenessQuestions app recordType whenever eventually outline
 
+/-- The claim, for one app and one rule: if the translation asks questions and all are valid, the
+rule holds. `Main.lean` proves this for every app and rule. A planted bug's witness under `plants/`
+refutes it for one app and one rule. -/
+def ValidQuestionsMeanTheRuleHolds (app : App) (rule : Rule) : Prop :=
+  ∀ questions, questionsFor app rule = some questions →
+    (∀ question ∈ questions, question.Valid) → rule.HoldsOnEveryRun app
+
 end Translation

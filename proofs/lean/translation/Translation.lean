@@ -8,3 +8,5 @@ import Translation.SingleRecord
 import Translation.StepRule
 import Translation.CrossRecord
 import Translation.Liveness
+import Translation.Main
+import Translation.Example
