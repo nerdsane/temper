@@ -9,3 +9,12 @@ scenario=rule_broken_for_a_moment_is_caught seed=1 commit=77a9360ee3bdd00125f782
 scenario=recovery_bug_is_found_while_faults_stay_on seed=1 commit=77a9360ee3bdd00125f782599fc166eb0f6c0783 assertion=the recovery bug went unfound over 12 seeds from 1
 scenario=plant_faults_off_before_restart_is_caught seed=1 commit=77a9360ee3bdd00125f782599fc166eb0f6c0783 assertion=the plant never ran: no node died
 scenario=plant_hashmap_decision_changes_the_trace seed=1 commit=77a9360ee3bdd00125f782599fc166eb0f6c0783 assertion=seed 1 gave one trace twice, with a decision in hash order
+
+The rest of C-09's fault list. Each scenario ran at the commit below, where `temper-sim` named these faults and did nothing about them: no partition, full disk, damaged upload, lost disk or roll, and no install asked for. Each failed on its own assertion.
+
+scenario=partition_holds_through_a_restart seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=no partition outlasted a lease
+scenario=full_disk_stays_full_through_a_restart seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=no write ever met a full disk
+scenario=corrupted_upload_never_lands seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=no upload was damaged
+scenario=node_lost_with_its_disk_restores_from_the_bucket seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=no node was lost with its disk
+scenario=faults_stay_on_through_an_install_and_a_roll seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=no install began
+scenario=plant_sustained_faults_off_before_restart_is_caught seed=1 commit=1b25a7e5e1c1d71babc46989eab84d42244103ff assertion=the plant never ran: Partition fired {CrashRestart: 37, Takeover: 81, MessageDelayed: 234}
