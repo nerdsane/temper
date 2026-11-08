@@ -17,10 +17,6 @@ mod probe;
 mod validate;
 pub use probe::Probe;
 
-/// The newest commit each holder has seen stored, by actor and epoch, for what reads only that.
-pub static DURABLE_SEQ: std::sync::Mutex<BTreeMap<(String, u64), u64>> =
-    std::sync::Mutex::new(BTreeMap::new());
-
 /// A change file ready for the bucket.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Built {
@@ -534,9 +530,6 @@ impl Storage {
         };
         s.durable_txid = s.durable_txid.max(file.txid);
         s.durable_seq = Some(s.durable_seq.map_or(file.seq, |d| d.max(file.seq)));
-        if let (Ok(mut durable), Some(seq)) = (DURABLE_SEQ.lock(), s.durable_seq) {
-            durable.insert((a.actor.clone(), a.epoch), seq);
-        }
         s.covers.retain(|&t, _| t >= file.txid);
         self.out.push(Effect::Durable {
             activation: a.clone(),
