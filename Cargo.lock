@@ -935,15 +935,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "temper-bundle"
-version = "0.1.0"
-dependencies = [
- "temper-check",
- "temper-io",
- "temper-ir",
-]
-
-[[package]]
 name = "temper-check"
 version = "0.1.0"
 dependencies = [
@@ -966,7 +957,6 @@ version = "0.1.0"
 dependencies = [
  "temper-kernel",
  "temperd-execution",
- "temperd-messaging",
  "temperd-ownership",
 ]
 
@@ -1009,6 +999,7 @@ dependencies = [
 name = "temper-scenarios"
 version = "0.1.0"
 dependencies = [
+ "temper-egress",
  "temper-ir",
  "temper-kernel",
  "temper-sim",
@@ -1024,6 +1015,8 @@ name = "temper-sim"
 version = "0.1.0"
 dependencies = [
  "temper-host",
+ "temper-io",
+ "temper-ir",
  "temper-kernel",
  "temperd-dst",
  "temperd-execution",

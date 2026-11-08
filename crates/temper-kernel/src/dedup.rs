@@ -77,13 +77,13 @@ impl DedupEntry {
 
     /// The one answer a commit's key ever gets: the first answer and every repeat are this, a mark aside.
     pub(crate) fn receipt(&self, mark: Mark) -> MoveReply {
-        let position = self.position;
-        match (&self.settled, mark) {
-            (Settled::Refused(reason), Mark::Recorded | Mark::Replayed) => {
-                MoveReply::Refused { reason: reason.clone() }
-            }
-            (Settled::Applied, Mark::Recorded) => MoveReply::Applied { position },
-            (Settled::Applied, Mark::Replayed) => MoveReply::Replayed { position },
+        let refused = match &self.settled {
+            Settled::Refused(reason) => Some(reason.clone()),
+            Settled::Applied => None,
+        };
+        match (MoveReply::of_commit(self.position, refused), mark) {
+            (MoveReply::Applied { position }, Mark::Replayed) => MoveReply::Replayed { position },
+            (reply, Mark::Recorded | Mark::Replayed) => reply,
         }
     }
 }

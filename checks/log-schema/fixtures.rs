@@ -476,6 +476,14 @@ fn each_change_holds_only_what_names_it(rows: &mut Rows, broken: &mut Vec<String
         (hash.as_str(), [word("blob_removed"), held].into()),
     ];
     let commit = journaled(rows, &every_change(), broken)?;
+    if commit.written.len() != wanted.len() {
+        broken.push(format!(
+            "{} changes wrote {} records, so a commit holds what names no change: {:?}",
+            wanted.len(),
+            commit.written.len(),
+            commit.written
+        ));
+    }
     let all = commit.written.iter().zip(wanted);
     for (written, (id, fields)) in all {
         if written.record != *OUTSIDE_CHANGE_RECORD || written.id.as_str() != id || written.fields != fields {
@@ -483,6 +491,11 @@ fn each_change_holds_only_what_names_it(rows: &mut Rows, broken: &mut Vec<String
         }
     }
     Ok(())
+}
+
+/// How many commits the log holds. Any other row is `every_row_is_the_log_or_folds_from_it`'s to judge.
+fn commit_rows(rows: &Rows) -> usize {
+    rows.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()
 }
 
 fn holds_a_run_of(row: &[u8], secret: &[u8]) -> bool {
@@ -494,10 +507,17 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
     let mut asks: Vec<Vec<OutsideChange>> = every_change().into_iter().map(|change| vec![change]).collect();
     asks.push(every_change());
     for changes in asks {
-        let (rows_before, left_before) = (rows.rows.len(), rows.left);
+        let (commits_before, left_before) = (commit_rows(&rows), rows.left);
         let commit = journaled(&mut rows, &changes, broken)?;
-        if rows.rows.len() != rows_before + 1 || rows.left != left_before {
+        if commit_rows(&rows) != commits_before + 1 || rows.left != left_before {
             broken.push(format!("journaling {changes:?} did more than append one commit"));
+        }
+        // What `outside_changes` reads filters by record type, so a record of another type shows only here.
+        if commit.written.len() != changes.len() {
+            broken.push(format!(
+                "journaling {changes:?} wrote {} records, so its commit holds what names no change",
+                commit.written.len()
+            ));
         }
         let read: Vec<OutsideChange> = commit.outside_changes()?.iter().map(|one| one.change().clone()).collect();
         if read != changes {
@@ -528,8 +548,7 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
 
     // A later move decides as it would have, and lands after them.
     let mut machine = MoveMachine::new(TransitionTable::new(orders()), serving());
-    let commits = rows.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count();
-    let next = u64::try_from(commits).unwrap_or(u64::MAX);
+    let next = u64::try_from(commit_rows(&rows)).unwrap_or(u64::MAX);
     let said = asked(&mut machine, &request("Open", "third"), &mut rows)?;
     if said != (MoveReply::Applied { position: next }) {
         broken.push(format!("a move after a journaled change answered {said:?}"));
