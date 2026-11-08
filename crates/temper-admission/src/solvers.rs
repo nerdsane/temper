@@ -72,15 +72,29 @@ fn first_word(text: &str) -> &str {
 
 /// Asks cvc5, and has it count its work in its own resource units.
 pub fn ask_cvc5(tools: &Tools, question: &str, work: Limit<Count>) -> Result<Answer, SolverFailure> {
+    ask_cvc5_counted(tools, question, work.value()).map(|(answer, _)| answer)
+}
+
+/// Asks cvc5, under at most this many of its resource units, and says how many it used (B-04).
+pub fn ask_cvc5_counted(tools: &Tools, question: &str, most: Count) -> Result<(Answer, Count), SolverFailure> {
     let args = [
         "--lang=smt2".to_string(),
         "--dump-proofs".to_string(),
         "--proof-format-mode=cpc".to_string(),
-        format!("--rlimit={}", work.value().0),
+        format!("--rlimit={}", most.0),
     ];
-    let input = solver_input(question, "(get-info :reason-unknown)\n");
+    let input = solver_input(question, "(get-info :all-statistics)\n(get-info :reason-unknown)\n");
     let finished = run_with_input(&tools.cvc5, &args, &input)?;
-    read_cvc5_answer(&finished)
+    let used = number_after(&finished.output, "\"resource::resourceUnitsUsed\" ").ok_or(SolverFailure::NoAnswer)?;
+    Ok((read_cvc5_answer(&finished)?, used))
+}
+
+/// The number written right after the last place this text says `before`. A solver reports what it spent
+/// this way, and a question can't print: its names are not in what is read here.
+fn number_after(text: &str, before: &str) -> Option<Count> {
+    let (_, rest) = text.rsplit_once(before)?;
+    let digits = rest.split(|letter: char| !letter.is_ascii_digit()).next()?;
+    digits.parse().ok().map(Count)
 }
 
 fn read_cvc5_answer(finished: &Finished) -> Result<Answer, SolverFailure> {
@@ -127,15 +141,26 @@ pub enum SecondOpinion {
 
 /// Puts a question to Z3 (S-VERIFY-03), under its own resource count.
 pub fn second_opinion(tools: &Tools, question: &str) -> Result<SecondOpinion, SolverFailure> {
+    second_opinion_counted(tools, question, Z3_WORK.value()).map(|(opinion, _)| opinion)
+}
+
+/// Puts a question to Z3, under at most this many of its resource units, and says how many it used (B-04).
+pub fn second_opinion_counted(
+    tools: &Tools,
+    question: &str,
+    most: Count,
+) -> Result<(SecondOpinion, Count), SolverFailure> {
     let args = ["-in".to_string(), "-smt2".to_string()];
-    let limit = format!("(set-option :rlimit {})\n", Z3_WORK.value().0);
-    let input = limit + &solver_input(question, "");
+    let limit = format!("(set-option :rlimit {})\n", most.0);
+    let input = limit + &solver_input(question, "(get-info :rlimit)\n");
     let finished = run_with_input(&tools.z3, &args, &input)?;
-    Ok(match first_word(&finished.output) {
+    let used = number_after(&finished.output, "(:rlimit ").ok_or(SolverFailure::NoAnswer)?;
+    let opinion = match first_word(&finished.output) {
         "unsat" => SecondOpinion::Agrees,
         "sat" => SecondOpinion::Counterexample,
         _ => SecondOpinion::NoAnswer,
-    })
+    };
+    Ok((opinion, used))
 }
 
 /// Whether Ethos accepts a proof as the solver wrote it. The scratch name keeps two runs' files apart.

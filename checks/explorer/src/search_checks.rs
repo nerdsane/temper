@@ -389,7 +389,7 @@ fn the_one_fairness_predicate(log: &mut Log) {
 
 /// The real heap, at its highest, per explored state, on every search of an app's rules. Reports can't
 /// understate this: the allocator counts it.
-fn a_state_costs_what_b04_allows<F: ExploreStep>(fixture: F, log: &mut Log) {
+pub fn a_state_costs_what_b04_allows<F: ExploreStep>(fixture: F, log: &mut Log) {
     let limit = BYTES_PER_EXPLORED_STATE.value().0;
     let facts = fixture.facts();
     let rule = facts.rules.iter().find(|rule| rule.kind == RuleKind::Safety);

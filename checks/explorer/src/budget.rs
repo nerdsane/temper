@@ -7,11 +7,12 @@ use std::io::Read;
 use std::os::fd::{FromRawFd, RawFd};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use stateright::{Checker, Model};
 use temper_check::explorer::search::{Shortcut, search};
 use temper_step::explore::{Instance, RecordSlots};
 
 use crate::compare::{Log, no_limits};
-use crate::fixtures::registry::Registry;
+use crate::fixtures::registry::{ASK, ASKING, Asker, DENY, GRANT, HOLDING, IDLE, Move, NO_REPLY, RELEASE, Registry, State};
 use crate::reference;
 
 /// Counts what is on the heap, so that no report can understate it.
@@ -174,5 +175,81 @@ pub fn compare_instructions(log: &mut Log) -> Result<(), String> {
             report.generated
         ),
     );
+    let ((written_generated, written_states), written) = instructions_during(hand_written_registry)?;
+    println!(
+        "shown, and it gates nothing: Stateright on the registry written by hand for it, with no step function: {} \
+         instructions per generated state, {written_states} states",
+        per_generated(written, written_generated as u64),
+    );
     Ok(())
+}
+
+/// The registry as a model written for Stateright alone. It is the number SPEC has us show beside the
+/// comparison, and nothing depends on it.
+struct RegistryModel;
+
+impl Model for RegistryModel {
+    type State = State;
+    type Action = Move;
+
+    fn init_states(&self) -> Vec<State> {
+        let asker = Asker {
+            status: IDLE,
+            to_registry: Vec::new(),
+            reply: NO_REPLY,
+        };
+        vec![State {
+            askers: vec![asker; RECORDS_FOR_THE_COUNT],
+            holder: None,
+        }]
+    }
+
+    fn actions(&self, state: &State, actions: &mut Vec<Move>) {
+        for (slot, asker) in state.askers.iter().enumerate() {
+            match asker.status {
+                IDLE => actions.push(Move::Ask(slot)),
+                HOLDING => actions.push(Move::Drop(slot)),
+                _ => {}
+            }
+            if !asker.to_registry.is_empty() {
+                actions.push(Move::Deliver { slot, position: 0 });
+            }
+            if asker.reply != NO_REPLY {
+                actions.push(Move::Reply(slot));
+            }
+        }
+    }
+
+    fn next_state(&self, state: &State, action: Move) -> Option<State> {
+        let mut next = state.clone();
+        match action {
+            Move::Ask(slot) => {
+                next.askers[slot].status = ASKING;
+                next.askers[slot].to_registry.push(ASK);
+            }
+            Move::Drop(slot) => {
+                next.askers[slot].status = IDLE;
+                next.askers[slot].to_registry.push(RELEASE);
+            }
+            Move::Deliver { slot, position } => {
+                if next.askers[slot].to_registry.remove(position) == ASK {
+                    next.askers[slot].reply = if next.holder.is_none() { GRANT } else { DENY };
+                    next.holder = next.holder.or(Some(slot));
+                } else if next.holder == Some(slot) {
+                    next.holder = None;
+                }
+            }
+            Move::Reply(slot) => {
+                let granted = next.askers[slot].reply == GRANT;
+                next.askers[slot].status = if granted { HOLDING } else { IDLE };
+                next.askers[slot].reply = NO_REPLY;
+            }
+        }
+        Some(next)
+    }
+}
+
+fn hand_written_registry() -> (usize, usize) {
+    let checker = RegistryModel.checker().threads(1).spawn_bfs().join();
+    (checker.state_count(), checker.unique_state_count())
 }

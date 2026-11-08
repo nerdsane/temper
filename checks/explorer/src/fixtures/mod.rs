@@ -3,6 +3,7 @@
 
 pub mod approvals;
 pub mod calls;
+pub mod climb;
 pub mod door;
 pub mod orders;
 pub mod registry;

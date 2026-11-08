@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Proof and exploration stay inside B-04's budgets, one per rule and one per app, counted in cvc5's and
+# Z3's own resource units, proof-checker steps, explored states and bytes per explored state, and never by
+# a clock. The numbers must be what the one calibration in proofs/budget/calibration.txt allows, which comes
+# to under a second. A fixture app that needs twice its budget and a fixture rule that needs three times
+# its own, in an app that fits, are refused by name, stopped at the budget and not after a wait. A second
+# run asks no solver, a changed obligation goes to one, and the small checker runs in this process. Each
+# planted mutant comes back with its counterexample inside the same budgets, and the explorer must use
+# fewer instructions per generated state than Stateright on the same protocol. What waits on real apps,
+# it prints as not yet. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["B-04"]
+# route = "budget"
+set -uo pipefail
+tools="${TEMPER_V2_SOLVERS:-}"
+if [ -z "$tools" ]; then
+    echo "proof-budget: TEMPER_V2_SOLVERS does not say where the solver tools are" >&2
+    exit 2
+fi
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+scratch="$(mktemp -d)" || exit 2
+trap 'rm -rf "$scratch"' EXIT
+# Built from a copy, as checks/48-explorer-search builds it, and for the same reason.
+program="$scratch/program"
+mkdir -p "$program" || exit 2
+cp -r checks/explorer/Cargo.lock checks/explorer/src "$program" || exit 2
+sed "s|\.\./\.\./crates|$PWD/crates|" checks/explorer/Cargo.toml >"$program/Cargo.toml" || exit 2
+cargo build -q --release --offline --manifest-path "$program/Cargo.toml" || exit 2
+"$CARGO_TARGET_DIR/release/explorer-check" proof-budget "$tools" "$scratch"
