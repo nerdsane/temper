@@ -1,0 +1,28 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-CONFIRMED
+why: A run's sends leave when it commits, before its move is durable and before the ownership check.
+
+diff --git a/vendor/temperd/crates/execution/src/core.rs b/vendor/temperd/crates/execution/src/core.rs
+index d85cfc9..98fc96a 100644
+--- a/vendor/temperd/crates/execution/src/core.rs
++++ b/vendor/temperd/crates/execution/src/core.rs
+@@ -1245,12 +1245,18 @@ impl Execution {
+         }
+         let ticket = self.next_ticket;
+         self.next_ticket += 1;
++        for sent in sends {
++            self.out.push(Effect::Deliver {
++                from: actor.clone(),
++                message: sent,
++            });
++        }
+         s.tickets.insert(
+             ticket,
+             Ticket {
+                 message,
+                 outcome: Outcome::Ok(reply),
+-                sends,
++                sends: vec![],
+                 retire: retire.clone(),
+             },
+         );

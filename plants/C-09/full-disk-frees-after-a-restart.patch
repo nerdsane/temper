@@ -1,0 +1,15 @@
+check: full_disk_stays_full_through_a_restart
+why: A full disk gets its room back at the first write it refuses a rebooted process.
+
+diff --git a/crates/temper-sim/src/sustained.rs b/crates/temper-sim/src/sustained.rs
+index d8e4d6f..9e44692 100644
+--- a/crates/temper-sim/src/sustained.rs
++++ b/crates/temper-sim/src/sustained.rs
+@@ -271,6 +271,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+                 self.sustained.refused_writes += refused;
+                 if self.booted_full.contains(&node) {
+                     self.sustained.refused_after_boot += refused;
++                    self.full.insert(node, 0);
+                 }
+             }
+         }

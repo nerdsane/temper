@@ -1,0 +1,65 @@
+//! The seam between the actor machine and whatever hosts it.
+//!
+//! A machine runs one request or one due timer in one transaction. It sees only [`Txn`]. `Err` means
+//! it could not run, and nothing commits. Writes and timers take effect together, only on `Ok`. A
+//! reply leaves only once they are durable and the holder still owns the actor, and sends leave
+//! after that same check and may be lost, so a message that must arrive needs a row of its own. A
+//! machine keeps nothing that matters outside its rows, since a host may drop an instance and build
+//! another at any time.
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+pub mod scope;
+
+use alloc::{string::String, vec::Vec};
+
+/// Why a machine or its transaction could not go on. The run's changes roll back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MachineError(pub String);
+
+/// One row: its key and its value.
+pub type Row = (Vec<u8>, Vec<u8>);
+
+/// One transaction on one actor.
+pub trait Txn {
+    /// The wall clock in milliseconds, which may be skewed against other nodes'.
+    fn now(&self) -> u64;
+    /// The epoch this holder holds the actor under.
+    fn epoch(&self) -> u64;
+    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError>;
+    fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError>;
+    fn delete(&mut self, key: &[u8]) -> Result<(), MachineError>;
+    /// At most `most` rows under `prefix`, from `start` on, in key order, so a page costs what it
+    /// returns.
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError>;
+    /// A message to another actor, leaving with this transaction's changes or not at all.
+    fn send(&mut self, to: &str, id: u64, body: Vec<u8>);
+    /// Run `name` at `deadline_ms`, replacing any timer of that name. A failed run may retry
+    /// `retries` times.
+    fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError>;
+    fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError>;
+}
+
+/// A timer that has come due. It may come again after a crash, so a run must cope with a repeat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DueTimer {
+    pub name: String,
+    pub deadline_ms: u64,
+    /// How many runs of this setting have failed so far.
+    pub attempt: u32,
+    pub payload: Vec<u8>,
+}
+
+/// Decide and fold for one actor.
+pub trait ActorMachine {
+    /// Runs before this holder serves anything, with what a restore gave it.
+    fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
+        Ok(())
+    }
+    /// Run one request, and return the reply.
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;
+    /// Run one due timer.
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError>;
+}

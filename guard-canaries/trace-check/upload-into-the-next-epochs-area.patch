@@ -1,0 +1,16 @@
+check: every_protocol_step_is_judged
+must-say: trace check: SC-1
+why: A holder's file goes to the next epoch's area while it says its own.
+
+diff --git a/vendor/temperd/crates/storage/src/core.rs b/vendor/temperd/crates/storage/src/core.rs
+--- a/vendor/temperd/crates/storage/src/core.rs
++++ b/vendor/temperd/crates/storage/src/core.rs
+@@ -510,7 +510,7 @@ impl Storage {
+         let Some(s) = self.held(a) else { return };
+         let Some(file) = s.files.front() else { return };
+         let name = Name {
+-            epoch: a.epoch,
++            epoch: a.epoch + 1,
+             txid: file.txid,
+             snapshot: file.snapshot,
+         };

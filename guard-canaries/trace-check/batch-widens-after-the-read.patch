@@ -1,0 +1,23 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-RECHECK
+why: Replies whose files became durable after the read reached the store join its batch.
+
+diff --git a/vendor/temperd/crates/ownership/src/actor.rs b/vendor/temperd/crates/ownership/src/actor.rs
+--- a/vendor/temperd/crates/ownership/src/actor.rs
++++ b/vendor/temperd/crates/ownership/src/actor.rs
+@@ -331,6 +331,15 @@ impl Ownership {
+         match r.object::<Owner>() {
+             Ok(Some((actual, _))) if actual == expected => {
+                 a.checking = false;
++                let mut batch = batch;
++                if let Some(durable) = a.durable {
++                    while let Some(&(reply, txid)) = a.waiting.front()
++                        && txid <= durable
++                    {
++                        a.waiting.pop_front();
++                        batch.push(reply);
++                    }
++                }
+                 if batch.len() > 1 {
+                     self.hit(P::BatchReleased);
+                 }

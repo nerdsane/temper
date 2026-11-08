@@ -1,0 +1,14 @@
+check: 42-no-escapes
+why: a Verus trust escape, where only a macro's input holds it.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 23374ed..3627bd9 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -1,2 +1,6 @@
+ //! The one interpreter of the transition table, written once over a value trait.
+ #![no_std]
++macro_rules! ignore {
++    ($($tokens:tt)*) => {};
++}
++ignore!(Tracked::assume_new());

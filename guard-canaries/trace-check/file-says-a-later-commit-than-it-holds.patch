@@ -1,0 +1,16 @@
+check: every_protocol_step_is_judged
+must-say: trace check: stage
+why: The capturer says a file holds one commit more than its pages do, so a reply can be tied to a file without its commit.
+
+diff --git a/vendor/temperd/crates/storage/src/local.rs b/vendor/temperd/crates/storage/src/local.rs
+--- a/vendor/temperd/crates/storage/src/local.rs
++++ b/vendor/temperd/crates/storage/src/local.rs
+@@ -373,7 +373,7 @@ fn built(capture: &Capture) -> Built {
+     Built {
+         txid: file.txid,
+         snapshot: file.snapshot(),
+-        seq: capture.seq,
++        seq: capture.seq + 1,
+         checksum: checksum(&bytes),
+         bytes,
+     }
