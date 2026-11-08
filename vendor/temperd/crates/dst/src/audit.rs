@@ -121,9 +121,25 @@ pub struct Audit {
     /// The rules for durable timers, in `timers_audit.rs`.
     pub timers: super::timers_audit::TimerAudit,
     /// The cluster runs some other actor than the test actor. Its messages and rows say nothing
-    /// this audit can read, so it checks what holds for any actor: who may write which file, what
-    /// files rebuild to, one handler at a time on a node, tickets in order, the timer rules.
+    /// this audit can read, so it checks what holds for any actor: who may write which file, that
+    /// files rebuild to every row their owner had, one handler at a time on a node, tickets in order,
+    /// that a reply and its sends leave only after a passed check begun once it was durable, the timer
+    /// rules.
     pub(super) opaque: bool,
+    /// What such an actor's handlers left in the gate, by process and its name for the message.
+    opaque_replies: BTreeMap<(Process, u64), OpaqueReply>,
+    /// The hash of every row such an actor's owner held, at each commit.
+    rows_at: BTreeMap<Slot, BTreeMap<u64, u64>>,
+}
+
+/// A reply or an error of an actor this audit cannot read.
+#[derive(Clone, Debug)]
+struct OpaqueReply {
+    activation: Activation,
+    failed: bool,
+    /// The file that holds everything it read and wrote.
+    bound: Option<u64>,
+    released: bool,
 }
 impl Audit {
     pub(super) fn for_actor(opaque: bool) -> Self {
@@ -246,6 +262,7 @@ impl Audit {
     /// the state its text could reveal, so that is its view.
     pub(super) fn held_error(&mut self, a: &Activation, id: u64) -> Result<(), String> {
         if self.opaque {
+            self.opaque_held(a, id, true);
             return Ok(());
         }
         let local = self.locals.get(&(actor_prefix(&a.actor), a.epoch));
@@ -281,9 +298,24 @@ impl Audit {
         Ok(())
     }
     /// The executor told a caller how its message ended.
-    pub(super) fn outcome(&mut self, id: u64, outcome: &Outcome) -> Result<(), String> {
+    pub(super) fn outcome(
+        &mut self,
+        process: Process,
+        id: u64,
+        outcome: &Outcome,
+    ) -> Result<(), String> {
         if self.opaque {
-            return Ok(());
+            let reply = self.opaque_replies.get(&(process, id));
+            let left = |failed: bool| reply.is_some_and(|r| r.released && r.failed == failed);
+            return match outcome {
+                Outcome::Ok(_) if !left(false) => {
+                    self.reject(format!("message {id} got a reply that was never released"))
+                }
+                Outcome::HandlerError(_) if !left(true) => {
+                    self.reject(format!("message {id} got an error that was never released"))
+                }
+                _ => Ok(()),
+            };
         }
         let call = self.calls.get(&id).ok_or("replied to an unknown call")?;
         let released = call.returned.is_some();
@@ -337,6 +369,29 @@ impl Audit {
         }
         Ok(())
     }
+    /// A message a handler of an actor this audit cannot read sent left, with the message whose run
+    /// sent it, which is `None` for a timer's. It may leave only with a released success.
+    pub(super) fn delivered_opaque(
+        &mut self,
+        process: Process,
+        from: &str,
+        out: u64,
+        by: Option<Option<u64>>,
+    ) -> Result<(), String> {
+        let Some(by) = by else {
+            return self.reject(format!("{from} sent message {out}, which no handler sent"));
+        };
+        let released = |id: u64| {
+            let reply = self.opaque_replies.get(&(process, id));
+            reply.is_some_and(|r| r.released && !r.failed)
+        };
+        if by.is_some_and(|id| !released(id)) {
+            return self.reject(format!(
+                "message {out} left before its run's reply was released"
+            ));
+        }
+        Ok(())
+    }
     /// A node died. Every caller waiting on it sees its connection break.
     pub(super) fn node_died(&mut self, node: u64) {
         for call in self.calls.values_mut() {
@@ -378,6 +433,7 @@ impl Audit {
         }
         if self.opaque {
             self.commit_with_no_call(a, seq);
+            self.opaque_held(a, id, false);
             return Ok(());
         }
         let call = self.calls.get_mut(&id).ok_or("handled an unknown call")?;
@@ -402,6 +458,20 @@ impl Audit {
             ))?;
         }
         Ok(())
+    }
+    fn opaque_held(&mut self, a: &Activation, id: u64, failed: bool) {
+        let reply = OpaqueReply {
+            activation: a.clone(),
+            failed,
+            bound: None,
+            released: false,
+        };
+        self.opaque_replies.insert((a.holder, id), reply);
+    }
+    /// What every row of an actor this audit cannot read hashed to at this commit.
+    pub(super) fn owner_rows(&mut self, a: &Activation, seq: u64, rows: u64) {
+        let slot = (actor_prefix(&a.actor), a.epoch);
+        self.rows_at.entry(slot).or_default().insert(seq, rows);
     }
     /// A run with no caller committed. It leaves the log as it was.
     pub(super) fn commit_with_no_call(&mut self, a: &Activation, seq: u64) {
@@ -557,8 +627,12 @@ impl Audit {
         self.reported.insert((slot, txid), seq);
     }
     /// Storage says this reply's changes are all in files through `txid`.
-    pub(super) fn bound(&mut self, id: u64, txid: u64) -> Result<(), String> {
+    pub(super) fn bound(&mut self, a: &Activation, id: u64, txid: u64) -> Result<(), String> {
         if self.opaque {
+            let Some(reply) = self.opaque_replies.get_mut(&(a.holder, id)) else {
+                return self.reject(format!("bound {id}, which no handler left in the gate"));
+            };
+            reply.bound = Some(txid);
             return Ok(());
         }
         let call = self.calls.get_mut(&id).ok_or("bound an unknown call")?;
@@ -593,6 +667,15 @@ impl Audit {
                 state.log
             ))?;
         }
+        if self.opaque {
+            let rows = self.rows_at.get(&slot).and_then(|r| r.values().next_back());
+            if rows != Some(&state.rows) {
+                self.reject(format!(
+                    "the final snapshot's rows hash to {:x}, and its owner's to {rows:x?}",
+                    state.rows
+                ))?;
+            }
+        }
         self.finals.insert(slot, state);
         Ok(())
     }
@@ -603,19 +686,32 @@ impl Audit {
         if !key.ends_with("/owner.json") {
             return;
         }
-        let eligible = self
-            .calls
-            .iter()
-            .filter_map(|(&i, c)| {
-                let (a, view) = c.handled.as_ref()?;
-                let stored = self.history(a)?;
-                (a.holder == id.process
-                    && c.returned.is_none()
-                    && owner_key(&a.actor) == *key
-                    && stored.starts_with(view))
-                .then_some(i)
-            })
-            .collect();
+        let eligible = if self.opaque {
+            self.opaque_replies
+                .iter()
+                .filter(|((holder, _), reply)| {
+                    let a = &reply.activation;
+                    *holder == id.process
+                        && !reply.released
+                        && owner_key(&a.actor) == *key
+                        && self.stored_through(a, reply.bound)
+                })
+                .map(|((_, message), _)| *message)
+                .collect()
+        } else {
+            self.calls
+                .iter()
+                .filter_map(|(&i, c)| {
+                    let (a, view) = c.handled.as_ref()?;
+                    let stored = self.history(a)?;
+                    (a.holder == id.process
+                        && c.returned.is_none()
+                        && owner_key(&a.actor) == *key
+                        && stored.starts_with(view))
+                    .then_some(i)
+                })
+                .collect()
+        };
         self.checks.insert(
             id,
             Certificate {
@@ -623,6 +719,11 @@ impl Audit {
                 owner: None,
             },
         );
+    }
+    /// Every file of this activation through `txid` is in the bucket.
+    fn stored_through(&self, a: &Activation, txid: Option<u64>) -> bool {
+        let files = self.files.get(&(actor_prefix(&a.actor), a.epoch));
+        txid.is_some_and(|txid| (1..=txid).all(|t| files.is_some_and(|f| f.contains_key(&t))))
     }
     /// Returns whether this was a write to an epoch older than the latest claim.
     pub(super) fn applied(
@@ -757,6 +858,15 @@ impl Audit {
                 state.log
             ))?;
         }
+        if self.opaque {
+            let rows = self.rows_at.get(slot).and_then(|r| r.get(&seq));
+            if rows != Some(&state.rows) {
+                self.reject(format!(
+                    "TXID {txid}'s rows hash to {:x}, and its owner's to {rows:x?} at commit {seq}",
+                    state.rows
+                ))?;
+            }
+        }
         let reported = self.reported.get(&(slot.clone(), txid)).copied();
         if reported != Some(seq) {
             self.reject(format!(
@@ -780,9 +890,6 @@ impl Audit {
         check: RequestId,
         at: usize,
     ) -> Result<(), String> {
-        if self.opaque {
-            return Ok(());
-        }
         let owner = Owner {
             holder: Some(a.holder),
             epoch: a.epoch,
@@ -795,6 +902,17 @@ impl Audit {
             self.reject(format!(
                 "reply {id} not eligible at the start of its passing check"
             ))?;
+        }
+        if self.opaque {
+            let Some(reply) = self.opaque_replies.get_mut(&(a.holder, id)) else {
+                return self.reject(format!("released {id}, which no handler left in the gate"));
+            };
+            let misdirected = reply.activation != *a || reply.released;
+            reply.released = true;
+            if misdirected {
+                self.reject("misdirected or duplicate reply")?;
+            }
+            return Ok(());
         }
         let c = self.calls.get(&id).ok_or("unknown client reply")?;
         let (activation, view) = c.handled.as_ref().ok_or("reply before handling")?;

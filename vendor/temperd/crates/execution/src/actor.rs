@@ -114,6 +114,16 @@ impl Ctx {
     pub fn list(&mut self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.with(|txn| txn.list(prefix))
     }
+    /// At most `most` rows under `prefix`, from `start` on, in key order, so a page costs what it
+    /// returns.
+    pub fn list_page(
+        &mut self,
+        prefix: &[u8],
+        start: &[u8],
+        most: usize,
+    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        self.with(|txn| txn.list_page(prefix, start, most))
+    }
     /// Run `name` at `deadline_ms` on the wall clock, replacing any timer of that name. It
     /// takes effect only if this handler's other changes do. A failure may retry `retries` times.
     pub fn set_timer(

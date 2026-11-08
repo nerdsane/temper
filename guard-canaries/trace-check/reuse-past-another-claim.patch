@@ -1,0 +1,16 @@
+check: rare_steps_are_judged
+must-say: trace check: G-LOAD
+why: A node reopens its own copy after another has claimed the actor since, so it serves without that node's work.
+
+diff --git a/vendor/temperd/crates/storage/src/core.rs b/vendor/temperd/crates/storage/src/core.rs
+--- a/vendor/temperd/crates/storage/src/core.rs
++++ b/vendor/temperd/crates/storage/src/core.rs
+@@ -371,7 +371,7 @@ impl Storage {
+     fn activate(&mut self, now: Now, a: Activation) {
+         let marker = self.reuse.remove(&a.actor);
+         // Every claim raises the epoch by one, so a match means nobody claimed since.
+-        let reusable = marker.is_some_and(|e| e.checked_add(1) == Some(a.epoch));
++        let reusable = marker.is_some();
+         self.discard(&a.actor);
+         let stage = if reusable {
+             Stage::Installing

@@ -1,0 +1,16 @@
+check: planted_step_fails_the_run
+must-say: one answer is told twice: seed 0 went uncaught
+why: One answer may be told to any number of callers.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -948,7 +948,7 @@ impl Protocol {
+                 "node {node} told a caller {says:?}, and no answer that passed a check says so"
+             );
+         };
+-        told.remove(at);
++        let _ = at;
+         Ok(())
+     }
+ 

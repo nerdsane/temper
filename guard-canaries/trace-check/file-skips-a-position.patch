@@ -1,0 +1,17 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-POS
+why: A holder's change files skip a position, so a restore stops at the gap and answered moves are gone.
+
+diff --git a/vendor/temperd/crates/storage/src/core.rs b/vendor/temperd/crates/storage/src/core.rs
+index 122f652..f2ddb06 100644
+--- a/vendor/temperd/crates/storage/src/core.rs
++++ b/vendor/temperd/crates/storage/src/core.rs
+@@ -280,7 +280,7 @@ impl Storage {
+         let s = self.held(a)?;
+         let due = s.files_since_snapshot >= self.config.snapshot_files
+             || s.bytes_since_snapshot >= self.config.snapshot_bytes;
+-        Some((s.built_txid + 1, force_snapshot || due))
++        Some((s.built_txid + 2, force_snapshot || due))
+     }
+     /// Delay until the next timer. Sample the clock again after waking or resuming.
+     #[must_use]

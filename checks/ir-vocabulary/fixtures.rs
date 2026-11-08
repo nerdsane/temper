@@ -1,0 +1,2371 @@
+//! `checks/49-ir-vocabulary`, second half (S-IR-04, S-IR-06): the real loader checks and the real
+//! request check, run on fixture apps with no mock.
+//!
+//! One whole app that uses every kind must load, and then each way of breaking it must be refused for
+//! its own typed reason, so that a check switched off shows up here even when another would have caught
+//! the same bundle. Requests go through the real schema check the same way. The app stands in for what
+//! the Quint skin will lower, until the skin lands.
+//!
+//! The script builds this file against the real crates and runs it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::process::ExitCode;
+
+use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem, check_app};
+use temper_ir::errors::LimitReached;
+use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::converter::Converter;
+use temper_ir::kinds::door::{
+    Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder, Verifier,
+};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, UnaryOp};
+use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
+use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
+use temper_ir::kinds::policy::{
+    ActionRef, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+};
+use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::kinds::record::{AlternateId, Field, Record, Superstate};
+use temper_ir::kinds::rule::{HelperFact, ProofStep, Rule, RuleForm};
+use temper_ir::kinds::timer::{Timer, TimerWhen};
+use temper_ir::kinds::{App, BundleLimit, KINDS, Kind, Sentence};
+use temper_ir::limits::{Bytes, Count, DepthLeft, Milliseconds, RECURSION, Unit};
+use temper_ir::schema::{
+    InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerSource, ServerValues,
+};
+use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
+
+const CEILINGS: Ceilings = Ceilings {
+    destination_deadline: Milliseconds(30_000),
+};
+
+fn main() -> ExitCode {
+    let mut broken = Vec::new();
+    proof_methods(&mut broken);
+    whole_app_loads(&mut broken);
+    each_break_is_refused(&mut broken);
+    requests(&mut broken);
+    values(&mut broken);
+    if broken.is_empty() {
+        println!("ir-vocabulary: fixtures ok");
+        return ExitCode::SUCCESS;
+    }
+    for line in &broken {
+        println!("ir-vocabulary: {line}");
+    }
+    ExitCode::FAILURE
+}
+
+// ---- building fixtures ----
+
+fn name(text: &str) -> Name {
+    Name::parse(text).expect("a fixture's name is a name")
+}
+
+fn sentence(text: &str) -> Sentence {
+    Sentence(text.to_string())
+}
+
+fn sum(variants: &[&str]) -> Type {
+    Type::Sum(variants.iter().map(|variant| (name(variant), None)).collect())
+}
+
+fn int(value: i128) -> Value {
+    Value::Int(Int::from_i128(value))
+}
+
+fn number(value: i128) -> Expr {
+    Expr::Literal(int(value))
+}
+
+fn status(variant: &str) -> Expr {
+    Expr::Variant {
+        name: name(variant),
+        payload: None,
+    }
+}
+
+fn input(key: &str) -> Expr {
+    Expr::Input(name(key))
+}
+
+fn this_field(record: &str, field: &str) -> Expr {
+    Expr::Field {
+        of: Box::new(Expr::This),
+        record: name(record),
+        field: name(field),
+    }
+}
+
+fn binary(op: BinaryOp, one: Expr, two: Expr) -> Expr {
+    Expr::Binary(op, Box::new(one), Box::new(two))
+}
+
+fn set(field: &str, value: Expr) -> Effect {
+    Effect::Set {
+        on: Target::This,
+        field: name(field),
+        value,
+    }
+}
+
+fn field(field_name: &str, ty: Type) -> Field {
+    Field {
+        name: name(field_name),
+        ty,
+        index: false,
+        server_derived: false,
+        personal_to: None,
+        initial: None,
+    }
+}
+
+fn record(record_name: &str, statuses: &[&str], mut fields: Vec<Field>) -> Record {
+    fields.insert(0, field("status", sum(statuses)));
+    Record {
+        name: name(record_name),
+        fields,
+        status: name("status"),
+        superstates: Vec::new(),
+        alternate_ids: Vec::new(),
+        parent: None,
+    }
+}
+
+fn caller_key(key: &str, ty: Type) -> InputKey {
+    InputKey {
+        name: name(key),
+        ty,
+        source: InputSource::Caller,
+    }
+}
+
+fn server_key(key: &str, ty: Type, source: ServerSource) -> InputKey {
+    InputKey {
+        name: name(key),
+        ty,
+        source: InputSource::Server(source),
+    }
+}
+
+fn action(action_name: &str, on: &str, sources: Sources, keys: Vec<InputKey>) -> Action {
+    Action {
+        name: name(action_name),
+        record: name(on),
+        sources,
+        input: InputSchema { keys },
+        guard: Vec::new(),
+        effects: Vec::new(),
+        follow_ons: Vec::new(),
+        published: false,
+    }
+}
+
+fn from(statuses: &[&str]) -> Sources {
+    Sources::Statuses(statuses.iter().map(|status| name(status)).collect())
+}
+
+fn rule(rule_name: &str, form: RuleForm) -> Rule {
+    Rule {
+        name: name(rule_name),
+        sentence: sentence("It always holds."),
+        form,
+        helper_facts: Vec::new(),
+        proof_steps: Vec::new(),
+        leads_to_outline: Vec::new(),
+    }
+}
+
+fn endpoint() -> Endpoint {
+    Endpoint {
+        scheme: Scheme::Https,
+        host: "pay.example.com".to_string(),
+        port: 443,
+        path_prefix: "/v1/".to_string(),
+        honours_keys: true,
+        may_carry_personal_data: false,
+        keeps_keys_for: Some(Milliseconds(86_400_000)),
+        status_query: Some(StatusQuery {
+            path: "/v1/status".to_string(),
+        }),
+        at_most_once: false,
+        streamed: None,
+    }
+}
+
+fn destination(destination_name: &str, reach: Reach) -> Door {
+    Door::Destination(Destination {
+        name: name(destination_name),
+        deadline: Milliseconds(5_000),
+        reach,
+    })
+}
+
+/// One app that uses every kind, every mark and every follow-on, and must load.
+fn whole_app() -> App {
+    let mut order = record(
+        "Order",
+        &["Open", "Paid", "Closed"],
+        vec![
+            field("total", Type::Int),
+            field("code", Type::Text),
+            Field {
+                server_derived: true,
+                ..field("owner", Type::User)
+            },
+            Field {
+                personal_to: Some(name("owner")),
+                ..field("email", Type::Text)
+            },
+            Field {
+                initial: Some(Value::Text(String::new())),
+                ..field("summary", Type::Text)
+            },
+            field("customer", Type::Id(name("Customer"))),
+        ],
+    );
+    order.fields[1].index = true;
+    order.superstates = vec![Superstate {
+        name: name("Live"),
+        statuses: vec![name("Open"), name("Paid")],
+    }];
+    order.alternate_ids = vec![AlternateId {
+        name: name("by_code"),
+        fields: vec![name("code")],
+    }];
+    let customer = record("Customer", &["Active"], vec![field("nick", Type::Text)]);
+    let item = Record {
+        parent: Some(name("Order")),
+        ..record("Item", &["Held"], vec![field("quantity", Type::Int)])
+    };
+    let attachment = Record {
+        parent: Some(name("Order")),
+        ..record(
+            "Attachment",
+            &["Stored"],
+            vec![Field {
+                server_derived: true,
+                ..field("file", Type::Blob)
+            }],
+        )
+    };
+
+    let mut open_order = action(
+        "OpenOrder",
+        "Order",
+        Sources::Absent,
+        vec![
+            caller_key("total", Type::Int),
+            caller_key("code", Type::Text),
+            caller_key("email", Type::Text),
+            caller_key("customer", Type::Id(name("Customer"))),
+            caller_key("tags", Type::List(Box::new(Type::Text))),
+            server_key("at", Type::Time, ServerSource::CommitTime),
+            server_key("who", Type::Principal, ServerSource::Principal),
+            server_key("for_whom", Type::User, ServerSource::ActingFor),
+            server_key("rate", Type::Int, ServerSource::Spec(int(5))),
+        ],
+    );
+    open_order.guard = vec![Require {
+        condition: binary(BinaryOp::GreaterOrEqual, input("total"), number(0)),
+        sentence: sentence("A total is never below zero."),
+    }];
+    open_order.effects = vec![
+        set("status", status("Open")),
+        set("total", input("total")),
+        set("code", input("code")),
+        set("email", input("email")),
+        set("customer", input("customer")),
+        set(
+            "owner",
+            Expr::Unary(UnaryOp::PersonOf, Box::new(Expr::Context(Context::Principal))),
+        ),
+    ];
+
+    let mut pay = action("Pay", "Order", from(&["Open"]), vec![caller_key("amount", Type::Int)]);
+    pay.guard = vec![Require {
+        condition: binary(BinaryOp::Equal, input("amount"), this_field("Order", "total")),
+        sentence: sentence("The amount paid is the order's total."),
+    }];
+    pay.effects = vec![
+        set("status", status("Paid")),
+        set(
+            "summary",
+            Expr::Format {
+                template: "paid {}".to_string(),
+                values: vec![input("amount")],
+            },
+        ),
+    ];
+    let to_paid = OutcomePaths {
+        applied: Some(name("Settled")),
+        failed: Some(name("Settled")),
+        unknown: Some(name("Settled")),
+        refused: Some(name("Settled")),
+    };
+    pay.follow_ons = vec![
+        FollowOn::Intent {
+            action: name("Close"),
+            on: Target::This,
+            input: BTreeMap::new(),
+        },
+        FollowOn::Message {
+            action: name("Greet"),
+            to: this_field("Order", "customer"),
+            input: [(name("note"), Expr::Literal(Value::Text("thanks".to_string())))].into(),
+            paths: to_paid.clone(),
+        },
+        FollowOn::ToOtherApp(AppMessage {
+            alias: name("billing"),
+            action: name("Invoice"),
+            foreign_id: None,
+            input: [(name("amount"), input("amount"))].into(),
+            paths: to_paid.clone(),
+        }),
+        FollowOn::ArmTimer {
+            timer: name("reminder"),
+            input: BTreeMap::new(),
+        },
+        FollowOn::CancelTimer { timer: name("nightly") },
+        FollowOn::OutsideCall {
+            destination: name("payments"),
+            request: input("amount"),
+            paths: to_paid.clone(),
+        },
+        FollowOn::ModuleCall {
+            module: name("score"),
+            input: input("amount"),
+            paths: to_paid.clone(),
+        },
+        FollowOn::Grant(GrantChange {
+            gives: true,
+            holder: this_field("Order", "owner"),
+            what: Grantable::Group(GroupRef(name("staff"))),
+            scope: None,
+            expiry: Some(Expr::Context(Context::Now)),
+            budget: None,
+            paths: to_paid,
+        }),
+    ];
+
+    let mut close = action("Close", "Order", from(&["Paid"]), Vec::new());
+    close.effects = vec![set("status", status("Closed"))];
+    let settled = action("Settled", "Order", from(&["Paid"]), Vec::new());
+    let remind = action("Remind", "Order", from(&["Open", "Paid"]), Vec::new());
+
+    let mut add_item = action(
+        "AddItem",
+        "Order",
+        from(&["Open"]),
+        vec![caller_key("part", Type::Text), caller_key("quantity", Type::Int)],
+    );
+    add_item.effects = vec![Effect::Spawn {
+        record: name("Item"),
+        id: binary(BinaryOp::ChildId, Expr::This, input("part")),
+        fields: [(name("status"), status("Held")), (name("quantity"), input("quantity"))].into(),
+    }];
+    let mut change_item = action(
+        "ChangeItem",
+        "Order",
+        from(&["Open"]),
+        vec![caller_key("part", Type::Text), caller_key("quantity", Type::Int)],
+    );
+    change_item.effects = vec![Effect::Set {
+        on: Target::Child {
+            record: name("Item"),
+            id: binary(BinaryOp::ChildId, Expr::This, input("part")),
+        },
+        field: name("quantity"),
+        value: input("quantity"),
+    }];
+    let mut attach = action(
+        "Attach",
+        "Order",
+        from(&["Open"]),
+        vec![
+            caller_key("part", Type::Text),
+            server_key("file", Type::Blob, ServerSource::StoredBytes),
+        ],
+    );
+    attach.effects = vec![Effect::Spawn {
+        record: name("Attachment"),
+        id: binary(BinaryOp::ChildId, Expr::This, input("part")),
+        fields: [(name("status"), status("Stored")), (name("file"), input("file"))].into(),
+    }];
+    let mut greet = action(
+        "Greet",
+        "Customer",
+        from(&["Active"]),
+        vec![caller_key("note", Type::Text)],
+    );
+    greet.effects = vec![set("nick", input("note"))];
+    greet.published = true;
+
+    let all_totals = Expr::Bind {
+        op: BindOp::ForAll,
+        over: Box::new(Expr::Unary(UnaryOp::Keys, Box::new(Expr::Table(name("Order"))))),
+        bound: name("id"),
+        body: Box::new(binary(
+            BinaryOp::GreaterOrEqual,
+            Expr::Field {
+                of: Box::new(binary(
+                    BinaryOp::Get,
+                    Expr::Table(name("Order")),
+                    Expr::Bound(name("id")),
+                )),
+                record: name("Order"),
+                field: name("total"),
+            },
+            number(0),
+        )),
+    };
+    let mut cross = rule(
+        "totals_hold",
+        RuleForm::CrossRecord {
+            holds: all_totals.clone(),
+        },
+    );
+    cross.helper_facts = vec![HelperFact {
+        name: name("every_total"),
+        holds: all_totals.clone(),
+    }];
+    cross.proof_steps = vec![ProofStep {
+        claim: all_totals.clone(),
+        cites: vec![name("every_total"), name("total_not_below_zero")],
+    }];
+    let mut liveness = rule(
+        "paid_closes",
+        RuleForm::Liveness {
+            when: all_totals.clone(),
+            leads_to: all_totals.clone(),
+        },
+    );
+    liveness.leads_to_outline = vec![all_totals];
+
+    App {
+        records: vec![order, customer, item, attachment],
+        actions: vec![
+            open_order,
+            pay,
+            close,
+            settled,
+            remind,
+            add_item,
+            change_item,
+            attach,
+            greet,
+        ],
+        rules: vec![
+            rule(
+                "total_not_below_zero",
+                RuleForm::SingleRecord {
+                    record: name("Order"),
+                    holds: binary(BinaryOp::GreaterOrEqual, this_field("Order", "total"), number(0)),
+                },
+            ),
+            cross,
+            liveness,
+            rule(
+                "items_stay",
+                RuleForm::Step {
+                    record: name("Order"),
+                    holds: binary(
+                        BinaryOp::Equal,
+                        Expr::Table(name("Item")),
+                        Expr::NextTable(name("Item")),
+                    ),
+                },
+            ),
+        ],
+        timers: vec![
+            Timer {
+                name: name("reminder"),
+                record: name("Order"),
+                when: TimerWhen::Wait {
+                    after: Expr::Literal(Value::Milliseconds(Int::from_i128(1_000))),
+                },
+                fires: name("Remind"),
+            },
+            Timer {
+                name: name("nightly"),
+                record: name("Order"),
+                when: TimerWhen::Cron {
+                    schedule: "0 2 * * *".to_string(),
+                    zone: "UTC".to_string(),
+                },
+                fires: name("Remind"),
+            },
+        ],
+        imports: vec![Import {
+            alias: name("billing"),
+            app_id: OpaqueId::new("app-1".to_string()),
+            contract: PinnedContract {
+                inputs: vec![PublishedInput {
+                    action: name("Invoice"),
+                    keys: vec![PublishedKey {
+                        name: name("amount"),
+                        ty: Type::Int,
+                        personal: false,
+                    }],
+                }],
+            },
+        }],
+        doors: vec![
+            Door::Route(Route {
+                name: name("hook"),
+                path: "/hooks/pay".to_string(),
+                verifier: Verifier {
+                    name: name("signature"),
+                    key: name("hook_key"),
+                },
+                action: name("Pay"),
+            }),
+            Door::KeyHandle(KeyHandle {
+                name: name("hook_key"),
+                place: KeyPlace::Header("X-Signature".to_string()),
+            }),
+            destination("payments", Reach::Endpoint(endpoint())),
+            destination(
+                "mailer",
+                Reach::Endpoint(Endpoint {
+                    honours_keys: false,
+                    keeps_keys_for: None,
+                    at_most_once: true,
+                    ..endpoint()
+                }),
+            ),
+            destination(
+                "model",
+                Reach::Endpoint(Endpoint {
+                    streamed: Some(StreamDecoder::TextDeltasInServerSentEvents),
+                    ..endpoint()
+                }),
+            ),
+            destination(
+                "calendar",
+                Reach::ConnectionService {
+                    service: name("executor"),
+                    tool: name("send_invite"),
+                },
+            ),
+        ],
+        module_contracts: vec![
+            ModuleContract {
+                name: name("score"),
+                source_hash: vec![1, 2, 3],
+                form: ModuleForm::Pure,
+                input: Type::Int,
+                answer: Type::Int,
+                constraints: vec![Constraint {
+                    answer: name("answer"),
+                    holds: binary(BinaryOp::GreaterOrEqual, Expr::Bound(name("answer")), number(0)),
+                    must_never_fail: false,
+                }],
+            },
+            ModuleContract {
+                name: name("charge"),
+                source_hash: vec![4, 5, 6],
+                form: ModuleForm::Calling {
+                    destinations: vec![name("payments")],
+                },
+                input: Type::Int,
+                answer: Type::Int,
+                constraints: Vec::new(),
+            },
+        ],
+        converters: vec![Converter {
+            record: name("Order"),
+            from_version: vec![7],
+            fields: [(name("total"), this_field("Order", "amount_in_the_old_version"))].into(),
+        }],
+        policy: Policy {
+            groups: vec![name("staff")],
+            roles: vec![name("admin")],
+            statements: vec![
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Group(GroupRef(name("staff"))),
+                    what: What::Moves {
+                        record: RecordRef(name("Order")),
+                        actions: vec![ActionRef(name("Pay")), ActionRef(name("Close"))],
+                    },
+                    condition: Some(Expr::CausedBy(Cause::Request)),
+                },
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Role(RoleRef(name("admin"))),
+                    what: What::Reads {
+                        record: RecordRef(name("Order")),
+                        fields: ReadFields::All,
+                    },
+                    condition: None,
+                },
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(CallerKind::Person),
+                    what: What::Reads {
+                        record: RecordRef(name("Order")),
+                        fields: ReadFields::Only(vec![name("total")]),
+                    },
+                    condition: Some(binary(
+                        BinaryOp::Equal,
+                        Expr::Unary(UnaryOp::PersonOf, Box::new(Expr::Context(Context::Principal))),
+                        this_field("Order", "owner"),
+                    )),
+                },
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::ImportedApp(name("billing")),
+                    what: What::Moves {
+                        record: RecordRef(name("Customer")),
+                        actions: vec![ActionRef(name("Greet"))],
+                    },
+                    condition: None,
+                },
+            ],
+        },
+        limits: vec![
+            BundleLimit::ModuleFuel {
+                module: name("score"),
+                fuel: Count(1_000),
+            },
+            BundleLimit::ModuleMemory {
+                module: name("score"),
+                memory: Bytes(1_000),
+            },
+            BundleLimit::ModuleCalls {
+                module: name("charge"),
+                calls: Count(3),
+            },
+            BundleLimit::ChainBound { follow_ons: Count(10) },
+            BundleLimit::BlobSize {
+                record: name("Attachment"),
+                field: name("file"),
+                size: Bytes(1_000),
+            },
+        ],
+    }
+}
+
+fn the_record<'a>(app: &'a mut App, record_name: &str) -> &'a mut Record {
+    let wanted = name(record_name);
+    app.records
+        .iter_mut()
+        .find(|record| record.name == wanted)
+        .expect("the fixture declares this record")
+}
+
+fn the_field<'a>(app: &'a mut App, record_name: &str, field_name: &str) -> &'a mut Field {
+    let wanted = name(field_name);
+    the_record(app, record_name)
+        .fields
+        .iter_mut()
+        .find(|field| field.name == wanted)
+        .expect("the fixture declares this field")
+}
+
+fn the_action<'a>(app: &'a mut App, action_name: &str) -> &'a mut Action {
+    let wanted = name(action_name);
+    app.actions
+        .iter_mut()
+        .find(|action| action.name == wanted)
+        .expect("the fixture declares this action")
+}
+
+fn the_rule<'a>(app: &'a mut App, rule_name: &str) -> &'a mut Rule {
+    let wanted = name(rule_name);
+    app.rules
+        .iter_mut()
+        .find(|rule| rule.name == wanted)
+        .expect("the fixture declares this rule")
+}
+
+fn the_destination<'a>(app: &'a mut App, destination_name: &str) -> &'a mut Destination {
+    let wanted = name(destination_name);
+    app.doors
+        .iter_mut()
+        .find_map(|door| match door {
+            Door::Destination(destination) if destination.name == wanted => Some(destination),
+            _ => None,
+        })
+        .expect("the fixture declares this destination")
+}
+
+fn the_endpoint<'a>(app: &'a mut App, destination_name: &str) -> &'a mut Endpoint {
+    match &mut the_destination(app, destination_name).reach {
+        Reach::Endpoint(endpoint) => endpoint,
+        Reach::ConnectionService { .. } => unreachable!("the fixture's destination has an endpoint"),
+    }
+}
+
+fn the_contract<'a>(app: &'a mut App, contract_name: &str) -> &'a mut ModuleContract {
+    let wanted = name(contract_name);
+    app.module_contracts
+        .iter_mut()
+        .find(|contract| contract.name == wanted)
+        .expect("the fixture declares this contract")
+}
+
+fn nested_not(levels: usize) -> Expr {
+    let mut expr = Expr::Literal(Value::Bool(true));
+    for _ in 0..levels {
+        expr = Expr::Unary(UnaryOp::Not, Box::new(expr));
+    }
+    expr
+}
+
+fn levels_past_the_limit() -> usize {
+    usize::try_from(RECURSION.value().0).expect("the limit fits") + 2
+}
+
+fn too_deep() -> LimitReached {
+    let limit = RECURSION.value().0;
+    LimitReached {
+        resource: RECURSION.resource(),
+        unit: Unit::Levels,
+        limit,
+        amount: limit + 1,
+    }
+}
+
+// ---- the proof-method table ----
+
+/// SPEC's table, kind by kind (S-IR-04).
+fn proof_methods(broken: &mut Vec<String>) {
+    let table = [
+        (Kind::Record, "LoaderKindAndMarkChecks"),
+        (Kind::Action, "StepObligationsVacuityWitnessAndTemplate"),
+        (Kind::Rule, "ExploreThenCheckedProof"),
+        (Kind::Timer, "SeparateLaterMove"),
+        (Kind::Message, "SeparateLaterMoveAsDoor"),
+        (Kind::Door, "LoaderMarkChecksWithOutcomesAsInputs"),
+        (Kind::ModuleContract, "VerusAgainstGeneratedSpecification"),
+        (Kind::Converter, "ObligationOverOldAndNewIrAndStepRun"),
+        (Kind::Policy, "CedarDifferentialAndRaisingProof"),
+        (Kind::PrincipalAndCause, "StepTypesOnlyTheKernelBuilds"),
+    ];
+    let listed: BTreeSet<Kind> = KINDS.into_iter().collect();
+    if listed.len() != table.len() || KINDS.len() != table.len() {
+        broken.push(format!(
+            "KINDS lists {} kinds, and SPEC has {}",
+            KINDS.len(),
+            table.len()
+        ));
+    }
+    for (kind, method) in table {
+        if !listed.contains(&kind) {
+            broken.push(format!("KINDS leaves out {kind:?}, so the loader never reads it"));
+        }
+        let stated = format!("{:?}", kind.proof_method());
+        if stated != method {
+            broken.push(format!(
+                "{kind:?} states the proof method {stated}, and SPEC gives {method}"
+            ));
+        }
+    }
+}
+
+// ---- the loader ----
+
+fn whole_app_loads(broken: &mut Vec<String>) {
+    let app = whole_app();
+    if let Err(refusal) = check_app(&app, &CEILINGS) {
+        broken.push(format!("a whole, sound app was refused: {refusal:?}"));
+    }
+    let wanted: Vec<Name> = vec![name("Closed")];
+    let order = app.record(&name("Order")).expect("the fixture declares Order");
+    if app.final_statuses(order).into_iter().cloned().collect::<Vec<_>>() != wanted {
+        broken.push("Closed is the one status no action leaves, and the IR says otherwise".to_string());
+    }
+    if !endpoint_of(&app, "mailer").may_repeat() || endpoint_of(&app, "payments").may_repeat() {
+        broken.push("\"may repeat\" must be exactly the destinations that do not honour keys".to_string());
+    }
+}
+
+fn endpoint_of<'a>(app: &'a App, destination_name: &str) -> &'a Endpoint {
+    match app.door(&name(destination_name)) {
+        Some(Door::Destination(Destination {
+            reach: Reach::Endpoint(endpoint),
+            ..
+        })) => endpoint,
+        _ => unreachable!("the fixture's destination has an endpoint"),
+    }
+}
+
+/// One way to break the whole app, and the refusal it must get.
+struct Break {
+    what: &'static str,
+    change: fn(&mut App),
+    kind: Kind,
+    problem: Problem,
+}
+
+fn breaks() -> Vec<Break> {
+    let mut all = record_breaks();
+    all.extend(action_breaks());
+    all.extend(rule_breaks());
+    all.extend(other_kind_breaks());
+    all
+}
+
+fn record_breaks() -> Vec<Break> {
+    vec![
+        Break {
+            what: "two record types with one name",
+            change: |app| {
+                let again = app.records[0].clone();
+                app.records.push(again);
+            },
+            kind: Kind::Record,
+            problem: Problem::Repeated(name("Order")),
+        },
+        Break {
+            what: "two fields with one name",
+            change: |app| the_record(app, "Order").fields.push(field("total", Type::Int)),
+            kind: Kind::Record,
+            problem: Problem::Repeated(name("total")),
+        },
+        Break {
+            what: "a field that takes the created time's name",
+            change: |app| {
+                the_record(app, "Order").fields.push(Field {
+                    initial: Some(int(0)),
+                    ..field("created", Type::Int)
+                });
+            },
+            kind: Kind::Record,
+            problem: Problem::FieldTakesStampName(name("created")),
+        },
+        Break {
+            what: "a field that takes the updated time's name",
+            change: |app| {
+                the_record(app, "Order").fields.push(Field {
+                    initial: Some(int(0)),
+                    ..field("updated", Type::Int)
+                });
+            },
+            kind: Kind::Record,
+            problem: Problem::FieldTakesStampName(name("updated")),
+        },
+        Break {
+            what: "a status mark naming no field",
+            change: |app| the_record(app, "Order").status = name("state"),
+            kind: Kind::Record,
+            problem: Problem::Undeclared(name("state")),
+        },
+        Break {
+            what: "a status field that is no sum",
+            change: |app| the_record(app, "Order").status = name("total"),
+            kind: Kind::Record,
+            problem: Problem::StatusNotPayloadFree(name("total")),
+        },
+        Break {
+            what: "a status variant with a payload",
+            change: |app| {
+                let mut variants: BTreeMap<Name, Option<Type>> = BTreeMap::new();
+                variants.insert(name("Open"), Some(Type::Int));
+                the_field(app, "Order", "status").ty = Type::Sum(variants);
+            },
+            kind: Kind::Record,
+            problem: Problem::StatusNotPayloadFree(name("status")),
+        },
+        Break {
+            what: "a sum with no status at all",
+            change: |app| the_field(app, "Order", "status").ty = Type::Sum(BTreeMap::new()),
+            kind: Kind::Record,
+            problem: Problem::StatusNotPayloadFree(name("status")),
+        },
+        Break {
+            what: "a personal field whose owner is undeclared",
+            change: |app| the_field(app, "Order", "email").personal_to = Some(name("nobody")),
+            kind: Kind::Record,
+            problem: Problem::Undeclared(name("nobody")),
+        },
+        Break {
+            what: "a personal field whose owner is not a user field",
+            change: |app| the_field(app, "Order", "email").personal_to = Some(name("code")),
+            kind: Kind::Record,
+            problem: Problem::PersonalOwnerNotAUser(name("code")),
+        },
+        Break {
+            what: "a reference to an undeclared record type",
+            change: |app| the_field(app, "Order", "customer").ty = Type::Id(name("Ghost")),
+            kind: Kind::Record,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a reference inside a list to an undeclared record type",
+            change: |app| {
+                the_field(app, "Order", "customer").ty = Type::List(Box::new(Type::Id(name("Ghost"))));
+            },
+            kind: Kind::Record,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a foreign id under no import",
+            change: |app| the_field(app, "Order", "customer").ty = Type::ForeignId(name("nowhere")),
+            kind: Kind::Record,
+            problem: Problem::Undeclared(name("nowhere")),
+        },
+        Break {
+            what: "an initial value of another type",
+            change: |app| the_field(app, "Order", "summary").initial = Some(int(1)),
+            kind: Kind::Record,
+            problem: Problem::InitialNotOfItsType(name("summary")),
+        },
+        Break {
+            what: "a superstate of an undeclared status",
+            change: |app| the_record(app, "Order").superstates[0].statuses.push(name("Lost")),
+            kind: Kind::Record,
+            problem: Problem::Undeclared(name("Lost")),
+        },
+        Break {
+            what: "an alternate id with no field",
+            change: |app| the_record(app, "Order").alternate_ids[0].fields.clear(),
+            kind: Kind::Record,
+            problem: Problem::EmptyAlternateId(name("by_code")),
+        },
+        Break {
+            what: "an alternate id on an undeclared field",
+            change: |app| the_record(app, "Order").alternate_ids[0].fields.push(name("nope")),
+            kind: Kind::Record,
+            problem: Problem::Undeclared(name("nope")),
+        },
+        Break {
+            what: "a child of an undeclared parent",
+            change: |app| the_record(app, "Item").parent = Some(name("Ghost")),
+            kind: Kind::Record,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a type that owns itself",
+            change: |app| the_record(app, "Order").parent = Some(name("Order")),
+            kind: Kind::Record,
+            problem: Problem::OwnershipCycle(name("Order")),
+        },
+        Break {
+            what: "two types that own each other",
+            change: |app| the_record(app, "Order").parent = Some(name("Item")),
+            kind: Kind::Record,
+            problem: Problem::OwnershipCycle(name("Order")),
+        },
+        Break {
+            what: "a size budget on a field that holds no blob",
+            change: |app| {
+                app.limits.push(BundleLimit::BlobSize {
+                    record: name("Order"),
+                    field: name("total"),
+                    size: Bytes(1),
+                });
+            },
+            kind: Kind::Record,
+            problem: Problem::SizeBudgetOnNonBlob(name("total")),
+        },
+    ]
+}
+
+fn action_breaks() -> Vec<Break> {
+    vec![
+        Break {
+            what: "two actions with one name",
+            change: |app| {
+                let again = app.actions[0].clone();
+                app.actions.push(again);
+            },
+            kind: Kind::Action,
+            problem: Problem::Repeated(name("OpenOrder")),
+        },
+        Break {
+            what: "an action on an undeclared record type",
+            change: |app| the_action(app, "Remind").record = name("Ghost"),
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a source status its record does not declare",
+            change: |app| the_action(app, "Pay").sources = from(&["Lost"]),
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("Lost")),
+        },
+        Break {
+            what: "an action on an existing record with no source status",
+            change: |app| the_action(app, "Pay").sources = Sources::Statuses(Vec::new()),
+            kind: Kind::Action,
+            problem: Problem::NoSourceStatus,
+        },
+        Break {
+            what: "a schema that declares one key twice",
+            change: |app| the_action(app, "Pay").input.keys.push(caller_key("amount", Type::Int)),
+            kind: Kind::Action,
+            problem: Problem::Repeated(name("amount")),
+        },
+        Break {
+            what: "a key whose type names an undeclared record",
+            change: |app| {
+                the_action(app, "Remind").input.keys.push(server_key(
+                    "ghost",
+                    Type::Id(name("Ghost")),
+                    ServerSource::StoredBytes,
+                ));
+            },
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a key a caller gives that holds a blob's hash and size",
+            change: |app| {
+                the_action(app, "AddItem")
+                    .input
+                    .keys
+                    .push(caller_key("upload", Type::Blob));
+            },
+            kind: Kind::Action,
+            problem: Problem::CallerKeyHoldsServerValue(name("upload")),
+        },
+        Break {
+            what: "a key a caller gives that holds a principal, deep in a record",
+            change: |app| {
+                let shape = [(name("who"), Type::List(Box::new(Type::Principal)))].into();
+                the_action(app, "AddItem")
+                    .input
+                    .keys
+                    .push(caller_key("claim", Type::Record(shape)));
+            },
+            kind: Kind::Action,
+            problem: Problem::CallerKeyHoldsServerValue(name("claim")),
+        },
+        Break {
+            what: "a key a caller gives with a server-derived field's name",
+            change: |app| {
+                the_action(app, "AddItem")
+                    .input
+                    .keys
+                    .push(caller_key("owner", Type::User))
+            },
+            kind: Kind::Action,
+            problem: Problem::CallerKeyNamesServerField(name("owner")),
+        },
+        Break {
+            what: "the commit's time as a key of another type",
+            change: |app| {
+                the_action(app, "Remind")
+                    .input
+                    .keys
+                    .push(server_key("at", Type::Int, ServerSource::CommitTime));
+            },
+            kind: Kind::Action,
+            problem: Problem::ServerSourceNotOfItsType(name("at")),
+        },
+        Break {
+            what: "the principal as a key of another type",
+            change: |app| {
+                the_action(app, "Remind")
+                    .input
+                    .keys
+                    .push(server_key("who", Type::Text, ServerSource::Principal));
+            },
+            kind: Kind::Action,
+            problem: Problem::ServerSourceNotOfItsType(name("who")),
+        },
+        Break {
+            what: "a spec-given key whose value is of another type",
+            change: |app| {
+                the_action(app, "Remind")
+                    .input
+                    .keys
+                    .push(server_key("rate", Type::Text, ServerSource::Spec(int(5))));
+            },
+            kind: Kind::Action,
+            problem: Problem::ServerSourceNotOfItsType(name("rate")),
+        },
+        Break {
+            what: "a guard with no sentence",
+            change: |app| the_action(app, "Pay").guard[0].sentence = sentence("  "),
+            kind: Kind::Action,
+            problem: Problem::NoSentence,
+        },
+        Break {
+            what: "a guard that reads another actor's table",
+            change: |app| the_action(app, "Pay").guard[0].condition = Expr::Table(name("Customer")),
+            kind: Kind::Action,
+            problem: Problem::OutsideItsActor(name("Customer")),
+        },
+        Break {
+            what: "an effect that reads another actor's table",
+            change: |app| {
+                the_action(app, "Pay")
+                    .effects
+                    .push(set("total", Expr::Table(name("Customer"))))
+            },
+            kind: Kind::Action,
+            problem: Problem::OutsideItsActor(name("Customer")),
+        },
+        Break {
+            what: "a guard that reads an undeclared table",
+            change: |app| the_action(app, "Pay").guard[0].condition = Expr::Table(name("Ghost")),
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "an effect that reads the records after the move, as a sequential order would",
+            change: |app| {
+                the_action(app, "Pay")
+                    .effects
+                    .push(set("total", Expr::NextTable(name("Order"))))
+            },
+            kind: Kind::Action,
+            problem: Problem::NextStateOutsideAStepRule(name("Order")),
+        },
+        Break {
+            what: "a guard that reads the records after the move",
+            change: |app| the_action(app, "Pay").guard[0].condition = Expr::NextTable(name("Order")),
+            kind: Kind::Action,
+            problem: Problem::NextStateOutsideAStepRule(name("Order")),
+        },
+        Break {
+            what: "a first move that reads the record it creates",
+            change: |app| the_action(app, "OpenOrder").guard[0].condition = this_field("Order", "total"),
+            kind: Kind::Action,
+            problem: Problem::NoRecordHere,
+        },
+        Break {
+            what: "a guard that reads an undeclared key",
+            change: |app| the_action(app, "Pay").guard[0].condition = input("surprise"),
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("surprise")),
+        },
+        Break {
+            what: "a guard that reads an undeclared field",
+            change: |app| the_action(app, "Pay").guard[0].condition = this_field("Order", "surprise"),
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("surprise")),
+        },
+        Break {
+            what: "a name no binder holds",
+            change: |app| the_action(app, "Pay").guard[0].condition = Expr::Bound(name("loose")),
+            kind: Kind::Action,
+            problem: Problem::Unbound(name("loose")),
+        },
+        Break {
+            what: "a guard nested past the limit",
+            change: |app| the_action(app, "Pay").guard[0].condition = nested_not(levels_past_the_limit()),
+            kind: Kind::Action,
+            problem: Problem::Limit(too_deep()),
+        },
+        Break {
+            what: "an effect on an undeclared field",
+            change: |app| the_action(app, "Pay").effects.push(set("surprise", number(1))),
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("surprise")),
+        },
+        Break {
+            what: "an effect on the created time, which no effect may set",
+            change: |app| the_action(app, "Pay").effects.push(set("created", number(1))),
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("created")),
+        },
+        Break {
+            what: "two effects on one field",
+            change: |app| the_action(app, "Pay").effects.push(set("status", status("Closed"))),
+            kind: Kind::Action,
+            problem: Problem::Repeated(name("status")),
+        },
+        Break {
+            what: "a server-derived field set from a key a caller gives",
+            change: |app| {
+                let action = the_action(app, "AddItem");
+                action.input.keys.push(caller_key("new_owner", Type::User));
+                action.effects.push(set("owner", input("new_owner")));
+            },
+            kind: Kind::Action,
+            problem: Problem::ServerFieldFromCaller(name("owner")),
+        },
+        Break {
+            what: "a server-derived field set from a field a caller's key reached",
+            change: |app| {
+                the_action(app, "Pay")
+                    .effects
+                    .push(set("owner", this_field("Order", "code")))
+            },
+            kind: Kind::Action,
+            problem: Problem::ServerFieldFromCaller(name("owner")),
+        },
+        Break {
+            what: "a server-derived field spawned from a key a caller gives",
+            change: |app| {
+                let action = the_action(app, "Attach");
+                action.input.keys.push(caller_key("claimed", Type::Text));
+                let Effect::Spawn { fields, .. } = &mut action.effects[0] else {
+                    unreachable!("the fixture's effect is a spawn")
+                };
+                fields.insert(name("file"), input("claimed"));
+            },
+            kind: Kind::Action,
+            problem: Problem::ServerFieldFromCaller(name("file")),
+        },
+        Break {
+            what: "a first move that leaves a field with no value",
+            change: |app| {
+                the_action(app, "OpenOrder")
+                    .effects
+                    .retain(|effect| !matches!(effect, Effect::Set { field, .. } if *field == name("code")));
+            },
+            kind: Kind::Action,
+            problem: Problem::FieldLeftUnset(name("code")),
+        },
+        Break {
+            what: "a spawn that leaves a field with no value",
+            change: |app| {
+                let Effect::Spawn { fields, .. } = &mut the_action(app, "AddItem").effects[0] else {
+                    unreachable!("the fixture's effect is a spawn")
+                };
+                fields.remove(&name("quantity"));
+            },
+            kind: Kind::Action,
+            problem: Problem::FieldLeftUnset(name("quantity")),
+        },
+        Break {
+            what: "a spawn of a type outside the entity group",
+            change: |app| {
+                let Effect::Spawn { record, .. } = &mut the_action(app, "AddItem").effects[0] else {
+                    unreachable!("the fixture's effect is a spawn")
+                };
+                *record = name("Customer");
+            },
+            kind: Kind::Action,
+            problem: Problem::SpawnsNonChild(name("Customer")),
+        },
+        Break {
+            what: "an effect on a child of another entity group",
+            change: |app| {
+                let child = Target::Child {
+                    record: name("Customer"),
+                    id: input("part"),
+                };
+                let Effect::Set { on, .. } = &mut the_action(app, "ChangeItem").effects[0] else {
+                    unreachable!("the fixture's effect sets a field")
+                };
+                *on = child;
+            },
+            kind: Kind::Action,
+            problem: Problem::OutsideItsActor(name("Customer")),
+        },
+        Break {
+            what: "an intent to an action of another actor",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Intent {
+                    action: name("Greet"),
+                    on: Target::This,
+                    input: [(name("note"), number(1))].into(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::OutsideItsActor(name("Greet")),
+        },
+        Break {
+            what: "an intent on one record to an action of another type",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Intent {
+                    action: name("Remind"),
+                    on: Target::Child {
+                        record: name("Item"),
+                        id: number(1),
+                    },
+                    input: BTreeMap::new(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::ActionOfAnotherRecord(name("Remind")),
+        },
+        Break {
+            what: "a message that gives a key its target does not declare",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    action: name("Greet"),
+                    to: this_field("Order", "customer"),
+                    input: [(name("note"), number(1)), (name("extra"), number(1))].into(),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("extra")),
+        },
+        Break {
+            what: "a message that gives a server-derived key",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    action: name("Attach"),
+                    to: this_field("Order", "customer"),
+                    input: [(name("file"), number(1))].into(),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::FollowOnGivesServerKey(name("file")),
+        },
+        Break {
+            what: "a message that leaves out a key its target needs",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    action: name("Greet"),
+                    to: this_field("Order", "customer"),
+                    input: BTreeMap::new(),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::FollowOnLeavesKeyOut(name("note")),
+        },
+        Break {
+            what: "a message to an undeclared action",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    action: name("Ghost"),
+                    to: this_field("Order", "customer"),
+                    input: BTreeMap::new(),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "an outcome that goes on to another actor's action",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::OutsideCall {
+                    destination: name("payments"),
+                    request: number(1),
+                    paths: OutcomePaths {
+                        failed: Some(name("Greet")),
+                        ..OutcomePaths::default()
+                    },
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::OutsideItsActor(name("Greet")),
+        },
+        Break {
+            what: "a call to an undeclared destination",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::OutsideCall {
+                    destination: name("anywhere"),
+                    request: number(1),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("anywhere")),
+        },
+        Break {
+            what: "a call to something that is no destination",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::OutsideCall {
+                    destination: name("hook_key"),
+                    request: number(1),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::WrongKindOfDoor(name("hook_key")),
+        },
+        Break {
+            what: "a call of an undeclared module",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::ModuleCall {
+                    module: name("ghost"),
+                    input: number(1),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "arming an undeclared timer",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::ArmTimer {
+                    timer: name("ghost"),
+                    input: BTreeMap::new(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "cancelling an undeclared timer",
+            change: |app| {
+                the_action(app, "Close")
+                    .follow_ons
+                    .push(FollowOn::CancelTimer { timer: name("ghost") });
+            },
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "a grant of an undeclared group",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Grant(GrantChange {
+                    gives: true,
+                    holder: this_field("Order", "owner"),
+                    what: Grantable::Group(GroupRef(name("ghosts"))),
+                    scope: None,
+                    expiry: None,
+                    budget: None,
+                    paths: OutcomePaths::default(),
+                }));
+            },
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("ghosts")),
+        },
+        Break {
+            what: "a follow-on input that reads another actor's table",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::OutsideCall {
+                    destination: name("payments"),
+                    request: Expr::Table(name("Customer")),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::OutsideItsActor(name("Customer")),
+        },
+    ]
+}
+
+fn rule_breaks() -> Vec<Break> {
+    vec![
+        Break {
+            what: "two rules with one name",
+            change: |app| {
+                let again = app.rules[0].clone();
+                app.rules.push(again);
+            },
+            kind: Kind::Rule,
+            problem: Problem::Repeated(name("total_not_below_zero")),
+        },
+        Break {
+            what: "a rule with no sentence",
+            change: |app| the_rule(app, "paid_closes").sentence = sentence(""),
+            kind: Kind::Rule,
+            problem: Problem::NoSentence,
+        },
+        Break {
+            what: "a single-record rule that reads a table",
+            change: |app| {
+                the_rule(app, "total_not_below_zero").form = RuleForm::SingleRecord {
+                    record: name("Order"),
+                    holds: Expr::Table(name("Order")),
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::OutsideItsActor(name("Order")),
+        },
+        Break {
+            what: "a cross-record rule with no one record to read",
+            change: |app| {
+                the_rule(app, "totals_hold").form = RuleForm::CrossRecord {
+                    holds: this_field("Order", "total"),
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::NoRecordHere,
+        },
+        Break {
+            what: "a step rule that reads another actor",
+            change: |app| {
+                the_rule(app, "items_stay").form = RuleForm::Step {
+                    record: name("Order"),
+                    holds: Expr::NextTable(name("Customer")),
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::OutsideItsActor(name("Customer")),
+        },
+        Break {
+            what: "a safety rule that reads the records after a move",
+            change: |app| {
+                the_rule(app, "totals_hold").form = RuleForm::CrossRecord {
+                    holds: Expr::NextTable(name("Order")),
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::NextStateOutsideAStepRule(name("Order")),
+        },
+        Break {
+            what: "a rule on an undeclared record type",
+            change: |app| {
+                the_rule(app, "total_not_below_zero").form = RuleForm::SingleRecord {
+                    record: name("Ghost"),
+                    holds: number(1),
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a rule that reads what the kernel hands a move",
+            change: |app| {
+                the_rule(app, "totals_hold").form = RuleForm::CrossRecord {
+                    holds: Expr::Context(Context::Now),
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::ContextOutsideAMove,
+        },
+        Break {
+            what: "a rule that calls the format function",
+            change: |app| {
+                the_rule(app, "total_not_below_zero").form = RuleForm::SingleRecord {
+                    record: name("Order"),
+                    holds: binary(
+                        BinaryOp::Equal,
+                        Expr::Format {
+                            template: "{}".to_string(),
+                            values: vec![this_field("Order", "total")],
+                        },
+                        Expr::Literal(Value::Text("1".to_string())),
+                    ),
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::RuleReadsFormatText,
+        },
+        Break {
+            what: "a rule that reads a field the format function wrote",
+            change: |app| {
+                the_rule(app, "total_not_below_zero").form = RuleForm::SingleRecord {
+                    record: name("Order"),
+                    holds: binary(
+                        BinaryOp::Equal,
+                        this_field("Order", "summary"),
+                        Expr::Literal(Value::Text("paid 1".to_string())),
+                    ),
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::RuleReadsFormatText,
+        },
+        Break {
+            what: "a rule that reads format's text copied through a message and two fields",
+            change: |app| {
+                the_action(app, "Pay").follow_ons.push(FollowOn::Message {
+                    action: name("Greet"),
+                    to: this_field("Order", "customer"),
+                    input: [(name("note"), this_field("Order", "summary"))].into(),
+                    paths: OutcomePaths::default(),
+                });
+                the_rule(app, "total_not_below_zero").form = RuleForm::SingleRecord {
+                    record: name("Customer"),
+                    holds: this_field("Customer", "nick"),
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::RuleReadsFormatText,
+        },
+        Break {
+            what: "a helper fact that reads format's text",
+            change: |app| {
+                the_rule(app, "totals_hold").helper_facts.push(HelperFact {
+                    name: name("fact"),
+                    holds: Expr::Format {
+                        template: "{}".to_string(),
+                        values: Vec::new(),
+                    },
+                });
+            },
+            kind: Kind::Rule,
+            problem: Problem::RuleReadsFormatText,
+        },
+        Break {
+            what: "an outline on a rule that is no liveness rule",
+            change: |app| the_rule(app, "totals_hold").leads_to_outline.push(number(1)),
+            kind: Kind::Rule,
+            problem: Problem::OutlineOutsideLiveness,
+        },
+        Break {
+            what: "a proof step that cites what no one declared",
+            change: |app| the_rule(app, "totals_hold").proof_steps[0].cites.push(name("hearsay")),
+            kind: Kind::Rule,
+            problem: Problem::Undeclared(name("hearsay")),
+        },
+    ]
+}
+
+fn other_kind_breaks() -> Vec<Break> {
+    vec![
+        // Timer
+        Break {
+            what: "a timer that fires an undeclared action",
+            change: |app| app.timers[1].fires = name("Ghost"),
+            kind: Kind::Timer,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a timer that fires another actor's action",
+            change: |app| app.timers[1].fires = name("Greet"),
+            kind: Kind::Timer,
+            problem: Problem::OutsideItsActor(name("Greet")),
+        },
+        Break {
+            what: "a wait that reads another actor's table",
+            change: |app| {
+                app.timers[0].when = TimerWhen::Wait {
+                    after: Expr::Table(name("Customer")),
+                };
+            },
+            kind: Kind::Timer,
+            problem: Problem::OutsideItsActor(name("Customer")),
+        },
+        Break {
+            what: "two timers with one name",
+            change: |app| {
+                let again = app.timers[0].clone();
+                app.timers.push(again);
+            },
+            kind: Kind::Timer,
+            problem: Problem::Repeated(name("reminder")),
+        },
+        // Message to another app
+        Break {
+            what: "a send under no import",
+            change: |app| {
+                let FollowOn::ToOtherApp(message) = &mut the_action(app, "Pay").follow_ons[2] else {
+                    unreachable!("the fixture's third follow-on is a send")
+                };
+                message.alias = name("nowhere");
+            },
+            kind: Kind::Message,
+            problem: Problem::Undeclared(name("nowhere")),
+        },
+        Break {
+            what: "a send of an action the pinned contract does not publish",
+            change: |app| {
+                let FollowOn::ToOtherApp(message) = &mut the_action(app, "Pay").follow_ons[2] else {
+                    unreachable!("the fixture's third follow-on is a send")
+                };
+                message.action = name("Refund");
+            },
+            kind: Kind::Message,
+            problem: Problem::Undeclared(name("Refund")),
+        },
+        Break {
+            what: "a send with a key the pinned contract does not have",
+            change: |app| {
+                let FollowOn::ToOtherApp(message) = &mut the_action(app, "Pay").follow_ons[2] else {
+                    unreachable!("the fixture's third follow-on is a send")
+                };
+                message.input.insert(name("extra"), number(1));
+            },
+            kind: Kind::Message,
+            problem: Problem::Undeclared(name("extra")),
+        },
+        Break {
+            what: "a send that leaves out a key of the pinned contract",
+            change: |app| {
+                let FollowOn::ToOtherApp(message) = &mut the_action(app, "Pay").follow_ons[2] else {
+                    unreachable!("the fixture's third follow-on is a send")
+                };
+                message.input.clear();
+            },
+            kind: Kind::Message,
+            problem: Problem::FollowOnLeavesKeyOut(name("amount")),
+        },
+        Break {
+            what: "two imports under one alias",
+            change: |app| {
+                let again = app.imports[0].clone();
+                app.imports.push(again);
+            },
+            kind: Kind::Message,
+            problem: Problem::Repeated(name("billing")),
+        },
+        // Door
+        Break {
+            what: "two doors with one name",
+            change: |app| {
+                let again = app.doors[0].clone();
+                app.doors.push(again);
+            },
+            kind: Kind::Door,
+            problem: Problem::Repeated(name("hook")),
+        },
+        Break {
+            what: "a route that runs an undeclared action",
+            change: |app| {
+                let Door::Route(route) = &mut app.doors[0] else {
+                    unreachable!("the fixture's first door is a route")
+                };
+                route.action = name("Ghost");
+            },
+            kind: Kind::Door,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a verifier with an undeclared key handle",
+            change: |app| {
+                let Door::Route(route) = &mut app.doors[0] else {
+                    unreachable!("the fixture's first door is a route")
+                };
+                route.verifier.key = name("ghost");
+            },
+            kind: Kind::Door,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "a verifier whose key is a destination",
+            change: |app| {
+                let Door::Route(route) = &mut app.doors[0] else {
+                    unreachable!("the fixture's first door is a route")
+                };
+                route.verifier.key = name("payments");
+            },
+            kind: Kind::Door,
+            problem: Problem::WrongKindOfDoor(name("payments")),
+        },
+        Break {
+            what: "a destination with no deadline",
+            change: |app| the_destination(app, "payments").deadline = Milliseconds(0),
+            kind: Kind::Door,
+            problem: Problem::NoDeadline,
+        },
+        Break {
+            what: "a deadline over the host's ceiling",
+            change: |app| the_destination(app, "payments").deadline = Milliseconds(30_001),
+            kind: Kind::Door,
+            problem: Problem::DeadlineOverCeiling,
+        },
+        Break {
+            what: "a connection service's deadline over the host's ceiling",
+            change: |app| the_destination(app, "calendar").deadline = Milliseconds(30_001),
+            kind: Kind::Door,
+            problem: Problem::DeadlineOverCeiling,
+        },
+        Break {
+            what: "how long a target keeps keys it does not honour",
+            change: |app| the_endpoint(app, "payments").honours_keys = false,
+            kind: Kind::Door,
+            problem: Problem::KeepsKeysItDoesNotHonour,
+        },
+        Break {
+            what: "a host that says more than a host",
+            change: |app| the_endpoint(app, "payments").host = "pay.example.com/other@evil".to_string(),
+            kind: Kind::Door,
+            problem: Problem::HostNotFixed,
+        },
+        Break {
+            what: "no host",
+            change: |app| the_endpoint(app, "payments").host = String::new(),
+            kind: Kind::Door,
+            problem: Problem::HostNotFixed,
+        },
+        Break {
+            what: "a path prefix that is not absolute",
+            change: |app| the_endpoint(app, "payments").path_prefix = "v1".to_string(),
+            kind: Kind::Door,
+            problem: Problem::PathPrefixNotFixed,
+        },
+        Break {
+            what: "a path prefix that climbs out",
+            change: |app| the_endpoint(app, "payments").path_prefix = "/v1/../admin".to_string(),
+            kind: Kind::Door,
+            problem: Problem::PathPrefixNotFixed,
+        },
+        Break {
+            what: "a status query with a query string of its own",
+            change: |app| {
+                the_endpoint(app, "payments").status_query = Some(StatusQuery {
+                    path: "/v1/status?as=admin".to_string(),
+                });
+            },
+            kind: Kind::Door,
+            problem: Problem::PathPrefixNotFixed,
+        },
+        // Module contract
+        Break {
+            what: "two contracts with one name",
+            change: |app| {
+                let again = app.module_contracts[0].clone();
+                app.module_contracts.push(again);
+            },
+            kind: Kind::ModuleContract,
+            problem: Problem::Repeated(name("score")),
+        },
+        Break {
+            what: "a contract whose answer names an undeclared record type",
+            change: |app| the_contract(app, "score").answer = Type::Id(name("Ghost")),
+            kind: Kind::ModuleContract,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a calling module's contract that names a streamed destination",
+            change: |app| {
+                the_contract(app, "charge").form = ModuleForm::Calling {
+                    destinations: vec![name("model")],
+                };
+            },
+            kind: Kind::ModuleContract,
+            problem: Problem::StreamedInCallingContract(name("model")),
+        },
+        Break {
+            what: "a calling module's contract that names an undeclared destination",
+            change: |app| {
+                the_contract(app, "charge").form = ModuleForm::Calling {
+                    destinations: vec![name("anywhere")],
+                };
+            },
+            kind: Kind::ModuleContract,
+            problem: Problem::Undeclared(name("anywhere")),
+        },
+        Break {
+            what: "a constraint over what it does not hold",
+            change: |app| {
+                the_contract(app, "score").constraints[0].holds = Expr::Bound(name("other"));
+            },
+            kind: Kind::ModuleContract,
+            problem: Problem::Unbound(name("other")),
+        },
+        Break {
+            what: "a limit on an undeclared module",
+            change: |app| {
+                app.limits.push(BundleLimit::ModuleFuel {
+                    module: name("ghost"),
+                    fuel: Count(1),
+                });
+            },
+            kind: Kind::ModuleContract,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        // Converter
+        Break {
+            what: "a converter of an undeclared record type",
+            change: |app| app.converters[0].record = name("Ghost"),
+            kind: Kind::Converter,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a converter that sets an undeclared field",
+            change: |app| {
+                app.converters[0].fields.insert(name("surprise"), number(1));
+            },
+            kind: Kind::Converter,
+            problem: Problem::Undeclared(name("surprise")),
+        },
+        Break {
+            what: "a converter that reads what only a move has",
+            change: |app| {
+                app.converters[0]
+                    .fields
+                    .insert(name("code"), Expr::Context(Context::Principal));
+            },
+            kind: Kind::Converter,
+            problem: Problem::ContextOutsideAMove,
+        },
+        Break {
+            what: "two converters of one record from one version",
+            change: |app| {
+                let again = app.converters[0].clone();
+                app.converters.push(again);
+            },
+            kind: Kind::Converter,
+            problem: Problem::Repeated(name("Order")),
+        },
+        // Policy
+        Break {
+            what: "two groups with one name",
+            change: |app| app.policy.groups.push(name("staff")),
+            kind: Kind::Policy,
+            problem: Problem::Repeated(name("staff")),
+        },
+        Break {
+            what: "a statement for an undeclared group",
+            change: |app| app.policy.statements[0].who = Who::Group(GroupRef(name("ghosts"))),
+            kind: Kind::Policy,
+            problem: Problem::Undeclared(name("ghosts")),
+        },
+        Break {
+            what: "a statement for an undeclared role",
+            change: |app| app.policy.statements[0].who = Who::Role(RoleRef(name("ghost"))),
+            kind: Kind::Policy,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "a statement for an app under no import",
+            change: |app| app.policy.statements[0].who = Who::ImportedApp(name("nowhere")),
+            kind: Kind::Policy,
+            problem: Problem::Undeclared(name("nowhere")),
+        },
+        Break {
+            what: "a statement on an undeclared action",
+            change: |app| {
+                app.policy.statements[0].what = What::Moves {
+                    record: RecordRef(name("Order")),
+                    actions: vec![ActionRef(name("Ghost"))],
+                };
+            },
+            kind: Kind::Policy,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a statement on another record type's action",
+            change: |app| {
+                app.policy.statements[0].what = What::Moves {
+                    record: RecordRef(name("Order")),
+                    actions: vec![ActionRef(name("Greet"))],
+                };
+            },
+            kind: Kind::Policy,
+            problem: Problem::ActionOfAnotherRecord(name("Greet")),
+        },
+        Break {
+            what: "a statement on an undeclared field",
+            change: |app| {
+                app.policy.statements[1].what = What::Reads {
+                    record: RecordRef(name("Order")),
+                    fields: ReadFields::Only(vec![name("ghost")]),
+                };
+            },
+            kind: Kind::Policy,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "a condition that reads what the bundle does not declare",
+            change: |app| app.policy.statements[0].condition = Some(this_field("Order", "ghost")),
+            kind: Kind::Policy,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        // Principal and cause
+        Break {
+            what: "a spec that writes a principal in a guard",
+            change: |app| {
+                the_action(app, "Pay").guard[0].condition = Expr::Literal(Value::Principal(a_principal()));
+            },
+            kind: Kind::PrincipalAndCause,
+            problem: Problem::SpecWritesKernelValue,
+        },
+        Break {
+            what: "a spec that writes a principal deep in a literal",
+            change: |app| {
+                let held = Value::List(vec![Value::Principal(a_principal())]);
+                the_rule(app, "total_not_below_zero").form = RuleForm::SingleRecord {
+                    record: name("Order"),
+                    holds: Expr::Literal(held),
+                };
+            },
+            kind: Kind::PrincipalAndCause,
+            problem: Problem::SpecWritesKernelValue,
+        },
+        Break {
+            what: "a spec that writes a user as a field's initial value",
+            change: |app| {
+                the_field(app, "Order", "owner").initial = Some(Value::User(OpaqueId::new("someone".to_string())));
+            },
+            kind: Kind::PrincipalAndCause,
+            problem: Problem::SpecWritesKernelValue,
+        },
+        Break {
+            what: "a spec that gives a key a principal",
+            change: |app| {
+                the_action(app, "Remind").input.keys.push(server_key(
+                    "who",
+                    Type::Principal,
+                    ServerSource::Spec(Value::Principal(a_principal())),
+                ));
+            },
+            kind: Kind::PrincipalAndCause,
+            problem: Problem::SpecWritesKernelValue,
+        },
+        Break {
+            what: "a spec that writes a blob's hash and size",
+            change: |app| {
+                let forged = Value::Blob(Blob {
+                    hash: vec![1],
+                    size: Bytes(1),
+                });
+                the_action(app, "Pay").guard[0].condition = Expr::Literal(forged);
+            },
+            kind: Kind::PrincipalAndCause,
+            problem: Problem::SpecWritesKernelValue,
+        },
+    ]
+}
+
+fn a_principal() -> Principal {
+    Principal::verified(
+        CallerKind::Person,
+        OpaqueId::new("person-1".to_string()),
+        Some(OpaqueId::new("person-1".to_string())),
+    )
+}
+
+/// Each break is tried alone on a fresh whole app. The refusal must be its own, or a check switched off
+/// would hide behind another that catches the same bundle.
+fn each_break_is_refused(broken: &mut Vec<String>) {
+    let all = breaks();
+    let mut kinds_refusing = BTreeSet::new();
+    for one in all {
+        let mut app = whole_app();
+        (one.change)(&mut app);
+        match check_app(&app, &CEILINGS) {
+            Ok(()) => broken.push(format!("{} was admitted", one.what)),
+            Err(LoaderRefusal { kind, problem, .. }) if kind == one.kind && problem == one.problem => {
+                kinds_refusing.insert(kind);
+            }
+            Err(refusal) => broken.push(format!(
+                "{} was refused for another reason: {refusal:?}, not {:?} {:?}",
+                one.what, one.kind, one.problem
+            )),
+        }
+    }
+    for kind in KINDS {
+        if !kinds_refusing.contains(&kind) {
+            broken.push(format!(
+                "no fixture was refused by {kind:?}'s check, so nothing reads that kind"
+            ));
+        }
+    }
+}
+
+// ---- requests ----
+
+fn open_order_schema() -> InputSchema {
+    let mut app = whole_app();
+    the_action(&mut app, "OpenOrder").input.clone()
+}
+
+fn server() -> ServerValues {
+    ServerValues {
+        principal: a_principal(),
+        commit_time: Time(Int::from_i128(1_000)),
+        stored_bytes: None,
+    }
+}
+
+fn good_request() -> Vec<(String, Value)> {
+    vec![
+        ("total".to_string(), int(3)),
+        ("code".to_string(), Value::Text("A1".to_string())),
+        ("email".to_string(), Value::Text("a@example.com".to_string())),
+        (
+            "customer".to_string(),
+            Value::Id {
+                record: name("Customer"),
+                id: OpaqueId::new("c-1".to_string()),
+            },
+        ),
+        ("tags".to_string(), Value::List(vec![Value::Text("new".to_string())])),
+    ]
+}
+
+fn with_key(key: &str, value: Value) -> Vec<(String, Value)> {
+    let mut request: Vec<(String, Value)> = good_request().into_iter().filter(|(have, _)| have != key).collect();
+    request.push((key.to_string(), value));
+    request
+}
+
+fn requests(broken: &mut Vec<String>) {
+    let schema = open_order_schema();
+    match schema.check_request(&good_request(), &server()) {
+        Err(refusal) => broken.push(format!("a sound request was refused: {refusal:?}")),
+        Ok(checked) => {
+            let keys: BTreeSet<&str> = checked.keys().map(Name::as_str).collect();
+            let declared: BTreeSet<&str> = schema.keys.iter().map(|key| key.name.as_str()).collect();
+            if keys != declared {
+                broken.push(format!(
+                    "a checked input holds {keys:?}, and its schema declares {declared:?}"
+                ));
+            }
+            let expected = [
+                ("total", int(3)),
+                ("at", Value::Time(Time(Int::from_i128(1_000)))),
+                ("who", Value::Principal(a_principal())),
+                ("for_whom", Value::User(OpaqueId::new("person-1".to_string()))),
+                ("rate", int(5)),
+            ];
+            for (key, value) in expected {
+                if checked.get(&name(key)) != Some(&value) {
+                    broken.push(format!("the checked input's {key} is not what its source gives"));
+                }
+            }
+        }
+    }
+
+    let refused =
+        |request: Vec<(String, Value)>, key: &str, reason: InputRefusalReason| (request, key.to_string(), reason);
+    let mut repeated = good_request();
+    repeated.push(("total".to_string(), int(4)));
+    let mut left_out = good_request();
+    left_out.retain(|(key, _)| key != "email");
+    let cases = vec![
+        refused(with_key("surprise", int(1)), "surprise", InputRefusalReason::Undeclared),
+        // A record's field is no key of its action's input, whatever the name: no same-named write.
+        refused(with_key("status", int(1)), "status", InputRefusalReason::Undeclared),
+        refused(with_key("owner", int(1)), "owner", InputRefusalReason::Undeclared),
+        refused(with_key("created", int(1)), "created", InputRefusalReason::Undeclared),
+        refused(with_key("updated", int(1)), "updated", InputRefusalReason::Undeclared),
+        refused(with_key("at", int(1)), "at", InputRefusalReason::ServerDerived),
+        refused(
+            with_key("who", Value::Principal(a_principal())),
+            "who",
+            InputRefusalReason::ServerDerived,
+        ),
+        refused(
+            with_key("for_whom", int(1)),
+            "for_whom",
+            InputRefusalReason::ServerDerived,
+        ),
+        refused(with_key("rate", int(1)), "rate", InputRefusalReason::ServerDerived),
+        refused(
+            with_key("total", Value::Text("3".to_string())),
+            "total",
+            InputRefusalReason::WrongType,
+        ),
+        refused(with_key("code", int(1)), "code", InputRefusalReason::WrongType),
+        refused(
+            with_key("tags", Value::List(vec![int(1)])),
+            "tags",
+            InputRefusalReason::WrongType,
+        ),
+        refused(
+            with_key(
+                "customer",
+                Value::Id {
+                    record: name("Order"),
+                    id: OpaqueId::new("o-1".to_string()),
+                },
+            ),
+            "customer",
+            InputRefusalReason::WrongType,
+        ),
+        refused(repeated, "total", InputRefusalReason::Repeated),
+        refused(left_out, "email", InputRefusalReason::Missing),
+    ];
+    for (request, key, reason) in cases {
+        expect_refused(&schema, &request, &server(), &key, reason, broken);
+    }
+
+    // Stored bytes come only from the kernel: off the upload route there are none.
+    let mut app = whole_app();
+    let attach = the_action(&mut app, "Attach").input.clone();
+    let part = vec![("part".to_string(), Value::Text("p".to_string()))];
+    expect_refused(
+        &attach,
+        &part,
+        &server(),
+        "file",
+        InputRefusalReason::NoServerValue,
+        broken,
+    );
+    let stored = Blob {
+        hash: vec![9],
+        size: Bytes(4),
+    };
+    let uploading = ServerValues {
+        stored_bytes: Some(stored.clone()),
+        ..server()
+    };
+    let checked = attach.check_request(&part, &uploading);
+    if checked.ok().and_then(|input| input.get(&name("file")).cloned()) != Some(Value::Blob(stored.clone())) {
+        broken.push("a blob's key does not hold what the kernel computed from the stored bytes".to_string());
+    }
+    let mut claimed = part.clone();
+    claimed.push(("file".to_string(), Value::Blob(stored)));
+    expect_refused(
+        &attach,
+        &claimed,
+        &uploading,
+        "file",
+        InputRefusalReason::ServerDerived,
+        broken,
+    );
+
+    // A count of milliseconds below zero is of no type (L2-091's negative size).
+    let wait = InputSchema {
+        keys: vec![caller_key("wait", Type::Milliseconds)],
+    };
+    let negative = vec![("wait".to_string(), Value::Milliseconds(Int::from_i128(-1)))];
+    expect_refused(
+        &wait,
+        &negative,
+        &server(),
+        "wait",
+        InputRefusalReason::WrongType,
+        broken,
+    );
+
+    // No person behind the move: an acting-for key has no value, and nothing stands in for one.
+    let alone = ServerValues {
+        principal: Principal::verified(CallerKind::Platform, OpaqueId::new("platform".to_string()), None),
+        ..server()
+    };
+    expect_refused(
+        &schema,
+        &good_request(),
+        &alone,
+        "for_whom",
+        InputRefusalReason::NoServerValue,
+        broken,
+    );
+
+    // A value nested past the limit is a typed refusal, not a crash.
+    let mut deep_type = Type::Int;
+    let mut deep_value = int(1);
+    for _ in 0..levels_past_the_limit() {
+        deep_type = Type::List(Box::new(deep_type));
+        deep_value = Value::List(vec![deep_value]);
+    }
+    let deep_schema = InputSchema {
+        keys: vec![caller_key("deep", deep_type)],
+    };
+    let deep_request = vec![("deep".to_string(), deep_value)];
+    expect_refused(
+        &deep_schema,
+        &deep_request,
+        &server(),
+        "deep",
+        InputRefusalReason::Limit(too_deep()),
+        broken,
+    );
+}
+
+fn expect_refused(
+    schema: &InputSchema,
+    request: &[(String, Value)],
+    server: &ServerValues,
+    key: &str,
+    reason: InputRefusalReason,
+    broken: &mut Vec<String>,
+) {
+    let expected = InputRefusal {
+        key: key.to_string(),
+        reason,
+    };
+    match schema.check_request(request, server) {
+        Ok(_) => broken.push(format!("a request was let through that must get {expected:?}")),
+        Err(refusal) if refusal == expected => {}
+        Err(refusal) => broken.push(format!("a request got {refusal:?} and must get {expected:?}")),
+    }
+}
+
+// ---- values ----
+
+fn values(broken: &mut Vec<String>) {
+    // One stated store encoding: sign and magnitude, each number in one form.
+    for number in [0_i128, 1, -1, 255, 256, -256, i128::MAX, i128::MIN + 1] {
+        let held = Int::from_i128(number);
+        let back = Int::from_store_bytes(&held.to_store_bytes());
+        if back.as_ref() != Ok(&held) {
+            broken.push(format!("{number} does not come back from its store encoding"));
+        }
+    }
+    let expected: [(i128, &[u8]); 4] = [(0, &[0]), (1, &[0, 1]), (-1, &[1, 1]), (256, &[0, 1, 0])];
+    for (number, bytes) in expected {
+        if Int::from_i128(number).to_store_bytes() != bytes {
+            broken.push(format!("{number}'s store encoding is not sign and magnitude"));
+        }
+    }
+    let not_canonical: [&[u8]; 5] = [&[], &[2], &[1], &[0, 0], &[1, 0, 1]];
+    for bytes in not_canonical {
+        if Int::from_store_bytes(bytes).is_ok() {
+            broken.push(format!("{bytes:?} is no number's one form, and it was read as one"));
+        }
+    }
+    let in_order = [-256_i128, -255, -1, 0, 1, 255, 256];
+    for pair in in_order.windows(2) {
+        if Int::from_i128(pair[0]) >= Int::from_i128(pair[1]) {
+            broken.push(format!("{} and {} are out of the numbers' order", pair[0], pair[1]));
+        }
+    }
+
+    // Each value has one type.
+    let of_each = [
+        (Type::Bool, Value::Bool(true)),
+        (Type::Int, int(1)),
+        (Type::Text, Value::Text(String::new())),
+        (Type::Time, Value::Time(Time(Int::from_i128(1)))),
+        (Type::Milliseconds, Value::Milliseconds(Int::from_i128(1))),
+        (
+            Type::Blob,
+            Value::Blob(Blob {
+                hash: vec![1],
+                size: Bytes(1),
+            }),
+        ),
+        (
+            Type::Record([(name("a"), Type::Int)].into()),
+            Value::Record([(name("a"), int(1))].into()),
+        ),
+        (Type::List(Box::new(Type::Int)), Value::List(vec![int(1)])),
+        (Type::Set(Box::new(Type::Int)), Value::Set([int(1)].into())),
+        (
+            Type::Map(Box::new(Type::Int), Box::new(Type::Int)),
+            Value::Map([(int(1), int(1))].into()),
+        ),
+        (
+            sum(&["A"]),
+            Value::Sum {
+                variant: name("A"),
+                payload: None,
+            },
+        ),
+        (
+            Type::Id(name("Order")),
+            Value::Id {
+                record: name("Order"),
+                id: OpaqueId::new("o".to_string()),
+            },
+        ),
+        (
+            Type::ForeignId(name("billing")),
+            Value::ForeignId {
+                alias: name("billing"),
+                id: OpaqueId::new("o".to_string()),
+            },
+        ),
+        (Type::User, Value::User(OpaqueId::new("u".to_string()))),
+        (Type::Principal, Value::Principal(a_principal())),
+    ];
+    let depth = || DepthLeft::of(RECURSION);
+    for (one, (ty, _)) in of_each.iter().enumerate() {
+        for (other, (_, value)) in of_each.iter().enumerate() {
+            let fits = value.conforms_to(ty, depth()) == Ok(true);
+            if fits != (one == other) {
+                broken.push(format!("{value:?} against {ty:?} says {fits}"));
+            }
+        }
+    }
+    // A sum's payload is its variant's type, and a record has exactly its fields.
+    let optional = Type::Sum([(name("Some"), Some(Type::Int)), (name("None"), None)].into());
+    let with_payload = |payload: Option<Box<Value>>| Value::Sum {
+        variant: name("Some"),
+        payload,
+    };
+    let wrong_shapes = [
+        (optional.clone(), with_payload(None)),
+        (optional.clone(), with_payload(Some(Box::new(Value::Bool(true))))),
+        (
+            optional,
+            Value::Sum {
+                variant: name("Other"),
+                payload: None,
+            },
+        ),
+        (
+            Type::Record([(name("a"), Type::Int)].into()),
+            Value::Record([(name("a"), int(1)), (name("b"), int(1))].into()),
+        ),
+        (
+            Type::Record([(name("a"), Type::Int)].into()),
+            Value::Record([(name("b"), int(1))].into()),
+        ),
+    ];
+    for (ty, value) in wrong_shapes {
+        if value.conforms_to(&ty, depth()) != Ok(false) {
+            broken.push(format!("{value:?} must not fit {ty:?}"));
+        }
+    }
+    for bad in ["", "1a", "a b", "a-b", "a.b", "a::b"] {
+        if Name::parse(bad).is_ok() {
+            broken.push(format!("{bad:?} was read as a declared name"));
+        }
+    }
+}

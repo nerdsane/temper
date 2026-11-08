@@ -1,0 +1,28 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-ACK
+why: A read's answer leaves when the message is handed to Execution, before any run or check, so a replaced holder can serve it.
+
+diff --git a/vendor/temperd/crates/messaging/src/core.rs b/vendor/temperd/crates/messaging/src/core.rs
+--- a/vendor/temperd/crates/messaging/src/core.rs
++++ b/vendor/temperd/crates/messaging/src/core.rs
+@@ -1419,6 +1419,10 @@ impl Messaging {
+             self.held -= 1;
+         }
+         a.stage = ArrivalStage::WithExecution;
++        let early = a.body.starts_with(b"read").then_some(a.origin);
++        if early.is_some() {
++            a.origin = Origin::Here(u64::MAX);
++        }
+         let message = Message {
+             id,
+             actor: a.actor.clone(),
+@@ -1427,6 +1431,9 @@ impl Messaging {
+             may_wait_for_room: a.may_wait,
+         };
+         self.out.push(Effect::Receive(message));
++        if let Some(early) = early {
++            self.answer(Now { mono_ms: 0, wall_ms: 0 }, early, (&temperd_execution::Outcome::Ok(vec![])).into());
++        }
+     }
+     fn answer(&mut self, now: Now, origin: Origin, answer: Answer) {
+         match origin {

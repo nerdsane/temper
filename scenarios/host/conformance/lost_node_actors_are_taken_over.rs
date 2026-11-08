@@ -1,4 +1,4 @@
-//! covers = ["C-09"]
+//! covers = ["S-LOG-06", "C-09"]
 //! route = "dst"
 //! fact = "a lost node's actors with pending work are taken over with nothing else asking"
 //!
@@ -39,7 +39,7 @@ fn scripted(seed: u64, checks: &mut TakenOver) -> Result<Sim<Sample>, temper_sim
         steps: 60_000,
         ..Options::default()
     };
-    let mut sim = Sim::<Sample>::start(seed, options)?;
+    let mut sim = Sim::<Sample>::start(seed, options, checks)?;
     sim.send(1, ACTOR, b"timer t 30000 8 0", checks)?;
     sim.drive(checks, |_| true, |_| false)?;
     sim.apply(Step::Crash(1), checks)?;

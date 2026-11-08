@@ -4,43 +4,35 @@ use crate::sample::request;
 use temper_kernel::ActorMachine;
 use temper_sim::{Failure, Options, Request, Scenario, Schedule, Sim};
 
-/// Writes and reads on a few actors, with new IDs. A scenario may mix in its own kind of request.
+/// Requests of the given kinds on a few actors, with new IDs.
 #[derive(Debug)]
 pub struct Writes {
     next: u64,
     actors: Vec<String>,
-    /// One request in this many is of the other kind.
-    other_every: usize,
-    other: &'static str,
+    kinds: &'static [&'static str],
 }
 impl Writes {
     pub fn new() -> Self {
-        Self::mixed("read", 4)
+        Self::of(&["add", "add", "add", "read"])
     }
-    pub fn mixed(other: &'static str, other_every: usize) -> Self {
+    pub fn of(kinds: &'static [&'static str]) -> Self {
         Self {
             next: 0,
             actors: ["a", "b", "c"].map(str::to_owned).to_vec(),
-            other_every,
-            other,
+            kinds,
         }
     }
     pub fn on_actor(actor: &str) -> Self {
         Self {
             actors: vec![actor.to_owned()],
-            ..Self::mixed("add", 2)
+            ..Self::of(&["add"])
         }
     }
     pub fn next(&mut self, rng: &mut Schedule) -> Option<Request> {
         self.next += 1;
-        let kind = if rng.choose(self.other_every) == 0 {
-            self.other
-        } else {
-            "add"
-        };
         Some(Request {
             actor: self.actors[rng.choose(self.actors.len())].clone(),
-            body: request(kind, self.next),
+            body: request(self.kinds[rng.choose(self.kinds.len())], self.next),
         })
     }
 }
@@ -52,7 +44,7 @@ pub fn run_seed<M: ActorMachine + Default + Send + 'static>(
     options: Options,
     scenario: &mut impl Scenario,
 ) -> (Sim<M>, Option<Failure>) {
-    let mut sim = match Sim::<M>::start(seed, options) {
+    let mut sim = match Sim::<M>::start(seed, options, scenario) {
         Ok(sim) => sim,
         Err(failure) => panic!("seed {seed} did not boot: {}", failure.message),
     };

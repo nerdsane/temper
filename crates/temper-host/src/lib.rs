@@ -2,6 +2,8 @@
 //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
 #![forbid(unsafe_code)]
 
+pub mod scope;
+
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
@@ -39,8 +41,8 @@ impl Txn for HandlerTxn<'_> {
     fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
         self.ctx.delete(key).map_err(MachineError)
     }
-    fn list(&mut self, prefix: &[u8]) -> Result<Vec<Row>, MachineError> {
-        self.ctx.list(prefix).map_err(MachineError)
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        self.ctx.list_page(prefix, start, most).map_err(MachineError)
     }
     fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
         self.ctx.send(to, id, body);
@@ -56,8 +58,10 @@ impl Txn for HandlerTxn<'_> {
 }
 
 impl<M: ActorMachine + Default + Send + 'static> Actor for Hosted<M> {
-    async fn activate(_: &mut Ctx) -> Result<Self, String> {
-        Ok(Self(M::default()))
+    async fn activate(ctx: &mut Ctx) -> Result<Self, String> {
+        let mut machine = M::default();
+        machine.start(&mut HandlerTxn::new(ctx)).map_err(|e| e.0)?;
+        Ok(Self(machine))
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         self.0.handle(&message, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)

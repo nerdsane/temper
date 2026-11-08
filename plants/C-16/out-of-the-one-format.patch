@@ -1,0 +1,12 @@
+check: 42-no-escapes
+why: an attribute that takes code out of the one format.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 23374ed..2b93658 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -1,2 +1,4 @@
+ //! The one interpreter of the transition table, written once over a value trait.
+ #![no_std]
++#[rustfmt::skip]
++pub fn wide() {}

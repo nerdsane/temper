@@ -819,6 +819,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "temper-egress"
+version = "0.1.0"
+dependencies = [
+ "temper-io",
+ "temper-ir",
+]
+
+[[package]]
 name = "temper-host"
 version = "0.1.0"
 dependencies = [
@@ -828,12 +836,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "temper-io"
+version = "0.1.0"
+dependencies = [
+ "temper-ir",
+]
+
+[[package]]
 name = "temper-ir"
 version = "0.1.0"
 
 [[package]]
 name = "temper-kernel"
 version = "0.1.0"
+dependencies = [
+ "temper-ir",
+]
 
 [[package]]
 name = "temper-quint"

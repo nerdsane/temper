@@ -1,0 +1,34 @@
+check: rare_steps_are_judged
+must-say: trace check: G-RECHECK
+why: The ownership check reads a sibling's record wherever one is as far along.
+
+diff --git a/vendor/temperd/crates/ownership/src/actor.rs b/vendor/temperd/crates/ownership/src/actor.rs
+--- a/vendor/temperd/crates/ownership/src/actor.rs
++++ b/vendor/temperd/crates/ownership/src/actor.rs
+@@ -278,9 +278,25 @@ impl Ownership {
+         }
+         if !batch.is_empty() {
+             a.checking = true;
++            let own = activation.clone();
++            let reading = self
++                .actors
++                .iter()
++                .find_map(|(name, slot)| match slot {
++                    Slot::Held(s)
++                        if *name != own.actor
++                            && s.activation.holder == own.holder
++                            && s.activation.epoch == own.epoch
++                            && s.durable.is_some_and(|d| d >= durable) =>
++                    {
++                        Some(name.clone())
++                    }
++                    _ => None,
++                })
++                .unwrap_or_else(|| own.actor.clone());
+             self.send(
+                 now,
+-                Operation::get(owner_key(&activation.actor)),
++                Operation::get(owner_key(&reading)),
+                 Pending::Check {
+                     activation: activation.clone(),
+                     batch,

@@ -79,7 +79,8 @@ pub struct Limit<A> {
     reason: Reason,
 }
 
-impl<A: Copy> Limit<A> {
+impl<A: Amount> Limit<A> {
+    /// Only an amount has a unit, so `Limit<u64>` can't be made.
     const fn new(resource: &'static str, value: A, reason: Reason) -> Self {
         Self {
             resource,
@@ -99,9 +100,7 @@ impl<A: Copy> Limit<A> {
     pub const fn reason(&self) -> Reason {
         self.reason
     }
-}
 
-impl<A: Amount> Limit<A> {
     /// The amount, if this limit allows it, or else the typed refusal to show.
     pub fn within(&self, amount: A) -> Result<A, LimitReached> {
         if amount > self.value {
@@ -110,6 +109,7 @@ impl<A: Amount> Limit<A> {
                 unit: A::UNIT,
                 limit: self.value.get(),
                 amount: amount.get(),
+                reason: self.reason,
             });
         }
         Ok(amount)
@@ -151,6 +151,7 @@ impl DepthLeft {
                 unit: Unit::Levels,
                 limit: self.limit.value.0,
                 amount: self.limit.value.0.saturating_add(1),
+                reason: self.limit.reason,
             }),
         }
     }

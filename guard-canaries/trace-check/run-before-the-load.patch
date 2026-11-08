@@ -1,0 +1,32 @@
+check: every_protocol_step_is_judged
+must-say: trace check: Serving
+why: A run starts as soon as the claim is won, before the actor is loaded.
+
+diff --git a/vendor/temperd/crates/execution/src/core.rs b/vendor/temperd/crates/execution/src/core.rs
+--- a/vendor/temperd/crates/execution/src/core.rs
++++ b/vendor/temperd/crates/execution/src/core.rs
+@@ -590,6 +590,7 @@ impl Execution {
+                 address,
+             } => self.route(&actor, node, address),
+             Event::ClaimWon(a) => {
++                let actor = a.actor.clone();
+                 if let Some(s) = self.actors.get_mut(&a.actor)
+                     && s.stage == Stage::Claiming
+                 {
+@@ -597,6 +598,7 @@ impl Execution {
+                     s.activation = Some(a);
+                     s.woken = false;
+                 }
++                self.try_start(now_ms, &actor);
+             }
+             Event::Installed(a) => {
+                 if let Some(s) = self.actors.get_mut(&a.actor)
+@@ -1006,7 +1008,7 @@ impl Execution {
+         let Some(s) = self.actors.get_mut(actor) else {
+             return;
+         };
+-        if s.stage != Stage::Ready || s.run.is_some() || s.log_full(&config) {
++        if (s.stage != Stage::Ready && s.stage != Stage::Restoring) || s.run.is_some() || s.log_full(&config) {
+             if s.stage == Stage::Ready
+                 && s.run.is_none()
+                 && s.log_full(&config)
