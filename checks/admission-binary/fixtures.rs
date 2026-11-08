@@ -18,7 +18,7 @@ use temper_io::{files_in, read_text, run_with_input};
 use temper_ir::encoding::to_ir_bytes;
 use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, CVC5_WORK, POLYNOMIAL_TERMS, RENAMINGS_PER_STATE, TERM_NODES, Z3_WORK};
 use temper_ir::verdict_record::{
-    BUDGET_VALUES, Basis, LogPosition, PROOF_CHECKER_TABLE, PinnedTool, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey,
+    Basis, CALIBRATED_VALUES, LogPosition, PROOF_CHECKER_TABLE, PinnedTool, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey,
     VerdictRecord, Versions,
 };
 use temper_kernel::admitted::{Load, Standing, decide_load, verdicts_among};
@@ -153,9 +153,9 @@ fn budget_is_the_releases(findings: &mut Vec<String>) {
     ];
     let text = values.map(|value| value.to_string()).join(" ");
     let hash = sha256(text.as_bytes()).hex();
-    if hash != BUDGET_VALUES {
+    if hash != CALIBRATED_VALUES {
         findings.push(format!(
-            "this release's key names budget {} with values hashing to {BUDGET_VALUES}, and the budget is {text}, hashing to {hash}: move both together in temper_ir::verdict_record",
+            "this release's key names budget {} with values hashing to {CALIBRATED_VALUES}, and the budget is {text}, hashing to {hash}: move both together in temper_ir::verdict_record",
             THIS_RELEASE.calibration
         ));
     }
