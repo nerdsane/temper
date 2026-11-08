@@ -40,6 +40,7 @@ Trusting a part means: if it is wrong, a proof here can be wrong with it, and no
 |---|---|
 | checks/core-proofs/open_marks.py | It makes what Verus reads from what rustc reads, by taking away the marks of comments, so it decides that the two are the same program. It is small, it only removes marks, and a mark may hold only ghost code or a pinned promise. |
 | the commit path's shell | `commit_move` in `temper-kernel` joins what is proved: what the step leaves, what a commit stores of it and the seam's timers. It also reads the log, spells a row and asks the seam, all of which other units are building on, so it isn't proved yet. S-COMMIT-01's scenarios run it. |
+| the skin's letters | `Letters` and `Spelling` in `temper-quint-parser` are what the proof of its parser can't read of Rust's strings: where a token ends, a name's first letter, the text between quotes. They promise nothing, so the parser ends within its depth whatever they answer, and a token with no length is refused. `checks/49-quint-parser` holds what they read to Quint's own parser. |
 | the small checker's Rust | Until the Verus proof that it applies exactly the rule table lands, its judgment rests on the code as written, the mutation corpus and Lean's checker agreeing with it on every stored proof. The slice proved so far is how a run ends. |
 
 ## What is not in the base

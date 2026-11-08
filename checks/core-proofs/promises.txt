@@ -2,7 +2,7 @@ bf350a5a533104d1ac5b9c363e2277e846b56d05941855f92cdda6e3823c1ae3  crates/temper-
 3fcba053cdda8f690724ddae6967f6f7b84a724bc6cd010acf91bc896f7ddc55  crates/temper-ir/src/limits.rs
 96981720a32a17188d1742e844e30860a6432442dcf7874ffd167cc34b36333d  crates/temper-ir/src/values.rs
 51b2735d73f8051680fbf24529273eb1d25e0a3439a6ff32edf17a5ae54df4e2  crates/temper-step/src/explore.rs
-338b3fee7edab7360a9e975590541c90a244e4725d13f7f04009ec7d488b9a77  crates/temper-step/src/interpret.rs
+91b972b0e1fc3581a8491596bf073d3daf81731060c86c7dd746412904bb2ee3  crates/temper-step/src/interpret.rs
 f7655ee9d0a791fdbaa38d5caea520ec84f10b99fe777c36bbe9339029be686e  crates/temper-step/src/one_move.rs
 ceeb027a00c563778947d7007beeea4fa355076549ffdd9300352399b661624d  crates/temper-step/src/rule_checks.rs
 d8f5c895118d1520419b3faa017485340d3a52a6bd995b24f520ad816b09c944  crates/temper-step/src/terms.rs
@@ -10,3 +10,5 @@ d8f5c895118d1520419b3faa017485340d3a52a6bd995b24f520ad816b09c944  crates/temper-
 3e5f41463e34319a9fb8b1e0b731310998dbb03ac84de74c2e1ffbdcfd9baa9a  crates/temper-check/src/checker/verdict.rs
 43369fa491b492088e8f4bff3d2f89a28cf2c16cbab130ae27742bf90399f83c  crates/temper-check/src/explorer/replay.rs
 7b47ce1d4bd9decfd55fc8a8a4de60a6531134347c6fc39a9db5dc0da4edbcf9  crates/temper-kernel/src/commit.rs
+42e984ec52018da362411ae59918583e1433ac0f604639ebc2e12a0f5e4b64d1  crates/temper-quint-parser/src/lexer.rs
+b5841769e57a9f3b030719b6a8465a4b950e93c861d72533e3df3b8374f7926c  crates/temper-quint-parser/src/parser.rs

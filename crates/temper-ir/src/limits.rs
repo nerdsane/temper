@@ -221,6 +221,11 @@ impl DepthLeft {
             left: limit.value.0,
         }
     }
+
+    /// All of a limit's levels, for as many outermost calls as there are.
+    pub const fn whole(limit: Limit<Levels>) -> Below {
+        Below(Self::of(limit))
+    }
 }
 
 /// How many nodes the skin may write while it lowers one spec, helpers inlined. A helper that uses its

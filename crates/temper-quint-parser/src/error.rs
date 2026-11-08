@@ -7,12 +7,16 @@ use temper_ir::errors::LimitReached;
 use crate::lexer::TokenKind;
 use crate::syntax::Location;
 
+/*@ verus! { @*/
+
 /// A refusal at its first error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParseError {
     pub location: Location,
     pub kind: ParseErrorKind,
 }
+
+/*@ } @*/
 
 impl ParseError {
     /// A refusal at this byte of the file.
@@ -23,6 +27,8 @@ impl ParseError {
         }
     }
 }
+
+/*@ verus! { @*/
 
 /// What the parser wanted where it stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +84,8 @@ pub enum ParseErrorKind {
     /// Nesting past its limit (C-04).
     TooDeep(LimitReached),
 }
+
+/*@ } @*/
 
 impl fmt::Display for Wanted {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
