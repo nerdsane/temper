@@ -8,11 +8,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
 
 use super::simulator::{show_event, show_world};
-use super::{Asserted, Hyp, Library, Sighting, Simulator, registered};
+use super::{Asserted, Hyp, Library, Sighting, registered};
 use crate::{Event, Options, Request, Scenario, Schedule, Sim, World};
 
 /// Seeds to run. Every one must boot and keep every property.
 const SEEDS: u64 = 64;
+/// The actors the seeds write to.
+const ACTORS: [&str; 3] = ["a", "b", "c"];
 
 /// An actor with a little to do, so that handlers run, on every node a seed sends them to.
 #[derive(Debug, Default)]
@@ -36,7 +38,7 @@ impl Scenario for GuestListening {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
         self.requests += 1;
         Some(Request {
-            actor: ["a", "b", "c"][rng.choose(3)].to_owned(),
+            actor: ACTORS[rng.choose(ACTORS.len())].to_owned(),
             body: format!("row/{}", self.requests).into_bytes(),
         })
     }
@@ -86,10 +88,7 @@ pub fn run() -> Report {
     let mut evaluated = Counts::new();
     let mut heard = Counts::new();
     for seed in 0..SEEDS {
-        let mut sim = match Sim::<OneRowPerRequest>::start(seed, Options::default()) {
-            Ok(sim) => sim,
-            Err(failure) => panic!("seed {seed} did not boot: {}", failure.message),
-        };
+        let mut sim = booted(seed);
         let mut asserted = Asserted::new(GuestListening {
             requests: 0,
             hyp: Library::ready(Hyp::over(Vec::new())),
@@ -109,29 +108,42 @@ pub fn run() -> Report {
         }
     }
     hold_against_the_list(&evaluated, &heard, &mut report);
-    a_broken_property_gates_only_in_the_simulator(&mut report);
+    a_broken_property_fails_a_run_only_in_the_simulator(&mut report);
     report
 }
 
-/// Clean runs never reach this, so it is shown one: the simulator must fail on what is broken, and hyp
-/// must hear the same outcome and do nothing more than hear it.
-fn a_broken_property_gates_only_in_the_simulator(report: &mut Report) {
-    let going_back = [
-        Sighting::OwnerRecord { actor: "a", epoch: 2 },
-        Sighting::OwnerRecord { actor: "a", epoch: 1 },
-    ];
-    let mut simulator = Library::ready(Simulator::default());
+fn booted(seed: u64) -> Sim<OneRowPerRequest> {
+    match Sim::start(seed, Options::default()) {
+        Ok(sim) => sim,
+        Err(failure) => panic!("seed {seed} did not boot: {}", failure.message),
+    }
+}
+
+/// Clean runs never reach a broken property, so before one real run each backend is told of an owner
+/// record no run can reach, and the real records then go back from it. The simulator must end that run
+/// on what is broken, and hyp must hear the same outcome and do nothing more than hear it.
+fn a_broken_property_fails_a_run_only_in_the_simulator(report: &mut Report) {
+    let ahead = ACTORS.map(|actor| Sighting::OwnerRecord { actor, epoch: u64::MAX });
     let mut hyp = Library::ready(Hyp::over(Vec::new()));
-    for sighting in &going_back {
-        simulator.see(sighting);
+    for sighting in &ahead {
         hyp.see(sighting);
     }
-    if simulator.backend().verdict().is_ok() {
-        report
-            .broken
-            .push("a broken property does not fail the simulator".to_owned());
+    let mut asserted = Asserted::new(GuestListening { requests: 0, hyp });
+    for sighting in &ahead {
+        asserted.show(sighting);
     }
-    if !String::from_utf8_lossy(hyp.backend().socket()).contains(" broken ") {
+    match booted(0).run(&mut asserted) {
+        Err(failure) if failure.message.contains("owner_epoch_never_goes_back") => {}
+        Err(failure) => report.broken.push(format!(
+            "a run with a broken property failed on something else: {}",
+            failure.message
+        )),
+        Ok(()) => report
+            .broken
+            .push("a broken property did not fail a run of the simulator".to_owned()),
+    }
+    let hyp = asserted.scenario().hyp.backend();
+    if !String::from_utf8_lossy(hyp.socket()).contains(" broken ") {
         report.broken.push("hyp did not hear a broken property".to_owned());
     }
 }

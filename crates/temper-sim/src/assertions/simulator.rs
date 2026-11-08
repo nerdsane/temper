@@ -19,7 +19,7 @@ impl Simulator {
         &self.evaluated
     }
     /// What a run makes of what it has heard: a broken property fails it.
-    pub(super) fn verdict(&self) -> Result<(), String> {
+    fn verdict(&self) -> Result<(), String> {
         self.first_broken.as_ref().map_or(Ok(()), |broken| Err(broken.clone()))
     }
 }
@@ -59,6 +59,10 @@ impl<S> Asserted<S> {
     #[must_use]
     pub const fn simulator(&self) -> &Simulator {
         self.library.backend()
+    }
+    /// Shows the library something the run itself did not.
+    pub(super) fn show(&mut self, sighting: &Sighting<'_>) {
+        self.library.see(sighting);
     }
 }
 
