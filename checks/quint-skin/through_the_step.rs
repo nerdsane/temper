@@ -203,9 +203,10 @@ fn known_answers(table: &TransitionTable, broken: &mut Vec<String>) {
             }
         }
     }
-    let far_off = 1_i128 << 60;
-    match moved(table, &empty, &the_move(table, "visit", "v", Some("abc"), far_off)) {
-        Err(Refusal::CouldNotRun(StepError::TimeOffTheCalendar)) => {}
-        other => broken.push(format!("a time off the calendar: {other:?}")),
+    for far_off in [1_i128 << 64, -(1_i128 << 60)] {
+        match moved(table, &empty, &the_move(table, "visit", "v", Some("abc"), far_off)) {
+            Err(Refusal::CouldNotRun(StepError::TimeOffTheCalendar)) => {}
+            other => broken.push(format!("a time off the calendar, {far_off}: {other:?}")),
+        }
     }
 }

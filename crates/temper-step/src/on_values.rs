@@ -20,8 +20,8 @@ use temper_ir::limits::{Count, MOVE_WORK};
 use temper_ir::schema::CheckedInput;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 
-use crate::integers;
 use crate::value_side::{Step, StepError, ValueSide};
+use crate::{calendar, integers};
 
 /// What the kernel hands one move, the move's input among it.
 #[derive(Clone, Copy, Debug)]
@@ -658,82 +658,9 @@ impl ValueSide for OnValues<'_> {
             return wrong_type("a calendar part of a time");
         };
         self.charge(0)?;
-        let millis = whole_millis(moment).ok_or(StepError::TimeOffTheCalendar)?;
-        Ok(Value::Int(Int::from_i128(i128::from(calendar_part(part, millis)))))
+        let found = calendar::part_of(part, moment).ok_or(StepError::TimeOffTheCalendar)?;
+        Ok(Value::Int(Int::from_i128(i128::from(found))))
     }
-}
-
-/// How far from the epoch a time can have a calendar date: 2^56 milliseconds, some two million years.
-const CALENDAR_BYTES: usize = 7;
-
-/// A time's milliseconds, if the calendar reaches it.
-fn whole_millis(moment: &Int) -> Option<i64> {
-    let magnitude = moment.magnitude();
-    if magnitude.len() > CALENDAR_BYTES {
-        return None;
-    }
-    let size = magnitude.iter().fold(0_i64, |so_far, byte| {
-        so_far.wrapping_mul(256).wrapping_add(i64::from(*byte))
-    });
-    Some(if moment.is_negative() {
-        size.wrapping_neg()
-    } else {
-        size
-    })
-}
-
-const MILLIS_A_SECOND: i64 = 1000;
-const MILLIS_A_DAY: i64 = 86_400_000;
-
-/// One UTC part of a time, on the Gregorian calendar carried back. The date is the known count from days
-/// to year, month and day, whose years run from March, so a leap day comes last. No sum here can overflow
-/// on what `whole_millis` lets through.
-fn calendar_part(part: CalendarPart, millis: i64) -> i64 {
-    let days = millis.div_euclid(MILLIS_A_DAY);
-    let seconds = millis.rem_euclid(MILLIS_A_DAY).div_euclid(MILLIS_A_SECOND);
-    let (year, month, day) = civil_date(days);
-    match part {
-        CalendarPart::Year => year,
-        CalendarPart::Month => month,
-        CalendarPart::Day => day,
-        CalendarPart::Hour => seconds.div_euclid(3600),
-        CalendarPart::Minute => seconds.rem_euclid(3600).div_euclid(60),
-        CalendarPart::Second => seconds.rem_euclid(60),
-        // The epoch's day was a Thursday.
-        CalendarPart::Weekday => days.wrapping_add(3).rem_euclid(7).wrapping_add(1),
-    }
-}
-
-/// The year, month and day of a count of days from the epoch.
-fn civil_date(days: i64) -> (i64, i64, i64) {
-    let from_year_zero = days.wrapping_add(719_468);
-    let era = from_year_zero.div_euclid(146_097);
-    let day_of_era = from_year_zero.rem_euclid(146_097);
-    let year_of_era = day_of_era
-        .wrapping_sub(day_of_era.div_euclid(1460))
-        .wrapping_add(day_of_era.div_euclid(36_524))
-        .wrapping_sub(day_of_era.div_euclid(146_096))
-        .div_euclid(365);
-    let whole_years = year_of_era
-        .wrapping_mul(365)
-        .wrapping_add(year_of_era.div_euclid(4))
-        .wrapping_sub(year_of_era.div_euclid(100));
-    let day_of_year = day_of_era.wrapping_sub(whole_years);
-    let shifted_month = day_of_year.wrapping_mul(5).wrapping_add(2).div_euclid(153);
-    let month_starts = shifted_month.wrapping_mul(153).wrapping_add(2).div_euclid(5);
-    let day = day_of_year.wrapping_sub(month_starts).wrapping_add(1);
-    let month = if shifted_month < 10 {
-        shifted_month.wrapping_add(3)
-    } else {
-        shifted_month.wrapping_sub(9)
-    };
-    let march_year = year_of_era.wrapping_add(era.wrapping_mul(400));
-    let year = if month <= 2 {
-        march_year.wrapping_add(1)
-    } else {
-        march_year
-    };
-    (year, month, day)
 }
 
 /// An integer as a list's position, if a list can have it.

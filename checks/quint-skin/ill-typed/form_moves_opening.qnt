@@ -4,26 +4,14 @@ module thing_record {
 
   type ThingId = Id
   type Status = On | Off
-  type Row = {
-    status: Status,
-    count: int,
-    label: str,
-    tags: Set[str],
-    items: List[int],
-    table: str -> int,
-    flag: bool,
-    moment: Time,
-    gap: Millis,
-    owner: User,
-    maybe: Opt[int],
-    other: ThingId,
-  }
+  type Row = { status: Status }
   type Msg = NoMsgs
   type Ask = NoAsks
-  type GoIn = { amount: int, note: str, whom: ThingId }
+  type GoIn = { amount: int }
   pure val record: RecordDecl = { name: "Thing", status: "status" }
   pure val moves: List[MoveDecl[Status]] = [{ name: "go", from: Opening([1]) }]
-  pure def go_guard(t: Row, i: GoIn, c: Ctx): bool = require(true, "It holds.")
+  pure val initial: Row = { status: On }
+  pure def go_guard(t: Row, i: GoIn, c: Ctx): bool = true
   pure def go_apply(t: Row, i: GoIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: t,
     follow: [],
