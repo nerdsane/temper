@@ -1,6 +1,7 @@
 //! v2's simulator as a backend: the only one whose outcomes can fail a run, and so gate a change.
 //!
-//! What a simulated run shows comes from what the harness already reads of it. A machine shows what its
+//! What a simulated run shows comes from what the harness already reads of it: what a run wrote and sent
+//! from its commit, and what a restore gave from the restore, each read as it happens. A machine shows what its
 //! commits did by the keys it writes: `row/<id>` and `pair/<id>` for a write made of two rows, and the
 //! kernel's own `commit/<position>` for a write that is one whole row: there, a row that reads as the
 //! commit at its own position is its own pair. One that writes none of these shows nothing of them.
@@ -62,7 +63,7 @@ impl Library<Simulator> {
 }
 
 /// What an event of a simulated run shows: a holder's work after the record that allowed it, and what
-/// a commit or a restore leaves as it does.
+/// a run or a restore left after that.
 pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, world: &World<'_>) {
     match event {
         Event::Called { actor, body } => library.see(&Sighting::Called { actor, request: body }),
@@ -86,7 +87,7 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
             // What can't be read shows no writes, and what the run sends still goes with its commit.
             let writes = rows
                 .as_ref()
-                .map_or_else(Vec::new, |rows| show_stored(library, *node, actor, rows));
+                .map_or_else(Vec::new, |rows| write_names(rows.iter().map(|(key, _)| key)));
             let sends: Vec<(&str, &[u8])> = sends.iter().map(|(to, body)| (to.as_str(), body.as_slice())).collect();
             library.see(&Sighting::Committing {
                 node: *node,
@@ -110,6 +111,7 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
             replaced,
         } => {
             show_holder(library, *node, actor, *epoch, world);
+            show_stored(library, *node, actor, world);
             library.see(&Sighting::RunEnded {
                 node: *node,
                 actor,
@@ -141,12 +143,12 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
             rows,
         } => {
             show_holder(library, *node, actor, *epoch, world);
-            let writes = show_stored(library, *node, actor, rows);
+            show_stored(library, *node, actor, world);
             library.see(&Sighting::Restored {
                 node: *node,
                 actor,
                 epoch: *epoch,
-                writes: &words(&writes),
+                writes: &words(&write_names(rows.iter().map(|(key, _)| key))),
             });
         }
         Event::Answered { actor, body, .. } => library.see(&Sighting::Replied { actor, request: body }),
@@ -184,17 +186,25 @@ fn show_owner_record<B: Backend>(library: &mut Library<B>, actor: &str, world: &
     }
 }
 
-/// What these rows of a node's database show of the actor, and its writes.
-fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, rows: &[Row]) -> Vec<String> {
+/// What the node's database holds for the actor now, if it can be read now: not once the next run has
+/// started. So this says what a commit left only some of the time, which is why nothing owed rests on it.
+/// All that does is the pairing: a machine of a scenario may commit a log row that reads as nothing, to see
+/// what the kernel makes of one, and only a read at this point has so far let that through.
+fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, world: &World<'_>) {
+    let Some(view) = world.nodes().into_iter().find(|view| view.id() == node) else {
+        return;
+    };
+    let Ok(Some(rows)) = view.rows(actor, b"") else {
+        return;
+    };
     let writes = write_names(rows.iter().map(|(key, _)| key));
-    let pairs = pair_names(rows);
+    let pairs = pair_names(&rows);
     library.see(&Sighting::Stored {
         node,
         actor,
         writes: &words(&writes),
         pairs: &words(&pairs),
     });
-    writes
 }
 
 /// The name of the write each of these keys is, if it is one: what follows `row/`, or a commit row's key.
