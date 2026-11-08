@@ -27,8 +27,7 @@ pub struct Name(String);
 
 impl Clone for Name {
     fn clone(&self) -> Self /*@ named copy @*/
-    /*@ ensures copy@ == self@, @*/
-    {
+    /*@ ensures copy@ == self@, @*/ {
         Self(self.0.clone())
     }
 }
@@ -36,8 +35,7 @@ impl Clone for Name {
 impl Name {
     /// Are these one name? The same as `==`, said so a proof can read it.
     pub fn same(&self, other: &Self) -> bool /*@ named same @*/
-    /*@ ensures same == (self@ == other@), @*/
-    {
+    /*@ ensures same == (self@ == other@), @*/ {
         self.0.eq(&other.0)
     }
 }

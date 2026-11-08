@@ -176,21 +176,23 @@ pub enum BundleLimit {
 
 impl App {
     pub fn record(&self, name: &Name) -> Option<&Record> {
+        let mut found = None;
         for record in &self.records {
-            if record.name.same(name) {
-                return Some(record);
+            if found.is_none() && record.name.same(name) {
+                found = Some(record);
             }
         }
-        None
+        found
     }
 
     pub fn timer(&self, name: &Name) -> Option<&Timer> {
+        let mut found = None;
         for timer in &self.timers {
-            if timer.name.same(name) {
-                return Some(timer);
+            if found.is_none() && timer.name.same(name) {
+                found = Some(timer);
             }
         }
-        None
+        found
     }
 }
 

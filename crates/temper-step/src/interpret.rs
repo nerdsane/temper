@@ -577,7 +577,7 @@ struct Writes<'a, S: ValueSide> {
     now: &'a S::Term,
 }
 
-fn is_written<T: PartialEq>(written: &Vec<(Name, T)>, record: &Name, id: &T) -> bool /*@ named found @*/
+fn is_written<T: PartialEq>(written: &[(Name, T)], record: &Name, id: &T) -> bool /*@ named found @*/
 /*@ ensures found ==> has_written(written@, *record), @*/
 {
     for entry in /*@ it: @*/ written.iter() {
@@ -595,14 +595,13 @@ impl<S: ValueSide> Writes<'_, S> {
         ensures
             put is Ok ==> keeps_what_it_wrote(old(self).written@, final(self).written@),
             put is Ok ==> has_written(final(self).written@, *record),
-    @*/
-    {
+    @*/ {
         let Some(table) = self.next.remove(record) else {
             return Err(StepError::NoSuchTable(record.clone()));
         };
         self.next.insert(record.clone(), side.put(table, id, row)?);
         /*@ let ghost before = self.written@; @*/
-        if !is_written(&self.written, record, id) {
+        if !is_written(self.written.as_slice(), record, id) {
             let name = record.clone();
             self.written.push((name, id.clone()));
             /*@
@@ -623,8 +622,7 @@ impl<S: ValueSide> Writes<'_, S> {
         ensures
             set is Ok ==> keeps_what_it_wrote(old(self).written@, final(self).written@),
             set is Ok ==> has_written(final(self).written@, *record),
-    @*/
-    {
+    @*/ {
         let row = side.get(table_of(&self.next, record)?, id)?;
         let row = side.with(&row, field, value)?;
         let row = side.stamped(&row, Stamp::Updated, self.now)?;
@@ -681,7 +679,11 @@ pub fn transition<S: Evaluates>(
             let mut may_start = side.literal(&Value::Bool(false))?;
             for source in from {
                 let is_this_one = side.is_variant(&status, source)?;
-                may_start = side.choose(&may_start, |side: &mut S| side.literal(&Value::Bool(true)), |_side: &mut S| Ok(is_this_one))?;
+                may_start = side.choose(
+                    &may_start,
+                    |side: &mut S| side.literal(&Value::Bool(true)),
+                    |_side: &mut S| Ok(is_this_one),
+                )?;
             }
             if !side.may_go_on(&may_start)? {
                 return stop_short(Refusal::WrongStatus);

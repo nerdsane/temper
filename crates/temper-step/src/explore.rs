@@ -16,6 +16,8 @@ use alloc::vec::Vec;
 
 // ---- what an app says about itself ----
 
+/*@ data { @*/
+
 /// Whether a rule speaks of each state or of what must eventually happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuleKind {
@@ -68,6 +70,10 @@ pub struct AppFacts<V> {
     pub rules: Vec<RuleFacts>,
 }
 
+/*@ } @*/
+
+/*@ verus! { @*/
+
 /// A value the search can step around: the constant itself, one below it and one above it.
 pub trait InputValue: Clone + Ord + core::fmt::Debug {
     /// What to try when no guard or rule compares the input with anything.
@@ -77,6 +83,8 @@ pub trait InputValue: Clone + Ord + core::fmt::Debug {
     /// The id whose record is in this slot. Past the last slot, it is an id no record has.
     fn id(slot: usize) -> Self;
 }
+
+/*@ } @*/
 
 impl InputValue for i64 {
     fn first() -> Self {
@@ -97,6 +105,8 @@ impl InputValue for i64 {
 }
 
 // ---- one instance of an app ----
+
+/*@ data { @*/
 
 /// The record slots of one type: slots `first_slot` up to, not including, `first_slot + count`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +131,8 @@ pub struct Instance<V> {
     pub inputs: Vec<InputValues<V>>,
 }
 
+/*@ } @*/
+
 impl<V> Instance<V> {
     /// How many record slots there are, of every type.
     pub fn slot_count(&self) -> usize {
@@ -144,6 +156,8 @@ impl<V> Instance<V> {
     }
 }
 
+/*@ data { @*/
+
 /// A renaming of record slots, each slot only ever to a slot of its own type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Renaming {
@@ -152,6 +166,8 @@ pub struct Renaming {
     /// What comes to each slot.
     back: Vec<usize>,
 }
+
+/*@ } @*/
 
 impl Renaming {
     /// Leaves every slot where it is.
@@ -202,6 +218,8 @@ impl Renaming {
     }
 }
 
+/*@ data { @*/
+
 /// What a move did besides giving a next state: the branches of the step it went down, by index into
 /// `AppFacts::branches`, and whether a send's receiver refused it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,6 +227,8 @@ pub struct Taken {
     marks: Vec<bool>,
     refused_send: bool,
 }
+
+/*@ } @*/
 
 impl Taken {
     /// None taken yet, out of this many branches.
@@ -246,6 +266,8 @@ impl Taken {
     }
 }
 
+/*@ data { @*/
+
 /// What a rule says of one state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuleAt {
@@ -259,7 +281,11 @@ pub enum RuleAt {
     Answered,
 }
 
+/*@ } @*/
+
 // ---- which follow-on may go next ----
+
+/*@ data { @*/
 
 /// What kind of work a pending row is, and so how it is ordered against the other rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,6 +314,8 @@ pub struct PendingRow<M> {
     /// itself again names its arming here: the next arming is a new row, not this one still pending.
     pub delivers: M,
 }
+
+/*@ } @*/
 
 /// S-WORK-12: which pending follow-on may go next. This is the one statement of delivery order, called
 /// by the actor machine and the explorer. Each of the rows it returns may go next, whichever other
@@ -327,13 +355,35 @@ pub fn run_is_fair<M: PartialEq>(cycle: &[Vec<PendingRow<M>>]) -> bool {
 
 // ---- the step ----
 
+/*@ verus! { @*/
+
+/*@
+/// `step`, as a proof reads it: a step takes no input but its state and its move, so what it gave once
+/// is what it gives.
+pub uninterp spec fn gives<Step, State, Move>(step: Step, state: State, one_move: Move, next: State) -> bool;
+
+/// `start`, as a proof reads it.
+pub uninterp spec fn starts_at<Step, Value, State>(step: Step, instance: Instance<Value>) -> Seq<State>;
+
+/// `rule_at`, as a proof reads it.
+pub uninterp spec fn says_of<Step, State>(step: Step, rule: usize, state: State) -> RuleAt;
+
+/// Is this move one that `offered_moves` gives for this state?
+pub uninterp spec fn offers<Step, Value, State, Move>(
+    step: Step,
+    instance: Instance<Value>,
+    state: State,
+    one_move: Move,
+) -> bool;
+@*/
+
 /// A step function, as the search and the reference checkers drive it.
 ///
 /// The search stores states as the bytes `encode` gives and never looks inside them. Renaming the
 /// records of a type must change nothing the step can tell: stepping a renamed state with the renamed
 /// move gives the renamed result, and a rule reads the same in both. Every run the explorer reports is
 /// replayed through `step`, so a step that breaks this fails as a checker defect and not as a false bug.
-pub trait ExploreStep {
+pub trait ExploreStep: Sized {
     type State: Clone;
     /// One move, an app's or a follow-on's. The step takes both.
     type Move: Clone + PartialEq + core::fmt::Debug;
@@ -343,7 +393,8 @@ pub trait ExploreStep {
     fn facts(&self) -> AppFacts<Self::Value>;
 
     /// The states a run may start from.
-    fn start(&self, instance: &Instance<Self::Value>) -> Vec<Self::State>;
+    fn start(&self, instance: &Instance<Self::Value>) -> Vec<Self::State> /*@ named starts @*/
+    /*@ ensures starts@ == starts_at(*self, *instance), @*/;
 
     /// Every move anyone but the kernel may try here, an app's actions with each input value in the
     /// instance. The step may refuse any of them.
@@ -358,13 +409,15 @@ pub trait ExploreStep {
     /// A send whose receiver refuses it, for its guard, its status, an absent record or an id already held,
     /// still commits: this gives the state with the refusal journaled and the row gone, and calls
     /// `Taken::refuse_send`.
-    fn step(&self, state: &Self::State, one_move: &Self::Move, taken: &mut Taken) -> Option<Self::State>;
+    fn step(&self, state: &Self::State, one_move: &Self::Move, taken: &mut Taken) -> Option<Self::State> /*@ named next @*/
+    /*@ ensures next matches Some(next) ==> gives(*self, *state, *one_move, next), @*/;
 
     /// Which of `AppFacts::actions` this move belongs to.
     fn action_of(&self, one_move: &Self::Move) -> usize;
 
     /// What one of `AppFacts::rules` says of this state.
-    fn rule_at(&self, rule: usize, state: &Self::State) -> RuleAt;
+    fn rule_at(&self, rule: usize, state: &Self::State) -> RuleAt /*@ named says @*/
+    /*@ ensures says == says_of(*self, rule, *state), @*/;
 
     /// Appends the state's full canonical bytes, as they would be with its record slots renamed.
     fn encode(&self, state: &Self::State, renaming: &Renaming, bytes: &mut Vec<u8>);
@@ -374,6 +427,24 @@ pub trait ExploreStep {
 
     /// The same move on the renamed records.
     fn rename_move(&self, one_move: &Self::Move, renaming: &Renaming) -> Self::Move;
+}
+
+/// What a state offers, for what reads the moves from `offered_moves` below.
+pub trait Offers: ExploreStep {
+    fn offered(&self, instance: &Instance<Self::Value>, state: &Self::State, moves: &mut Vec<Self::Move>)
+    /*@
+        ensures
+            forall|at: int| 0 <= at < final(moves)@.len()
+                ==> offers(*self, *instance, *state, #[trigger] final(moves)@[at]),
+    @*/;
+}
+
+/*@ } @*/
+
+impl<S: ExploreStep> Offers for S {
+    fn offered(&self, instance: &Instance<S::Value>, state: &S::State, moves: &mut Vec<S::Move>) {
+        offered_moves(self, instance, state, moves);
+    }
 }
 
 /// Every move a state offers: the app's, then the follow-ons that `may_go_next` allows. Search and

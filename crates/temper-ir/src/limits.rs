@@ -172,8 +172,7 @@ impl DepthLeft {
                 Ok(below) => self.levels() > 0 && below.levels() == self.levels() - 1,
                 Err(_) => self.levels() == 0,
             },
-    @*/
-    {
+    @*/ {
         match self.left.checked_sub(1) {
             Some(left) => Ok(Below(Self { left, ..self })),
             None => Err(LimitReached {
@@ -204,8 +203,7 @@ impl Below {
     /*@
         ensures
             one.levels() == self.levels(),
-    @*/
-    {
+    @*/ {
         DepthLeft {
             limit: self.0.limit,
             left: self.0.left,

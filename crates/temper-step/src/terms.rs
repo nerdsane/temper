@@ -19,9 +19,34 @@ use alloc::vec::Vec;
 use temper_ir::errors::LimitReached;
 use temper_ir::limits::{Count, DepthLeft, TERM_NODES};
 
+/*@ verus! { @*/
+
 /// One term in its arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TermId(usize);
+
+/// Where the arena keeps the term `false`.
+const FALSE_AT: usize = 1;
+
+impl TermId {
+    /*@
+    /// Is this the term `false`?
+    pub closed spec fn means_false(self) -> bool {
+        self.0 == FALSE_AT
+    }
+    @*/
+
+    /// Is this the term `false`? Terms share an arena, so a term is `false` exactly when its id is.
+    pub fn is_false(self) -> bool /*@ named is_false @*/
+    /*@ ensures is_false == self.means_false(), @*/ {
+        self.0 == FALSE_AT
+    }
+}
+
+/*@ } @*/
+
+/// The term `false`.
+pub const FALSE: TermId = TermId(FALSE_AT);
 
 /// One sort in its arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,9 +62,6 @@ pub const BOOL: SortId = SortId(0);
 pub const INT: SortId = SortId(1);
 /// The term `true`.
 pub const TRUE: TermId = TermId(0);
-/// The term `false`.
-pub const FALSE: TermId = TermId(1);
-
 /// What a sort is.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SortNode {
