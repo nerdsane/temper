@@ -694,23 +694,12 @@ fn taken<'a, const N: usize>(request: &'a PlatformRequest, words: [&str; N]) -> 
 
 /// Text with something in it.
 fn some_text(value: &Value) -> Result<&str, PlatformRefusal> {
-    match value {
-        Value::Text(text) if !text.trim().is_empty() => Ok(text),
-        Value::Text(_)
-        | Value::Bool(_)
-        | Value::Int(_)
-        | Value::Time(_)
-        | Value::Milliseconds(_)
-        | Value::Blob(_)
-        | Value::Record(_)
-        | Value::List(_)
-        | Value::Set(_)
-        | Value::Map(_)
-        | Value::Sum { .. }
-        | Value::Id { .. }
-        | Value::ForeignId { .. }
-        | Value::User(_)
-        | Value::Principal(_) => Err(bad_input("this input must be text with something in it")),
+    if let Value::Text(text) = value
+        && !text.trim().is_empty()
+    {
+        Ok(text)
+    } else {
+        Err(bad_input("this input must be text with something in it"))
     }
 }
 
@@ -723,7 +712,7 @@ fn a_user(value: &Value) -> Result<&OpaqueId, PlatformRefusal> {
 }
 
 /// A set of keys as a binding holds one: at least one key, each its four parts of text.
-fn a_key_set(value: &Value) -> Result<&Value, PlatformRefusal> {
+fn a_key_set(value: &Value) -> Result<(), PlatformRefusal> {
     let holds_a_key = |key: &Value| {
         let Value::Record(parts) = key else {
             return false;
@@ -732,23 +721,13 @@ fn a_key_set(value: &Value) -> Result<&Value, PlatformRefusal> {
             .iter()
             .all(|part| field_in(parts, part).is_some_and(|held| some_text(held).is_ok()))
     };
-    match value {
-        Value::List(keys) if !keys.is_empty() && keys.iter().all(holds_a_key) => Ok(value),
-        Value::List(_)
-        | Value::Bool(_)
-        | Value::Int(_)
-        | Value::Text(_)
-        | Value::Time(_)
-        | Value::Milliseconds(_)
-        | Value::Blob(_)
-        | Value::Record(_)
-        | Value::Set(_)
-        | Value::Map(_)
-        | Value::Sum { .. }
-        | Value::Id { .. }
-        | Value::ForeignId { .. }
-        | Value::User(_)
-        | Value::Principal(_) => Err(bad_input("this input must be a set of keys")),
+    if let Value::List(keys) = value
+        && !keys.is_empty()
+        && keys.iter().all(holds_a_key)
+    {
+        Ok(())
+    } else {
+        Err(bad_input("this input must be a set of keys"))
     }
 }
 
