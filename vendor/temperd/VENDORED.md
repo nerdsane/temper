@@ -73,6 +73,8 @@ Each is one commit on this repo's history, small enough to offer back.
 
 `rustfmt.toml` here is empty and new, so this tree keeps its own format inside a repo that sets its own.
 
+With these patches, on November 8: `scripts/run_tests.py --lane free`, 503 tests, 0 failed, 1 ignored. `--lane timed`, 32 tests, 1 failed, 7 ignored, and that one was `tonic_behaviour::calls_racing_cuts_were_not_sent_twice`, which stalled for 18 minutes on a machine under load, touches none of this code, and passed in 39 s run again alone. `cargo determinism check` is clean on the crates these patches touch. The rest of `scripts/check.sh` has not been run.
+
 `docs/messaging.md`, which `crates/messaging` and `models/messaging.qnt` cite, is not in this tree, and the wire's tags it would list are not checked against anything here.
 
 ## For temperd's author
