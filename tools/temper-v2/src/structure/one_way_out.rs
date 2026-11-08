@@ -9,31 +9,45 @@
 //! - `checks/crates.txt` lets one crate hold an HTTP client, the egress crate, and its client and the
 //!   network boundary it stands on are in the workspace;
 //! - no kernel file but the boundary names a socket, and no kernel file but the boundary and the client
-//!   names a `net` path or the real network, so nothing else can open a connection, and no kernel file
-//!   hands a connection to a program that opens one for it;
-//! - the egress crate hands the boundary to no one, so no other crate can get it from there;
-//! - the client has one parse, one connect check and one place that dials: a request needs a target,
-//!   which only the parse can make, and the connect function resolves, checks, dials and then checks
-//!   what it reached, in that order, and is what sending calls;
+//!   names a `net` path or the real network, the pinned runtime's `net` included, so nothing else can
+//!   open a connection, and no kernel file hands a connection to a program that opens one for it;
+//! - the egress crate hands the boundary to no one, and hands the client on under no other path, so no
+//!   other crate can get the one from there and the rule for modules can follow the other;
+//! - the client has one parse, one connect check and one place that dials. A request needs a target,
+//!   and a target's fields are private to its own file, so the compiler holds the rest of the kernel to
+//!   that file, where only the parse builds one and nothing can change one. `connect` resolves, checks
+//!   every address the name gave and stops at a refusal, dials what it checked, and compares what it
+//!   reached with that and stops if they differ; it is what sending calls;
 //! - the module host names none of the client, so modules can reach only the door's own function;
 //! - no name or string in a kernel crate, its manifest included, says adapter or names a service, a
 //!   host or a URL with a host in it, since an endpoint comes from a bundle or from the operator.
 //!
+//! A name can't say which `execute` a call reaches, and a node has to build a `Bucket` to start the
+//! runtime, so two rules are the compiler's. Clippy resolves each call, whatever it is imported or
+//! wrapped as, under the settings in `checks/one-way-out/`: a kernel crate that may link the runtime
+//! never calls the runtime's bucket client, since the bytes it keeps in a bucket are door traffic, and
+//! the module host never calls the client. This reads the bucket client's source too, so a new way to
+//! call it can't go unnamed.
+//!
 //! What this can't see: a service missing from the list below, code for a service under a name that
-//! says nothing of it, a URL built from pieces, and whether the connect check refuses the right
-//! addresses, which its own entry's check is for. Rules about a crate not built yet start to bite when
-//! it joins the workspace.
+//! says nothing of it, and a URL built from pieces. `connect`'s rules hold its shape and not its
+//! behaviour, so whether it refuses the right addresses and whether its comparison is right wait for a
+//! scenario of the door's, which needs a simulated network no scenario has yet. The rule on `net` paths
+//! is about going out and still refuses a listener, the way in. HTTPS is not this check's: the real
+//! network refuses every TLS connection until it has TLS, and never makes one plain. Rules about a crate
+//! not built yet start to bite when it joins the workspace.
 //!
 //! The script builds this file alone, as a program (see `reading.rs`).
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 
 #[allow(dead_code)]
 mod reading;
 
+use reading::json::Json;
 use reading::source::{scan, std_uses};
 use reading::{Crate, Result, finish, scans, string_literals, workspace};
 
@@ -44,6 +58,8 @@ const DOOR_ROOT: &str = "crates/temper-egress/src/lib.rs";
 const IO_ROOT: &str = "crates/temper-io/src/lib.rs";
 /// The kernel's one HTTP client.
 const CLIENT: &str = "crates/temper-egress/src/client.rs";
+/// Where a target is made. Its fields are private to this file.
+const TARGET: &str = "crates/temper-egress/src/client/target.rs";
 /// The kernel's one opening onto the network.
 const BOUNDARY: &str = "crates/temper-io/src/net.rs";
 /// What opens a connection, whichever library it comes from.
@@ -60,6 +76,8 @@ const SOCKETS: [&str; 9] = [
 ];
 /// What the boundary keeps to itself and the client: the real network.
 const REAL_NETWORK: &str = "OsNetwork";
+/// What is the client under any path, which the module host may not name.
+const CLIENT_ITSELF: [&str; 2] = ["Client", "on_this_host"];
 /// The boundary's own names, which the egress crate may not hand on.
 const BOUNDARY_NAMES: [&str; 7] = [
     "NetError",
@@ -70,10 +88,41 @@ const BOUNDARY_NAMES: [&str; 7] = [
     "Stream",
     "temper_io",
 ];
-/// The crates of the pinned runtime, whose `net` sits below the seam, start with this.
-const PINNED_CRATES: &str = "temperd";
+/// The pinned runtime's bucket client.
+const BUCKET_CLIENT: &str = "vendor/temperd/crates/s3/src/lib.rs";
+/// Its public functions: one builds it, which a node's start needs, and one calls it, which the settings
+/// below refuse. Another would be a way to call it that they don't name.
+const BUCKET_FUNCTIONS: [&str; 2] = ["new", "execute"];
+/// Clippy's settings for what may link the pinned runtime, and for the module host.
+const BUCKET_SETTINGS: &str = "checks/one-way-out/bucket";
+const MODULE_SETTINGS: &str = "checks/one-way-out/modules";
+/// The one lint those settings turn on. It names a call as the compiler resolved it.
+const REFUSED_CALL: &str = "clippy::disallowed_methods";
 /// Programs that open a connection for whoever runs them.
 const NETWORK_PROGRAMS: [&str; 9] = ["curl", "ftp", "nc", "ncat", "scp", "socat", "ssh", "telnet", "wget"];
+/// What a target may not have: `mut`, so nothing in its file can change one; a module, which could read
+/// its private fields; and a default, which would be a target no parse made.
+const NOT_IN_A_TARGET: [&str; 3] = ["mut", "mod", "Default"];
+/// `connect`, in its parts. Each is what it says it is only as a whole, so each is held word for word.
+const CONNECT_STEPS: [(&str, &str); 6] = [
+    (
+        "let addresses = self . network . resolve (",
+        "what it checks must be what the name gave",
+    ),
+    (
+        "for address in & addresses { check_address ( address . ip ( ) ) ? ; }",
+        "every address the name gave must pass, and a refusal must end the call, before any is dialled",
+    ),
+    ("for address in addresses {", "it must dial only what it checked"),
+    (". open ( address ,", "it must dial the address it checked"),
+    ("let reached = stream . peer ( )", "it must ask what the connection reached"),
+    (
+        "if ! is_same_place ( reached , address ) { let checked = address ; return Err (",
+        "it must compare what it reached with what it checked, and stop if they differ",
+    ),
+];
+/// A request's fields. A path of its own would reach the wire past the parse.
+const REQUEST_FIELDS: [&str; 4] = ["method", "target", "headers", "body"];
 /// A word that says what the kernel has none of.
 const ADAPTERS: [&str; 2] = ["adapter", "adapters"];
 /// Services the kernel has no code for. Words differ and services are many, so this can only catch the
@@ -137,6 +186,23 @@ fn check() -> Result<Vec<String>> {
         broken.extend(every_file_of(root, member));
     }
     broken.extend(the_client(root));
+    broken.extend(the_bucket_client(root));
+    let names_of = |wanted: &dyn Fn(&Crate) -> bool| -> Vec<String> {
+        let chosen = kernel.iter().filter(|member| wanted(member));
+        chosen.map(|member| member.name.clone()).collect()
+    };
+    let lints = [
+        (names_of(&|member| member.may("runtime")), BUCKET_SETTINGS),
+        (names_of(&|member| member.name == MODULE_HOST), MODULE_SETTINGS),
+    ];
+    for (crates, settings) in lints {
+        match refused_calls(root, &crates, settings) {
+            Ok(found) => broken.extend(found),
+            // What is already broken may be why it did not build, and that is what to say.
+            Err(error) if broken.is_empty() => return Err(error),
+            Err(_) => {}
+        }
+    }
     Ok(broken)
 }
 
@@ -174,6 +240,7 @@ fn every_file_of(root: &Path, member: &Crate) -> Vec<String> {
         found.extend(no_way_to_the_boundary(member, tokens));
         if member.name == DOOR {
             found.extend(hands_on_nothing(tokens));
+            found.extend(one_target_type(&file, tokens));
         }
         if member.name == MODULE_HOST {
             found.extend(no_client_for_modules(tokens));
@@ -219,8 +286,9 @@ fn net_paths(tokens: &[String]) -> Vec<String> {
         } else {
             ""
         };
-        // `core`'s `net` is only address types.
-        if root != "core" && !root.starts_with(PINNED_CRATES) {
+        // `core`'s `net` is only address types. The pinned runtime's is its transport, and what a node
+        // needs to configure that, it has from the crate's root.
+        if root != "core" {
             let how = if root.is_empty() {
                 "a `use` of net".to_string()
             } else {
@@ -284,21 +352,23 @@ fn no_way_to_the_boundary(member: &Crate, tokens: &[String]) -> Vec<String> {
     found.into_iter().collect()
 }
 
-/// A `pub use` of the boundary would let any crate reach it through the egress crate.
+/// A `pub use` or `pub type` of the boundary would let any crate reach it through the egress crate, and
+/// one of the client would put it at a path the rule for modules does not read.
 fn hands_on_nothing(tokens: &[String]) -> Vec<String> {
-    let in_a_use = use_statements(tokens);
     let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
-        if token != "use" || i == 0 || tokens[i - 1] != "pub" {
+        if !matches!(token.as_str(), "use" | "type") || i == 0 || tokens[i - 1] != "pub" {
             continue;
         }
-        let statement = tokens[i..]
-            .iter()
-            .zip(&in_a_use[i..])
-            .take_while(|(_, inside)| **inside);
-        for (name, _) in statement {
+        let statement = tokens[i..].iter().take_while(|name| *name != ";");
+        for name in statement {
             if BOUNDARY_NAMES.contains(&name.as_str()) {
-                found.push(format!("pub use hands {name} on to every other crate"));
+                found.push(format!("pub {token} hands {name} on to every other crate"));
+            }
+            if name == "client" {
+                found.push(format!(
+                    "pub {token} hands the client on under another path; callers name temper_egress::client"
+                ));
             }
         }
     }
@@ -315,7 +385,23 @@ fn no_client_for_modules(tokens: &[String]) -> Vec<String> {
             ));
         }
     }
+    for name in CLIENT_ITSELF {
+        if tokens.iter().any(|token| token == name) {
+            found.push(format!(
+                "{name} is the client, whatever path it came by; modules use the door's one call function"
+            ));
+        }
+    }
     found
+}
+
+/// Every `Target` a request can hold is the one its file makes.
+fn one_target_type(file: &str, tokens: &[String]) -> Vec<String> {
+    let declares = |two: &[String]| matches!(two[0].as_str(), "struct" | "enum" | "type" | "union") && two[1] == "Target";
+    if file != TARGET && tokens.windows(2).any(declares) {
+        return vec![format!("a second Target, which no rule here reads; only {TARGET} declares one")];
+    }
+    Vec::new()
 }
 
 // ---- no adapters, no service ----
@@ -429,6 +515,7 @@ fn tokens_of(root: &Path, file: &str, broken: &mut Vec<String>) -> Vec<String> {
 fn the_client(root: &Path) -> Vec<String> {
     let mut broken = Vec::new();
     let client = tokens_of(root, CLIENT, &mut broken);
+    let target = tokens_of(root, TARGET, &mut broken);
     let boundary = tokens_of(root, BOUNDARY, &mut broken);
     let door_root = tokens_of(root, DOOR_ROOT, &mut broken);
     let io_root = tokens_of(root, IO_ROOT, &mut broken);
@@ -437,6 +524,9 @@ fn the_client(root: &Path) -> Vec<String> {
     }
     if !declares_module(&io_root, "net") {
         broken.push(format!("{IO_ROOT} does not build {BOUNDARY}"));
+    }
+    if !declares_module(&client, "target") {
+        broken.push(format!("{CLIENT} does not build {TARGET}"));
     }
     if !boundary.iter().any(|token| token == "TcpStream") {
         broken.push(format!(
@@ -453,6 +543,11 @@ fn the_client(root: &Path) -> Vec<String> {
         one_door_in_the_client(&client)
             .into_iter()
             .map(|line| format!("{CLIENT}: {line}")),
+    );
+    broken.extend(
+        one_way_to_a_target(&target)
+            .into_iter()
+            .map(|line| format!("{TARGET}: {line}")),
     );
     broken
 }
@@ -504,6 +599,14 @@ fn body_of<'a>(tokens: &'a [String], keyword: &str, name: &str) -> Option<&'a [S
     Some(&tokens[open..=closing_brace(tokens, open)?])
 }
 
+/// Do these tokens hold these words, spaced apart, in a row?
+fn holds(tokens: &[String], words: &str) -> bool {
+    let words: Vec<&str> = words.split_whitespace().collect();
+    tokens
+        .windows(words.len())
+        .any(|run| run.iter().zip(&words).all(|(token, word)| token == word))
+}
+
 /// Where the first call of `name` is in these tokens.
 fn first_call(tokens: &[String], name: &str) -> Option<usize> {
     tokens.windows(2).position(|two| two[0] == name && two[1] == "(")
@@ -524,28 +627,29 @@ fn one_door_in_the_client(tokens: &[String]) -> Vec<String> {
         }
     }
 
-    for name in ["Target", "Client"] {
-        match body_of(tokens, "struct", name) {
-            Some(body) if !body.iter().any(|token| token == "pub") => {}
-            Some(_) => broken.push(format!(
-                "a public field of {name} lets a caller past the one parse or at the network"
-            )),
-            None => broken.push(format!("no struct {name}")),
-        }
+    match body_of(tokens, "struct", "Client") {
+        Some(body) if !body.iter().any(|token| token == "pub") => {}
+        Some(_) => broken.push("a public field of Client lets a caller at the network".to_string()),
+        None => broken.push("no struct Client".to_string()),
     }
 
-    let parses = function(tokens, "parse");
-    match parses.as_slice() {
-        [(_, _, body)] if body.iter().any(|token| token == "Err") => {}
-        [_] => broken.push("parse refuses nothing, so it is no check".to_string()),
-        _ => broken.push(format!("{} parse functions; the client has one", parses.len())),
-    }
+    broken.extend(what_a_request_holds(tokens));
 
     let checks = function(tokens, "check_address");
     match checks.as_slice() {
         [(_, _, body)] if body.iter().any(|token| token == "Err") => {}
         [_] => broken.push("check_address refuses nothing, so it is no check".to_string()),
         _ => broken.push(format!("{} check_address functions; the client has one", checks.len())),
+    }
+
+    let comparisons = function(tokens, "is_same_place");
+    match comparisons.as_slice() {
+        [(_, _, body)] if holds(body, "= =") && holds(body, "ip") && holds(body, "port") => {}
+        [_] => broken.push("is_same_place compares no address and port, so it is no check".to_string()),
+        _ => broken.push(format!(
+            "{} is_same_place functions; the client has one",
+            comparisons.len()
+        )),
     }
 
     let connects = function(tokens, "connect");
@@ -574,7 +678,7 @@ fn connect_rules(tokens: &[String], at: usize, header: &[String], body: &[String
     if !header.iter().any(|token| token == "Target") {
         broken.push("connect takes no Target, so it can skip the one parse".to_string());
     }
-    let order = ["resolve", "check_address", "open", "peer"];
+    let order = ["resolve", "check_address", "open", "peer", "is_same_place"];
     let places: Vec<Option<usize>> = order.iter().map(|name| first_call(body, name)).collect();
     for (name, place) in order.iter().zip(&places) {
         if place.is_none() {
@@ -585,5 +689,155 @@ fn connect_rules(tokens: &[String], at: usize, header: &[String], body: &[String
     if known.windows(2).any(|two| two[0] >= two[1]) {
         broken.push(format!("connect must call {order:?} in that order"));
     }
+    for (words, why) in CONNECT_STEPS {
+        if !holds(body, words) {
+            broken.push(format!("connect does not say `{words}`: {why}"));
+        }
+    }
+    let bound = body.windows(2).filter(|two| two[0] == "let" && two[1] == "addresses");
+    if bound.count() != 1 {
+        broken.push("connect names addresses twice, so what it dials may not be what it checked".to_string());
+    }
     broken
+}
+
+/// A request goes where a parsed target says, and carries no other place. Which `Target` that is, the
+/// compiler says, since the client's file declares none: see `one_target_type`.
+fn what_a_request_holds(tokens: &[String]) -> Vec<String> {
+    let mut broken = Vec::new();
+    let Some(body) = body_of(tokens, "struct", "Request") else {
+        return vec!["no struct Request".to_string()];
+    };
+    let fields: Vec<&str> = body
+        .windows(3)
+        .filter(|three| three[0] == "pub" && three[2] == ":")
+        .map(|three| three[1].as_str())
+        .collect();
+    let colons = body.iter().filter(|token| *token == ":").count();
+    if fields != REQUEST_FIELDS || colons != REQUEST_FIELDS.len() {
+        broken.push(format!(
+            "Request holds {fields:?} and {colons} fields in all; it holds {REQUEST_FIELDS:?}, so nothing but a target says where it goes"
+        ));
+    }
+    if !holds(body, "pub target : & 'a Target") {
+        broken.push("Request.target is not a Target, so a request can skip the one parse".to_string());
+    }
+    let heads = function(tokens, "head_of");
+    match heads.as_slice() {
+        [(_, _, body)] if holds(body, "request . target . path_and_query ( )") => {}
+        [_] => broken.push("head_of does not write the path the target holds".to_string()),
+        _ => broken.push(format!("{} head_of functions; the client has one", heads.len())),
+    }
+    broken
+}
+
+/// A target is built inside the one parse, and nothing changes one once it is built. The compiler keeps
+/// everything outside its file from its fields, and these keep the file itself.
+fn one_way_to_a_target(tokens: &[String]) -> Vec<String> {
+    let mut broken = Vec::new();
+    match body_of(tokens, "struct", "Target") {
+        Some(body) if !body.iter().any(|token| token == "pub") => {}
+        Some(_) => broken.push("a public field of Target lets a caller past the one parse".to_string()),
+        None => broken.push("no struct Target".to_string()),
+    }
+    for word in NOT_IN_A_TARGET {
+        if tokens.iter().any(|token| token == word) {
+            broken.push(format!(
+                "{word} is here, and nothing but the one parse may make or change a target"
+            ));
+        }
+    }
+    let parses = function(tokens, "parse");
+    let [(at, header, body)] = parses.as_slice() else {
+        broken.push(format!("{} parse functions; the client has one", parses.len()));
+        return broken;
+    };
+    if !body.iter().any(|token| token == "Err") {
+        broken.push("parse refuses nothing, so it is no check".to_string());
+    }
+    let parse_ends = at + header.len() + body.len();
+    for i in (0..*at).chain(parse_ends..tokens.len()) {
+        let is_its_name = matches!(tokens[i].as_str(), "Target" | "Self");
+        let opens = tokens.get(i + 1).is_some_and(|next| matches!(next.as_str(), "{" | "("));
+        let names_the_type = i > 0 && matches!(tokens[i - 1].as_str(), "struct" | "impl" | "for");
+        if is_its_name && opens && !names_the_type {
+            broken.push(format!(
+                "{} is built outside parse, where nothing has checked what it holds",
+                tokens[i]
+            ));
+        }
+    }
+    broken
+}
+
+// ---- what the compiler resolves ----
+
+/// The bucket client's source: its public functions are the ones the settings know, and its own client
+/// stays inside it.
+fn the_bucket_client(root: &Path) -> Vec<String> {
+    let mut broken = Vec::new();
+    let tokens = tokens_of(root, BUCKET_CLIENT, &mut broken);
+    let mut public = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        let after_async = i >= 2 && tokens[i - 2] == "pub" && tokens[i - 1] == "async";
+        let is_public = after_async || (i >= 1 && tokens[i - 1] == "pub");
+        if token == "fn" && is_public {
+            public.extend(tokens.get(i + 1).map(String::as_str));
+        }
+    }
+    if !tokens.is_empty() && public != BUCKET_FUNCTIONS {
+        broken.push(format!(
+            "{BUCKET_CLIENT} offers {public:?}; {BUCKET_SETTINGS} knows {BUCKET_FUNCTIONS:?}, and must refuse any new way to call it"
+        ));
+    }
+    if body_of(&tokens, "struct", "Bucket").is_some_and(|body| body.iter().any(|token| token == "pub")) {
+        broken.push(format!("{BUCKET_CLIENT}: a public field hands out the client under the bucket"));
+    }
+    broken
+}
+
+/// Every call clippy refuses in these crates under these settings. The settings' paths are the only ones
+/// it reads, and a crate that does not link what they name has nothing to find. A forced level stays
+/// whatever a crate says. Exit 1 is a finding, and a crate that does not build is not one.
+fn refused_calls(root: &Path, crates: &[String], settings: &str) -> Result<Vec<String>> {
+    if crates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let settings = root.join(settings);
+    if !settings.join("clippy.toml").is_file() {
+        return Err(format!("{} is missing, so no call was read", settings.display()));
+    }
+    let mut lint = Command::new("cargo");
+    lint.args(["clippy", "--quiet", "--locked", "--all-targets", "--message-format=json"]);
+    for name in crates {
+        lint.args(["-p", name]);
+    }
+    let out = lint
+        .args(["--", "-Aclippy::all", &format!("--force-warn={REFUSED_CALL}")])
+        .env("CLIPPY_CONF_DIR", &settings)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cargo clippy: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "clippy did not read {crates:?}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut found = BTreeSet::new();
+    for line in stdout.lines().filter_map(|line| Json::parse(line).ok()) {
+        let message = line.get("message");
+        if message.get("code").get("code").str() != Some(REFUSED_CALL) {
+            continue;
+        }
+        let rendered = message.get("rendered").str().unwrap_or_default();
+        let place = rendered.lines().find_map(|l| l.trim_start().strip_prefix("--> "));
+        let call = message.get("message").str().unwrap_or_default();
+        let why = message.get("children").arr().first().map(|child| child.get("message"));
+        let why = why.and_then(Json::str).unwrap_or_default();
+        found.insert(format!("{}: {call}: {why}", place.unwrap_or_default()));
+    }
+    Ok(found.into_iter().collect())
 }
