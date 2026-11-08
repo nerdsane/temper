@@ -95,10 +95,13 @@ pub enum Problem {
     ContextOutsideAMove,
     /// No binder holds this name.
     Unbound(Name),
-    /// A rule reads text the library's format function built.
+    /// A rule reads what one of the library's opaque functions built: format's text, a digest or a
+    /// calendar part.
     RuleReadsFormatText,
     /// A rule counts records outside the closed set of aggregate forms. See [`Problem::suggestion`].
     CountOutsideTheAggregateForms,
+    /// An action declared opening runs from the type's blank record, and this field has no initial value.
+    OpeningWithNoBlankValue(Name),
     /// A follow-on gives a server-derived key of what it starts.
     FollowOnGivesServerKey(Name),
     /// A follow-on leaves out a key the caller gives of what it starts.
@@ -339,7 +342,7 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
             }
         }
         Expr::Field { record, field, .. } => site.check_field(record, field)?,
-        Expr::Format { .. } => {
+        Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. } => {
             if site.format_text.is_some() {
                 return site.refuse(Problem::RuleReadsFormatText);
             }
@@ -597,7 +600,7 @@ impl<'a> FormatText<'a> {
     fn holds_text(&self, action: &Name, expr: &Expr) -> bool {
         let mut pending = alloc::vec![expr];
         while let Some(current) = pending.pop() {
-            if let Expr::Format { .. } = current {
+            if matches!(current, Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. }) {
                 return true;
             }
             if let Expr::Field { record, field, .. } = current
@@ -849,7 +852,7 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
         // A first move's record does not exist yet, so there is nothing for `This` to read.
         let this = match &action.sources {
             Sources::Absent => None,
-            Sources::Statuses(_) => Some(&action.record),
+            Sources::Statuses(_) | Sources::Opening(_) => Some(&action.record),
         };
         let site = Site {
             this,
@@ -874,13 +877,18 @@ fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> 
     let kind = Kind::Action;
     let from = match &action.sources {
         Sources::Absent => return Ok(()),
-        Sources::Statuses(from) => from,
+        Sources::Statuses(from) | Sources::Opening(from) => from,
     };
     refuse_if(from.is_empty(), kind, &action.name, Problem::NoSourceStatus)?;
     no_repeats(kind, from.iter())?;
     for status in from {
         let declared = record.statuses().is_some_and(|statuses| statuses.contains_key(status));
         must_declare(declared, kind, &action.name, status)?;
+    }
+    if matches!(action.sources, Sources::Opening(_))
+        && let Some(field) = record.fields.iter().find(|field| field.initial.is_none())
+    {
+        return refuse(kind, &action.name, Problem::OpeningWithNoBlankValue(field.name.clone()));
     }
     Ok(())
 }

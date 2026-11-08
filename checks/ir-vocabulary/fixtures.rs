@@ -25,7 +25,7 @@ use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder, Verifier,
 };
-use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, MatchArm, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
@@ -1466,6 +1466,18 @@ fn action_breaks() -> Vec<Break> {
         Break {
             what: "an action on an existing record with no source status",
             change: |app| the_action(app, "Pay").sources = Sources::Statuses(Vec::new()),
+            kind: Kind::Action,
+            problem: Problem::NoSourceStatus,
+        },
+        Break {
+            what: "an opening action on a type with a field that has no initial value",
+            change: |app| the_action(app, "Pay").sources = Sources::Opening(vec![name("Open")]),
+            kind: Kind::Action,
+            problem: Problem::OpeningWithNoBlankValue(name("status")),
+        },
+        Break {
+            what: "an opening action with no source status",
+            change: |app| the_action(app, "Pay").sources = Sources::Opening(Vec::new()),
             kind: Kind::Action,
             problem: Problem::NoSourceStatus,
         },
@@ -3122,6 +3134,14 @@ fn nestings(inner: &Expr) -> Vec<(&'static str, Expr)> {
                 after: held(),
             },
         ),
+        ("a digest's text", Expr::Digest(held())),
+        (
+            "a calendar part's time",
+            Expr::Calendar {
+                part: CalendarPart::Year,
+                of: held(),
+            },
+        ),
     ]
 }
 
@@ -3145,7 +3165,9 @@ fn places(expr: &Expr) -> usize {
         | Expr::MakeRecord(_)
         | Expr::Variant { .. }
         | Expr::Format { .. }
-        | Expr::CronNext { .. } => 1,
+        | Expr::CronNext { .. }
+        | Expr::Digest(_)
+        | Expr::Calendar { .. } => 1,
         Expr::Binary(..) | Expr::With { .. } | Expr::MakeMap(_) | Expr::Bind { .. } => 2,
         Expr::If { .. } | Expr::Put { .. } | Expr::Match { .. } | Expr::Fold { .. } => 3,
     }

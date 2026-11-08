@@ -37,7 +37,7 @@ const SKIN_CRATE: &str = "temper-quint";
 const CLOSED_OPERATORS_FILE: &str = "crates/temper-quint/src/closed.rs";
 
 /// Every closed enum, with exactly the variants it may have.
-const CLOSED_ENUMS: [(&str, &[&str]); 22] = [
+const CLOSED_ENUMS: [(&str, &[&str]); 23] = [
     (
         "Kind",
         &[
@@ -136,10 +136,16 @@ const CLOSED_ENUMS: [(&str, &[&str]); 22] = [
             "Fold",
             "Format",
             "CronNext",
+            "Digest",
+            "Calendar",
         ],
     ),
+    (
+        "CalendarPart",
+        &["Year", "Month", "Day", "Hour", "Minute", "Second", "Weekday"],
+    ),
     ("Context", &["Now", "Principal", "ActingFor"]),
-    ("Sources", &["Absent", "Statuses"]),
+    ("Sources", &["Absent", "Statuses", "Opening"]),
     ("Effect", &["Set", "Spawn"]),
     ("Target", &["This", "Child"]),
     (
@@ -202,6 +208,7 @@ const NO_CATCH_ALL: [&str; 17] = [
     "BinaryOp",
     "ManyOp",
     "BindOp",
+    "CalendarPart",
     "Sources",
     "Effect",
     "FollowOn",
@@ -215,7 +222,7 @@ const NO_CATCH_ALL: [&str; 17] = [
 
 /// Each operator and form the library lists, and the one thing it lowers to. A word with no `::` is what
 /// the skin reads whole, with no operator of the IR's own: a value it computes as it lowers, or a form.
-const LIBRARY_OPERATORS: [(&str, &str); 83] = [
+const LIBRARY_OPERATORS: [(&str, &str); 91] = [
     ("and", "ManyOp::And"),
     ("or", "ManyOp::Or"),
     ("not", "UnaryOp::Not"),
@@ -290,6 +297,14 @@ const LIBRARY_OPERATORS: [(&str, &str); 83] = [
     ("by_timer", "Expr::CausedBy"),
     ("by_intent", "Expr::CausedBy"),
     ("by_message", "Expr::CausedBy"),
+    ("digest", "Expr::Digest"),
+    ("utc_year", "Expr::Calendar"),
+    ("utc_month", "Expr::Calendar"),
+    ("utc_day", "Expr::Calendar"),
+    ("utc_hour", "Expr::Calendar"),
+    ("utc_minute", "Expr::Calendar"),
+    ("utc_second", "Expr::Calendar"),
+    ("utc_weekday", "Expr::Calendar"),
     ("by_module_answer", "Expr::CausedBy"),
     ("by_effect_answer", "Expr::CausedBy"),
     ("require", "a guard's link"),

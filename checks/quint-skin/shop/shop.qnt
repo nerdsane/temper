@@ -490,11 +490,235 @@ module order_record {
   // temper:generated end
 }
 
+module visit_record {
+  import temper.* from "./temper"
+
+  type VisitId = Id
+  type Status = Waiting | Seen | Left
+  type Row = {
+    status: Status,
+    times: int,
+    mark: str,
+    year: int,
+    month: int,
+    day: int,
+    hour: int,
+    minute: int,
+    second: int,
+    weekday: int,
+  }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+  type VisitIn = { note: str }
+
+  pure val record: RecordDecl = { name: "Visit", status: "status" }
+  pure val moves: List[MoveDecl[Status]] = [
+    { name: "visit", from: Opening([Waiting, Seen]) },
+    { name: "leave", from: Statuses([Seen]) },
+  ]
+  pure val initial: Row = {
+    status: Waiting,
+    times: 0,
+    mark: "",
+    year: 0,
+    month: 0,
+    day: 0,
+    hour: 0,
+    minute: 0,
+    second: 0,
+    weekday: 0,
+  }
+
+  pure def visit_guard(t: Row, i: VisitIn, c: Ctx): bool = require(i.note != "", "A visit says something.")
+  pure def visit_apply(t: Row, i: VisitIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: {
+      ...t,
+      status: Seen,
+      times: t.times + 1,
+      mark: digest(i.note),
+      year: utc_year(c.now),
+      month: utc_month(c.now),
+      day: utc_day(c.now),
+      hour: utc_hour(c.now),
+      minute: utc_minute(c.now),
+      second: utc_second(c.now),
+      weekday: utc_weekday(c.now),
+    },
+    follow: [],
+  }
+  pure def leave_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def leave_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, status: Left }, follow: [] }
+  // temper:generated begin
+  type Do =
+    | DoVisit(VisitIn)
+    | DoLeave(NoInput)
+  var visit_record_rows: VisitId -> Row
+  var visit_record_out: List[Follow[Do, Msg, Ask]]
+  action visit_record_init: bool = all {
+    visit_record_rows' = Map(),
+    visit_record_out' = [],
+  }
+  action visit_record_keep: bool = all {
+    visit_record_rows' = visit_record_rows,
+    visit_record_out' = [],
+  }
+  action do_visit(id: VisitId, i: VisitIn, c: Ctx): bool = {
+    all {
+      visit_record_rows.keys().contains(id),
+      Set(Waiting, Seen).contains(visit_record_rows.get(id).status),
+      visit_guard(visit_record_rows.get(id), i, c),
+      visit_record_rows' = visit_record_rows.put(id, visit_apply(visit_record_rows.get(id), i, c).next),
+      visit_record_out' = visit_apply(visit_record_rows.get(id), i, c).follow,
+    }
+  }
+  action do_visit_first(id: VisitId, i: VisitIn, c: Ctx): bool = {
+    all {
+      not(visit_record_rows.keys().contains(id)),
+      visit_guard(initial, i, c),
+      visit_record_rows' = visit_record_rows.put(id, visit_apply(initial, i, c).next),
+      visit_record_out' = visit_apply(initial, i, c).follow,
+    }
+  }
+  action do_leave(id: VisitId, i: NoInput, c: Ctx): bool = {
+    all {
+      visit_record_rows.keys().contains(id),
+      Set(Seen).contains(visit_record_rows.get(id).status),
+      leave_guard(visit_record_rows.get(id), i, c),
+      visit_record_rows' = visit_record_rows.put(id, leave_apply(visit_record_rows.get(id), i, c).next),
+      visit_record_out' = leave_apply(visit_record_rows.get(id), i, c).follow,
+    }
+  }
+  action visit_record_step(c: Ctx): bool = {
+    nondet id = oneOf(wrapper_ids)
+    any {
+      { nondet k_note = oneOf(Set("a", "b")) do_visit(id, { note: k_note, }, c) },
+      { nondet k_note = oneOf(Set("a", "b")) do_visit_first(id, { note: k_note, }, c) },
+      { do_leave(id, Nothing, c) },
+    }
+  }
+  // temper:generated end
+}
+
+module line_record {
+  import temper.* from "./temper"
+
+  type LineId = Id
+  type Status = | Placed
+  type Row = { status: Status, count: int }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+
+  pure val record: RecordDecl = { name: "Line", status: "status" }
+  pure val moves: List[MoveDecl[Status]] = []
+  pure val marks: List[Mark] = [ChildOf("Cart")]
+  // temper:generated begin
+  type Do =
+    | NoMoveDeclared
+  var line_record_rows: LineId -> Row
+  var line_record_out: List[Follow[Do, Msg, Ask]]
+  action line_record_init: bool = all {
+    line_record_rows' = Map(),
+    line_record_out' = [],
+  }
+  action line_record_keep: bool = all {
+    line_record_rows' = line_record_rows,
+    line_record_out' = [],
+  }
+  action line_record_step(c: Ctx): bool = line_record_keep
+  // temper:generated end
+}
+
+module cart_record {
+  import temper.* from "./temper"
+  import line_record as line_record
+
+  type CartId = Id
+  type Status = | Filling
+  type Row = { status: Status, lines: int }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+  type AddIn = { part: str }
+
+  pure val record: RecordDecl = { name: "Cart", status: "status" }
+  pure val moves: List[MoveDecl[Status]] = [{ name: "add_line", from: Opening([Filling]) }]
+  pure val initial: Row = { status: Filling, lines: 0 }
+
+  pure def add_line_guard(v: View, i: AddIn, c: Ctx): bool = require(i.part != "", "A line has a part.")
+  pure def add_line_apply(v: View, i: AddIn, c: Ctx): Move[View, Do, Msg, Ask] = {
+    next: {
+      ...v,
+      self: { ...v.self, lines: v.self.lines + 1 },
+      line_record_rows: v.line_record_rows.put(child_id(v.id, i.part), { status: line_record::Placed, count: 1 }),
+    },
+    follow: [],
+  }
+  // temper:generated begin
+  type Do =
+    | DoAdd_line(AddIn)
+  type View = {
+    id: CartId,
+    self: Row,
+    line_record_rows: line_record::LineId -> line_record::Row,
+  }
+  var cart_record_rows: CartId -> Row
+  var cart_record_out: List[Follow[Do, Msg, Ask]]
+  action cart_record_init: bool = all {
+    cart_record_rows' = Map(),
+    cart_record_out' = [],
+  }
+  action cart_record_keep: bool = all {
+    cart_record_rows' = cart_record_rows,
+    cart_record_out' = [],
+  }
+  action do_add_line(id: CartId, i: AddIn, c: Ctx): bool = {
+    val v: View = {
+      id: id,
+      self: cart_record_rows.get(id),
+      line_record_rows: children_of(line_record::line_record_rows, id),
+    }
+    all {
+      cart_record_rows.keys().contains(id),
+      Set(Filling).contains(v.self.status),
+      add_line_guard(v, i, c),
+      cart_record_rows' = cart_record_rows.put(id, add_line_apply(v, i, c).next.self),
+      cart_record_out' = add_line_apply(v, i, c).follow,
+      line_record::line_record_rows' = written_over(line_record::line_record_rows, add_line_apply(v, i, c).next.line_record_rows),
+      line_record::line_record_out' = [],
+    }
+  }
+  action do_add_line_first(id: CartId, i: AddIn, c: Ctx): bool = {
+    val v: View = {
+      id: id,
+      self: initial,
+      line_record_rows: children_of(line_record::line_record_rows, id),
+    }
+    all {
+      not(cart_record_rows.keys().contains(id)),
+      add_line_guard(v, i, c),
+      cart_record_rows' = cart_record_rows.put(id, add_line_apply(v, i, c).next.self),
+      cart_record_out' = add_line_apply(v, i, c).follow,
+      line_record::line_record_rows' = written_over(line_record::line_record_rows, add_line_apply(v, i, c).next.line_record_rows),
+      line_record::line_record_out' = [],
+    }
+  }
+  action cart_record_step(c: Ctx): bool = {
+    nondet id = oneOf(wrapper_ids)
+    any {
+      { nondet k_part = oneOf(Set("a", "b")) do_add_line(id, { part: k_part, }, c) },
+      { nondet k_part = oneOf(Set("a", "b")) do_add_line_first(id, { part: k_part, }, c) },
+    }
+  }
+  // temper:generated end
+}
+
 module shop {
   import temper.* from "./temper"
   import item_record as item_record
   import customer_record as customer_record
   import order_record as order_record
+  import visit_record as visit_record
+  import line_record as line_record
+  import cart_record as cart_record
 
   type InvoiceIn = { amount: int, who: Opt[str] }
   type ScoreIn = { total: int }
@@ -613,6 +837,9 @@ module shop {
     item_record::item_record_init,
     customer_record::customer_record_init,
     order_record::order_record_init,
+    visit_record::visit_record_init,
+    line_record::line_record_init,
+    cart_record::cart_record_init,
   }
   action step: bool = {
     nondet principal = oneOf(wrapper_people)
@@ -624,15 +851,47 @@ module shop {
           item_record::item_record_step(c),
           customer_record::customer_record_keep,
           order_record::order_record_keep,
+          visit_record::visit_record_keep,
+          line_record::line_record_keep,
+          cart_record::cart_record_keep,
         },
         all {
           customer_record::customer_record_step(c),
           item_record::item_record_keep,
           order_record::order_record_keep,
+          visit_record::visit_record_keep,
+          line_record::line_record_keep,
+          cart_record::cart_record_keep,
         },
         all {
           order_record::order_record_step(c),
           customer_record::customer_record_keep,
+          visit_record::visit_record_keep,
+          line_record::line_record_keep,
+          cart_record::cart_record_keep,
+        },
+        all {
+          visit_record::visit_record_step(c),
+          item_record::item_record_keep,
+          customer_record::customer_record_keep,
+          order_record::order_record_keep,
+          line_record::line_record_keep,
+          cart_record::cart_record_keep,
+        },
+        all {
+          line_record::line_record_step(c),
+          item_record::item_record_keep,
+          customer_record::customer_record_keep,
+          order_record::order_record_keep,
+          visit_record::visit_record_keep,
+          cart_record::cart_record_keep,
+        },
+        all {
+          cart_record::cart_record_step(c),
+          item_record::item_record_keep,
+          customer_record::customer_record_keep,
+          order_record::order_record_keep,
+          visit_record::visit_record_keep,
         },
       },
     }
