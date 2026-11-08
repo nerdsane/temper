@@ -7,5 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }
 temper-sim = { path = "../temper-sim" }
+temper-step = { path = "../temper-step" }
