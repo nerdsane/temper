@@ -39,6 +39,8 @@ pub enum Who {
     Role(RoleRef),
     /// The app behind an import's alias, so a receiver can permit one sender.
     ImportedApp(Name),
+    /// The app's owners: whoever holds ownership by a grant.
+    Owners,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +50,8 @@ pub enum What {
     /// Reads of one record type's fields. What a statement leaves out it withholds, so reading every
     /// field is said and never a fallback.
     Reads { record: RecordRef, fields: ReadFields },
+    /// Reads of what the kernel keeps for the app, which the library names and no bundle declares.
+    ReadsOfApp(AppPartRef),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +75,20 @@ pub struct GroupRef(pub Name);
 /// A typed reference to a declared role.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoleRef(pub Name);
+
+/// A typed reference to what the kernel keeps for an app: its grants, event stream, pending work and vault keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppPartRef(pub Name);
+
+impl AppPartRef {
+    /// Does the library name this? Nothing else can be named as a part of an app.
+    pub fn is_named_by_the_library(&self) -> bool {
+        matches!(
+            self.0.as_str(),
+            "grants" | "event_stream" | "pending_work" | "vault_keys"
+        )
+    }
+}
 
 /// What a grant gives (S-POLICY-03).
 #[derive(Clone, Debug, PartialEq, Eq)]

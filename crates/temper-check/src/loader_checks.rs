@@ -442,9 +442,11 @@ fn every_expression(app: &App) -> Vec<(&Name, &Expr)> {
     found
 }
 
+/// What a statement's condition is read within: the record it is about, or the part of the app.
 fn statement_record(statement: &Statement) -> &Name {
     match &statement.what {
         What::Moves { record, .. } | What::Reads { record, .. } => &record.0,
+        What::ReadsOfApp(part) => &part.0,
     }
 }
 
@@ -1512,9 +1514,13 @@ fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal
             }
             &record.0
         }
+        What::ReadsOfApp(part) => {
+            must_declare(part.is_named_by_the_library(), kind, &part.0, &part.0)?;
+            &part.0
+        }
     };
     match &statement.who {
-        Who::Caller(_) => {}
+        Who::Caller(_) | Who::Owners => {}
         Who::Group(group) => must_declare(app.policy.groups.contains(&group.0), kind, record, &group.0)?,
         Who::Role(role) => must_declare(app.policy.roles.contains(&role.0), kind, record, &role.0)?,
         Who::ImportedApp(alias) => must_declare(app.import(alias).is_some(), kind, record, alias)?,
@@ -1526,26 +1532,33 @@ fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal
 }
 
 /// A statement's condition reads the record and the move, and the input of each action it covers, so a key it
-/// reads must be declared on every one of them (S-POLICY-02, S-AUTH-04).
+/// reads must be declared on every one of them (S-POLICY-02, S-AUTH-04). One about a part of the app has no record
+/// to read, and reads only the move.
 fn check_statement_condition(
     app: &App,
     statement: &Statement,
-    record: &Name,
+    within: &Name,
     condition: &Expr,
 ) -> Result<(), LoaderRefusal> {
-    let site = Site {
-        this: Some(record),
+    let about_the_move = Site {
         context: true,
-        ..Site::new(app, Kind::Policy, record)
+        ..Site::new(app, Kind::Policy, within)
     };
-    let What::Moves { actions, .. } = &statement.what else {
-        return site.check(condition);
+    let site = Site {
+        this: Some(within),
+        ..about_the_move
     };
-    for action in actions {
-        let input = app.action(&action.0).map(|declared| &declared.input);
-        Site { input, ..site }.check(condition)?;
+    match &statement.what {
+        What::ReadsOfApp(_) => about_the_move.check(condition),
+        What::Reads { .. } => site.check(condition),
+        What::Moves { actions, .. } => {
+            for action in actions {
+                let input = app.action(&action.0).map(|declared| &declared.input);
+                Site { input, ..site }.check(condition)?;
+            }
+            Ok(())
+        }
     }
-    Ok(())
 }
 
 // ---- Principal and cause ----

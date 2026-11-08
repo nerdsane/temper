@@ -8,15 +8,17 @@
 //! The script builds this file against the real crates and runs it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::process::ExitCode;
 
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::{Ceilings, Problem, check_app};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, CalendarPart, Context, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::message::{Import, PinnedContract};
 use temper_ir::kinds::policy::{
-    ActionRef, Decision, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+    ActionRef, AppPartRef, Decision, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
 };
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record, Stamp};
@@ -24,7 +26,7 @@ use temper_ir::limits::{Bytes, Count, Milliseconds, POLICY_WORK};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::policy::{
-    ActingFor, Authority, HeldGrant, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
+    ActingFor, Authority, HeldGrant, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
     RequestPrincipal, RequestResource,
 };
 use temper_policy::CedarDoor;
@@ -48,6 +50,9 @@ const STAFF: &str = "staff";
 const REVIEWER: &str = "reviewer";
 const PARTNER: &str = "partner";
 const PARTNER_ID: &str = "partner-app";
+const OWNED: &str = "NoteOwned";
+/// What the library names of what the kernel keeps for an app.
+const PARTS: [&str; 4] = ["grants", "event_stream", "pending_work", "vault_keys"];
 
 fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this fixture is a name")
@@ -164,6 +169,15 @@ fn reads(decision: Decision, who: Who, of: &str, fields: ReadFields, condition: 
     }
 }
 
+fn part(decision: Decision, who: Who, called: &str, condition: Option<Expr>) -> Statement {
+    Statement {
+        decision,
+        who,
+        what: What::ReadsOfApp(AppPartRef(name(called))),
+        condition,
+    }
+}
+
 fn only(fields: &[&str]) -> ReadFields {
     ReadFields::Only(fields.iter().map(|field| name(field)).collect())
 }
@@ -203,6 +217,12 @@ fn statements() -> Vec<Statement> {
         reads(Permit, staff(), NOTE, ReadFields::All, None),
         reads(Permit, reviewer(), NOTE, ReadFields::All, None),
         reads(Forbid, reviewer(), NOTE, only(&[SECRET]), None),
+        moves(Permit, Who::Owners, NOTE, &[OWNED], None),
+        part(Permit, Who::Owners, "grants", None),
+        part(Permit, staff(), "event_stream", None),
+        part(Permit, reviewer(), "pending_work", Some(Expr::CausedBy(Cause::Request))),
+        part(Forbid, reviewer(), "vault_keys", None),
+        part(Permit, Who::Owners, "vault_keys", None),
     ]
 }
 
@@ -226,6 +246,7 @@ fn app() -> App {
                 ],
             ),
             a_move(STAMP, NOTE, vec![]),
+            a_move(OWNED, NOTE, vec![]),
             a_move(BANNED, NOTE, vec![]),
             a_move(LABEL, NOTE, vec![label_key]),
             opening(OTHER_OPEN, OTHER, vec![]),
@@ -277,6 +298,7 @@ fn the_loader(broken: &mut Vec<String>) {
         ("a record no one declared", moves(Permit, person_kind(), "Gone", &[STAMP], None), "Gone"),
         ("a read of a record no one declared", reads(Permit, person_kind(), "Gone", ReadFields::All, None), "Gone"),
         ("a read of a field no one declared", reads(Permit, person_kind(), NOTE, only(&["gone"]), None), "gone"),
+        ("a part of the app the library does not name", part(Permit, person_kind(), "gone", None), "gone"),
         ("a group no one declared", on_stamp(Who::Group(GroupRef(name("gone"))), None), "gone"),
         ("a role no one declared", on_stamp(Who::Role(RoleRef(name("gone"))), None), "gone"),
         ("an import no one declared", on_stamp(Who::ImportedApp(name("gone")), None), "gone"),
@@ -303,6 +325,11 @@ fn the_loader(broken: &mut Vec<String>) {
     if check_app(&with(reads_a_field), &CEILINGS).is_ok() {
         broken.push("the loader admits a condition reading a field no one declared".to_owned());
     }
+    // A statement about a part of the app is about no record, so its condition has none to read.
+    let about_a_record = part(Permit, person_kind(), "grants", Some(equal(Expr::This, Expr::This)));
+    if check_app(&with(about_a_record), &CEILINGS).is_ok() {
+        broken.push("the loader admits a condition on a part of the app that reads a record".to_owned());
+    }
     // The one spelling: nothing but a plain name can be an action's name at all.
     for spelled in ["Note.NoteStamp", "Action::\"NoteStamp\"", "App::Action::NoteStamp", "Note Stamp", ""] {
         if Name::parse(spelled).is_ok() {
@@ -311,10 +338,44 @@ fn the_loader(broken: &mut Vec<String>) {
     }
 }
 
+/// The library names what a statement may name, and a spec that names each comes through the one real loader.
+fn the_library(broken: &mut Vec<String>) {
+    let read = |called: &str| fs::read_to_string(format!("checks/quint-skin/shop/{called}"));
+    let file = |path: &str, text: &str| BundleFile {
+        path: path.to_owned(),
+        text: text.to_owned(),
+    };
+    let (Ok(spec), Ok(score), Ok(charge)) = (read("shop.qnt"), read("score.rs"), read("charge.rs")) else {
+        broken.push("the whole-form fixture does not read".to_owned());
+        return;
+    };
+    let bundle = [file("shop.qnt", &spec), file("score.rs", &score), file("charge.rs", &charge)];
+    let policy = match load(&bundle, &CEILINGS) {
+        Ok(admitted) => admitted.ir.policy,
+        Err(refusal) => {
+            broken.push(format!("the whole-form fixture does not load: {refusal:?}"));
+            return;
+        }
+    };
+    for called in PARTS {
+        let names_it = |one: &Statement| one.what == What::ReadsOfApp(AppPartRef(name(called)));
+        if !policy.statements.iter().any(names_it) {
+            broken.push(format!("a spec's statement on the app's {called} does not reach the IR"));
+        }
+    }
+    if !policy.statements.iter().any(|one| one.who == Who::Owners) {
+        broken.push("a spec's statement for the app's owners does not reach the IR".to_owned());
+    }
+}
+
 // ---- the door ----
 
 fn the_grants() -> Authority {
     Authority::of(vec![
+        HeldGrant {
+            holder: id("dave"),
+            gives: temper_ir::kinds::policy::Grantable::Ownership,
+        },
         HeldGrant {
             holder: id("bob"),
             gives: temper_ir::kinds::policy::Grantable::Group(GroupRef(name(STAFF))),
@@ -352,6 +413,7 @@ fn principal_of(who: &Principal, groups: &[&str], roles: &[&str]) -> RequestPrin
         id: who.id().clone(),
         groups: groups.iter().map(|group| name(group)).collect(),
         roles: roles.iter().map(|role| name(role)).collect(),
+        owner: false,
     }
 }
 
@@ -397,6 +459,14 @@ fn moves_decide(broken: &mut Vec<String>) {
         if answered != must {
             broken.push(format!("{said}: it answered {answered:?}"));
         }
+    }
+    let mut an_owner = request(&alice, &[], &[], OWNED, vec![]);
+    if door.decide(&an_owner) != PolicyAnswer::Refuse {
+        broken.push("a move for the app's owners was let through for someone else".to_owned());
+    }
+    an_owner.principal.owner = true;
+    if door.decide(&an_owner) != PolicyAnswer::Permit {
+        broken.push("a move for the app's owners was refused to an owner".to_owned());
     }
     // A spelling of the action that names no statement's action decides nothing: Name is all an action's id is.
     for spelled in ["Stamp", "Note_NoteStamp", "notestamp", "NOTESTAMP", "NoteStamp_"] {
@@ -457,6 +527,44 @@ fn reads_decide(broken: &mut Vec<String>) {
     let tight = CedarDoor::new(&app(), Count(1));
     if !matches!(readable_by(&tight, &alice, &authority), ReadAnswer::EngineError { .. }) {
         broken.push("a read past its budget was decided".to_owned());
+    }
+}
+
+/// What the library names of the app is read as a statement says, by whom the grants say, and an error or an
+/// exhausted budget is never a permit.
+fn parts_decide(broken: &mut Vec<String>) {
+    use PolicyAnswer::{Permit, Refuse};
+    let authority = the_grants();
+    let door = CedarDoor::new(&app(), POLICY_WORK.value());
+    let asked = |who: &str, called: &str| {
+        let part = AppPartRef(name(called));
+        PartRequest::for_part(&person(who), Cause::Request, at_noon(), part, &authority)
+    };
+    let list = [
+        ("an owner reads the grants", "dave", "grants", Permit),
+        ("someone else does not", "alice", "grants", Refuse),
+        ("a group from a grant reads the event stream", "bob", "event_stream", Permit),
+        ("an owner has no group", "dave", "event_stream", Refuse),
+        ("a condition reads the move's cause", "carol", "pending_work", Permit),
+        ("an owner reads the vault's keys", "dave", "vault_keys", Permit),
+        ("a forbid holds for a role", "carol", "vault_keys", Refuse),
+    ];
+    for (said, who, called, must) in list {
+        let answered = door.part_readable(&asked(who, called));
+        if answered != must {
+            broken.push(format!("{said}: it answered {answered:?}"));
+        }
+    }
+    let mut erring = app();
+    erring.policy.statements.push(part(Decision::Forbid, Who::Owners, "grants", Some(equal(Expr::This, Expr::This))));
+    let door = CedarDoor::new(&erring, POLICY_WORK.value());
+    if !matches!(door.part_readable(&asked("dave", "grants")), PolicyAnswer::EngineError { .. }) {
+        let answered = door.part_readable(&asked("dave", "grants"));
+        broken.push(format!("a statement on a part that errors answered {answered:?}"));
+    }
+    let tight = CedarDoor::new(&app(), Count(1));
+    if !matches!(tight.part_readable(&asked("dave", "grants")), PolicyAnswer::EngineError { .. }) {
+        broken.push("a read of a part past its budget was decided".to_owned());
     }
 }
 
@@ -666,8 +774,10 @@ fn no_form_is_never_skipped(broken: &mut Vec<String>) {
 fn main() -> ExitCode {
     let mut broken = Vec::new();
     the_loader(&mut broken);
+    the_library(&mut broken);
     moves_decide(&mut broken);
     reads_decide(&mut broken);
+    parts_decide(&mut broken);
     conditions(&mut broken);
     if broken.is_empty() {
         println!("policy-typed fixtures: ok");

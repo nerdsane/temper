@@ -300,9 +300,12 @@ module temper {
     | InGroup(str)
     | HasRole(str)
     | ImportedApp(str)
+    | AppOwners
   type ReadsDecl = AllFields | OnlyFields(List[str])
-  type WhatDecl = MovesOf({ record: str, moves: List[str] }) | ReadsOf({ record: str, fields: ReadsDecl })
-  /// A condition names a pure def of (t: Row, c: Ctx) in the record's module.
+  /// What the kernel keeps for an app. A statement may name these, and no bundle declares them.
+  type AppPart = AppGrants | AppEventStream | AppPendingWork | AppVaultKeys
+  type WhatDecl = MovesOf({ record: str, moves: List[str] }) | ReadsOf({ record: str, fields: ReadsDecl }) | ReadsOfApp(AppPart)
+  /// A condition names a pure def of (t: Row, c: Ctx) in the record's module, so a statement about a part of the app has none.
   type WhenDecl = Always | WhenHolds(str)
   type Statement = { decide: Decide, who: WhoDecl, what: WhatDecl, when: WhenDecl }
 

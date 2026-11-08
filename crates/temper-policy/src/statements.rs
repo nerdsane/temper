@@ -10,24 +10,27 @@ use cedar_policy_core::ast as cedar;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::expr::{BinaryOp, Context, Expr, ManyOp, UnaryOp};
-use temper_ir::kinds::policy::{Decision, ReadFields, Statement, What, Who};
+use temper_ir::kinds::policy::{AppPartRef, Decision, ReadFields, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Value};
 
-/// The request's context keys. Record data sits on the resource and input under its own key, so neither can
-/// reach these.
+/// The request's context keys. Record data sits only under `RESOURCE` and input only under `INPUT`, so neither can
+/// reach the others. They are here and not on the entities, which Cedar builds only from what decides in hash order.
 pub const ACTING_FOR: &str = "acting_for";
 pub const CAUSE: &str = "cause";
 pub const NOW: &str = "now";
 pub const INPUT: &str = "input";
-/// The attribute of a principal that holds the person it is, or acts for.
+pub const RESOURCE: &str = "resource";
+/// The person the principal is, or acts for.
 pub const PERSON: &str = "person";
 /// A key no context holds. Reading it is an evaluation error, which is what a part of a statement Cedar has no
 /// form for must be.
 const NO_FORM_IN_CEDAR: &str = "no_form_in_cedar";
 
+/// The one id of the app's owners.
+const OWNERS: &str = "owners";
 /// What a sum's value holds.
 const VARIANT: &str = "variant";
 const PAYLOAD: &str = "payload";
@@ -52,10 +55,13 @@ pub struct Types {
     cause: cedar::EntityType,
     action: cedar::EntityType,
     read: cedar::EntityType,
+    read_part: cedar::EntityType,
     record: cedar::EntityType,
+    part: cedar::EntityType,
     foreign: cedar::EntityType,
     group: cedar::EntityType,
     role: cedar::EntityType,
+    owners: cedar::EntityType,
 }
 
 impl Types {
@@ -73,10 +79,13 @@ impl Types {
             cause: of("Platform::Cause")?,
             action: of("App::Action")?,
             read: of("App::Read")?,
+            read_part: of("App::ReadPart")?,
             record: of("App::Record")?,
+            part: of("App::Part")?,
             foreign: of("App::Foreign")?,
             group: of("App::Group")?,
             role: of("App::Role")?,
+            owners: of("App::Owners")?,
         })
     }
 
@@ -128,6 +137,21 @@ impl Types {
     /// A record's id, its type's name part of it. A name holds no `/`, so no two records share one.
     pub fn record(&self, record: &Name, id: &OpaqueId) -> cedar::EntityUID {
         uid(&self.record, &in_two(record, id.as_str()))
+    }
+
+    /// The read of one part of the app, as an action of its own.
+    pub fn read_of_part(&self, part: &AppPartRef) -> cedar::EntityUID {
+        uid(&self.read_part, part.0.as_str())
+    }
+
+    /// One part of the app, as what a read of it is about.
+    pub fn part(&self, part: &AppPartRef) -> cedar::EntityUID {
+        uid(&self.part, part.0.as_str())
+    }
+
+    /// What a principal is in when a grant makes it one of the app's owners.
+    pub fn owners(&self) -> cedar::EntityUID {
+        uid(&self.owners, OWNERS)
     }
 
     pub fn group(&self, group: &Name) -> cedar::EntityUID {
@@ -272,15 +296,21 @@ fn condition(types: &Types, expr: &Expr, depth: DepthLeft) -> cedar::Expr {
         Expr::CallerIs(kind) => {
             cedar::Expr::is_entity_type(variable(cedar::Var::Principal), types.of_kind(*kind).clone())
         }
-        Expr::Field { of, field, .. } => cedar::Expr::get_attr(say(of), field.as_str().into()),
+        Expr::Field { of, field, .. } => {
+            let holder = if matches!(**of, Expr::This) { in_context(RESOURCE) } else { say(of) };
+            cedar::Expr::get_attr(holder, field.as_str().into())
+        }
         Expr::Stamp { of, which } => {
             let [created, updated] = STAMP_NAMES;
             let name = match which {
                 Stamp::Created => created,
                 Stamp::Updated => updated,
             };
-            cedar::Expr::get_attr(say(of), name.into())
+            let holder = if matches!(**of, Expr::This) { in_context(RESOURCE) } else { say(of) };
+            cedar::Expr::get_attr(holder, name.into())
         }
+        // Only the request's own principal has a person a request holds.
+        Expr::Unary(UnaryOp::PersonOf, one) if matches!(**one, Expr::Context(Context::Principal)) => in_context(PERSON),
         Expr::Unary(op, one) => unary(*op, say(one)),
         Expr::Binary(op, one, two) => binary(*op, say(one), say(two)),
         Expr::Many(op, items) => many(*op, items.iter().map(say).collect()),
@@ -322,8 +352,9 @@ fn unary(op: UnaryOp, one: cedar::Expr) -> cedar::Expr {
     match op {
         UnaryOp::Not => cedar::Expr::not(one),
         UnaryOp::Negate => cedar::Expr::neg(one),
-        UnaryOp::PersonOf => cedar::Expr::get_attr(one, PERSON.into()),
-        UnaryOp::Size | UnaryOp::Length | UnaryOp::Head | UnaryOp::Tail | UnaryOp::Keys => no_form_in_cedar(),
+        UnaryOp::PersonOf | UnaryOp::Size | UnaryOp::Length | UnaryOp::Head | UnaryOp::Tail | UnaryOp::Keys => {
+            no_form_in_cedar()
+        }
     }
 }
 
@@ -411,6 +442,7 @@ fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityU
             let named = declared.map(|field| field.name.as_str()).chain(STAMP_NAMES);
             named.map(|field| types.read_of(&record.0, field)).collect()
         }
+        What::ReadsOfApp(part) => vec![types.read_of_part(part)],
     }
 }
 
@@ -433,6 +465,7 @@ pub fn policy_of(
         Who::Caller(kind) => cedar::PrincipalConstraint::is_entity_type(Arc::new(types.of_kind(*kind).clone())),
         Who::Group(group) => cedar::PrincipalConstraint::is_in(Arc::new(types.group(&group.0))),
         Who::Role(role) => cedar::PrincipalConstraint::is_in(Arc::new(types.role(&role.0))),
+        Who::Owners => cedar::PrincipalConstraint::is_in(Arc::new(types.owners())),
         Who::ImportedApp(alias) => match app.import(alias) {
             Some(import) => {
                 cedar::PrincipalConstraint::is_eq(Arc::new(types.principal(CallerKind::App, &import.app_id)))

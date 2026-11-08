@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use core::fmt::Debug;
 
 use temper_ir::kinds::action::Action;
-use temper_ir::kinds::policy::{ActionRef, Grantable};
+use temper_ir::kinds::policy::{ActionRef, AppPartRef, Grantable};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved};
@@ -49,14 +49,13 @@ impl Authority {
     fn principal(&self, who: &Principal) -> RequestPrincipal {
         let mut groups = Vec::new();
         let mut roles = Vec::new();
+        let mut owner = false;
         for grant in self.grants.iter().filter(|grant| grant.holder == *who.id()) {
             match &grant.gives {
                 Grantable::Group(group) => groups.push(group.0.clone()),
                 Grantable::Role(role) => roles.push(role.0.clone()),
-                Grantable::ConsequenceClass(_)
-                | Grantable::KeyUse { .. }
-                | Grantable::Ownership
-                | Grantable::Approver => {}
+                Grantable::Ownership => owner = true,
+                Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } | Grantable::Approver => {}
             }
         }
         RequestPrincipal {
@@ -64,6 +63,7 @@ impl Authority {
             id: who.id().clone(),
             groups,
             roles,
+            owner,
         }
     }
 }
@@ -80,6 +80,8 @@ pub struct RequestPrincipal {
     pub id: OpaqueId,
     pub groups: Vec<Name>,
     pub roles: Vec<Name>,
+    /// Does a grant make this principal one of the app's owners?
+    pub owner: bool,
 }
 
 /// The one place record data sits in a request.
@@ -158,6 +160,29 @@ impl ReadRequest {
     }
 }
 
+/// One read of what the kernel keeps for an app, asked of the app's policy, built only by the kernel (S-POLICY-02).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartRequest {
+    pub principal: RequestPrincipal,
+    pub acting_for: ActingFor,
+    pub cause: Cause,
+    pub now: Time,
+    pub part: AppPartRef,
+}
+
+impl PartRequest {
+    /// The request for this caller's read of this part of the app.
+    pub fn for_part(who: &Principal, cause: Cause, now: Time, part: AppPartRef, authority: &Authority) -> Self {
+        Self {
+            principal: authority.principal(who),
+            acting_for: acting_for(who),
+            cause,
+            now,
+            part,
+        }
+    }
+}
+
 /// What the door says of one read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadAnswer {
@@ -185,4 +210,5 @@ pub enum PolicyAnswer {
 pub trait PolicyDoor: Debug + Send {
     fn decide(&self, request: &PolicyRequest) -> PolicyAnswer;
     fn readable(&self, request: &ReadRequest) -> ReadAnswer;
+    fn part_readable(&self, request: &PartRequest) -> PolicyAnswer;
 }

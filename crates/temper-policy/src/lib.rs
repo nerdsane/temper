@@ -22,12 +22,14 @@ use temper_ir::limits::{Below, Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_RE
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::commit::{MoveMachine, Serving};
 use temper_kernel::policy::{
-    ActingFor, Authority, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest, RequestPrincipal,
-    RequestResource,
+    ActingFor, Authority, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
+    RequestPrincipal, RequestResource,
 };
 use temper_step::TransitionTable;
 
-use statements::{ACTING_FOR, CAUSE, INPUT, NOW, PERSON, Types, Weight, attributes, policy_of, record_of, value_of};
+use statements::{
+    ACTING_FOR, CAUSE, INPUT, NOW, PERSON, RESOURCE, Types, Weight, attributes, policy_of, record_of, value_of,
+};
 
 /// Why the app's policy reached no decision. Each is an answer of its own, never a permit, and holds no value of
 /// the request, since a caller may hear it (C-03).
@@ -120,7 +122,7 @@ struct Asked<'a> {
     acting_for: &'a ActingFor,
     cause: Cause,
     now: &'a Time,
-    resource: &'a RequestResource,
+    resource: Option<&'a RequestResource>,
     input: Option<&'a BTreeMap<Name, Value>>,
 }
 
@@ -131,55 +133,58 @@ impl Asked<'_> {
         let identity = self.principal.groups.len().saturating_add(self.principal.roles.len());
         let mut counted = u64::try_from(identity).unwrap_or(u64::MAX);
         POLICY_REQUEST_VALUES.within(Count(counted))?;
+        let fields = self.resource.into_iter().flat_map(|resource| resource.fields.values());
         let input = self.input.into_iter().flat_map(BTreeMap::values);
-        for value in self.resource.fields.values().chain(input) {
+        for value in fields.chain(input) {
             count_values(value, DepthLeft::of(POLICY_REQUEST_DEPTH), &mut counted)?;
         }
         Ok(counted)
     }
 
-    /// The request's principal and resource, and what is beside them.
-    fn parts(&self, types: &Types) -> Option<(cedar::EntityUID, cedar::EntityUID, cedar::Context, Entities)> {
-        let levels = DepthLeft::of(POLICY_REQUEST_DEPTH).deeper().ok()?;
-        let person = person_of(types, self.principal, self.acting_for);
+    /// The request's principal, what is beside it, and what Cedar knows of it: only what it is in. Record data and
+    /// the person it acts for sit in the context, so no two of them can meet.
+    fn parts(&self, types: &Types) -> Option<(cedar::EntityUID, cedar::Context, Entities)> {
         let principal_uid = types.principal(self.principal.kind, &self.principal.id);
-        let mut principal = entity(
-            principal_uid.clone(),
-            vec![(PERSON, cedar::RestrictedExpr::val(person))],
-        )?;
+        let mut principal = cedar::Entity::with_uid(principal_uid.clone());
         for group in &self.principal.groups {
             principal.add_parent(types.group(group));
         }
         for role in &self.principal.roles {
             principal.add_parent(types.role(role));
         }
-        let resource_uid = types.record(&self.resource.record, &self.resource.id);
-        let resource = entity(
-            resource_uid.clone(),
-            attributes(types, self.resource.fields.iter(), &levels),
-        )?;
+        if self.principal.owner {
+            principal.add_parent(types.owners());
+        }
         let entities = Entities::from_entities(
-            [principal, resource],
+            [principal],
             None::<&NoEntitiesSchema>,
             TCComputation::AssumeAlreadyComputed,
             Extensions::none(),
         )
         .ok()?;
-        let context = self.context(types, &levels)?;
-        Some((principal_uid, resource_uid, context, entities))
+        let context = self.context(types)?;
+        Some((principal_uid, context, entities))
     }
 
-    fn context(&self, types: &Types, levels: &Below) -> Option<cedar::Context> {
+    fn context(&self, types: &Types) -> Option<cedar::Context> {
+        let levels = DepthLeft::of(POLICY_REQUEST_DEPTH).deeper().ok()?;
         let acting_for = match self.acting_for {
             ActingFor::Person(person) => types.user(person),
             ActingFor::NoPerson => types.no_person(),
         };
+        let person = person_of(types, self.principal, self.acting_for);
         let input = self.input.into_iter().flatten();
         let mut pairs = vec![
             (ACTING_FOR, cedar::RestrictedExpr::val(acting_for)),
             (CAUSE, cedar::RestrictedExpr::val(types.cause(self.cause))),
-            (INPUT, record_of(attributes(types, input, levels))?),
+            (PERSON, cedar::RestrictedExpr::val(person)),
+            (INPUT, record_of(attributes(types, input, &levels))?),
         ];
+        // A read of a part of the app is about no record, and a statement that read one would error.
+        if let Some(resource) = self.resource {
+            let fields = attributes(types, resource.fields.iter(), &levels);
+            pairs.push((RESOURCE, record_of(fields)?));
+        }
         // A time Cedar can't hold stays out, as any value does.
         if let Some(now) = value_of(types, &Value::Time(self.now.clone()), levels.child()) {
             pairs.push((NOW, now));
@@ -202,19 +207,6 @@ fn person_of(types: &Types, principal: &RequestPrincipal, acting_for: &ActingFor
             ActingFor::NoPerson,
         ) => types.no_person(),
     }
-}
-
-fn entity(uid: cedar::EntityUID, attributes: Vec<(&str, cedar::RestrictedExpr)>) -> Option<cedar::Entity> {
-    let attributes = attributes.into_iter().map(|(key, value)| (key.into(), value));
-    cedar::Entity::new(
-        uid,
-        attributes,
-        Default::default(),
-        Default::default(),
-        std::iter::empty(),
-        Extensions::none(),
-    )
-    .ok()
 }
 
 /// Counts a value and all it holds, within both of a policy request's limits.
@@ -255,13 +247,32 @@ impl CedarDoor {
             acting_for: &request.acting_for,
             cause: request.cause,
             now: &request.now,
-            resource: &request.resource,
+            resource: Some(&request.resource),
             input: Some(&request.input),
         };
         let values = asked.values()?;
         let action = compiled.types.action(&request.action.0);
         self.afford(compiled.work(&action, values))?;
-        let (principal, resource, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
+        let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
+        let resource = compiled.types.record(&request.resource.record, &request.resource.id);
+        permitted(compiled, (principal, action, resource), context, &entities)
+    }
+
+    fn part_permitted(&self, request: &PartRequest) -> Result<bool, Undecided> {
+        let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
+        let asked = Asked {
+            principal: &request.principal,
+            acting_for: &request.acting_for,
+            cause: request.cause,
+            now: &request.now,
+            resource: None,
+            input: None,
+        };
+        let values = asked.values()?;
+        let action = compiled.types.read_of_part(&request.part);
+        self.afford(compiled.work(&action, values))?;
+        let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
+        let resource = compiled.types.part(&request.part);
         permitted(compiled, (principal, action, resource), context, &entities)
     }
 
@@ -272,7 +283,7 @@ impl CedarDoor {
             acting_for: &request.acting_for,
             cause: request.cause,
             now: &request.now,
-            resource: &request.resource,
+            resource: Some(&request.resource),
             input: None,
         };
         let values = asked.values()?;
@@ -285,7 +296,8 @@ impl CedarDoor {
             total.saturating_add(compiled.work(read, values))
         });
         self.afford(work)?;
-        let (principal, resource, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
+        let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
+        let resource = compiled.types.record(&request.resource.record, &request.resource.id);
         let mut readable = Vec::new();
         for (field, read) in reads {
             let parts = (principal.clone(), read, resource.clone());
@@ -331,6 +343,14 @@ impl PolicyDoor for CedarDoor {
         match self.fields_readable(request) {
             Ok(fields) => ReadAnswer::Fields(fields),
             Err(undecided) => ReadAnswer::EngineError { why: undecided.why() },
+        }
+    }
+
+    fn part_readable(&self, request: &PartRequest) -> PolicyAnswer {
+        match self.part_permitted(request) {
+            Ok(true) => PolicyAnswer::Permit,
+            Ok(false) => PolicyAnswer::Refuse,
+            Err(undecided) => PolicyAnswer::EngineError { why: undecided.why() },
         }
     }
 }
