@@ -1,25 +1,27 @@
-//! covers = ["S-LOG-06"]
+//! covers = ["C-09"]
 //! route = "dst"
 //!
 //! `--list` leaves known-failing facts out, so that they read as news and not as a broken build. This
-//! keeps them honest: each must still fail on its seed, with the failure it is recorded with. A fact that
-//! starts to pass, or fails another way, fails this until someone moves it.
+//! keeps them honest: each that fails on every seed must still fail on this seed, with the failure it is
+//! recorded with, so a change to the schedule moves nothing here. A fact that starts to pass, or fails
+//! another way, fails this until someone moves it. It says the simulator still finds these failures, and
+//! nothing about the facts holding, so it covers no fact's promise.
 use super::KNOWN_FAILING;
 use crate::Ending;
 use crate::workload::folded;
 
-pub fn run(_: u64) -> Ending {
+pub fn run(seed: u64) -> Ending {
     let mut hashes = vec![];
-    for known in KNOWN_FAILING {
-        let ending = (known.run)(known.seed);
+    for known in KNOWN_FAILING.iter().filter(|known| known.every_seed) {
+        let ending = (known.run)(seed);
         hashes.push(ending.trace);
         match ending.failed {
             None => {
                 return Ending::failed(
                     folded(&hashes),
                     format!(
-                        "{} passes on seed {}: \"{}\" may hold now, so it should leave the list",
-                        known.scenario, known.seed, known.fact
+                        "{} passes on seed {seed}: \"{}\" may hold now, so it should leave the list",
+                        known.scenario, known.fact
                     ),
                 );
             }
@@ -27,8 +29,8 @@ pub fn run(_: u64) -> Ending {
                 return Ending::failed(
                     folded(&hashes),
                     format!(
-                        "{} fails on seed {} another way: {message}, and it is recorded as: {}",
-                        known.scenario, known.seed, known.fails_with
+                        "{} fails on seed {seed} another way: {message}, and it is recorded as: {}",
+                        known.scenario, known.fails_with
                     ),
                 );
             }

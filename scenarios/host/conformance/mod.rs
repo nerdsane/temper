@@ -9,9 +9,11 @@ mod any_node_reaches_the_holder;
 mod barrier_can_tell_a_node_can_no_longer_reply;
 mod corrupted_disk_keeps_answered_writes;
 mod drain_hands_actors_off;
+mod handler_sees_its_holders_earlier_writes;
 mod idle_actor_unloads_and_comes_back;
 mod known_failing_facts_still_fail;
 mod lease_lapse_stops_the_node;
+mod list_takes_a_start_and_a_limit;
 mod lost_node_actors_are_taken_over;
 mod lost_ownership_is_signalled;
 mod node_local_ask_needs_no_network;
@@ -19,7 +21,9 @@ mod one_handler_at_a_time_per_node;
 mod replaced_holder_late_write_may_return;
 mod replaced_holder_reply_and_sends_never_leave;
 mod restore_after_first_snapshot_excludes_replaced_work;
+mod restore_is_a_whole_prefix;
 mod scripted;
+mod snapshots_stay_among_their_epochs_files;
 mod start_hook_can_store_its_first_snapshot;
 mod timer_give_up_is_recorded;
 mod timer_is_delivered_on_one_node;
@@ -38,6 +42,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: one_handler_at_a_time_per_node::run,
     },
     Entry {
+        name: "handler_sees_its_holders_earlier_writes",
+        run: handler_sees_its_holders_earlier_writes::run,
+    },
+    Entry {
         name: "replaced_holder_reply_and_sends_never_leave",
         run: replaced_holder_reply_and_sends_never_leave::run,
     },
@@ -48,6 +56,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "all_or_nothing",
         run: all_or_nothing::run,
+    },
+    Entry {
+        name: "restore_is_a_whole_prefix",
+        run: restore_is_a_whole_prefix::run,
     },
     Entry {
         name: "answered_writes_are_in_every_later_restore",
@@ -64,6 +76,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "timer_is_delivered_while_set",
         run: timer_is_delivered_while_set::run,
+    },
+    Entry {
+        name: "snapshots_stay_among_their_epochs_files",
+        run: snapshots_stay_among_their_epochs_files::run,
     },
     Entry {
         name: "timer_is_delivered_on_one_node",
@@ -114,6 +130,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: any_node_reaches_the_holder::run,
     },
     Entry {
+        name: "list_takes_a_start_and_a_limit",
+        run: list_takes_a_start_and_a_limit::run,
+    },
+    Entry {
         name: "known_failing_facts_still_fail",
         run: known_failing_facts_still_fail::run,
     },
@@ -121,13 +141,15 @@ pub const SCENARIOS: &[Entry] = &[
 
 /// A fact the pinned runtime does not keep. `--list` leaves these out, so that they are read as news
 /// and not as a broken build, `--run` runs them as any other, and `known_failing_facts_still_fail`
-/// holds each to its recorded failure.
+/// holds those that fail on every seed to their recorded failure.
 pub struct KnownFailing {
     pub scenario: &'static str,
     pub run: fn(u64) -> Ending,
     pub fact: &'static str,
-    /// A seed it fails on.
+    /// A seed it fails on, as of when it was recorded.
     pub seed: u64,
+    /// It fails whatever the seed, so a change to the schedule cannot change that it does.
+    pub every_seed: bool,
     /// Part of the failure's message.
     pub fails_with: &'static str,
     pub description: &'static str,
@@ -139,6 +161,7 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         run: timer_give_up_is_recorded::run,
         fact: "a give-up is recorded",
         seed: 0,
+        every_seed: true,
         fails_with: "holds no record",
         description: "a timer out of retries is deleted with no record the actor or anyone else can read",
     },
@@ -147,6 +170,7 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         run: barrier_can_tell_a_node_can_no_longer_reply::run,
         fact: "a way to tell that every node has adopted a change or can no longer reply",
         seed: 0,
+        every_seed: true,
         fails_with: "ran a message before its timers",
         description: "no such signal exists, and a node whose lease ran out on every other clock answers if it runs a message before its next look at its timers",
     },
@@ -154,15 +178,17 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         scenario: "corrupted_disk_keeps_answered_writes",
         run: corrupted_disk_keeps_answered_writes::run,
         fact: "every answered write is in every later restore, on a disk that returns what no one wrote",
-        seed: 115,
+        seed: 0,
+        every_seed: true,
         fails_with: "rows hash to",
-        description: "on some seeds: a byte changed on a node's disk goes unnoticed, and what a file rebuilds to differs from what its owner holds",
+        description: "a byte changed in a node's database file goes unnoticed, and the next snapshot carries it to the bucket, holding what its owner never committed",
     },
     KnownFailing {
         scenario: "lost_ownership_is_signalled",
         run: lost_ownership_is_signalled::run,
         fact: "a lost-ownership signal",
         seed: 0,
+        every_seed: true,
         fails_with: "heard nothing",
         description: "the release runtime tells whoever runs a node only of handed-off actors, stops and failed replies, so a holder replaced while idle hears nothing",
     },
@@ -171,6 +197,7 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         run: start_hook_can_store_its_first_snapshot::run,
         fact: "a start hook that can store the first snapshot, recheck ownership and read the app's pointer",
         seed: 0,
+        every_seed: true,
         fails_with: "could not store",
         description: "the only hook is activation, whose context refuses writes and has no way to reach ownership or another actor",
     },

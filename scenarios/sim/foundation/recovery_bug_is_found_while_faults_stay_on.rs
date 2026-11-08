@@ -1,8 +1,8 @@
 //! covers = ["C-09"]
 //! route = "dst"
 //!
-//! A recovery bug that shows only if a node dies during a recovery is found, because faults stay on
-//! through recovery. That a node did die in its own recovery is what the harness saw.
+//! A recovery bug that shows only if a node dies during its own restore is found, because faults stay
+//! on through recovery. That a node did die in its own recovery is what the harness saw.
 use super::canary::{Canary, Looking, SEEDS, options};
 use crate::Ending;
 use crate::workload::{folded, run_seed};
@@ -20,6 +20,9 @@ pub fn run(seed: u64) -> Ending {
         }
         killed_recovering += sim.killed_in_own_recovery();
         found |= looking.found;
+        if found && killed_recovering > 0 {
+            break;
+        }
     }
     if !found {
         Ending::failed(

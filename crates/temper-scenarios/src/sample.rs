@@ -1,13 +1,13 @@
 //! A small actor for the simulator's own scenarios. It lives only here.
 //!
 //! A request is one line of text. `add 7` writes two rows, which only ever exist together.
-//! `read` lists what it finds, and `epoch` says its holder's epoch. `relay 7 x` does what `add` does
+//! `read` lists what it finds, `epoch` says its holder's epoch and `now` its wall clock. `relay 7 x` does what `add` does
 //! and sends `x` an `add 7`. `fail 7` does what `add` does, then sets a timer, sends a message and
 //! returns an error, so none of it may ever show. `timed 7` does what `add` does and sets a timer
 //! named for the write, due soon, in one successful run, and its row says so. `bulk 7 40` writes 40
-//! such pairs from 7 on, large enough to span many pages. `timer t 5000 2 1` sets timer `t` due in
-//! 5 s, with 2 retries, whose first run fails. `cancel t` cancels it. A run of a timer writes
-//! `fired/<name>`.
+//! such pairs from 7 on, large enough to span many pages. `page 7 3` lists at most 3 pair rows from write 7
+//! on. `timer t 5000 2 1` sets timer `t` due in 5 s, with 2 retries, whose first run fails. `cancel t`
+//! cancels it. A run of a timer writes `fired/<name>`.
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
 
 pub const DOOMED_TIMER: &str = "doomed";
@@ -37,6 +37,15 @@ pub fn ids(rows: &[(Vec<u8>, Vec<u8>)]) -> Vec<u64> {
         .filter_map(|(key, _)| std::str::from_utf8(key).ok()?.rsplit('/').next()?.parse().ok())
         .collect()
 }
+/// The IDs of the writes among any rows of this actor.
+pub fn written(rows: &[(Vec<u8>, Vec<u8>)]) -> Vec<u64> {
+    let of_writes: Vec<_> = rows
+        .iter()
+        .filter(|(key, _)| key.starts_with(b"row/"))
+        .cloned()
+        .collect();
+    ids(&of_writes)
+}
 /// The number in `add 7`.
 pub fn request_id(body: &[u8]) -> Option<u64> {
     std::str::from_utf8(body)
@@ -62,8 +71,18 @@ fn put_pair(txn: &mut impl Txn, id: u64, value: &[u8]) -> Result<(), MachineErro
     txn.put(&pair_key(id), value)
 }
 fn seen(txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-    let text: Vec<String> = ids(&txn.list(b"row/")?).iter().map(u64::to_string).collect();
-    Ok(text.join(" ").into_bytes())
+    let rows = txn.list(b"row/", b"", usize::MAX)?;
+    Ok(said(&rows))
+}
+/// A reply: these rows' IDs, as `ids_in_reply` reads them.
+fn said(rows: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
+    let text: Vec<String> = ids(rows).iter().map(u64::to_string).collect();
+    text.join(" ").into_bytes()
+}
+/// The IDs a reply lists.
+pub fn ids_in_reply(reply: &[u8]) -> Vec<u64> {
+    let text = String::from_utf8_lossy(reply);
+    text.split_ascii_whitespace().filter_map(|id| id.parse().ok()).collect()
 }
 
 /// The actor every conformance scenario runs.
@@ -86,7 +105,12 @@ impl ActorMachine for Sample {
                 seen(txn)
             }
             Some("read") => seen(txn),
+            Some("page") => {
+                let most = usize::try_from(number(2)?).map_err(|_| err("too many rows"))?;
+                Ok(said(&txn.list(b"pair/", &pair_key(number(1)?), most)?))
+            }
             Some("epoch") => Ok(txn.epoch().to_string().into_bytes()),
+            Some("now") => Ok(txn.now().to_string().into_bytes()),
             Some("relay") => {
                 let id = number(1)?;
                 put_both(txn, id)?;

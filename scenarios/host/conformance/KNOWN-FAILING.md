@@ -2,7 +2,7 @@
 
 These facts from the seam do not hold on the pinned runtime. `temper-scenarios --known-failing` lists them, `--list` leaves them out, and `--run` runs them. None declares a covers line until someone with the authority rules on it. This is news for the seam, and no scenario here papers over it.
 
-`known_failing_facts_still_fail`, which `--list` does name, runs each on its seed and fails if it passes or fails another way, so a change to any of them is noticed.
+`known_failing_facts_still_fail`, which `--list` does name, runs each that fails on every seed, on the seed it is given, and fails if one passes or fails another way, so a change to any of them is noticed and a change to the schedule moves nothing. It says the simulator still finds these failures and nothing about the facts holding, so it covers C-09 and no fact's promise. Whether it should also count for S-LOG-06 is for whoever rules on these.
 
 ## timer_give_up_is_recorded: "a give-up is recorded"
 
@@ -35,15 +35,21 @@ The only hook is activation, whose context refuses writes: "this context is read
 
 ## corrupted_disk_keeps_answered_writes: "every answered write is in every later restore", on a disk that returns what no one wrote
 
-`temper-scenarios --run corrupted_disk_keeps_answered_writes --seed 115`. It fails on some seeds only, and on others no write is answered or no byte changes first.
+`temper-scenarios --run corrupted_disk_keeps_answered_writes --seed 0`. It fails on every seed tried.
 
-A byte changed in a node's local files goes unnoticed. On seed 115 what a stored file rebuilds to differs from what its owner holds. On others a later restore has lacked a write that was answered. The bucket refuses a damaged upload by its checksum, and that fault is in the ordinary set, but nothing checks what a node reads from its own disk. Because of this, damage to a local disk runs only in this scenario.
+A byte changed in a node's database file goes unnoticed. The next snapshot carries it to the bucket, where the file holds what its owner never committed, and the harness's audit ends the run on that: "TXID 4's rows hash to ..., and its owner's to ...". Before the audit compared every row, a run under random damage went on to a later restore that lacked a write that was answered. The bucket refuses a damaged upload by its checksum, and that fault is in the ordinary set, but nothing checks what a node reads from its own disk.
+
+The same byte changed in the log file is another failure with no scenario of its own: the holder's capture runs again and again with no time passing and finds nothing to store, so a reply waiting on it never leaves and nothing stops the node.
+
+Because of this, damage to a local disk runs only in this scenario, off in `Options::default` and left out of `every_fault_kind_fires`. The harness's standard names corruption among the faults, so whoever rules on this fact also rules on whether the ordinary set gets it back.
 
 ## Not run
 
-These have no scenario, because the simulator cannot reach them or the pinned runtime has nothing to run.
+These have no scenario, because the simulator cannot reach them or the pinned runtime has nothing to run. Each is a part of the seam that does not exist on the pinned runtime or cannot be checked here, so none of them holds yet.
 
 - "The node transport keeps mutual TLS, timeouts, caps and a versioned protocol." The simulator replaces the transport, so it needs a check on the real one, by another route.
+- A way for a node-local task to hear each commit an actor it holds confirms. The pinned runtime has nothing to call: what it tells whoever runs a node (`vendor/temperd/crates/runtime/src/lib.rs`, `Event`) names a caller's own reply, a handed-off actor and a stop, and it drops what the engine says of commits (`Output::Held`, `Output::Notice`).
+- A point-in-time read of an actor's stored files, and creating an actor from a given database image. The pinned runtime has neither. A restore reads the newest files of its actor and nothing else.
 - Membership. The pinned runtime has no membership list of its own to ask. `any_node_reaches_the_holder` covers placement as far as it goes: the node first asked claims the actor, and any other reaches it there.
 - Pin. Nothing in the pinned runtime keeps an actor loaded. `idle_actor_unloads_and_comes_back` covers unload, which only an idle timer or a need for room can cause.
 - Validating each run's trace against the formal model. That is not built here. A trace check is a unit of its own.

@@ -11,7 +11,7 @@
 use crate::Ending;
 use crate::workload::{Writes, run_seed};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
-use temper_sim::{Failure, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World, node_of};
+use temper_sim::{Failure, JobKind, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World, node_of};
 
 const BROKEN: &[u8] = b"broken";
 const ACTOR: &str = "a";
@@ -86,8 +86,9 @@ fn moments(seed: u64, checks: &mut Moments) -> Result<Sim<Flicker>, Failure> {
         sim.send(1, ACTOR, b"flip", checks)?;
     }
     let on_node_1 = |step: &Step| node_of(step).is_none_or(|node| node == 1);
-    while sim.drive(checks, on_node_1, |world| world.commit_waiting(1).is_some())? {
-        let Some(work) = sim.world().commit_waiting(1) else {
+    let commit_waiting = |world: &World<'_>| world.job_waiting(1, JobKind::Commit);
+    while sim.drive(checks, on_node_1, |world| commit_waiting(world).is_some())? {
+        let Some(work) = commit_waiting(&sim.world()) else {
             break;
         };
         sim.apply(Step::Work(1, work), checks)?;

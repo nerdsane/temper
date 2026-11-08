@@ -5,12 +5,17 @@
 //! A request writes two rows, or writes two rows and sets a timer, or fails after writing them, setting
 //! a timer and sending a message. On every transition, inside each node, a committed state holds both
 //! rows of a write or neither, a row with a timer and that timer together until the timer has run, and
-//! nothing of a failed run. A crash inside a commit is among the faults.
+//! nothing of a failed run. A crash inside a commit is among the faults. This runs under the seed's faults,
+//! and then on a script in which each kind of request surely ends as it should, or this says nothing.
+use super::scripted::{ACTOR, held_by_node_1};
 use crate::Ending;
-use crate::sample::{DOOMED_ACTOR, DOOMED_TIMER, Sample, TIMED, ids, request_id, timed_timer};
-use crate::workload::{Writes, ending, run_seed};
+use crate::sample::{DOOMED_ACTOR, DOOMED_TIMER, Sample, TIMED, ids, request, request_id, timed_timer};
+use crate::workload::{Writes, ending, folded, run_seed};
 use std::collections::BTreeSet;
-use temper_sim::{Event, NodeView, Options, Request, Scenario, Schedule, World};
+use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
+
+/// Past when a timed write's timer comes due, however a clock runs.
+const PAST_THE_TIMER_MS: u64 = 10_000;
 
 struct AllOrNothing {
     writes: Writes,
@@ -112,20 +117,46 @@ impl AllOrNothing {
     }
 }
 
+impl AllOrNothing {
+    fn new() -> Self {
+        Self {
+            writes: Writes::of(&["add", "fail", "timed"]),
+            failed: BTreeSet::new(),
+            failures_heard: 0,
+            answered: 0,
+            timed_checked: 0,
+            timers_ran: 0,
+        }
+    }
+}
+
+fn scripted(seed: u64, checks: &mut AllOrNothing) -> Result<Sim<Sample>, Failure> {
+    let mut sim = held_by_node_1(seed, checks)?;
+    for body in [request("fail", 2), request("timed", 3)] {
+        sim.send(1, ACTOR, &body, checks)?;
+        sim.drive(checks, |_| true, |_| false)?;
+    }
+    sim.pass(PAST_THE_TIMER_MS, &[1, 2, 3], checks)?;
+    Ok(sim)
+}
+
 pub fn run(seed: u64) -> Ending {
-    let mut checks = AllOrNothing {
-        writes: Writes::of(&["add", "fail", "timed"]),
-        failed: BTreeSet::new(),
-        failures_heard: 0,
-        answered: 0,
-        timed_checked: 0,
-        timers_ran: 0,
-    };
     let options = Options {
         steps: 8_000,
         ..Options::default()
     };
+    let mut checks = AllOrNothing::new();
     let (sim, failure) = run_seed::<Sample>(seed, options, &mut checks);
+    let under_faults = ending(&sim, failure, Ok(()));
+    if under_faults.failed.is_some() {
+        return under_faults;
+    }
+    drop(sim);
+    let mut checks = AllOrNothing::new();
+    let sim = match scripted(seed, &mut checks) {
+        Ok(sim) => sim,
+        Err(failure) => return Ending::failed(folded(&[under_faults.trace, failure.trace]), failure.message),
+    };
     let last = if checks.failures_heard == 0 || checks.answered == 0 {
         Err(format!(
             "{} failures heard and {} writes answered: nothing tested",
@@ -139,5 +170,7 @@ pub fn run(seed: u64) -> Ending {
     } else {
         Ok(())
     };
-    ending(&sim, failure, last)
+    let mut end = ending(&sim, None, last);
+    end.trace = folded(&[under_faults.trace, end.trace]);
+    end
 }
