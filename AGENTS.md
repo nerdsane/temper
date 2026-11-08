@@ -50,18 +50,15 @@ It is not unit tests, mocks of kernel components, a second scheduler or a test-o
 
 ## Pushing to main
 
-Work goes to main in small pushes, each from a checkout of your own. There are no unit branches and no queue.
+Work goes straight to main in small pushes, from a checkout of your own. There are no unit branches, queues or batches. To push:
 
-- `cargo run -q -p temper-v2 -- push [--approved "<Sesh's words, and where>"]`, on committed work, is how main moves. It checks what your commits touch, merges main in, builds, and pushes to main, here and on GitHub, trying again if main moved first. Never rebase, and never push main any other way.
-- **Small pushes.** Push whenever something works. A push should take under three minutes.
-- **Red, then green, in one push.** Commit the scenario, run it red, commit its `RED.md` line, commit the code that turns it green, and push them together. Red stays in your checkout until then.
-- **Never a red scenario on main.** `push` refuses a scenario that fails.
-- **What a push runs.** Format, clippy on the crates you touched, the whole workspace's build, the structure and ledger checks, the determinism lint on the crates you touched, and the scenarios and plants your change touches, each seed twice on a few seeds. Code the scenarios link touches them all. It also tries every plant's patch, since one that stopped applying would stop the gate.
-- **What runs on main.** `temper-v2 gate --watch` runs the whole `check`, all scenarios and all plants on all their seeds, one run at a time on main's tip. A row counts only at a green gate. Checks your unit doesn't affect run there and not in your checkout, so don't run them yourself.
-- **A stopped line.** When the gate goes red, it names the push that broke it in a line starting `GATE RED`, which `temper-v2 status` shows too. Until what failed passes on main, `push` refuses anything but a fix: a push that touches a file the breaking push changed, or what failed, and that makes what failed pass. If you broke it, fix or revert it now. If you didn't, wait, or help.
-- **Sesh's words.** `push` refuses without them anything that could loosen what judges: changes to `tools/`, `vendor/`, `promises/`, this file, `.claude/`, the root `Cargo.toml`, the trace check's files in `temper-sim`, and in any directory `.cargo/`, the toolchain file, the format and clippy settings or the git ignore and attribute files; edits to or deletions of an existing check, model, scenario, plant, canary or file of `crates/temper-scenarios`; and changes to the external dependency set, a version included. Adding a check, a scenario, a plant or a model needs none, and neither does a line added to a `RED.md`, a scenario's `mod.rs` or the scenarios binary's `main.rs`.
-- `cargo run -q -p temper-v2 -- check` runs every check in `checks/` on your tree. `-- dst <scenario|all> [--seeds N] [--seed S] [--twice]` runs scenarios, and `-- plant <ID|ID/name|all>` runs plants, each inside a memory-limited box.
-- `push`, `gate` and `check` run nothing from the tree until cargo says no code of ours runs while it builds, and they stop if a check changes the tree.
+1. Commit. Then `git pull --no-rebase --no-edit origin main`. Resolve conflicts so both sides' behaviour stays.
+2. `cargo build --workspace`, `cargo fmt --all --check`, and `temper-v2 dst <scenario> --seeds 3 --twice` for your own scenarios.
+3. `git push origin HEAD:main`. If main moved, go back to step 1.
+
+- **Push whenever something works.** Commit red, then green, and push them together. Never push a scenario that fails.
+- **Don't run the whole `temper-v2 check` or `plant all`.** One full gate runs on main in the background. Only a green gate counts a promise as met. If it goes red, the lead tells whoever broke it, and they fix it on main.
+- **Never loosen a check.** Don't remove or weaken a check, scenario or plant, and don't raise a budget, without Sesh's words. If you think one is wrong, return blocked and say why.
 
 ## Working rules
 
