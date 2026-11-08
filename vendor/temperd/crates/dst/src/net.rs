@@ -41,6 +41,8 @@ pub struct Frame {
 #[derive(Clone, Copy, Debug)]
 struct Stream {
     from: Process,
+    /// The node that read the frame, and so answers it.
+    by: u64,
     generation: u64,
     sequence: u64,
 }
@@ -48,6 +50,8 @@ struct Stream {
 #[derive(Clone, Debug)]
 pub struct WaitingAnswer {
     pub to: Process,
+    /// The node that answered.
+    pub by: u64,
     pub sequence: u64,
     pub answer: Answer,
 }
@@ -181,6 +185,7 @@ impl Net {
             self.next_stream,
             Stream {
                 from: f.from,
+                by: f.to.node,
                 generation: f.generation,
                 sequence: f.envelope.sequence,
             },
@@ -204,6 +209,7 @@ impl Net {
                 stream,
                 WaitingAnswer {
                     to: s.from,
+                    by: s.by,
                     sequence: s.sequence,
                     answer,
                 },

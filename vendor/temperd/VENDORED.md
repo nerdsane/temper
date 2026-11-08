@@ -50,6 +50,7 @@ Each is one commit on this repo's history, small enough to offer back.
 | Vendored harness: a name for a list of rows | `crates/dst/src/lib.rs` | Clippy, under this tree's own gate |
 | Vendored harness: what the routers say and what a node has committed can be read from outside | `crates/dst/src/lib.rs`: `record_outputs`, `take_outputs`, `committed_rows` | The trace hash and the invariant hook |
 | Vendored harness: the bucket's owner record can be read from outside | `crates/dst/src/lib.rs`: `owner_of` | Checks that compare a holder's epoch with the owner record |
+| Vendored harness: an answer on its way says who gave it | `crates/dst/src/net.rs`: `WaitingAnswer::by` | A schedule holding a partition must know which answers would cross it |
 | Vendored harness: a node can be lost with its disk | `crates/dst/src/lib.rs`: `Step::LoseDisk` | The loss of a machine: the next boot of its number starts on a blank disk |
 | Vendored simulated disk: a disk can fill | `crates/simdisk`, `crates/dst`: `Step::FillDisk`, `take_disk_refusals` | A full disk, met where the real one is met: SQLite's writes get `SQLITE_FULL` and plain file writes get ENOSPC's text |
 
