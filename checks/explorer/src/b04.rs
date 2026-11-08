@@ -532,14 +532,14 @@ fn a_rule_needing_three_times_is_refused(tools: &Tools, stores: &mut Stores, log
     Ok(())
 }
 
-/// A question cvc5 would take minutes over, past any budget here while it is still searching. So told no
+/// A question cvc5 would take seconds over, past a rule's budget while it is still searching. So told no
 /// budget, or waited on by a clock, it would run on, and told what is left it stops there. cvc5 writes a
 /// proof out without looking at its count, so what it reached inside a budget can end past it: that is
 /// counted in full and refused, so an app admitted is always inside its budget. Here it never gets that far.
 fn a_solver_stops_at_what_is_left(tools: &Tools, stores: &mut Stores, log: &mut Log) -> Result<(), String> {
     let calibrated = ProofBudget::CALIBRATED;
     let rules: Vec<RuleQuestions> = (0..6)
-        .map(|at| rule_of(&format!("pigeons_{at}"), vec![pigeons(&format!("p{at}"), 9)]))
+        .map(|at| rule_of(&format!("pigeons_{at}"), vec![pigeons(&format!("p{at}"), 8)]))
         .collect();
     let began = Instant::now();
     let refused = prove(tools, &rules, &calibrated, &stores.fresh()?)?;
