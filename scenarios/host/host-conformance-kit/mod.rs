@@ -12,6 +12,7 @@ mod kit_blocked_reply_is_a_typed_unknown;
 mod kit_cached_snapshot_stays_in_its_epoch;
 mod kit_drain_hands_actors_on;
 mod kit_earlier_epochs_outlast_the_next_first_snapshot;
+mod kit_failed_timer_run_commits_nothing;
 mod kit_full_disk_refuses_writes_and_recovers;
 mod kit_handler_sees_its_holders_earlier_writes;
 mod kit_holder_replaced_while_unloaded_answers_nothing;
@@ -20,6 +21,7 @@ mod kit_lease_state_and_revocation;
 mod kit_list_reads_one_page;
 mod kit_lost_node_actors_are_taken_over;
 mod kit_lost_ownership_signal;
+mod kit_machine_commits_a_give_ups_outcome;
 mod kit_membership_and_placement;
 mod kit_no_restore_holds_replaced_writes_after_first_snapshot;
 mod kit_node_task_gets_its_go_ahead;
@@ -35,11 +37,16 @@ mod kit_restored_write_still_sends_its_message;
 mod kit_same_answers_under_every_condition;
 mod kit_send_to_another_apps_actor;
 mod kit_send_waits_for_its_commit;
+mod kit_start_hook_finds_its_holder_replaced;
+mod kit_start_hook_reads_the_pointer_where_it_is_held;
 mod kit_start_hook_runs_before_an_actor_serves;
+mod kit_task_hears_a_timer_runs_commit;
 mod kit_task_hears_each_confirmed_commit;
 mod kit_timer_give_up_is_recorded;
 mod kit_timer_is_delivered_while_set;
+mod kit_timer_run_waits_behind_the_fence;
 mod kit_unload_or_pin;
+mod timer_runs;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -185,5 +192,29 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "kit_same_answers_under_every_condition",
         run: kit_same_answers_under_every_condition::run,
+    },
+    Entry {
+        name: "kit_failed_timer_run_commits_nothing",
+        run: kit_failed_timer_run_commits_nothing::run,
+    },
+    Entry {
+        name: "kit_machine_commits_a_give_ups_outcome",
+        run: kit_machine_commits_a_give_ups_outcome::run,
+    },
+    Entry {
+        name: "kit_start_hook_finds_its_holder_replaced",
+        run: kit_start_hook_finds_its_holder_replaced::run,
+    },
+    Entry {
+        name: "kit_start_hook_reads_the_pointer_where_it_is_held",
+        run: kit_start_hook_reads_the_pointer_where_it_is_held::run,
+    },
+    Entry {
+        name: "kit_task_hears_a_timer_runs_commit",
+        run: kit_task_hears_a_timer_runs_commit::run,
+    },
+    Entry {
+        name: "kit_timer_run_waits_behind_the_fence",
+        run: kit_timer_run_waits_behind_the_fence::run,
     },
 ];

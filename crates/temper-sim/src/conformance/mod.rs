@@ -17,7 +17,7 @@ use temperd_ownership::store::Operation;
 use temperd_ownership::{Activation, Effect, adoption_key};
 use temperd_storage::names::{image_at, list_prefix, parse_key, seed_actor};
 
-pub use temper_host::node::{Barrier, GiveUp, LeaseState};
+pub use temper_host::node::{Barrier, GiveUp, LeaseState, give_up_key, give_ups};
 pub use temperd_storage::db::Page;
 
 /// Conditions the kit asks for that a run turns on and the seed's schedule then lands.
