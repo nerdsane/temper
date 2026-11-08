@@ -121,9 +121,12 @@ pub struct Audit {
     /// The rules for durable timers, in `timers_audit.rs`.
     pub timers: super::timers_audit::TimerAudit,
     /// The cluster runs some other actor than the test actor. Its messages and rows say nothing
-    /// this audit can read, so it checks what holds for any actor: who may write which file, what
-    /// files rebuild to, one handler at a time on a node, tickets in order, the timer rules.
+    /// this audit can read, so it checks what holds for any actor: who may write which file, that
+    /// files rebuild to every row their owner had, one handler at a time on a node, tickets in order,
+    /// the timer rules.
     pub(super) opaque: bool,
+    /// The hash of every row such an actor's owner held, at each commit.
+    rows_at: BTreeMap<Slot, BTreeMap<u64, u64>>,
 }
 impl Audit {
     pub(super) fn for_actor(opaque: bool) -> Self {
@@ -403,6 +406,11 @@ impl Audit {
         }
         Ok(())
     }
+    /// What every row of an actor this audit cannot read hashed to at this commit.
+    pub(super) fn owner_rows(&mut self, a: &Activation, seq: u64, rows: u64) {
+        let slot = (actor_prefix(&a.actor), a.epoch);
+        self.rows_at.entry(slot).or_default().insert(seq, rows);
+    }
     /// A run with no caller committed. It leaves the log as it was.
     pub(super) fn commit_with_no_call(&mut self, a: &Activation, seq: u64) {
         let local = self
@@ -593,6 +601,15 @@ impl Audit {
                 state.log
             ))?;
         }
+        if self.opaque {
+            let rows = self.rows_at.get(&slot).and_then(|r| r.values().next_back());
+            if rows != Some(&state.rows) {
+                self.reject(format!(
+                    "the final snapshot's rows hash to {:x}, and its owner's to {rows:x?}",
+                    state.rows
+                ))?;
+            }
+        }
         self.finals.insert(slot, state);
         Ok(())
     }
@@ -756,6 +773,15 @@ impl Audit {
                 "TXID {txid} rebuilds to {:?}, and its owner had {local:?} at commit {seq}",
                 state.log
             ))?;
+        }
+        if self.opaque {
+            let rows = self.rows_at.get(slot).and_then(|r| r.get(&seq));
+            if rows != Some(&state.rows) {
+                self.reject(format!(
+                    "TXID {txid}'s rows hash to {:x}, and its owner's to {rows:x?} at commit {seq}",
+                    state.rows
+                ))?;
+            }
         }
         let reported = self.reported.get(&(slot.clone(), txid)).copied();
         if reported != Some(seq) {

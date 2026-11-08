@@ -1908,6 +1908,7 @@ impl<A: Actor> Cluster<A> {
         } else if plan.is_some() && self.lost_power.remove(&node) {
             self.coverage.insert("restored after power loss");
         }
+        self.audit.owner_rows(activation, seq, local.rows);
         let shape = self
             .audit
             .installed(activation, reused, plan, &local, seq)?;

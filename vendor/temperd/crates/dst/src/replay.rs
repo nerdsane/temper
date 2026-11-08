@@ -99,6 +99,7 @@ pub fn read_state(txn: &mut Txn<'_>) -> Result<ActorState> {
     Ok(ActorState {
         log: read_log(txn)?,
         blobs: ids.collect::<Result<_>>()?,
+        rows: hash_rows(txn.list(b"")?.iter()),
     })
 }
 
@@ -553,6 +554,23 @@ pub fn read_timers(mut image: Vec<u8>) -> Result<TimerImage> {
 pub struct ActorState {
     pub log: Vec<u64>,
     pub blobs: BTreeSet<u64>,
+    /// Every row, whichever actor wrote it, as [`hash_rows`] makes it.
+    pub rows: u64,
+}
+
+/// A hash of these rows, in any order, which no rows make zero.
+pub fn hash_rows<'a>(rows: impl Iterator<Item = &'a (Vec<u8>, Vec<u8>)>) -> u64 {
+    let hash = |(key, value): &(Vec<u8>, Vec<u8>)| {
+        let lengths = [key.len(), value.len()].map(|length| length as u64);
+        let bytes = lengths.iter().flat_map(|length| length.to_le_bytes());
+        bytes
+            .chain(key.iter().copied())
+            .chain(value.iter().copied())
+            .fold(0xcbf2_9ce4_8422_2325_u64, |h, byte| {
+                (h ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            })
+    };
+    rows.map(hash).fold(0, u64::wrapping_add)
 }
 /// Read an image through SQLite, on no disk at all.
 pub fn read_image(image: Vec<u8>) -> Result<ActorState> {
@@ -599,6 +617,9 @@ fn read_image_at(mut image: Vec<u8>) -> Result<(ActorState, u64)> {
             let id = std::str::from_utf8(id).ok().and_then(digits);
             state.blobs.insert(id.ok_or("a blob row has a bad key")?);
         }
+        state.rows = state
+            .rows
+            .wrapping_add(hash_rows(std::iter::once(&(key, value))));
     }
     drop(query);
     let seq: i64 = c

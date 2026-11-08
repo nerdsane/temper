@@ -1010,6 +1010,11 @@ impl<A: Actor> Cluster<A> {
                         }
                         None => self.audit.commit_with_no_call(&activation, saved.seq),
                     }
+                    if self.audit.opaque && !slot.is_closed() {
+                        let rows = slot.call(true, |txn| txn.list(b""))?;
+                        let rows = replay::hash_rows(rows.iter());
+                        self.audit.owner_rows(&activation, saved.seq, rows);
+                    }
                     if slot.is_closed() {
                         self.coverage.insert("a commit landed after a fence");
                     }
