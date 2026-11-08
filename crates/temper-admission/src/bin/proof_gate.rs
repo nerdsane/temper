@@ -18,16 +18,17 @@ use temper_admission::solvers::{
 };
 use temper_admission::tool_lock::{ToolRefusal, compare_at};
 use temper_check::checker::basis::{Basis, Bound, KernelFact, issue};
+use temper_check::checker::hash::Hash;
 use temper_check::checker::schema::instances_of_row;
 use temper_check::checker::table::{Form, RULES, table_text, this_checker};
 use temper_check::checker::text::read_question;
 use temper_check::checker::verdict::{
     Assumes, Exploration, Facts, ProofOutcome, Reach, RefusedAs, RuleKind, Verdict, verdict_of,
 };
-use temper_check::checker::{Acceptance, Lemma, Trace, Why, check, check_traced};
+use temper_check::checker::{Acceptance, Lemma, Refusal, Trace, Why, check, check_traced};
 use temper_io::{ExitCode, arguments, files_in, read_text, say};
 use temper_ir::limits::{CVC5_WORK, RUN_OUT_WORK};
-use temper_step::terms::Terms;
+use temper_step::terms::{FALSE, TRUE, Terms};
 
 /// What stops a run from being a result at all, which is no pass and no failure.
 struct CouldNotRun;
@@ -109,11 +110,21 @@ struct FoundARunRow {
     verdict: String,
 }
 
+/// A proof that cites a lemma the checker must not hold: the question it tries to prove, the agent's proof
+/// whose acceptance it cites, and whether the question handed in with that acceptance is the one it proved.
+struct NotHeldRow {
+    proof: String,
+    question: String,
+    lemma: String,
+    read_from_its_own: bool,
+}
+
 /// What the manifest lists.
 struct Manifest {
     rows: Vec<Row>,
     agent_rows: Vec<Vec<String>>,
     refused_rows: Vec<RefusedRow>,
+    not_held_rows: Vec<NotHeldRow>,
     found_a_run_rows: Vec<FoundARunRow>,
 }
 
@@ -142,6 +153,7 @@ fn read_manifest(text: &str) -> Result<Manifest, CouldNotRun> {
     let mut rows = Vec::new();
     let mut agent_rows = Vec::new();
     let mut refused_rows = Vec::new();
+    let mut not_held_rows = Vec::new();
     let mut found_a_run_rows = Vec::new();
     for line in text.lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -156,6 +168,14 @@ fn read_manifest(text: &str) -> Result<Manifest, CouldNotRun> {
                 question: question.to_string(),
                 why: why.to_string(),
             }),
+            ["lemma-not-held", proof, question, lemma, reads @ ("its-own-question" | "this-question")] => {
+                not_held_rows.push(NotHeldRow {
+                    proof: proof.to_string(),
+                    question: question.to_string(),
+                    lemma: lemma.to_string(),
+                    read_from_its_own: *reads == "its-own-question",
+                });
+            }
             ["found-a-run", kind, reach, assumes, verdict] => {
                 let Some((kind, reach, assumes)) = rule_words(kind, reach, assumes) else {
                     return bad_manifest(line);
@@ -188,6 +208,7 @@ fn read_manifest(text: &str) -> Result<Manifest, CouldNotRun> {
         rows,
         agent_rows,
         refused_rows,
+        not_held_rows,
         found_a_run_rows,
     })
 }
@@ -424,11 +445,13 @@ fn run_removed_facts(report: &mut Report, name: &str, question: &str, solver_pro
     }
 }
 
-fn obligation_of(question: &str) -> Option<String> {
+fn obligation_hash(question: &str) -> Option<Hash> {
     let mut terms = Terms::new();
-    read_question(&mut terms, question)
-        .ok()
-        .map(|read| read.obligation.hex())
+    read_question(&mut terms, question).ok().map(|read| read.obligation)
+}
+
+fn obligation_of(question: &str) -> Option<String> {
+    obligation_hash(question).map(|hash| hash.hex())
 }
 
 /// One question from the manifest, whole.
@@ -465,13 +488,14 @@ fn run_question(
     let mut logos_word = "-";
     let mut z3_word = "-";
     let mutants_before = mutants_tried(report);
+    let mut refusal = None;
     let proof = match (&answer, &obligation) {
         (Answer::Unsat { proof }, Some(hash)) => {
             let translated = translate(proof, hash);
             let mut trace = Trace::default();
             let outcome = match &translated {
-                Ok(translated) => check_traced(question, translated, &[], &mut trace).map_err(|r| r.why),
-                Err(why) => Err(*why),
+                Ok(translated) => check_traced(question, translated, &[], &mut trace),
+                Err(why) => Err(Refusal { command: 0, why: *why }),
             };
             let ethos = ethos_accepts(tools, proof, name)?;
             let logos = logos_accepts(tools, proof, name)?;
@@ -515,11 +539,13 @@ fn run_question(
                     }
                     Some(acceptance)
                 }
-                Err(why) => {
+                Err(refused) => {
                     checker_word = "not-yet";
-                    report
-                        .not_yet
-                        .push(format!("{name}: the checker refuses cvc5's proof: {why:?}"));
+                    report.not_yet.push(format!(
+                        "{name}: the checker refuses cvc5's proof at command {}: {:?}",
+                        refused.command, refused.why
+                    ));
+                    refusal = Some(refused);
                     None
                 }
             }
@@ -551,10 +577,17 @@ fn run_question(
         assumes: row.assumes,
     };
     let today = verdict_of(&facts);
-    if matches!(today, Verdict::Proven | Verdict::RuntimeEnforced) {
+    let accepted = matches!(facts.proof, ProofOutcome::Accepted(_));
+    let expected_today = Verdict::Rejected(if matches!(row.reach, Reach::AcrossActorsUncovered) && !accepted {
+        RefusedAs::NeedsCoordination
+    } else {
+        RefusedAs::NotYetProven
+    });
+    if today != expected_today {
         report.fail(format!(
-            "{name}: a verdict claimed {} with no search",
-            verdict_word(today)
+            "{name}: with no search its verdict is {}, and it should be {}",
+            verdict_word(today),
+            verdict_word(expected_today)
         ));
     }
     facts.exploration = Exploration::NoRunWithinItsBounds;
@@ -569,8 +602,8 @@ fn run_question(
         ],
     };
     let basis = Basis::today(settings.solver_version.clone(), this_checker(), kernel_facts, bounds);
-    let Ok(issued) = issue(facts, basis, None) else {
-        report.fail(format!("{name}: no run was found, and its verdict asks for one"));
+    let Ok(issued) = issue(facts, basis, None, refusal) else {
+        report.fail(format!("{name}: its verdict's evidence does not fit its facts"));
         return Ok(());
     };
     let verdict = verdict_word(issued.verdict());
@@ -614,14 +647,29 @@ fn accepted_token(acceptance: Acceptance, hash: &str) -> ProofOutcome {
     }
 }
 
+/// That an accepted proof gives a token for its own question and no other, which is what stops an agent's
+/// proof from editing the rule it proves: a rule with as little as one fact more gets nothing from it.
+fn token_is_tied_to_its_question(question: &str, proof: &str, cited: &[Lemma<'_>]) -> bool {
+    let edited = format!("{question}\n(assert true)\n");
+    let (Some(own), Some(other)) = (obligation_hash(question), obligation_hash(&edited)) else {
+        return false;
+    };
+    let token = |obligation| {
+        check(question, proof, cited)
+            .ok()
+            .and_then(|accepted| accepted.token_for(obligation))
+    };
+    token(own).is_some() && token(other).is_none()
+}
+
 /// What agents write: proofs in the language itself, one citing a lemma another proved. A lemma the run
-/// does not hold must be refused.
+/// does not hold must be refused. What comes back is what was accepted, by name, with its question.
 fn run_agent_proofs(
     report: &mut Report,
     settings: &Settings,
     directory: &str,
     rows: &[Vec<String>],
-) -> Result<(), CouldNotRun> {
+) -> Result<Vec<(String, String, Acceptance)>, CouldNotRun> {
     let mut held: Vec<(String, String, Acceptance)> = Vec::new();
     for row in rows {
         let [name, lemmas @ ..] = row.as_slice() else {
@@ -651,12 +699,62 @@ fn run_agent_proofs(
                         "{name}: Z3 found a counterexample to what the checker accepted"
                     ));
                 }
+                if !token_is_tied_to_its_question(&question, &proof, &cited) {
+                    report.fail(format!(
+                        "{name}: its proof gave no token for its own question, or gave one for an edited rule"
+                    ));
+                }
                 say(&format!("{name}: an agent's proof, accepted, z3={opinion:?}"));
                 held.push((name.clone(), question, acceptance));
             }
             Err(refusal) => report.fail(format!("{name}: an agent's proof was refused: {refusal:?}")),
         }
     }
+    Ok(held)
+}
+
+/// Proofs of false that cite a lemma whose acceptance is real, and which must count for nothing: the
+/// question handed in is not the one the acceptance is for, or its declarations can't be shared with the
+/// question being proved, and so it would be read as being about something else.
+fn run_lemmas_not_held(
+    report: &mut Report,
+    settings: &Settings,
+    directory: &str,
+    rows: &[NotHeldRow],
+    held: &[(String, String, Acceptance)],
+) -> Result<(), CouldNotRun> {
+    for row in rows {
+        let question = read_text(&format!("{directory}/{}.smt2", row.question))?;
+        let proof = read_text(&format!("{directory}/{}.proof", row.proof))?;
+        let hash = obligation_of(&question).unwrap_or_default();
+        let proof = proof.replacen("@this", &hash, 1);
+        let Some((_, own_question, accepted)) = held.iter().find(|(name, _, _)| *name == row.lemma) else {
+            report.fail(format!("{}: it cites a lemma no agent's proof gave", row.proof));
+            continue;
+        };
+        // Naming no acceptance this row holds would be refused whatever the checker's conditions said.
+        if !proof.contains(&accepted.obligation().hex()) {
+            report.fail(format!("{}: it does not cite {}", row.proof, row.lemma));
+        }
+        if second_opinion(&settings.tools, &question)? != SecondOpinion::Counterexample {
+            report.fail(format!("{}: its question should have a model", row.proof));
+        }
+        let read_from = if row.read_from_its_own {
+            own_question
+        } else {
+            &question
+        };
+        let cited = [Lemma {
+            question: read_from,
+            accepted,
+        }];
+        match check(&question, &proof, &cited) {
+            Ok(_) => report.fail(format!("{}: the checker accepted a proof of a false claim", row.proof)),
+            Err(refusal) if refusal.why == Why::LemmaNotHeld => {}
+            Err(refusal) => report.fail(format!("{}: refused as {:?}, not LemmaNotHeld", row.proof, refusal.why)),
+        }
+    }
+    say(&format!("lemmas refused as not held: {}", rows.len()));
     Ok(())
 }
 
@@ -706,13 +804,13 @@ fn run_found_a_run(report: &mut Report, settings: &Settings, rows: &[FoundARunRo
             assumes: row.assumes,
         };
         let basis = || Basis::today(settings.solver_version.clone(), this_checker(), Vec::new(), Vec::new());
-        if issue(facts(Exploration::FoundARun), basis(), None).is_ok() {
+        if issue(facts(Exploration::FoundARun), basis(), None, None).is_ok() {
             report.fail(format!("{}: a verdict of false with no run", row.verdict));
         }
-        if issue(facts(Exploration::NoRunWithinItsBounds), basis(), written_by_hand()).is_ok() {
+        if issue(facts(Exploration::NoRunWithinItsBounds), basis(), written_by_hand(), None).is_ok() {
             report.fail(format!("{}: a run with facts that say none was found", row.verdict));
         }
-        let Ok(issued) = issue(facts(Exploration::FoundARun), basis(), written_by_hand()) else {
+        let Ok(issued) = issue(facts(Exploration::FoundARun), basis(), written_by_hand(), None) else {
             report.fail(format!("{}: a run was found, and no verdict came of it", row.verdict));
             continue;
         };
@@ -728,6 +826,118 @@ fn run_found_a_run(report: &mut Report, settings: &Settings, rows: &[FoundARunRo
         }
     }
     say(&format!("verdicts from a run the explorer found: {}", rows.len()));
+}
+
+/// Every verdict with no proof accepted and no run, for any rule. Verus proves that a run gives a verdict
+/// of false, and not the other way round, and nothing it proves reads which refusal the rest get. So this
+/// holds them to what each kind of refusal means: false only with a run, and coordination only for a
+/// rule that reads across actors with nothing covering it.
+fn run_every_refusal(report: &mut Report) {
+    let no_proof = || {
+        [
+            ProofOutcome::CheckerRefused,
+            ProofOutcome::SolverSaidUnsatWithNoProof,
+            ProofOutcome::SolverSaidUnknown,
+            ProofOutcome::SolverFoundAModel,
+            ProofOutcome::Unsupported,
+            ProofOutcome::BudgetExhausted,
+            ProofOutcome::NotTried,
+        ]
+    };
+    for kind in [RuleKind::Safety, RuleKind::Liveness] {
+        for reach in [
+            Reach::OneActor,
+            Reach::AcrossActorsUnderAClaim,
+            Reach::AcrossActorsUncovered,
+        ] {
+            for exploration in [Exploration::NoRunWithinItsBounds, Exploration::DidNotFinish] {
+                let expected = match (kind, reach, exploration) {
+                    (_, Reach::AcrossActorsUncovered, _) => Verdict::Rejected(RefusedAs::NeedsCoordination),
+                    (RuleKind::Safety, Reach::OneActor, Exploration::NoRunWithinItsBounds) => Verdict::RuntimeEnforced,
+                    _ => Verdict::Rejected(RefusedAs::NotYetProven),
+                };
+                for assumes in [Assumes::OnlyWhatTheKernelDoes, Assumes::SomeoneActs] {
+                    for proof in no_proof() {
+                        let facts = Facts {
+                            kind,
+                            reach,
+                            exploration,
+                            proof,
+                            assumes,
+                        };
+                        let verdict = verdict_of(&facts);
+                        if verdict != expected {
+                            report.fail(format!(
+                                "the verdict is {}, and it should be {}, on {facts:?}",
+                                verdict_word(verdict),
+                                verdict_word(expected)
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A rejection carries its evidence: the checker's refusal goes with facts that say it refused, and with
+/// no others, and what comes out is what went in. This one is a real refusal, of a proof of no question.
+fn run_refusal_evidence(report: &mut Report, settings: &Settings) {
+    let Err(refusal) = check("(assert false)\n", "(proves another)\n", &[]) else {
+        report.fail("the checker accepted a proof that names another question".to_string());
+        return;
+    };
+    let facts = |proof| Facts {
+        kind: RuleKind::Safety,
+        reach: Reach::OneActor,
+        exploration: Exploration::DidNotFinish,
+        proof,
+        assumes: Assumes::OnlyWhatTheKernelDoes,
+    };
+    let basis = || Basis::today(settings.solver_version.clone(), this_checker(), Vec::new(), Vec::new());
+    if issue(facts(ProofOutcome::CheckerRefused), basis(), None, None).is_ok() {
+        report.fail("a verdict from a checker's refusal, with no refusal".to_string());
+    }
+    if issue(facts(ProofOutcome::NotTried), basis(), None, Some(refusal)).is_ok() {
+        report.fail("a checker's refusal, with facts that say nothing was tried".to_string());
+    }
+    let carried = issue(facts(ProofOutcome::CheckerRefused), basis(), None, Some(refusal))
+        .ok()
+        .and_then(|issued| issued.refusal());
+    if carried != Some(refusal) {
+        report.fail("a verdict from a checker's refusal lost which command, and why".to_string());
+    }
+}
+
+/// A judge never seen to say no may be saying nothing at all, so each is asked what has one answer. Z3 must
+/// refute a known-false claim, by its place among the claims, find a true one follows, tell a question
+/// that can't hold from one that can, and not pass off a question it can't read as an answer.
+fn run_judges_say_no(report: &mut Report, settings: &Settings) -> Result<(), CouldNotRun> {
+    let terms = Terms::new();
+    let claim = |conclusion| StepClaim {
+        premises: Vec::new(),
+        conclusion,
+    };
+    let refuted = judge_claims(&settings.tools, "", &terms, &[claim(TRUE), claim(FALSE)])?;
+    if refuted != Err(1) {
+        report.fail(format!("Z3 did not refute a known-false claim: {refuted:?}"));
+    }
+    let follows = judge_claims(&settings.tools, "", &terms, &[claim(TRUE)])?;
+    if !follows.is_ok_and(|judged| judged.follows == 1) {
+        report.fail(format!("Z3 did not find that a known-true claim follows: {follows:?}"));
+    }
+    let tools = &settings.tools;
+    if second_opinion(tools, "(assert false)")? != SecondOpinion::Agrees {
+        report.fail("Z3's second opinion does not agree that false can't hold".to_string());
+    }
+    if second_opinion(tools, "(assert true)")? != SecondOpinion::Counterexample {
+        report.fail("Z3's second opinion finds no counterexample where any model is one".to_string());
+    }
+    let unreadable = "(declare-datatype Door ((opened) (closed)))\n(declare-const door Door)\n(assert (is opened door))";
+    if !matches!(second_opinion(tools, unreadable), Err(SolverFailure::NoAnswer)) {
+        report.fail("what Z3 can't read passed for its opinion".to_string());
+    }
+    Ok(())
 }
 
 /// A file in a directory and in no row, or the other way round, would be a check that quietly stopped
@@ -784,6 +994,7 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
         rows,
         agent_rows,
         refused_rows,
+        not_held_rows,
         found_a_run_rows,
     } = read_manifest(&manifest)?;
 
@@ -805,10 +1016,12 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
         &refused,
         refused_rows
             .iter()
-            .flat_map(|row| {
+            .map(|row| (&row.proof, &row.question))
+            .chain(not_held_rows.iter().map(|row| (&row.proof, &row.question)))
+            .flat_map(|(proof, question)| {
                 [
-                    format!("{refused}/{}.proof", row.proof),
-                    format!("{refused}/{}.smt2", row.question),
+                    format!("{refused}/{proof}.proof"),
+                    format!("{refused}/{question}.smt2"),
                 ]
             })
             .collect(),
@@ -827,9 +1040,13 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
         let question = read_text(&format!("{questions}/{}.smt2", row.name))?;
         run_question(&mut report, &settings, row, &question, &mut accepted_so_far)?;
     }
-    run_agent_proofs(&mut report, &settings, &agent, &agent_rows)?;
+    let held = run_agent_proofs(&mut report, &settings, &agent, &agent_rows)?;
     run_refused_proofs(&mut report, &settings, &refused, &refused_rows)?;
+    run_lemmas_not_held(&mut report, &settings, &refused, &not_held_rows, &held)?;
     run_found_a_run(&mut report, &settings, &found_a_run_rows);
+    run_every_refusal(&mut report);
+    run_refusal_evidence(&mut report, &settings);
+    run_judges_say_no(&mut report, &settings)?;
     judge_schema_rows(&mut report, &settings)?;
 
     let checker = this_checker();
@@ -855,6 +1072,20 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
         RULES.len()
     ));
     say(&format!("rows no proof here reaches: {}", unreached.join(" ")));
+    // Z3 judges a schema row on fresh variables whether or not a proof reaches it. It judges a computed row
+    // only through a proof that does, so a computed row nothing reaches has had no judge at all.
+    for row in &RULES {
+        if matches!(row.form, Form::Computed { .. }) && !report.used.contains(row.name) {
+            report.fail(format!("no proof reaches the table's computed row {}", row.name));
+        }
+    }
+    let basis = Basis::today(settings.solver_version.clone(), checker, Vec::new(), Vec::new());
+    for line in basis.trusted_base {
+        say(&format!("trusted base: {line}"));
+    }
+    for line in basis.not_yet_proven {
+        say(&format!("not yet proven: {line}"));
+    }
     for kind in Kind::ALL {
         let count = report.mutants.get(&kind).copied().unwrap_or(0);
         say(&format!("mutants refused: {}: {count}", kind.name()));
@@ -877,6 +1108,11 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
         "the small checker's reading of the one fairness predicate in a liveness question",
         "admission's run of the fixed order, explorer, solver, agent and checker, and the refusal at install",
         "stored proofs under their hash: a lemma is re-checked in the same run until admission stores them",
+        "a cross-record rule that says it holds whenever no message between these records is in flight, explored at \
+         those states and proved with that assumption: a verdict's facts and basis have no way to say it yet, so \
+         such a rule can't be stated, and until they do none may be read as plain proven",
+        "a condition an app names to report, which refuses nothing and is no verdict: the verdict code has no place \
+         for one yet",
     ] {
         say(&format!("not yet: {line}"));
     }
