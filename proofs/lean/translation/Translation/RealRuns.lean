@@ -34,7 +34,7 @@ theorem the_invoice_opens_and_expires :
 /-- The expiry timer as the commit that opens invoice 0 for 5 at time 0 arms it. -/
 def openedAtZero : Queued :=
   let view := moveView blankRow (rowWith amount (5 : Int)) (rowWith nowField (0 : Int))
-  arm view (applyEffects openInvoice.effects view blankRow) 0 expiryTimer
+  arm view (applyEffects openInvoice.effects view blankRow) "Invoice" 0 expiryTimer
 
 /-- On this run everything queued ends, so the liveness theorem's assumption can be met and that
 theorem is not empty. -/
@@ -108,7 +108,9 @@ theorem a_run_that_stops_with_a_row_queued_does_not_count :
   have idles : ∀ later, 1 ≤ later → openThenNothing later = .idle :=
     fun later atLeast => run_of_steps_idles_after_them _ later atLeast
   rw [idles m atLeast] at ended
-  exact ended
+  rcases ended with ended | replaced
+  · exact ended
+  · simp [Replaces, attemptOf] at replaced
 
 /-! ## A small app for what a follow-on does -/
 
@@ -126,7 +128,7 @@ def waitsForItsNote : FollowOn := ⟨"late", .timer "land" (.read .record note),
 def bothPaths : OutcomePaths := ⟨some "land", some "abandon", some "abandon", some "abandon"⟩
 
 /-- An outside call. Its armed input is 7, and its answer is whatever comes back. -/
-def outsideCall : FollowOn := ⟨"ask", .call bothPaths, armedWithSeven⟩
+def outsideCall : FollowOn := ⟨"ask", .call ⟨.text, .literal "ask"⟩ bothPaths, armedWithSeven⟩
 
 /-- A message that runs `land` on record 5, with its outcome paths on the record that sent it. -/
 def messageToFive : FollowOn := ⟨"send", .message "land" (.literal (5 : Nat)) bothPaths, armedWithSeven⟩
@@ -203,7 +205,28 @@ the record, or an input. -/
 def stopsArming (name : String) (followOn : FollowOn) : Action :=
   { writesNote name (.literal (1 : Int)) with followOns := [followOn] }
 
+/-- A call whose request is what it takes from the note, as a count. -/
+def callAsking (request : Expr MoveSlot .int) : FollowOn :=
+  ⟨"ask", .call ⟨.int, request⟩ ⟨none, none, none, none⟩, []⟩
+
+/-- Arms the reminder again and writes nothing. -/
+def remindAgain : Action := { land with name := "remindAgain", effects := [], followOns := [reminder] }
+
+/-- The timer the reminder is, armed for 20. -/
+def laterReminder : FollowOn := { reminder with kind := .timer "land" (.literal (20 : Int)) }
+
+/-- The reminder's timer, whose fire arms it again. -/
+def ticking : FollowOn := { reminder with kind := .timer "tick" (.literal (10 : Int)) }
+
+/-- Takes `note` from its input, stays on and arms its own timer again. -/
+def tick : Action :=
+  { land with name := "tick", effects := [⟨note, .read .input note⟩], followOns := [ticking] }
+
 def jobs : App := ⟨[firstMoveWith "start" [reminder], firstMoveWith "ask" [outsideCall],
+  firstMoveWith "armTwice" [reminder, laterReminder], firstMoveWith "startTicking" [ticking],
+  { firstMoveWith "startOther" [reminder] with recordType := "Other" },
+  remindAgain, tick, { remindAgain with name := "armAnother", followOns := [{ reminder with name := "another" }] },
+  { land with name := "askAgain", effects := [], followOns := [outsideCall] },
   firstMoveWith "startFive" [messageToFive],
   firstMoveWith "startStamp" [{ reminder with kind := .timer "stamp" (.literal (10 : Int)) }],
   firstMoveWith "quiet" [], startLate, land, abandon, stamp, neverAllowed,
@@ -216,7 +239,9 @@ def jobs : App := ⟨[firstMoveWith "start" [reminder], firstMoveWith "ask" [out
   stopsArming "waitStops" ⟨"w", .timer "land" (.minusCount (.read .record note) (.literal (2 : Int))), []⟩,
   stopsArming "inputStops" ⟨"i", .intent "land", [⟨note, noteLessAHundred⟩]⟩,
   stopsArming "toStops" ⟨"t", .message "land" (.ifThenElse stopping (.literal (0 : Nat)) (.literal (0 : Nat)))
-    ⟨none, none, none, none⟩, []⟩]⟩
+    ⟨none, none, none, none⟩, []⟩,
+  stopsArming "requestStops" (callAsking noteLessAHundred),
+  stopsArming "requestReadsBefore" (callAsking (.minusCount (.read .record note) (.literal (3 : Int))))]⟩
 
 /-- The time as a context. -/
 def atTime (now : Int) : Row := rowWith nowField now
@@ -380,6 +405,140 @@ theorem a_follow_on_that_stops_refuses_the_move :
     afterSteps [callJob "quiet", callJob "inputStops"] = (some 3, some "On", 0) ∧
     afterSteps [callJob "quiet", callJob "toStops"] = (some 3, some "On", 0) := by
   decide
+
+/-- A call's request is evaluated with the move, so one that stops refuses it, as `plan` in `interpret.rs` does.
+It reads the record before the move: that move leaves a note of 1 and its request takes 3, from the 3 it found. -/
+theorem a_call_whose_request_stops_refuses_the_move :
+    afterSteps [callJob "quiet", callJob "requestStops"] = (some 3, some "On", 0) ∧
+    afterSteps [callJob "quiet", callJob "requestReadsBefore"] = (some 1, some "Spent", 1) := by
+  decide
+
+/-! ## A timer armed again -/
+
+/-- A record holds one arming per timer, so arming it again at 5 leaves one row, due at 15. The arming it replaced
+does not fire at 10 (S-WORK-02). -/
+theorem a_timer_armed_again_replaces_its_arming :
+    let armedAgain := [callJob "start", .call "remindAgain" 0 blankRow (atTime 5)]
+    afterSteps armedAgain = (some 3, some "On", 1) ∧
+    afterSteps (armedAgain ++ [.deliver 0 blankRow (atTime 10)]) = (some 3, some "On", 1) ∧
+    afterSteps (armedAgain ++ [.deliver 0 blankRow (atTime 15)]) = (some 7, some "Landed", 0) := by
+  decide
+
+/-- A move that leaves the timer alone does not change when it fires, and a refused move leaves it alone. -/
+theorem a_refused_move_leaves_the_arming_as_it_was :
+    afterSteps [callJob "start", .call "neverAllowed" 0 blankRow (atTime 5), .deliver 0 blankRow (atTime 10)] =
+      (some 7, some "Landed", 0) := by
+  decide
+
+/-- Only the same timer on the same record is replaced: not on another record, nor another type's record with the
+same id, nor another timer on this record, nor a call by the same name. -/
+theorem only_the_same_timer_on_the_same_record_is_replaced :
+    afterSteps [callJob "start", .call "start" 1 blankRow (atTime 0)] = (some 3, some "On", 2) ∧
+    afterSteps [callJob "start", callJob "startOther"] = (some 3, some "On", 2) ∧
+    afterSteps [callJob "start", callJob "armAnother"] = (some 3, some "On", 2) ∧
+    afterSteps [callJob "ask", callJob "askAgain"] = (some 3, some "On", 2) := by
+  decide
+
+/-- One move that arms one timer twice leaves its later arming, as `follow_timers` does. -/
+theorem of_two_armings_in_one_move_the_later_stands :
+    afterSteps [callJob "armTwice"] = (some 3, some "On", 1) ∧
+    afterSteps [callJob "armTwice", .deliver 0 blankRow (atTime 10)] = (some 3, some "On", 1) ∧
+    afterSteps [callJob "armTwice", .deliver 0 blankRow (atTime 20)] = (some 7, some "Landed", 0) := by
+  decide
+
+/-- A fire spends its arming before its move arms that timer again, so one row stays, with its new time. -/
+theorem a_fire_may_arm_its_own_timer_again :
+    afterSteps [callJob "startTicking", .deliver 0 blankRow (atTime 10)] = (some 7, some "On", 1) ∧
+    afterSteps [callJob "startTicking", .deliver 0 blankRow (atTime 10),
+      .deliver 0 (rowWith note (1 : Int)) (atTime 19)] = (some 7, some "On", 1) := by
+  decide
+
+/-! ## A timer armed again for ever -/
+
+/-- A timer with nothing armed in it. -/
+def putOffTimer : FollowOn := ⟨"putOffTimer", .timer "land" (.literal (10 : Int)), []⟩
+
+/-- Arms the timer again and leaves the record waiting, as someone who keeps putting something off would. -/
+def putOff : Action := { land with name := "putOff", effects := [], followOns := [putOffTimer] }
+
+def puttingOff : App := ⟨[firstMoveWith "startPutOff" [putOffTimer], putOff, land]⟩
+
+def jobIsOn : Expr OneRecord .bool := .equal (.read .record statusField) (.literal "On")
+def jobIsLanded : Expr OneRecord .bool := .equal (.read .record statusField) (.literal "Landed")
+
+/-- "A job that is on lands", leaning on the timer. -/
+def putOffRule : Rule :=
+  .liveness (.someRecord "Job" jobIsOn) (.someRecord "Job" jobIsLanded) (some ⟨"putOffTimer", ["land"]⟩)
+
+/-- Start a job, and then put it off on every later step. -/
+def putOffForEver : Nat → Step
+  | 0 => .call "startPutOff" 0 blankRow (atTime 0)
+  | _ + 1 => .call "putOff" 0 blankRow (atTime 0)
+
+/-- Putting it off changes nothing: the same row is stored and one arming waits, due at the same time. -/
+theorem putting_off_changes_nothing (n : Nat) :
+    worldAt puttingOff putOffForEver (n + 1) = worldAt puttingOff putOffForEver 1 := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    show step puttingOff (worldAt puttingOff putOffForEver (n + 1)) (.call "putOff" 0 blankRow (atTime 0)) = _
+    rw [ih]
+    show (⟨_, _⟩ : World) = ⟨_, _⟩
+    congr 1
+    funext recordType id
+    by_cases here : recordType = "Job" ∧ id = 0
+    · obtain ⟨rfl, rfl⟩ := here
+      rfl
+    · show putRow _ "Job" 0 _ recordType id = _
+      simp only [putRow, here, ↓reduceIte]
+      rfl
+
+/-- The arming that waits on that run. -/
+def theArming : Queued :=
+  arm (moveView noteStartsAtThree blankRow (atTime 0))
+    (applyEffects (firstMoveWith "startPutOff" [putOffTimer]).effects
+      (moveView noteStartsAtThree blankRow (atTime 0)) noteStartsAtThree) "Job" 0 putOffTimer
+
+/-- Each row of that run is replaced and none is owed a fire, so this run meets the liveness assumption: a replaced
+arming is over, as it is for `run_is_fair` in Rust. -/
+theorem a_replaced_arming_owes_nothing : EverythingQueuedEnds puttingOff putOffForEver := by
+  intro n queued isQueued
+  match n, isQueued with
+  | 0, isQueued => simp [worldAt, World.empty] at isQueued
+  | n + 1, isQueued =>
+    rw [putting_off_changes_nothing n] at isQueued
+    have armed : (worldAt puttingOff putOffForEver 1).pending = [theArming] := rfl
+    rw [armed] at isQueued
+    have isTheOne : queued = theArming := by simpa using isQueued
+    subst isTheOne
+    refine ⟨n + 1, Nat.le_refl _, .inr ?_⟩
+    rw [putting_off_changes_nothing n]
+    exact ⟨⟨putOff, 0, blankRow, atTime 0⟩, _, rfl, rfl, _, List.mem_singleton.mpr rfl, by decide⟩
+
+/-- A job put off for ever never lands, on a run where nothing gives up. So a rule resting on a timer that a move
+can arm again and leave the record waiting is false, which is why `rearmingArrives` asks what it does. -/
+theorem a_timer_armed_again_for_ever_leaves_the_rule_false :
+    ¬ putOffRule.HoldsWhileNothingGivesUp puttingOff := by
+  intro holds
+  have nothingGivesUp : NothingGivesUp putOffForEver := by
+    intro n position outcome answer context
+    match n with
+    | 0 => simp [putOffForEver]
+    | n + 1 => simp [putOffForEver]
+  obtain ⟨m, atLeast, id, later, stored, arrived⟩ :=
+    holds putOffForEver a_replaced_arming_owes_nothing nothingGivesUp 1 ⟨0, _, rfl, by decide⟩
+  match m, atLeast with
+  | n + 1, _ =>
+    rw [putting_off_changes_nothing n] at stored
+    by_cases isZero : id = 0
+    · subst isZero
+      have sameRow : some (applyEffects (firstMoveWith "startPutOff" [putOffTimer]).effects
+          (moveView noteStartsAtThree blankRow (atTime 0)) noteStartsAtThree) = some later := stored
+      cases sameRow
+      revert arrived
+      decide
+    · rw [one_call_makes_one_record "Job" rfl isZero] at stored
+      simp at stored
 
 /-! ## Two record types keep their own tables -/
 
