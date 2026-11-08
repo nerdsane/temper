@@ -391,6 +391,15 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
+/// Which version of the IR's encoding this is, which every hash over its bytes holds, and which also versions the
+/// Temper library for Quint. It holds nothing back, and it is here since C-04 lets no other kernel file hold a
+/// number past 1. It moves with what the encoding writes and with what that library says.
+pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
+    "version of the IR encoding",
+    Count(2),
+    Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
+);
+
 /// How much work Z3 may spend on a second opinion, in its own deterministic resource count.
 pub const Z3_WORK: Limit<Count> = Limit::new(
     "z3 resource units per question",

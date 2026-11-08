@@ -43,8 +43,13 @@ const BUDGET_RELEASES: [(u64, &str); 2] = [
     (1, "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5"),
     (2, "17d5953eb6b1052a90899d1752cc8a29db31300a7399fa1eccdc5579204c46b1"),
 ];
-const LIBRARY_RELEASES: [(u64, &str); 1] = [(1, "348ffe7917708aef8232bca2f45c7cdf87d71738c945b33f88cb23d8d0848dda")];
+const LIBRARY_RELEASES: [(u64, &str); 2] = [
+    (1, "348ffe7917708aef8232bca2f45c7cdf87d71738c945b33f88cb23d8d0848dda"),
+    (2, "678d1ea8de980c313b0aa0e307b9db077892f20b41b9a06ff2ee0fd4ba0e7623"),
+];
 
+/// An app the one loader takes, before the real generator writes its marked part.
+const APP: &str = include_str!("app.qnt");
 const BUNDLE: &str = "ab01";
 const OTHER: &str = "cd02";
 
@@ -292,7 +297,8 @@ fn basis() -> Basis {
         not_yet_proven: vec!["the step function".to_string()],
         kernel_facts: vec!["a due timer fires".to_string()],
         bounds: vec!["explored to depth 4".to_string()],
-        steps_not_run: vec!["module review".to_string()],
+        // A step that can't run counts as failed, so a record that must load names none.
+        steps_not_run: Vec::new(),
     }
 }
 
@@ -523,7 +529,73 @@ fn cases() -> Vec<Case> {
             Under(versions(3, 3, 3, 3, 2), PreviousWhileReadmitting),
         ),
         case("a verdict on another bundle", vec![record(OTHER, own, good)], Refused),
+        // The store lists `10-...` before `9-...`, and what a later release said is what stands.
+        Case {
+            name: "a later release's word on a rule stands, past version 9, where a file's name no longer sorts them",
+            own: versions(11, 3, 3, 3, 3),
+            records: vec![
+                record(BUNDLE, versions(8, 3, 3, 3, 3), good),
+                record(BUNDLE, versions(9, 3, 3, 3, 3), rejects),
+                record(
+                    BUNDLE,
+                    versions(10, 3, 3, 3, 3),
+                    &[("balance_stays_positive", Proven), ("one_owner", RejectedFalse)],
+                ),
+            ],
+            expect: Under(versions(8, 3, 3, 3, 3), naming(&["one_owner"])),
+        },
     ]
+}
+
+/// The decision holds to the bundle it was asked about, whatever it is handed, and so does the store's reader.
+fn another_bundles_verdict(own: Versions, findings: &mut Vec<String>) {
+    let other = record(OTHER, own, &[("r", RuleOutcome::Proven)]);
+    if decide_load(BUNDLE, &own, std::slice::from_ref(&other)) != Load::Refused {
+        findings.push("serve loaded a bundle under another bundle's verdict".to_string());
+    }
+    let beside = [other, record(BUNDLE, own, &[("r", RuleOutcome::RejectedFalse)])];
+    if decide_load(BUNDLE, &own, &beside) != Load::Refused {
+        findings.push("serve loaded a bundle refused under its own version, under another bundle's verdict".to_string());
+    }
+}
+
+/// What the real gate writes for a bundle does not load while it names a step that did not run: a step that
+/// can't run counts as failed. On the app the loader takes, too, where only steps that can't run stop it.
+fn the_gate_admits_no_step_it_did_not_run(top: &Path, findings: &mut Vec<String>) {
+    let app = match generate_marked_part(APP) {
+        Ok(app) => app,
+        Err(refusal) => {
+            eprintln!("could not write the app's marked part: {refusal:?}");
+            exit(2);
+        }
+    };
+    let bundles: [&[u8]; 2] = [b"module fixture { }\n", app.as_bytes()];
+    for (index, bytes) in bundles.iter().enumerate() {
+        let store = top.join(format!("the-gate-{index}")).to_string_lossy().into_owned();
+        let verdict = verdict_on(bytes, basis().pinned_tools);
+        if let Err(failure) = journal(&store, &verdict) {
+            findings.push(format!("the gate's verdict was not journaled: {failure:?}"));
+            continue;
+        }
+        let read = match read_store(&store, &verdict.key.bundle) {
+            Ok(read) if read.is_empty() => {
+                findings.push("the gate's verdict did not come back from the store".to_string());
+                continue;
+            }
+            Ok(read) => read,
+            Err(failure) => {
+                findings.push(format!("reading the gate's verdict failed: {failure}"));
+                continue;
+            }
+        };
+        let loaded = decide_load(&verdict.key.bundle, &THIS_RELEASE, &read) != Load::Refused;
+        if loaded && !verdict.basis.steps_not_run.is_empty() {
+            findings.push(format!(
+                "serve would load what the gate wrote with these steps not run: {:?}",
+                verdict.basis.steps_not_run
+            ));
+        }
+    }
 }
 
 fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
@@ -556,10 +628,14 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
         }
     }
 
+    another_bundles_verdict(versions(3, 3, 3, 3, 3), findings);
+    the_gate_admits_no_step_it_did_not_run(&top, findings);
+
     // A journaled record comes back whole, with all its key and its basis.
     let store = top.join("round-trip").to_string_lossy().into_owned();
     let mut whole = record(BUNDLE, versions(1, 2, 3, 4, 5), &[("r", RuleOutcome::RejectedNotYetProven)]);
     whole.refused_at = Some("a verdict for every rule".to_string());
+    whole.basis.steps_not_run = vec!["module review".to_string()];
     whole.log_positions = vec![
         LogPosition {
             actor: "account/1".to_string(),
@@ -620,6 +696,10 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
     let unknown_verdict = good_text.replace("rule r proven", "rule r warned");
     let bad_position = good_text.replace("end\n", "log-position control soon\nend\n");
     let other_key = record_text(&record(BUNDLE, versions(1, 2, 3, 4, 2), &[("r", RuleOutcome::Proven)])).unwrap_or_default();
+    let other_bundle = record_text(&record(OTHER, own, &[("r", RuleOutcome::Proven)])).unwrap_or_default();
+    let no_basis = format!(
+        "temper-verdict\nbundle {BUNDLE}\nkernel 1\nverifier 2\nproof-checker 3\nreviewer 4\nbudget 5\nend\n"
+    );
     let unusable = [
         ("names only the bundle's hash", hash_only.as_str()),
         ("was cut short", cut_short.as_str()),
@@ -628,6 +708,8 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
         ("holds a verdict there is no such thing as", unknown_verdict.as_str()),
         ("names a log position that is no position", bad_position.as_str()),
         ("sits under another key's name", other_key.as_str()),
+        ("is another bundle's", other_bundle.as_str()),
+        ("holds no basis and no rule", no_basis.as_str()),
         ("is empty", ""),
     ];
     for (index, (what, text)) in unusable.iter().enumerate() {
@@ -638,6 +720,9 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
             exit(2);
         }
         let read = read_store(&store.to_string_lossy(), BUNDLE).unwrap_or_default();
+        if !read.is_empty() {
+            findings.push(format!("the store's reader took a file whose verdict {what}"));
+        }
         if decide_load(BUNDLE, &own, &read) != Load::Refused {
             findings.push(format!("serve loaded a bundle whose verdict {what}"));
         }

@@ -9,6 +9,9 @@
 //! returned; another path handed to the one read each of two functions may make, or that read run twice
 //! through a loop or a local alias, since a call site is one mention; a flag or solver option whose name is
 //! not one literal or one piece of a format string; and a literal in a crate admission links, past its own.
+//! The verifier's and the kernel's versions in `THIS_RELEASE` are tied to no hash, unlike the proof checker's, the
+//! budget's and the library's, and a checker whose code moved with its table unchanged is not seen either: a
+//! change to any of these with no new version leaves old verdicts counting as this version's.
 //! And today admission refuses a bundle the loader takes at the next step, since the verifier has not landed,
 //! so its runs here compare that refusal, of `app.qnt`, and hold that it came past the first step. Records of
 //! rule verdicts are `fixtures.rs`'s until the verifier lands. And the serving binary has no crate yet, so what
@@ -943,6 +946,14 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     let third = files_under(Path::new(&third_store))?;
     if third.len() != 1 || third.first().is_some_and(|(name, _)| name == key) {
         broken.push("another bundle's bytes did not give another key".to_string());
+    }
+
+    // A step that can't run counts as failed, so a run that admits a bundle has run every step.
+    if run.succeeded && record.lines().any(|line| line.starts_with("step-not-run ")) {
+        broken.push(format!(
+            "admission admitted a bundle whose record names a step not run: {}",
+            run.said.trim()
+        ));
     }
 
     // What it journaled is what a serving node decides on.
