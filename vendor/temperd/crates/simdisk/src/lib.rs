@@ -173,6 +173,7 @@ impl SimDisk {
         let chooser = scope(Config::seeded(seed), rng);
         let mut state = self.inner.lock();
         fail_handles(&mut state);
+        state.lose_syncs = false;
         let mut loss = PowerLoss {
             torn_files: 0,
             lost_syncs: std::mem::take(&mut state.lost_syncs),
@@ -187,7 +188,8 @@ impl SimDisk {
         }
         loss
     }
-    /// From now on syncs say they worked and keep nothing, until this is switched off.
+    /// From now on syncs say they worked and keep nothing, until this is switched off or the
+    /// power fails.
     pub fn lose_syncs(&self, on: bool) {
         self.inner.lock().lose_syncs = on;
     }
