@@ -1206,6 +1206,32 @@ fn case_lines(text: &str) -> impl Iterator<Item = (usize, &str, &str)> {
     })
 }
 
+/// A case's text, where a character a file's reader would fold, or take as a line's end, is written by its
+/// number: `<U+00A0>`.
+fn characters_by_number(written: &str) -> String {
+    let mut text = String::new();
+    let mut rest = written;
+    while let Some((before, after)) = rest.split_once("<U+") {
+        text.push_str(before);
+        let by_number = after.split_once('>').and_then(|(digits, left)| {
+            let character = u32::from_str_radix(digits, 16).ok().and_then(char::from_u32)?;
+            Some((character, left))
+        });
+        match by_number {
+            Some((character, left)) => {
+                text.push(character);
+                rest = left;
+            }
+            None => {
+                text.push_str("<U+");
+                rest = after;
+            }
+        }
+    }
+    text.push_str(rest);
+    text
+}
+
 /// The Rust checker's word on a case, as `both.out` writes it.
 fn refused_words(refusal: Refusal) -> String {
     format!("refused {} {}", refusal.command, reason_word(refusal.why))
@@ -1278,9 +1304,10 @@ fn run_cases(report: &mut Report, directory: &str) -> Result<(), CouldNotRun> {
     // Declarations and facts with no proof: read, or refused at once for the reason it is marked with.
     let cases = read_text(&format!("{directory}/both/signatures.txt"))?;
     let mut held = 0_usize;
-    for (number, mark, case) in case_lines(&cases) {
-        let hash = obligation_of(case).unwrap_or_default();
-        let word = match check(case, &format!("(proves {hash})\n"), &[]) {
+    for (number, mark, written) in case_lines(&cases) {
+        let case = format!("{}\n", characters_by_number(written));
+        let hash = obligation_of(&case).unwrap_or_default();
+        let word = match check(&case, &format!("(proves {hash})\n"), &[]) {
             Err(refusal) if refusal.why == Why::NoRefutation && refusal.command == 1 => "reads".to_string(),
             Err(refusal) if refusal.command == 0 => reason_word(refusal.why),
             Err(refusal) => refused_words(refusal),
