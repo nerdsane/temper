@@ -25,6 +25,8 @@ use temperd_storage::local::Slot;
 use temperd_storage::names::Plan;
 use temperd_storage::node::{Notice, Output as NodeOutput};
 
+mod trace_facts;
+
 /// What a handler of the test actor does, in order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Op {
@@ -502,6 +504,8 @@ pub(super) struct Exec<A> {
     taken: BTreeMap<u64, String>,
     /// The setting each firing began with. Its handler may set the name again.
     firing_settings: BTreeMap<u64, (u64, u32)>,
+    /// The run that sent each message of an actor the audit cannot read, `None` being a timer's.
+    sent_by: BTreeMap<u64, Option<u64>>,
     /// Timer runs that found nothing due, whose commit changes nothing.
     nothing_due: BTreeSet<u64>,
     /// Library runs out, for what they did at their commit.
@@ -526,6 +530,7 @@ impl<A> Default for Exec<A> {
             retiring: BTreeMap::new(),
             taken: BTreeMap::new(),
             firing_settings: BTreeMap::new(),
+            sent_by: BTreeMap::new(),
             nothing_due: BTreeSet::new(),
             library: BTreeMap::new(),
             names: BTreeMap::new(),
@@ -931,10 +936,24 @@ impl<A: Actor> Cluster<A> {
         };
         self.coverage
             .insert("a disk error failed a capture or a checkpoint");
+        self.harmed(node, super::Harm::DiskError);
         self.finish_job(node, work, done)
+    }
+    /// Run a commit, and keep the most writes one has taken.
+    fn counting_writes<T>(
+        disk: Option<&temperd_simdisk::SimDisk>,
+        largest: &mut u64,
+        commit: impl FnOnce() -> T,
+    ) -> T {
+        let before = disk.map_or(0, temperd_simdisk::SimDisk::writes);
+        let done = commit();
+        let taken = disk.map_or(0, temperd_simdisk::SimDisk::writes) - before;
+        *largest = (*largest).max(taken);
+        done
     }
     /// One piece of disk work, or one part of a capture.
     pub(super) fn run_job(&mut self, node: u64, work: u64) -> Result<(), String> {
+        let seam = self.exec_tuning.is_some_and(|tuning| tuning.seam);
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         if h.paused {
             return Err("node paused".into());
@@ -993,7 +1012,11 @@ impl<A: Actor> Cluster<A> {
                 message,
                 slot,
                 current,
-            } => match run::save(&slot, current.as_ref()) {
+            } => match Self::counting_writes(
+                self.disks.get(&node),
+                &mut self.largest_commit_writes,
+                || run::save(&slot, current.as_ref()),
+            ) {
                 Ok(saved) => {
                     match message {
                         Some(message) => {
@@ -1001,6 +1024,11 @@ impl<A: Actor> Cluster<A> {
                             self.audit.handled(&activation, message, view, saved.seq)?;
                         }
                         None => self.audit.commit_with_no_call(&activation, saved.seq),
+                    }
+                    if self.audit.opaque && !slot.is_closed() {
+                        let rows = slot.call(true, |txn| txn.list(b""))?;
+                        let rows = replay::hash_rows(rows.iter());
+                        self.audit.owner_rows(&activation, saved.seq, rows);
                     }
                     if slot.is_closed() {
                         self.coverage.insert("a commit landed after a fence");
@@ -1114,7 +1142,7 @@ impl<A: Actor> Cluster<A> {
                 let outcome = slot
                     .as_ref()
                     .ok_or_else(|| "no database".to_owned())
-                    .and_then(|s| run::library(s, &library, now));
+                    .and_then(|s| run::library(s, &library, now, seam));
                 if let Some(slot) = slot {
                     h.exec.finishing.insert(
                         work,
@@ -1381,7 +1409,8 @@ impl<A: Actor> Cluster<A> {
                     {
                         self.coverage.insert("a fence failed a held reply");
                     }
-                    self.audit.outcome(message, &outcome)?;
+                    let process = h.node.process();
+                    self.audit.outcome(process, message, &outcome)?;
                 }
                 Output::Deliver { from, message } => {
                     let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
@@ -1526,6 +1555,11 @@ impl<A: Actor> Cluster<A> {
     }
     fn delivered(&mut self, node: u64, from: &str, message: Outgoing) -> Result<(), String> {
         self.coverage.insert("a send left with its change");
+        if self.audit.opaque {
+            let h = self.nodes.get(&node).ok_or("node not booted")?;
+            let (process, by) = (h.node.process(), h.exec.sent_by.get(&message.id).copied());
+            self.audit.delivered_opaque(process, from, message.id, by)?;
+        }
         self.audit.delivered(node, from, message.id)?;
         let routed = self
             .nodes
@@ -2142,6 +2176,9 @@ fn finish_handler<A: Actor>(
     let (result, sends) = match output {
         Ok(Ok((instance, mut ctx, reply))) => {
             let sends = ctx.take_sends();
+            for send in &sends {
+                exec.sent_by.insert(send.id, message);
+            }
             change = ctx.take_change();
             exec.parked.insert(work, (task.actor, instance));
             if let Some(message) = message.filter(|_| is_test_actor::<A>()) {

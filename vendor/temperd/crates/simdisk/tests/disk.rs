@@ -165,7 +165,7 @@ fn power_loss_with_nothing_unsynced_kept_loses_the_unsynced_commits() {
     disk.crash();
     drop(connections);
     let wal = disk.read(WAL);
-    disk.write(WAL, &wal[..32]).unwrap();
+    disk.write(WAL, &wal[..32]);
     let c = open(&disk);
     assert_eq!(rows(&c), [1, 2, 3], "rows 4 to 6 were never synced");
     assert_eq!(integrity(&c), "ok");

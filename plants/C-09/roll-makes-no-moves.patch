@@ -1,0 +1,17 @@
+check: faults_stay_on_through_an_install_and_a_roll
+why: A roll issues no step, so only fault crashes move it along.
+
+diff --git a/crates/temper-sim/src/roll.rs b/crates/temper-sim/src/roll.rs
+index b9803c0..5844318 100644
+--- a/crates/temper-sim/src/roll.rs
++++ b/crates/temper-sim/src/roll.rs
+@@ -91,6 +91,9 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+     /// What the roll can do next. It waits for a node that has stalled.
+     fn roll_step(&self) -> Option<Step> {
+         let (node, stage) = self.roll.as_ref()?.at?;
++        if node > 0 {
++            return None;
++        }
+         match stage {
+             Stage::Start if self.cluster.booted(node) && !self.cluster.paused(node) => Some(Step::Shutdown(node)),
+             Stage::Draining { until_ms } => {

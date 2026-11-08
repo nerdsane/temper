@@ -11,12 +11,18 @@ impl LocalFiles for SimFiles {
         self.0.read(path)
     }
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        self.0.write(path, bytes)
+        if !self.0.spend_write() {
+            return Err("the disk failed".to_owned());
+        }
+        self.0.write_if_room(path, bytes)
     }
     fn create_dir_all(&self, _path: &str) -> Result<(), String> {
         Ok(())
     }
     fn remove_all(&self, path: &str) -> Result<(), String> {
+        if !self.0.spend_write() {
+            return Err("the disk failed".to_owned());
+        }
         self.0.remove_all(&format!("{path}/"));
         Ok(())
     }

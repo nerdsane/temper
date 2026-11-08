@@ -43,7 +43,7 @@ pub use schedule::{Schedule, stream_seed};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use temper_sdk::determinism::{Clock, Config, scope};
 use temperd_execution::actor::Actor;
@@ -194,6 +194,8 @@ pub enum Step {
     NetBreak(u64, u64),
     /// A peer stops answering pings. The connection counts as broken once keepalive runs out.
     NetStall(u64, u64),
+    /// A peer that stopped answering pings answers them again, before keepalive has run out.
+    NetAnswersAgain(u64, u64),
     /// A frame reaches its node.
     NetCarry(u64),
     /// A frame on a broken connection never arrives.
@@ -202,8 +204,9 @@ pub enum Step {
     NetAnswer(u64),
     /// From now on this node's disk loses what it syncs, or stops losing it.
     LoseSyncs(u64, bool),
-    /// This commit runs on a disk that fails after so many writes, and the node dies with it.
-    CrashInCommit(u64, u64, u32),
+    /// This disk work runs on a disk that fails after so many changes, and the node dies with it. With
+    /// a seed the machine loses power, and otherwise a process dies.
+    CrashInWork(u64, u64, u32, Option<u64>),
     /// A second copy of a frame is on its way.
     NetCopy(u64),
     /// A frame reaches its node ahead of earlier ones on its connection.
@@ -216,8 +219,8 @@ pub enum Step {
     TearRead(IoId),
     /// This piece of disk work runs on a disk whose reads fail part way through.
     TearDiskWork(u64, u64),
-    /// This node's disk has no room, for so long on the run's clock if it says.
-    FillDisk(u64, Option<u64>),
+    /// This node's disk has no room at all, for so long on the run's clock if it says.
+    NoRoom(u64, Option<u64>),
     /// This node's disk has room again.
     FreeDisk(u64),
     /// This node keeps this actor loaded, however long it is idle, until it lets it go.
@@ -240,10 +243,91 @@ pub enum Step {
     Revoked(u64),
     /// These operations reach the bucket from outside any node.
     Outside(Vec<Operation>),
+    /// These nodes reach no others, and the others reach none of them. No nodes ends the split.
+    NetSplit(Vec<u64>),
+    /// This frame, and those behind it on its connection, wait until this time on global time.
+    NetHold(u64, u64),
+    /// This node's wall clock now reads this far ahead of where it would. Zero puts it back.
+    ClockAhead(u64, u64),
+    /// The node dies and its disk goes with it. A node booted after this starts with an empty disk.
+    LoseNode(u64),
+    /// From now on this node's disk has this much room left, or with `None` all it wants.
+    FillDisk(u64, Option<u64>),
+    /// One byte of this node's disk changes where it lies, chosen by this seed.
+    CorruptDisk(u64, u64),
+    /// The last of these bytes changes where they first lie in each file of this node's disk, but its logs.
+    CorruptDiskBytes(u64, Vec<u8>),
 }
 
 /// One row of an actor's database, as its key and its value.
 pub type Row = (Vec<u8>, Vec<u8>);
+
+/// What a fault did to the system, recorded where it happened. A fault that changed nothing leaves
+/// none of these, whatever step asked for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Harm {
+    /// A crash killed a node that was serving or on its way there.
+    Killed,
+    /// A node died during its own recovery: not serving yet, or restoring an actor.
+    KilledRecovering,
+    /// A write of a commit failed, and the node died with it.
+    DiedInCommit,
+    /// A change to the disk failed in other work, and the node died with it.
+    DiedInWork,
+    /// A holder woke with time gone by that it had not seen.
+    HolderStalled,
+    /// A store's reply was lost after it applied the request.
+    ReplyLost,
+    /// A power loss left a file with part of what it had not synced.
+    Torn,
+    /// A power loss took what a sync had promised.
+    SyncLost,
+    /// A clock moved against the others.
+    Skewed,
+    /// A network split refused a connection, broke one once its keepalive ran out, or held a frame
+    /// back for as long as it lasted.
+    SplitApart,
+    /// A frame on a broken connection never arrived.
+    FrameLost,
+    /// A frame arrived after waiting for its time.
+    FrameLate,
+    /// A second copy of a frame arrived.
+    FrameTwice,
+    /// A frame arrived ahead of an earlier one on its connection.
+    FramePassed,
+    /// A node whose clock had jumped ahead took an actor from a holder that was serving.
+    LiveHolderReplaced,
+    /// A node died and its disk went with it.
+    LostWithDisk,
+    /// A store refused an upload damaged on its way.
+    UploadRefused,
+    /// A capture or a checkpoint got an error from the disk.
+    DiskError,
+    /// A full disk refused a write.
+    DiskFull,
+    /// A byte of a node's disk changed where it lay.
+    DiskCorrupted,
+}
+
+/// One piece of harm, at which step of the run, on which node, and whether it hit that node during
+/// its own recovery: on its way up, or restoring an actor. A fault on a healthy node beside a recovering
+/// one is not a fault in recovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Landed {
+    pub harm: Harm,
+    pub at_step: usize,
+    pub node: u64,
+    pub recovering: bool,
+}
+
+/// A crash that came inside a piece of disk work: what work it was, and the changes to the disk that
+/// landed before the one that failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkCrash {
+    pub node: u64,
+    pub kind: exec::JobKind,
+    pub writes_landed: u64,
+}
 
 /// The size of the change files in a bucket.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -310,6 +394,10 @@ pub enum Fault {
 struct NodeClock {
     wall_ms: AtomicU64,
     mono_ms: AtomicU64,
+    /// How far skew has put this machine's wall clock from the others', which a restart keeps.
+    skew_ms: AtomicI64,
+    /// How far ahead its wall clock has jumped for now.
+    ahead_ms: AtomicU64,
 }
 impl Clock for NodeClock {
     fn monotonic(&self) -> Duration {
@@ -370,6 +458,8 @@ struct Host<A> {
     views: BTreeMap<String, Vec<u64>>,
     /// The handler left running on each actor by `Step::Begin`.
     running: BTreeMap<String, u64>,
+    /// Global time when this node was last paused.
+    paused_at_ms: u64,
     /// The log's generation at the capturer's last look, read from its file header.
     log_generation: BTreeMap<String, Vec<u8>>,
     /// How many reads this node's disk had served when this process booted.
@@ -430,6 +520,8 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     built_seq: BTreeMap<(String, u64), u64>,
     /// Nodes whose disk has lost power since their last restore.
     lost_power: BTreeSet<u64>,
+    /// How many writes each disk has refused since a schedule last asked.
+    refused: BTreeMap<u64, u64>,
     /// When each listing in progress sent its first page, by process and prefix.
     listing_began: BTreeMap<(Process, String), usize>,
     peers_look_dead: bool,
@@ -476,6 +568,14 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     pub stored: Vec<(u64, Notice)>,
     /// Protocol paths this run reached. Storm tests assert on the union.
     pub coverage: BTreeSet<&'static str>,
+    /// What faults did, in order.
+    pub landed: Vec<Landed>,
+    /// Every row each holder held when its database was ready, while outputs are being recorded.
+    pub restored_rows: Vec<(Activation, Vec<Row>)>,
+    /// Each crash that came inside a piece of work, in order.
+    pub work_crashes: Vec<WorkCrash>,
+    /// The most writes any commit took.
+    pub largest_commit_writes: u64,
     _run: RunGuard,
 }
 
@@ -533,6 +633,7 @@ impl<A: Actor> Cluster<A> {
             conflicted: BTreeSet::new(),
             built_seq: BTreeMap::new(),
             lost_power: BTreeSet::new(),
+            refused: BTreeMap::new(),
             listing_began: BTreeMap::new(),
             peers_look_dead: false,
             disk_seed: None,
@@ -561,8 +662,52 @@ impl<A: Actor> Cluster<A> {
             notices: vec![],
             stored: vec![],
             coverage: BTreeSet::new(),
+            landed: vec![],
+            restored_rows: vec![],
+            work_crashes: vec![],
+            largest_commit_writes: 0,
             _run: begin_run(0).expect("one simulator run at a time"),
         }
+    }
+    /// Some node that has run is down or not serving, or some node is restoring an actor.
+    #[must_use]
+    pub fn recovering(&self) -> bool {
+        self.boots.keys().any(|n| !self.nodes.contains_key(n))
+            || self.nodes.values().any(|h| {
+                !h.node.ownership().is_live()
+                    || h.node
+                        .storage()
+                        .actors()
+                        .any(|a| !h.node.status(&a.actor).active)
+            })
+    }
+    /// Harm a schedule has seen the fault do, where the harness can't see it from one step, as with what
+    /// a cut holds back.
+    pub fn harmed(&mut self, node: u64, harm: Harm) {
+        let recovering = self.node_recovering(node);
+        let at_step = self.trace.len();
+        self.landed.push(Landed {
+            harm,
+            at_step,
+            node,
+            recovering,
+        });
+    }
+    /// This node is on its way up, not stopped, or is restoring an actor.
+    #[must_use]
+    pub fn node_recovering(&self, node: u64) -> bool {
+        self.nodes.get(&node).is_some_and(|h| {
+            (!h.node.ownership().is_live() && !self.stopped(node))
+                || h.node
+                    .storage()
+                    .actors()
+                    .any(|a| !h.node.status(&a.actor).active)
+        })
+    }
+    /// How many processes this node has had.
+    #[must_use]
+    pub fn boots(&self, node: u64) -> u64 {
+        self.boots.get(&node).copied().unwrap_or(0)
     }
     /// Negative control: make the store ignore these conditions from now on.
     pub const fn ignore_conditions(&mut self, absent: bool, matches: bool) {
@@ -852,6 +997,27 @@ impl<A: Actor> Cluster<A> {
         let slot = h.local.slot(actor)?;
         slot.call(true, |txn| txn.list(prefix)).map(Some)
     }
+    /// The timers this node's database holds, as committed, by name. `None` while a handler has it
+    /// open or the database is not here.
+    pub fn committed_timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String> {
+        let Some(h) = self.nodes.get(&node) else {
+            return Ok(None);
+        };
+        if !h.local.has(actor) || h.local.in_handler(actor) {
+            return Ok(None);
+        }
+        let rows = h.local.slot(actor)?.call(true, |txn| txn.timers())?;
+        Ok(Some(rows.into_iter().map(|row| row.name).collect()))
+    }
+    /// Every object the bucket holds for this actor.
+    #[must_use]
+    pub fn stored_keys(&self, actor: &str) -> Vec<String> {
+        let prefix = actor_prefix(actor);
+        self.bucket
+            .under(&prefix)
+            .map(|(key, _)| key.to_owned())
+            .collect()
+    }
     /// Who the bucket's owner record names for this actor now.
     #[must_use]
     pub fn owner_of(&self, actor: &str) -> Option<Owner> {
@@ -954,6 +1120,16 @@ impl<A: Actor> Cluster<A> {
     /// Run one step, then check every core's own rules on every node.
     fn apply_step(&mut self, s: Step) -> Result<(), String> {
         let ran = self.run_step(s);
+        let refused: Vec<(u64, u64)> = self
+            .disks
+            .iter()
+            .map(|(node, disk)| (*node, disk.take_refused()))
+            .filter(|(_, refused)| *refused > 0)
+            .collect();
+        for (node, refused) in refused {
+            self.harmed(node, Harm::DiskFull);
+            *self.refused.entry(node).or_default() += refused;
+        }
         self.note_probes();
         ran?;
         self.validate_cores()
@@ -962,11 +1138,59 @@ impl<A: Actor> Cluster<A> {
         self.trace.push(s.clone());
         match s {
             Step::Boot(node) => self.boot(node),
-            Step::Crash(n) => self.die(n, None),
+            Step::Crash(n) => {
+                if self.live(n) || self.node_recovering(n) {
+                    self.harmed(n, Harm::Killed);
+                }
+                self.die(n, None)
+            }
             Step::PowerLoss(n, seed) => self.die(n, Some(seed)),
-            Step::Pause(n) | Step::Resume(n) => {
-                self.nodes.get_mut(&n).ok_or("node not booted")?.paused =
-                    matches!(s, Step::Pause(_));
+            Step::LoseNode(n) => {
+                if self.nodes.contains_key(&n) {
+                    self.harmed(n, Harm::LostWithDisk);
+                    self.die(n, None)?;
+                }
+                self.disks.remove(&n).ok_or("node never booted")?;
+                self.lost_power.remove(&n);
+                self.coverage.insert("a node was lost with its disk");
+                // A new machine comes up in its place, with a clock of its own.
+                let clock = self.clocks.get(&n).ok_or("node never booted")?;
+                clock.skew_ms.store(0, Ordering::Relaxed);
+                clock.ahead_ms.store(0, Ordering::Relaxed);
+                Ok(())
+            }
+            Step::CorruptDisk(n, seed) => {
+                if self.disks.get(&n).ok_or("node never booted")?.corrupt(seed) {
+                    self.harmed(n, Harm::DiskCorrupted);
+                }
+                Ok(())
+            }
+            Step::CorruptDiskBytes(n, bytes) => {
+                if self
+                    .disks
+                    .get(&n)
+                    .ok_or("node never booted")?
+                    .corrupt_bytes(&bytes)
+                    > 0
+                {
+                    self.harmed(n, Harm::DiskCorrupted);
+                }
+                Ok(())
+            }
+            Step::Pause(n) => {
+                let wall = self.wall;
+                let h = self.nodes.get_mut(&n).ok_or("node not booted")?;
+                h.paused = true;
+                h.paused_at_ms = wall;
+                Ok(())
+            }
+            Step::Resume(n) => {
+                let h = self.nodes.get_mut(&n).ok_or("node not booted")?;
+                h.paused = false;
+                let holds = h.node.storage().actors().next().is_some();
+                if holds && self.wall > h.paused_at_ms {
+                    self.harmed(n, Harm::HolderStalled);
+                }
                 Ok(())
             }
             Step::Advance(ms) => {
@@ -986,7 +1210,23 @@ impl<A: Actor> Cluster<A> {
                         run_wall.saturating_add(limit),
                     )
                 });
+                let moved = skewed as i64 - wall as i64;
                 h.clock.wall_ms.store(skewed, Ordering::Relaxed);
+                h.clock.skew_ms.fetch_add(moved, Ordering::Relaxed);
+                if moved != 0 {
+                    self.harmed(n, Harm::Skewed);
+                }
+                Ok(())
+            }
+            Step::ClockAhead(n, ms) => {
+                self.audit.timers.skewed = true;
+                let clock = self.clocks.get(&n).ok_or("node never booted")?;
+                let before = clock.ahead_ms.swap(ms, Ordering::Relaxed);
+                let wall = clock.wall_ms.load(Ordering::Relaxed);
+                clock.wall_ms.store(
+                    wall.saturating_sub(before).saturating_add(ms),
+                    Ordering::Relaxed,
+                );
                 Ok(())
             }
             Step::Timer(n) => {
@@ -1162,6 +1402,10 @@ impl<A: Actor> Cluster<A> {
             Step::NetRefuseOpen(from, to) => self.net_refuse_open(from, to),
             Step::NetBreak(from, to) => self.net_break(from, to),
             Step::NetStall(from, to) => self.net_stall(from, to),
+            Step::NetAnswersAgain(from, to) => {
+                self.net.answers_again((from, to));
+                Ok(())
+            }
             Step::NetCarry(frame) => {
                 self.pay_for_network();
                 self.net_carry(frame, false)
@@ -1178,22 +1422,48 @@ impl<A: Actor> Cluster<A> {
                     .lose_syncs(on);
                 Ok(())
             }
-            Step::CrashInCommit(n, work, writes) => {
-                if self.job_kind(n, work) != Some(exec::JobKind::Commit) {
-                    return Err("no such commit".into());
+            Step::CrashInWork(n, work, writes, power_loss) => {
+                let kind = self.job_kind(n, work).ok_or("no such work")?;
+                let disk = self.disks.get(&n).ok_or("node never booted")?.clone();
+                let before = disk.writes();
+                disk.fail_after_writes(writes);
+                let ran = self.run_job(n, work);
+                if disk.take_ran_out() {
+                    self.coverage.insert("a crash came between two writes");
+                    self.work_crashes.push(WorkCrash {
+                        node: n,
+                        kind,
+                        writes_landed: disk.writes() - before,
+                    });
+                    let harm = match kind {
+                        exec::JobKind::Commit => Harm::DiedInCommit,
+                        _ => Harm::DiedInWork,
+                    };
+                    self.harmed(n, harm);
+                } else {
+                    ran?;
                 }
-                self.disks
-                    .get(&n)
-                    .ok_or("node never booted")?
-                    .fail_after_writes(writes);
-                self.run_job(n, work)?;
-                self.coverage.insert("a crash came inside a commit");
-                self.die(n, None)
+                self.die(n, power_loss)
             }
-            Step::NetLose(frame) => self.net.lose(frame),
+            Step::NetLose(frame) => {
+                let to = self.net.frames.get(&frame).map(|f| f.to.node);
+                self.net.lose(frame)?;
+                if let Some(to) = to {
+                    self.harmed(to, Harm::FrameLost);
+                }
+                Ok(())
+            }
+            Step::NetSplit(side) => self.net_split(side),
+            Step::NetHold(frame, until_ms) => self.net.hold(frame, until_ms),
             Step::NetAnswer(stream) => {
                 self.pay_for_network();
                 self.net_answer(stream)
+            }
+            Step::FillDisk(n, room) => {
+                self.coverage.insert("a disk filled or got its room back");
+                let room = room.map(|room| usize::try_from(room).unwrap_or(usize::MAX));
+                self.disks.get(&n).ok_or("node never booted")?.fill(room);
+                Ok(())
             }
             Step::SlowStore(seed) => {
                 self.make_store_slow(seed);
@@ -1205,7 +1475,7 @@ impl<A: Actor> Cluster<A> {
             }
             Step::TearRead(id) => self.deliver_torn(id),
             Step::TearDiskWork(n, work) => self.run_job_tearing_reads(n, work),
-            Step::FillDisk(n, for_ms) => self.fill_disk(n, for_ms),
+            Step::NoRoom(n, for_ms) => self.fill_disk(n, for_ms),
             Step::FreeDisk(n) => self.free_disk(n),
             Step::Pin(n, actor) => self.engine_step(n, EngineInput::Pin { actor }),
             Step::LetGo(n, actor) => self.engine_step(n, EngineInput::LetGo { actor }),
@@ -1227,6 +1497,35 @@ impl<A: Actor> Cluster<A> {
             Step::Outside(operations) => self.run_outside(&operations),
         }
     }
+    /// How many writes this node's disk has refused for lack of room since the last time this asked.
+    #[must_use]
+    pub fn take_disk_refusals(&mut self, node: u64) -> u64 {
+        self.refused.remove(&node).unwrap_or(0)
+    }
+    /// How many of those were plain file writes, since the last time this asked.
+    #[must_use]
+    pub fn take_file_refusals(&self, node: u64) -> u64 {
+        self.disks.get(&node).map_or(0, SimDisk::take_refused_files)
+    }
+    /// This node's disk has filled and has not got its room back.
+    #[must_use]
+    pub fn disk_is_filled(&self, node: u64) -> bool {
+        self.disks.get(&node).is_some_and(SimDisk::is_filled)
+    }
+    /// This node holds the scanner's election now, so a scan of the wake entries is its to run.
+    #[must_use]
+    pub fn is_scanner(&self, node: u64) -> bool {
+        self.nodes.get(&node).is_some_and(|h| {
+            h.node
+                .engine()
+                .is_some_and(|engine| engine.timers().is_scanner(h.now()))
+        })
+    }
+    /// The code probes this node's process has taken, whoever is asking.
+    #[must_use]
+    pub fn probes_of(&self, node: u64) -> Vec<&'static str> {
+        self.nodes.get(&node).map_or_else(Vec::new, Host::probes)
+    }
     fn take_wake(&mut self, actor: &str, entry: &str) -> Result<(), String> {
         let at = self
             .wakes
@@ -1247,6 +1546,9 @@ impl<A: Actor> Cluster<A> {
     }
     /// The process dies, or the machine loses power.
     fn die(&mut self, n: u64, power_loss: Option<u64>) -> Result<(), String> {
+        if self.node_recovering(n) {
+            self.harmed(n, Harm::KilledRecovering);
+        }
         // In this order: a closing connection must not reach the disk.
         let disk = self.disks.get(&n).ok_or("node never booted")?;
         match power_loss {
@@ -1254,10 +1556,12 @@ impl<A: Actor> Cluster<A> {
                 let loss = disk.power_loss(seed);
                 if loss.torn_files > 0 {
                     self.coverage.insert("a power loss tore a file");
+                    self.harmed(n, Harm::Torn);
                 }
                 if loss.lost_syncs > 0 {
                     self.coverage
                         .insert("a power loss took what a sync had promised");
+                    self.harmed(n, Harm::SyncLost);
                 }
                 self.lost_power.insert(n);
             }
@@ -1319,26 +1623,38 @@ impl<A: Actor> Cluster<A> {
         }
         let boot = self.boots.entry(node).or_default();
         *boot += 1;
-        if *boot > 1 {
+        let boots = *boot;
+        if boots > 1 {
             self.coverage.insert("restart");
         }
-        let process = Process { node, boot: *boot };
+        let process = Process { node, boot: boots };
         let wall = self.wall;
         let clock = self.clocks.entry(node).or_insert_with(|| {
             Arc::new(NodeClock {
                 wall_ms: AtomicU64::new(wall),
                 mono_ms: AtomicU64::new(0),
+                skew_ms: AtomicI64::new(0),
+                ahead_ms: AtomicU64::new(0),
             })
         });
-        // A new process's monotonic clock starts over.
-        clock.wall_ms.store(wall, Ordering::Relaxed);
+        // A new process's monotonic clock starts over. The wall clock is the machine's, skew and all.
+        let skew = clock.skew_ms.load(Ordering::Relaxed);
+        let ahead = clock.ahead_ms.load(Ordering::Relaxed);
+        let reads = wall.saturating_add_signed(skew).saturating_add(ahead);
+        clock.wall_ms.store(reads, Ordering::Relaxed);
         clock.mono_ms.store(0, Ordering::Relaxed);
         let clock = clock.clone();
         let disk = self.disks.entry(node).or_insert_with(|| {
             let disk_clock: Arc<dyn Clock> = clock.clone();
+            // A disk that replaces a lost one gets a stream of its own.
+            let label = if boots == 1 {
+                format!("disk {node}")
+            } else {
+                format!("disk {node} from boot {boots}")
+            };
             let seed = self
                 .disk_seed
-                .map_or(node, |seed| stream_seed(seed, &format!("disk {node}")));
+                .map_or(node, |seed| stream_seed(seed, &label));
             SimDisk::new(&format!("temperd-dst-node-{node}"), seed, disk_clock)
         });
         let local = local_disk(disk);
@@ -1370,6 +1686,7 @@ impl<A: Actor> Cluster<A> {
                 paused: false,
                 views: BTreeMap::new(),
                 running: BTreeMap::new(),
+                paused_at_ms: 0,
                 log_generation: BTreeMap::new(),
                 disk_reads_at_boot,
             },
@@ -1399,6 +1716,9 @@ impl<A: Actor> Cluster<A> {
         }
         let op = f.op.clone();
         f.result = Some(response.clone());
+        if matches!(op, Operation::Put { .. }) && matches!(response, Response::Failed(_)) {
+            self.harmed(id.process().node, Harm::UploadRefused);
+        }
         self.timers_applied(&op, &response)?;
         self.journal_applied(id, &op, &response);
         Ok(())
@@ -1633,6 +1953,26 @@ impl<A: Actor> Cluster<A> {
     }
     fn owner_effect(&mut self, node: u64, effect: Effect) -> Result<(), String> {
         let effect = self.inject_release_fault(effect);
+        if let Effect::Restore(a) = &effect {
+            let ahead = self
+                .nodes
+                .get(&node)
+                .is_some_and(|h| h.clock.ahead_ms.load(Ordering::Relaxed) > 0);
+            let replaced: Vec<u64> = self
+                .nodes
+                .iter()
+                .filter(|(n, h)| {
+                    **n != node
+                        && !h.paused
+                        && h.node.ownership().is_live()
+                        && h.node.activation(&a.actor).is_some()
+                })
+                .map(|(n, _)| *n)
+                .collect();
+            for holder in replaced.into_iter().filter(|_| ahead) {
+                self.harmed(holder, Harm::LiveHolderReplaced);
+            }
+        }
         self.notices.push((node, effect.clone()));
         let host = self.nodes.get_mut(&node).ok_or("node not booted")?;
         // A handler still running loses its database with the actor's.
@@ -1718,7 +2058,11 @@ impl<A: Actor> Cluster<A> {
                     self.coverage.insert("a file batched several commits");
                 }
             }
-            Notice::Bound { reply, txid, .. } => self.audit.bound(*reply, *txid)?,
+            Notice::Bound {
+                activation,
+                reply,
+                txid,
+            } => self.audit.bound(activation, *reply, *txid)?,
             Notice::Durable { activation, txid } => self.audit.durable(activation, *txid)?,
             Notice::FinalStored(activation) => self.audit.final_stored(activation)?,
             Notice::Failed { .. } => {}
@@ -1737,6 +2081,10 @@ impl<A: Actor> Cluster<A> {
         let actor = &activation.actor;
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         let local = h.local.inspect(actor, replay::read_state)?;
+        if self.router_log.is_some() {
+            let rows = h.local.slot(actor)?.call(true, |txn| txn.list(b""))?;
+            self.restored_rows.push((activation.clone(), rows));
+        }
         let seq = h.node.status(actor).committed_seq;
         h.log_generation.remove(actor);
         if !local.log.is_empty() {
@@ -1747,6 +2095,7 @@ impl<A: Actor> Cluster<A> {
         } else if plan.is_some() && self.lost_power.remove(&node) {
             self.coverage.insert("restored after power loss");
         }
+        self.audit.owner_rows(activation, seq, local.rows);
         let shape = self
             .audit
             .installed(activation, reused, plan, &local, seq)?;
@@ -1811,6 +2160,13 @@ impl<A: Actor> Cluster<A> {
         }
         let f = self.io.remove(&id).ok_or("unknown request")?;
         self.journal_delivered(id, &f.op, matches!(outcome, Outcome::Dropped));
+        let waiting = self
+            .nodes
+            .get(&process.node)
+            .is_some_and(|h| h.node.process() == process);
+        if waiting && matches!(outcome, Outcome::Lost) {
+            self.harmed(process.node, Harm::ReplyLost);
+        }
         let current = self
             .nodes
             .get(&process.node)

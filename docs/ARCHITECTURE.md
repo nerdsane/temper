@@ -35,7 +35,7 @@ The actor machine sees only this, in two parts. The transaction: run one request
 
 What the machine relies on from the host, each with a conformance scenario:
 
-- One handler at a time per node. After a takeover an old handler may still run, but its replies and unconfirmed sends never leave; a copy of a confirmed message, or one attempt already journaled, that passed the check may still leave. Its late writes can be restored if the next owner dies before its first snapshot, so the machine must cope with that.
+- One handler at a time per node. After a takeover an old handler may still run, but its replies and unconfirmed sends never leave; a copy of a confirmed message, or one attempt already journaled, that passed the check may still leave. Its late writes can be restored in two ways: if the next owner dies before its first snapshot, and, with no failure at all, if a file lands after the claim but before the new owner's listing. The machine must cope with both.
 - Writes and timers are all-or-nothing.
 - Every answered write is in every later restore, and no restore after a later owner's first snapshot holds what the replaced owner wrote after that snapshot.
 - A timer is delivered at least once while set, even on an unloaded actor, and a give-up is recorded.
@@ -43,7 +43,7 @@ What the machine relies on from the host, each with a conformance scenario:
 - For one app, a way to tell that every node has adopted a change or can no longer reply for that app's actors.
 - The node transport keeps SPEC's mutual TLS, timeouts, caps and versioned protocol (S-CLUSTER-01).
 
-The scenarios also cover the node part. No scenario has run yet, and each carries its state until it passes (S-LOG-06).
+The scenarios also cover the node part. They count in the ledger only at a green gate, and a known-failing one carries its state until it passes (S-LOG-06).
 
 ## Rules that the checks enforce
 

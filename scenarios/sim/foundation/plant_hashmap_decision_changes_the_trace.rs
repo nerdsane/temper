@@ -17,7 +17,10 @@ impl ActorMachine for DecidesByHashOrder {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let id = crate::sample::request_id(request).unwrap_or(0);
         txn.put(&crate::sample::row_key(id), b"1")?;
-        let rows: HashMap<u64, ()> = ids(&txn.list(b"row/")?).into_iter().map(|id| (id, ())).collect();
+        let rows: HashMap<u64, ()> = ids(&txn.list(b"row/", b"", usize::MAX)?)
+            .into_iter()
+            .map(|id| (id, ()))
+            .collect();
         let first = rows.keys().next().copied().unwrap_or(0);
         Ok(first.to_string().into_bytes())
     }

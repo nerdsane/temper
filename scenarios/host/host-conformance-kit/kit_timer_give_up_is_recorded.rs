@@ -53,7 +53,7 @@ impl Scenario for GiveUp {
                 self.set |= body == SET;
             }
             Event::NotAnswered { actor, .. } if actor == ACTOR => self.waiting = false,
-            Event::Restored { node, actor, epoch } if actor == ACTOR => {
+            Event::Restored { node, actor, epoch, .. } if actor == ACTOR => {
                 let Some((_, first)) = self.recorded.filter(|(_, first)| first < epoch) else {
                     return Ok(());
                 };

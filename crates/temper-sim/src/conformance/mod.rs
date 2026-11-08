@@ -6,7 +6,7 @@
 //! each step below goes through the real engine, and each condition lands at the I/O boundary, from the
 //! seed, while the seed's schedule runs. What a scenario needs to hold one request of a node back while
 //! the rest go on, and to read which files the bucket holds, is the simulator's own.
-use crate::{DRIVE_STEPS, Event, Failure, FaultKind, IoId, NodeView, Quiet, Scenario, Schedule, Sim, Step, World};
+use crate::{DRIVE_STEPS, Event, Failure, FaultKind, IoId, NodeView, Scenario, Schedule, Sim, Step, World};
 use std::collections::BTreeSet;
 use temper_kernel::ActorMachine;
 use temperd_dst::stream_seed;
@@ -95,6 +95,10 @@ const FILL_DISK_AFTER_FIRST: usize = 10;
 /// it sets something up, so that what it sets up meets a disk with room.
 const FILL_DISK_LEAST_MS: u64 = 200;
 const FILL_DISK_SPREAD_MS: usize = 1_300;
+
+/// No checks, for a step that reaches no node.
+struct Quiet;
+impl Scenario for Quiet {}
 
 /// What the kit adds to a run.
 #[derive(Debug)]
@@ -257,12 +261,16 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     }
     /// A fault of a condition this run is under, if the seed draws one and one can happen now.
     pub(crate) fn kit_fault_step(&mut self) -> Option<Step> {
+        if !self.options.seam {
+            return None;
+        }
         // A condition that never bit has tested nothing, so its first crash gets more chances.
         if self.options.faults.contains(&FaultKind::CrashInCommit)
             && !self.fired.contains_key(&FaultKind::CrashInCommit)
             && self.kit.draws(CRASH_IN_COMMIT_ODDS)
         {
-            let steps = self.fault_steps(FaultKind::CrashInCommit);
+            let up = self.up();
+            let steps = self.fault_steps(FaultKind::CrashInCommit, &up);
             if let Some(step) = self.kit_pick(steps) {
                 return Some(step);
             }
@@ -304,7 +312,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             if !nodes.is_empty() {
                 let node = nodes[self.kit.rng.choose(nodes.len())];
                 let for_ms = FILL_DISK_LEAST_MS + self.kit.rng.choose(FILL_DISK_SPREAD_MS) as u64;
-                return Some(Step::FillDisk(node, Some(for_ms)));
+                return Some(Step::NoRoom(node, Some(for_ms)));
             }
         }
         None
@@ -324,7 +332,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     }
     /// From now on what this node writes to its disk fails as a full disk does.
     pub fn fill_disk(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        self.take(Step::FillDisk(node, None), scenario)
+        self.take(Step::NoRoom(node, None), scenario)
     }
     /// This node's disk has room again.
     pub fn free_disk(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {

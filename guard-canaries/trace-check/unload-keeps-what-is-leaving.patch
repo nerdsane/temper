@@ -1,0 +1,20 @@
+check: planted_step_fails_the_run
+must-say: an answer leaves after the node let the actor go and another took it: seed 0 went uncaught
+why: A node that let the actor go keeps what passed its check, and may still answer.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -497,11 +497,7 @@ impl Protocol {
+             self.holds.entry(held).or_default().evicted = true;
+         }
+         let leaving = &mut self.leaving;
+-        leaving
+-            .answers
+-            .retain(|(on, of, _)| (*on, of.as_str()) != (node, actor));
+-        leaving.sends.retain(|(on, of, _)| (*on, of.as_str()) != (node, actor));
+-        leaving.told.retain(|(on, of, _)| (*on, of.as_str()) != (node, actor));
++        let _ = leaving;
+     }
+ 
+     /// The store's half of `Acquire`: G-BUMP, that a takeover moves the store's epoch on by one, and a

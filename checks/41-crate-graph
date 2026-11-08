@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The crate-graph rules in docs/ARCHITECTURE.md: every crate classified in checks/crates.txt, and
-# who may link an HTTP client, a solver or the pinned runtime, or touch the OS.
+# The crate-graph rules in docs/ARCHITECTURE.md: every crate classified in checks/crates.txt and on
+# the workspace's edition, and who may link an HTTP client, a solver or the pinned runtime, or touch
+# the OS.
 # covers = ["C-02", "C-06"]
 # route = "structure"
 set -euo pipefail

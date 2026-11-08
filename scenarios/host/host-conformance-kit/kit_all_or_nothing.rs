@@ -66,7 +66,7 @@ impl Scenario for AllOrNothing {
 pub fn run(seed: u64) -> Ending {
     let condition = Condition::of_seed(seed);
     let mut checks = AllOrNothing {
-        writes: Writes::mixed("fail", 3),
+        writes: Writes::of(&["add", "add", "fail"]),
         failed: BTreeSet::new(),
         failures_heard: 0,
         answered: 0,

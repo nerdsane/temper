@@ -1,0 +1,16 @@
+check: planted_step_fails_the_run
+must-say: a restore that stops short of what the store held at the claim: seed 0 went uncaught
+why: A restore may leave off files the store held when the claim was won.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -595,7 +595,7 @@ impl Protocol {
+                 );
+                 let had = area.map_or(0, |files| files.iter().filter(|at| **at < log.claimed_at).count()) as u64;
+                 when!(
+-                    (had..=stored).contains(&through),
++                    through <= stored + had * 0,
+                     "G-LOAD",
+                     "{hold:?} restored epoch {from} through file {through}: it held {had} at the claim, {stored} now"
+                 );

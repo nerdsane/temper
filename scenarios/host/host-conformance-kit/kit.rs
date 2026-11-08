@@ -66,7 +66,7 @@ impl ActorMachine for KitActor {
             }
             ["numbered", id, to] => {
                 let id: u64 = number(id)?;
-                let position = txn.list(b"row/")?.len();
+                let position = txn.list(b"row/", b"", usize::MAX)?.len();
                 write_both(txn, id)?;
                 txn.send(to, id, format!("position {id} {position}").into_bytes());
                 self.0.handle(&self::request("read", id), txn)
@@ -90,7 +90,7 @@ impl ActorMachine for KitActor {
             }
             ["ack", "for", id] => {
                 txn.delete(format!("outbox/{:016}", number(id)?).as_bytes())?;
-                if txn.list(OUTBOX_PREFIX)?.is_empty() {
+                if txn.list(OUTBOX_PREFIX, b"", usize::MAX)?.is_empty() {
                     txn.cancel_timer(OUTBOX_TIMER)?;
                 }
                 Ok(b"acked".to_vec())
@@ -110,7 +110,7 @@ impl ActorMachine for KitActor {
     }
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         if timer.name == OUTBOX_TIMER {
-            let kept_messages = txn.list(OUTBOX_PREFIX)?;
+            let kept_messages = txn.list(OUTBOX_PREFIX, b"", usize::MAX)?;
             let any = !kept_messages.is_empty();
             for (key, kept) in kept_messages {
                 let id = ids(&[(key.clone(), vec![])]).first().copied();
@@ -232,10 +232,15 @@ fn store_is_slow(world: &World<'_>) -> bool {
         .is_some_and(|(fastest, _)| fastest >= SLOW_STORE_LEAST_MS)
 }
 
+/// Nothing a boot does is checked.
+struct NoChecks;
+impl Scenario for NoChecks {}
+
 /// Boot a run. A seed that cannot even boot its nodes is a crash of the simulator, not a failed
 /// assertion.
 pub fn boot<M: ActorMachine + Default + Send + 'static>(seed: u64, options: Options) -> Sim<M> {
-    match Sim::<M>::start(seed, options) {
+    let options = Options { seam: true, ..options };
+    match Sim::<M>::start(seed, options, &mut NoChecks) {
         Ok(sim) => sim,
         Err(failure) => panic!("seed {seed} did not boot: {}", failure.message),
     }
@@ -716,6 +721,7 @@ impl Scenario for Stale {
                 actor,
                 epoch,
                 body: Some(body),
+                ..
             } if is_round_actor(actor) => {
                 let Some(id) = request_id(body) else {
                     return Ok(());
@@ -781,7 +787,7 @@ impl Scenario for Stale {
                 }
                 self.lost_signals.insert((*node, actor.clone(), *epoch));
             }
-            Event::Restored { node, actor, epoch } if is_round_actor(actor) => {
+            Event::Restored { node, actor, epoch, .. } if is_round_actor(actor) => {
                 self.restored.insert(actor.clone(), (*node, *epoch));
                 let owed: Vec<u64> = (self.after_snapshot.iter())
                     .filter(|(_, (of, later))| of == actor && *later <= *epoch)

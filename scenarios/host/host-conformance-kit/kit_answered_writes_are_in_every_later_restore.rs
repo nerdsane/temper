@@ -67,7 +67,7 @@ impl Scenario for Survive {
                     self.answered.entry(actor.clone()).or_default().insert(id, *epoch);
                 }
             }
-            Event::Restored { node, actor, epoch } => {
+            Event::Restored { node, actor, epoch, .. } => {
                 self.holders.insert(actor.clone(), *node);
                 let Some(view) = world.nodes().into_iter().find(|n| n.id() == *node) else {
                     return Ok(());

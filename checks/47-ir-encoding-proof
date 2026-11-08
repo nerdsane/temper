@@ -1,0 +1,433 @@
+#!/usr/bin/env bash
+# The IR's encoding is proved under Verus, over the files that ship: decoding the encoding of any IR
+# value gives back exactly that value, bytes that are not the canonical encoding of what they decode to
+# are refused, and the version comes first in what gets hashed.
+# covers = ["S-IR-03"]
+# route = "proven"
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# The program is the rest of this file, built alone, with the tool's scanner beside it.
+sed -e '1,/^# ---- the program ----$/d' -e "s|ROOT/tools/|$root/tools/|" "$0" >"$built/proof.rs"
+# Exit 1 means the proof failed or a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -o "$built/proof" "$built/proof.rs" || exit 2
+"$built/proof" "$root" "$built"
+exit 0
+# ---- the program ----
+//! `checks/47-ir-encoding-proof` (S-IR-03).
+//!
+//! In `crates/temper-ir/src` a `//@ ` line or a `/*@ (result: @*/` is a comment to rustc and a line of
+//! proof to Verus. This takes the crate's real files, makes those comments text and nothing else, adds
+//! the theorems at the end of this file, which no plant can touch, and runs Verus with no trust escape
+//! allowed. So what is proved is what ships, as long as a ghost line can't be code. Before running the
+//! verifier this holds ghost lines to that:
+//!
+//! - A ghost line starts a spec or proof item, a clause, an `assert`, a `proof` block or a `let ghost`,
+//!   which Verus's own mode checker keeps from calling or changing anything real, or it continues one.
+//! - Nothing in a ghost line lowers the proof: no `assume`, `admit`, axiom or external item, and nothing
+//!   that hides the plain lines after it from the verifier alone, such as an open comment, an open string
+//!   or an attribute. The one external thing is a type's shape, `external_type_specification`, which
+//!   can't state anything.
+//! - Every `impl Canonical` is inside a `verus!` region, so it can't skip the trait's contract. A file
+//!   naming `Canonical` holds no `cfg`, macro definition or include that could show Verus other code.
+//! - Once the IR's values or its `App` exist, they implement `Canonical`, so this proof reaches them.
+//!
+//! What this can't see: the theorems pin `same` and `is_value` for the types named below, so a later
+//! type's author could weaken its own and still pass until its name is added here.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+#[allow(dead_code)]
+#[path = "ROOT/tools/temper-v2/src/source.rs"]
+mod source;
+
+/// What a ghost line can start with, when it starts something.
+const HEADS: [&str; 15] = [
+    "use vstd::prelude::*;",
+    "use crate::",
+    "#[verifier::external_type_specification]",
+    "pub struct Ex",
+    "pub open spec fn ",
+    "pub closed spec fn ",
+    "open spec fn ",
+    "closed spec fn ",
+    "spec fn ",
+    "pub proof fn ",
+    "proof fn ",
+    "proof {",
+    "assert(",
+    "assert forall|",
+    "let ghost ",
+];
+/// The clauses of a function, which go on until the code does.
+const CLAUSES: [&str; 4] = ["requires", "ensures", "invariant", "decreases"];
+/// What lowers a proof, wherever it stands in a ghost line.
+const LOWERS_THE_PROOF: [&str; 14] = [
+    "assume",
+    "admit",
+    "axiom",
+    "uninterp",
+    "external_body",
+    "external_fn",
+    "external_trait",
+    "verifier::external]",
+    "verifier(external",
+    "no_decreases",
+    "cfg",
+    // Each of these would hide the plain lines after it from the verifier, and only from the verifier.
+    "/*",
+    "*/",
+    "\"",
+];
+/// The attributes a ghost line may hold.
+const ATTRIBUTES: [&str; 2] = ["#[trigger]", "#[verifier::external_type_specification]"];
+/// What could show the verifier other code than a plain build compiles.
+const SHOWS_OTHER_CODE: [&str; 4] = ["cfg", "cfg_attr", "macro_rules", "include"];
+/// The IR's root types: once one exists, the proof must reach it.
+const MUST_BE_ENCODED: [(&str, &str); 2] = [("enum", "Value"), ("struct", "App")];
+/// The inline ghost text that names a function's result, all that rustfmt can't keep on a line of its own.
+const INLINE: [&str; 2] = ["/*@ (result: @*/", "/*@ ) @*/"];
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (Some(root), Some(built)) = (args.first(), args.get(1)) else {
+        eprintln!("ir-encoding-proof: needs the tree and a build directory");
+        return ExitCode::from(2);
+    };
+    let source = Path::new(root).join("crates/temper-ir/src");
+    let target = Path::new(built).join("crate");
+    match prove(&source, &target) {
+        Ok(broken) if broken.is_empty() => ExitCode::SUCCESS,
+        Ok(broken) => {
+            for line in broken {
+                println!("ir-encoding-proof: {line}");
+            }
+            ExitCode::FAILURE
+        }
+        Err(message) => {
+            eprintln!("ir-encoding-proof: {message}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn prove(source: &Path, target: &Path) -> Result<Vec<String>, String> {
+    let mut files = Vec::new();
+    collect(source, &mut files)?;
+    if files.is_empty() {
+        return Err(format!("{} holds no Rust file", source.display()));
+    }
+    let mut broken = Vec::new();
+    let mut every_token = Vec::new();
+    for file in &files {
+        let relative = file.strip_prefix(source).map_err(|e| e.to_string())?;
+        let shown = relative.display().to_string();
+        let text = fs::read_to_string(file).map_err(|e| format!("{shown}: {e}"))?;
+        let tokens = source::scan(&text).tokens;
+        broken.extend(judge_file(&text, &tokens).into_iter().map(|line| format!("{shown}: {line}")));
+        every_token.push(tokens);
+        let out = target.join(relative);
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(&out, make_ghost_real(&text)).map_err(|e| e.to_string())?;
+    }
+    for (keyword, name) in MUST_BE_ENCODED {
+        let declared = every_token.iter().any(|t| has_pair(t, keyword, name));
+        let encoded = every_token.iter().any(|t| t.windows(3).any(|w| w == ["Canonical", "for", name]));
+        if declared && !encoded {
+            broken.push(format!(
+                "the IR has {keyword} {name} and no impl Canonical for it, so the proof does not reach it"
+            ));
+        }
+    }
+    if !broken.is_empty() {
+        return Ok(broken);
+    }
+
+    let crate_root = target.join("lib.rs");
+    let mut root_text = fs::read_to_string(&crate_root).map_err(|e| e.to_string())?;
+    root_text.push_str(THEOREMS);
+    fs::write(&crate_root, root_text).map_err(|e| e.to_string())?;
+    run_verus(&crate_root, target)
+}
+
+fn collect(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for entry in entries {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.is_dir() {
+            collect(&path, files)?;
+        } else if path.extension().is_some_and(|kind| kind == "rs") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(())
+}
+
+fn has_pair(tokens: &[String], first: &str, second: &str) -> bool {
+    tokens.windows(2).any(|pair| pair[0] == first && pair[1] == second)
+}
+
+/// The ghost text made real, and nothing else changed.
+fn make_ghost_real(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let indent = &line[..line.len() - trimmed.len()];
+        match trimmed.strip_prefix("//@") {
+            Some(ghost) => {
+                out.push_str(indent);
+                out.push_str(ghost.strip_prefix(' ').unwrap_or(ghost));
+            }
+            None => {
+                let opened = line.replace(INLINE[0], "(result:");
+                out.push_str(&opened.replace(INLINE[1], ")"));
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn judge_file(text: &str, tokens: &[String]) -> Vec<String> {
+    let mut broken = judge_ghost_lines(text);
+    if tokens.iter().any(|token| token == "verus_keep_ghost") {
+        broken.push("verus_keep_ghost shows the verifier other code than a plain build compiles".to_string());
+    }
+    if !tokens.iter().any(|token| token == "Canonical") {
+        return broken;
+    }
+    for word in SHOWS_OTHER_CODE {
+        if tokens.iter().any(|token| token == word) {
+            broken.push(format!("{word} can show the verifier other code than a plain build compiles"));
+        }
+    }
+    if tokens.windows(3).any(|w| w[0] == "[" && w[1] == "path" && w[2] == "=") {
+        broken.push("a #[path] attribute can show the verifier another file".to_string());
+    }
+    // Every `impl Canonical for` must sit inside a region, whatever way it is written.
+    let written = tokens.windows(2).filter(|w| w[0] == "Canonical" && w[1] == "for").count();
+    let mut in_region = false;
+    let mut seen = 0;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed == "//@ verus! {" {
+            in_region = true;
+        } else if trimmed == "//@ } // verus!" {
+            in_region = false;
+        } else if !trimmed.starts_with("//") && line.contains("Canonical for ") {
+            seen += 1;
+            if !in_region {
+                broken.push(format!("outside a verus! region, so never proved: {trimmed}"));
+            }
+        }
+    }
+    if seen != written {
+        broken.push("an impl Canonical is written across lines, so this can't tell where it sits".to_string());
+    }
+    broken
+}
+
+/// Holds ghost lines to what Verus's mode checker keeps from being code.
+fn judge_ghost_lines(text: &str) -> Vec<String> {
+    let mut broken = Vec::new();
+    // In a function's clauses, which go on until its code or until its ghost body closes.
+    let mut in_clause = false;
+    // In an item or a statement that has not ended.
+    let mut open = false;
+    let mut depth = 0_i32;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let inline = INLINE.iter().fold(line.to_string(), |rest, allowed| rest.replace(allowed, ""));
+        if inline.contains("/*@") {
+            broken.push(format!("inline ghost text other than the result's name: {trimmed}"));
+        }
+        let Some(ghost) = trimmed.strip_prefix("//@") else {
+            if depth != 0 {
+                broken.push(format!("a ghost item is still open at code: {trimmed}"));
+            }
+            (in_clause, open, depth) = (false, false, 0);
+            continue;
+        };
+        let ghost = ghost.trim();
+        if ghost.is_empty() || ghost.starts_with("//") || ghost == "verus! {" || ghost == "} // verus!" {
+            continue;
+        }
+        for word in LOWERS_THE_PROOF {
+            if ghost.contains(word) {
+                broken.push(format!("{word} lowers the proof: {ghost}"));
+            }
+        }
+        let attributes = ATTRIBUTES.iter().fold(ghost.to_string(), |rest, allowed| rest.replace(allowed, ""));
+        if attributes.contains("#[") {
+            broken.push(format!("an attribute can hide code from the verifier: {ghost}"));
+        }
+        let starts_clause = CLAUSES.iter().any(|clause| {
+            ghost.strip_prefix(clause).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        });
+        if starts_clause {
+            in_clause = true;
+        } else if !in_clause && !open && !HEADS.iter().any(|head| ghost.starts_with(head)) {
+            broken.push(format!("a ghost line that may be code: {ghost}"));
+        }
+        let code = ghost.split(" // ").next().unwrap_or(ghost);
+        let mut ended = false;
+        for character in code.chars() {
+            if ended {
+                broken.push(format!("more than one statement on a ghost line: {ghost}"));
+                break;
+            }
+            match character {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
+                ';' if depth == 0 => ended = true,
+                _ => {}
+            }
+        }
+        let closes = depth == 0 && (code.ends_with(';') || code.ends_with('}') || code.ends_with(']'));
+        in_clause = in_clause && !closes;
+        open = !in_clause && !closes;
+    }
+    broken
+}
+
+/// Runs the verifier. A failed proof is exit 1, and only a verifier that could not finish is exit 2.
+fn run_verus(crate_root: &Path, dir: &Path) -> Result<Vec<String>, String> {
+    let verus = Command::new("timeout")
+        .args(["900", "verus", "--no-cheating", "--num-threads", "2", "--crate-type=lib"])
+        .arg(crate_root)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("verus: {e}"))?;
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&verus.stdout),
+        String::from_utf8_lossy(&verus.stderr)
+    );
+    let result = all.lines().rfind(|line| line.starts_with("verification results::"));
+    match verus.status.code() {
+        Some(0) => match result {
+            Some(line) if line.contains(", 0 errors") && !line.contains(":: 0 verified") => {
+                println!("ir-encoding-proof: ok ({line})");
+                Ok(Vec::new())
+            }
+            _ => Err(format!("verus ended well and said no result: {all}")),
+        },
+        Some(124 | 125 | 126 | 127 | 137) | None => Err(format!("verus could not finish: {:?}", verus.status)),
+        Some(_) => {
+            let mut broken: Vec<String> = all
+                .lines()
+                .filter(|line| line.starts_with("error"))
+                .take(40)
+                .map(str::to_string)
+                .collect();
+            broken.push(result.unwrap_or("verus refused the proof before verifying").to_string());
+            Ok(broken)
+        }
+    }
+}
+
+/// What S-IR-03 says, as Verus theorems over the crate's own functions.
+const THEOREMS: &str = r#"
+pub mod encoding_theorems {
+    extern crate alloc;
+    use alloc::vec::Vec;
+    use vstd::prelude::*;
+    use crate::encoding::{Canonical, IR_VERSION, from_ir_bytes, highest_first, to_ir_bytes};
+    use crate::ids::{ActionName, KernelEvent, is_action_name, starts_a_name};
+
+    verus! {
+
+    /// Decoding the encoding of any IR value gives back exactly that value.
+    fn decoding_the_encoding_gives_back_the_value<T: Canonical>(value: &T)
+        requires value.is_value(),
+    {
+        let bytes = to_ir_bytes(value);
+        let decoded = from_ir_bytes::<T>(bytes.as_slice());
+        assert(decoded matches Ok(found) && found.same(value));
+    }
+
+    /// Bytes that are not the canonical encoding of what they decode to are refused.
+    fn what_decodes_is_the_canonical_encoding<T: Canonical>(bytes: &[u8]) {
+        if let Ok(value) = from_ir_bytes::<T>(bytes) {
+            let again = to_ir_bytes(&value);
+            assert(again.view() == bytes@);
+        }
+    }
+
+    /// The version is the first thing in what gets hashed.
+    fn the_version_comes_first<T: Canonical>(value: &T) {
+        let bytes = to_ir_bytes(value);
+        assert(bytes.view().subrange(0, 8) =~= highest_first(IR_VERSION.0));
+    }
+
+    /// Bytes of another version are refused.
+    fn another_version_is_refused<T: Canonical>(bytes: &[u8])
+        requires 8 <= bytes@.len(), bytes@.subrange(0, 8) != highest_first(IR_VERSION.0),
+    {
+        let decoded = from_ir_bytes::<T>(bytes);
+        assert(decoded is Err) by {
+            if decoded is Ok {
+                assert((highest_first(IR_VERSION.0) + decoded->Ok_0.encoded()).subrange(0, 8)
+                    =~= highest_first(IR_VERSION.0));
+            }
+        }
+    }
+
+    /// `same` says each type's whole content is equal, so a type can't call two values one.
+    proof fn same_means_all_of_it()
+        ensures
+            forall|one: u8, other: u8| one.same(&other) ==> one == other,
+            forall|one: u64, other: u64| one.same(&other) ==> one == other,
+            forall|one: Vec<u8>, other: Vec<u8>| one.same(&other) ==> one@ == other@,
+            forall|one: ActionName, other: ActionName| one.same(&other) ==> one@ == other@,
+            forall|one: KernelEvent, other: KernelEvent| one.same(&other) ==> one == other,
+    {
+    }
+
+    /// Every value of these types is an IR value, so the round trip above says something of each.
+    proof fn is_value_leaves_none_out()
+        ensures
+            forall|value: u8| value.is_value(),
+            forall|value: u64| value.is_value(),
+            forall|value: Vec<u8>| value.is_value(),
+            forall|value: KernelEvent| value.is_value(),
+            forall|value: ActionName| is_action_name(value@) ==> value.is_value(),
+    {
+    }
+
+    /// What parses is a value, and a name holds no separator.
+    fn a_parsed_name_is_a_value(text: &[u8])
+        requires is_action_name(text@),
+    {
+        let parsed = ActionName::parse(text);
+        assert(parsed matches Ok(name) && name.is_value() && name@ == text@);
+    }
+
+    proof fn the_name_rule()
+        ensures
+            is_action_name(seq![b'o', b'k']),
+            !is_action_name(seq![]),
+            !is_action_name(seq![b'1']),
+            !is_action_name(seq![b'a', b'.', b'b']),
+            !is_action_name(seq![b'a', b':', b'b']),
+            !is_action_name(seq![b'a', b'/', b'b']),
+    {
+        assert(!is_action_name(seq![b'a', b'.', b'b'])) by { assert(seq![b'a', b'.', b'b'][1] == b'.'); }
+        assert(!is_action_name(seq![b'a', b':', b'b'])) by { assert(seq![b'a', b':', b'b'][1] == b':'); }
+        assert(!is_action_name(seq![b'a', b'/', b'b'])) by { assert(seq![b'a', b'/', b'b'][1] == b'/'); }
+        let ok = seq![b'o', b'k'];
+        assert forall|i: int| 0 <= i < ok.len() implies starts_a_name(#[trigger] ok[i]) || (b'0' <= ok[i] <= b'9') by {
+            assert(i == 0 || i == 1);
+        }
+    }
+
+    } // verus!
+}
+"#;

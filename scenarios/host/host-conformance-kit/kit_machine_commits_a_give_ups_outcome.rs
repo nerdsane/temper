@@ -60,7 +60,7 @@ impl ActorMachine for Journals {
                     .map(|up| format!("{}:{}", up.timer, up.attempts))
                     .collect();
                 let outcomes: Vec<String> = txn
-                    .list(OUTCOME_ROWS)?
+                    .list(OUTCOME_ROWS, b"", usize::MAX)?
                     .into_iter()
                     .map(|(key, value)| {
                         let name = key.strip_prefix(OUTCOME_ROWS).unwrap_or_default();

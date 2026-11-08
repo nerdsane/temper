@@ -19,7 +19,7 @@ pub struct GiveUp {
 /// Each give-up the actor's own rows hold, for the machine to read in a transaction. It commits a
 /// give-up's outcome, and deletes the row with [`give_up_key`] in that commit.
 pub fn give_ups(txn: &mut impl Txn) -> Result<Vec<GiveUp>, MachineError> {
-    let rows = txn.list(GIVE_UP_PREFIX)?;
+    let rows = txn.list(GIVE_UP_PREFIX, b"", usize::MAX)?;
     let records = rows.iter().filter_map(|(key, value)| GiveUpRecord::parse(key, value));
     Ok(records
         .map(|record| GiveUp {

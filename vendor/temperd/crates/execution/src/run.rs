@@ -128,11 +128,13 @@ pub fn begin_firing(slot: &Slot, now_ms: u64) -> Result<Option<TimerRow>, String
     slot.call(false, |txn| txn.next_due_timer(now_ms))
 }
 
-/// One library run's work, with its transaction left open for the commit. Run on disk work.
+/// One library run's work, with its transaction left open for the commit. Run on disk work. With the
+/// seam on, a timer out of retries leaves a record of its give-up.
 pub fn library(
     slot: &Slot,
     run: &LibraryRun,
     now: Now,
+    seam: bool,
 ) -> Result<(RunResult, TimerChange), String> {
     slot.begin()?;
     let result = match run {
@@ -142,8 +144,10 @@ pub fn library(
                     .timer(&firing.name)?
                     .filter(|row| row.generation == firing.generation)
                 {
-                    if row.retries_left == 0 {
+                    if row.retries_left == 0 && seam {
                         txn.timer_gave_up(&row)?;
+                    } else if row.retries_left == 0 {
+                        txn.timer_fired(&firing.name, firing.generation)?;
                     } else {
                         let wait = names::backoff_ms(u64::from(row.attempt));
                         let deadline = now.wall_ms.saturating_add(wait);

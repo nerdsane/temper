@@ -509,6 +509,7 @@ struct Executor<A: Actor> {
     finishing: BTreeMap<u64, Arc<Slot>>,
     tasks: BTreeMap<u64, AbortHandle>,
     transport: Option<net::Transport>,
+    seam: bool,
 }
 
 fn pool(name: &str, threads: usize) -> io::Result<Tokio> {
@@ -556,6 +557,7 @@ impl<A: Actor> Executor<A> {
             finishing: BTreeMap::new(),
             tasks: BTreeMap::new(),
             transport,
+            seam: options.execution.seam,
         })
     }
     fn control(&self) -> Handle {
@@ -819,8 +821,9 @@ impl<A: Actor> Executor<A> {
                 };
                 self.finishing.insert(work, slot.clone());
                 let to_core = self.to_core.clone();
+                let seam = self.seam;
                 self.commit.run(move || {
-                    let (result, change) = match run::library(&slot, &run, Now::sample()) {
+                    let (result, change) = match run::library(&slot, &run, Now::sample(), seam) {
                         Ok((result, change)) => (result, Some(change)),
                         Err(error) => (RunResult::Err(error), None),
                     };

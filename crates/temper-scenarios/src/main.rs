@@ -12,6 +12,9 @@ mod host_conformance_kit;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
+#[path = "../../../scenarios/sim/trace_check/mod.rs"]
+mod sim_trace_check;
+mod trace_check;
 mod workload;
 
 /// A scenario's ending: its trace hash, and what failed if something did.
@@ -42,18 +45,17 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .iter()
         .chain(host_conformance::SCENARIOS)
         .chain(host_conformance_kit::SCENARIOS)
-}
-
-fn known_failing(name: &str) -> Option<&'static host_conformance::KnownFailing> {
-    host_conformance::KNOWN_FAILING.iter().find(|k| k.scenario == name)
+        .chain(sim_trace_check::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
-    let Some(entry) = every_scenario().find(|e| e.name == name) else {
+    let listed = every_scenario().find(|e| e.name == name).map(|e| e.run);
+    let known = host_conformance::KNOWN_FAILING.iter().find(|k| k.scenario == name);
+    let Some(scenario) = listed.or_else(|| known.map(|k| k.run)) else {
         eprintln!("no scenario named {name}");
         return ExitCode::from(2);
     };
-    let ending = (entry.run)(seed);
+    let ending = scenario(seed);
     println!("trace {}", ending.trace);
     match ending.failed {
         None => ExitCode::SUCCESS,
@@ -69,7 +71,7 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["--list"] => {
-            for entry in every_scenario().filter(|e| known_failing(e.name).is_none()) {
+            for entry in every_scenario() {
                 println!("{}", entry.name);
             }
             ExitCode::SUCCESS
