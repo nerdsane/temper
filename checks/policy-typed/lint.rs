@@ -39,7 +39,7 @@ const FREE_TEXT: [&str; 7] = ["String", "str", "char", "Cow", "Box", "Value", "u
 /// In a call's path, what says it reads text or a form of policy that is not the syntax tree. The compiler shortens
 /// a path whose last name is unique, so Cedar's own parser can print as plain `parse_policy`, with no crate to go by.
 /// So this holds whoever's it is: the door has no text of anyone's to read.
-const READS_TEXT: [&str; 6] = ["parse", "from_str", "from_json", "from_normalized", "::parser::", "::est::"];
+const READS_TEXT: [&str; 5] = ["parse", "from_json", "from_normalized", "::parser::", "::est::"];
 
 /// The one thing Cedar is asked to read: a type's name, since it can make one no other way. These are the door's own
 /// fixed names, in one place.
@@ -146,7 +146,8 @@ fn the_door(ws: &Workspace) -> Result<Vec<String>> {
             continue;
         }
         let path = without_generics(call);
-        if READS_TEXT.iter().any(|word| path.contains(word)) {
+        // `from_str` is `FromStr`, as the last of a path: `from_string` only wraps what it is given.
+        if READS_TEXT.iter().any(|word| path.contains(word)) || path.ends_with("::from_str") {
             broken.push(format!("{DOOR} calls {call}, which reads text on a serve path"));
         }
     }
