@@ -388,8 +388,7 @@ impl Audit {
                 reply.is_some_and(|r| r.released && !r.failed)
             })
         };
-        let at = runs.iter().position(released);
-        let Some(at) = at.or((!runs.is_empty()).then_some(0)) else {
+        let Some(at) = runs.iter().position(released) else {
             return self.reject(format!(
                 "message {out} left before its run's reply was released"
             ));

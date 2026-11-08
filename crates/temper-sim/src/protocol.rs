@@ -928,9 +928,13 @@ impl Protocol {
         let at = sends
             .iter()
             .position(|(on, of, that)| *on == node && of == actor && that == sent);
-        if let Some(at) = at {
-            sends.remove(at);
-        }
+        let Some(at) = at else {
+            refuse!(
+                "G-CONFIRMED",
+                "node {node} sent {sent:?} for {actor}, and the record that sent it passed no check"
+            );
+        };
+        sends.remove(at);
         Ok(())
     }
 
