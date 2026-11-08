@@ -60,10 +60,7 @@ impl<'t> Steps<'t> {
         ensures
             seen == (if self.visible@.contains_key(name) { Some(self.visible@[name]) } else { None::<TermId> }),
     @*/ {
-        match self.visible.get(&name) {
-            Some(concluded) => Some(*concluded),
-            None => None,
-        }
+        self.visible.get(&name).copied()
     }
 
     /// Records a step's conclusion under its name, in the innermost scope open. A name given twice among
@@ -141,9 +138,7 @@ impl<'t> Steps<'t> {
                         && final(self).visible@[kept] == old(self).visible@[kept]
             },
     @*/ {
-        let Some(scope) = self.scopes.pop() else {
-            return None;
-        };
+        let scope = self.scopes.pop()?;
         /*@ let ghost before = self.visible@; @*/
         for gone in /*@ it: @*/ scope.names.iter()
         /*@
