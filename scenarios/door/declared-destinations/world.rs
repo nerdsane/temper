@@ -26,9 +26,11 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
-use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor as MoveRefusedFor, Serving};
+use temper_kernel::Row;
+use temper_kernel::commit::{
+    CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, RefusedFor as MoveRefusedFor, Serving,
+};
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_sim::outside::{Heard, Outside};
 use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::TransitionTable;
@@ -208,29 +210,23 @@ fn app() -> App {
     }
 }
 
-/// The real actor machine, under the app it serves, as a host makes it.
+/// The app these scenarios serve: its table and what it runs under, and nothing it could decide.
 #[derive(Debug)]
-pub struct CallsApp(MoveMachine);
-impl Default for CallsApp {
-    fn default() -> Self {
-        let serving = Serving {
+pub struct CallsApp;
+impl MoveTable for CallsApp {
+    fn table() -> TransitionTable {
+        TransitionTable::new(app())
+    }
+    fn serving() -> Serving {
+        Serving {
             bundle: "calls-bundle".to_owned(),
             control_position: 1,
-        };
-        Self(MoveMachine::new(TransitionTable::new(app()), serving))
+        }
     }
 }
-impl ActorMachine for CallsApp {
-    fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.0.start(txn)
-    }
-    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        self.0.handle(request, txn)
-    }
-    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.0.on_timer(timer, txn)
-    }
-}
+
+/// The real machine serving that app, as a host makes one.
+pub type Calls = MachineFrom<CallsApp>;
 
 /// The paths every effect here declares. Only the refused one has an action behind it, so any other
 /// outcome taken for a refusal stops at the app's table.
@@ -410,7 +406,7 @@ pub fn some_of<T: Copy>(rng: &mut Schedule, from: &[T], count: usize) -> Vec<T> 
 
 /// One seed's run: real nodes under the seed's faults, the real door, and the outside world.
 pub struct Run {
-    pub sim: Sim<CallsApp>,
+    pub sim: Sim<Calls>,
     pub checks: Checks,
     pub outside: Outside,
     pub door: EgressDoor,
@@ -450,7 +446,7 @@ impl Run {
             steps: STEPS_PER_WAIT,
             ..Options::default()
         };
-        let sim = match Sim::<CallsApp>::start(seed, options, &mut checks) {
+        let sim = match Sim::<Calls>::start(seed, options, &mut checks) {
             Ok(sim) => sim,
             Err(failure) => panic!("seed {seed} did not boot: {}", failure.message),
         };
