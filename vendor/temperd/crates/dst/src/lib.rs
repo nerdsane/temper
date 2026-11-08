@@ -210,6 +210,8 @@ pub enum Step {
     NetSplit(Vec<u64>),
     /// This frame, and those behind it on its connection, wait until this time on global time.
     NetHold(u64, u64),
+    /// This node's wall clock now reads this far ahead of where it would. Zero puts it back.
+    ClockAhead(u64, u64),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -246,6 +248,8 @@ pub enum Harm {
     FrameTwice,
     /// A frame arrived ahead of an earlier one on its connection.
     FramePassed,
+    /// A node whose clock had jumped ahead took an actor from a holder that was serving.
+    LiveHolderReplaced,
 }
 
 /// One piece of harm, at which step of the run, and whether it came while the cluster was recovering:
@@ -391,6 +395,8 @@ struct Host<A> {
     running: BTreeMap<String, u64>,
     /// Global time when this node was last paused.
     paused_at_ms: u64,
+    /// How far ahead `Step::ClockAhead` has put this node's wall clock.
+    ahead_ms: u64,
     /// The log's generation at the capturer's last look, read from its file header.
     log_generation: BTreeMap<String, Vec<u8>>,
 }
@@ -1061,6 +1067,14 @@ impl<A: Actor> Cluster<A> {
                 }
                 Ok(())
             }
+            Step::ClockAhead(n, ms) => {
+                self.audit.timers.skewed = true;
+                let h = self.nodes.get_mut(&n).ok_or("node not booted")?;
+                let wall = h.clock.wall_ms.load(Ordering::Relaxed) - h.ahead_ms + ms;
+                h.clock.wall_ms.store(wall, Ordering::Relaxed);
+                h.ahead_ms = ms;
+                Ok(())
+            }
             Step::Timer(n) => {
                 self.dispatch(n, Input::Timer)?;
                 match self.nodes.get(&n) {
@@ -1420,6 +1434,7 @@ impl<A: Actor> Cluster<A> {
                 views: BTreeMap::new(),
                 running: BTreeMap::new(),
                 paused_at_ms: 0,
+                ahead_ms: 0,
                 log_generation: BTreeMap::new(),
             },
         );
@@ -1673,6 +1688,18 @@ impl<A: Actor> Cluster<A> {
     }
     fn owner_effect(&mut self, node: u64, effect: Effect) -> Result<(), String> {
         let effect = self.inject_release_fault(effect);
+        if let Effect::Restore(a) = &effect {
+            let ahead = self.nodes.get(&node).is_some_and(|h| h.ahead_ms > 0);
+            let holder_serving = self.nodes.iter().any(|(n, h)| {
+                *n != node
+                    && !h.paused
+                    && h.node.ownership().is_live()
+                    && h.node.activation(&a.actor).is_some()
+            });
+            if ahead && holder_serving {
+                self.harmed(Harm::LiveHolderReplaced);
+            }
+        }
         self.notices.push((node, effect.clone()));
         let host = self.nodes.get_mut(&node).ok_or("node not booted")?;
         // A handler still running loses its database with the actor's.
