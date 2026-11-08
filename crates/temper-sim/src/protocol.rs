@@ -411,9 +411,62 @@ macro_rules! refuse {
 }
 
 impl Protocol {
-    /// Judges one step. Nothing is judged yet: every step is allowed, and none is counted.
+    /// Judges one step, and takes it if the protocol allows it.
     pub fn take_step(&mut self, step: &ProtocolStep) -> Result<(), Illegal> {
-        let _ = step;
+        self.seq += 1;
+        match step {
+            ProtocolStep::Transition => self.leaving = Leaving::default(),
+            ProtocolStep::Crash { node, .. } => self.crash(*node),
+            ProtocolStep::EpochWritten { actor, record } => self.epoch_written(actor, *record)?,
+            ProtocolStep::Acquire { hold } => self.acquire(hold)?,
+            ProtocolStep::Recover { hold, load } => self.recover(hold, *load)?,
+            ProtocolStep::Request { hold, rows, .. } | ProtocolStep::StartFire { hold, rows } => {
+                self.start_run(hold, *rows)?;
+            }
+            ProtocolStep::Fires {
+                hold,
+                timer,
+                deadline,
+                now,
+            } => Self::fires(hold, timer, *deadline, *now)?,
+            ProtocolStep::RunEnds { hold } => self.holds.entry(hold.clone()).or_default().run_open = false,
+            ProtocolStep::Commit { hold, in_run, after } => self.commit(hold, *in_run, *after)?,
+            ProtocolStep::Stage {
+                hold,
+                ticket,
+                message,
+                commit,
+                database,
+                sends,
+            } => {
+                self.stage(hold, *ticket, *message, (*commit, *database), sends)?;
+                if !sends.is_empty() {
+                    self.heard("Stage/with sends");
+                }
+            }
+            ProtocolStep::StageFile {
+                hold,
+                file,
+                snapshot,
+                commit,
+            } => self.stage_file(hold, *file, *snapshot, *commit)?,
+            ProtocolStep::Bind { hold, ticket, file } => self.bind(hold, *ticket, *file)?,
+            ProtocolStep::StoreReceive {
+                hold,
+                file,
+                snapshot,
+                commit,
+            } => self.store_receive(hold, *file, *snapshot, *commit)?,
+            ProtocolStep::Durable { hold, file } => self.durable(hold, *file)?,
+            ProtocolStep::ReadEpochRecord { read, actor, found } => self.read_epoch_record(*read, actor, *found)?,
+            ProtocolStep::Recheck { hold, read, tickets } => self.recheck(hold, *read, tickets)?,
+            ProtocolStep::Answer { node, message, says } => self.answer(*node, *message, *says)?,
+            ProtocolStep::SendLeaves { node, actor, sent } => self.send_leaves(*node, actor, sent)?,
+            ProtocolStep::WireAnswer { node, stream, says } => self.wire_answer(*node, *stream, *says)?,
+            ProtocolStep::CallerHears { node, says, from } => self.caller_hears(*node, *says, *from)?,
+            ProtocolStep::Unload { node, actor, how } => self.unload(*node, actor, *how),
+        }
+        self.heard(step.fact());
         Ok(())
     }
 
