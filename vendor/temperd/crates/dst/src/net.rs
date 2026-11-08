@@ -154,7 +154,7 @@ impl Net {
             .map(|(id, _)| *id)
     }
     /// The stream the next frame a node reads gets.
-    pub(super) const fn next_stream_id(&self) -> u64 {
+    pub const fn next_stream_id(&self) -> u64 {
         self.next_stream + 1
     }
     /// Frames with an earlier one ahead of them on their connection.
