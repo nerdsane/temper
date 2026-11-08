@@ -40,38 +40,80 @@ const KERNEL: &[Rule] = &[
     NoSuppression,
     NoPanic,
 ];
-/// A crate that decides, and alone touches the operating system or the network.
+/// The crate that decides, and alone touches the operating system or the network.
 const KERNEL_WITH_IO: &[Rule] = &[NoTests, ListedReach(&[]), NoSuppression, NoPanic];
+/// A crate that decides, and goes out only through that crate. No other crate may call it
+/// unless its row says so, since through it they would go out too.
+const DOOR: &[Rule] = &[
+    NoTests,
+    NoWorld(&[]),
+    ListedReach(&[IO_CRATE]),
+    NoSuppression,
+    NoPanic,
+];
+/// The same, for the install gate: its binaries call its library, and a failure from the
+/// I/O crate says which `ErrorKind` it was.
+const ADMISSION: &[Rule] = &[
+    NoTests,
+    NoWorld(&["std::io::error::ErrorKind"]),
+    ListedReach(&["temper_admission", IO_CRATE]),
+    NoSuppression,
+    NoPanic,
+];
 /// A crate that decides, and runs on the runtime's real seams.
 const HOST: &[Rule] = &[
     NoTests,
     NoWorld(&[]),
-    ListedReach(&["temperd_execution::actor", "temperd_ownership::Now"]),
+    ListedReach(&[
+        "temperd_execution::actor",
+        "temperd_ownership::actor_prefix",
+        "temperd_ownership::Now",
+    ]),
     NoSuppression,
     NoPanic,
 ];
 /// The simulator, and what it may call of the runtime, its harness alone among crates.
 /// The runtime holds real clocks and files as well as the seams of its simulation, and
-/// only a list tells them apart.
+/// only a list tells them apart. Of the world, hyp's backend writes to any `Write` it is
+/// handed, and the report's binary prints what it heard and survives a run that panics.
 const SIMULATOR: &[Rule] = &[
     NoTests,
     NoSecondImplementation,
-    NoWorld(&[]),
+    NoWorld(&[
+        "std::io::error::Error",
+        "std::io::stdio::_print",
+        "std::io::Write",
+        "std::panic::catch_unwind",
+    ]),
     ListedReach(&[
+        "temper_sim",
         "temperd_dst",
         "temperd_execution::actor::Actor",
         "temperd_execution::core::Execution",
         "temperd_execution::core::View",
         "temperd_execution::engine",
+        "temperd_execution::Firing",
         "temperd_execution::Message",
+        "temperd_execution::Outcome",
+        "temperd_execution::Outgoing",
         "temperd_messaging::router::Output",
+        "temperd_messaging::wire::answer::Kind",
+        "temperd_messaging::wire::Answer",
+        "temperd_messaging::NeverRan",
         "temperd_messaging::SendError",
+        "temperd_ownership::store::Operation",
         "temperd_ownership::Activation",
         "temperd_ownership::Effect",
         "temperd_ownership::Owner",
         "temperd_ownership::Process",
+        "temperd_ownership::RequestId",
         "temperd_ownership::Timing",
+        "temperd_storage::core::Status",
+        "temperd_storage::db::TimerRow",
+        "temperd_storage::names::Name",
+        "temperd_storage::names::Plan",
         "temperd_storage::node::IoId",
+        "temperd_storage::node::Node",
         "temperd_storage::node::Notice",
         "temperd_timers::core::Timers",
     ]),
@@ -88,6 +130,7 @@ const SCENARIOS: &[Rule] = &[
     ]),
     ListedReach(&[
         "temper_sim",
+        "temperd_dst::exec::JobKind",
         "temperd_dst::Step",
         "temperd_dst::schedule::Schedule",
         "temperd_ownership::Process",
@@ -105,13 +148,14 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-check", KERNEL),
     ("temper-kernel", KERNEL),
     ("temper-quint", KERNEL),
+    ("temper-quint-parser", KERNEL),
     ("temper-host", HOST),
     ("temper-api", KERNEL),
     ("temper-wasm", KERNEL),
     ("temper-policy", KERNEL),
     ("temper-serve", KERNEL),
-    ("temper-admission", KERNEL),
-    ("temper-egress", KERNEL_WITH_IO),
+    ("temper-admission", ADMISSION),
+    ("temper-egress", DOOR),
     ("temper-io", KERNEL_WITH_IO),
     ("temper-sim", SIMULATOR),
     ("temper-scenarios", SCENARIOS),
@@ -124,13 +168,26 @@ static CRATES: &[(&str, &[Rule])] = &[
 pub const GATE: &str = "DETERMINISM_STRUCTURE";
 /// The other lint group of this driver.
 const DETERMINISM: &str = "determinism";
+/// A binary a package may build besides its own, by package and by compiled name, held to
+/// that package's row all the same. The gate's run of the small checker needs what admission
+/// holds, nothing else may link admission (C-15), and admission's own binary has no modes
+/// (S-VERIFY-07), so it can be neither a crate of its own nor part of that binary.
+const OTHER_BINARIES: &[(&str, &str)] = &[("temper-admission", "proof_gate")];
+/// The crate that does the I/O, under its compiled name.
+const IO_CRATE: &str = "temper_io";
 /// The prefix of the runtime's crate names, and where those crates are.
 const RUNTIME: (&str, &str) = ("temperd_", "vendor/temperd/");
 /// The only `cfg` names a crate on the list may ask after. A `cfg` that evaluates false
 /// hides whatever it holds from every lint here, so a switch has to be asked for first.
 const LISTED_CFGS: &[&str] = &[];
-/// Where a crate outside production may still implement [`SEAM`], from the workspace root.
-const SAMPLE_FOLDERS: &[&str] = &["scenarios/sim/foundation", "scenarios/host/conformance"];
+/// Where a crate outside production may still implement [`SEAM`], from the workspace root:
+/// the scenarios' folders, and the two files that name the simulator's own test actors.
+const SAMPLE_FOLDERS: &[&str] = &[
+    "scenarios/sim/foundation",
+    "scenarios/host/conformance",
+    "crates/temper-scenarios/src/sample.rs",
+    "crates/temper-sim/src/assertions/report.rs",
+];
 /// The traits only production code implements, and the crate that defines them.
 const SEAM: (&str, &[&str]) = ("temper_kernel", &["ActorMachine", "Txn"]);
 

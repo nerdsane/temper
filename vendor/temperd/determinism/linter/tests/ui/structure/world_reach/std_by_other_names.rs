@@ -1,5 +1,5 @@
 //@ compile-flags: --crate-type=lib -Dstructure_world_reach
-//@ rustc-env: CARGO_PKG_NAME=temper-sim
+//@ rustc-env: CARGO_PKG_NAME=temper-kernel
 //
 // What reaches the world without naming `std::fs`, `std::time` or `std::process`. All of
 // `std` is the world but what is known not to be, so none of this had to be thought of.

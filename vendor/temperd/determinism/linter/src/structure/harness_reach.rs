@@ -11,7 +11,7 @@ use rustc_span::{FileName, RemapPathScopeComponents, Span};
 
 use super::{
     held_in_body, may_reach, named_by_path, real_path, report, resolved, within, Rule, CRATES,
-    RUNTIME,
+    IO_CRATE, RUNTIME,
 };
 
 /// What any crate may call: the standard library, and what `--test` generates.
@@ -134,7 +134,11 @@ impl<'tcx> LateLintPass<'tcx> for HarnessReach {
 fn open_to_all(cx: &LateContext<'_>, krate: CrateNum) -> bool {
     let name = cx.tcx.crate_name(krate);
     let decides_and_stays_in = |rules: &[Rule]| {
-        rules.contains(&Rule::NoPanic) && rules.iter().any(|rule| matches!(rule, Rule::NoWorld(_)))
+        let goes_out =
+            |rule: &Rule| matches!(rule, Rule::ListedReach(may) if may.contains(&IO_CRATE));
+        rules.contains(&Rule::NoPanic)
+            && rules.iter().any(|rule| matches!(rule, Rule::NoWorld(_)))
+            && !rules.iter().any(goes_out)
     };
     ANYONE.contains(&name.as_str())
         || CRATES.iter().any(|(package, rules)| {

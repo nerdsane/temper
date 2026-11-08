@@ -7,14 +7,14 @@ use rustc_hir::def_id::{CRATE_DEF_ID, LOCAL_CRATE};
 use rustc_hir::CRATE_HIR_ID;
 use rustc_lint::{LateContext, LateLintPass, LintContext as _};
 
-use super::report;
+use super::{report, OTHER_BINARIES};
 
 rustc_session::declare_lint! {
     /// ### What it does
     /// Flags a package with a build script, and a target that is not the package's own
     /// library or binary: an integration test or benchmark with `harness = false`, an
-    /// example, a second binary, or a `[lib] name` of its choosing. Flags a package
-    /// whose name is not the name of its directory, too.
+    /// example, a second binary but for those [`OTHER_BINARIES`] names, or a `[lib] name`
+    /// of its choosing. Flags a package whose name is not the name of its directory, too.
     ///
     /// ### Why this is bad
     /// The list goes by package name, in the environment cargo sets. A build script can
@@ -60,8 +60,9 @@ impl<'tcx> LateLintPass<'tcx> for Target {
             .as_ref()
             .is_some_and(|out| out.ends_with("examples"));
         let is_test_or_benchmark = env::var_os("CARGO_TARGET_TMPDIR").is_some();
-        let is_named_otherwise =
-            cx.tcx.crate_name(LOCAL_CRATE).as_str() != package.replace('-', "_");
+        let compiled_as = cx.tcx.crate_name(LOCAL_CRATE);
+        let is_named_otherwise = compiled_as.as_str() != package.replace('-', "_")
+            && !OTHER_BINARIES.contains(&(package.as_str(), compiled_as.as_str()));
         if is_example || is_test_or_benchmark || is_named_otherwise {
             found("a package on the list builds its library and its binary, under its own name, and nothing else");
         }

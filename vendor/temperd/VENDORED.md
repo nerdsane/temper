@@ -98,6 +98,8 @@ Each is one commit on this repo's history, small enough to offer back.
 | Determinism linter: the structure lints in this tree's own format | `determinism/linter/src/structure*` | `rustfmt` with this tree's settings |
 | Determinism linter: the structure lints pass this tree's clippy | `determinism/linter/src/structure*` | This crate holds every clippy group at warn |
 | Determinism linter: the README says what the structure lints flag now | `determinism/linter/README.md` | And what a gate still has to refuse by other means |
+| Determinism linter: what the compiler writes when it lowers `?` lowers nothing | `determinism/linter`: `structure_suppression` | `?` lowers to code with an `allow` on it, and so does a test build's `main`. Neither has a source to read, and every `?` in a kernel crate was a finding |
+| Determinism linter: the rows name what is on main | `determinism/linter`: `CRATES`, `SAMPLE_FOLDERS`, `open_to_all`, `OTHER_BINARIES` | `temper-admission` and `temper-egress` go out through `temper-io`, which makes them no crate for others to call freely. `temper-quint-parser` has a row, the simulator's two named test actors are samples, and `proof-gate` stays a second binary of `temper-admission`, by name, because C-15 and S-VERIFY-07 leave it nowhere else |
 
 `CRATES` and the lists beside it in `determinism/linter/src/structure.rs` name this project's crates, and the fixtures in `tests/ui/structure` use the same names, with `--remap-path-prefix` standing in for where the real crates are. The rest of the structure lints is generic, so offering them back means replacing those lists.
 

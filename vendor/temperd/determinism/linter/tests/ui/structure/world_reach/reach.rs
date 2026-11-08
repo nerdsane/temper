@@ -1,5 +1,5 @@
 //@ compile-flags: --crate-type=lib -Dstructure_world_reach
-//@ rustc-env: CARGO_PKG_NAME=temper-sim
+//@ rustc-env: CARGO_PKG_NAME=temper-kernel
 //@ aux-build: ../auxiliary/hands_out_the_world.rs
 //
 // By resolved path: renames, re-exports, aliases, macros, and a dependency's own

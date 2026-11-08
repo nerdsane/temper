@@ -1,6 +1,7 @@
 //@ compile-flags: --crate-type=lib -Dstructure_harness_reach
 //@ rustc-env: CARGO_PKG_NAME=temper-kernel
 //@ aux-build: ../auxiliary/helper.rs
+//@ aux-build: ../auxiliary/temper_egress.rs
 //@ aux-build: ../auxiliary/temper_io.rs
 //@ aux-build: ../auxiliary/temperd_dst.rs
 //
@@ -8,6 +9,7 @@
 // does inside, and whatever it hands out, the call is what shows.
 use std::io::Read as _;
 //~^ ERROR: links `helper`
+//~| ERROR: links `temper_egress`
 //~| ERROR: links `temper_io`
 //~| ERROR: links `temperd_dst`
 
@@ -46,4 +48,10 @@ pub fn the_harness() {
     temperd_dst::Cluster.run();
     //~^ ERROR: reaches `temperd_dst::Cluster`
     //~| ERROR: reaches `temperd_dst::Cluster::run`
+}
+
+// A crate that goes out through the I/O crate takes whoever calls it out too.
+pub fn through_the_door() {
+    temper_egress::send()
+    //~^ ERROR: reaches `temper_egress::send`
 }
