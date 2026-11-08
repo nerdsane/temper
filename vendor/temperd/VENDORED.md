@@ -80,3 +80,4 @@ Each is one commit on this repo's history, small enough to offer back.
 
 `rustfmt.toml` here is empty and new, so this tree keeps its own format inside a repo that sets its own.
 | Vendored harness: each run of a message answers for its own send | `crates/dst`: `sent_by` keeps every run that sent a message, and `delivered_opaque` spends one that was released | A frame that arrives twice runs its message twice, on one process, and each run sends its own copy. Keeping only the last run took a released send for one still waiting, and let one run's copy leave any number of times |
+| Vendored harness: a digest of rows folds as it goes, and builds no string | `crates/dst/src/exec/trace_facts.rs`: `rows_digest` | Printing rows into a string a byte at a time was half of what a sweep of crash points cost. The digest of a database is the same value as before |
