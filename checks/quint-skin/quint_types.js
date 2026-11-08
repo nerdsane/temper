@@ -100,12 +100,12 @@ function read(file) {
     return out;
   }
   if (parsed.errors.length > 0) {
-    say('refused', 'parsing', parsed.errors[0].explanation.split('\n')[0]);
+    say('refused', 'parsing', String(parsed.errors[0].message).split('\n')[0]);
     return out;
   }
   const [errors, analysis] = analyzeModules(parsed.table, parsed.modules);
   if (errors.length > 0) {
-    say('refused', 'typechecking', errors[0][1].message ? errors[0][1].message.split('\n')[0] : String(errors[0][0]));
+    say('refused', 'typechecking', String(errors[0].message).split('\n')[0]);
     return out;
   }
   say('accepted', 'typechecking', '');
