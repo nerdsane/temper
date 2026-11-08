@@ -11,6 +11,8 @@ use crate::kinds::Sentence;
 use crate::kinds::expr::Expr;
 use crate::values::Name;
 
+/*~ data { ~*/
+
 /// One rule. Its verdict is S-VERIFY-03's, and nothing here decides it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
@@ -50,3 +52,5 @@ pub struct ProofStep {
     pub claim: Expr,
     pub cites: Vec<Name>,
 }
+
+/*~ } ~*/

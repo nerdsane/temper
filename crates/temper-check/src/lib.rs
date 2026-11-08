@@ -2,6 +2,7 @@
 #![no_std]
 
 extern crate alloc;
+/*@ use vstd::prelude::*; @*/
 
 pub mod checker;
 pub mod explorer;

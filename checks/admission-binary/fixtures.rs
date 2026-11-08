@@ -30,7 +30,10 @@ use temper_kernel::admitted::{Load, Standing, decide_load, verdicts_among};
 /// Every version of the proof checker a release has named, with its rule table's hash, oldest first, and the
 /// same for B-04's budget. A row never changes: new values take a new version in `THIS_RELEASE`, which
 /// re-admits every app (S-EVOLVE-12), and a new row here, so a new hash under an old version fails.
-const CHECKER_RELEASES: [(u64, &str); 1] = [(1, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674")];
+const CHECKER_RELEASES: [(u64, &str); 2] = [
+    (1, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
+    (2, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
+];
 const BUDGET_RELEASES: [(u64, &str); 2] = [
     (1, "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5"),
     (2, "17d5953eb6b1052a90899d1752cc8a29db31300a7399fa1eccdc5579204c46b1"),
