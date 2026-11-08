@@ -16,12 +16,9 @@ pub mod commit;
 pub mod journal;
 pub mod keys;
 pub mod log;
-<<<<<<< HEAD
 pub mod outcome;
-=======
 pub mod outside;
 pub mod read_models;
->>>>>>> 30155b4
 pub mod scope;
 pub mod seal;
 
