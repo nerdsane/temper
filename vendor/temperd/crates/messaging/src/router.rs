@@ -11,7 +11,7 @@ use crate::{
 };
 use std::collections::{BTreeMap, VecDeque};
 use temperd_execution::{
-    Message, MessageId,
+    Message, MessageId, Outcome,
     engine::{Engine, Input as EngineInput, Output as EngineOutput},
 };
 use temperd_ownership::{Effect as OwnerEffect, Now, Process};
@@ -96,6 +96,12 @@ enum Todo {
     },
     /// The same goes for a wake on its way out.
     Wake {
+        actor: String,
+        entry: String,
+    },
+    /// And for whether this node can take a wake that got here.
+    TakeWake {
+        message: MessageId,
         actor: String,
         entry: String,
     },
@@ -250,6 +256,31 @@ impl Router {
                         self.effect(effect);
                     }
                 }
+                Todo::TakeWake {
+                    message,
+                    actor,
+                    entry,
+                } => {
+                    // A wake's load answers nobody, so a node that admits nothing says so here, as
+                    // `receive` does for a message. Its sender then drops the route and looks again,
+                    // and a later scan finds the owner's lease run out.
+                    let event = match self.engine.execution().refusal() {
+                        Some(reason) => Event::Refuse { message, reason },
+                        None => {
+                            for output in self.engine.step(now, EngineInput::Wake { actor, entry })
+                            {
+                                self.engine_output(output);
+                            }
+                            Event::Reply {
+                                message,
+                                outcome: Outcome::Ok(vec![]),
+                            }
+                        }
+                    };
+                    for effect in self.core.step(now, event) {
+                        self.effect(effect);
+                    }
+                }
                 Todo::Engine(input) => {
                     for output in self.engine.step(now, input) {
                         self.engine_output(output);
@@ -281,9 +312,16 @@ impl Router {
                 self.todo
                     .push_back(Todo::Engine(EngineInput::Receive(message)));
             }
-            Effect::Wake { actor, entry } => {
-                self.todo
-                    .push_back(Todo::Engine(EngineInput::Wake { actor, entry }));
+            Effect::Wake {
+                message,
+                actor,
+                entry,
+            } => {
+                self.todo.push_back(Todo::TakeWake {
+                    message,
+                    actor,
+                    entry,
+                });
             }
             Effect::Finish { call, result } => match self.deliveries.remove(&call) {
                 Some((from, message)) => self.out.push(Output::DeliveryEnded {

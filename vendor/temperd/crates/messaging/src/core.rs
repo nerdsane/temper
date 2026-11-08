@@ -119,8 +119,11 @@ pub enum Effect {
     },
     /// Hand a message to Execution.
     Receive(Message),
-    /// Hand a wake to Execution. It takes this and says nothing back, whatever becomes of the load.
+    /// Hand a wake to Execution, whose load answers nobody. So `Router`, which can see whether this
+    /// node admits anything, answers with [`Event::Reply`] or [`Event::Refuse`] under this name. A
+    /// reply says only that the wake got here, since Execution may yet refuse the load.
     Wake {
+        message: MessageId,
         actor: String,
         entry: String,
     },
@@ -783,7 +786,7 @@ impl Messaging {
         if self.giving.contains_key(&actor) {
             self.hold_behind_write(now, &actor, id);
         } else if held_here || may_wait {
-            self.hand_over(now, id);
+            self.hand_over(id);
         } else if looked {
             self.ask_local(&actor, id, own);
         } else {
@@ -1387,7 +1390,7 @@ impl Messaging {
         if writing {
             self.hold_behind_write(now, &actor, id);
         } else if local.holds {
-            self.hand_over(now, id);
+            self.hand_over(id);
         } else {
             self.join_lookup(now, &actor, None, Some(id));
         }
@@ -1444,7 +1447,7 @@ impl Messaging {
             if self.giving.contains_key(actor) {
                 self.hold_behind_write(now, actor, id);
             } else if local.holds || local.room || a.may_wait {
-                self.hand_over(now, id);
+                self.hand_over(id);
             } else if let Some(own) = own {
                 // A full node still named by the record gives it up before it refuses.
                 self.reached.hit(Probe::GiveUpAsked);
@@ -1495,44 +1498,29 @@ impl Messaging {
             }
         }
     }
-    fn hand_over(&mut self, now: Now, id: MessageId) {
+    fn hand_over(&mut self, id: MessageId) {
         let Some(a) = self.arrivals.get_mut(&id) else {
             return;
         };
-        let Payload::Body(body) = &mut a.payload else {
-            self.hand_over_wake(now, id);
-            return;
-        };
-        let body = std::mem::take(body);
         if a.stage == ArrivalStage::Held {
             self.held -= 1;
         }
         a.stage = ArrivalStage::WithExecution;
-        let message = Message {
-            id,
-            actor: a.actor.clone(),
-            body,
-            limit_ms: a.limit_ms,
-            may_wait_for_room: a.may_wait,
-        };
-        self.out.push(Effect::Receive(message));
-    }
-    /// Execution may yet refuse the load, and the entry stays for a later scan, so a success says only
-    /// that the wake got here. Nothing is left to wait for, so this core is done with it.
-    fn hand_over_wake(&mut self, now: Now, id: MessageId) {
-        let Some(a) = self.remove_arrival(id) else {
-            return;
-        };
-        if let Payload::Wake(entry) = a.payload {
-            self.out.push(Effect::Wake {
-                actor: a.actor,
-                entry,
-            });
-            let delivered = Answer {
-                kind: Some(answer::Kind::Ok(vec![])),
-            };
-            self.answer(now, a.origin, delivered);
-        }
+        let actor = a.actor.clone();
+        self.out.push(match &mut a.payload {
+            Payload::Body(body) => Effect::Receive(Message {
+                id,
+                actor,
+                body: std::mem::take(body),
+                limit_ms: a.limit_ms,
+                may_wait_for_room: a.may_wait,
+            }),
+            Payload::Wake(entry) => Effect::Wake {
+                message: id,
+                actor,
+                entry: std::mem::take(entry),
+            },
+        });
     }
     fn answer(&mut self, now: Now, origin: Origin, answer: Answer) {
         match origin {

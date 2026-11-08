@@ -1548,11 +1548,36 @@ impl Rig {
         let out = self.wake(NONE);
         self.open_and_transmit(&out, node)
     }
+    /// What `Router` says of a wake handed to Execution, on a node that admits it.
+    fn wake_taken(&mut self, out: &[Effect]) -> Vec<Effect> {
+        self.step(Event::Reply {
+            message: wake_message(out),
+            outcome: Outcome::Ok(vec![]),
+        })
+    }
+    /// What `Router` says of one on a node that admits nothing.
+    fn wake_refused(&mut self, out: &[Effect], reason: RefuseReason) -> Vec<Effect> {
+        self.step(Event::Refuse {
+            message: wake_message(out),
+            reason,
+        })
+    }
+}
+fn wake_message(out: &[Effect]) -> MessageId {
+    let handed: Vec<MessageId> = out
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Wake { message, .. } => Some(*message),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(handed.len(), 1, "{out:?}");
+    handed[0]
 }
 fn wakes(out: &[Effect]) -> Vec<(String, String)> {
     out.iter()
         .filter_map(|e| match e {
-            Effect::Wake { actor, entry } => Some((actor.clone(), entry.clone())),
+            Effect::Wake { actor, entry, .. } => Some((actor.clone(), entry.clone())),
             _ => None,
         })
         .collect()
@@ -1575,9 +1600,12 @@ fn a_wake_for_an_actor_execution_holds_goes_to_execution_with_no_lookup_or_frame
     let out = r.wake(HOLDS);
     assert_eq!(wakes(&out), the_wake());
     assert_eq!(out.len(), 1, "{out:?}");
+    r.m.validate().unwrap();
+    assert!(r.wake_taken(&out).is_empty());
     assert_eq!(r.m.sends_in_progress(), 0);
     assert_eq!(r.m.arrivals_in_progress(), 0);
     assert_eq!(r.m.counts().wakes_delivered, 1);
+    r.m.validate().unwrap();
 }
 
 #[test]
@@ -1635,7 +1663,68 @@ fn a_wake_for_an_actor_with_no_live_owner_goes_to_execution_here() {
     });
     assert_eq!(wakes(&out), the_wake());
     assert!(finished(&out).is_none());
+    assert!(r.wake_taken(&out).is_empty());
     assert_eq!(r.m.sends_in_progress(), 0);
+    assert_eq!(r.m.counts().wakes_delivered, 1);
+}
+
+#[test]
+fn a_node_that_admits_nothing_refuses_a_wake_instead_of_saying_it_got_there() {
+    for reason in [RefuseReason::Fenced, RefuseReason::ShuttingDown] {
+        // Where the record names this node or nobody, `room` is true of a node that admits nothing.
+        let mut r = Rig::new();
+        let out = r.wake_arrives(5, NONE);
+        let out = r.answer_read(&out, owner(Some(HERE.node)));
+        assert!(asks_about(&out, "a"));
+        let out = r.step(Event::LocalIs {
+            actor: "a".into(),
+            local: ROOM,
+        });
+        let out = r.wake_refused(&out, reason.clone());
+        assert!(!answered_ok(&out, 5), "{reason:?}: {out:?}");
+        let (stream, refusal) = responded(&out).expect("a refusal");
+        assert_eq!(stream, 5, "{reason:?}");
+        assert_eq!(refusal.refuse_reason(), reason);
+        assert_eq!(r.m.arrivals_in_progress(), 0, "{reason:?}");
+        r.m.validate().unwrap();
+        // The same goes for an actor it still has a slot for.
+        let mut r = Rig::new();
+        let out = r.wake_arrives(6, HOLDS);
+        let out = r.wake_refused(&out, reason.clone());
+        assert!(!answered_ok(&out, 6), "{reason:?}: {out:?}");
+        assert_eq!(r.m.arrivals_in_progress(), 0, "{reason:?}");
+        // A wake from this node itself counts as ended, not as delivered.
+        let mut r = Rig::new();
+        let out = r.wake(HOLDS);
+        assert!(
+            r.wake_refused(&out, reason.clone()).is_empty(),
+            "{reason:?}"
+        );
+        assert_eq!(r.m.counts().wakes_delivered, 0, "{reason:?}");
+        assert_eq!(r.m.counts().wakes_ended, 1, "{reason:?}");
+        assert_eq!(r.m.sends_in_progress(), 0, "{reason:?}");
+    }
+}
+
+#[test]
+fn a_refused_wake_drops_the_route_so_the_next_one_looks_again() {
+    for reason in [
+        RefuseReason::Fenced,
+        RefuseReason::ShuttingDown,
+        RefuseReason::Overloaded,
+    ] {
+        let mut r = Rig::new();
+        let sequence = r.wake_on_wire(2);
+        assert!(r.m.route("a").is_some());
+        r.refuse(sequence, &reason);
+        assert_eq!(r.m.route("a"), None, "{reason:?}");
+        // The record still names node 2 until its lease runs out, and then this node may claim.
+        let out = r.wake(NONE);
+        let out = r.answer_read(&out, owner(Some(2)));
+        assert_eq!(the_read(&out).operation, Operation::get(lease_key(2)));
+        let out = r.answer_read(&out, lease_until(2, 0, r.now.wall_ms));
+        assert!(asks_about(&out, "a"), "{reason:?}: {out:?}");
+    }
 }
 
 #[test]
@@ -1740,6 +1829,7 @@ fn a_wake_that_arrives_for_a_held_actor_goes_to_execution_and_is_answered_at_onc
     let mut r = Rig::new();
     let out = r.wake_arrives(5, HOLDS);
     assert_eq!(wakes(&out), the_wake());
+    let out = r.wake_taken(&out);
     assert!(answered_ok(&out, 5), "{out:?}");
     assert_eq!(r.m.arrivals_in_progress(), 0);
     r.m.validate().unwrap();
@@ -1756,6 +1846,7 @@ fn a_wake_that_arrives_where_the_record_names_this_node_goes_to_execution() {
         local: ROOM,
     });
     assert_eq!(wakes(&out), the_wake());
+    let out = r.wake_taken(&out);
     assert!(answered_ok(&out, 5), "{out:?}");
     assert_eq!(r.m.arrivals_in_progress(), 0);
     r.m.validate().unwrap();
@@ -1814,6 +1905,7 @@ fn a_wake_held_behind_a_give_up_goes_on_when_the_write_ends() {
         local: ROOM,
     });
     assert_eq!(wakes(&out), the_wake());
+    let out = r.wake_taken(&out);
     assert!(answered_ok(&out, 5), "{out:?}");
     r.m.validate().unwrap();
 }
@@ -1858,6 +1950,9 @@ fn the_same_wake_twice_goes_to_execution_twice_and_costs_no_more() {
     let second = r.wake_arrives(6, HOLDS);
     assert_eq!(wakes(&first), the_wake());
     assert_eq!(wakes(&second), the_wake());
+    let first = r.wake_taken(&first);
+    let second = r.wake_taken(&second);
+    assert!(answered_ok(&first, 5), "{first:?}");
     assert!(answered_ok(&second, 6), "{second:?}");
     assert_eq!(r.m.arrivals_in_progress(), 0);
 }
