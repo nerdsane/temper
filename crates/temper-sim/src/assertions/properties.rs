@@ -505,7 +505,9 @@ fn a_restore_holds_only_what_a_commit_made(shown: &Shown, sighting: &Sighting<'_
         return None;
     };
     let made = shown.made.get(actor);
-    let stray = writes.iter().find(|write| made.is_none_or(|made| !made.contains(**write)));
+    let stray = writes
+        .iter()
+        .find(|write| made.is_none_or(|made| !made.contains(**write)));
     Some(stray.map_or(Outcome::Held, |write| {
         Outcome::Broken(format!(
             "{actor} restored at epoch {epoch} with write {write}, which no commit made"
@@ -534,7 +536,9 @@ fn a_message_comes_only_from_a_current_holder(shown: &Shown, sighting: &Sighting
     };
     let senders = shown.senders.get(&(actor.to_owned(), message.to_vec()))?;
     let may_leave = |sender: &Sender| {
-        let finished = shown.current_runs.contains_key(&(sender.from.clone(), sender.request.clone()));
+        let finished = shown
+            .current_runs
+            .contains_key(&(sender.from.clone(), sender.request.clone()));
         let restored = shown.restored.get(&sender.from);
         finished || restored.is_some_and(|restored| !sender.writes.is_disjoint(restored))
     };

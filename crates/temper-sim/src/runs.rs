@@ -105,7 +105,9 @@ impl Runs {
         let actor = cluster.commit_on_its_way(node, work)?.actor.clone();
         let rows = cluster.rows_of_commit_on_its_way(node, work)?;
         let open = self.open.get(&(node, work));
-        let made = rows.iter().filter(|row| open.is_none_or(|open| !open.rows.contains(*row)));
+        let made = rows
+            .iter()
+            .filter(|row| open.is_none_or(|open| !open.rows.contains(*row)));
         Some(Event::Committing {
             node,
             made: made.map(|(key, _)| key.clone()).collect(),
@@ -126,7 +128,9 @@ impl Runs {
         let left = rows.into_iter().filter(|row| !open.rows.contains(row));
         Some(Event::RolledBack {
             node,
-            left: left.map(|(key, _)| String::from_utf8_lossy(&key).into_owned()).collect(),
+            left: left
+                .map(|(key, _)| String::from_utf8_lossy(&key).into_owned())
+                .collect(),
             actor: open.actor,
         })
     }

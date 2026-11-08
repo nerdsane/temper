@@ -208,7 +208,10 @@ impl WrongTurn for ForgetsWrites {
             let (own_row, own_pair) = (format!("row/{id}"), format!("pair/{id}"));
             let mut keys = keys_under(b"row/", txn)?;
             keys.extend(keys_under(b"pair/", txn)?);
-            for key in keys.iter().filter(|key| **key != own_row.as_bytes() && **key != own_pair.as_bytes()) {
+            for key in keys
+                .iter()
+                .filter(|key| **key != own_row.as_bytes() && **key != own_pair.as_bytes())
+            {
                 txn.delete(key)?;
             }
         }
@@ -641,7 +644,9 @@ fn every_property_breaks_on_a_real_run(report: &mut Report) {
             broke.insert(property);
             report.lines.push(format!("broke {property} {how}"));
         } else {
-            report.broken.push(format!("{property} never broke on a real run: {how}"));
+            report
+                .broken
+                .push(format!("{property} never broke on a real run: {how}"));
         }
     };
     case(
@@ -664,11 +669,9 @@ fn every_property_breaks_on_a_real_run(report: &mut Report) {
         "a reply to a run a real replaced holder finished",
         &|p| breaks::<WritesAndTimers>(p, &plain, || hearing(answered_though_replaced)),
     );
-    case(
-        "a_commit_is_all_or_nothing",
-        "a machine that loses a pair",
-        &|p| breaks::<Then<WritesAndTimers, LosesAPair>>(p, &plain, new),
-    );
+    case("a_commit_is_all_or_nothing", "a machine that loses a pair", &|p| {
+        breaks::<Then<WritesAndTimers, LosesAPair>>(p, &plain, new)
+    });
     case(
         "a_commit_is_all_or_nothing",
         "the kernel's machine with its commit row torn",
