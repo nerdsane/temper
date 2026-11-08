@@ -17,12 +17,12 @@ use temper_ir::errors::LimitReached;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Route};
-use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::expr::{Expr, UnaryOp};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Grantable, ReadFields, Statement, What, Who};
-use temper_ir::kinds::record::{Field, Record, STAMP_NAMES};
-use temper_ir::kinds::rule::{Rule, RuleForm};
+use temper_ir::kinds::record::{Field, Record, STAMP_NAMES, ShortLived};
+use temper_ir::kinds::rule::{AggregateForm, Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, KINDS, Kind};
 use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
@@ -57,6 +57,10 @@ pub enum Problem {
     StatusNotPayloadFree(Name),
     /// A personal field names an owner that is not a user field.
     PersonalOwnerNotAUser(Name),
+    /// A personal field's type does not include the library's erased value (S-LOG-08).
+    PersonalFieldCannotBeErased(Name),
+    /// A field that keeps a text form holds no number, the only values the JSON table gives one to.
+    TextFormOnNoNumber(Name),
     /// A list's element owners are not a list of users, or the field they own is no list.
     ElementOwnersNotListsOfUsers(Name),
     /// A sealed field names nothing that can destroy its key.
@@ -91,6 +95,8 @@ pub enum Problem {
     Unbound(Name),
     /// A rule reads text the library's format function built.
     RuleReadsFormatText,
+    /// A rule counts records outside the closed set of aggregate forms. See [`Problem::suggestion`].
+    CountOutsideTheAggregateForms,
     /// A follow-on gives a server-derived key of what it starts.
     FollowOnGivesServerKey(Name),
     /// A follow-on leaves out a key the caller gives of what it starts.
@@ -123,6 +129,16 @@ pub enum Problem {
     ActionOfAnotherRecord(Name),
     /// A declaration nests past the limit.
     Limit(LimitReached),
+}
+
+impl Problem {
+    /// What to do instead, where a refusal has one thing to suggest (S-VERIFY-03).
+    pub const fn suggestion(&self) -> Option<&'static str> {
+        if matches!(self, Problem::CountOutsideTheAggregateForms) {
+            return Some("keep a count by message, or read it from an index");
+        }
+        None
+    }
 }
 
 /// Reads every kind in its turn. A later kind's check may rest on an earlier one's: an action's on its
@@ -489,6 +505,8 @@ fn rule_expressions(rule: &Rule) -> Vec<&Expr> {
             found.push(when);
             found.push(leads_to);
         }
+        // It says who may do what in the policy's own typed terms, and holds no expression.
+        RuleForm::Policy { .. } => {}
     }
     found.extend(rule.helper_facts.iter().map(|fact| &fact.holds));
     found.extend(rule.proof_steps.iter().map(|step| &step.claim));
@@ -498,9 +516,9 @@ fn rule_expressions(rule: &Rule) -> Vec<&Expr> {
 
 // ---- format's text ----
 
-/// Where text the library's format function built can reach, through effects and follow-on inputs:
-/// the fields that may hold it, by type and name, and the inputs, by action and key. This errs on the
-/// side of refusal: an expression that reads such text at all counts as holding it.
+/// Where text the library's format function built can reach, through effects, follow-on inputs and
+/// converters: the fields that may hold it, by type and name, and the inputs, by action and key. This
+/// errs on the side of refusal: an expression that reads such text at all counts as holding it.
 #[derive(Default)]
 struct FormatText<'a> {
     fields: BTreeSet<(&'a Name, &'a Name)>,
@@ -515,6 +533,9 @@ impl<'a> FormatText<'a> {
             let before = found.fields.len().saturating_add(found.inputs.len());
             for action in &app.actions {
                 found.follow(app, action);
+            }
+            for converter in &app.converters {
+                found.follow_converter(converter);
             }
             if found.fields.len().saturating_add(found.inputs.len()) == before {
                 return found;
@@ -557,6 +578,16 @@ impl<'a> FormatText<'a> {
                 if self.holds_text(&action.name, value) {
                     self.inputs.insert((target, key));
                 }
+            }
+        }
+    }
+
+    /// What a converter writes is a stored record's field like any other. It reads the old version's
+    /// fields, which go by name, so a name that held such text there counts here too, and it has no input.
+    fn follow_converter(&mut self, converter: &'a Converter) {
+        for (field, value) in &converter.fields {
+            if self.holds_text(&converter.record, value) {
+                self.fields.insert((&converter.record, field));
             }
         }
     }
@@ -649,7 +680,19 @@ fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), Lo
             &record.name,
             Problem::PersonalOwnerNotAUser(owner.clone()),
         )?;
+        refuse_if(
+            !field.ty.includes_erased_value(),
+            kind,
+            &record.name,
+            Problem::PersonalFieldCannotBeErased(field.name.clone()),
+        )?;
     }
+    refuse_if(
+        field.keeps_text_form && !matches!(field.ty, Type::Int | Type::Time | Type::Milliseconds),
+        kind,
+        &record.name,
+        Problem::TextFormOnNoNumber(field.name.clone()),
+    )?;
     if let Some(owners) = &field.elements_owned_by {
         let Some(owners_field) = record.field(owners) else {
             return refuse(kind, &record.name, Problem::Undeclared(owners.clone()));
@@ -1179,6 +1222,10 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
                     ..plain
                 }
             }
+            RuleForm::Policy { who, what, .. } => {
+                check_policy_names(app, kind, who, what)?;
+                plain
+            }
         };
         refuse_if(
             !rule.leads_to_outline.is_empty() && !matches!(rule.form, RuleForm::Liveness { .. }),
@@ -1188,6 +1235,7 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
         )?;
         for expr in rule_expressions(rule) {
             site.check(expr)?;
+            check_counts(expr, &rule.name)?;
         }
         no_repeats(kind, rule.helper_facts.iter().map(|fact| &fact.name))?;
         for step in &rule.proof_steps {
@@ -1197,6 +1245,51 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
                 must_declare(declared, kind, &rule.name, cited)?;
             }
         }
+    }
+    Ok(())
+}
+
+/// Does this expression read a table of records, anywhere inside it?
+fn reads_a_table(expr: &Expr) -> bool {
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        if matches!(current, Expr::Table(_) | Expr::NextTable(_)) {
+            return true;
+        }
+        pending.extend(current.parts());
+    }
+    false
+}
+
+/// A collection one record's field holds, which is one stored value, whatever record the field is of.
+fn is_one_stored_value(expr: &Expr) -> bool {
+    if let Expr::Unary(UnaryOp::Keys, held) = expr {
+        return matches!(held.as_ref(), Expr::Field { .. });
+    }
+    matches!(expr, Expr::Field { .. })
+}
+
+/// A rule counts records only through the closed aggregate forms (S-IR-04, S-VERIFY-03). What it counts
+/// inside one stored value it reads like any other value, so that is no count of records. Inside a form,
+/// a condition's own reads are held to the same.
+fn check_counts(expr: &Expr, rule: &Name) -> Result<(), LoaderRefusal> {
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        let mut counts_records = false;
+        if let Expr::Unary(UnaryOp::Size | UnaryOp::Length, over) = current {
+            counts_records = !is_one_stored_value(over) && reads_a_table(over);
+        }
+        if let Expr::Fold { over, start, body, .. } = current {
+            counts_records =
+                (!is_one_stored_value(over) && reads_a_table(over)) || reads_a_table(start) || reads_a_table(body);
+        }
+        refuse_if(
+            counts_records && AggregateForm::of(current).is_none(),
+            Kind::Rule,
+            rule,
+            Problem::CountOutsideTheAggregateForms,
+        )?;
+        pending.extend(current.parts());
     }
     Ok(())
 }
@@ -1297,10 +1390,29 @@ fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
         match door {
             Door::Route(route) => check_route(app, route)?,
             Door::KeyHandle(_) => {}
-            Door::Destination(destination) => check_destination(destination, ceilings)?,
+            Door::Destination(destination) => {
+                check_destination(destination, ceilings)?;
+                check_reply_mark(app, Kind::Door, &destination.name, destination.reply_short_lived.as_ref())?;
+            }
         }
     }
     Ok(())
+}
+
+/// A short-lived reply's key has something that destroys it, as a short-lived field's has.
+fn check_reply_mark(app: &App, kind: Kind, within: &Name, mark: Option<&ShortLived>) -> Result<(), LoaderRefusal> {
+    let Some(mark) = mark else {
+        return Ok(());
+    };
+    if let Some(action) = &mark.destroyed_by {
+        must_declare(app.action(action).is_some(), kind, within, action)?;
+    }
+    refuse_if(
+        mark.destroyed_by.is_none() && mark.expires_after.is_none(),
+        kind,
+        within,
+        Problem::NothingDestroysItsKey(within.clone()),
+    )
 }
 
 fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
@@ -1390,6 +1502,7 @@ fn check_module_contract(app: &App, contract: &ModuleContract) -> Result<(), Loa
     let kind = Kind::ModuleContract;
     check_type(app, &contract.input, kind, &contract.name)?;
     check_type(app, &contract.answer, kind, &contract.name)?;
+    check_reply_mark(app, kind, &contract.name, contract.reply_short_lived.as_ref())?;
     match &contract.form {
         ModuleForm::Pure => {}
         ModuleForm::Calling { destinations } => {
@@ -1466,7 +1579,21 @@ fn check_policy(app: &App) -> Result<(), LoaderRefusal> {
 /// A statement that names anything the bundle does not declare is refused (S-POLICY-02).
 fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal> {
     let kind = Kind::Policy;
-    let record = match &statement.what {
+    let record = check_policy_names(app, kind, &statement.who, &statement.what)?;
+    if let Some(condition) = &statement.condition {
+        let site = Site {
+            this: Some(record),
+            context: true,
+            ..Site::new(app, kind, record)
+        };
+        site.check(condition)?;
+    }
+    Ok(())
+}
+
+/// Everything a statement or a rule about the policy names is declared. Gives the record type it is about.
+fn check_policy_names<'a>(app: &App, kind: Kind, who: &Who, what: &'a What) -> Result<&'a Name, LoaderRefusal> {
+    let record = match what {
         What::Moves { record, actions } => {
             must_declare(app.record(&record.0).is_some(), kind, &record.0, &record.0)?;
             for action in actions {
@@ -1497,21 +1624,13 @@ fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal
             &record.0
         }
     };
-    match &statement.who {
+    match who {
         Who::Caller(_) => {}
         Who::Group(group) => must_declare(app.policy.groups.contains(&group.0), kind, record, &group.0)?,
         Who::Role(role) => must_declare(app.policy.roles.contains(&role.0), kind, record, &role.0)?,
         Who::ImportedApp(alias) => must_declare(app.import(alias).is_some(), kind, record, alias)?,
     }
-    if let Some(condition) = &statement.condition {
-        let site = Site {
-            this: Some(record),
-            context: true,
-            ..Site::new(app, kind, record)
-        };
-        site.check(condition)?;
-    }
-    Ok(())
+    Ok(record)
 }
 
 // ---- Principal and cause ----

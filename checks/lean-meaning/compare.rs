@@ -502,6 +502,7 @@ fn plain_field(field: &str, ty: Type, initial: Option<Value>) -> Field {
         elements_owned_by: None,
         third_party: None,
         short_lived: None,
+        keeps_text_form: false,
         sentence: None,
     }
 }
@@ -635,6 +636,7 @@ fn ir_app(acts: &[Act]) -> App {
             keeps_keys_for: None,
             status_query: None,
             at_most_once: false,
+            reply_short_lived: None,
             reach: Reach::Endpoint(Endpoint {
                 scheme: Scheme::Https,
                 host: "outside.example".to_string(),

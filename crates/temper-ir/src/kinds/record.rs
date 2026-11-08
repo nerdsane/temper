@@ -46,6 +46,9 @@ pub struct Field {
     pub elements_owned_by: Option<Name>,
     pub third_party: Option<ThirdParty>,
     pub short_lived: Option<ShortLived>,
+    /// A number whose JSON form must stay text, in decimal digits, and not the table's number
+    /// (`crate::json`).
+    pub keeps_text_form: bool,
     /// The one sentence a field may carry, kept in the IR and read by no rule.
     pub sentence: Option<Sentence>,
 }
@@ -61,10 +64,11 @@ pub struct ThirdParty {
 }
 
 /// A value sealed under a key a later move or a stated expiry destroys, with no columnar copy, whose
-/// history shows only that it changed. The loader refuses one that names neither.
+/// history shows only that it changed. A field or a reply may be marked so. The loader refuses one that
+/// names neither.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShortLived {
-    /// The action of this record type that destroys the key.
+    /// The action that destroys the key: for a field, one of its record type's.
     pub destroyed_by: Option<Name>,
     pub expires_after: Option<Milliseconds>,
 }

@@ -66,11 +66,12 @@ pub struct SpecRead {
 /// The names the forms of a record module take, each read by the form it is.
 const RECORD_FORMS: [&str; 6] = ["record", "moves", "marks", "initial", "timers", "wire_names"];
 /// The names the forms of an app module take.
-const APP_FORMS: [&str; 10] = [
+const APP_FORMS: [&str; 11] = [
     "parents",
     "imports",
     "doors",
     "modules",
+    "short_lived_replies",
     "converters",
     "groups",
     "roles",
@@ -317,8 +318,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         for index in authored.iter().copied() {
             rules.extend(self.read_rules(index)?);
         }
-        let doors = self.read_doors(last)?;
-        let (module_contracts, module_hashes) = self.read_modules(last)?;
+        let mut doors = self.read_doors(last)?;
+        let (mut module_contracts, module_hashes) = self.read_modules(last)?;
+        self.read_short_lived_replies(last, &mut doors, &mut module_contracts)?;
         let converters = self.read_converters(last)?;
         let policy = self.read_policy(last)?;
         let limits = self.read_limits(last)?;
@@ -571,6 +573,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 elements_owned_by: None,
                 third_party: None,
                 short_lived: None,
+                keeps_text_form: false,
                 sentence: None,
             });
         }
@@ -742,6 +745,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
                 let field = self.literal_text(index, payload, "field")?;
                 self.marked_field(index, record, field, span)?.short_lived = Some(short_lived);
+            }
+            "KeepsTextForm" => {
+                let Some(field) = text_of(payload) else {
+                    return self.not_literal(index, span, form);
+                };
+                self.marked_field(index, record, field, span)?.keeps_text_form = true;
             }
             "FieldSays" => {
                 let says = Sentence(self.literal_text(index, payload, "says")?.to_string());
@@ -1924,6 +1933,26 @@ impl<'p, 'a> Reading<'p, 'a> {
                     leads_to_outline,
                 })
             }
+            ("policy_rule", [who, what, decide, sentence]) => {
+                let decides = match constructor_of(decide) {
+                    Some(("Permit", None)) => Decision::Permit,
+                    Some(("Forbid", None)) => Decision::Forbid,
+                    _ => return self.not_literal(index, decide.span, "decide"),
+                };
+                let (what, _) = self.read_what(index, what)?;
+                Ok(Rule {
+                    name,
+                    sentence: sentence_of(self, sentence)?,
+                    form: RuleForm::Policy {
+                        who: self.read_who(index, who)?,
+                        what,
+                        decides,
+                    },
+                    helper_facts: Vec::new(),
+                    proof_steps: Vec::new(),
+                    leads_to_outline: Vec::new(),
+                })
+            }
             _ => self.lowering.refuse_named(index, span, Reason::NotARule, form),
         }
     }
@@ -2273,6 +2302,50 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(made)
     }
 
+    /// Which destinations' replies and which modules' answers are short-lived, each by its name.
+    fn read_short_lived_replies(
+        &self,
+        index: usize,
+        doors: &mut [Door],
+        contracts: &mut [ModuleContract],
+    ) -> Result<(), Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(());
+        };
+        let Some(replies) = value_of(module, "short_lived_replies") else {
+            return Ok(());
+        };
+        let Some(items) = list_items(replies) else {
+            return self.not_literal(index, replies.span, "short_lived_replies");
+        };
+        for item in items {
+            let expires_after = match self.literal_option(index, item, "expires_after")? {
+                Some(inner) => Some(Milliseconds(self.literal_millis(index, inner)?)),
+                None => None,
+            };
+            let mark = Some(ShortLived {
+                destroyed_by: self.optional_move(index, item, "destroyed_by")?,
+                expires_after,
+            });
+            let of = self.literal_name(index, item, "of")?;
+            let destination = doors.iter_mut().find_map(|door| match door {
+                Door::Destination(destination) if destination.name == of => Some(destination),
+                Door::Destination(_) | Door::Route(_) | Door::KeyHandle(_) => None,
+            });
+            if let Some(destination) = destination {
+                destination.reply_short_lived = mark;
+                continue;
+            }
+            let Some(contract) = contracts.iter_mut().find(|contract| contract.name == of) else {
+                return self
+                    .lowering
+                    .refuse_named(index, item.span, Reason::MissingDeclaration, of.as_str());
+            };
+            contract.reply_short_lived = mark;
+        }
+        Ok(())
+    }
+
     fn read_key_place(&self, index: usize, payload: &'a Expr<'a>) -> Result<KeyPlace, Refusal> {
         let place = self.literal_field(index, payload, "place")?;
         match constructor_of(place) {
@@ -2308,6 +2381,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             keeps_keys_for,
             status_query,
             at_most_once: self.literal_bool(index, payload, "at_most_once")?,
+            reply_short_lived: None,
             reach: self.read_reach(index, self.literal_field(index, payload, "reach")?)?,
         })
     }
@@ -2390,6 +2464,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 input: self.named_alias(index, module, input, item.span)?,
                 answer: self.named_alias(index, module, answer, item.span)?,
                 constraints: kept,
+                reply_short_lived: None,
             });
         }
         Ok((made, hashes))

@@ -219,8 +219,8 @@ pub fn generate_checks(app: &App) -> Vec<GeneratedCheck> {
                 }),
                 holds,
             ),
-            // What must eventually happen can't be checked on one move.
-            RuleForm::Liveness { .. } => continue,
+            // What must eventually happen can't be checked on one move, and no move changes the policy.
+            RuleForm::Liveness { .. } | RuleForm::Policy { .. } => continue,
         };
         let Some(over) = over else { continue };
         checks.push(GeneratedCheck {

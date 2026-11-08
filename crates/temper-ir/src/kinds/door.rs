@@ -5,6 +5,7 @@
 
 use alloc::string::String;
 
+use crate::kinds::record::ShortLived;
 use crate::limits::Milliseconds;
 use crate::values::Name;
 
@@ -73,6 +74,8 @@ pub struct Destination {
     pub status_query: Option<StatusQuery>,
     /// Never resend after an unknown outcome. This wins over a status query (S-DOOR-12).
     pub at_most_once: bool,
+    /// Its replies are short-lived, if they are marked so.
+    pub reply_short_lived: Option<ShortLived>,
     pub reach: Reach,
 }
 

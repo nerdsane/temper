@@ -61,6 +61,7 @@ fn plain_field(field: &str, ty: Type, initial: Option<Value>) -> Field {
         elements_owned_by: None,
         third_party: None,
         short_lived: None,
+        keeps_text_form: false,
         sentence: None,
     }
 }
@@ -265,6 +266,7 @@ fn app_of(actions: Vec<Action>) -> App {
             keeps_keys_for: None,
             status_query: None,
             at_most_once: false,
+            reply_short_lived: None,
             reach: Reach::Endpoint(Endpoint {
                 scheme: Scheme::Https,
                 host: "payments.example".to_string(),
@@ -280,6 +282,7 @@ fn app_of(actions: Vec<Action>) -> App {
             input: Type::Text,
             answer: Type::Text,
             constraints: Vec::new(),
+            reply_short_lived: None,
         }],
         converters: Vec::new(),
         policy: Policy::default(),

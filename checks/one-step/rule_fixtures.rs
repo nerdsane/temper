@@ -94,6 +94,7 @@ fn plain_field(field: &str, ty: Type, initial: Option<Value>) -> Field {
         elements_owned_by: None,
         third_party: None,
         short_lived: None,
+        keeps_text_form: false,
         sentence: None,
     }
 }
@@ -1086,7 +1087,7 @@ fn is_checked_on_moves<'a>(app: &App, rule: &'a Rule) -> Option<&'a Expr> {
             let first = roots.next();
             roots.all(|root| Some(root) == first).then_some(holds)
         }
-        RuleForm::Liveness { .. } => None,
+        RuleForm::Liveness { .. } | RuleForm::Policy { .. } => None,
     }
 }
 

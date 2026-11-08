@@ -4,6 +4,7 @@
 use alloc::vec::Vec;
 
 use crate::kinds::expr::Expr;
+use crate::kinds::record::ShortLived;
 use crate::values::{Name, Type};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +16,8 @@ pub struct ModuleContract {
     pub input: Type,
     pub answer: Type,
     pub constraints: Vec<Constraint>,
+    /// Its answers are short-lived, if they are marked so.
+    pub reply_short_lived: Option<ShortLived>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
