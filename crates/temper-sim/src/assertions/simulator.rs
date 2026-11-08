@@ -86,6 +86,12 @@ impl<S: Scenario> Scenario for Asserted<S> {
     fn done(&self, world: &World<'_>) -> bool {
         self.scenario.done(world)
     }
+    fn begin_install(&mut self, rng: &mut Schedule) -> Option<Request> {
+        self.scenario.begin_install(rng)
+    }
+    fn installing(&self, world: &World<'_>) -> bool {
+        self.scenario.installing(world)
+    }
 }
 
 /// What an event of a simulated run shows: its holder's work, after the record that allowed it.
