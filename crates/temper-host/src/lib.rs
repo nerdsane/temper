@@ -8,19 +8,33 @@ use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
+use temper_kernel::scope::RunningScope;
+
+use crate::scope::{name_under, running_scope};
+
 /// A machine as the runtime sees it, made by what `M` says.
 pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);
 
-/// One handler's transaction.
+/// One handler's transaction, for one move. It holds the scope handle minted for that move, from the name
+/// the runtime holds the actor under and from nothing the move carries (S-TENANT-01, the model's
+/// `mint_scope_handle`), and every read and write goes through it, so a name no handle wrote reaches nothing.
 struct HandlerTxn<'a> {
     ctx: &'a mut Ctx,
+    scope: Result<RunningScope, MachineError>,
     now_ms: u64,
 }
 
 impl<'a> HandlerTxn<'a> {
     fn new(ctx: &'a mut Ctx) -> Self {
         let now_ms = Now::sample().wall_ms;
-        Self { ctx, now_ms }
+        let scope = running_scope(ctx).map_err(MachineError::from);
+        Self { ctx, scope, now_ms }
+    }
+
+    /// The state of the scope this move's handle names, the runtime's one database for that actor.
+    fn state(&mut self) -> Result<&mut Ctx, MachineError> {
+        self.scope.as_ref().map_err(Clone::clone)?;
+        Ok(&mut *self.ctx)
     }
 }
 
@@ -32,34 +46,39 @@ impl Txn for HandlerTxn<'_> {
         self.ctx.epoch()
     }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
-        self.ctx.get(key).map_err(MachineError)
+        self.state()?.get(key).map_err(MachineError)
     }
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
-        self.ctx.put(key, value).map_err(MachineError)
+        self.state()?.put(key, value).map_err(MachineError)
     }
     fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
-        self.ctx.delete(key).map_err(MachineError)
+        self.state()?.delete(key).map_err(MachineError)
     }
     fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
-        self.ctx.list_page(prefix, start, most).map_err(MachineError)
+        self.state()?.list_page(prefix, start, most).map_err(MachineError)
     }
+    /// A name a machine writes is bare, and the handle says what it sits under.
     fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
-        self.ctx.send(to, id, body);
+        if let Ok(scope) = &self.scope {
+            self.ctx.send(name_under(scope, to), id, body);
+        }
     }
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError> {
-        self.ctx
+        self.state()?
             .set_timer(name, deadline_ms, payload, retries)
             .map_err(MachineError)
     }
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError> {
-        self.ctx.cancel_timer(name).map_err(MachineError)
+        self.state()?.cancel_timer(name).map_err(MachineError)
     }
 }
 
 impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     async fn activate(ctx: &mut Ctx) -> Result<Self, String> {
         let mut machine = M::machine();
-        machine.start(&mut HandlerTxn::new(ctx)).map_err(|e| e.0)?;
+        let mut txn = HandlerTxn::new(ctx);
+        txn.state().map_err(|e| e.0)?;
+        machine.start(&mut txn).map_err(|e| e.0)?;
         Ok(Self(machine))
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {

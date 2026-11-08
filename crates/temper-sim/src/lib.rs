@@ -80,6 +80,21 @@ const QUIET_LEASES: u64 = 2;
 /// reads other nodes' leases as lapsed, and it has kept its own.
 const CREEPS: u64 = 4;
 
+/// The one tenant and app a run hosts, as the kernel writes a name (`temper_kernel::scope`). A scenario
+/// writes bare names, as an author does, and the host serves only a name it can mint a handle from, so a
+/// name goes under this on its way to the runtime and comes off on its way back.
+const RUN_APP: &str = "t00000000000000000000000000000001-a00000000000000000000000000000001-";
+
+/// The name the runtime holds a scenario's actor under.
+fn runtime_name(actor: &str) -> String {
+    format!("{RUN_APP}{actor}")
+}
+
+/// The name a scenario knows a runtime's actor by.
+fn scenario_name(actor: &str) -> String {
+    actor.strip_prefix(RUN_APP).unwrap_or(actor).to_owned()
+}
+
 /// The kinds of fault a seed can inject.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FaultKind {
@@ -508,13 +523,13 @@ impl<A: Actor> Peek for Cluster<A> {
         Self::engine(self, node)
     }
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows {
-        self.committed_rows(node, actor, prefix)
+        self.committed_rows(node, &runtime_name(actor), prefix)
     }
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String> {
-        self.committed_timers(node, actor)
+        self.committed_timers(node, &runtime_name(actor))
     }
     fn owner_epoch(&self, actor: &str) -> Option<u64> {
-        self.owner_of(actor).map(|owner| owner.epoch)
+        self.owner_of(&runtime_name(actor)).map(|owner| owner.epoch)
     }
     fn elapsed_ms(&self) -> u64 {
         Self::elapsed_ms(self)
@@ -527,10 +542,10 @@ impl<A: Actor> Peek for Cluster<A> {
         jobs.into_iter().find(|work| self.job_kind(node, *work) == Some(kind))
     }
     fn ready(&self, node: u64, actor: &str) -> bool {
-        self.booted(node) && self.status(node, actor).active
+        self.booted(node) && self.status(node, &runtime_name(actor)).active
     }
     fn stored_keys(&self, actor: &str) -> Vec<String> {
-        Self::stored_keys(self, actor)
+        Self::stored_keys(self, &runtime_name(actor))
     }
 }
 
@@ -549,12 +564,12 @@ impl NodeView<'_> {
     pub fn actors(&self) -> Vec<String> {
         self.cluster
             .engine(self.id)
-            .map_or_else(Vec::new, |e| e.execution().actors().map(str::to_owned).collect())
+            .map_or_else(Vec::new, |e| e.execution().actors().map(scenario_name).collect())
     }
     /// Some run holds this actor's handler slot here.
     #[must_use]
     pub fn run_open(&self, actor: &str) -> bool {
-        let view = self.cluster.engine(self.id).and_then(|e| e.execution().view(actor));
+        let view = self.cluster.engine(self.id).and_then(|e| e.execution().view(&runtime_name(actor)));
         view.is_some_and(|v| v.run_open)
     }
     /// This node's holder of the actor has finished its restore.
@@ -565,7 +580,7 @@ impl NodeView<'_> {
     /// The earliest timer this node knows the actor has.
     #[must_use]
     pub fn earliest_timer_ms(&self, actor: &str) -> Option<u64> {
-        self.cluster.engine(self.id)?.timers().earliest_ms(actor)
+        self.cluster.engine(self.id)?.timers().earliest_ms(&runtime_name(actor))
     }
     pub fn rows(&self, actor: &str, prefix: &[u8]) -> Rows {
         self.cluster.rows(self.id, actor, prefix)
@@ -1392,7 +1407,7 @@ impl<M: MakesMachine> Sim<M> {
         self.calls.insert(call, request.clone());
         Step::Send {
             node,
-            actor: request.actor,
+            actor: runtime_name(&request.actor),
             id: call,
             program: vec![Op::Body(request.body)],
             limit_ms: None,
@@ -1624,7 +1639,7 @@ impl<M: MakesMachine> Sim<M> {
         {
             let epoch = self.cluster.owner_of(&actor).map(|owner| owner.epoch);
             let request = Request {
-                actor: actor.clone(),
+                actor: scenario_name(&actor),
                 ..request
             };
             let step = self.send_step(node, self.next_call + 1, request);
@@ -1960,7 +1975,7 @@ impl<M: MakesMachine> Sim<M> {
                 self.bodies.insert((node, message.id), message.body.clone());
                 Some(Event::Started {
                     node,
-                    actor: activation.actor,
+                    actor: scenario_name(&activation.actor),
                     epoch: activation.epoch,
                     body: message.body,
                 })
@@ -1973,7 +1988,7 @@ impl<M: MakesMachine> Sim<M> {
                     .any(|row| row.name == firing.name && row.generation == firing.generation);
                 Some(Event::TimerStarted {
                     node,
-                    actor: activation.actor,
+                    actor: scenario_name(&activation.actor),
                     timer: firing.name.clone(),
                     set,
                 })
@@ -1986,7 +2001,7 @@ impl<M: MakesMachine> Sim<M> {
                 let replaced = owner.is_some_and(|owner| owner.epoch > activation.epoch);
                 Some(Event::Finished {
                     node,
-                    actor: activation.actor,
+                    actor: scenario_name(&activation.actor),
                     epoch: activation.epoch,
                     body,
                     replaced,
@@ -1994,7 +2009,7 @@ impl<M: MakesMachine> Sim<M> {
             }
             Output::Engine(EngineOutput::Owner(Effect::Restore(activation))) => Some(Event::RestoreBegan {
                 node,
-                actor: activation.actor,
+                actor: scenario_name(&activation.actor),
                 epoch: activation.epoch,
             }),
             Output::Engine(EngineOutput::Notice(Notice::Installed { activation, .. })) => {
@@ -2003,15 +2018,15 @@ impl<M: MakesMachine> Sim<M> {
                 let rows = at.map(|at| self.cluster.restored_rows.remove(at).1);
                 Some(Event::Restored {
                     node,
-                    actor: activation.actor,
+                    actor: scenario_name(&activation.actor),
                     epoch: activation.epoch,
                     rows: rows.unwrap_or_default(),
                 })
             }
             Output::Engine(EngineOutput::Deliver { from, message }) => Some(Event::SendLeft {
                 node,
-                from,
-                to: message.to,
+                from: scenario_name(&from),
+                to: scenario_name(&message.to),
                 id: message.id,
             }),
             Output::Engine(EngineOutput::Wake { actor, entry }) => {
@@ -2023,12 +2038,12 @@ impl<M: MakesMachine> Sim<M> {
                 self.watch_handed_off(node);
                 Some(Event::HandedOff {
                     node,
-                    actor: activation.actor,
+                    actor: scenario_name(&activation.actor),
                 })
             }
             Output::Engine(EngineOutput::Owner(Effect::Evicted(activation))) => Some(Event::Unloaded {
                 node,
-                actor: activation.actor,
+                actor: scenario_name(&activation.actor),
             }),
             Output::Engine(EngineOutput::Owner(Effect::Stopped(reason))) => Some(Event::Stopped { node, reason }),
             _ => None,
