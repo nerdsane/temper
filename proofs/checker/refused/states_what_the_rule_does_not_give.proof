@@ -1,0 +1,3 @@
+(proves @this)
+(assume @either (or p q))
+(step @done refl () (p) false)
