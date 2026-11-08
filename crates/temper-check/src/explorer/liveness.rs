@@ -22,17 +22,18 @@ pub fn search_liveness<S: ExploreStep>(
     rule: usize,
     limits: &SearchLimits,
 ) -> Searched<S::Move> {
-    let mut walk = Walk::new(step, instance, Shortcut::None, limits, Some(Graph::default()));
+    let mut walk = Walk::new(step, instance, Shortcut::None, limits, Some(Graph::default()), true);
     let ending = match walk.run_levels(None) {
         LevelsEnd::Exhausted => match never_answered(&walk, rule) {
             Ok(Some(run)) => Ending::NeverAnswered(run),
             Ok(None) => Ending::Exhausted,
             Err(defect) => Ending::CheckerDefect(defect),
         },
-        LevelsEnd::Broken(_) => Ending::CheckerDefect(Defect::RuleNotBroken),
-        LevelsEnd::HitDepthBound => Ending::HitDepthBound,
-        LevelsEnd::RanOutOfBudget(kind) => Ending::RanOutOfBudget(kind),
-        LevelsEnd::Defect(defect) => Ending::CheckerDefect(defect),
+        end @ (LevelsEnd::Broken(_)
+        | LevelsEnd::HitDepthBound
+        | LevelsEnd::RanOutOfBudget(_)
+        | LevelsEnd::AssignmentsPastBudget { .. }
+        | LevelsEnd::Defect(_)) => walk.ending_of(end),
     };
     walk.into_searched(Some(rule), ending)
 }

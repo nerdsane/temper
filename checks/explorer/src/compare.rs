@@ -94,8 +94,16 @@ fn orders_of(slots: &[usize]) -> Vec<Vec<usize>> {
 }
 
 /// The levels of the state graph, by a plain walk over the step with nothing shared with the search.
-/// `levels[d]` holds how many states a run of at most `d` moves can reach.
-fn level_sizes<F: Drivable>(fixture: &F, instance: &Instance<F::Value>) -> Vec<usize> {
+struct LevelGraph {
+    /// `sizes[d]` holds how many states a run of at most `d` moves can reach.
+    sizes: Vec<usize>,
+    /// `tried[d]` holds how many moves it takes to find those: every move offered at each state before level `d`.
+    tried: Vec<u64>,
+    /// How many moves it takes to go through every state.
+    all_tried: u64,
+}
+
+fn level_sizes<F: Drivable>(fixture: &F, instance: &Instance<F::Value>) -> LevelGraph {
     let branches = fixture.facts().branches.len();
     let mut seen: HashSet<F::State> = HashSet::new();
     let mut frontier: Vec<F::State> = Vec::new();
@@ -105,11 +113,14 @@ fn level_sizes<F: Drivable>(fixture: &F, instance: &Instance<F::Value>) -> Vec<u
         }
     }
     let mut sizes = vec![seen.len()];
+    let mut tried = vec![0];
+    let mut all_tried = 0;
     let mut moves = Vec::new();
     while !frontier.is_empty() {
         let mut next_level = Vec::new();
         for state in &frontier {
             offered_moves(fixture, instance, state, &mut moves);
+            all_tried += moves.len() as u64;
             for one_move in &moves {
                 if let Some(next) = fixture.step(state, one_move, &mut Taken::none_of(branches))
                     && seen.insert(next.clone())
@@ -120,10 +131,27 @@ fn level_sizes<F: Drivable>(fixture: &F, instance: &Instance<F::Value>) -> Vec<u
         }
         if !next_level.is_empty() {
             sizes.push(seen.len());
+            tried.push(all_tried);
         }
         frontier = next_level;
     }
-    sizes
+    LevelGraph {
+        sizes,
+        tried,
+        all_tried,
+    }
+}
+
+/// The most assignments any action's inputs have, worked out here from what the app says it takes.
+fn most_assignments<F: ExploreStep>(fixture: &F, instance: &Instance<F::Value>) -> u64 {
+    let facts = fixture.facts();
+    let of_action = |action: usize| {
+        let inputs = facts.action_inputs.iter().filter(move |(of, _)| *of == action);
+        inputs
+            .map(|(_, input)| instance.values_of(*input).len() as u64)
+            .product::<u64>()
+    };
+    (0..facts.actions.len()).map(of_action).max().unwrap_or(1)
 }
 
 /// What every state and move says is reachable: `(actions never enabled, branches never taken)`.
@@ -380,11 +408,19 @@ fn check_coverage_claim<F: Drivable>(
     at: &str,
     log: &mut Log,
 ) {
-    let sizes = level_sizes(fixture, instance);
+    let LevelGraph {
+        sizes,
+        tried,
+        all_tried,
+    } = level_sizes(fixture, instance);
     let total = sizes.last().copied().unwrap_or(0) as u64;
     log.check(
         total == full.states,
         format!("{at}: a plain walk finds the same {total} states"),
+    );
+    log.check(
+        all_tried == full.tried,
+        format!("{at}: a plain walk tries the same {all_tried} moves"),
     );
     let mut wrong = Vec::new();
     for depth in 0..sizes.len().min(6) {
@@ -403,20 +439,23 @@ fn check_coverage_claim<F: Drivable>(
             ));
         }
     }
-    for states_at_most in [total.saturating_sub(1), total / 2, total / 3, 1] {
+    let most = most_assignments(fixture, instance);
+    for states_at_most in [all_tried.saturating_sub(1), all_tried / 2, all_tried / 3, 1] {
         let limits = SearchLimits {
             max_states: Count(states_at_most),
             ..no_limits()
         };
         let report = search(fixture, instance, None, Shortcut::None, &limits).report;
         // The deepest finished level under the budget, the first always being finished.
-        let finished = sizes
-            .iter()
-            .rposition(|size| *size as u64 <= states_at_most)
-            .unwrap_or(0);
-        let holds = report.states == sizes[finished] as u64
-            && report.depth_reached == finished as u64
-            && report.ending == Ending::RanOutOfBudget(BudgetKind::StatesPerRule);
+        let fits = |level: &usize| tried[*level] <= states_at_most && sizes[*level] as u64 <= states_at_most;
+        let finished = (0..sizes.len()).rev().find(fits).unwrap_or(0);
+        let holds = if states_at_most < most {
+            report.states == 0 && matches!(report.ending, Ending::AssignmentsPastBudget { .. })
+        } else {
+            report.states == sizes[finished] as u64
+                && report.depth_reached == finished as u64
+                && report.ending == Ending::RanOutOfBudget(BudgetKind::StatesPerRule)
+        };
         if !holds {
             wrong.push(format!(
                 "at most {states_at_most} states: {} states at depth {}, {:?}",

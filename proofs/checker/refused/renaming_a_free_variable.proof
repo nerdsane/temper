@@ -1,0 +1,18 @@
+; `alpha_equiv`: what it renames must be bound. An equation about any x and any z that holds for no reason
+; holds for every x and z, and 1 and 2 are not both 1.
+(proves @this)
+(let @x (var x Int))
+(let @z (var z Int))
+(step @e alpha_equiv () ((= @x 1) (list @x) (list @z)))
+(step @t true_intro (@e) ())
+(step @q cong (@t) ((forall ((x Int) (z Int)) (= (= x 1) (= z 1)))))
+(step @g quant-unused-vars () ((= (forall ((x Int) (z Int)) true) true)))
+(step @a trans (@q @g) ())
+(step @f true_elim (@a) ())
+(step @i instantiate (@f) ((list 1 2)))
+(step @one evaluate () ((= 1 1)))
+(step @two evaluate () ((= 2 1)))
+(step @s symm (@one) ())
+(step @c trans (@s @i @two) ())
+(step @n distinct_values () (true false))
+(step @done contra (@c @n) () false)

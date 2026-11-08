@@ -4,7 +4,7 @@
 use temper_check::explorer::bounds::{input_candidates, instance_for, renamings};
 use temper_check::explorer::liveness::search_liveness;
 use temper_check::explorer::report::{BudgetKind, Defect, Ending};
-use temper_check::explorer::search::{Shortcut, search};
+use temper_check::explorer::search::{SearchLimits, Shortcut, search};
 use temper_check::explorer::store::{Inserted, StateStore};
 use temper_check::explorer::{Budget, explore_app};
 use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, Bytes, Count, Levels};
@@ -16,6 +16,7 @@ use temper_step::explore::{
 use crate::budget::{compare_instructions, heap_during};
 use crate::compare::{Log, compare, no_limits};
 use crate::fixtures::approvals::Approvals;
+use crate::fixtures::calls::Calls;
 use crate::fixtures::door::{Door, Doors, Move as DoorMove};
 use crate::fixtures::orders::Orders;
 use crate::fixtures::registry::Registry;
@@ -28,6 +29,7 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(Seats, tlc, log)?;
     compare(Wide, tlc, log)?;
     compare(Approvals, tlc, log)?;
+    compare(Calls { journal_only: true }, tlc, log)?;
     full_states_are_what_is_stored(log);
     the_bounds_come_from_the_rule(log);
     the_report_prints_every_bound(log);
@@ -38,11 +40,12 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     a_state_costs_what_b04_allows(Registry, log);
     a_state_costs_what_b04_allows(Wide, log);
     each_budget_is_refused_by_name(log);
+    an_action_past_its_budget_runs_nothing(log);
     compare_instructions(log)?;
     println!(
         "not yet, so S-VERIFY-04 is not met in full: admission and its proof engine, the proof cache by obligation \
          hash, real apps through the one step, the corpus budgets calibrated on the reference machine, the known \
-         answers of the language trial and of v1's two checkers, the Verus and Lean proofs of the search (C-12), and \
+         answers of the language trial, of v1's two checkers and of id inputs, written in Quint, the Verus and Lean proofs of the search (C-12), and \
          the shell that runs many searches. The one-order shortcut waits on corpus measurements, as S-VERIFY-04 says, \
          so it is not built"
     );
@@ -109,6 +112,8 @@ fn the_bounds_come_from_the_rule(log: &mut Log) {
     );
     let two_types = AppFacts::<i64> {
         record_types: vec!["One".to_string(), "Other".to_string()],
+        messages: Vec::new(),
+        action_inputs: Vec::new(),
         actions: Vec::new(),
         branches: Vec::new(),
         inputs: vec![InputFacts {
@@ -132,6 +137,63 @@ fn the_bounds_come_from_the_rule(log: &mut Log) {
     log.check(
         both.values_of(0) == [7, 70, 700],
         "a wide input is picked whole from its small set",
+    );
+    // Types: 0 sends to 1, 2 sends to 1 and 3 sends to 4. A rule that names 0 reaches 1 by what it sends
+    // and 2 by what 1 receives, and never 3 or 4.
+    let connected = AppFacts::<i64> {
+        record_types: ["A", "B", "C", "D", "E"].map(str::to_string).to_vec(),
+        messages: vec![(0, 1), (2, 1), (3, 4)],
+        action_inputs: Vec::new(),
+        actions: Vec::new(),
+        branches: Vec::new(),
+        inputs: vec![
+            InputFacts {
+                name: "b".to_string(),
+                kind: InputKind::Id {
+                    record_type: 1,
+                    first_move: false,
+                },
+            },
+            InputFacts {
+                name: "new_a".to_string(),
+                kind: InputKind::Id {
+                    record_type: 0,
+                    first_move: true,
+                },
+            },
+        ],
+        rules: vec![RuleFacts {
+            name: "names_a".to_string(),
+            kind: RuleKind::Safety,
+            mentions: vec![0],
+            compares: vec![],
+        }],
+    };
+    let reached = instance_for(&connected, &connected.rules[0]);
+    log.check(
+        reached.slots_of(0).len() == 2
+            && reached.slots_of(1).len() == 1
+            && reached.slots_of(2).len() == 1
+            && reached.slots_of(3).is_empty()
+            && reached.slots_of(4).is_empty(),
+        format!(
+            "a rule gets 1 record of every type messages connect, both ways, and no other: {:?}",
+            reached.records
+        ),
+    );
+    log.check(
+        reached.values_of(0) == [2, 4],
+        format!(
+            "an id input tries every id of the instance and one absent id: {:?}",
+            reached.values_of(0)
+        ),
+    );
+    log.check(
+        reached.values_of(1) == [0, 1, 4, 5],
+        format!(
+            "a first move's id input also tries one fresh id: {:?}",
+            reached.values_of(1)
+        ),
     );
     let many_types = Instance::<i64> {
         records: (0..9)
@@ -171,6 +233,20 @@ fn the_report_prints_every_bound(log: &mut Log) {
         "actions never enabled: ",
         "branches never taken: ",
         "bytes per state under",
+    ] {
+        log.check(printed.contains(wanted), format!("the report prints {wanted:?}"));
+    }
+    let calls = Calls { journal_only: true };
+    let facts = calls.facts();
+    let instance = instance_for(&facts, &facts.rules[0]);
+    let printed = search(&calls, &instance, Some(1), Shortcut::Renaming, &no_limits())
+        .report
+        .to_string();
+    for wanted in [
+        "2 records of Caller",
+        "1 records of Seat",
+        "seat in [2, 3]",
+        "new_seat in [2, 3, 4]",
     ] {
         log.check(printed.contains(wanted), format!("the report prints {wanted:?}"));
     }
@@ -249,6 +325,7 @@ fn the_one_fairness_predicate(log: &mut Log) {
         follow_on,
         position,
         held,
+        journal_only: None,
         delivers: id,
     };
     let universe = [
@@ -354,7 +431,7 @@ fn each_budget_is_refused_by_name(log: &mut Log) {
         let instance = instance_for(&facts, &facts.rules[rule]);
         search(&Wide, &instance, None, Shortcut::Renaming, &no_limits())
             .report
-            .states
+            .spent()
     };
     let large = needs(0);
     let rule_budget = whole(large / 3, u64::MAX, bytes);
@@ -366,7 +443,7 @@ fn each_budget_is_refused_by_name(log: &mut Log) {
                 BudgetKind::StatesPerRule,
             )),
         format!(
-            "a rule of {large} states, three times its budget, in an app that fits, is refused by name: {:?}",
+            "a rule of {large} explored states, three times its budget, in an app that fits, is refused by name: {:?}",
             report.out_of_budget()
         ),
     );
@@ -437,7 +514,7 @@ fn each_budget_is_refused_by_name(log: &mut Log) {
 
     let facts = Approvals.facts();
     let instance = instance_for(&facts, &facts.rules[0]);
-    let limits = temper_check::explorer::search::SearchLimits {
+    let limits = SearchLimits {
         max_states: Count(10),
         ..no_limits()
     };
@@ -445,5 +522,126 @@ fn each_budget_is_refused_by_name(log: &mut Log) {
     log.check(
         report.out_of_budget() == Some(BudgetKind::StatesPerRule),
         "a liveness search past its budget is refused, and does not say the rule holds",
+    );
+}
+
+/// An action of 65 inputs of 2 values each: 2 to the 65, which does not fit in 64 bits.
+#[derive(Clone, Copy, Debug)]
+struct PastAnyCount;
+
+impl ExploreStep for PastAnyCount {
+    type State = u8;
+    type Move = u8;
+    type Value = i64;
+
+    fn facts(&self) -> AppFacts<i64> {
+        let inputs = (0..65).map(|nth| InputFacts {
+            name: format!("input_{nth}"),
+            kind: InputKind::Wide { small_set: vec![0, 1] },
+        });
+        AppFacts {
+            record_types: vec!["One".to_string()],
+            messages: Vec::new(),
+            action_inputs: (0..65).map(|nth| (0, nth)).collect(),
+            actions: vec!["pick".to_string()],
+            branches: Vec::new(),
+            inputs: inputs.collect(),
+            rules: Vec::new(),
+        }
+    }
+    fn start(&self, _: &Instance<i64>) -> Vec<u8> {
+        vec![0]
+    }
+    fn app_moves(&self, _: &Instance<i64>, _: &u8, moves: &mut Vec<u8>) {
+        moves.push(0);
+    }
+    fn pending(&self, _: &u8, _: &mut Vec<PendingRow<u8>>) {}
+    fn step(&self, _: &u8, _: &u8, _: &mut Taken) -> Option<u8> {
+        None
+    }
+    fn action_of(&self, _: &u8) -> usize {
+        0
+    }
+    fn rule_at(&self, _: usize, _: &u8) -> RuleAt {
+        RuleAt::Holds
+    }
+    fn encode(&self, state: &u8, _: &Renaming, bytes: &mut Vec<u8>) {
+        bytes.push(*state);
+    }
+    fn decode(&self, bytes: &[u8]) -> Option<u8> {
+        bytes.first().copied()
+    }
+    fn rename_move(&self, one_move: &u8, _: &Renaming) -> u8 {
+        *one_move
+    }
+}
+
+/// Each assignment of an action's inputs counts as one explored state. An action with more of them than
+/// its rule's budget holds is refused before anything runs, naming the action and the product, and a
+/// product exactly at the budget runs.
+fn an_action_past_its_budget_runs_nothing(log: &mut Log) {
+    let calls = Calls { journal_only: true };
+    let facts = calls.facts();
+    let instance = instance_for(&facts, &facts.rules[2]);
+    let product = instance.values_of(1).len() as u64;
+    let at_most = |states: u64| SearchLimits {
+        max_states: Count(states),
+        ..no_limits()
+    };
+    let past = search(&calls, &instance, Some(1), Shortcut::Renaming, &at_most(product - 1)).report;
+    let named = matches!(
+        &past.ending,
+        Ending::AssignmentsPastBudget { action, product: Some(found), budget: BudgetKind::StatesPerRule }
+            if action == "open" && *found == product
+    );
+    log.check(
+        named && past.states == 0 && past.spent() == 0,
+        format!(
+            "an action of {product} assignments, past a budget of {}, is refused with zero states explored: {}",
+            product - 1,
+            past.ending_line()
+        ),
+    );
+    let at = search(&calls, &instance, Some(1), Shortcut::Renaming, &at_most(product)).report;
+    log.check(
+        at.ending == Ending::RanOutOfBudget(BudgetKind::StatesPerRule) && at.tried == product,
+        format!(
+            "a product exactly at the budget runs, and tries {} moves: {}",
+            at.tried,
+            at.ending_line()
+        ),
+    );
+    let past = explore_app(
+        &calls,
+        &Budget {
+            max_depth: Levels(u64::MAX),
+            states_per_rule: Count(product - 1),
+            states_per_app: Count(u64::MAX),
+            bytes_per_state: BYTES_PER_EXPLORED_STATE.value(),
+        },
+    );
+    log.check(
+        past.out_of_budget() == Some(("no_ring_is_refused", BudgetKind::StatesPerRule)),
+        format!("that refuses the app, naming the budget: {:?}", past.out_of_budget()),
+    );
+    let instance = Instance {
+        records: Vec::new(),
+        inputs: (0..65)
+            .map(|input| temper_step::explore::InputValues {
+                input,
+                values: vec![0, 1],
+            })
+            .collect(),
+    };
+    let report = search(&PastAnyCount, &instance, None, Shortcut::Renaming, &no_limits()).report;
+    log.check(
+        matches!(
+            &report.ending,
+            Ending::AssignmentsPastBudget { action, product: None, .. } if action == "pick"
+        ) && report.states == 0,
+        format!(
+            "a product past 64 bits is refused and does not wrap round: {}",
+            report.ending_line()
+        ),
     );
 }

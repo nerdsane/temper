@@ -83,7 +83,7 @@ pub fn explore_app<S: ExploreStep>(step: &S, budget: &Budget) -> AppReport<S::Mo
             RuleKind::Safety => search(step, &instance, Some(index), Shortcut::Renaming, &limits),
             RuleKind::Liveness => liveness::search_liveness(step, &instance, index, &limits),
         };
-        left = left.saturating_sub(searched.report.states);
+        left = left.saturating_sub(searched.report.spent());
         rules.push(searched.report);
     }
     let reached_by_none = |list: fn(&Report<S::Move>) -> &Vec<String>, names: &Vec<String>| -> Vec<String> {
