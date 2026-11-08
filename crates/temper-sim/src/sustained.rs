@@ -7,8 +7,12 @@
 //! ownership give up on a request, Messaging on an open, keepalive on a connection.
 //!
 //! A full disk is the simulated disk's: see `Step::FillDisk`. Here is only when it starts and ends.
-use super::{BTreeSet, FaultKind, Process, Sim, Step, Window};
+use super::{BTreeSet, CutShape, FaultKind, Process, Sim, Step, Window};
 use temper_kernel::ActorMachine;
+use temperd_dst::messaging::KEEPALIVE_MS;
+
+/// One partition in this many is sure to outlast keepalive, however short the lease.
+const OUTLASTS_KEEPALIVE: usize = 2;
 
 /// Who is cut off from what, until when.
 #[derive(Debug)]
@@ -21,6 +25,8 @@ pub(super) struct Partition {
     until_ms: u64,
     /// Open connections across the cut whose pings have not stopped being answered yet.
     to_stall: BTreeSet<(u64, u64)>,
+    /// Those whose pings have stopped.
+    stalled: BTreeSet<(u64, u64)>,
     /// Nodes it cuts off that have booted since it began.
     booted_inside: BTreeSet<u64>,
 }
@@ -29,14 +35,15 @@ impl Partition {
     pub(super) fn cuts(&self, a: u64, b: u64) -> bool {
         self.peers && self.side.contains(&a) != self.side.contains(&b)
     }
+    /// A cut between nodes cuts off the nodes on both of its sides.
     fn cuts_off(&self, node: u64) -> bool {
-        (self.peers && self.side.contains(&node)) || self.from_bucket.contains(&node)
+        self.peers || self.from_bucket.contains(&node)
     }
 }
 
 impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     /// The seed picks a side and what it loses: the other nodes, the bucket, or both, or the whole
-    /// cluster loses the bucket. It always outlasts a lease, and on a long lease it outlasts keepalive.
+    /// cluster loses the bucket. It always outlasts a lease, and some outlast keepalive on any lease.
     pub(super) fn begin_partition(&mut self) {
         if self.partition.is_some() {
             return;
@@ -47,22 +54,32 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         for _ in 0..=self.fault.choose(nodes.len().saturating_sub(1).max(1)) {
             side.insert(left.remove(self.fault.choose(left.len())));
         }
-        let (peers, from_bucket) = match self.fault.choose(4) {
-            0 => (true, BTreeSet::new()),
-            1 => (true, side.clone()),
-            2 => (false, side.clone()),
-            _ => (false, nodes.iter().copied().collect()),
+        // Every kind in turn, in the seed's order, so that a run with few partitions does not miss one.
+        if self.cut_shapes_left.is_empty() {
+            self.cut_shapes_left.clone_from(&self.options.cut_shapes);
+        }
+        let at = self.fault.choose(self.cut_shapes_left.len());
+        let (peers, from_bucket) = match self.cut_shapes_left.remove(at) {
+            CutShape::Peers => (true, BTreeSet::new()),
+            CutShape::PeersAndBucket => (true, side.clone()),
+            CutShape::SideFromBucket => (false, side.clone()),
+            CutShape::AllFromBucket => (false, nodes.iter().copied().collect()),
         };
         let lease_ms = self.cluster.timing().lease_ms;
         let span = usize::try_from(2 * lease_ms).unwrap_or(usize::MAX);
         let from_ms = self.cluster.elapsed_ms();
+        let mut until_ms = from_ms + lease_ms + 1 + self.fault.choose(span) as u64;
+        if self.fault.choose(OUTLASTS_KEEPALIVE) == 0 {
+            until_ms = until_ms.max(from_ms + KEEPALIVE_MS + 1 + self.fault.choose(span) as u64);
+        }
         let mut cut = Partition {
             side,
             peers,
             from_bucket,
             from_ms,
-            until_ms: from_ms + lease_ms + 1 + self.fault.choose(span) as u64,
+            until_ms,
             to_stall: BTreeSet::new(),
+            stalled: BTreeSet::new(),
             booted_inside: BTreeSet::new(),
         };
         for &from in &nodes {
@@ -73,6 +90,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             }
         }
         self.trace.absorb(&cut);
+        self.watch_cut_began(&cut.side, cut.peers, &cut.from_bucket, cut.until_ms);
         self.partition = Some(cut);
         self.fire(FaultKind::Partition);
     }
@@ -80,6 +98,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     fn heal(&mut self) {
         if let Some(cut) = self.partition.take() {
             self.trace.absorb(&("healed", &cut.side));
+            self.pinging_again.extend(cut.stalled);
             self.sustained.partitions_healed += 1;
             let held_ms = self.cluster.elapsed_ms().saturating_sub(cut.from_ms);
             if held_ms > self.cluster.timing().lease_ms {
@@ -103,6 +122,10 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 net.frames.get(frame).is_some_and(|f| cut.cuts(f.from.node, f.to.node))
             }
             Step::NetAnswer(stream) => net.answers.get(stream).is_some_and(|a| cut.cuts(a.by, a.to.node)),
+            // Across a cut, a sender hears nothing of a death until keepalive has run out.
+            Step::NetBreak(from, to) => {
+                cut.cuts(*from, *to) && !net.stall_ended((*from, *to), self.cluster.mono_ms(*from))
+            }
             _ => false,
         }
     }
@@ -156,9 +179,23 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         if let Some((node, _)) = freed {
             return Some(Step::FillDisk(*node, None));
         }
+        if let Some(actor) = self.to_load.pop() {
+            let others = self.admitting();
+            if !others.is_empty() {
+                return Some(Step::Load(others[self.fault.choose(others.len())], actor));
+            }
+        }
+        // Across a cut that has healed, pings are answered again, unless keepalive already gave up.
+        while let Some(link) = self.pinging_again.pop_first() {
+            let (net, mono_ms) = (&self.cluster.net, self.cluster.mono_ms(link.0));
+            if net.peer_of(link).is_some() && !net.stall_ended(link, mono_ms) {
+                return Some(Step::NetAnswersAgain(link.0, link.1));
+            }
+        }
         let cut = self.partition.as_mut()?;
         while let Some((from, to)) = cut.to_stall.pop_first() {
             if self.cluster.net.peer_of((from, to)).is_some() && self.cluster.booted(from) {
+                cut.stalled.insert((from, to));
                 return Some(Step::NetStall(from, to));
             }
         }
@@ -177,6 +214,28 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             self.sustained.disks_freed += 1;
             self.booted_full.remove(&node);
             self.freed.insert(node);
+        }
+    }
+
+    /// A stalled holder's lease has run out with a handler open. Whatever next reaches another node for
+    /// that actor makes that node take it over, and the handler then finishes on a replaced holder, so
+    /// have one come: another node loads the actor, as it would for a timer's wake.
+    pub(super) fn note_overdue(&mut self) {
+        let now_ms = self.cluster.elapsed_ms();
+        let lease_ms = self.cluster.timing().lease_ms;
+        let overdue: Vec<u64> = self
+            .stalled_since
+            .iter()
+            .filter(|(_, since)| now_ms.saturating_sub(**since) > lease_ms)
+            .map(|(node, _)| *node)
+            .collect();
+        for node in overdue {
+            self.stalled_since.remove(&node);
+            if let Some(engine) = self.cluster.engine(node) {
+                let core = engine.execution();
+                let open = |actor: &&str| core.view(actor).is_some_and(|view| view.run_open);
+                self.to_load.extend(core.actors().filter(open).map(str::to_owned));
+            }
         }
     }
 
@@ -203,6 +262,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             let node = self.options.nodes[at];
             let refused = self.cluster.take_disk_refusals(node);
             if refused > 0 {
+                let refused_files = self.cluster.take_file_refusals(node);
+                self.watch_refused(node, refused, refused_files);
                 self.sustained.refused_writes += refused;
                 if self.booted_full.contains(&node) {
                     self.sustained.refused_after_boot += refused;
@@ -216,7 +277,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     pub(super) fn note_partition_on(&mut self) {
         if self.partition.is_some() {
             for window in self.open_windows() {
-                *self.during.entry((window, FaultKind::Partition)).or_default() += 1;
+                self.count_during(window, FaultKind::Partition);
             }
         }
     }

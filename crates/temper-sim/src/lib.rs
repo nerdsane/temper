@@ -43,10 +43,14 @@ const WIDEST_SKEW_MS: u64 = 4_000;
 const DRIVE_STEPS: usize = 20_000;
 /// A fault's weight counts against this, per transition.
 const FAULT_ODDS: u32 = 10_000;
-/// While a holder stalls, time moves far more than usual and it wakes far less, so that it is often
-/// replaced before it wakes.
+/// While a holder stalls, time moves far more than usual until its lease has run out, and it wakes far
+/// less, so that it is often replaced before it wakes.
 const STALLED_ADVANCE: u32 = 3_000;
+const WAITING_RESUME: u32 = 15;
 const STALLED_RESUME: u32 = 60;
+/// A process that wakes from a stall runs whatever is ready in any order, so it may go this many
+/// transitions before it looks at its lease, and meanwhile finish a handler and read its check.
+const WOKEN_TIMERS_LATE: usize = 200;
 /// While a partition or a full disk is on, time moves faster, so that it outlasts a lease in a few
 /// hundred transitions, but not so fast that a request has no time to get anywhere.
 const PRESSING_ADVANCE: u32 = 800;
@@ -484,6 +488,10 @@ pub struct Sim<M: ActorMachine + Default + Send + 'static> {
     nodes_that_ran: BTreeSet<u64>,
     /// The partition in force, if one is.
     partition: Option<sustained::Partition>,
+    /// The kinds of partition this run has not had since it last had them all.
+    cut_shapes_left: Vec<CutShape>,
+    /// Connections a partition stalled, across it now that it has healed.
+    pinging_again: BTreeSet<(u64, u64)>,
     /// Full disks, and when each gets its room back.
     full: BTreeMap<u64, u64>,
     /// Full disks whose node has booted on them.
@@ -504,6 +512,15 @@ pub struct Sim<M: ActorMachine + Default + Send + 'static> {
     during: BTreeMap<(Window, FaultKind), u64>,
     sustained: Sustained,
     watch: Watch,
+    lookout: watch::Lookout,
+    /// The call and body an install has asked for and not yet sent.
+    pending_install: Option<(u64, Vec<u8>)>,
+    /// When each stalled node stalled, while its lease has not been seen to run out.
+    stalled_since: BTreeMap<u64, u64>,
+    /// Actors another node is to load now, because their stalled holder's lease has run out.
+    to_load: Vec<String>,
+    /// How long each node that woke from a stall goes before its own timers get a look.
+    woke_late: BTreeMap<u64, usize>,
     /// What scenarios hear at the end of this transition.
     news: Vec<Event>,
 }
@@ -562,6 +579,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             handlers: 0,
             nodes_that_ran: BTreeSet::new(),
             partition: None,
+            cut_shapes_left: vec![],
+            pinging_again: BTreeSet::new(),
             full: BTreeMap::new(),
             booted_full: BTreeSet::new(),
             freed: BTreeSet::new(),
@@ -575,6 +594,11 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             during: BTreeMap::new(),
             sustained: Sustained::default(),
             watch: Watch::default(),
+            lookout: watch::Lookout::default(),
+            pending_install: None,
+            stalled_since: BTreeMap::new(),
+            to_load: vec![],
+            woke_late: BTreeMap::new(),
             news: vec![],
         };
         sim.cluster.record_outputs();
@@ -726,8 +750,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     }
     /// The longest stretch, in simulated time, that this lasting fault stayed on inside this window.
     #[must_use]
-    pub fn longest_during(&self, _window: Window, _kind: FaultKind) -> u64 {
-        0
+    pub fn longest_during(&self, window: Window, kind: FaultKind) -> u64 {
+        self.lookout.longest.get(&(window, kind)).copied().unwrap_or(0)
     }
     /// How many steps this run took that fit.
     #[must_use]
@@ -792,10 +816,13 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             return step;
         }
         let stalled = self.options.nodes.iter().any(|n| self.cluster.paused(*n));
+        // Once its lease has run out, the others need time to take over from it, and not to lose their own.
+        let waiting_out_a_lease = !self.stalled_since.is_empty();
         let pressing = self.pressing();
         let weight = |chosen: Move, usual: u32| match chosen {
-            Move::Advance if stalled => STALLED_ADVANCE,
+            Move::Advance if waiting_out_a_lease => STALLED_ADVANCE,
             Move::Advance if pressing => PRESSING_ADVANCE,
+            Move::Resume if waiting_out_a_lease => WAITING_RESUME,
             Move::Resume if stalled => STALLED_RESUME,
             _ => usual,
         };
@@ -872,9 +899,11 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     }
     /// A node's timer when it is due. With nothing else to do, time jumps to the next one due.
     fn timer_steps(&self) -> Vec<Step> {
+        let on_time = |n: &u64| self.woke_late.get(n).is_none_or(|until| *until <= self.transitions);
         let wakeups: Vec<(u64, u64)> = self
             .up()
             .into_iter()
+            .filter(on_time)
             .filter_map(|n| Some((n, self.cluster.next_wakeup_ms(n)?)))
             .collect();
         let due: Vec<Step> = wakeups
@@ -997,7 +1026,16 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                         .engine(*n)
                         .is_some_and(|e| e.execution().actors().next().is_some())
                 };
-                up.into_iter().filter(holds).map(Step::Pause).collect()
+                // A holder stalled with a handler open is what a replaced holder's handler needs.
+                let running = |n: &u64| {
+                    self.cluster.engine(*n).is_some_and(|e| {
+                        let core = e.execution();
+                        core.actors().any(|a| core.view(a).is_some_and(|v| v.run_open))
+                    })
+                };
+                let running_too: Vec<u64> = up.iter().copied().filter(running).collect();
+                let stallable = if running_too.is_empty() { up } else { running_too };
+                stallable.into_iter().filter(holds).map(Step::Pause).collect()
             }
             FaultKind::Takeover => vec![Step::Advance(self.cluster.timing().lease_ms + 1)],
             FaultKind::MessageLost => {
@@ -1088,7 +1126,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     fn fire(&mut self, kind: FaultKind) {
         *self.fired.entry(kind).or_default() += 1;
         for window in self.open_windows() {
-            *self.during.entry((window, kind)).or_default() += 1;
+            self.count_during(window, kind);
         }
     }
     /// What this step is, as a fault, on what it finds.
@@ -1109,7 +1147,15 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 self.deaths += 1;
                 self.losing_syncs.remove(n);
             }
-            Step::Pause(_) => self.fire(FaultKind::StalledHolder),
+            Step::Pause(n) => {
+                self.stalled_since.insert(*n, self.cluster.elapsed_ms());
+                self.fire(FaultKind::StalledHolder);
+            }
+            Step::Resume(n) => {
+                self.stalled_since.remove(n);
+                let late = self.fault.choose(WOKEN_TIMERS_LATE);
+                self.woke_late.insert(*n, self.transitions + late);
+            }
             Step::Lose(_) => self.fire(FaultKind::StoreReplyLost),
             Step::NetLose(_) => self.fire(FaultKind::MessageLost),
             Step::NetCopy(_) => self.fire(FaultKind::MessageDuplicated),
@@ -1154,11 +1200,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             self.gone.insert(node);
             self.sustained.gone_for_good += 1;
         }
-        self.news.push(Event::NodeLost {
-            node,
-            returns,
-            holding: vec![],
-        });
+        let holding = self.watch_loss(node, returns);
+        self.news.push(Event::NodeLost { node, returns, holding });
     }
     /// What this step did to an upload that was damaged: a damaged one must not land.
     fn note_damage(&mut self, step: &Step) -> Result<(), String> {
@@ -1194,19 +1237,21 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         if self.crosses(&step) {
             return Err(self.failure(format!("{step:?} crossed a partition")));
         }
+        self.watch_before(&step).map_err(|message| self.failure(message))?;
         let seen = step.clone();
         self.note_step(&step);
         self.trace.absorb(&step);
         self.transitions += 1;
         let power_lost = matches!(step, Step::PowerLoss(..));
         let ran = self.cluster.step(step);
-        // These show only once the power has gone. A run counts each of them at most once.
-        for (kind, path) in [
-            (FaultKind::TornWrite, "a power loss tore a file"),
-            (FaultKind::LostFsync, "a power loss took what a sync had promised"),
-        ] {
-            if power_lost && self.cluster.coverage.contains(path) && !self.fired.contains_key(&kind) {
-                self.fire(kind);
+        // These show only once the power has gone.
+        if power_lost {
+            let (torn, took_syncs) = self.cluster.last_power_loss();
+            if torn {
+                self.fire(FaultKind::TornWrite);
+            }
+            if took_syncs {
+                self.fire(FaultKind::LostFsync);
             }
         }
         let outputs = self.cluster.take_outputs();
@@ -1228,6 +1273,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             .flat_map(|(node, output)| self.event(node, output))
             .collect();
         events.extend(self.callers_gone());
+        self.note_overdue();
         events.append(&mut self.news);
         for event in &events {
             match event {
@@ -1240,9 +1286,12 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 _ => {}
             }
         }
+        self.watch_after(&seen, &events)
+            .map_err(|message| self.failure(message))?;
         let checked = self.check(&events, scenario);
         checked.map_err(|message| self.failure(message))?;
-        self.installing = scenario.installing(&self.world());
+        let still_going = scenario.installing(&self.world());
+        self.watch_install_ended(still_going);
         Ok(())
     }
     fn check(&self, events: &[Event], scenario: &mut impl Scenario) -> Result<(), String> {
@@ -1258,17 +1307,20 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     /// A caller on a node that died hears nothing. The message may still have run.
     fn callers_gone(&mut self) -> Vec<Event> {
         let sends = &self.cluster.sends.sent;
-        let gone: Vec<u64> = self
+        let gone: Vec<(u64, u64)> = self
             .calls
             .keys()
             .copied()
-            .filter(|call| sends.get(call).is_some_and(|sent| sent.sender_died))
+            .filter_map(|call| {
+                let sent = sends.get(&call).filter(|sent| sent.sender_died)?;
+                Some((call, sent.sender.map_or(0, |sender| sender.node)))
+            })
             .collect();
         gone.into_iter()
-            .filter_map(|call| {
+            .filter_map(|(call, node)| {
                 let Request { actor, body } = self.calls.remove(&call)?;
                 Some(Event::NotAnswered {
-                    node: 0,
+                    node,
                     call,
                     actor,
                     body,
@@ -1290,6 +1342,9 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                         reply,
                     },
                     Err(error) => {
+                        if !matches!(error, SendError::Handler(_)) {
+                            self.watch_told(node);
+                        }
                         let may_have_run = matches!(error, SendError::Unknown(_));
                         Event::NotAnswered {
                             node,
@@ -1319,12 +1374,14 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 activation, message, ..
             }) => {
                 let body = message.and_then(|m| self.bodies.get(&(node, m)).cloned());
+                let owner = self.cluster.owner_of(&activation.actor);
+                let replaced = owner.is_some_and(|owner| owner.epoch > activation.epoch);
                 Some(Event::Finished {
                     node,
                     actor: activation.actor,
                     epoch: activation.epoch,
                     body,
-                    replaced: false,
+                    replaced,
                 })
             }
             Output::Engine(EngineOutput::Notice(Notice::Installed { activation, .. })) => Some(Event::Restored {
@@ -1340,10 +1397,17 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 self.note_claim(&activation.actor, activation.holder);
                 None
             }
-            Output::Engine(EngineOutput::Owner(Effect::Evicted(activation) | Effect::HandedOff(activation))) => {
+            Output::Engine(EngineOutput::Owner(Effect::Evicted(activation))) => {
                 if let Some(holder) = self.holders.get_mut(&activation.actor) {
                     holder.1 = true;
                 }
+                None
+            }
+            Output::Engine(EngineOutput::Owner(Effect::HandedOff(activation))) => {
+                if let Some(holder) = self.holders.get_mut(&activation.actor) {
+                    holder.1 = true;
+                }
+                self.watch_handed_off(node);
                 None
             }
             _ => None,

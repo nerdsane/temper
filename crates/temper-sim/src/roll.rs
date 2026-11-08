@@ -6,14 +6,16 @@
 //!
 //! What stays open: every version is the same program. `Cluster` runs one kind of actor, so nothing
 //! here can put an old and a new program side by side. That needs the upgrade unit, and `Event::Upgraded`
-//! tells it when a node moves. An install is whatever the scenario's `begin_install` asks for.
-use super::{Event, FaultKind, Scenario, Sim, Step};
+//! tells it when a node moves. An install is whatever the scenario's `begin_install` asks for, and it
+//! is under way only once that request has been sent.
+use super::{Event, FaultKind, RollSeen, Scenario, Sim, Step};
+use std::collections::BTreeSet;
 use temper_kernel::ActorMachine;
 
 /// One ordinary move in this many is the roll's, if it has one to make.
 const ROLL_MOVE: usize = 25;
 /// One ordinary move in this many begins an install, if the scenario wants one.
-const INSTALL_MOVE: usize = 180;
+const INSTALL_MOVE: usize = 90;
 /// How long a draining node may take before it is stopped anyway, at least and at most.
 const LEAST_GRACE_MS: u64 = 5_000;
 const MOST_GRACE_MS: u64 = 30_000;
@@ -56,17 +58,34 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             at: None,
         };
         self.trace.absorb(&roll);
+        self.watch.rolls.push(RollSeen {
+            version: roll.version,
+            began_ms: self.cluster.elapsed_ms(),
+            finished_ms: None,
+            nodes: roll.left.clone(),
+            turns: vec![],
+            fell: BTreeSet::new(),
+        });
         self.roll = Some(roll);
         self.fire(FaultKind::RollingUpgrade);
     }
 
-    /// A move of the roll, or the start of an install, when the seed says so now.
+    /// A move of the roll, the start of an install or a scan, when the seed says so now.
     pub(super) fn change_step(&mut self, scenario: &mut impl Scenario) -> Option<Step> {
         let step = (self.changes.choose(ROLL_MOVE) == 0)
             .then(|| self.roll_step())
             .flatten();
         let installing = self.changes.choose(INSTALL_MOVE) == 0;
-        step.or_else(|| installing.then(|| self.install_step(scenario)).flatten())
+        let step = step.or_else(|| installing.then(|| self.install_step(scenario)).flatten());
+        let scanning = self.options.scan_every > 0 && self.changes.choose(self.options.scan_every) == 0;
+        step.or_else(|| scanning.then(|| self.scan_step()).flatten())
+    }
+
+    /// The elected scanner's next scan, brought forward. It takes a real scan a whole minute to come
+    /// round, and most of a run's simulated time is far shorter than that.
+    fn scan_step(&self) -> Option<Step> {
+        let scanner = self.up().into_iter().find(|node| self.cluster.is_scanner(*node))?;
+        Some(Step::Scan(scanner))
     }
 
     /// What the roll can do next. It waits for a node that has stalled.
@@ -152,9 +171,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             return None;
         }
         let request = scenario.begin_install(&mut self.work)?;
-        self.installing = true;
-        self.sustained.installs_begun += 1;
         let node = from[self.work.choose(from.len())];
+        self.pending_install = Some((self.next_call + 1, request.body.clone()));
         Some(self.send_step(node, self.next_call + 1, request))
     }
 }
