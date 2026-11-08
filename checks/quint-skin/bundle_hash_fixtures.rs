@@ -1,0 +1,177 @@
+//! `checks/49-bundle-hash`, second half (S-EVOLVE-08): the real loader, admission and a node's load decision.
+//!
+//! The hash moves with everything a spec's text holds, each verdict names the hash it was reached on, and a node
+//! serves no other bundle under it. A route is only ever what the bundle declares: a record type a spec calls
+//! `Route` is a record, and makes none. The script builds this against the real crates.
+
+use std::fs;
+use std::path::Path;
+use std::process::ExitCode;
+
+use temper_admission::gate::{bundle_hash, verdict_on};
+use temper_check::loader::{Admitted, BundleFile, generate_marked_part, load};
+use temper_check::loader_checks::Ceilings;
+use temper_ir::encoding::IR_VERSION;
+use temper_ir::kinds::door::Door;
+use temper_ir::limits::Milliseconds;
+use temper_ir::verdict_record::{Basis, THIS_RELEASE, VerdictKey, VerdictRecord};
+use temper_kernel::admitted::{Load, decide_load};
+
+const CEILINGS: Ceilings = Ceilings {
+    destination_deadline: Milliseconds(30_000),
+};
+/// What a spec that calls a record `Route` looks like, with its marked part still to write.
+const A_RECORD_CALLED_ROUTE: &str = "module route_record {
+  import temper.* from \"./temper\"
+
+  type RouteId = Id
+  type Status = | Live
+  type Row = { status: Status, path: str, verifier: str, move: str }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+  pure val record: RecordDecl = { name: \"Route\", status: \"status\" }
+  pure val moves: List[MoveDecl[Status]] = []
+}
+
+module routes_as_records {
+  import temper.* from \"./temper\"
+  import route_record as route_record
+}
+";
+
+fn file(path: &str, text: &str) -> BundleFile {
+    BundleFile {
+        path: path.to_string(),
+        text: text.to_string(),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(fixtures) = args.get(1) else {
+        eprintln!("bundle-hash: needs the fixtures");
+        return ExitCode::from(2);
+    };
+    let dir = Path::new(fixtures).join("shop");
+    let read = |name: &str| fs::read_to_string(dir.join(name));
+    let (Ok(spec), Ok(score), Ok(charge)) = (read("shop.qnt"), read("score.rs"), read("charge.rs")) else {
+        eprintln!("bundle-hash: the whole-form fixture is not there");
+        return ExitCode::from(2);
+    };
+    let loaded = |text: &str| -> Result<Admitted, String> {
+        load(&[file("shop.qnt", text), file("score.rs", &score), file("charge.rs", &charge)], &CEILINGS)
+            .map_err(|refusal| format!("{refusal:?}"))
+    };
+    let Ok(base) = loaded(&spec) else {
+        println!("bundle-hash: the whole-form bundle is refused");
+        return ExitCode::FAILURE;
+    };
+    let mut broken = Vec::new();
+    let hash_of = |text: &str| bundle_hash(text.as_bytes());
+
+    if hash_of(&spec) != hash_of(&spec) {
+        broken.push("two readings of one bundle give two hashes".to_string());
+    }
+
+    // A comment leaves the IR as it was, so what tells the two apart is the spec's own text.
+    let comment = spec.replacen("// One app", "// An app", 1);
+    match loaded(&comment) {
+        Ok(edited) if edited.ir != base.ir => broken.push("a comment changed the lowered IR".to_string()),
+        Ok(_) if hash_of(&comment) == hash_of(&spec) => {
+            broken.push("the hash does not bind the spec's source text: a comment edit keeps it".to_string());
+        }
+        Ok(_) => {}
+        Err(why) => broken.push(format!("a comment edit is refused: {why}")),
+    }
+
+    // A module's hash and a parent's are each named in the text, and each moves the hash on its own.
+    let module = base.module_sources.iter().next().map(|hash| lower_hex(hash));
+    let parent = base.parents.iter().next().map(|hash| lower_hex(hash));
+    let (Some(module), Some(parent)) = (module, parent) else {
+        println!("bundle-hash: the whole-form bundle names no module or no parent");
+        return ExitCode::FAILURE;
+    };
+    for (what, named) in [("a module source's hash", module), ("a parent's hash", parent)] {
+        if !spec.contains(&named) {
+            println!("bundle-hash: the spec does not hold {what} as hex");
+            return ExitCode::FAILURE;
+        }
+        let other = named.replacen(&named[..1], if named.starts_with('0') { "1" } else { "0" }, 1);
+        if hash_of(&spec.replacen(&named, &other, 1)) == hash_of(&spec) {
+            broken.push(format!("the hash does not bind {what}"));
+        }
+    }
+
+    // The encoding's version is in what is hashed: the IR crate's bytes start with it, and this hash is over them.
+    let hashed = temper_ir::encoding::to_ir_bytes(&spec.as_bytes().to_vec());
+    if hashed.as_slice().get(..8) != Some(IR_VERSION.0.to_be_bytes().as_slice()) {
+        broken.push("the bytes a bundle's hash is over do not start with the encoding's version".to_string());
+    }
+    if temper_ir::hash::sha256(hashed.as_slice()).hex() != hash_of(&spec) {
+        broken.push("the hash is not over those bytes".to_string());
+    }
+
+    verdicts_name_the_hash(&spec, &comment, &mut broken);
+
+    // A route comes from the spec's `doors` and from nothing else.
+    if !base.ir.doors.iter().any(|door| matches!(door, Door::Route(_))) {
+        broken.push("the route the spec declares is not in the IR".to_string());
+    }
+    let not_read = spec.replacen("pure val doors: List[DoorDecl] = [", "pure val doors_not_read: List[DoorDecl] = [", 1);
+    match loaded(&not_read) {
+        Ok(admitted) if admitted.ir.doors.iter().any(|door| matches!(door, Door::Route(_))) => {
+            broken.push("a route exists with no `doors` declaring it".to_string());
+        }
+        Ok(_) => broken.push("a list of doors no form reads is accepted and ignored".to_string()),
+        Err(_) => {}
+    }
+    let record_called_route = generate_marked_part(A_RECORD_CALLED_ROUTE)
+        .map_err(|refusal| format!("{refusal:?}"))
+        .and_then(|text| load(&[file("spec.qnt", &text)], &CEILINGS).map_err(|refusal| format!("{refusal:?}")));
+    match record_called_route {
+        Ok(admitted) if admitted.ir.doors.is_empty() => {}
+        Ok(_) => broken.push("a record called Route made a door".to_string()),
+        Err(why) => broken.push(format!("a record called Route is refused: {why}")),
+    }
+
+    println!("bundle-hash: not yet: the lowered IR's bytes in the hash, and the IR's one decoder, which wait on S-IR-03's encoder of the whole App");
+    if broken.is_empty() {
+        println!("bundle-hash: fixtures ok");
+        return ExitCode::SUCCESS;
+    }
+    for line in &broken {
+        println!("bundle-hash: {line}");
+    }
+    ExitCode::FAILURE
+}
+
+fn lower_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A verdict names the hash of what it judged, and a node serves no other bundle under it.
+fn verdicts_name_the_hash(spec: &str, other_spec: &str, broken: &mut Vec<String>) {
+    let (one, other) = (bundle_hash(spec.as_bytes()), bundle_hash(other_spec.as_bytes()));
+    let judged = verdict_on(spec.as_bytes(), Vec::new());
+    if judged.key.bundle != one {
+        broken.push(format!("a verdict names {}, and the bundle's hash is {one}", judged.key.bundle));
+    }
+    // What a passing verdict comes to, since no real one passes until the verifier lands.
+    let admitting = VerdictRecord {
+        key: VerdictKey {
+            bundle: one.clone(),
+            versions: THIS_RELEASE,
+        },
+        refused_at: None,
+        rules: Vec::new(),
+        log_positions: Vec::new(),
+        basis: Basis::default(),
+    };
+    let records = [admitting];
+    if !matches!(decide_load(&one, &THIS_RELEASE, &records), Load::Serve { .. }) {
+        broken.push("a node does not serve the bundle a verdict names".to_string());
+    }
+    if !matches!(decide_load(&other, &THIS_RELEASE, &records), Load::Refused) {
+        broken.push("a node serves another bundle under this bundle's verdict".to_string());
+    }
+}

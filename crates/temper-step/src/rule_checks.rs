@@ -71,7 +71,9 @@ impl Reads {
                 | Expr::Bind { .. }
                 | Expr::Fold { .. }
                 | Expr::Format { .. }
-                | Expr::CronNext { .. } => {}
+                | Expr::CronNext { .. }
+                | Expr::Digest(_)
+                | Expr::Calendar { .. } => {}
             }
             pending.extend(current.parts());
         }

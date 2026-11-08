@@ -19,6 +19,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
+use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::Stamp;
 use temper_ir::values::{Name, Value};
@@ -70,6 +71,8 @@ pub enum StepError {
     EffectCannotApply {
         effect: Name,
     },
+    /// A time too far from the epoch to have a calendar date.
+    TimeOffTheCalendar,
 }
 
 pub type Step<T> = Result<T, StepError>;
@@ -180,4 +183,6 @@ pub trait ValueSide {
     // The library's opaque functions, which the checker reads as opaque.
     fn format(&mut self, template: &str, values: Vec<Self::Term>) -> Step<Self::Term>;
     fn cron_next(&mut self, schedule: &str, zone: &str, after: &Self::Term) -> Step<Self::Term>;
+    fn digest(&mut self, text: &Self::Term) -> Step<Self::Term>;
+    fn calendar(&mut self, part: CalendarPart, time: &Self::Term) -> Step<Self::Term>;
 }
