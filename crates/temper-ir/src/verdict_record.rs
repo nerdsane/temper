@@ -215,7 +215,7 @@ impl VerdictRecord {
                     });
                 }
                 "log-position" => {
-                    let (actor, position) = value.rsplit_once(' ')?;
+                    let (actor, position) = value.split_once(' ')?;
                     record.log_positions.push(LogPosition {
                         actor: actor.to_string(),
                         position: position.parse().ok()?,
