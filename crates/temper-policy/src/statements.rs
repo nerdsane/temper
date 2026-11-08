@@ -4,8 +4,6 @@
 //! its condition becomes Cedar's expression node by node. What Cedar has no form for, a statement can still
 //! name: that part reads a key no request holds, so the statement errors when it is reached, and an error
 //! ends the move as an engine error rather than skipping the statement (S-AUTH-11).
-use std::sync::Arc;
-
 use cedar_policy_core::ast as cedar;
 
 use temper_ir::kinds::App;
@@ -470,13 +468,13 @@ pub fn policy_of(
         .as_ref()
         .map(|one| condition(types, one, DepthLeft::of(RECURSION)));
     let principal = match &statement.who {
-        Who::Caller(kind) => cedar::PrincipalConstraint::is_entity_type(Arc::new(types.of_kind(*kind).clone())),
-        Who::Group(group) => cedar::PrincipalConstraint::is_in(Arc::new(types.group(&group.0))),
-        Who::Role(role) => cedar::PrincipalConstraint::is_in(Arc::new(types.role(&role.0))),
-        Who::Owners => cedar::PrincipalConstraint::is_in(Arc::new(types.owners())),
+        Who::Caller(kind) => cedar::PrincipalConstraint::is_entity_type(types.of_kind(*kind).clone().into()),
+        Who::Group(group) => cedar::PrincipalConstraint::is_in(types.group(&group.0).into()),
+        Who::Role(role) => cedar::PrincipalConstraint::is_in(types.role(&role.0).into()),
+        Who::Owners => cedar::PrincipalConstraint::is_in(types.owners().into()),
         Who::ImportedApp(alias) => match app.import(alias) {
             Some(import) => {
-                cedar::PrincipalConstraint::is_eq(Arc::new(types.principal(CallerKind::App, &import.app_id)))
+                cedar::PrincipalConstraint::is_eq(types.principal(CallerKind::App, &import.app_id).into())
             }
             // The loader refuses this, and a statement that can't say who it means is never skipped.
             None => {
