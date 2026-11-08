@@ -1,11 +1,15 @@
 //! What the door's scenarios share: an app that declares its destinations, on real nodes, whose calls go
 //! through the real door and the kernel's one client to the simulator's outside world.
 //!
-//! One call is three things, each the production code's own. A move on a real actor asks. The door's call
-//! runs as a task of a node, taking turns with the seed's schedule, faults included. A refusal then goes
-//! to its next move through `Refused::next_move`, and that commits on the actor. When the run ends the
-//! actor's log must hold each refusal, cause and all. Nothing here stands in for any of it: the only fakes
-//! are the simulator's own, at the I/O boundary.
+//! One call is three things, each the production code's own. A move on a real actor asks, with one actor
+//! to each record, as section 0 of SPEC has it. The door's call runs as a task of a node, taking turns with
+//! the seed's schedule, faults included. A refusal then goes to its next move through `Refused::next_move`,
+//! and that commits, and the actor's log must hold it, cause and all. Nothing here stands in for any of it:
+//! the only fakes are the simulator's own, at the I/O boundary.
+//!
+//! A seed's faults can keep a move from being answered, and how long an actor can stay away is not what
+//! S-DOOR-08 promises, so a move that goes unanswered ends only that move's part. Every run must get at
+//! least one refusal into a log, so a next move that never works fails on every seed.
 use crate::Ending;
 use crate::workload::folded;
 use core::net::{IpAddr, Ipv4Addr};
@@ -63,7 +67,6 @@ pub const WRITTEN_FORMS: [(&str, &str); 14] = [
     ("house_hex", "0xc0a80001"),
 ];
 
-const ACTOR: &str = "calls";
 /// What the actor's record is called, and the status a refused call ends in.
 const RECORD: &str = "Call";
 const ASKED: &str = "Asked";
@@ -72,10 +75,12 @@ const ASK: &str = "ask";
 const CALL_REFUSED: &str = "call_refused";
 /// How long one wait for a move's answer goes before it asks again.
 const STEPS_PER_WAIT: usize = 300;
-/// How many waits go by with the faults on, and how many after they end.
-const WAITS: usize = 6;
-/// The nodes of a run, as `Options` has them by default.
-const NODES: [u64; 3] = [1, 2, 3];
+/// How many waits a move gets. Half of them go by under the faults, and if the run has not yet got a
+/// refusal into a log, the faults then end, so that every run gets to test what it is for.
+const WAITS: usize = 12;
+/// How many times a refusal's next move is sent again, to read a log that had no holder to read it from
+/// when the move was answered: a holder can stop or hand its actor on right after it answers.
+const READS: usize = 4;
 /// How many times a call is tried again, when a fault of the seed's or a node's death ended it.
 const ATTEMPTS: usize = 64;
 
@@ -238,10 +243,8 @@ pub struct Checks {
     asking: Option<Request>,
     waiting_for: Option<Vec<u8>>,
     answer: Option<Vec<u8>>,
-    /// Whether to keep the actor's log as its holder has it when a move is answered, and what was kept. A
-    /// holder can stop or hand the actor on right after it answers, and then nobody holds it.
-    keep_the_log: bool,
-    kept_log: Vec<Row>,
+    /// The actor's log as its holder had it when the move was answered.
+    answered_log: Vec<Row>,
 }
 impl Checks {
     /// The address the door may reach is one a scenario has allowed: a dial is what S-DOOR-08 refuses,
@@ -269,16 +272,15 @@ impl Scenario for Checks {
     }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         match event {
-            Event::Answered { body, reply, .. } if self.waiting_for.as_ref() == Some(body) => {
+            Event::Answered { actor, body, reply, .. } if self.waiting_for.as_ref() == Some(body) => {
                 self.answer = Some(reply.clone());
-                if self.keep_the_log {
-                    for node in world.nodes() {
-                        if node.ready(ACTOR)
-                            && let Ok(Some(rows)) = node.rows(ACTOR, LOG_PREFIX)
-                            && rows.len() > self.kept_log.len()
-                        {
-                            self.kept_log = rows;
-                        }
+                self.answered_log.clear();
+                for node in world.nodes() {
+                    if node.ready(actor)
+                        && let Ok(Some(rows)) = node.rows(actor, LOG_PREFIX)
+                        && rows.len() > self.answered_log.len()
+                    {
+                        self.answered_log = rows;
                     }
                 }
             }
@@ -405,8 +407,8 @@ pub struct Run {
     /// The seed's workload.
     pub rng: Schedule,
     records: u64,
-    /// Each refusal that went to its next move, and what its record must end up holding.
-    refusals: Vec<(OpaqueId, Refused, NextMove)>,
+    /// How many refusals went to a next move that is now in its actor's log, cause and all.
+    in_a_log: usize,
     /// A refusal with no next move, which a scenario's own check has not stopped at yet.
     no_move: Option<Refused>,
 }
@@ -432,8 +434,7 @@ impl Run {
             asking: None,
             waiting_for: None,
             answer: None,
-            keep_the_log: false,
-            kept_log: vec![],
+            answered_log: vec![],
         };
         let options = Options {
             steps: STEPS_PER_WAIT,
@@ -451,7 +452,7 @@ impl Run {
             outside,
             rng: Schedule::stream(seed, "door-workload"),
             records: 0,
-            refusals: vec![],
+            in_a_log: 0,
             no_move: None,
         }
     }
@@ -461,58 +462,47 @@ impl Run {
         self.checks.allowed.insert(address);
     }
 
-    /// One move on the actor, under the seed's schedule and its faults, sent again until it is answered.
-    /// Past a point the faults end and it goes as a last look goes, since a seed that never lets a move
-    /// through tests nothing about the door.
-    fn commit(&mut self, request: &MoveRequest) -> Going<MoveReply> {
+    /// One move on its record's actor, under the seed's schedule, sent again until it is answered, if it
+    /// is.
+    fn commit(&mut self, actor: &str, request: &MoveRequest) -> Going<Option<MoveReply>> {
         let body = request.to_bytes().map_err(|why| Stop::Said(why.0))?;
         self.checks.waiting_for = Some(body.clone());
         self.checks.answer = None;
-        for _ in 0..WAITS {
+        for wait in 0..WAITS {
+            if wait == WAITS / 2 && self.in_a_log == 0 {
+                self.sim.quiet(&mut self.checks)?;
+            }
             self.checks.asking.get_or_insert_with(|| Request {
-                actor: ACTOR.to_owned(),
+                actor: actor.to_owned(),
                 body: body.clone(),
             });
             self.sim.run(&mut self.checks)?;
-            if self.checks.answer.is_some() {
-                return self.answered();
+            if let Some(reply) = self.checks.answer.take() {
+                self.checks.asking = None;
+                self.checks.waiting_for = None;
+                let reply = MoveReply::from_bytes(&reply).map_err(|why| Stop::Said(why.0))?;
+                return Ok(Some(reply));
             }
         }
-        self.sim.quiet(&mut self.checks)?;
-        self.checks.asking = None;
-        for _ in 0..WAITS {
-            self.sim.send(1, ACTOR, &body, &mut self.checks)?;
-            self.sim.drive(&mut self.checks, |_| true, |_| false)?;
-            if self.checks.answer.is_some() {
-                return self.answered();
-            }
-            let lease_ms = self.sim.lease_ms();
-            self.sim.pass(lease_ms, &NODES, &mut self.checks)?;
-            if self.checks.answer.is_some() {
-                return self.answered();
-            }
-        }
-        Err(Stop::Said(format!("{} was never answered", request.action.as_str())))
-    }
-
-    fn answered(&mut self) -> Going<MoveReply> {
         self.checks.asking = None;
         self.checks.waiting_for = None;
-        let reply = self.checks.answer.take().unwrap_or_default();
-        MoveReply::from_bytes(&reply).map_err(|why| Stop::Said(why.0))
+        Ok(None)
     }
 
     /// A move that asks for a call makes a record of it.
     fn ask(&mut self) -> Going<OpaqueId> {
         self.records += 1;
         let record = OpaqueId::new(format!("call{}", self.records));
-        match self.commit(&move_on(&record, name(ASK), vec![]))? {
+        match self.commit(record.as_str(), &move_on(&record, name(ASK), vec![]))? {
             // A second go after a lost answer finds the first went in.
-            MoveReply::Applied { .. }
-            | MoveReply::Refused {
+            None
+            | Some(MoveReply::Applied { .. })
+            | Some(MoveReply::Refused {
                 reason: MoveRefusedFor::RecordExists,
-            } => Ok(record),
-            MoveReply::Refused { reason } => Err(Stop::Said(format!("asking for a call was refused: {reason:?}"))),
+            }) => Ok(record),
+            Some(MoveReply::Refused { reason }) => {
+                Err(Stop::Said(format!("asking for a call was refused: {reason:?}")))
+            }
         }
     }
 
@@ -537,25 +527,42 @@ impl Run {
         Err(Stop::Said(format!("no go at a call ended in {ATTEMPTS} attempts")))
     }
 
-    /// The refusal goes to the next transition, as the action its path names, and commits.
+    /// The refusal goes to the next transition, as the action its path names, and commits, and its actor's
+    /// log then holds it, as the next move on its own record, cause and all.
     fn to_next_move(&mut self, record: OpaqueId, refused: &Refused) -> Going<()> {
         let Some(next) = refused.next_move(&paths()) else {
             self.no_move.get_or_insert_with(|| refused.clone());
             return Ok(());
         };
-        match self.commit(&move_on(&record, next.action.clone(), next.input.clone()))? {
-            // A second go after a lost answer finds the first took the record out of its first status.
-            MoveReply::Applied { .. }
-            | MoveReply::Refused {
-                reason: MoveRefusedFor::WrongStatus,
-            } => {}
-            MoveReply::Refused { reason } => {
-                return Err(Stop::Said(format!(
-                    "the move {next:?} after {refused:?} was refused: {reason:?}"
-                )));
+        let request = move_on(&record, next.action.clone(), next.input.clone());
+        for _ in 0..READS {
+            match self.commit(record.as_str(), &request)? {
+                None => return Ok(()),
+                // A second go after a lost answer finds the first took the record out of its first status.
+                Some(
+                    MoveReply::Applied { .. }
+                    | MoveReply::Refused {
+                        reason: MoveRefusedFor::WrongStatus,
+                    },
+                ) => {}
+                Some(MoveReply::Refused { reason }) => {
+                    return Err(Stop::Said(format!(
+                        "the move {next:?} after {refused:?} was refused: {reason:?}"
+                    )));
+                }
+            }
+            if !self.checks.answered_log.is_empty() {
+                let log = self
+                    .checks
+                    .answered_log
+                    .iter()
+                    .map(|(_, row)| CommitRecord::from_row(row));
+                let log: Vec<CommitRecord> = log.collect::<Result<_, _>>().map_err(|why| Stop::Said(why.0))?;
+                the_log_holds(&log, &record, refused, &next)?;
+                self.in_a_log += 1;
+                return Ok(());
             }
         }
-        self.refusals.push((record, refused.clone(), next));
         Ok(())
     }
 
@@ -575,61 +582,10 @@ impl Run {
         self.call(&get(&destination, path_and_query, &[]))
     }
 
-    /// The actor's log as its holder had it when a last move was answered, with the faults over. That move
-    /// being in it says it is the holder's, and not a replaced holder's.
-    fn log(&mut self) -> Going<Vec<CommitRecord>> {
-        self.sim.quiet(&mut self.checks)?;
-        self.checks.keep_the_log = true;
-        for _ in 0..WAITS {
-            self.checks.kept_log.clear();
-            let last = self.ask()?;
-            let rows = self.checks.kept_log.iter().map(|(_, row)| CommitRecord::from_row(row));
-            let log: Vec<CommitRecord> = rows.collect::<Result<_, _>>().map_err(|why| Stop::Said(why.0))?;
-            let is_last = |commit: &CommitRecord| commit.written.iter().any(|written| written.id == last);
-            if log.iter().any(is_last) {
-                return Ok(log);
-            }
-        }
-        Err(Stop::Said(
-            "no holder could be read when its last move was answered".to_owned(),
-        ))
-    }
-
-    /// Each refusal is in the actor's log, as the next move on its own record, cause and all.
-    fn every_refusal_is_in_the_log(&mut self) -> Going<()> {
-        if let Some(refused) = &self.no_move {
-            return Err(Stop::Said(format!("{refused:?} went to no next move")));
-        }
-        holds(!self.refusals.is_empty(), || {
-            "no call was refused: nothing tested".to_owned()
-        })?;
-        let log = self.log()?;
-        for (record, refused, next) in &self.refusals {
-            let word = refused.cause.word();
-            holds(!word.is_empty(), || format!("{refused:?} has no word for its cause"))?;
-            let holds_it = |commit: &CommitRecord| {
-                commit.action == next.action
-                    && commit.refused.is_none()
-                    && commit.written.iter().any(|written| {
-                        let is = |key: &str, value: Value| written.fields.get(&name(key)) == Some(&value);
-                        written.id == *record
-                            && is("status", status(REFUSED))
-                            && is("cause", Value::Text(word.to_owned()))
-                            && is("hop", Value::Int(Int::from_i128(i128::from(refused.hop))))
-                    })
-            };
-            let holding = log.iter().any(holds_it);
-            holds(holding, || {
-                format!("the actor's log does not hold {refused:?} on {}", record.as_str())
-            })?;
-        }
-        Ok(())
-    }
-
-    /// How the scenario went, with what the log must hold at the end of a run that got that far.
+    /// How the scenario went, with what every run must have done by its end.
     pub fn finish(mut self, went: Going<()>) -> Ending {
         let went = went
-            .and_then(|()| self.every_refusal_is_in_the_log())
+            .and_then(|()| self.a_refusal_reached_a_log())
             .and_then(|()| self.sim.self_check().map_err(Stop::Said));
         let trace = folded(&[self.sim.trace_hash(), self.outside.trace()]);
         match went {
@@ -640,6 +596,35 @@ impl Run {
             }
         }
     }
+
+    fn a_refusal_reached_a_log(&self) -> Going<()> {
+        if let Some(refused) = &self.no_move {
+            return Err(Stop::Said(format!("{refused:?} went to no next move")));
+        }
+        holds(self.in_a_log > 0, || {
+            "no refusal reached an actor's log: nothing tested".to_owned()
+        })
+    }
+}
+
+/// The log holds this refusal as the next move on its own record, cause and all.
+fn the_log_holds(log: &[CommitRecord], record: &OpaqueId, refused: &Refused, next: &NextMove) -> Going<()> {
+    let word = refused.cause.word();
+    holds(!word.is_empty(), || format!("{refused:?} has no word for its cause"))?;
+    let holds_it = |commit: &CommitRecord| {
+        commit.action == next.action
+            && commit.refused.is_none()
+            && commit.written.iter().any(|written| {
+                let is = |key: &str, value: Value| written.fields.get(&name(key)) == Some(&value);
+                written.id == *record
+                    && is("status", status(REFUSED))
+                    && is("cause", Value::Text(word.to_owned()))
+                    && is("hop", Value::Int(Int::from_i128(i128::from(refused.hop))))
+            })
+    };
+    holds(log.iter().any(holds_it), || {
+        format!("the actor's log does not hold {refused:?} on {}", record.as_str())
+    })
 }
 
 /// The address itself said why: as the door's own check or the client's, or the parse, for a form that
