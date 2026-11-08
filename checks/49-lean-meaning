@@ -55,6 +55,7 @@ echo "lean-meaning: the two agree on every step"
 mkdir "$built/short"
 "$built/compare" 1 15 60 "$built/short" >/dev/null || exit 2
 for plant in same-mistake-on-both-sides timer-due-is-read-before-the-move give-up-runs-on-the-target \
+    a-count-goes-below-zero settled-sides-still-run timer-wait-stops-before-the-move \
     message-outcome-is-dropped timer-give-up-runs-its-fire; do
     tree="$built/plant-$plant"
     cp -a "$built/clean" "$tree" || exit 2

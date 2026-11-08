@@ -55,7 +55,11 @@ abbrev nowField : Field := ⟨"now", .int⟩
 
 /-- The one closed expression form that guards, effects and rules lower to. `Slot` says what an
 expression may read from, so the type itself stops a rule from reading a move's input and a
-guard from reading another actor's record. -/
+guard from reading another actor's record.
+
+A time and a count of milliseconds are `.int` here. `minusCount` is where a count differs from an integer:
+`Type::Milliseconds` is never below zero, so taking one count from another can stop the move (`Expr.stops`).
+Adding two can't go below zero, so it is `plus`. -/
 inductive Expr (Slot : Type) : ValueType → Type where
   | literal {t : ValueType} (value : t.Value) : Expr Slot t
   | read (slot : Slot) (field : Field) : Expr Slot field.type
@@ -64,6 +68,7 @@ inductive Expr (Slot : Type) : ValueType → Type where
   | atMost (a b : Expr Slot .int) : Expr Slot .bool
   | plus (a b : Expr Slot .int) : Expr Slot .int
   | minus (a b : Expr Slot .int) : Expr Slot .int
+  | minusCount (a b : Expr Slot .int) : Expr Slot .int
   | and (a b : Expr Slot .bool) : Expr Slot .bool
   | or (a b : Expr Slot .bool) : Expr Slot .bool
   | not (a : Expr Slot .bool) : Expr Slot .bool

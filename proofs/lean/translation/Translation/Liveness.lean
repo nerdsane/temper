@@ -65,21 +65,20 @@ theorem allowed_in_the_question_is_allowed_in_the_step {action : Action} {status
     (startsHere : action.start = .fromStatuses statuses) (before other input context : Row)
     (allowed : (moveAllowed action).eval (assignmentFor before other input context) = true) :
     startingRow action (some before) = some before ∧
-      action.guard.eval (moveView before input context) = true := by
+      action.goesThrough (moveView before input context) = true := by
   unfold moveAllowed at allowed
-  simp only at allowed
   rw [startsHere] at allowed
   simp only [Term.eval, Bool.and_eq_true, status_test_means_contains] at allowed
-  obtain ⟨inStatuses, guardPasses⟩ := allowed
+  obtain ⟨inStatuses, goes⟩ := allowed
   constructor
   · unfold startingRow
     rw [startsHere]
     simp only
     have hasStatus : statuses.contains (before statusField) = true := inStatuses
     simp only [hasStatus, ite_true]
-  · rw [term_of_expression_means_the_expression, move_reads_mean_the_move_view,
-      existing_action_starts_from_moved_record startsHere] at guardPasses
-    exact guardPasses
+  · rw [move_goes_through_means_it_goes_through,
+      existing_action_starts_from_moved_record startsHere] at goes
+    exact goes
 
 /-- A waiting record stays waiting or arrives, whichever move runs on it. -/
 theorem move_keeps_waiting_or_arrives {action : Action}
@@ -87,13 +86,13 @@ theorem move_keeps_waiting_or_arrives {action : Action}
     {statuses : List String} (startsHere : action.start = .fromStatuses statuses)
     {stored : Option Row} {before : Row} (input context : Row)
     (starts : startingRow action stored = some before)
-    (guardPasses : action.guard.eval (moveView before input context) = true)
+    (goes : action.goesThrough (moveView before input context) = true)
     (waitingBefore : isWaiting whenever eventually before = true) :
     let after := applyEffects action.effects (moveView before input context) before
     isWaiting whenever eventually after = true ∨
       eventually.eval (oneRecordView after) = true := by
   have seen := allowed_move_meets_the_question action stored before blankRow input context starts
-    guardPasses
+    goes
   have rowAfter := row_after_through_the_question seen
   rw [existing_action_starts_from_moved_record startsHere] at rowAfter
   have waitingOverTerms :
@@ -117,12 +116,12 @@ theorem move_cannot_start_waiting {action : Action}
     (valid : (cannotStartWaiting whenever eventually action).Valid)
     {stored : Option Row} {before : Row} (input context : Row)
     (starts : startingRow action stored = some before)
-    (guardPasses : action.guard.eval (moveView before input context) = true)
+    (goes : action.goesThrough (moveView before input context) = true)
     (notBefore : stored = some before → isWaiting whenever eventually before = false) :
     isWaiting whenever eventually
       (applyEffects action.effects (moveView before input context) before) = false := by
   have seen := allowed_move_meets_the_question action stored before blankRow input context starts
-    guardPasses
+    goes
   have assumed :
       (assumingBefore action (.neg (waiting whenever eventually movedRecord))).eval
         (assignmentFor before blankRow input context) = true :=
@@ -142,7 +141,7 @@ theorem ending_action_arrives {action : Action}
     {statuses : List String} (startsHere : action.start = .fromStatuses statuses)
     (before input context : Row) (waitingBefore : isWaiting whenever eventually before = true) :
     startingRow action (some before) = some before ∧
-      action.guard.eval (moveView before input context) = true ∧
+      action.goesThrough (moveView before input context) = true ∧
       eventually.eval (oneRecordView
         (applyEffects action.effects (moveView before input context) before)) = true := by
   have answer := valid (assignmentFor before blankRow input context)
@@ -154,14 +153,14 @@ theorem ending_action_arrives {action : Action}
   have concluded := conclusion_of_implication answer waitingOverTerms
   simp only [Term.eval, Bool.and_eq_true] at concluded
   obtain ⟨allowed, arrives⟩ := concluded
-  obtain ⟨starts, guardPasses⟩ :=
+  obtain ⟨starts, goes⟩ :=
     allowed_in_the_question_is_allowed_in_the_step startsHere before blankRow input context allowed
   have seen := allowed_move_meets_the_question action (some before) before blankRow input context
-    starts guardPasses
+    starts goes
   have rowAfter := row_after_through_the_question seen
   rw [existing_action_starts_from_moved_record startsHere] at rowAfter
   rw [fact_about_means_the_fact, rowAfter] at arrives
-  exact ⟨starts, guardPasses, arrives⟩
+  exact ⟨starts, goes, arrives⟩
 
 /-! ## The queue -/
 
@@ -311,12 +310,12 @@ theorem ending_action_writes_arrival {world : World} {next : Step} {id : Nat} {r
     ∃ later, (step app world next).records recordType id = some later ∧
       eventually.eval (oneRecordView later) = true := by
   obtain ⟨statuses, startsHere⟩ := existing_action_has_source_statuses onExisting
-  obtain ⟨starts, guardPasses, reached⟩ := ending_action_arrives arrives startsHere row input context
+  obtain ⟨starts, goes, reached⟩ := ending_action_arrives arrives startsHere row input context
     waitingNow
   have sameRecords := taking_a_follow_on_keeps_the_records world next
   have allowed : allowedView (takeFollowOn world next) ⟨action, id, input, context⟩ =
       some (moveView row input context) := by
-    simp only [allowedView, sameRecords, onType, stored, starts, guardPasses, ite_true]
+    simp only [allowedView, sameRecords, onType, stored, starts, goes, ite_true]
   refine ⟨applyEffects action.effects (moveView row input context) row, ?_, reached⟩
   simp only [step, attempted, tryMove, allowed, sameRecords, onType]
   exact writing_a_row_reads_back _ _ _ _
@@ -411,7 +410,7 @@ theorem waiting_record_one_step_on
   · by_cases here : recordType = move.action.recordType ∧ id = move.target
     · obtain ⟨sameType, sameId⟩ := here
       subst sameId
-      obtain ⟨before, starts, isView, guardPasses⟩ := allowed_view_is_the_moves_view allowed
+      obtain ⟨before, starts, isView, goes⟩ := allowed_view_is_the_moves_view allowed
       subst isView
       have storedForMove : world.records move.action.recordType move.target = some row := by
         rw [← sameType]; exact stored
@@ -429,7 +428,7 @@ theorem waiting_record_one_step_on
           unfold Action.startsOnExisting
           rw [startsHere]
         refine ⟨_, ?_, move_keeps_waiting_or_arrives (answers.stays _ isAsked onExisting) startsHere
-          move.input move.context starts guardPasses waitingNow⟩
+          move.input move.context starts goes waitingNow⟩
         rw [written, sameType]
         exact writing_a_row_reads_back _ _ _ _
     · exact ⟨row, by rw [written, writing_a_row_leaves_the_others _ _ _ _ _ _ here]; exact stored,
@@ -479,11 +478,11 @@ theorem waiting_records_stay_armed
           simp only [step, attempted]
           exact List.mem_append_left _ isQueued
         | false =>
-          obtain ⟨before, starts, isView, guardPasses⟩ := allowed_view_is_the_moves_view allowed
+          obtain ⟨before, starts, isView, goes⟩ := allowed_view_is_the_moves_view allowed
           subst isView
           have notStarted := move_cannot_start_waiting
             (answers.cannotStart _ (attempted_action_is_asked_about attempted sameType) arms)
-            move.input move.context starts guardPasses fun storedIsBefore => by
+            move.input move.context starts goes fun storedIsBefore => by
               cases waitingBefore : isWaiting whenever eventually before with
               | false => rfl
               | true =>
