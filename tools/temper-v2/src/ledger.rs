@@ -669,7 +669,8 @@ impl History {
         let mut reds = reds.filter(|red| red.scenario == name && self.seen_failing(red) && passes_now(red.seed));
         reds.find_map(|red| {
             let before = red.commit != green && is_ancestor(&self.root, &red.commit, green);
-            let same = before && self.same_scenario(name, file, &red.commit, green) && self.same_file(file, &red.commit, tip);
+            let same =
+                before && self.same_scenario(name, file, &red.commit, green) && self.same_file(file, &red.commit, tip);
             (same && self.code_changed(&red.commit, green)).then(|| red.commit.clone())
         })
     }

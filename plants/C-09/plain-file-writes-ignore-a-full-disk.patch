@@ -1,14 +1,14 @@
 check: full_disk_stays_full_through_a_restart
-why: A full disk refuses SQLite and lets plain file writes through.
+why: A full disk stops SQLite, but plain file writes go on as if it had room.
 
 diff --git a/vendor/temperd/crates/dst/src/disk.rs b/vendor/temperd/crates/dst/src/disk.rs
-index 44d6866..9609628 100644
+index 40e89a6..71a3190 100644
 --- a/vendor/temperd/crates/dst/src/disk.rs
 +++ b/vendor/temperd/crates/dst/src/disk.rs
-@@ -11,7 +11,8 @@ impl LocalFiles for SimFiles {
-         self.0.read(path)
-     }
-     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+@@ -14,7 +14,8 @@ impl LocalFiles for SimFiles {
+         if !self.0.spend_write() {
+             return Err("the disk failed".to_owned());
+         }
 -        self.0.write_if_room(path, bytes)
 +        self.0.write(path, bytes);
 +        Ok(())

@@ -1,166 +1,107 @@
 //! `temper-v2 gate --watch`: the whole `check` on main's tip, one run at a time, in a checkout of its own
-//! whose build output stays between runs. A row counts only at a green gate. On a red one, this names the
-//! push that broke it, says so in a line starting `GATE RED`, and the line stays stopped until what
-//! failed passes on main: `push` reads the same state.
+//! whose build output stays between runs. A row counts only at a green gate. A red one names the push
+//! that broke it in a line starting `GATE RED`, and the line stays stopped until what failed passes
+//! on main: `push` reads the same state.
 
 use std::env;
 use std::fs;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{
-    CheckRun, Record, Result, STOP_AT_RED, clean_env, git, git_opt, git_paths, main_tip, now, read_record, repo_root,
+    CheckRun, Record, Result, STOP_AT_RED, clean_env, git, git_paths, main_tip, now, read_record, repo_root,
     run_checks, state_dir, write_record,
 };
 
 /// How often to look at main when there is nothing new on it.
 const LOOK_SECS: u64 = 15;
-/// The tool's tree this watcher was built from. A push that changes the tool restarts it, as the tool
-/// of the tip it watches.
-const BUILT_FROM: &str = "TEMPER_V2_GATE_TOOL";
-const TOOL: &str = "tools/temper-v2";
+/// The tool's tree this watcher runs as. A push that changes it restarts the watcher as the tip's tool.
+const RUNS_AS: &str = "TEMPER_V2_GATE_TOOL";
 
-/// What failed, as far as it can be run alone.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Failed {
-    Script(String),
-    Scenario(String, u64),
-    Plant(String),
+/// What failed, as what runs it alone: a script, or a command of this tool.
+fn what_failed(run: &CheckRun) -> Vec<String> {
+    let plain = |words: &[&str]| words.iter().map(|word| word.to_string()).collect();
+    for line in run.said.lines() {
+        let words: Vec<&str> = line.split(' ').collect();
+        match words[..] {
+            [scenario, "seed", seed, ..]
+                if [" FAILED: ", " CRASHED", " NOT DETERMINISTIC"]
+                    .iter()
+                    .any(|said| line.contains(said)) =>
+            {
+                return plain(&["dst", scenario, "--seed", seed, "--twice"]);
+            }
+            [plant, "missed" | "error", "by", ..] => return plain(&["plant", plant.trim_end_matches(':')]),
+            _ => {}
+        }
+    }
+    vec![format!("checks/{}", run.name)]
 }
 
-impl Failed {
-    /// The first thing this check says failed. A check that names nothing is itself what failed.
-    fn from_run(run: &CheckRun) -> Failed {
-        for line in run.said.lines() {
-            let words: Vec<&str> = line.split(' ').collect();
-            match words[..] {
-                [scenario, "seed", seed, ..]
-                    if line.contains(" FAILED: ") || line.contains(" CRASHED") || line.contains(" NOT DETERMINISTIC") =>
-                {
-                    if let Ok(seed) = seed.parse() {
-                        return Failed::Scenario(scenario.to_string(), seed);
-                    }
-                }
-                [plant, "missed" | "error", "by", ..] => {
-                    return Failed::Plant(plant.trim_end_matches(':').to_string());
-                }
-                _ => {}
-            }
+/// Does what failed pass in this tree? What this tree has not got yet passes.
+pub fn passes(item: &[String], tree: &Path) -> Result<bool> {
+    let mut command = match item.first().map(|word| tree.join(word)) {
+        Some(script) if item.len() == 1 && script.exists() => Command::new(script),
+        Some(_) if item.len() == 1 => return Ok(true),
+        _ => {
+            let mut tool = Command::new("cargo");
+            tool.args(["run", "-q", "--locked", "-p", "temper-v2", "--"]).args(item);
+            tool
         }
-        Failed::Script(run.name.clone())
-    }
-
-    fn name(&self) -> String {
-        match self {
-            Failed::Script(name) | Failed::Plant(name) => name.clone(),
-            Failed::Scenario(name, seed) => format!("{name} seed {seed}"),
-        }
-    }
-
-    /// Whether it passes in this tree. A plant or a scenario this tree has not got yet passes.
-    pub fn passes(&self, tree: &Path) -> Result<bool> {
-        let tool = |args: &[&str]| -> Result<bool> {
-            let mut command = Command::new("cargo");
-            clean_env(&mut command)
-                .args(["run", "-q", "--locked", "-p", "temper-v2", "--"])
-                .args(args)
-                .current_dir(tree);
-            let out = command.output().map_err(|e| e.to_string())?;
-            let said = String::from_utf8_lossy(&out.stderr);
-            Ok(out.status.success() || said.contains("does not list the scenario"))
-        };
-        match self {
-            Failed::Script(name) => {
-                let script = tree.join("checks").join(name);
-                if !script.exists() {
-                    return Ok(true);
-                }
-                let mut command = Command::new(script);
-                clean_env(&mut command).current_dir(tree);
-                Ok(command.output().map_err(|e| e.to_string())?.status.success())
-            }
-            Failed::Scenario(name, seed) => tool(&["dst", name, "--seed", &seed.to_string(), "--twice"]),
-            Failed::Plant(key) => tool(&["plant", key]),
-        }
-    }
+    };
+    let out = clean_env(&mut command)
+        .current_dir(tree)
+        .output()
+        .map_err(|e| e.to_string())?;
+    Ok(out.status.success() || String::from_utf8_lossy(&out.stderr).contains("does not list the scenario"))
 }
 
-/// The line stopped: what failed, and the push that broke it.
+/// The line stopped: what failed, the push that broke it, and what a fix must touch.
 pub struct Red {
     pub at: String,
     pub check: String,
-    pub failed: Failed,
+    pub item: Vec<String>,
     pub culprit: String,
     pub subject: String,
-    /// What the breaking push changed, and what failed lives in: a fix touches one of these.
     pub area: Vec<String>,
 }
 
 impl Red {
-    fn path(state: &Path) -> PathBuf {
-        state.join("gate-red")
-    }
-
     pub fn read(state: &Path) -> Option<Red> {
-        let text = fs::read_to_string(Red::path(state)).ok()?;
-        let mut lines = text.lines();
-        let mut next = || lines.next().map(str::to_string);
-        let (at, check, kind, name, seed, culprit, subject) =
-            (next()?, next()?, next()?, next()?, next()?, next()?, next()?);
-        let failed = match kind.as_str() {
-            "scenario" => Failed::Scenario(name, seed.parse().ok()?),
-            "plant" => Failed::Plant(name),
-            _ => Failed::Script(name),
-        };
+        let text = fs::read_to_string(state.join("gate-red")).ok()?;
+        let mut lines = text.lines().map(str::to_string);
         Some(Red {
-            at,
-            check,
-            failed,
-            culprit,
-            subject,
-            area: lines.map(str::to_string).collect(),
+            at: lines.next()?,
+            check: lines.next()?,
+            item: lines.next()?.split(' ').map(str::to_string).collect(),
+            culprit: lines.next()?,
+            subject: lines.next()?,
+            area: lines.collect(),
         })
     }
 
     fn write(&self, state: &Path) -> Result<()> {
-        let (kind, name, seed) = match &self.failed {
-            Failed::Script(name) => ("script", name.clone(), 0),
-            Failed::Scenario(name, seed) => ("scenario", name.clone(), *seed),
-            Failed::Plant(key) => ("plant", key.clone(), 0),
-        };
+        let (item, area) = (self.item.join(" "), self.area.join("\n"));
         let text = format!(
-            "{}\n{}\n{kind}\n{name}\n{seed}\n{}\n{}\n{}\n",
-            self.at,
-            self.check,
-            self.culprit,
-            self.subject,
-            self.area.join("\n")
+            "{}\n{}\n{item}\n{}\n{}\n{area}\n",
+            self.at, self.check, self.culprit, self.subject
         );
-        fs::write(Red::path(state), text).map_err(|e| e.to_string())
+        fs::write(state.join("gate-red"), text).map_err(|e| e.to_string())
     }
 
     pub fn line(&self) -> String {
         format!(
-            "GATE RED at {}: {} {} failed, broken by {} \"{}\"",
-            short(&self.at),
+            "GATE RED at {}: {} failed in {}, broken by {} \"{}\"",
+            &self.at[..12],
+            self.item.join(" "),
             self.check,
-            self.failed.name(),
-            short(&self.culprit),
+            &self.culprit[..12],
             self.subject
         )
     }
-
-    /// A fix touches a file the breaking push changed, or what failed.
-    pub fn is_touched_by(&self, changed: &[String]) -> bool {
-        changed.iter().any(|path| self.area.contains(path))
-    }
-}
-
-fn short(commit: &str) -> &str {
-    commit.get(..12).unwrap_or(commit)
 }
 
 fn gate_record(state: &Path, commit: &str) -> Option<Record> {
@@ -169,91 +110,85 @@ fn gate_record(state: &Path, commit: &str) -> Option<Record> {
 
 /// The last commit on main's line of pushes with a green gate.
 pub fn last_green(root: &Path, state: &Path, main: &str) -> Option<String> {
-    if main.is_empty() {
-        return None;
-    }
     let line = git(root, &["rev-list", "--first-parent", main]).ok()?;
-    let found = line.lines().find(|commit| gate_record(state, commit).is_some_and(|r| r.ok));
-    found.map(str::to_string)
-}
-
-/// The push that broke what failed: the first on main's line after the last green one with it failing.
-fn culprit(tree: &Path, green: Option<&str>, tip: &str, failed: &Failed) -> Result<String> {
-    let Some(green) = green else {
-        return Ok(tip.to_string());
-    };
-    let range = format!("{green}..{tip}");
-    let line: Vec<String> = git(tree, &["rev-list", "--first-parent", "--reverse", &range])?
+    let found = line
         .lines()
-        .map(str::to_string)
-        .collect();
-    // The first one failing lies in (low, high], and the tip is known to fail.
-    let (mut low, mut high) = (0, line.len());
-    while low + 1 < high {
-        let middle = usize::midpoint(low, high);
-        checkout(tree, &line[middle - 1])?;
-        if failed.passes(tree)? {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    line.get(high - 1).cloned().ok_or_else(|| "nothing between the green gate and the tip".to_string())
+        .find(|commit| gate_record(state, commit).is_some_and(|r| r.ok));
+    found.map(str::to_string)
 }
 
 fn checkout(tree: &Path, commit: &str) -> Result<()> {
     git(tree, &["reset", "--quiet", "--hard"])?;
     git(tree, &["clean", "--quiet", "-fdx", "-e", "/target"])?;
-    git(tree, &["checkout", "--quiet", "--detach", commit])?;
-    Ok(())
+    git(tree, &["checkout", "--quiet", "--detach", commit]).map(|_| ())
 }
 
-/// One run of the whole check, at this commit.
+/// The first push after the last green gate that fails this. The tip is known to.
+fn culprit(tree: &Path, green: Option<&str>, tip: &str, item: &[String]) -> Result<String> {
+    let Some(green) = green else { return Ok(tip.to_string()) };
+    let range = format!("{green}..{tip}");
+    let pushes = git(tree, &["rev-list", "--first-parent", "--reverse", &range])?;
+    let pushes: Vec<&str> = pushes.lines().collect();
+    let (mut low, mut high) = (0, pushes.len());
+    while low + 1 < high {
+        let middle = low.midpoint(high);
+        checkout(tree, pushes[middle - 1])?;
+        if passes(item, tree)? {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    Ok(pushes.get(high.wrapping_sub(1)).map_or(tip, |push| *push).to_string())
+}
+
+/// One run of the whole check at this commit.
 fn one_run(root: &Path, tree: &Path, state: &Path, tip: &str) -> Result<()> {
     let start = Instant::now();
     checkout(tree, tip)?;
-    // While the line is stopped, what stopped it goes first.
-    if let Some(red) = &Red::read(state) {
-        if !red.failed.passes(tree)? {
-            println!("{} (still, at {})", red.line(), short(tip));
+    if let Some(red) = Red::read(state) {
+        if !passes(&red.item, tree)? {
+            println!("{} (still, at {})", red.line(), &tip[..12]);
             return Ok(());
         }
-        fs::remove_file(Red::path(state)).ok();
-        println!("the line is open again: {} passes at {}", red.failed.name(), short(tip));
+        fs::remove_file(state.join("gate-red")).ok();
+        println!(
+            "the line is open again: {} passes at {}",
+            red.item.join(" "),
+            &tip[..12]
+        );
     }
     let runs = run_checks(tree, true)?;
+    let checks = runs.iter().map(|r| (r.name.clone(), r.ok, r.secs)).collect();
     let ok = runs.iter().all(|run| run.ok);
-    let secs = start.elapsed().as_secs();
+    let (commit, time, gate) = (tip.to_string(), now(), true);
     write_record(
         state,
         tip,
         &Record {
-            commit: tip.to_string(),
-            time: now(),
+            commit,
+            time,
             ok,
-            gate: true,
-            checks: runs.iter().map(|r| (r.name.clone(), r.ok, r.secs)).collect(),
+            gate,
+            checks,
         },
     )?;
-    if ok {
-        println!("GATE GREEN at {} in {secs}s", short(tip));
+    let secs = start.elapsed().as_secs();
+    let Some(failing) = runs.iter().find(|run| !run.ok) else {
+        println!("GATE GREEN at {} in {secs}s", &tip[..12]);
         return Ok(());
-    }
-    let failing = runs.iter().find(|run| !run.ok).ok_or("a red run with nothing red")?;
-    let failed = Failed::from_run(failing);
-    let green = last_green(root, state, tip);
-    let culprit = culprit(tree, green.as_deref(), tip, &failed)?;
-    let subject = git(tree, &["log", "-1", "--format=%s", &culprit])?;
-    let parent = git_opt(tree, &["rev-parse", "--verify", "--quiet", &format!("{culprit}^")]);
-    let mut area = match parent {
-        Some(parent) => git_paths(tree, &["diff", "--name-only", "--no-renames", &parent, &culprit])?,
-        None => Vec::new(),
     };
-    area.extend(checked_file(tree, tip, &failed));
+    let item = what_failed(failing);
+    let culprit = culprit(tree, last_green(root, state, tip).as_deref(), tip, &item)?;
+    let parent = format!("{culprit}^");
+    let mut area = git_paths(tree, &["diff", "--name-only", "--no-renames", &parent, &culprit]).unwrap_or_default();
+    area.extend(failed_files(tree, tip, &item));
+    let subject = git(tree, &["log", "-1", "--format=%s", &culprit])?;
+    let (at, check) = (tip.to_string(), failing.name.clone());
     let red = Red {
-        at: tip.to_string(),
-        check: failing.name.clone(),
-        failed,
+        at,
+        check,
+        item,
         culprit,
         subject,
         area,
@@ -263,24 +198,24 @@ fn one_run(root: &Path, tree: &Path, state: &Path, tip: &str) -> Result<()> {
     Ok(())
 }
 
-/// The file of what failed, on this commit.
-fn checked_file(tree: &Path, tip: &str, failed: &Failed) -> Vec<String> {
-    match failed {
-        Failed::Script(name) => vec![format!("checks/{name}")],
-        Failed::Plant(key) => vec![format!("plants/{key}.patch")],
-        Failed::Scenario(name, _) => {
+/// The file of what failed, as far as its name says.
+fn failed_files(tree: &Path, tip: &str, item: &[String]) -> Vec<String> {
+    match item.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["dst", name, ..] => {
             let found = git_paths(tree, &["grep", "--name-only", "-F", name, tip, "--", "scenarios"]);
-            let prefix = format!("{tip}:");
-            let file_of = |path: &String| path.strip_prefix(&prefix).unwrap_or(path).to_string();
+            let file_of = |path: &String| path.split_once(':').map_or(path.as_str(), |(_, file)| file).to_string();
             found.unwrap_or_default().iter().map(file_of).collect()
         }
+        ["plant", key] => vec![format!("plants/{key}.patch")],
+        [script] => vec![script.to_string()],
+        _ => vec![],
     }
 }
 
-/// The tool of the tip takes over from the one that is running, when they differ.
-fn restart_if_stale(tree: &Path, tip: &str) -> Result<()> {
-    let tool_at_tip = git(tree, &["rev-parse", &format!("{tip}:{TOOL}")])?;
-    if env::var(BUILT_FROM).is_ok_and(|built| built == tool_at_tip) {
+/// Become the tip's tool, if that is not what is running.
+fn run_as_the_tip(tree: &Path, tip: &str) -> Result<()> {
+    let tool = git(tree, &["rev-parse", &format!("{tip}:tools/temper-v2")])?;
+    if env::var(RUNS_AS).is_ok_and(|running| running == tool) {
         return Ok(());
     }
     checkout(tree, tip)?;
@@ -289,17 +224,17 @@ fn restart_if_stale(tree: &Path, tip: &str) -> Result<()> {
         .args(["build", "-q", "--locked", "-p", "temper-v2"])
         .current_dir(tree);
     if !build.status().map_err(|e| e.to_string())?.success() {
-        // A tool that doesn't build is for the run to find.
-        return Ok(());
+        return Ok(()); // A tool that does not build is for the run to find.
     }
-    println!("the tool changed: restarting as the tool of {}", short(tip));
-    let error = Command::new(tree.join("target/debug/temper-v2"))
+    println!("gate: running as the tool of {}", &tip[..12]);
+    let binary = tree.join("target/debug/temper-v2");
+    let mut watcher = Command::new(binary);
+    watcher
         .args(["gate", "--watch"])
-        .env(BUILT_FROM, &tool_at_tip)
+        .env(RUNS_AS, &tool)
         .env(STOP_AT_RED, "1")
-        .current_dir(tree)
-        .exec();
-    Err(format!("restarting the gate: {error}"))
+        .current_dir(tree);
+    Err(format!("restarting the gate: {}", watcher.exec()))
 }
 
 pub fn gate_cmd(args: &[String]) -> Result<bool> {
@@ -310,20 +245,38 @@ pub fn gate_cmd(args: &[String]) -> Result<bool> {
     let state = state_dir(&root)?;
     let tree = state.join("gate-tree");
     if !tree.exists() {
-        let path = tree.to_string_lossy().to_string();
-        git(&root, &["worktree", "add", "--quiet", "--detach", &path, "HEAD"])?;
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                &tree.to_string_lossy(),
+                "HEAD",
+            ],
+        )?;
     }
-    let mut last: Option<String> = None;
+    let mut last = None;
     loop {
-        git(&root, &["fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"]).ok();
+        git(
+            &root,
+            &[
+                "fetch",
+                "--quiet",
+                "origin",
+                "+refs/heads/main:refs/remotes/origin/main",
+            ],
+        )
+        .ok();
         let tip = main_tip(&root).ok_or("there is no main yet")?;
-        let done = gate_record(&state, &tip).is_some();
-        if last.as_deref() == Some(tip.as_str()) || (done && Red::read(&state).is_none()) {
+        let done = gate_record(&state, &tip).is_some() && Red::read(&state).is_none();
+        if done || last.as_ref() == Some(&tip) {
             thread::sleep(Duration::from_secs(LOOK_SECS));
             continue;
         }
-        restart_if_stale(&tree, &tip)?;
-        println!("gate: {} at {}", short(&tip), now());
+        run_as_the_tip(&tree, &tip)?;
+        println!("gate: {} starts at {}", &tip[..12], now());
         one_run(&root, &tree, &state, &tip)?;
         last = Some(tip);
     }

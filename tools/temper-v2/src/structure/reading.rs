@@ -17,7 +17,19 @@ pub mod json;
 pub mod source;
 
 use json::Json;
-use source::{Scan, scan, source_files};
+use source::{Scan, source_files};
+
+/// A file's tokens with no literal among them: these rules read the code around a literal, and
+/// `string_literals` reads the literal.
+pub fn scan(text: &str) -> Scan {
+    let is_literal = |token: &String| {
+        let unprefixed = token.trim_start_matches(['b', 'c', 'r']);
+        unprefixed.starts_with(['"', '\'', '#'])
+    };
+    let mut scanned = source::scan(text);
+    scanned.tokens.retain(|token| !is_literal(token));
+    scanned
+}
 
 pub type Result<T> = std::result::Result<T, String>;
 

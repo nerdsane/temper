@@ -1,29 +1,30 @@
-//! `temper-v2 push`: from any checkout, a fast check on what the commits touch, main merged in, and
-//! main moved, here and on GitHub, trying again if main moved first. What the fast check leaves out runs
-//! on main's tip in `gate --watch`.
+//! `temper-v2 push`: from any checkout, a fast check on what the commits touch, main merged in, and main
+//! moved, here and on GitHub, trying again if main moved first. What the fast check leaves out runs on
+//! main's tip, in `gate --watch`.
 //!
-//! A commit on main's first-parent line is one push, so the gate can name the push that broke it, and a
-//! red commit stays an ancestor of its green.
+//! A commit on main's first-parent line is one push, so the gate can name the push that broke it, and
+//! a red commit stays an ancestor of its green. Sesh's words stay in that commit's message.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
+use std::process::Stdio;
 use std::time::Instant;
 
-use crate::gate::Red;
-use crate::ledger::{Decl, Tree, decls, only_adds_lines};
+use crate::gate::{Red, passes};
+use crate::ledger::{Tree, decls, only_adds_lines};
 use crate::{
-    PROTECTED_IF_CHANGED, Result, cargo, check_scripts, git, git_opt, git_paths, is_ancestor, is_protected, now,
-    plant, repo_root, run_boxed, run_in_box, state_dir, structure, systemd_scopes_work, tree_is_commit,
+    PROTECTED_IF_CHANGED, Result, cargo, check_scripts, determinism, dst, git, git_opt, git_paths, is_ancestor,
+    is_build_setting, is_protected, plant, repo_root, run_boxed, run_in_box, state_dir, structure, systemd_scopes_work,
+    tree_is_commit,
 };
 
 /// How often main may move under one push before it says so and stops.
 const TRIES: usize = 5;
 /// Each seed is run twice, on so many seeds, for what the commits touch. The gate runs them all.
 const FEW_SEEDS: &str = "3";
-/// Checks a push does not run as they stand: it builds and lints what it touches itself, and the
-/// rest take too long for a push and run on main.
-const NOT_IN_A_PUSH: [&str; 7] = [
+/// Checks a push does not run as they stand: it builds and lints what it touches itself, and the rest
+/// take too long for a push.
+const AT_THE_GATE: [&str; 7] = [
     "10-build",
     "20-lint",
     "47-determinism",
@@ -32,58 +33,18 @@ const NOT_IN_A_PUSH: [&str; 7] = [
     "71-trace-check-canaries",
     "72-trace-check-against-the-model",
 ];
-const SCENARIOS: &str = "temper-scenarios";
 /// Lines added to these only list something new.
-const LISTS: [&str; 2] = ["/mod.rs", "crates/temper-scenarios/src/main.rs"];
-
-pub struct Pushed {
-    pub commit: String,
-    pub time: u64,
-    pub secs: u64,
-    pub approved: String,
-}
-
-/// The pushes on record here, oldest first.
-pub fn recent(state: &Path) -> Vec<Pushed> {
-    let text = fs::read_to_string(state.join("pushes")).unwrap_or_default();
-    let parse = |line: &str| {
-        let mut words = line.splitn(4, ' ');
-        Some(Pushed {
-            commit: words.next()?.to_string(),
-            time: words.next()?.parse().ok()?,
-            secs: words.next()?.parse().ok()?,
-            approved: words.next().unwrap_or_default().to_string(),
-        })
-    };
-    text.lines().filter_map(parse).collect()
-}
-
-fn remember(state: &Path, pushed: &Pushed) -> Result<()> {
-    use std::io::Write;
-    let line = format!(
-        "{} {} {} {}\n",
-        pushed.commit,
-        pushed.time,
-        pushed.secs,
-        pushed.approved.replace(['\n', '\r'], " ")
-    );
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(state.join("pushes"))
-        .map_err(|e| e.to_string())?;
-    file.write_all(line.as_bytes()).map_err(|e| e.to_string())
-}
+const LISTS: [&str; 3] = ["/RED.md", "/mod.rs", "crates/temper-scenarios/src/main.rs"];
 
 /// What in this change could loosen what judges, and so needs Sesh's words. Adding a check, a scenario,
-/// a plant or a model needs none, and neither does a line that lists one, or one added to a `RED.md`.
+/// a plant or a model needs none, and neither does a line that lists one.
 fn protected_changes(dir: &Path, from: &str, to: &str) -> Result<Vec<String>> {
     let mut hits = Vec::new();
     let range = format!("{from}..{to}");
     for change in git_paths(dir, &["diff", "--name-status", "--no-renames", &range])?.chunks(2) {
         let [status, path] = change else { continue };
         let guarded = PROTECTED_IF_CHANGED.iter().any(|p| path.starts_with(p));
-        let lists = path.ends_with("/RED.md") || LISTS.iter().any(|list| path.ends_with(list));
+        let lists = LISTS.iter().any(|list| path.ends_with(list));
         let free = status == "A" || (status == "M" && lists && only_adds_lines(dir, path, from, to));
         if is_protected(path) || (guarded && !free) {
             hits.push(format!("{status} {path:?}"));
@@ -96,8 +57,8 @@ fn protected_changes(dir: &Path, from: &str, to: &str) -> Result<Vec<String>> {
     Ok(hits)
 }
 
-/// Each package from outside the tree in a `Cargo.lock`, with its version and source, so a swap of
-/// one crate for another and a version bump both show.
+/// Each package from outside the tree in a `Cargo.lock`, with its version and source, so a swap of one
+/// crate for another and a version bump both show.
 fn external_set(lock: &str) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
     for package in lock.split("[[package]]") {
@@ -109,150 +70,98 @@ fn external_set(lock: &str) -> BTreeSet<String> {
     set
 }
 
-/// Fetches main from GitHub, and returns where it stands there.
-fn fetch_main(root: &Path) -> Result<String> {
-    git(root, &["fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"])?;
-    git(root, &["rev-parse", "refs/remotes/origin/main"])
-}
-
-/// Main as a first-parent line of pushes: a single commit on main goes as it is, and anything else
-/// as a commit on main with the same tree, whose other parent is what was checked.
-fn push_commit(root: &Path, main: &str, head: &str) -> Result<String> {
-    let first_parent = git_opt(root, &["rev-parse", "--verify", "--quiet", &format!("{head}^")]);
-    if first_parent.as_deref() == Some(main) {
-        return Ok(head.to_string());
-    }
-    let subject = git(root, &["log", "-1", "--format=%s", head])?;
-    let message = format!("{subject}\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>");
-    let tree = format!("{head}^{{tree}}");
-    git(root, &["commit-tree", &tree, "-p", main, "-p", head, "-m", &message])
-}
-
 /// Move main here too. A checkout that has it out follows, unless someone is working in it.
 fn follow_here(root: &Path, top: &str) {
     let listing = git(root, &["worktree", "list", "--porcelain"]).unwrap_or_default();
-    let mut path = None;
-    for line in listing.lines() {
-        if let Some(at) = line.strip_prefix("worktree ") {
-            path = Some(at.to_string());
-        } else if line == "branch refs/heads/main"
-            && let Some(at) = &path
-        {
-            if git(Path::new(at), &["merge", "--quiet", "--ff-only", top]).is_err() {
-                println!("note: {at} has main out and could not follow it to {}", &top[..12]);
-            }
-            return;
-        }
+    let holders = listing
+        .split("\n\n")
+        .filter(|tree| tree.contains("branch refs/heads/main"));
+    let holder = holders
+        .into_iter()
+        .find_map(|tree| tree.lines().next()?.strip_prefix("worktree "));
+    let Some(holder) = holder else {
+        git(root, &["update-ref", "refs/heads/main", top]).ok();
+        return;
+    };
+    if git(Path::new(holder), &["merge", "--quiet", "--ff-only", top]).is_err() {
+        println!("note: {holder} has main out and could not follow it to {}", &top[..12]);
     }
-    git(root, &["update-ref", "refs/heads/main", top]).ok();
 }
 
-fn run_cargo(root: &Path, what: &str, args: &[&str]) -> Result<bool> {
+fn run_cargo(root: &Path, args: &[&str]) -> Result<bool> {
     let start = Instant::now();
-    let out = cargo()
-        .args(args)
-        .current_dir(root)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("cargo {what}: {e}"))?;
-    println!("  {what} ({:.1}s)", start.elapsed().as_secs_f64());
+    let mut command = cargo();
+    let out = command.args(args).current_dir(root).stdin(Stdio::null()).output();
+    let out = out.map_err(|e| format!("cargo: {e}"))?;
+    println!("  {} ({:.1}s)", args[0], start.elapsed().as_secs_f64());
     if !out.status.success() {
-        println!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        println!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
     Ok(out.status.success())
 }
 
-/// The crates under these paths, by what cargo says of the workspace. A change to anything that all
-/// crates build from reaches them all.
-fn touched_crates(root: &Path, changed: &[String]) -> Result<(BTreeSet<String>, bool)> {
+/// The workspace's crates under these paths. A change to what all crates build from reaches them all.
+fn touched_crates(root: &Path, changed: &[String]) -> Result<BTreeSet<String>> {
     let (members, _) = structure::members(root)?;
-    let everything = changed
-        .iter()
-        .any(|path| path == "Cargo.toml" || path == "Cargo.lock" || path.starts_with("vendor/") || crate::is_build_setting(path));
+    let is_shared =
+        |p: &String| p == "Cargo.toml" || p == "Cargo.lock" || p.starts_with("vendor/") || is_build_setting(p);
+    let shared = changed.iter().any(is_shared);
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let mut crates = BTreeSet::new();
-    for member in &members {
-        let inside = |path: &String| root.join(path).starts_with(&member.dir);
-        if everything || changed.iter().any(inside) {
-            crates.insert(member.name.clone());
-        }
-    }
-    Ok((crates, everything))
+    let inside =
+        |member: &&structure::Member| shared || changed.iter().any(|path| root.join(path).starts_with(&member.dir));
+    Ok(members
+        .iter()
+        .filter(inside)
+        .map(|member| member.name.clone())
+        .collect())
 }
 
-/// Which scenarios these changes touch. A scenario's own file touches it. A file of theirs that speaks
-/// for none is shared with those beside it. Code the scenarios binary links touches them all.
+/// Which scenarios these changes touch. A scenario's own file touches it, a file of theirs that speaks
+/// for none is shared with those beside it, and code the scenarios binary links touches them all.
 fn touched_scenarios(root: &Path, changed: &[String], crates: &BTreeSet<String>) -> Result<Vec<String>> {
-    let tree = Tree::Work;
-    let all: Vec<Decl> = decls(root, &tree);
+    let all = decls(root, &Tree::Work);
     let scenarios = all.iter().filter(|decl| decl.file.starts_with("scenarios/"));
-    let scenarios: Vec<&Decl> = scenarios.collect();
-    let linked = structure::linked_by(root, SCENARIOS)?;
-    let names = |pick: &dyn Fn(&Decl) -> bool| -> Vec<String> {
-        let picked = scenarios.iter().filter(|decl| pick(decl));
-        let set: BTreeSet<String> = picked.map(|decl| decl.check.clone()).collect();
-        set.into_iter().collect()
-    };
-    if crates.iter().any(|name| linked.contains(name)) {
-        return Ok(names(&|_| true));
-    }
+    let linked = structure::linked_by(root, "temper-scenarios")?;
+    let reaches_all = crates.iter().any(|name| linked.contains(name));
     let beside = |path: &str| Path::new(path).parent().map(Path::to_path_buf);
-    let rust = changed.iter().filter(|path| path.starts_with("scenarios/") && path.ends_with(".rs"));
-    let mut own = BTreeSet::new();
-    let mut shared = BTreeSet::new();
-    for path in rust {
-        if root.join(path).exists() && scenarios.iter().any(|decl| decl.file == *path) {
-            own.insert(path.clone());
-        } else {
-            shared.extend(beside(path));
-        }
-    }
-    let is_touched = |decl: &Decl| own.contains(&decl.file) || beside(&decl.file).is_some_and(|dir| shared.contains(&dir));
-    Ok(names(&is_touched))
-}
-
-/// A plant is touched when its own patch changed, or when its check is a scenario whose own file did.
-fn touched_plants(root: &Path, changed: &[String]) -> Vec<String> {
-    let tree = Tree::Work;
-    let own: BTreeSet<String> = decls(root, &tree)
-        .into_iter()
-        .filter(|decl| changed.contains(&decl.file))
-        .map(|decl| decl.check)
+    let declares = |path: &String| all.iter().any(|decl| decl.file == *path);
+    let in_scenarios = |path: &&String| path.starts_with("scenarios/") && path.ends_with(".rs");
+    let shared: Vec<_> = changed
+        .iter()
+        .filter(in_scenarios)
+        .filter(|p| !declares(p))
+        .filter_map(|p| beside(p))
         .collect();
-    let plants = plant::load(root, &tree);
-    let touched = plants.iter().filter(|p| changed.contains(&p.file) || own.contains(&p.check));
-    touched.map(|p| format!("{}/{}", p.id, p.name)).collect()
-}
-
-/// The patches of plants and canaries are bugs in code that moves, and one that stops applying fails
-/// the gate. Which would be a nasty surprise an hour from now, when asking git takes no time.
-fn patches_that_no_longer_apply(root: &Path) -> Result<Vec<String>> {
-    let mut stale = Vec::new();
-    for dir in ["plants", "guard-canaries"] {
-        for patch in git_paths(root, &["ls-files", "--", dir])? {
-            if patch.ends_with(".patch") && git(root, &["apply", "--check", "--whitespace=nowarn", &patch]).is_err() {
-                stale.push(patch);
-            }
-        }
-    }
-    Ok(stale)
+    let touched =
+        |file: &String| reaches_all || changed.contains(file) || beside(file).is_some_and(|dir| shared.contains(&dir));
+    let names: BTreeSet<String> = scenarios
+        .filter(|decl| touched(&decl.file))
+        .map(|decl| decl.check.clone())
+        .collect();
+    Ok(names.into_iter().collect())
 }
 
 /// The fast check, on this checkout as it stands.
 fn fast_check(root: &Path, changed: &[String], red: Option<&Red>) -> Result<bool> {
-    let (crates, everything) = touched_crates(root, changed)?;
-    let mut ok = run_cargo(root, "fmt", &["fmt", "--all", "--check"])?;
+    // The tree judges itself here, so nothing in it runs until cargo says no code of ours runs as it builds.
+    let found = structure::build_time_code(root)?;
+    if !found.is_empty() {
+        println!("{}", found.join("\n"));
+        return Ok(false);
+    }
+    let crates = touched_crates(root, changed)?;
+    let mut ok = run_cargo(root, &["fmt", "--all", "--check"])?;
     if !crates.is_empty() {
         let mut clippy = vec!["clippy", "--all-targets", "--locked"];
-        if everything {
-            clippy.push("--workspace");
-        } else {
-            clippy.extend(crates.iter().flat_map(|name| ["-p", name.as_str()]));
-        }
+        clippy.extend(crates.iter().flat_map(|name| ["-p", name.as_str()]));
         clippy.extend(["--", "-D", "warnings"]);
-        ok &= run_cargo(root, "clippy", &clippy)?;
+        ok &= run_cargo(root, &clippy)?;
     }
-    ok &= run_cargo(root, "build", &["build", "--workspace", "--all-targets", "--locked"])?;
+    ok &= run_cargo(root, &["build", "--workspace", "--all-targets", "--locked"])?;
     if !ok {
         return Ok(false);
     }
@@ -260,24 +169,32 @@ fn fast_check(root: &Path, changed: &[String], red: Option<&Red>) -> Result<bool
     let boxed = systemd_scopes_work();
     for script in check_scripts(root)? {
         let name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
-        if NOT_IN_A_PUSH.contains(&name.as_str()) {
-            continue;
-        }
-        let start = Instant::now();
-        let out = run_boxed(root, &script, boxed).map_err(|e| format!("{name}: {e}"))?;
-        println!("  {name} ({:.1}s)", start.elapsed().as_secs_f64());
-        if !out.status.success() {
-            println!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            ok = false;
+        if !AT_THE_GATE.contains(&name.as_str()) {
+            let start = Instant::now();
+            let out = run_boxed(root, &script, boxed).map_err(|e| format!("{name}: {e}"))?;
+            println!("  {name} ({:.1}s)", start.elapsed().as_secs_f64());
+            if !out.status.success() {
+                println!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                ok = false;
+            }
         }
     }
     let start = Instant::now();
-    ok &= crate::determinism::lint_touched(root, &crates)?;
+    ok &= determinism::lint_touched(root, &crates)?;
     println!("  determinism ({:.1}s)", start.elapsed().as_secs_f64());
-    let stale = patches_that_no_longer_apply(root)?;
-    for patch in &stale {
-        println!("  {patch} no longer applies. Move it to the code, as the same bug");
-        ok = false;
+    // One that stopped applying would stop the gate an hour from now, and asking git takes no time.
+    for dir in ["plants", "guard-canaries"] {
+        let patches = git_paths(root, &["ls-files", "--", dir])?;
+        for patch in patches.iter().filter(|p| p.ends_with(".patch")) {
+            if git(root, &["apply", "--check", "--whitespace=nowarn", patch]).is_err() {
+                println!("  {patch} no longer applies. Move it to the code, as the same bug");
+                ok = false;
+            }
+        }
     }
     if !ok {
         return Ok(false);
@@ -286,32 +203,38 @@ fn fast_check(root: &Path, changed: &[String], red: Option<&Red>) -> Result<bool
     let start = Instant::now();
     let scenarios = touched_scenarios(root, changed, &crates)?;
     if !scenarios.is_empty() {
-        let args: Vec<String> = [&scenarios.join(","), "--seeds", FEW_SEEDS, "--twice"].map(str::to_string).to_vec();
-        let passed = crate::dst::dst_cmd(&args);
-        println!("  {} scenarios ({:.1}s)", scenarios.len(), start.elapsed().as_secs_f64());
-        if !passed? {
-            println!("a scenario is red. Red stays on your side: commit it, then the code, and push both together");
+        let args = [&scenarios.join(","), "--seeds", FEW_SEEDS, "--twice"].map(str::to_string);
+        let passed = dst::dst_cmd(&args)?;
+        println!(
+            "  {} scenarios ({:.1}s)",
+            scenarios.len(),
+            start.elapsed().as_secs_f64()
+        );
+        if !passed {
+            println!("a scenario is red. Red stays here: commit it, then the code, and push them together");
             return Ok(false);
         }
     }
-    for key in touched_plants(root, changed) {
-        ok &= plant::plant_cmd(std::slice::from_ref(&key))?;
+    let plants = plant::load(root, &Tree::Work);
+    let own = decls(root, &Tree::Work)
+        .into_iter()
+        .filter(|decl| changed.contains(&decl.file));
+    let own: BTreeSet<String> = own.map(|decl| decl.check).collect();
+    for touched in plants
+        .iter()
+        .filter(|p| changed.contains(&p.file) || own.contains(&p.check))
+    {
+        ok &= plant::plant_cmd(&[format!("{}/{}", touched.id, touched.name)])?;
     }
-    if let Some(red) = red {
-        ok &= red.failed.passes(root)?;
-    }
-    Ok(ok)
+    Ok(ok && red.map_or(Ok(true), |red| passes(&red.item, root))?)
 }
 
 pub fn push_cmd(args: &[String]) -> Result<bool> {
-    let mut approved = String::new();
-    let mut flags = args.iter();
-    while let Some(arg) = flags.next() {
-        match arg.as_str() {
-            "--approved" => approved = flags.next().cloned().ok_or("--approved needs Sesh's words")?,
-            other => return Err(format!("push: unknown flag {other}")),
-        }
-    }
+    let approved = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => String::new(),
+        ["--approved", words] => words.to_string(),
+        _ => return Err("usage: temper-v2 push [--approved <Sesh's words, and where>]".to_string()),
+    };
     run_in_box()?;
     let start = Instant::now();
     let root = repo_root()?;
@@ -321,7 +244,16 @@ pub fn push_cmd(args: &[String]) -> Result<bool> {
     }
     let mut checked = false;
     for _ in 0..TRIES {
-        let main = fetch_main(&root)?;
+        git(
+            &root,
+            &[
+                "fetch",
+                "--quiet",
+                "origin",
+                "+refs/heads/main:refs/remotes/origin/main",
+            ],
+        )?;
+        let main = git(&root, &["rev-parse", "refs/remotes/origin/main"])?;
         if git(&root, &["merge", "--quiet", "--no-edit", &main]).is_err() {
             git(&root, &["merge", "--abort"]).ok();
             println!("main does not merge in here: merge it yourself, and push again");
@@ -329,26 +261,29 @@ pub fn push_cmd(args: &[String]) -> Result<bool> {
         }
         let head = git(&root, &["rev-parse", "HEAD"])?;
         if is_ancestor(&root, &head, &main) {
-            println!("nothing to push: this checkout has nothing main does not");
+            println!("nothing to push: main has all this checkout has");
             return Ok(true);
         }
         if !checked {
-            let range = format!("{main}..{head}");
-            let changed = git_paths(&root, &["diff", "--name-only", "--no-renames", &range])?;
+            let changed = git_paths(
+                &root,
+                &["diff", "--name-only", "--no-renames", &format!("{main}..{head}")],
+            )?;
             let protected = protected_changes(&root, &main, &head)?;
-            if !protected.is_empty() {
-                println!("protected changes:\n  {}", protected.join("\n  "));
-                if approved.trim().is_empty() {
-                    println!("these need Sesh's words: push again with --approved \"<Sesh's words, and where>\"");
-                    return Ok(false);
-                }
-                println!("approved: {approved}");
+            if !protected.is_empty() && approved.trim().is_empty() {
+                println!("these need Sesh's words: push again with --approved \"<Sesh's words, and where>\"");
+                println!("  {}", protected.join("\n  "));
+                return Ok(false);
             }
             let red = Red::read(&state);
-            if let Some(red) = &red
-                && !red.is_touched_by(&changed)
+            if let Some(red) = red
+                .as_ref()
+                .filter(|red| !changed.iter().any(|path| red.area.contains(path)))
             {
-                println!("the line is stopped, and this push touches nothing of what stopped it:\n  {}", red.line());
+                println!(
+                    "the line is stopped, and this push touches nothing of what stopped it:\n  {}",
+                    red.line()
+                );
                 println!("  a fix touches a file the breaking push changed or what failed, and makes it pass");
                 return Ok(false);
             }
@@ -358,29 +293,35 @@ pub fn push_cmd(args: &[String]) -> Result<bool> {
                 return Ok(false);
             }
             checked = true;
-        } else if !run_cargo(&root, "build", &["build", "--workspace", "--all-targets", "--locked"])? {
+        } else if !run_cargo(&root, &["build", "--workspace", "--all-targets", "--locked"])? {
             println!("main moved, and with it merged in this no longer builds: not pushed");
             return Ok(false);
         }
         if !tree_is_commit(&root)? || git(&root, &["rev-parse", "HEAD"])? != head {
             return Err("the checkout changed while it was checked".to_string());
         }
-        let top = push_commit(&root, &main, &head)?;
+        // A single commit on main with no words to keep goes as it is. Anything else is one commit on main
+        // with the same tree, whose other parent is what was checked.
+        let single =
+            git_opt(&root, &["rev-parse", "--verify", "--quiet", &format!("{head}^")]).as_deref() == Some(&main);
+        let top = if single && approved.is_empty() {
+            head
+        } else {
+            let subject = git(&root, &["log", "-1", "--format=%s", &head])?;
+            let words = if approved.is_empty() {
+                String::new()
+            } else {
+                format!("\n\nApproved: {approved}")
+            };
+            let message = format!("{subject}{words}\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>");
+            let tree = format!("{head}^{{tree}}");
+            git(&root, &["commit-tree", &tree, "-p", &main, "-p", &head, "-m", &message])?
+        };
         match git(&root, &["push", "--quiet", "origin", &format!("{top}:refs/heads/main")]) {
             Ok(_) => {
                 git(&root, &["merge", "--quiet", "--ff-only", &top])?;
                 follow_here(&root, &top);
-                let secs = start.elapsed().as_secs();
-                remember(
-                    &state,
-                    &Pushed {
-                        commit: top.clone(),
-                        time: now(),
-                        secs,
-                        approved,
-                    },
-                )?;
-                println!("pushed {} to main in {secs}s", &top[..12]);
+                println!("pushed {} to main in {}s", &top[..12], start.elapsed().as_secs());
                 return Ok(true);
             }
             Err(error) if error.contains("rejected") || error.contains("fetch first") => {

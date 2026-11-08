@@ -17,11 +17,7 @@ const ACTORS_EACH: usize = 1;
 
 pub fn run(seed: u64) -> Ending {
     let options = Options {
-        faults: vec![
-            FaultKind::NodeLost,
-            FaultKind::CrashRestart,
-            FaultKind::StalledHolder,
-        ],
+        faults: vec![FaultKind::NodeLost, FaultKind::CrashRestart, FaultKind::StalledHolder],
         rates: vec![
             (FaultKind::NodeLost, 20),
             (FaultKind::CrashRestart, 20),

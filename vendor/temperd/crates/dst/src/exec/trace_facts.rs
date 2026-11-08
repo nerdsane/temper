@@ -17,8 +17,15 @@ impl<A: Actor> Cluster<A> {
     /// This work's commit has just gone through. A disk that refused it leaves what the last commit left.
     #[must_use]
     pub fn commit_went_through(&self, node: u64, work: u64) -> bool {
-        let reports = self.nodes.get(&node).and_then(|h| h.exec.reports.get(&work));
-        reports.is_some_and(|reports| reports.iter().any(|done| matches!(done, Done::Committed { .. })))
+        let reports = self
+            .nodes
+            .get(&node)
+            .and_then(|h| h.exec.reports.get(&work));
+        reports.is_some_and(|reports| {
+            reports
+                .iter()
+                .any(|done| matches!(done, Done::Committed { .. }))
+        })
     }
     /// The timer a run has just taken, in its own transaction.
     #[must_use]

@@ -1,17 +1,28 @@
 check: partition_holds_through_a_restart
-why: A wake goes to its holder straight across a partition.
+why: A wake goes to a node straight across a partition.
 
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
-index e0c6980..fa687c5 100644
+index 21e384c..bc50391 100644
 --- a/crates/temper-sim/src/lib.rs
 +++ b/crates/temper-sim/src/lib.rs
-@@ -930,7 +930,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
-             let from = self.wake_from.get(&(actor.clone(), entry.clone()));
-             let cut = |n: &u64| {
-                 let partition = self.partition.as_ref();
--                from.is_some_and(|from| partition.is_some_and(|p| p.cuts(*from, *n)))
-+                let _ = n;
-+                from.is_some_and(|from| partition.is_some_and(|p| p.cuts(*from, *from)))
-             };
-             let takes: Vec<u64> = admitting.iter().copied().filter(|n| !cut(n)).collect();
-             if takes.is_empty() && !admitting.is_empty() {
+@@ -1279,11 +1279,15 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+             let (actor, entry) = (actor.clone(), entry.clone());
+             match origin {
+                 Some(node) if self.cluster.paused(*node) => {}
+-                Some(node) => steps.push(Step::DeliverWake {
+-                    node: *node,
+-                    actor,
+-                    entry,
+-                }),
++                Some(node) => {
++                    let cut = self.partition.as_ref();
++                    let across = self.up().into_iter().find(|n| cut.is_some_and(|cut| cut.cuts(*node, *n)));
++                    steps.push(Step::DeliverWake {
++                        node: across.unwrap_or(*node),
++                        actor,
++                        entry,
++                    });
++                }
+                 None => steps.push(Step::LoseWake { actor, entry }),
+             }
+         }

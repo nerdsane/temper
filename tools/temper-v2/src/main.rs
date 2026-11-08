@@ -594,28 +594,14 @@ fn status_cmd(args: &[String]) -> Result<bool> {
     let green = gate::last_green(&root, &state, &main);
     let promises = ledger::compute(&root, &state, green.as_deref().unwrap_or_default())?;
     let red = gate::Red::read(&state);
-    let pushes = push::recent(&state);
     if json {
         let or_null = |value: &Option<String>| value.as_deref().map_or("null".to_string(), quote);
-        let items: Vec<String> = pushes
-            .iter()
-            .map(|p| {
-                format!(
-                    "{{\"commit\":{},\"time\":{},\"secs\":{},\"approved\":{}}}",
-                    quote(&p.commit),
-                    p.time,
-                    p.secs,
-                    quote(&p.approved)
-                )
-            })
-            .collect();
         println!(
-            "{{\"main\":{},\"sync\":{},\"gate\":{{\"green\":{},\"red\":{}}},\"pushes\":[{}],{}}}",
+            "{{\"main\":{},\"sync\":{},\"gate\":{{\"green\":{},\"red\":{}}},{}}}",
             quote(&main),
             quote(sync),
             or_null(&green),
             or_null(&red.as_ref().map(gate::Red::line)),
-            items.join(","),
             promises.json()
         );
         return Ok(true);
@@ -641,13 +627,9 @@ fn status_cmd(args: &[String]) -> Result<bool> {
         println!("  gate {} {verdict}, {secs:.0}s", &r.commit[..12]);
     }
     println!("recent pushes:");
-    for p in pushes.iter().rev().take(10) {
-        let approved = if p.approved.is_empty() {
-            String::new()
-        } else {
-            format!(" (approved: {})", p.approved)
-        };
-        println!("  {} in {}s{approved}", &p.commit[..12], p.secs);
-    }
+    println!(
+        "{}",
+        git(&root, &["log", "--first-parent", "-10", "--format=  %h %s", &main])?
+    );
     Ok(true)
 }

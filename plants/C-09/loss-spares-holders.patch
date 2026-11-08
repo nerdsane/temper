@@ -2,18 +2,18 @@ check: node_lost_with_its_disk_restores_from_the_bucket
 why: Only nodes holding no actors are ever lost with their disks.
 
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
-index e0c6980..e07f2aa 100644
+index 21e384c..eb99f77 100644
 --- a/crates/temper-sim/src/lib.rs
 +++ b/crates/temper-sim/src/lib.rs
-@@ -1112,7 +1112,10 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
-                     .map(|(id, ..)| Step::Corrupt(id))
-                     .collect()
+@@ -1371,7 +1371,10 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+                 stallable.into_iter().filter(holds).map(Step::Pause).collect()
              }
--            FaultKind::NodeLostWithDisk => up.into_iter().map(Step::LoseDisk).collect(),
-+            FaultKind::NodeLostWithDisk => {
+             FaultKind::Takeover => self.creep_steps(&up),
+-            FaultKind::NodeLost => up.into_iter().map(Step::LoseNode).collect(),
++            FaultKind::NodeLost => {
 +                let empty = |n: &u64| self.cluster.engine(*n).is_some_and(|e| e.execution().actors().next().is_none());
-+                up.into_iter().filter(empty).map(Step::LoseDisk).collect()
++                up.into_iter().filter(empty).map(Step::LoseNode).collect()
 +            }
-             // No step of its own: from here on the roll's moves are offered.
-             FaultKind::RollingUpgrade => {
-                 self.begin_roll();
+             // No step of its own: from here on some steps are just not offered.
+             FaultKind::Partition => {
+                 if !self.sustained_off() {

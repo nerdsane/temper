@@ -16,8 +16,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
 use crate::ledger::{Tree, decls, red_seeds};
@@ -375,12 +375,20 @@ fn run_seed(bench: &Bench, scenario: &str, seed: u64, twice: bool) -> Run {
 fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &str, clean_tree: bool) -> Vec<DstLine> {
     let range = run.first..run.first.saturating_add(run.count);
     let also_of = |scenario: &str| -> BTreeSet<u64> {
-        let reds = run.reds.iter().filter(|(name, seed)| name == scenario && !range.contains(seed));
+        let reds = run
+            .reds
+            .iter()
+            .filter(|(name, seed)| name == scenario && !range.contains(seed));
         reds.map(|(_, seed)| *seed).collect()
     };
     let mut work = Vec::new();
     for scenario in scenarios {
-        work.extend(range.clone().chain(also_of(scenario)).map(|seed| (scenario.as_str(), seed)));
+        work.extend(
+            range
+                .clone()
+                .chain(also_of(scenario))
+                .map(|seed| (scenario.as_str(), seed)),
+        );
     }
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
@@ -393,7 +401,10 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
                         return;
                     }
                     let one = run_seed(bench, scenario, seed, run.twice);
-                    stop.fetch_or(run.stop_at_red && !matches!(one.outcome, Outcome::Pass), Ordering::Relaxed);
+                    stop.fetch_or(
+                        run.stop_at_red && !matches!(one.outcome, Outcome::Pass),
+                        Ordering::Relaxed,
+                    );
                     if let Ok(mut done) = done.lock() {
                         done.push((scenario, seed, one));
                     }

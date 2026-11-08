@@ -15,9 +15,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::dst::DstLine;
 use crate::ledger::Tree;
 use crate::source::is_plain_name;
-use crate::dst::DstLine;
 use crate::{
     IN_BOX, IN_PLANT, Result, STOP_AT_RED, Worktree, clean_env, git, git_paths, is_build_setting, now, repo_root,
     run_in_box, state_dir, structure, toml, tree_hash,
