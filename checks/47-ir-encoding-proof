@@ -751,6 +751,13 @@ pub mod encoding_theorems {
     {
     }
 
+    /// An id is parsed by its rule: what the rule takes parses, as it came, and nothing else does.
+    fn an_id_is_parsed_by_its_rule(text: &[u8]) {
+        let parsed = OpaqueId::parse_bytes(text);
+        assert(parsed is Ok <==> is_id_text(text@));
+        assert(parsed matches Ok(id) ==> id@ == text@ && id.is_value(0));
+    }
+
     /// What parses is a value, and a name holds no separator.
     fn a_parsed_name_is_a_value(text: &[u8])
         requires is_name_text(text@),

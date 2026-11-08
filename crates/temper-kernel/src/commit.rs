@@ -1128,11 +1128,11 @@ const PLATFORM: &str = "platform";
 /// the text of the id they act on. Bytes that are no request at all are for the decoders to refuse.
 fn names_an_invalid_id(request: &[u8]) -> bool {
     let mut reader = Reader::over(request);
-    let id = reader
+    let text = reader
         .byte()
         .and_then(|_| reader.name())
         .and_then(|_| reader.read::<Text>());
-    matches!(id, Ok(id) if OpaqueId::parse(id.as_str()).is_err())
+    matches!(text, Ok(text) if OpaqueId::parse(text.as_str()).is_err())
 }
 
 impl ActorMachine for MoveMachine {

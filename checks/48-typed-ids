@@ -144,8 +144,9 @@ const TEXT_TYPES: [&str; 3] = ["String", "str", "Text"];
 const VALUE_TYPE_ENDS: [&str; 4] = ["Value", "Val", "Vals", "Datum"];
 /// A trait's associated types, which name no identifier however they read.
 const ASSOCIATED_TYPES: [&str; 5] = ["Target", "Output", "Item", "Error", "Owned"];
-/// A sum of plain values that is no value of the IR: what a proof states, and a solver's term.
-const NOT_IR_VALUES: [&str; 2] = ["Bound", "Node"];
+/// A sum of plain values that is no value of the IR: what a proof states, a solver's term, and what the skin knows
+/// of a value it is lowering, which no one but the lowering reads.
+const NOT_IR_VALUES: [&str; 3] = ["Bound", "Node", "Shape"];
 /// What hands out an identifier's text.
 const TEXT_EXITS: [&str; 2] = ["as_str", "to_string"];
 /// What a binding is called when it holds an id.
@@ -164,9 +165,46 @@ const HOLDS_NO_TEXT: [&str; 5] = [
     "crates/temper-kernel/src/",
 ];
 /// Text still held in a field, each by file and field, and why. A new one fails.
-const STILL_TEXT_FIELDS: [(&str, &str); 0] = [];
-/// Words of `IDENTIFIER_WORDS` still text in a file's fields and parameters, each with why.
-const STILL_TEXT_WORDS: [(&str, &str); 0] = [];
+const STILL_TEXT_FIELDS: [(&str, &str); 16] = [
+    // The rule of a name is proved over this text.
+    ("crates/temper-ir/src/values.rs", "Name.Name"),
+    // The keys a caller sent, before the schema has read them.
+    ("crates/temper-ir/src/schema.rs", "InputRefusal.key"),
+    ("crates/temper-kernel/src/commit.rs", "MoveRequest.input"),
+    // Scenarios on main give these as text, and a typed one comes with the unit that owns each.
+    ("crates/temper-kernel/src/commit.rs", "MoveRequest.key"),
+    ("crates/temper-kernel/src/commit.rs", "CommitKey.CommitKey"),
+    ("crates/temper-kernel/src/commit.rs", "CommitRecord.bundle"),
+    ("crates/temper-kernel/src/commit.rs", "Serving.bundle"),
+    ("crates/temper-kernel/src/commit.rs", "PlatformPosition.log"),
+    ("crates/temper-kernel/src/outcome.rs", "Receipt.actor"),
+    ("crates/temper-kernel/src/outcome.rs", "Reflects.actor"),
+    // What an error says, and what the seam's own calls take: no value of the IR.
+    ("crates/temper-kernel/src/commit.rs", "RefusedFor.why"),
+    ("crates/temper-kernel/src/lib.rs", "MachineError.MachineError"),
+    ("crates/temper-kernel/src/lib.rs", "DueTimer.name"),
+    // The text a key's own type parses and prints, and the rules' names as a verdict record writes them.
+    ("crates/temper-kernel/src/keys.rs", "KeyId.scope"),
+    ("crates/temper-kernel/src/keys.rs", "ObjectStep.object"),
+    ("crates/temper-kernel/src/admitted.rs", "Standing.rejected_rules"),
+];
+/// Words of `IDENTIFIER_WORDS` still text in a file's fields and parameters, as those fields above say. A new file
+/// or a new word fails.
+const STILL_TEXT_WORDS: [(&str, &str); 12] = [
+    ("crates/temper-admission/src/bin/temper_admission.rs", "bundle"),
+    ("crates/temper-admission/src/gate.rs", "bundle"),
+    ("crates/temper-ir/src/verdict_record.rs", "bundle"),
+    ("crates/temper-kernel/src/admitted.rs", "bundle"),
+    ("crates/temper-kernel/src/commit.rs", "bundle"),
+    ("crates/temper-kernel/src/commit.rs", "key"),
+    ("crates/temper-kernel/src/outcome.rs", "actor"),
+    ("crates/temper-ir/src/schema.rs", "key"),
+    // A spec's own input key and a type's, as the skin reads them from the source's text.
+    ("crates/temper-quint/src/lower_app.rs", "key"),
+    ("crates/temper-quint/src/types.rs", "key"),
+    ("crates/temper-kernel/src/keys.rs", "key"),
+    ("crates/temper-kernel/src/seal.rs", "key"),
+];
 /// What only `ids.rs` may declare: its two types, and the second identity an action must not have.
 const DECLARED_ONCE: [&str; 3] = ["ActionName", "ActionId", "KernelEvent"];
 /// Joining calls and operators with a separator as their argument, written with no spaces.
@@ -248,6 +286,161 @@ const MUST_COMPILE: &str = "let _ = ActionName::parse(text.as_bytes()); let _ = 
     let _ = event == KernelEvent::Deleted; \
     let _ = OpaqueId::parse(text); \
     let _ = temper_ir::encoding::value_to_ir_bytes(&name, temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION), temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION));";
+/// What must hold of the real machine on an invalid id.
+const RUNS_THE_MACHINE: &str = r#"
+use temper_ir::encoding::write_bytes;
+use temper_ir::kinds::App;
+use temper_ir::kinds::policy::Policy;
+use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::values::{Name, OpaqueId};
+use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving};
+use temper_kernel::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
+use temper_kernel::{ActorMachine, MachineError, Row, Txn};
+use temper_step::TransitionTable;
+
+/// A store that remembers being asked.
+#[derive(Default)]
+struct Store {
+    asked: bool,
+}
+
+impl Txn for Store {
+    fn now(&self) -> u64 {
+        0
+    }
+    fn epoch(&self) -> u64 {
+        0
+    }
+    fn get(&mut self, _key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        self.asked = true;
+        Ok(None)
+    }
+    fn put(&mut self, _key: &[u8], _value: &[u8]) -> Result<(), MachineError> {
+        self.asked = true;
+        Ok(())
+    }
+    fn delete(&mut self, _key: &[u8]) -> Result<(), MachineError> {
+        self.asked = true;
+        Ok(())
+    }
+    fn list(&mut self, _prefix: &[u8], _start: &[u8], _most: usize) -> Result<Vec<Row>, MachineError> {
+        self.asked = true;
+        Ok(Vec::new())
+    }
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {
+        self.asked = true;
+    }
+    fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
+        self.asked = true;
+        Ok(())
+    }
+    fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
+        self.asked = true;
+        Ok(())
+    }
+}
+
+fn app() -> App {
+    App {
+        records: Vec::new(),
+        actions: Vec::new(),
+        rules: Vec::new(),
+        timers: Vec::new(),
+        imports: Vec::new(),
+        doors: Vec::new(),
+        module_contracts: Vec::new(),
+        converters: Vec::new(),
+        policy: Policy::default(),
+        limits: Vec::new(),
+    }
+}
+
+/// These bytes, with the form of `old` at `from` swapped for the form of `new`.
+fn with_id(bytes: &[u8], from: usize, old: &str, new: &[u8]) -> Vec<u8> {
+    let mut out = bytes[..from].to_vec();
+    write_bytes(new, &mut out);
+    out.extend_from_slice(&bytes[from + 8 + old.len()..]);
+    out
+}
+
+fn main() {
+    let name = |text: &str| Name::parse(text).expect("a plain name parses");
+    let id = OpaqueId::parse("ok").expect("a plain id parses");
+    let principal = Principal::verified(CallerKind::Person, id.clone(), None);
+    let writes = MoveRequest {
+        action: name("Open"),
+        record: id.clone(),
+        input: Vec::new(),
+        principal: principal.clone(),
+        key: "key".to_string(),
+        trace_context: Vec::new(),
+        platform_positions: Vec::new(),
+    }
+    .to_bytes()
+    .expect("a request has a form");
+    let reads = ReadRequest {
+        record: name("Open"),
+        id,
+        principal,
+    }
+    .to_bytes()
+    .expect("a read has a form");
+    // A kind's byte, then a name of four bytes with its count, and then the id.
+    let at = 1 + 8 + "Open".len();
+    let mut machine = MoveMachine::new(
+        TransitionTable::new(app()),
+        Serving {
+            bundle: "bundle".to_string(),
+            control_position: 0,
+        },
+    );
+    let mut failed = false;
+    let too_long = "x".repeat(1025);
+    for invalid in [&b""[..], &b"a\x07b"[..], &b"a\xc2\x80"[..], too_long.as_bytes()] {
+        let mut store = Store::default();
+        match machine.handle(&with_id(&writes, at, "ok", invalid), &mut store).map(|reply| MoveReply::from_bytes(&reply)) {
+            Ok(Ok(MoveReply::Refused { reason: RefusedFor::InvalidId })) => {}
+            Ok(other) => {
+                println!("a move naming the invalid id {invalid:?} is answered {other:?}, and not refused for it");
+                failed = true;
+            }
+            Err(why) => {
+                println!("a move naming the invalid id {invalid:?} fails the machine, which is an outage: {why:?}");
+                failed = true;
+            }
+        }
+        if store.asked {
+            println!("a move naming the invalid id {invalid:?} asked the store");
+            failed = true;
+        }
+        let mut store = Store::default();
+        match machine.handle(&with_id(&reads, at, "ok", invalid), &mut store) {
+            Ok(reply) => {
+                if !matches!(read_outcome("actor", CallEnded::Replied(&reply)), ReadOutcome::Absent { .. }) {
+                    println!("a read of the invalid id {invalid:?} does not read as absent");
+                    failed = true;
+                }
+            }
+            Err(why) => {
+                println!("a read of the invalid id {invalid:?} fails the machine, which is an outage: {why:?}");
+                failed = true;
+            }
+        }
+        if store.asked {
+            println!("a read of the invalid id {invalid:?} asked the store");
+            failed = true;
+        }
+    }
+    // And the store is asked once the id is one, so the above is about the id.
+    let mut store = Store::default();
+    let on_a_valid_id = machine.handle(&reads, &mut store);
+    if on_a_valid_id.is_err() || !store.asked {
+        println!("a read of a valid id did not reach the store: {on_a_valid_id:?}");
+        failed = true;
+    }
+    std::process::exit(i32::from(failed));
+}
+"#;
 /// What must hold when it runs.
 const RUNS: &str = r#"
 use temper_ir::encoding::{Canonical, from_ir_bytes, value_to_ir_bytes, write_bytes};
@@ -700,14 +893,14 @@ fn kinds_naming_actions(tokens: &[String]) -> Vec<String> {
         let held = type_after_colon(tokens, i + 1);
         if !held.iter().any(|part| ACTION_TYPES.contains(part)) {
             found.push(format!(
-                "{token} names an action and holds {}: a kind that names an action holds an ActionName",
+                "{token} names an action and holds {}: a kind that names an action holds its Name",
                 held.join(" ")
             ));
         }
     }
     for w in tokens.windows(5) {
-        if w[0] == "struct" && w[1] == "ActionRef" && w[2] == "(" && !(w[3] == "pub" && w[4] == "ActionName") {
-            found.push("ActionRef holds some other name: a kind that names an action holds an ActionName".to_string());
+        if w[0] == "struct" && w[1] == "ActionRef" && w[2] == "(" && !(w[3] == "pub" && w[4] == "Name") {
+            found.push("ActionRef holds some other type: a kind that names an action holds its Name".to_string());
         }
     }
     found
@@ -765,7 +958,7 @@ fn ids_by_hand(tokens: &[String]) -> Vec<String> {
     found
 }
 
-/// A function outside the encoding with bytes in its signature and two variants of `Value` in its body, which is
+/// A function outside the encoding with bytes in its signature and three variants of `Value` in its body, which is
 /// a second form of a value (S-IR-03, S-IR-05): `put_value` with its letter tags, or the reader of it.
 fn second_forms_of_a_value(tokens: &[String]) -> Vec<String> {
     let mut found = Vec::new();
@@ -791,7 +984,8 @@ fn second_forms_of_a_value(tokens: &[String]) -> Vec<String> {
             .filter(|w| w[0] == "Value" && w[1] == "::" && VALUE_VARIANTS.contains(&w[2].as_str()))
             .map(|w| w[2].as_str())
             .collect();
-        if variants.len() >= 2 {
+        // A row wraps a field as a record or a time to write it. Three kinds is taking a value apart.
+        if variants.len() >= 3 {
             found.push(format!(
                 "fn {name} holds bytes and takes a Value apart ({} of its variants): a value has one form, by its own encoder",
                 variants.len()
@@ -984,7 +1178,7 @@ fn splits_like_v1(tokens: &[String], compact: &str) -> Vec<String> {
     for word in FROM_THE_END {
         let call = format!(".{word}(");
         let of_lines = |at: usize| {
-            let given = arguments(compact, at + call.len() - 1);
+            let given = arguments(compact, at + call.len() - 1).trim_start_matches('(');
             given.starts_with("\"\\n") || given.starts_with("'\\n")
         };
         let reads_a_name = compact.match_indices(&call).any(|(at, _)| !of_lines(at));
@@ -1139,7 +1333,7 @@ fn against_the_real_crate(root: &Path, built: &Path) -> Result<Vec<String>> {
         let text = format!("{KINDS_HEAD}{body}\n}}\nfn main() {{}}\n");
         let compiled = compile(&text, "--emit=metadata", &probe)?;
         if !compiled.status.success() {
-            broken.push(format!("{place} holds some other name: a kind that names an action holds an ActionName"));
+            broken.push(format!("{place} holds some other type: a kind that names an action holds its Name"));
         }
     }
     for (what, body, error) in MUST_NOT_COMPILE {
@@ -1151,6 +1345,71 @@ fn against_the_real_crate(root: &Path, built: &Path) -> Result<Vec<String>> {
         } else if !stderr.contains(error) {
             broken.push(format!(
                 "{what} is refused for another reason than {error}, so this can't say why: {body}: {stderr}"
+            ));
+        }
+    }
+
+    let machine = built.join("machine");
+    let step = built.join("libtemper_step.rlib");
+    let kernel = built.join("libtemper_kernel.rlib");
+    let (step_text, kernel_text) = (step.display().to_string(), kernel.display().to_string());
+    let step_extern = format!("temper_step={step_text}");
+    let kernel_extern = format!("temper_kernel={kernel_text}");
+    let dependencies = format!("dependency={}", built.display());
+    let lib = rustc(
+        root,
+        &[
+            "--crate-type", "rlib", "--crate-name", "temper_step", "--cap-lints", "allow", "--extern", &extern_arg,
+            "-L", &dependencies, "-o", &step_text, "crates/temper-step/src/lib.rs",
+        ],
+    )?;
+    if !lib.status.success() {
+        return Err(format!("temper-step does not build: {}", String::from_utf8_lossy(&lib.stderr)));
+    }
+    let lib = rustc(
+        root,
+        &[
+            "--crate-type", "rlib", "--crate-name", "temper_kernel", "--cap-lints", "allow", "--extern", &extern_arg,
+            "--extern", &step_extern, "-L", &dependencies, "-o", &kernel_text, "crates/temper-kernel/src/lib.rs",
+        ],
+    )?;
+    if !lib.status.success() {
+        return Err(format!("temper-kernel does not build: {}", String::from_utf8_lossy(&lib.stderr)));
+    }
+    let machine_file = machine.with_extension("rs");
+    fs::write(&machine_file, RUNS_THE_MACHINE).map_err(|e| e.to_string())?;
+    let (machine_file, machine_text) = (machine_file.display().to_string(), machine.display().to_string());
+    let compiled = rustc(
+        root,
+        &[
+            "--error-format=short", "--cap-lints", "allow", "--emit=link", "--extern", &extern_arg, "--extern", &step_extern,
+            "--extern", &kernel_extern, "-L", &dependencies, "-o", &machine_text, &machine_file,
+        ],
+    )?;
+    if !compiled.status.success() {
+        return Err(format!(
+            "the run against the machine does not build: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        ));
+    }
+    let ran = Command::new(&machine)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("the run against the machine: {e}"))?;
+    match ran.status.code() {
+        Some(0) => {}
+        Some(1) => {
+            let said = String::from_utf8_lossy(&ran.stdout);
+            broken.extend(said.lines().map(str::to_string));
+            if said.is_empty() {
+                broken.push("the run against the machine failed and said nothing".to_string());
+            }
+        }
+        _ => {
+            return Err(format!(
+                "the run against the machine crashed: {}",
+                String::from_utf8_lossy(&ran.stderr)
             ));
         }
     }

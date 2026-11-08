@@ -467,11 +467,11 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
     whole.refused_at = Some("a verdict for every rule".to_string());
     whole.log_positions = vec![
         LogPosition {
-            actor: "account/1".to_string(),
+            actor: OpaqueId::parse("account/1").expect("a plain id parses"),
             position: 7,
         },
         LogPosition {
-            actor: "control".to_string(),
+            actor: OpaqueId::parse("control").expect("a plain id parses"),
             position: 12,
         },
     ];

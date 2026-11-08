@@ -55,12 +55,11 @@ pub fn record_text(record: &VerdictRecord) -> Result<String, JournalFailure> {
         line(&mut text, "rule", &format!("{} {}", rule.rule, rule.outcome.word()))?;
     }
     for read in &record.log_positions {
-        if read.actor.contains(' ') {
-            return Err(JournalFailure::NotOneWord {
-                value: read.actor.clone(),
-            });
+        let actor = read.actor.to_string();
+        if actor.contains(' ') {
+            return Err(JournalFailure::NotOneWord { value: actor });
         }
-        line(&mut text, "log-position", &format!("{} {}", read.actor, read.position))?;
+        line(&mut text, "log-position", &format!("{actor} {}", read.position))?;
     }
     let basis = &record.basis;
     for tool in &basis.pinned_tools {

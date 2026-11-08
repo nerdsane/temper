@@ -10,6 +10,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION};
+use crate::values::OpaqueId;
 
 /// The versions a verdict is keyed by, beside the bundle's hash. A pinned solver is not one: a solver only
 /// proposes and a stored proof still stands, so the solver set goes in the basis (S-EVOLVE-12).
@@ -126,7 +127,7 @@ pub struct PinnedTool {
 /// One actor's log, and the position of it the evolution check read (S-VERIFY-07).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogPosition {
-    pub actor: String,
+    pub actor: OpaqueId,
     pub position: u64,
 }
 
@@ -136,7 +137,7 @@ impl LogPosition {
     fn read(value: &str) -> Option<LogPosition> {
         let (actor, position) = value.split_once(' ')?;
         Some(LogPosition {
-            actor: actor.to_string(),
+            actor: OpaqueId::parse(actor).ok()?,
             position: position.parse().ok()?,
         })
     }

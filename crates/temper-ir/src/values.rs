@@ -256,6 +256,36 @@ pub struct OpaqueId(Text);
 
 impl OpaqueId {
     //@ pub closed spec fn view(&self) -> Seq<u8> { self.0@ }
+
+    /// What `parse` reads, and the theorem says what it takes: exactly the text of an id, as it came.
+    pub fn parse_bytes(text: &[u8]) -> Result<Self, InputError>
+    //@ ensures
+    //@     result is Ok <==> is_id_text(text@),
+    //@     result matches Ok(id) ==> id@ == text@,
+    {
+        if !id_text(text) {
+            return Err(InputError::Malformed { reading: "an id" });
+        }
+        let mut utf8 = Vec::new();
+        let mut done: usize = 0;
+        while done < text.len()
+        //@ invariant
+        //@     done <= text@.len(),
+        //@     utf8@ == text@.take(done as int),
+        //@ decreases text@.len() - done,
+        {
+            match text.get(done) {
+                Some(byte) => utf8.push(*byte),
+                None => {}
+            }
+            //@ assert(utf8@ =~= text@.take(done + 1));
+            done = done.saturating_add(1);
+        }
+        //@ assert(utf8@ =~= text@);
+        let found = Self(Text { utf8 });
+        //@ assert(found@ == text@);
+        Ok(found)
+    }
 }
 
 impl Canonical for OpaqueId {
@@ -513,10 +543,7 @@ impl OpaqueId {
     /// The one way in from text: not empty, within `crate::limits::RECORD_ID`, and with no control character.
     /// Anything else is opaque and stays as it came, `café 日本語`, `customer:one/two` and `a'b` among it.
     pub fn parse(text: &str) -> Result<Self, InputError> {
-        if !id_text(text.as_bytes()) {
-            return Err(InputError::Malformed { reading: "an id" });
-        }
-        Ok(Self(Text::new(text)))
+        Self::parse_bytes(text.as_bytes())
     }
 
     /// A child's id (S-COMMIT-04): `<parent>.<own>`. Its own part holds no `.` and is not empty, so that no
