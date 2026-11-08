@@ -137,7 +137,7 @@ fn record(record_name: &str, statuses: &[&str], mut fields: Vec<Field>) -> Recor
         name: name(record_name),
         fields,
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: SortedMap::new(),
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: None,
@@ -252,17 +252,17 @@ fn whole_app() -> App {
             Field {
                 third_party: Some(ThirdParty {
                     owner: Some(name("owner")),
-                    destroyed_by: Some(name("Close")),
+                    destroyed_by: Some(action_named("Close")),
                 }),
-                initial: Some(Value::Text(String::new())),
+                initial: Some(Value::Text("".into())),
                 ..field("guest_phone", Type::Text)
             },
             Field {
                 short_lived: Some(ShortLived {
-                    destroyed_by: Some(name("Close")),
+                    destroyed_by: Some(action_named("Close")),
                     expires_after: Some(Milliseconds(60_000)),
                 }),
-                initial: Some(Value::Text(String::new())),
+                initial: Some(Value::Text("".into())),
                 ..field("access_code", Type::Text)
             },
         ],
@@ -797,15 +797,15 @@ fn close_follows(app: &mut App, follow_on: FollowOn) {
     the_action(app, "Close").follow_ons.push(follow_on);
 }
 
-fn intent_to(action_name: &str, input: BTreeMap<Name, Expr>) -> FollowOn {
+fn intent_to(action_name: &str, input: SortedMap<Name, Expr>) -> FollowOn {
     FollowOn::Intent {
-        action: name(action_name),
+        action: action_named(action_name),
         on: Target::This,
         input,
     }
 }
 
-fn arming(timer: Name, input: BTreeMap<Name, Expr>) -> FollowOn {
+fn arming(timer: Name, input: SortedMap<Name, Expr>) -> FollowOn {
     FollowOn::ArmTimer { timer, input }
 }
 
@@ -816,17 +816,17 @@ fn app_timer(app: &mut App, fires: &str) -> Name {
         name: timer.clone(),
         record: name("Order"),
         when: TimerWhen::Cron {
-            schedule: "0 2 * * *".to_string(),
-            zone: "UTC".to_string(),
+            schedule: "0 2 * * *".into(),
+            zone: "UTC".into(),
         },
-        fires: name(fires),
+        fires: action_named(fires),
     });
     timer
 }
 
 fn format_call() -> Expr {
     Expr::Format {
-        template: "{}".to_string(),
+        template: "{}".into(),
         values: Vec::new(),
     }
 }
@@ -1071,7 +1071,7 @@ fn record_breaks() -> Vec<Break> {
             change: |app| {
                 the_field(app, "Order", "guest_phone").third_party = Some(ThirdParty {
                     owner: None,
-                    destroyed_by: Some(name("Ghost")),
+                    destroyed_by: Some(action_named("Ghost")),
                 });
             },
             kind: Kind::Record,
@@ -1092,7 +1092,7 @@ fn record_breaks() -> Vec<Break> {
             what: "a short-lived value destroyed by another record's move",
             change: |app| {
                 the_field(app, "Order", "access_code").short_lived = Some(ShortLived {
-                    destroyed_by: Some(name("Greet")),
+                    destroyed_by: Some(action_named("Greet")),
                     expires_after: None,
                 });
             },
@@ -1618,12 +1618,12 @@ fn action_breaks() -> Vec<Break> {
                     name: name("other"),
                     record: name("Customer"),
                     when: TimerWhen::Cron {
-                        schedule: "0 2 * * *".to_string(),
-                        zone: "UTC".to_string(),
+                        schedule: "0 2 * * *".into(),
+                        zone: "UTC".into(),
                     },
-                    fires: name("Greet"),
+                    fires: action_named("Greet"),
                 });
-                close_follows(app, arming(name("other"), BTreeMap::new()));
+                close_follows(app, arming(name("other"), SortedMap::new()));
             },
             kind: Kind::Action,
             problem: Problem::OutsideItsActor(name("other")),
@@ -1936,7 +1936,7 @@ fn rule_breaks() -> Vec<Break> {
             what: "a rule that reads format's text copied against the order of the actions",
             change: |app| {
                 the_record(app, "Order").fields.push(Field {
-                    initial: Some(Value::Text(String::new())),
+                    initial: Some(Value::Text("".into())),
                     ..field("note", Type::Text)
                 });
                 // Each copy's action runs before the action that writes what it copies, so each pass
@@ -2531,7 +2531,7 @@ fn nestings(inner: &Expr) -> Vec<(&'static str, Expr)> {
         (
             "a format's later value",
             Expr::Format {
-                template: "{}".to_string(),
+                template: "{}".into(),
                 values: vec![filler(), inner.clone()],
             },
         ),
@@ -2589,7 +2589,7 @@ fn action_places() -> Vec<Place> {
     fn send(foreign_id: Option<Expr>, amount: Expr) -> FollowOn {
         FollowOn::ToOtherApp(AppMessage {
             alias: name("billing"),
-            action: name("Invoice"),
+            action: action_named("Invoice"),
             foreign_id,
             input: [(name("amount"), amount)].into(),
             paths: OutcomePaths::default(),
@@ -2597,7 +2597,7 @@ fn action_places() -> Vec<Place> {
     }
     fn message(to: Expr, note: Expr) -> FollowOn {
         FollowOn::Message {
-            action: name("Greet"),
+            action: action_named("Greet"),
             to,
             input: [(name("note"), note)].into(),
             paths: OutcomePaths::default(),
@@ -2638,12 +2638,12 @@ fn action_places() -> Vec<Place> {
             close_follows(
                 app,
                 FollowOn::Intent {
-                    action: name("Hold"),
+                    action: action_named("Hold"),
                     on: Target::Child {
                         record: name("Item"),
                         id: expr,
                     },
-                    input: BTreeMap::new(),
+                    input: SortedMap::new(),
                 },
             );
         }),

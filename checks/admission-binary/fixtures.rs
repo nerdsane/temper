@@ -15,7 +15,7 @@ use temper_admission::tool_lock::{LOCK, UsedBy, compare_at};
 use temper_check::checker::hash::sha256;
 use temper_check::checker::table::this_checker;
 use temper_io::{files_in, read_text, run_with_input};
-use temper_ir::encoding::to_ir_bytes;
+use temper_ir::encoding::bytes_to_ir_bytes;
 use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, CVC5_WORK, POLYNOMIAL_TERMS, RENAMINGS_PER_STATE, TERM_NODES, Z3_WORK};
 use temper_ir::verdict_record::{
     Basis, CALIBRATED_VALUES, LogPosition, PROOF_CHECKER_TABLE, PinnedTool, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey,
@@ -119,7 +119,7 @@ fn no_modes(built: &Path, findings: &mut Vec<String>) {
 fn hash_holds_the_ir_version(findings: &mut Vec<String>) {
     let bundles: [&[u8]; 3] = [b"", b"module fixture { }\n", &[0xff, 0x00, 0xfe]];
     for bundle in bundles {
-        let canonical = sha256(to_ir_bytes(&bundle.to_vec()).as_slice()).hex();
+        let canonical = sha256(bytes_to_ir_bytes(&bundle).as_slice()).hex();
         if bundle_hash(bundle) != canonical {
             findings.push(format!("the hash of {bundle:?} is not taken over its canonical form, with the IR version inside"));
         }

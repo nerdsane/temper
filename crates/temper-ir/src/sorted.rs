@@ -241,17 +241,6 @@ fn form_of<K: Canonical>(key: &K) -> Vec<u8> {
     form
 }
 
-/// A map's entries, in order.
-pub struct Entries<'a, K, V>(slice::Iter<'a, (K, V)>);
-
-impl<'a, K, V> Iterator for Entries<'a, K, V> {
-    type Item = (&'a K, &'a V);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.0.next().map(|entry| (&entry.0, &entry.1))
-    }
-}
-
 impl<K, V> SortedMap<K, V> {
     pub const fn new() -> Self {
         Self { entries: Vec::new() }
@@ -269,8 +258,8 @@ impl<K, V> SortedMap<K, V> {
         self.entries.clear();
     }
 
-    pub fn iter(&self) -> Entries<'_, K, V> {
-        Entries(self.entries.iter())
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries.iter().map(|entry| (&entry.0, &entry.1))
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &K> {
@@ -334,21 +323,12 @@ impl<K: Canonical + PartialEq, V, const N: usize> From<[(K, V); N]> for SortedMa
     }
 }
 
-impl<K, V> IntoIterator for SortedMap<K, V> {
-    type Item = (K, V);
-    type IntoIter = alloc::vec::IntoIter<(K, V)>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.entries.into_iter()
-    }
-}
-
 impl<'a, K, V> IntoIterator for &'a SortedMap<K, V> {
-    type Item = (&'a K, &'a V);
-    type IntoIter = Entries<'a, K, V>;
+    type Item = &'a (K, V);
+    type IntoIter = slice::Iter<'a, (K, V)>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.iter()
+        self.entries.iter()
     }
 }
 

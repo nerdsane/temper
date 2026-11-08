@@ -531,7 +531,7 @@ impl Value {
                 if values.len() != fields.len() {
                     return Ok(false);
                 }
-                for (name, field_type) in fields.iter() {
+                for (name, field_type) in fields {
                     let Some(value) = values.get(name) else {
                         return Ok(false);
                     };
@@ -567,7 +567,7 @@ impl Value {
                 let Value::Map(entries) = self else {
                     return Ok(false);
                 };
-                for (key, value) in entries.iter() {
+                for (key, value) in entries {
                     if !key.conforms_to(key_type, below.child())? || !value.conforms_to(value_type, below.child())? {
                         return Ok(false);
                     }
