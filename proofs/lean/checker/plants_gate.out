@@ -132,5 +132,7 @@ caught      basis-names-a-fixed-solver: the gate: FAIL counter_stays_in_bound: i
 caught      basis-keeps-one-kernel-fact: the gate: FAIL timer_rank_goes_down: its basis says it assumes [(DueTimerFiresOrGiveUpIsJournaled, Assumed)], and it was given [DueTimerFiresOrGiveUpIsJournaled, QueuedFollowOnIsDeliveredOrEndsInAJournaledOutco
 caught      coordination-suggests-helper-facts: the gate: FAIL cross_record_with_no_cover: a verdict of rejected:needs-coordination suggests Some("add helper facts or proof steps in the proof language; the checker checks everything")
 caught      a-lemmas-facts-are-the-questions: the gate: FAIL a_lemmas_fact_assumed: the checker accepted a proof of a false claim
+caught      the-translate-command-prints-no-proof: the check: small-checker: proofs/lean/checker/stored/approval_waits_for_a_person.proof is not the proof cvc5 and the translation write today
+caught      the-judge-command-accepts-whatever-it-reads: the check: small-checker: the gate's judge says 'accepted' of a proof that assumes what is no fact
 caught      token-for-any-checker: the gate: FAIL no_number_is_both: its proof gave no token for its own question, or gave one for an edited rule or as another checker's
-135 of 135 Rust plants caught
+137 of 137 Rust plants caught
