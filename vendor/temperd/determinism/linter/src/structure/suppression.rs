@@ -7,14 +7,15 @@ use rustc_lint::{LateContext, LateLintPass, LintContext as _};
 use rustc_session::lint::Level;
 use rustc_span::sym;
 
-use super::{holds, report, Rule};
+use super::{every_attribute, holds, report, Rule};
 
 rustc_session::declare_lint! {
     /// ### What it does
     /// Flags `#[allow]`, `#[expect]` and `#[warn]`, however they were produced: by
-    /// `cfg_attr`, by a macro, or built from a macro's input. Flags a hand-written
-    /// `#[automatically_derived]` too, which many lints skip, and a lint lowered on
-    /// the command line, which is where a manifest's `[lints]` table ends up.
+    /// `cfg_attr`, by a macro, or built from a macro's input, on any node at all. Flags
+    /// a hand-written `#[automatically_derived]` too, which many lints skip, and a lint
+    /// lowered on the command line, which is where a manifest's `[lints]` table ends up,
+    /// `--force-warn` among them, since it lowers a `forbid`.
     ///
     /// ### Why this is bad
     /// A crate that decides for production holds every rule without exception.
@@ -26,31 +27,37 @@ rustc_session::declare_lint! {
 rustc_session::declare_lint_pass!(Suppression => [STRUCTURE_SUPPRESSION]);
 
 impl<'tcx> LateLintPass<'tcx> for Suppression {
-    fn check_attribute(&mut self, cx: &LateContext<'tcx>, attr: &'tcx Attribute) {
-        let span = match attr {
-            Attribute::Parsed(AttributeKind::AutomaticallyDerived(span)) => *span,
-            Attribute::Unparsed(item) if matches!(attr.name(), Some(sym::allow | sym::expect | sym::warn)) => {
-                item.span
-            }
-            Attribute::Parsed(_) | Attribute::Unparsed(_) => return,
-        };
-        // What a derive writes for itself does not count.
-        let written_by = span.ctxt().outer_expn_data().macro_def_id;
-        let by_the_standard_library =
-            written_by.is_some_and(|by| matches!(cx.tcx.crate_name(by.krate).as_str(), "core" | "alloc" | "std"));
-        if holds(Rule::NoSuppression) && !by_the_standard_library {
-            let message = "lowers a lint, in a crate that holds every rule without exception".to_owned();
-            report(cx, STRUCTURE_SUPPRESSION, cx.last_node_with_lint_attrs, span, message);
-        }
-    }
-
     fn check_crate(&mut self, cx: &LateContext<'tcx>) {
         if !holds(Rule::NoSuppression) {
             return;
         }
+        for (hir_id, attribute) in every_attribute(cx) {
+            // Whose words the attribute's name is. An attribute passed through a macro of
+            // the standard library, as `thread_local!` does, has that macro's outer span.
+            let (span, named_at) = match attribute {
+                Attribute::Parsed(AttributeKind::AutomaticallyDerived(span)) => (*span, *span),
+                Attribute::Unparsed(item) if matches!(attribute.name(), Some(sym::allow | sym::expect | sym::warn)) => {
+                    (item.span, item.path.span)
+                }
+                Attribute::Parsed(_) | Attribute::Unparsed(_) => continue,
+            };
+            // What a derive writes for itself does not count.
+            let written_by = named_at.ctxt().outer_expn_data().macro_def_id;
+            let by_the_standard_library =
+                written_by.is_some_and(|by| matches!(cx.tcx.crate_name(by.krate).as_str(), "core" | "alloc" | "std"));
+            if !by_the_standard_library {
+                let message = "lowers a lint, in a crate that holds every rule without exception".to_owned();
+                report(cx, STRUCTURE_SUPPRESSION, hir_id, span, message);
+            }
+        }
         let options = &cx.sess().opts;
-        let lowered = options.lint_opts.iter().filter(|(_, level)| {
+        let lowered = options.lint_opts.iter().filter(|(name, level)| {
+            // A forced warning lowers a `forbid`, and these are the ones that switch a
+            // group of this linter on.
+            let switches_a_group_on =
+                name.starts_with("structure") || name.starts_with("nondeterministic") || name == "determinism" || name == "unexpected_cfgs";
             matches!(level, Level::Allow | Level::Warn | Level::Expect)
+                || matches!(level, Level::ForceWarn) && !switches_a_group_on
         });
         let at_the_crate = cx.tcx.def_span(CRATE_DEF_ID);
         for (name, level) in lowered {

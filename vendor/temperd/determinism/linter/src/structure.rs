@@ -20,7 +20,7 @@ use std::{env, fs};
 
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
-use rustc_hir::{Expr, ExprKind, HirId, Path};
+use rustc_hir::{Attribute, Expr, ExprKind, HirId, Path};
 use rustc_interface::interface::Config;
 use rustc_lint::{LateContext, LintContext as _, LintId, LintStore};
 use rustc_middle::ty::print::{with_no_trimmed_paths, with_no_visible_paths};
@@ -263,6 +263,18 @@ fn report(cx: &LateContext<'_>, lint: &'static Lint, hir_id: HirId, span: Span, 
     cx.tcx.node_span_lint(lint, hir_id, span.source_callsite(), |diag| {
         diag.primary_message(message);
     });
+}
+
+/// Every attribute of the crate, and the node it is on. rustc's lint pass hands over only
+/// those on the nodes it visits, and attributes on generic parameters and on the fields of a
+/// struct pattern can lower lints too.
+fn every_attribute<'tcx>(cx: &LateContext<'tcx>) -> impl Iterator<Item = (HirId, &'tcx Attribute)> {
+    let tcx = cx.tcx;
+    tcx.hir_crate_items(()).owners().flat_map(move |owner| {
+        tcx.hir_attr_map(owner).map.iter().flat_map(move |&(local_id, attributes)| {
+            attributes.iter().map(move |attribute| (HirId { owner, local_id }, attribute))
+        })
+    })
 }
 
 /// What a value of this type holds and can run, under any generics, whatever path it came by.
