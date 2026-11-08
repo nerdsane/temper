@@ -1140,7 +1140,7 @@ fn the_bucket_client(root: &Path) -> Vec<String> {
     broken
 }
 
-/// What clippy refused in every kernel crate, but for the boundary's own dial, which `the_boundary` holds.
+/// What clippy refused in every kernel crate, but for the boundary's own dial, which `the_real_network` holds.
 /// That it found that one shows it read the rule, so a rule that resolves to nothing can't pass.
 fn but_the_boundarys_dial(found: Vec<String>) -> Vec<String> {
     let is_the_dial = |line: &String| line.starts_with(BOUNDARY) && line.contains(DIAL_CALL);
