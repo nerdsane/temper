@@ -544,7 +544,6 @@ fn compare_file(run: &mut Run, path: &Path, quint: &Quint, totals: &mut Totals) 
         };
         compared_here += 1;
         let mine = typed.shown(verdict).unwrap_or_default();
-        let mine = &mine;
         if mine != *ty {
             run.broken.push(format!("{shown}: {module_name}::{name}: v2 says {mine}, Quint says {ty}"));
         }
