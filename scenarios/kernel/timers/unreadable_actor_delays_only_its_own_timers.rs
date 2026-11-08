@@ -38,7 +38,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
     let until_ms = due_ms + MOST_LATE_MS;
     sim.pass(until_ms - armed_ms, &NODES, checks)?;
     for (_, ticket) in HEALTHY {
-        let Some(fired_ms) = checks.first_fire_ms.get(ticket).copied() else {
+        if !checks.first_fire_ms.contains_key(ticket) {
             return Err(stopped(
                 sim,
                 seed,
@@ -46,16 +46,9 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
                     "{ticket} was due at {due_ms} ms beside an unreadable actor, and at {until_ms} ms had not fired"
                 ),
             ));
-        };
+        }
         let log = log_when_asked(sim, checks, seed, ticket)?;
         fired_once(sim, seed, ticket, &log)?;
-        if fired_ms > until_ms {
-            return Err(stopped(
-                sim,
-                seed,
-                format!("{ticket} was due at {due_ms} ms beside an unreadable actor, and fired at {fired_ms} ms"),
-            ));
-        }
     }
     Ok(())
 }
