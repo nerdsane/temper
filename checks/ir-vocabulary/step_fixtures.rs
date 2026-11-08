@@ -28,7 +28,7 @@ use temper_ir::kinds::App;
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor};
+use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving};
 use temper_kernel::log::log_key;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::interpret::Planned;
@@ -887,6 +887,9 @@ fn request(action: &str, keys: &[(&str, Value)]) -> MoveRequest {
         record: OpaqueId::new("n".to_string()),
         input: keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect(),
         principal: someone(),
+        key: format!("{action} {keys:?}"),
+        trace_context: Vec::new(),
+        platform_positions: Vec::new(),
     }
 }
 
@@ -918,7 +921,11 @@ fn undeclared_keys_through_the_machine(broken: &mut Vec<String>) {
 }
 
 fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
-    let mut machine = MoveMachine::new(TransitionTable::new(machine_app()));
+    let serving = Serving {
+        bundle: "the note app".to_string(),
+        control_position: 0,
+    };
+    let mut machine = MoveMachine::new(TransitionTable::new(machine_app()), serving);
     let mut rows = Rows::default();
     match handled(&mut machine, &mut rows, &request("Write", &note_keys(1)))? {
         MoveReply::Applied { position: 0 } => {}
