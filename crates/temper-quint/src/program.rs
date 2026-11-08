@@ -335,7 +335,9 @@ fn index_import<'a>(
 ) -> Result<(), Refusal> {
     let module_name = name_of(&import.module);
     let Some(behind) = earlier.iter().position(|module| module.name == module_name) else {
-        return Err(Refusal::at(text, span, Reason::UnknownModule, module_name));
+        // A loader's sources hold the library and this file, and nothing resolves a path to anything else.
+        let reason = if import.source.is_some() { Reason::ImportFromOutsideTheBundle } else { Reason::UnknownModule };
+        return Err(Refusal::at(text, span, reason, module_name));
     };
     match &import.selection {
         Selection::Module { alias } => {

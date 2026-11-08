@@ -179,7 +179,7 @@ fn whole_form_loads(run: &mut Run, shop: &str) {
 fn edited_parts(run: &mut Run, shop: &str, tree: &Path) -> Result<Vec<PathBuf>, String> {
     let begin = "  // temper:generated begin\n";
     let end = "  // temper:generated end\n";
-    let assignment = "      item_record_out' = change_item_apply(item_record_rows.get(id), i, c).follow,\n";
+    let assignment = "item_record_out' =";
     let Some(start) = shop.find(begin) else {
         return Err("the fixture has no marked part".to_string());
     };
@@ -189,7 +189,8 @@ fn edited_parts(run: &mut Run, shop: &str, tree: &Path) -> Result<Vec<PathBuf>, 
     if !shop.contains(assignment) {
         return Err("the fixture's marked part has no assignment to drop".to_string());
     }
-    let dropped = shop.replacen(assignment, "", 1);
+    // Dropped from every action of its table, Quint's typechecker has nothing to compare it with.
+    let dropped: String = shop.split_inclusive('\n').filter(|line| !line.contains(assignment)).collect();
     let edits = [
         ("a character changed", shop.replacen("Set(Held)", "Set(Returned)", 1), "GeneratedPartDiffers"),
         ("one assignment dropped", dropped.clone(), "GeneratedPartDiffers"),
@@ -543,6 +544,7 @@ fn compare_file(run: &mut Run, path: &Path, quint: &Quint, totals: &mut Totals) 
         };
         compared_here += 1;
         let mine = typed.shown(verdict).unwrap_or_default();
+        let mine = &mine;
         if mine != *ty {
             run.broken.push(format!("{shown}: {module_name}::{name}: v2 says {mine}, Quint says {ty}"));
         }

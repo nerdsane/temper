@@ -1,33 +1,34 @@
-// refused: FieldOfNoRecord
-module thing_record {
+// refused: OwnIdRead
+module part_record {
   import temper.* from "./temper"
 
-  type ThingId = Id
-  type Status = On | Off
-  type Row = {
-    status: Status,
-    count: int,
-    label: str,
-    tags: Set[str],
-    items: List[int],
-    table: str -> int,
-    flag: bool,
-    moment: Time,
-    gap: Millis,
-    owner: User,
-    maybe: Opt[int],
-    other: ThingId,
-  }
+  type PartId = Id
+  type Status = | Here
+  type Row = { status: Status }
   type Msg = NoMsgs
   type Ask = NoAsks
-  type GoIn = { amount: int, note: str, whom: ThingId }
+  pure val record: RecordDecl = { name: "Part", status: "status" }
+  pure val moves: List[MoveDecl[Status]] = []
+  pure val marks: List[Mark] = [ChildOf("Thing")]
+}
+
+module thing_record {
+  import temper.* from "./temper"
+  import part_record as part_record
+
+  type ThingId = Id
+  type Status = | On
+  type Row = { status: Status, other: ThingId }
+  type Msg = NoMsgs
+  type Ask = NoAsks
   pure val record: RecordDecl = { name: "Thing", status: "status" }
   pure val moves: List[MoveDecl[Status]] = [{ name: "go", from: Statuses([On]) }]
-  pure def go_guard(t: Row, i: GoIn, c: Ctx): bool = require(t.status.label == 1, "It holds.") // here
-  pure def go_apply(t: Row, i: GoIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: t, follow: [] }
+  pure def go_guard(v: View, i: NoInput, c: Ctx): bool = require(v.id == v.self.other, "It holds.") // here
+  pure def go_apply(v: View, i: NoInput, c: Ctx): Move[View, Do, Msg, Ask] = { next: v, follow: [] }
 }
 
 module app {
   import temper.* from "./temper"
+  import part_record as part_record
   import thing_record as thing_record
 }

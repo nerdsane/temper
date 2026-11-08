@@ -402,11 +402,13 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some((behind, declared)) = self.program().find_type(module, name) else {
             return self.lowering.refuse_named(module, span, Reason::UnknownType, name.last().text);
         };
-        self.declared_ir_type(behind, name.last().text, declared, arguments, span, below)
+        self.declared_ir_type(module, behind, name.last().text, declared, arguments, span, below)
     }
 
+    /// A declared type in the IR's terms. A refusal stands at `span`, in `at`, where the type is named.
     fn declared_ir_type(
         &self,
+        at: usize,
         behind: usize,
         named: &'a str,
         declared: TypeDeclared<'a>,
@@ -421,13 +423,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                 "Blob" => return Ok(IrType::Blob),
                 "User" => return Ok(IrType::User),
                 "Principal" => return Ok(IrType::Principal),
-                "Id" | "ForeignId" => return self.lowering.refuse(behind, span, Reason::BareId),
-                "Cause" => return self.lowering.refuse(behind, span, Reason::TypeNotInTheIr),
+                "Id" | "ForeignId" => return self.lowering.refuse(at, span, Reason::BareId),
+                "Cause" => return self.lowering.refuse(at, span, Reason::TypeNotInTheIr),
                 _ => {}
             }
         }
         match declared {
-            TypeDeclared::Abstract => self.lowering.refuse_named(behind, span, Reason::TypeNotInTheIr, named),
+            TypeDeclared::Abstract => self.lowering.refuse_named(at, span, Reason::TypeNotInTheIr, named),
             TypeDeclared::Alias { head, aliased } => {
                 let held: BTreeMap<&'a str, IrType> = head
                     .parameters
@@ -439,25 +441,25 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             TypeDeclared::Bare { target, .. } => {
                 let Some((target_module, target_declared)) = self.program().find_plain_type(behind, target.text) else {
-                    return self.lowering.refuse_named(behind, span, Reason::UnknownType, target.text);
+                    return self.lowering.refuse_named(at, span, Reason::UnknownType, target.text);
                 };
                 if self.program().is_from_library(target_module) {
                     if target.text == "Id"
                         && let Some(record) = named.strip_suffix("Id")
                     {
-                        return Ok(IrType::Id(self.lowering.name_of(behind, record, span)?));
+                        return Ok(IrType::Id(self.lowering.name_of(at, record, span)?));
                     }
                     if target.text == "ForeignId"
                         && let Some(alias) = named.strip_prefix("Foreign_")
                     {
-                        return Ok(IrType::ForeignId(self.lowering.name_of(behind, alias, span)?));
+                        return Ok(IrType::ForeignId(self.lowering.name_of(at, alias, span)?));
                     }
                 }
                 let further = match below.child().deeper() {
                     Ok(further) => further,
-                    Err(reached) => return self.lowering.refuse(behind, span, reached),
+                    Err(reached) => return self.lowering.refuse(at, span, reached),
                 };
-                self.declared_ir_type(target_module, target.text, target_declared, arguments, span, &further)
+                self.declared_ir_type(at, target_module, target.text, target_declared, arguments, span, &further)
             }
             TypeDeclared::Sum { head, variants } => {
                 let held: BTreeMap<&'a str, IrType> = head
@@ -1972,7 +1974,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             return self.lowering.refuse_named(index, span, Reason::UnknownType, shape);
         };
         let below = self.lowering.deeper(index, span, DepthLeft::of(RECURSION))?;
-        self.declared_ir_type(index, name, *declared, &[], span, &below)
+        self.declared_ir_type(index, index, name, *declared, &[], span, &below)
     }
 
     fn read_doors(&mut self, index: usize) -> Result<Vec<Door>, Refusal> {

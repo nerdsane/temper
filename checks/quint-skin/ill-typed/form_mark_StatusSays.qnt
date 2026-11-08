@@ -25,7 +25,10 @@ module thing_record {
   pure val moves: List[MoveDecl[Status]] = [{ name: "go", from: Statuses([On]) }]
   pure val marks: List[Mark] = [StatusSays({ status: 1, says: "x" })]
   pure def go_guard(t: Row, i: GoIn, c: Ctx): bool = true
-  pure def go_apply(t: Row, i: GoIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: t, follow: [] }
+  pure def go_apply(t: Row, i: GoIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: t,
+    follow: [],
+  }
 }
 
 module app {

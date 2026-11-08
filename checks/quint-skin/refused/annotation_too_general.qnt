@@ -24,7 +24,10 @@ module thing_record {
   pure val record: RecordDecl = { name: "Thing", status: "status" }
   pure val moves: List[MoveDecl[Status]] = [{ name: "go", from: Statuses([On]) }]
   pure def go_guard(t: Row, i: GoIn, c: Ctx): bool = require(mine(1) > 0, "It holds.")
-  pure def go_apply(t: Row, i: GoIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: t, follow: [] }
+  pure def go_apply(t: Row, i: GoIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: t,
+    follow: [],
+  }
   pure def mine(x: a): int = x + 1 // here
 }
 

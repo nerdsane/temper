@@ -28,6 +28,9 @@ pub struct Known {
     pub ty: Ty,
     pub reads: BTreeSet<String>,
     pub updates: BTreeSet<String>,
+    /// For each parameter, whether what its argument reads reaches what this definition reads, as Quint has it.
+    /// `require(c, sentence)` reads what `c` reads, and a `leads_to` reads nothing.
+    pub flows: Vec<bool>,
 }
 
 /// One definition's verdict.
@@ -98,8 +101,7 @@ pub fn typecheck<'a>(program: &Program<'a>, builtins: usize, nominal: bool) -> T
         known: BTreeMap::new(),
         aliases: BTreeMap::new(),
         expanding: Vec::new(),
-        reads: BTreeSet::new(),
-        updates: BTreeSet::new(),
+        effects: Effects::default(),
     };
     let order = reading_order(program);
     let mut definitions = Vec::new();
@@ -115,6 +117,39 @@ pub fn typecheck<'a>(program: &Program<'a>, builtins: usize, nominal: bool) -> T
     }
     let plain = checker.plain_types();
     Typed { definitions, plain }
+}
+
+/// A parameter's binding: at the top level, reading it reads what its argument will.
+fn parameter_binding(name: &str, ty: Ty, at: usize, top_level: bool) -> Bound<'_> {
+    let mut effects = Effects::default();
+    if top_level {
+        effects.reads.insert(parameter_mark(at));
+    }
+    Bound { name, ty, effects }
+}
+
+/// Does a definition's body name this, past any binder that hides it?
+fn body_names<'a>(definition: &'a OperatorDefinition<'a>, name: &str) -> bool {
+    let Some(body) = &definition.body else {
+        return true;
+    };
+    let mut found = false;
+    let mut visit = |at: At<'_, 'a>| -> Result<(), Refusal> {
+        let named = match &at.expr.kind {
+            ExprKind::Name(named) => Some(named),
+            ExprKind::Call { operator, .. } | ExprKind::MethodCall { operator, .. } => Some(operator),
+            _ => None,
+        };
+        if let Some(named) = named
+            && !is_bound(at.binders, named)
+            && named.as_plain().is_some_and(|plain| plain.text == name)
+        {
+            found = true;
+        }
+        Ok(())
+    };
+    let walked = walk(body, &mut Vec::new(), DepthLeft::of(RECURSION), &mut visit);
+    found || walked.is_err()
 }
 
 /// A definition, by its module and name.
@@ -200,8 +235,43 @@ fn reads_of<'a>(
     found
 }
 
+/// What an expression reads and updates, a parameter's mark among its reads for what its argument will.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Effects {
+    reads: BTreeSet<String>,
+    updates: BTreeSet<String>,
+}
+
+impl Effects {
+    fn add(&mut self, more: Effects) {
+        self.reads.extend(more.reads);
+        self.updates.extend(more.updates);
+    }
+}
+
+/// The mark of a parameter among a definition's reads. No name in a file can be this.
+fn parameter_mark(at: usize) -> String {
+    let mut mark = String::from("#");
+    mark.push_str(&at.to_string());
+    mark
+}
+
+/// A name in scope: its type, and what reading it reads.
+#[derive(Clone)]
+struct Bound<'a> {
+    name: &'a str,
+    ty: Ty,
+    effects: Effects,
+}
+
+impl<'a> Bound<'a> {
+    fn plain(name: &'a str, ty: Ty) -> Self {
+        Self { name, ty, effects: Effects::default() }
+    }
+}
+
 /// A module's name for what an expression's binders hold, innermost last.
-type Env<'a> = Vec<(&'a str, Ty)>;
+type Env<'a> = Vec<Bound<'a>>;
 
 struct Checker<'p, 'a> {
     program: &'p Program<'a>,
@@ -211,8 +281,7 @@ struct Checker<'p, 'a> {
     known: BTreeMap<(usize, &'a str), Verdict>,
     aliases: BTreeMap<(usize, &'a str), Ty>,
     expanding: Vec<(usize, &'a str)>,
-    reads: BTreeSet<String>,
-    updates: BTreeSet<String>,
+    effects: Effects,
 }
 
 /// A step's typed refusal, before it knows where it stands.
@@ -455,8 +524,7 @@ impl<'p, 'a> Checker<'p, 'a> {
     // ---- one definition ----
 
     fn check_definition(&mut self, module: usize, definition: &'a OperatorDefinition<'a>) -> Verdict {
-        self.reads = BTreeSet::new();
-        self.updates = BTreeSet::new();
+        self.effects = Effects::default();
         let span = definition.span;
         // Under the library's own types, the library's bodies stand in for the kernel's: its signatures are what
         // an app meets, and its bodies are held to Quint's reading with no type of its own.
@@ -480,21 +548,34 @@ impl<'p, 'a> Checker<'p, 'a> {
             .unifier
             .resolve(&ty, DepthLeft::of(RECURSION))
             .and_then(|resolved| generalize(&resolved, DepthLeft::of(RECURSION)));
+        let effects = core::mem::take(&mut self.effects);
+        let (marks, reads): (BTreeSet<String>, BTreeSet<String>) =
+            effects.reads.into_iter().partition(|read| read.starts_with('#'));
+        let parameters = parameter_names(definition);
+        let in_body_only = self.nominal && self.program.is_from_library(module);
+        let flows: Vec<bool> = parameters
+            .iter()
+            .enumerate()
+            .map(|(at, parameter)| {
+                if in_body_only {
+                    parameter.is_some_and(|name| body_names(definition, name))
+                } else {
+                    marks.contains(&parameter_mark(at))
+                }
+            })
+            .collect();
         match general {
-            Ok(ty) => Verdict::Typed(Known {
-                ty,
-                reads: core::mem::take(&mut self.reads),
-                updates: core::mem::take(&mut self.updates),
-            }),
+            Ok(ty) => Verdict::Typed(Known { ty, reads, updates: effects.updates, flows }),
             Err(reached) => Verdict::Refused(Refusal::at(self.text_of(module), span, Reason::Limit(reached), name)),
         }
     }
 
     /// A definition's mode says what state it may touch, and Quint refuses one that touches more.
     fn check_mode(&self, module: usize, definition: &'a OperatorDefinition<'a>, span: Span) -> Types<()> {
+        let reads_state = self.effects.reads.iter().any(|read| !read.starts_with('#'));
         let bad = match definition.qualifier {
-            Qualifier::PureVal | Qualifier::PureDef => !self.reads.is_empty() || !self.updates.is_empty(),
-            Qualifier::Val | Qualifier::Def => !self.updates.is_empty(),
+            Qualifier::PureVal | Qualifier::PureDef => reads_state || !self.effects.updates.is_empty(),
+            Qualifier::Val | Qualifier::Def => !self.effects.updates.is_empty(),
             Qualifier::Action | Qualifier::Run | Qualifier::Temporal | Qualifier::Nondet => false,
         };
         if bad {
@@ -535,14 +616,15 @@ impl<'p, 'a> Checker<'p, 'a> {
     ) -> Types<Ty> {
         let below = self.deeper(module, definition.span, depth)?;
         let mut held = BTreeMap::new();
+        let top_level = env.is_empty();
         let mut env = env;
         let (parameters, result): (Vec<Ty>, Ty) = match &definition.signature {
             Signature::Annotated { parameters, result } => {
                 let mut types = Vec::new();
-                for parameter in parameters {
+                for (at, parameter) in parameters.iter().enumerate() {
                     let ty = self.annotation(module, &parameter.annotation, &mut held, below.child())?;
                     if let Binder::Named(name) = &parameter.binder {
-                        env.push((name.last().text, ty.clone()));
+                        env.push(parameter_binding(name.last().text, ty.clone(), at, top_level));
                     }
                     types.push(ty);
                 }
@@ -562,7 +644,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 for (at, parameter) in parameters.iter().enumerate() {
                     let ty = given.get(at).cloned().unwrap_or_else(|| self.unifier.fresh());
                     if let Binder::Named(name) = parameter {
-                        env.push((name.last().text, ty.clone()));
+                        env.push(parameter_binding(name.last().text, ty.clone(), at, top_level));
                     }
                     types.push(ty);
                 }
@@ -633,7 +715,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 else {
                     return self.refuse_named(module, span, Reason::UnknownName, variable.last().text);
                 };
-                self.updates.insert(variable.last().text.to_string());
+                self.effects.updates.insert(variable.last().text.to_string());
                 let declared = self.annotation(behind, annotation, &mut BTreeMap::new(), below.child())?;
                 let found = self.infer(module, value, env, below.child())?;
                 self.unify(module, value.span, &declared, &found, &below)?;
@@ -714,7 +796,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 for parameter in parameters {
                     let ty = self.unifier.fresh();
                     if let Binder::Named(name) = parameter {
-                        env.push((name.last().text, ty.clone()));
+                        env.push(Bound::plain(name.last().text, ty.clone()));
                     }
                     types.push(ty);
                 }
@@ -728,7 +810,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 for parameter in parameters {
                     let ty = self.unifier.fresh();
                     if let Binder::Named(name) = parameter {
-                        env.push((name.last().text, ty.clone()));
+                        env.push(Bound::plain(name.last().text, ty.clone()));
                     }
                     types.push(ty);
                 }
@@ -740,34 +822,52 @@ impl<'p, 'a> Checker<'p, 'a> {
     }
 
     fn infer_let(&mut self, module: usize, definition: &'a Definition<'a>, env: &mut Env<'a>, below: &Below) -> Types<()> {
+        // What a definition in front of an expression reads is read where its name is, and not otherwise.
+        let outer = core::mem::take(&mut self.effects);
+        let done = self.infer_let_binding(module, definition, env, below);
+        let effects = core::mem::replace(&mut self.effects, outer);
+        let bound = done?;
+        for (name, ty) in bound {
+            env.push(Bound { name, ty, effects: effects.clone() });
+        }
+        Ok(())
+    }
+
+    fn infer_let_binding(
+        &mut self,
+        module: usize,
+        definition: &'a Definition<'a>,
+        env: &mut Env<'a>,
+        below: &Below,
+    ) -> Types<Vec<(&'a str, Ty)>> {
         match definition {
             Definition::Operator(inner) => {
                 let ty = self.definition_type(module, inner, env.clone(), below.child())?;
-                env.push((inner.name.last().text, ty));
-                Ok(())
+                Ok(vec![(inner.name.last().text, ty)])
             }
             Definition::Destructuring(taken_apart) => {
                 let of = self.infer(module, &taken_apart.value, env, below.child())?;
+                let mut bound = Vec::new();
                 match &taken_apart.pattern {
                     Pattern::Tuple(binders) => {
                         let mut types = Vec::new();
                         for binder in binders {
                             let ty = self.unifier.fresh();
                             if let Binder::Named(name) = binder {
-                                env.push((name.last().text, ty.clone()));
+                                bound.push((name.last().text, ty.clone()));
                             }
                             types.push(ty);
                         }
-                        self.unify(module, taken_apart.span, &Ty::Tuple(types), &of, below)
+                        self.unify(module, taken_apart.span, &Ty::Tuple(types), &of, below)?;
                     }
                     Pattern::Record(names) => {
                         for name in names {
                             let ty = self.field_type(module, &of, name.text, name.span, below)?;
-                            env.push((name.text, ty));
+                            bound.push((name.text, ty));
                         }
-                        Ok(())
                     }
                 }
+                Ok(bound)
             }
         }
     }
@@ -781,9 +881,11 @@ impl<'p, 'a> Checker<'p, 'a> {
         below: &Below,
     ) -> Types<Ty> {
         if let Some(plain) = name.as_plain()
-            && let Some((_, ty)) = env.iter().rev().find(|(bound, _)| *bound == plain.text)
+            && let Some(bound) = env.iter().rev().find(|bound| bound.name == plain.text)
         {
-            return Ok(ty.clone());
+            let (ty, effects) = (bound.ty.clone(), bound.effects.clone());
+            self.effects.add(effects);
+            return Ok(ty);
         }
         let found = self.program.find_value(module, name).or_else(|| {
             name.as_plain().and_then(|plain| {
@@ -799,7 +901,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         match found {
             None => self.refuse_named(module, span, Reason::UnknownName, name.last().text),
             Some(Found::Variable { module: behind, annotation }) => {
-                self.reads.insert(name.last().text.to_string());
+                self.effects.reads.insert(name.last().text.to_string());
                 self.annotation(behind, annotation, &mut BTreeMap::new(), below.child())
             }
             Some(Found::Constant { module: behind, annotation }) => {
@@ -832,8 +934,8 @@ impl<'p, 'a> Checker<'p, 'a> {
                     let reads: Vec<String> = known.reads.iter().cloned().collect();
                     let updates: Vec<String> = known.updates.iter().cloned().collect();
                     let scheme = known.ty.clone();
-                    self.reads.extend(reads);
-                    self.updates.extend(updates);
+                    self.effects.reads.extend(reads);
+                    self.effects.updates.extend(updates);
                     scheme
                 }
                 Some(Verdict::Refused(_) | Verdict::Blocked(_)) | None => {
@@ -885,6 +987,17 @@ impl<'p, 'a> Checker<'p, 'a> {
         Ok(held)
     }
 
+    /// Which of a top-level definition's parameters reach what it reads, if it is one.
+    fn flows_of(&self, module: usize, operator: &QualifiedName<'a>) -> Option<Vec<bool>> {
+        let Some(Found::Definition { module: behind, .. }) = self.program.find_value(module, operator) else {
+            return None;
+        };
+        match self.known.get(&(behind, operator.last().text)) {
+            Some(Verdict::Typed(known)) => Some(known.flows.clone()),
+            Some(Verdict::Refused(_) | Verdict::Blocked(_)) | None => None,
+        }
+    }
+
     fn infer_arguments(
         &mut self,
         module: usize,
@@ -909,14 +1022,25 @@ impl<'p, 'a> Checker<'p, 'a> {
         below: &Below,
     ) -> Types<Ty> {
         let plain = operator.as_plain().map(|plain| plain.text);
-        let is_local = plain.is_some_and(|plain| env.iter().any(|(bound, _)| *bound == plain));
+        let is_local = plain.is_some_and(|plain| env.iter().any(|bound| bound.name == plain));
         if let (Some(plain), false) = (plain, is_local)
             && is_builtin_form(plain)
         {
             return self.infer_form(module, plain, arguments, span, env, below);
         }
         let callee = self.name_type(module, operator, env, span, below)?;
-        let given = self.infer_arguments(module, arguments, env, below)?;
+        let flows = if is_local { None } else { self.flows_of(module, operator) };
+        let mut given = Vec::new();
+        for (at, argument) in arguments.iter().enumerate() {
+            // What an argument reads counts only if the definition reads that parameter.
+            let outer = core::mem::take(&mut self.effects);
+            let found = self.infer(module, argument, env, below.child());
+            let effects = core::mem::replace(&mut self.effects, outer);
+            given.push(found?);
+            if flows.as_ref().is_none_or(|flows| flows.get(at).copied().unwrap_or(true)) {
+                self.effects.add(effects);
+            }
+        }
         let result = self.unifier.fresh();
         self.unify(module, span, &callee, &Ty::Oper(given, Box::new(result.clone())), below)?;
         Ok(result)
@@ -972,6 +1096,15 @@ impl<'p, 'a> Checker<'p, 'a> {
                 _ => self.refuse(module, span, Reason::WrongArgumentCount),
             },
             "Tup" => Ok(Ty::Tuple(given)),
+            "tuples" => {
+                let mut items = Vec::new();
+                for ty in &given {
+                    let item = self.unifier.fresh();
+                    self.unify(module, span, &Ty::Set(Box::new(item.clone())), ty, below)?;
+                    items.push(item);
+                }
+                Ok(Ty::Set(Box::new(Ty::Tuple(items))))
+            }
             "with" | "field" => {
                 let (of, label) = match (given.first(), arguments.get(1).map(|argument| &argument.kind)) {
                     (Some(of), Some(ExprKind::Text(label))) => (of.clone(), label.text),
@@ -1066,7 +1199,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 ArmPattern::Variant { label, payload } => {
                     let held = self.unifier.fresh();
                     if let ArmPayload::Named(name) = payload {
-                        env.push((name.text, held.clone()));
+                        env.push(Bound::plain(name.text, held.clone()));
                     }
                     if matches!(payload, ArmPayload::None) {
                         self.unify(module, label.span, &Ty::Tuple(Vec::new()), &held, below)?;

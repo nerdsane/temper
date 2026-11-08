@@ -74,11 +74,6 @@ pub const SIGNATURES: &str = r#"module temper_builtins {
   pure def weakFair(x: bool, y: a): bool
   pure def strongFair(x: bool, y: a): bool
   pure def ite(c: bool, x: a, y: a): a
-  pure def then(x: bool, y: bool): bool
-  pure def expect(x: bool, y: bool): bool
-  pure def reps(n: int, p: (int) => bool): bool
-  pure def fail(x: bool): bool
-  pure def assert(x: bool): bool
 }
 "#;
 
@@ -110,5 +105,10 @@ pub fn is_builtin_form(name: &str) -> bool {
             | "unpack"
             | "assign"
             | "ite"
+            | "then"
+            | "expect"
+            | "reps"
+            | "fail"
+            | "assert"
     )
 }

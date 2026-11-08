@@ -58,7 +58,12 @@ function show(type, names) {
       return '(' + items.map(item => show(fields.get(item), names)).join(',') + ')';
     }
     case 'rec': return '{' + row(type.fields) + '}';
-    case 'sum': return '<' + row(type.fields) + '>';
+    // A sum with one variant, whose constructor leaves its row open in Quint's table whatever an annotation says.
+    case 'sum': {
+      const { fields, tail } = rowFields(type.fields);
+      if (fields.size === 1 && tail) return '<' + row({ kind: 'row', fields: type.fields.fields, other: { kind: 'empty' } }) + '>';
+      return '<' + row(type.fields) + '>';
+    }
     default: return '?' + type.kind;
   }
 }

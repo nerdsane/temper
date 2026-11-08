@@ -24,9 +24,12 @@ module thing_record {
   pure val record: RecordDecl = { name: "Thing", status: "status" }
   pure val moves: List[MoveDecl[Status]] = [{ name: "go", from: Statuses([On]) }]
   pure def go_guard(t: Row, i: GoIn, c: Ctx): bool = true
-  pure def go_apply(t: Row, i: GoIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: t, follow: [] }
-  pure def one(x: int): int = two(x) // here
-  pure def two(x: int): int = one(x)
+  pure def go_apply(t: Row, i: GoIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: t,
+    follow: [],
+  }
+  pure def one(x: int): int = two(x)
+  pure def two(x: int): int = one(x) // here
 }
 
 module app {
