@@ -1,0 +1,23 @@
+check: 45-app-input
+why: C-03: a commit row's key is built from the caller's record id, so a record a/b and a record a can make one key.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index ab81f5b..f98b61a 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -465,3 +465,3 @@ impl MoveMachine {
+         };
+-        txn.put(&log_key(position), &commit.to_row()?)?;
++        txn.put(&log_key(request.record.as_str(), position), &commit.to_row()?)?;
+         Ok(reply)
+diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs
+index 2f0398b..1494fa8 100644
+--- a/crates/temper-kernel/src/log.rs
++++ b/crates/temper-kernel/src/log.rs
+@@ -23,4 +23,4 @@ pub const LOG_PREFIX: &[u8] = b"commit/";
+ /// The key of the commit row at this position of the actor's log.
+-pub fn log_key(position: u64) -> Vec<u8> {
+-    format!("commit/{position:020}").into_bytes()
++pub fn log_key(record: &str, position: u64) -> Vec<u8> {
++    format!("commit/{record}/{position:020}").into_bytes()
+ }

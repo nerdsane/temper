@@ -8,6 +8,7 @@ extern crate rustc_errors;
 extern crate rustc_hir;
 extern crate rustc_infer;
 extern crate rustc_interface;
+extern crate rustc_lexer;
 extern crate rustc_lint;
 extern crate rustc_middle;
 extern crate rustc_session;
@@ -67,8 +68,19 @@ impl Callbacks for DeterminismCallbacks {
                     .ok()
                     .map(|value| Symbol::intern(&value)),
             ));
+            // Cargo reuses a crate's diagnostics until something it tracks changes,
+            // and the wrapper that made them is not among those. A caller can name
+            // this driver here, so another driver's diagnostics are not replayed.
+            sess.psess.env_depinfo.lock().insert((
+                Symbol::intern("DETERMINISM_DRIVER"),
+                env::var("DETERMINISM_DRIVER")
+                    .ok()
+                    .map(|value| Symbol::intern(&value)),
+            ));
             let all = &*lints::ALL_LINTS;
             store.register_lints(all);
+            let strict = &*lints::STRICT_LINTS;
+            store.register_lints(strict);
 
             // Let callers enable every rule as `determinism`.
             store.register_group(
@@ -76,6 +88,12 @@ impl Callbacks for DeterminismCallbacks {
                 "determinism",
                 None,
                 all.iter().map(|lint| LintId::of(lint)).collect(),
+            );
+            store.register_group(
+                true,
+                "determinism_strict",
+                None,
+                strict.iter().map(|lint| LintId::of(lint)).collect(),
             );
 
             store.register_late_pass(|_| Box::new(lints::Determinism::default()));
