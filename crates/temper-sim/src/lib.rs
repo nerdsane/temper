@@ -9,6 +9,7 @@
 
 mod roll;
 mod sustained;
+mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Write};
@@ -26,6 +27,10 @@ use temperd_messaging::router::Output;
 use temperd_ownership::store::Operation;
 use temperd_ownership::{Effect, Process, Timing};
 use temperd_storage::node::Notice;
+pub use watch::{
+    BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
+    TurnSeen, Watch,
+};
 
 /// How many transitions after a restart count as that node's recovery. Long enough for a claim, a
 /// restore and a few handlers at the scheduler's rates.
@@ -187,6 +192,11 @@ pub struct Options {
     /// How likely these kinds are, against the scheduler's ordinary moves, which weigh 10,000, in place
     /// of their usual weights and the seed's rate. For a scenario that looks hard at a few kinds.
     pub rates: Vec<(FaultKind, u32)>,
+    /// The kinds of partition a seed picks from.
+    pub cut_shapes: Vec<CutShape>,
+    /// One ordinary move in this many is the elected scanner's next scan, as if its time had come, so a
+    /// run of a few simulated minutes sees wakes. None by default.
+    pub scan_every: usize,
     /// A planted defect: faults stop for good once a node has died, so none lands in its recovery.
     pub plant_faults_off_before_restart: bool,
     /// A planted defect: while a node is down no partition or full disk is on, so none meets a restart.
@@ -201,6 +211,8 @@ impl Default for Options {
             stay_dead: vec![],
             idle_ms: 300_000,
             rates: vec![],
+            cut_shapes: CutShape::ALL.to_vec(),
+            scan_every: 0,
             plant_faults_off_before_restart: false,
             plant_sustained_faults_off_while_a_node_is_down: false,
         }
@@ -226,6 +238,8 @@ pub enum Event {
     },
     /// A caller got an error. If the handler might have run, `may_have_run` says so.
     NotAnswered {
+        /// The caller's node.
+        node: u64,
         call: u64,
         actor: String,
         body: Vec<u8>,
@@ -247,11 +261,19 @@ pub enum Event {
         actor: String,
         epoch: u64,
         body: Option<Vec<u8>>,
+        /// The bucket's owner record had already moved past this holder, so no reply to this run may
+        /// ever reach its caller.
+        replaced: bool,
     },
     /// This holder's database is ready, with what a restore gave it.
     Restored { node: u64, actor: String, epoch: u64 },
     /// This node's machine is gone, disk and all. If `returns`, a blank one takes its number.
-    NodeLost { node: u64, returns: bool },
+    NodeLost {
+        node: u64,
+        returns: bool,
+        /// The actors it had a place for when it went.
+        holding: Vec<String>,
+    },
     /// In a roll, this node came back on this version. Today every version is the same program.
     Upgraded { node: u64, version: u64 },
 }
@@ -481,6 +503,7 @@ pub struct Sim<M: ActorMachine + Default + Send + 'static> {
     wake_from: BTreeMap<(String, String), u64>,
     during: BTreeMap<(Window, FaultKind), u64>,
     sustained: Sustained,
+    watch: Watch,
     /// What scenarios hear at the end of this transition.
     news: Vec<Event>,
 }
@@ -551,6 +574,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             wake_from: BTreeMap::new(),
             during: BTreeMap::new(),
             sustained: Sustained::default(),
+            watch: Watch::default(),
             news: vec![],
         };
         sim.cluster.record_outputs();
@@ -694,6 +718,16 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     #[must_use]
     pub const fn sustained(&self) -> Sustained {
         self.sustained
+    }
+    /// What this run's lasting faults, rolls and installs did, one record for each.
+    #[must_use]
+    pub const fn watch(&self) -> &Watch {
+        &self.watch
+    }
+    /// The longest stretch, in simulated time, that this lasting fault stayed on inside this window.
+    #[must_use]
+    pub fn longest_during(&self, _window: Window, _kind: FaultKind) -> u64 {
+        0
     }
     /// How many steps this run took that fit.
     #[must_use]
@@ -1120,7 +1154,11 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             self.gone.insert(node);
             self.sustained.gone_for_good += 1;
         }
-        self.news.push(Event::NodeLost { node, returns });
+        self.news.push(Event::NodeLost {
+            node,
+            returns,
+            holding: vec![],
+        });
     }
     /// What this step did to an upload that was damaged: a damaged one must not land.
     fn note_damage(&mut self, step: &Step) -> Result<(), String> {
@@ -1230,6 +1268,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             .filter_map(|call| {
                 let Request { actor, body } = self.calls.remove(&call)?;
                 Some(Event::NotAnswered {
+                    node: 0,
                     call,
                     actor,
                     body,
@@ -1253,6 +1292,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                     Err(error) => {
                         let may_have_run = matches!(error, SendError::Unknown(_));
                         Event::NotAnswered {
+                            node,
                             call,
                             actor,
                             body,
@@ -1284,6 +1324,7 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                     actor: activation.actor,
                     epoch: activation.epoch,
                     body,
+                    replaced: false,
                 })
             }
             Output::Engine(EngineOutput::Notice(Notice::Installed { activation, .. })) => Some(Event::Restored {

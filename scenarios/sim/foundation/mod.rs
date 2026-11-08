@@ -5,6 +5,7 @@ mod corrupted_upload_never_lands;
 mod every_fault_kind_fires;
 mod fault_list;
 mod faults_stay_on_through_an_install_and_a_roll;
+mod fence_holds_under_the_fault_list;
 mod full_disk_stays_full_through_a_restart;
 mod node_lost_with_its_disk_restores_from_the_bucket;
 mod partition_holds_through_a_restart;
@@ -68,6 +69,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "plant_sustained_faults_off_before_restart_is_caught",
         run: plant_sustained_faults_off_before_restart_is_caught::run,
+    },
+    Entry {
+        name: "fence_holds_under_the_fault_list",
+        run: fence_holds_under_the_fault_list::run,
     },
 ];
 
