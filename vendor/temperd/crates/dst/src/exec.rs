@@ -11,6 +11,7 @@ use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
+use temper_sdk::determinism::{Clock, Config, scope};
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_execution::core::Stage;
 use temperd_execution::engine::{Done, Engine, Input as EngineInput, Output, Work};
@@ -771,15 +772,22 @@ impl<A: Actor> Cluster<A> {
         let mut cx = Context::from_waker(Waker::noop());
         task.runnable = false;
         task.polls += 1;
-        let finished = match &mut task.body {
-            TaskBody::Handler { future, .. } => match future.as_mut().poll(&mut cx) {
-                Poll::Pending => return Ok(()),
-                Poll::Ready(output) => PollOutput::Handler(output),
-            },
-            TaskBody::Hook { future } => match future.as_mut().poll(&mut cx) {
-                Poll::Pending => return Ok(()),
-                Poll::Ready(output) => PollOutput::Hook(output),
-            },
+        // A handler that reads the clock reads its own node's.
+        let clock: Arc<dyn Clock> = h.clock.clone();
+        let finished = scope(Config::seeded(0).with_clock(clock), || {
+            match &mut task.body {
+                TaskBody::Handler { future, .. } => match future.as_mut().poll(&mut cx) {
+                    Poll::Pending => None,
+                    Poll::Ready(output) => Some(PollOutput::Handler(output)),
+                },
+                TaskBody::Hook { future } => match future.as_mut().poll(&mut cx) {
+                    Poll::Pending => None,
+                    Poll::Ready(output) => Some(PollOutput::Hook(output)),
+                },
+            }
+        });
+        let Some(finished) = finished else {
+            return Ok(());
         };
         let Some(task) = h.exec.tasks.remove(&work) else {
             return Ok(());
