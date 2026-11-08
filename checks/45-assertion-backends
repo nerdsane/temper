@@ -3,7 +3,7 @@
 # property, and hyp hears nothing the simulator did not. In the source, every way to the guest socket
 # starts from the one loop over the one list of properties, the simulator shows every kind of sighting,
 # and there is no third backend. Nothing that gates a change and no core crate names hyp, and no file
-# in the tree names Antithesis.
+# in the tree names Antithesis, in its text or its path.
 # Exit 1 means a rule is broken, and exit 2 that this could not tell.
 # covers = ["C-10"]
 # route = "structure"
@@ -103,6 +103,10 @@ fi
 named="$(search -i antithesis -- . ':!plants/' ":!$this_check")"
 if [ -n "$named" ]; then
     rule_broken "Antithesis is not in v2: $named"
+fi
+named="$(git ls-files --cached --others --exclude-standard -- . ':!plants/' | { grep -i antithesis || true; })"
+if [ -n "$named" ]; then
+    rule_broken "Antithesis is not in v2, and these paths name it: $named"
 fi
 
 # ---- the real runs ----

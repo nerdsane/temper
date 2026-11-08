@@ -4,6 +4,7 @@
 //! Both backends hear one run through the library. Hyp's end of the socket is a buffer here, so what
 //! it heard can be read back and held against what the simulator evaluated.
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
 
@@ -119,16 +120,37 @@ fn booted(seed: u64) -> Sim<OneRowPerRequest> {
     }
 }
 
-/// Clean runs never reach a broken property, so before one real run each backend is told of an owner
-/// record no run can reach, and the real records then go back from it. The simulator must end that run
-/// on what is broken, and hyp must hear the same outcome and do nothing more than hear it.
+/// Clean runs never reach a broken property, so each backend is told of an owner record no run can
+/// reach, and the real records then go back from it. With hyp listening alone, it must hear what is
+/// broken and the run must go on to its end. A backend returns nothing, so a panic is the one way it
+/// could end a run, and that counts as ending it. With the simulator listening too, the run must end on
+/// what is broken.
 fn a_broken_property_fails_a_run_only_in_the_simulator(report: &mut Report) {
     let ahead = ACTORS.map(|actor| Sighting::OwnerRecord { actor, epoch: u64::MAX });
-    let mut hyp = Library::ready(Hyp::over(Vec::new()));
-    for sighting in &ahead {
-        hyp.see(sighting);
+    let told_of_the_records_ahead = || {
+        let mut hyp = Library::ready(Hyp::over(Vec::new()));
+        for sighting in &ahead {
+            hyp.see(sighting);
+        }
+        GuestListening { requests: 0, hyp }
+    };
+
+    let mut alone = told_of_the_records_ahead();
+    let run = catch_unwind(AssertUnwindSafe(|| booted(0).run(&mut alone)));
+    if !matches!(run, Ok(Ok(()))) {
+        report
+            .broken
+            .push("a broken property only hyp heard ended a run".to_owned());
+        // The next run has hyp listening as well, so it would end the same way.
+        return;
     }
-    let mut asserted = Asserted::new(GuestListening { requests: 0, hyp });
+    if !heard_a_broken_property(&alone) {
+        report
+            .broken
+            .push("hyp alone did not hear a broken property".to_owned());
+    }
+
+    let mut asserted = Asserted::new(told_of_the_records_ahead());
     for sighting in &ahead {
         asserted.show(sighting);
     }
@@ -142,10 +164,13 @@ fn a_broken_property_fails_a_run_only_in_the_simulator(report: &mut Report) {
             .broken
             .push("a broken property did not fail a run of the simulator".to_owned()),
     }
-    let hyp = asserted.scenario().hyp.backend();
-    if !String::from_utf8_lossy(hyp.socket()).contains(" broken ") {
+    if !heard_a_broken_property(asserted.scenario()) {
         report.broken.push("hyp did not hear a broken property".to_owned());
     }
+}
+
+fn heard_a_broken_property(guest: &GuestListening) -> bool {
+    String::from_utf8_lossy(guest.hyp.backend().socket()).contains(" broken ")
 }
 
 /// Every property on the list is evaluated by the simulator, once each is written, and hyp hears
