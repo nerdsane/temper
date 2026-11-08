@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Every function in kernel code runs in at least one check: the compiler's own coverage, summed over
+# every scenario on a few seeds and the scripts named below. A function ran if any instance of it ran,
+# and a closure is part of the function around it. The tree is also built with every feature on, so a
+# function behind a switch no check turns on is counted, and found not to have run.
+#
+# no-unrun-code/not-yet-run.txt names what was already there and unrun when this check landed. A function
+# it does not name fails, and a line stays only until its function runs or goes: promises/held.txt holds
+# this row until the list is empty. Exit 1 means a function ran in no check, and exit 2 that this could
+# not tell.
+#
+# What this can't see: two functions a macro makes on one source line count as one, and a script that
+# runs kernel code but is not named below counts for nothing, so what only it runs fails here until it is.
+# covers = ["C-14"]
+# route = "structure"
+set -uo pipefail
+
+# The scripts that run kernel code themselves. A scenario needs no line here.
+run_kernel_code=(43-small-checker 48-explorer-follow-ons 48-typed-ids 49-ir-vocabulary)
+seeds="1 2 3"
+list=checks/no-unrun-code/not-yet-run.txt
+
+cannot_tell() {
+    echo "no-unrun-code: $*" >&2
+    exit 2
+}
+
+root="$(pwd -P)"
+real_rustc="$(rustup which rustc)" || cannot_tell "no rustc"
+tools="$("$real_rustc" --print sysroot)/lib/rustlib/$("$real_rustc" -vV | sed -n 's/^host: //p')/bin"
+if [ ! -x "$tools/llvm-cov" ] || [ ! -x "$tools/llvm-profdata" ]; then
+    rustup component add llvm-tools >&2 || cannot_tell "llvm-tools can't be had"
+fi
+
+# Nothing is kept between runs, so every program and library found below is this tree's.
+parent="${CARGO_TARGET_DIR:-$root/target}"
+mkdir -p "$parent" || cannot_tell "no place to build"
+work="$(mktemp -d -p "$parent" no-unrun-code.XXXXXX)" || cannot_tell "no place to build"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/bin" "$work/kept" "$work/empty" "$work/objects" "$work/profiles" || cannot_tell "no place to build"
+
+# rustc for cargo and for a script that calls it. A script deletes the programs it builds for itself,
+# and a profile can be read only with the program that wrote it, so they are kept.
+cat >"$work/bin/rustc" <<SHIM
+#!/usr/bin/env bash
+"$real_rustc" "\$@" -Cinstrument-coverage || exit
+out=
+while [ \$# -gt 1 ]; do
+    [ "\$1" = -o ] && out="\$2"
+    shift
+done
+if [ -n "\$out" ] && [ -x "\$out" ]; then
+    cp "\$out" "$work/kept/\$\$-\${out##*/}"
+fi
+SHIM
+chmod +x "$work/bin/rustc" || cannot_tell "no place to build"
+export PATH="$work/bin:$PATH" RUSTC="$work/bin/rustc" CARGO_TARGET_DIR="$work/target"
+export LLVM_PROFILE_FILE="$work/profiles/%p-%m.profraw"
+
+cargo build -q --locked --workspace || cannot_tell "the tree did not build with coverage on"
+
+# The scenarios as dst runs them: no environment but where the profile goes, in an empty directory.
+scenarios="$CARGO_TARGET_DIR/debug/temper-scenarios"
+(cd "$work/empty" && env -i "$scenarios" --list) >"$work/scenarios" || cannot_tell "temper-scenarios --list failed"
+while read -r name; do
+    for seed in $seeds; do
+        echo "$name --seed $seed"
+    done
+done <"$work/scenarios" >"$work/runs"
+(cd "$work/empty" && xargs -P "$(nproc)" -L 1 env -i "LLVM_PROFILE_FILE=$LLVM_PROFILE_FILE" "$scenarios" --run \
+    <"$work/runs" >/dev/null 2>"$work/said") || {
+    tail -n 5 "$work/said" >&2
+    cannot_tell "a scenario failed, so what it runs is not known"
+}
+
+for script in "${run_kernel_code[@]}"; do
+    "checks/$script" >"$work/said" 2>&1 || {
+        tail -n 20 "$work/said" >&2
+        cannot_tell "checks/$script did not pass, so what it runs is not known"
+    }
+done
+
+# Only now, so nothing above runs what only this build turns on. Its code is counted and never run.
+cargo build -q --locked --workspace --all-features || cannot_tell "the tree did not build with every feature on"
+
+# A crate no program links, and a function no program holds, are only in the libraries, and llvm-cov
+# reads no rlib, so their objects are taken out.
+harness="$(awk '$1 == "crate" && ($3 == "harness" || $3 == "tool") { print $2 }' checks/crates.txt | paste -sd'|' -)"
+kernel_file="^crates/"
+for dir in crates/*/; do
+    name="$(basename "$dir")"
+    if [[ "$name" =~ ^($harness)$ ]]; then
+        continue
+    fi
+    while IFS= read -r -d '' rlib; do
+        out="$work/objects/$(basename "$rlib" .rlib)"
+        mkdir -p "$out" && (cd "$out" && "$tools/llvm-ar" x "$rlib") || cannot_tell "can't read $rlib"
+    done < <(find "$CARGO_TARGET_DIR" -type f -path "*/deps/lib${name//-/_}-*.rlib" -print0)
+done
+objects=()
+while IFS= read -r -d '' object; do
+    objects+=(-object "$object")
+done < <(find "$work/objects" -type f -name '*.o' -print0
+    find "$work/kept" -type f -print0
+    find "$CARGO_TARGET_DIR" -type f -executable -path '*/deps/*' ! -name '*.so' -print0)
+
+find "$work/profiles" -type f -name '*.profraw' >"$work/profile-list"
+"$tools/llvm-profdata" merge -sparse -f "$work/profile-list" -o "$work/merged.profdata" 2>"$work/said" || {
+    tail -n 5 "$work/said" >&2
+    cannot_tell "the profiles did not merge"
+}
+"$tools/llvm-cov" export --format=lcov --instr-profile="$work/merged.profdata" "${objects[@]}" \
+    >"$work/lcov" 2>"$work/said" || {
+    tail -n 5 "$work/said" >&2
+    cannot_tell "llvm-cov could not read what ran"
+}
+
+# Per function: its file and first line, and whether any instance of it ran. A mangled name that starts
+# with NC, after any I that says it is an instance, is a closure.
+awk '
+    /^SF:/ { file = substr($0, 4); delete at; next }
+    /^FN:/ { n = split(substr($0, 4), part, ","); at[part[n]] = part[1]; next }
+    /^FNDA:/ {
+        split(substr($0, 6), part, ",")
+        if (part[2] ~ /^_RI*NC/) next
+        key = file ":" at[part[2]]
+        seen[key] = 1
+        if (part[1] > 0) ran[key] = 1
+    }
+    END { for (key in seen) print (key in ran ? "ran" : "unrun"), key }
+' "$work/lcov" | sed "s| $root/| |" | grep -E "^[a-z]+ $kernel_file" |
+    awk -v out="^crates/($harness)/" '$2 !~ out' >"$work/functions"
+
+ran="$(grep -c '^ran ' "$work/functions")"
+if [ "$ran" -eq 0 ]; then
+    cannot_tell "no function in kernel code ran at all, so this measured nothing"
+fi
+
+# What a line of the list says: the file and the function's name, which survive other lines moving.
+grep '^unrun ' "$work/functions" | cut -d' ' -f2 | while IFS=: read -r file line; do
+    text="$(sed -n "${line}p" "$file" | sed -E 's/^ +//')"
+    name="$(grep -oE '\bfn +[A-Za-z0-9_]+' <<<"$text" | head -n 1)"
+    echo "$file: ${name:-$text}"
+done | LC_ALL=C sort >"$work/unrun"
+grep -v '^#' "$list" | LC_ALL=C sort >"$work/listed" || true
+
+not_listed="$(LC_ALL=C comm -23 "$work/unrun" "$work/listed")"
+gone="$(LC_ALL=C comm -13 "$work/unrun" "$work/listed")"
+if [ -n "$gone" ]; then
+    echo "no-unrun-code: these lines of $list have run or gone, and can leave it:"
+    sed 's/^/  /' <<<"$gone"
+fi
+echo "no-unrun-code: $ran of $(wc -l <"$work/functions") functions in kernel code ran," \
+    "and $(LC_ALL=C comm -12 "$work/unrun" "$work/listed" | wc -l) still unrun are on the list"
+if [ -n "$not_listed" ]; then
+    echo "no-unrun-code: these functions ran in no check. Run each in one, or delete it:"
+    sed 's/^/  /' <<<"$not_listed"
+    exit 1
+fi
