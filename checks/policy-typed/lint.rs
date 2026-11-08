@@ -26,11 +26,12 @@ const WITH_MIR: &str = "tools/temper-v2/src/structure/rustc-with-mir";
 const CEDAR_PACKAGE: &str = "cedar";
 
 /// What a statement is made of, with exactly the variants it may have. A new one is a SPEC change.
-const CLOSED: [(&str, &[&str]); 4] = [
+const CLOSED: [(&str, &[&str]); 5] = [
     ("Decision", &["Permit", "Forbid"]),
     ("Who", &["Caller", "Group", "Role", "ImportedApp", "Owners"]),
     ("What", &["Moves", "Reads", "ReadsOfApp"]),
     ("ReadFields", &["All", "Only"]),
+    ("AppPart", &["Grants", "EventStream", "PendingWork", "VaultKeys"]),
 ];
 
 /// Types that could hold a name no declaration resolves. The data names things by `Name` under a typed reference.

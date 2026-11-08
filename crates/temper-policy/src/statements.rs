@@ -8,7 +8,7 @@ use cedar_policy_core::ast as cedar;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::expr::{BinaryOp, Context, Expr, ManyOp, UnaryOp};
-use temper_ir::kinds::policy::{AppPartRef, Decision, ReadFields, Statement, What, Who};
+use temper_ir::kinds::policy::{AppPart, Decision, ReadFields, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
 use temper_ir::limits::{DepthLeft, RECURSION};
@@ -138,13 +138,13 @@ impl Types {
     }
 
     /// The read of one part of the app, as an action of its own.
-    pub fn read_of_part(&self, part: &AppPartRef) -> cedar::EntityUID {
-        uid(&self.read_part, part.0.as_str())
+    pub fn read_of_part(&self, part: AppPart) -> cedar::EntityUID {
+        uid(&self.read_part, part_id(part))
     }
 
     /// One part of the app, as what a read of it is about.
-    pub fn part(&self, part: &AppPartRef) -> cedar::EntityUID {
-        uid(&self.part, part.0.as_str())
+    pub fn part(&self, part: AppPart) -> cedar::EntityUID {
+        uid(&self.part, part_id(part))
     }
 
     /// What a principal is in when a grant makes it one of the app's owners.
@@ -158,6 +158,15 @@ impl Types {
 
     pub fn role(&self, role: &Name) -> cedar::EntityUID {
         uid(&self.role, role.as_str())
+    }
+}
+
+const fn part_id(part: AppPart) -> &'static str {
+    match part {
+        AppPart::Grants => "grants",
+        AppPart::EventStream => "event_stream",
+        AppPart::PendingWork => "pending_work",
+        AppPart::VaultKeys => "vault_keys",
     }
 }
 
@@ -448,7 +457,7 @@ fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityU
             let named = declared.map(|field| field.name.as_str()).chain(STAMP_NAMES);
             named.map(|field| types.read_of(&record.0, field)).collect()
         }
-        What::ReadsOfApp(part) => vec![types.read_of_part(part)],
+        What::ReadsOfApp(part) => vec![types.read_of_part(*part)],
     }
 }
 

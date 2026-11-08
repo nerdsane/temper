@@ -18,7 +18,7 @@ use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, CalendarPart, Context, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::message::{Import, PinnedContract};
 use temper_ir::kinds::policy::{
-    ActionRef, AppPartRef, Decision, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+    ActionRef, AppPart, Decision, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
 };
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record, Stamp};
@@ -52,7 +52,7 @@ const PARTNER: &str = "partner";
 const PARTNER_ID: &str = "partner-app";
 const OWNED: &str = "NoteOwned";
 /// What the library names of what the kernel keeps for an app.
-const PARTS: [&str; 4] = ["grants", "event_stream", "pending_work", "vault_keys"];
+const PARTS: [AppPart; 4] = [AppPart::Grants, AppPart::EventStream, AppPart::PendingWork, AppPart::VaultKeys];
 
 fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this fixture is a name")
@@ -169,12 +169,12 @@ fn reads(decision: Decision, who: Who, of: &str, fields: ReadFields, condition: 
     }
 }
 
-fn part(decision: Decision, who: Who, called: &str, condition: Option<Expr>) -> Statement {
+fn part(decision: Decision, who: Who, of: AppPart) -> Statement {
     Statement {
         decision,
         who,
-        what: What::ReadsOfApp(AppPartRef(name(called))),
-        condition,
+        what: What::ReadsOfApp(of),
+        condition: None,
     }
 }
 
@@ -218,11 +218,12 @@ fn statements() -> Vec<Statement> {
         reads(Permit, reviewer(), NOTE, ReadFields::All, None),
         reads(Forbid, reviewer(), NOTE, only(&[SECRET]), None),
         moves(Permit, Who::Owners, NOTE, &[OWNED], None),
-        part(Permit, Who::Owners, "grants", None),
-        part(Permit, staff(), "event_stream", None),
-        part(Permit, reviewer(), "pending_work", Some(Expr::CausedBy(Cause::Request))),
-        part(Forbid, reviewer(), "vault_keys", None),
-        part(Permit, Who::Owners, "vault_keys", None),
+        part(Permit, Who::Owners, AppPart::Grants),
+        part(Permit, staff(), AppPart::EventStream),
+        part(Permit, reviewer(), AppPart::PendingWork),
+        part(Permit, reviewer(), AppPart::VaultKeys),
+        part(Forbid, reviewer(), AppPart::VaultKeys),
+        part(Permit, Who::Owners, AppPart::VaultKeys),
     ]
 }
 
@@ -298,7 +299,6 @@ fn the_loader(broken: &mut Vec<String>) {
         ("a record no one declared", moves(Permit, person_kind(), "Gone", &[STAMP], None), "Gone"),
         ("a read of a record no one declared", reads(Permit, person_kind(), "Gone", ReadFields::All, None), "Gone"),
         ("a read of a field no one declared", reads(Permit, person_kind(), NOTE, only(&["gone"]), None), "gone"),
-        ("a part of the app the library does not name", part(Permit, person_kind(), "gone", None), "gone"),
         ("a group no one declared", on_stamp(Who::Group(GroupRef(name("gone"))), None), "gone"),
         ("a role no one declared", on_stamp(Who::Role(RoleRef(name("gone"))), None), "gone"),
         ("an import no one declared", on_stamp(Who::ImportedApp(name("gone")), None), "gone"),
@@ -325,10 +325,16 @@ fn the_loader(broken: &mut Vec<String>) {
     if check_app(&with(reads_a_field), &CEILINGS).is_ok() {
         broken.push("the loader admits a condition reading a field no one declared".to_owned());
     }
-    // A statement about a part of the app is about no record, so its condition has none to read.
-    let about_a_record = part(Permit, person_kind(), "grants", Some(equal(Expr::This, Expr::This)));
-    if check_app(&with(about_a_record), &CEILINGS).is_ok() {
-        broken.push("the loader admits a condition on a part of the app that reads a record".to_owned());
+    // A statement about a part of the app is about no record, so it has none to read a condition against.
+    for of in PARTS {
+        let with_a_condition = Statement {
+            condition: Some(Expr::CausedBy(Cause::Request)),
+            ..part(Permit, person_kind(), of)
+        };
+        match check_app(&with(with_a_condition), &CEILINGS) {
+            Err(refusal) if refusal.problem == Problem::ConditionOnAppPart && refusal.within == of.name() => {}
+            other => broken.push(format!("a condition on the app's {of:?}: {other:?}")),
+        }
     }
     // The one spelling: nothing but a plain name can be an action's name at all.
     for spelled in ["Note.NoteStamp", "Action::\"NoteStamp\"", "App::Action::NoteStamp", "Note Stamp", ""] {
@@ -357,10 +363,9 @@ fn the_library(broken: &mut Vec<String>) {
             return;
         }
     };
-    for called in PARTS {
-        let names_it = |one: &Statement| one.what == What::ReadsOfApp(AppPartRef(name(called)));
-        if !policy.statements.iter().any(names_it) {
-            broken.push(format!("a spec's statement on the app's {called} does not reach the IR"));
+    for of in PARTS {
+        if !policy.statements.iter().any(|one| one.what == What::ReadsOfApp(of)) {
+            broken.push(format!("a spec's statement on the app's {of:?} does not reach the IR"));
         }
     }
     if !policy.statements.iter().any(|one| one.who == Who::Owners) {
@@ -530,46 +535,30 @@ fn reads_decide(broken: &mut Vec<String>) {
     }
 }
 
-/// What the library names of the app is read as a statement says, by whom the grants say, and an error or an
-/// exhausted budget is never a permit.
+/// What the library names of the app is read as a statement says, by whom the grants say, and an exhausted budget
+/// is never a permit.
 fn parts_decide(broken: &mut Vec<String>) {
     use PolicyAnswer::{Permit, Refuse};
     let authority = the_grants();
     let door = CedarDoor::new(&app(), POLICY_WORK.value());
-    let asked = |who: &str, called: &str| {
-        let part = AppPartRef(name(called));
-        PartRequest::for_part(&person(who), Cause::Request, at_noon(), part, &authority)
-    };
+    let asked = |who: &str, of: AppPart| PartRequest::for_part(&person(who), Cause::Request, at_noon(), of, &authority);
     let list = [
-        ("an owner reads the grants", "dave", "grants", Permit),
-        ("someone else does not", "alice", "grants", Refuse),
-        ("a group from a grant reads the event stream", "bob", "event_stream", Permit),
-        ("an owner has no group", "dave", "event_stream", Refuse),
-        ("a condition reads the move's cause", "carol", "pending_work", Permit),
-        ("an owner reads the vault's keys", "dave", "vault_keys", Permit),
-        ("a forbid holds for a role", "carol", "vault_keys", Refuse),
+        ("an owner reads the grants", "dave", AppPart::Grants, Permit),
+        ("someone else does not", "alice", AppPart::Grants, Refuse),
+        ("a group from a grant reads the event stream", "bob", AppPart::EventStream, Permit),
+        ("an owner has no group", "dave", AppPart::EventStream, Refuse),
+        ("a role from a grant reads the pending work", "carol", AppPart::PendingWork, Permit),
+        ("an owner reads the vault's keys", "dave", AppPart::VaultKeys, Permit),
+        ("a forbid wins for a role", "carol", AppPart::VaultKeys, Refuse),
     ];
-    for (said, who, called, must) in list {
-        let answered = door.part_readable(&asked(who, called));
+    for (said, who, of, must) in list {
+        let answered = door.part_readable(&asked(who, of));
         if answered != must {
             broken.push(format!("{said}: it answered {answered:?}"));
         }
     }
-    let mut erring = app();
-    let reads_a_record = Expr::Field {
-        of: Box::new(Expr::This),
-        record: name(NOTE),
-        field: name(TITLE),
-    };
-    let about_a_record = Some(equal(reads_a_record, literal(text("ok"))));
-    erring.policy.statements.push(part(Decision::Forbid, Who::Owners, "grants", about_a_record));
-    let door = CedarDoor::new(&erring, POLICY_WORK.value());
-    if !matches!(door.part_readable(&asked("dave", "grants")), PolicyAnswer::EngineError { .. }) {
-        let answered = door.part_readable(&asked("dave", "grants"));
-        broken.push(format!("a statement on a part that errors answered {answered:?}"));
-    }
     let tight = CedarDoor::new(&app(), Count(1));
-    if !matches!(tight.part_readable(&asked("dave", "grants")), PolicyAnswer::EngineError { .. }) {
+    if !matches!(tight.part_readable(&asked("dave", AppPart::Grants)), PolicyAnswer::EngineError { .. }) {
         broken.push("a read of a part past its budget was decided".to_owned());
     }
 }

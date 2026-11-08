@@ -50,8 +50,9 @@ pub enum What {
     /// Reads of one record type's fields. What a statement leaves out it withholds, so reading every
     /// field is said and never a fallback.
     Reads { record: RecordRef, fields: ReadFields },
-    /// Reads of what the kernel keeps for the app, which the library names and no bundle declares.
-    ReadsOfApp(AppPartRef),
+    /// Reads of what the kernel keeps for the app. Who may read it is all a statement says: it has no record to
+    /// read a condition against.
+    ReadsOfApp(AppPart),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,17 +77,24 @@ pub struct GroupRef(pub Name);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoleRef(pub Name);
 
-/// A typed reference to what the kernel keeps for an app: its grants, event stream, pending work and vault keys.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AppPartRef(pub Name);
+/// What the kernel keeps for an app, which the library names and no bundle declares (S-POLICY-02).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppPart {
+    Grants,
+    EventStream,
+    PendingWork,
+    VaultKeys,
+}
 
-impl AppPartRef {
-    /// Does the library name this? Nothing else can be named as a part of an app.
-    pub fn is_named_by_the_library(&self) -> bool {
-        matches!(
-            self.0.as_str(),
-            "grants" | "event_stream" | "pending_work" | "vault_keys"
-        )
+impl AppPart {
+    /// What a refusal calls this part. Nothing keys on it.
+    pub fn name(self) -> Name {
+        Name::of_the_library(match self {
+            Self::Grants => "grants",
+            Self::EventStream => "event_stream",
+            Self::PendingWork => "pending_work",
+            Self::VaultKeys => "vault_keys",
+        })
     }
 }
 

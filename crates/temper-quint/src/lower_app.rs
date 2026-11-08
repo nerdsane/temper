@@ -17,7 +17,7 @@ use temper_ir::kinds::expr::{BinaryOp, BindOp, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
-    ActionRef, AppPartRef, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+    ActionRef, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
 };
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Superstate, ThirdParty};
@@ -2694,15 +2694,14 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    fn read_app_part(&self, index: usize, part: &'a Expr<'a>) -> Result<AppPartRef, Refusal> {
-        let named = match constructor_of(part) {
-            Some(("AppGrants", None)) => "grants",
-            Some(("AppEventStream", None)) => "event_stream",
-            Some(("AppPendingWork", None)) => "pending_work",
-            Some(("AppVaultKeys", None)) => "vault_keys",
-            _ => return self.not_literal(index, part.span, "ReadsOfApp"),
-        };
-        Ok(AppPartRef(self.lowering.name_of(index, named, part.span)?))
+    fn read_app_part(&self, index: usize, part: &'a Expr<'a>) -> Result<AppPart, Refusal> {
+        match constructor_of(part) {
+            Some(("AppGrants", None)) => Ok(AppPart::Grants),
+            Some(("AppEventStream", None)) => Ok(AppPart::EventStream),
+            Some(("AppPendingWork", None)) => Ok(AppPart::PendingWork),
+            Some(("AppVaultKeys", None)) => Ok(AppPart::VaultKeys),
+            _ => self.not_literal(index, part.span, "ReadsOfApp"),
+        }
     }
 
     fn read_limits(&self, index: usize) -> Result<Vec<BundleLimit>, Refusal> {

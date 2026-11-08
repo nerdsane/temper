@@ -269,10 +269,10 @@ impl CedarDoor {
             input: None,
         };
         let values = asked.values()?;
-        let action = compiled.types.read_of_part(&request.part);
+        let action = compiled.types.read_of_part(request.part);
         self.afford(compiled.work(&action, values))?;
         let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
-        let resource = compiled.types.part(&request.part);
+        let resource = compiled.types.part(request.part);
         permitted(compiled, (principal, action, resource), context, &entities)
     }
 

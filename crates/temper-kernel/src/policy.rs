@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use core::fmt::Debug;
 
 use temper_ir::kinds::action::Action;
-use temper_ir::kinds::policy::{ActionRef, AppPartRef, Grantable};
+use temper_ir::kinds::policy::{ActionRef, AppPart, Grantable};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved};
@@ -167,12 +167,12 @@ pub struct PartRequest {
     pub acting_for: ActingFor,
     pub cause: Cause,
     pub now: Time,
-    pub part: AppPartRef,
+    pub part: AppPart,
 }
 
 impl PartRequest {
     /// The request for this caller's read of this part of the app.
-    pub fn for_part(who: &Principal, cause: Cause, now: Time, part: AppPartRef, authority: &Authority) -> Self {
+    pub fn for_part(who: &Principal, cause: Cause, now: Time, part: AppPart, authority: &Authority) -> Self {
         Self {
             principal: authority.principal(who),
             acting_for: acting_for(who),
