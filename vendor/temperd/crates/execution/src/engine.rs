@@ -550,9 +550,6 @@ impl Engine {
                 seq,
                 retire,
             } => {
-                if seq <= self.node.status(&activation.actor).committed_seq {
-                    self.core.wrote_nothing(&activation.actor, ticket);
-                }
                 self.uncaptured.insert(activation.actor.clone());
                 self.out.push(Output::Held {
                     activation: activation.clone(),
@@ -573,7 +570,7 @@ impl Engine {
                 let last = self.confirmed.entry(activation.actor.clone()).or_default();
                 if seq > *last {
                     *last = seq;
-                    drop(activation);
+                    self.out.push(Output::Confirmed { activation, seq });
                 }
             }
             Effect::Build { work, activation } => self.work(Work::Build { work, activation }),
@@ -857,8 +854,11 @@ impl Engine {
             self.tell_core(event);
         }
         match rechecked {
-            Some((activation, true, Some(_))) => {
-                self.hook_ran(activation, true, None, true);
+            Some((activation, true, Some(control))) => {
+                self.out.push(Output::PointerWanted {
+                    activation,
+                    control,
+                });
             }
             Some((activation, still_owner, _)) => {
                 self.hook_ran(activation, still_owner, None, true);
@@ -875,7 +875,12 @@ impl Engine {
         could_tell: bool,
     ) {
         let snapshot_stored = self.node.status(&activation.actor).built_txid >= 1;
-        drop((snapshot_stored, pointer));
+        self.out.push(Output::StartHook {
+            activation: activation.clone(),
+            snapshot_stored,
+            still_owner,
+            pointer,
+        });
         if still_owner {
             self.tell_core(if could_tell {
                 Event::HookDone(activation)

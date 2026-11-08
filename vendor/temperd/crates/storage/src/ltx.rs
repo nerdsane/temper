@@ -373,10 +373,22 @@ pub fn rebuild(files: &[ChangeFile]) -> Result<Vec<u8>, String> {
     }
     let mut image = vec![];
     let mut sums = PageSums::default();
+    let mut previous = None;
     for f in files {
+        if previous.is_some_and(|txid: u64| f.txid != txid + 1) {
+            return Err("change files out of sequence".into());
+        }
+        previous = Some(f.txid);
         if f.snapshot() {
             image.clear();
             sums = PageSums::default();
+        } else if f.pre_apply != sums.rolling() {
+            return Err(format!(
+                "TXID {} starts from another database: pre-apply checksum {:016x}, database {:016x}",
+                f.txid,
+                f.pre_apply,
+                sums.rolling()
+            ));
         }
         image.resize(f.db_pages as usize * PAGE_SIZE, 0);
         for (&number, page) in &f.pages {
@@ -387,6 +399,14 @@ pub fn rebuild(files: &[ChangeFile]) -> Result<Vec<u8>, String> {
             image[at..at + PAGE_SIZE].copy_from_slice(page);
         }
         sums.apply(f.db_pages, &f.pages);
+        if f.post_apply != sums.rolling() {
+            return Err(format!(
+                "TXID {} gives another database: post-apply checksum {:016x}, database {:016x}",
+                f.txid,
+                f.post_apply,
+                sums.rolling()
+            ));
+        }
     }
     Ok(image)
 }

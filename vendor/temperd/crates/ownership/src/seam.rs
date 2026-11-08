@@ -70,10 +70,10 @@ impl Ownership {
     #[must_use]
     pub fn lease_state(&self, now: Now) -> LeaseState {
         if self.revoked {
-            return LeaseState::Unknown;
+            return LeaseState::Revoked;
         }
         match self.mode {
-            Mode::Live if !self.lease_expired(now) => LeaseState::Unknown,
+            Mode::Live if !self.lease_expired(now) => LeaseState::Held,
             Mode::Live | Mode::Stopped => LeaseState::Lapsed,
             Mode::New | Mode::Starting => LeaseState::Unknown,
         }
@@ -164,8 +164,16 @@ impl Ownership {
                 None => self.rechecked(now, activation, None),
             },
             Ok(_) => {
+                self.out.push(Effect::Rechecked {
+                    activation: activation.clone(),
+                    still_owner: false,
+                    control: None,
+                });
                 self.hit(probe::Probe::CheckFenced);
-                self.rechecked(now, activation, None);
+                self.unload(
+                    activation.actor.clone(),
+                    "ownership check did not confirm this activation",
+                );
             }
             Err(_) => a.retry_at = Some(now.mono_ms.saturating_add(retry_ms)),
         }

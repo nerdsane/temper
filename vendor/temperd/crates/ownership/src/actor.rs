@@ -53,7 +53,7 @@ impl Ownership {
                 self.hit(P::PeerLeaseInvalid);
                 self.unload(actor, "invalid peer lease");
             }
-            Ok(Some((lease, _))) => {
+            Ok(Some((lease, _))) if lease.expires_ms > now.wall_ms => {
                 self.hit(P::PeerLeaseLive);
                 self.actors.remove(&actor);
                 self.out.push(Effect::Route {
@@ -282,7 +282,9 @@ impl Ownership {
         // Move the ready prefix into this specific GET. A later read can see the
         // same TXID but cannot join this batch while its GET is in flight.
         let mut batch = Vec::new();
-        while let Some(&(reply, _)) = a.waiting.front() {
+        while let Some(&(reply, txid)) = a.waiting.front()
+            && txid <= durable
+        {
             a.waiting.pop_front();
             batch.push(reply);
         }
@@ -385,14 +387,11 @@ impl Ownership {
                 self.progress(now, activation);
             }
             _ => {
-                a.checking = false;
                 self.hit(P::CheckFenced);
-                self.out.push(Effect::Release {
-                    check,
-                    activation: activation.clone(),
-                    replies: batch,
-                });
-                self.progress(now, activation);
+                self.unload(
+                    activation.actor.clone(),
+                    "ownership check did not confirm this activation",
+                );
             }
         }
     }

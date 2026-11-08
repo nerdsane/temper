@@ -129,7 +129,13 @@ impl Kit {
             return;
         };
         match output {
-            EngineOutput::Owner(Effect::Lost(Activation { .. })) => {}
+            EngineOutput::Owner(Effect::Lost(Activation { actor, epoch, .. })) => {
+                self.tell(NodeEvent::OwnershipLost {
+                    node,
+                    actor: actor.clone(),
+                    epoch: *epoch,
+                });
+            }
             EngineOutput::StartHook {
                 activation,
                 snapshot_stored,

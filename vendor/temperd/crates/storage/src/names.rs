@@ -65,7 +65,7 @@ pub fn plan_restore(listed: &[Name]) -> Option<Plan> {
         .iter()
         .filter(|n| n.txid == 1)
         .map(|n| n.epoch)
-        .max_by_key(|e| listed.iter().filter(|n| n.epoch == *e).count())?;
+        .max()?;
     let mut files: Vec<Name> = listed
         .iter()
         .filter(|n| n.epoch == epoch)
@@ -73,23 +73,16 @@ pub fn plan_restore(listed: &[Name]) -> Option<Plan> {
         .collect();
     files.sort_unstable();
     let mut run = vec![];
-    for (index, file) in files.iter().enumerate() {
+    for (index, (want, file)) in (1_u64..).zip(&files).enumerate() {
         let doubled = files
             .get(index + 1)
             .is_some_and(|next| next.txid == file.txid);
-        if doubled {
+        if file.txid != want || doubled {
             break;
         }
         run.push(*file);
     }
     let start = run.iter().rposition(|f| f.snapshot).unwrap_or(0);
-    let cached = listed.iter().filter(|n| n.snapshot).max_by_key(|n| n.txid).copied();
-    if let Some(cached) = cached.filter(|cached| run.get(start).is_some_and(|f| cached.txid > f.txid)) {
-        return Some(Plan {
-            epoch,
-            objects: vec![cached],
-        });
-    }
     Some(Plan {
         epoch,
         objects: run.get(start..).unwrap_or(&[]).to_vec(),
@@ -113,7 +106,7 @@ pub fn image_of<'a>(
         let Some(name) = parse_key(actor, key) else {
             continue;
         };
-        let _ = (name, ChangeFile::decode(bytes)?);
+        read.insert(name, ChangeFile::decode(bytes)?);
     }
     let listed: Vec<Name> = read.keys().copied().collect();
     let Some(plan) = plan_restore(&listed) else {
