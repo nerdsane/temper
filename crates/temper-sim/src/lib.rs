@@ -806,10 +806,18 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 steps
             }
             FaultKind::StoreReplyLost => self.cluster.loss_steps(),
-            FaultKind::LostFsync => up
-                .into_iter()
-                .map(|n| Step::LoseSyncs(n, !self.losing_syncs.contains(&n)))
-                .collect(),
+            // A disk starts to lose its syncs, and later the power fails with them lost.
+            FaultKind::LostFsync => {
+                let seed = self.fault.choose(1 << 16) as u64;
+                let step = |n: u64| {
+                    if self.losing_syncs.contains(&n) {
+                        Step::PowerLoss(n, seed)
+                    } else {
+                        Step::LoseSyncs(n, true)
+                    }
+                };
+                up.into_iter().map(step).collect()
+            }
             FaultKind::ClockSkew => {
                 let span = 2 * WIDEST_SKEW_MS + 1;
                 let delta = self.fault.choose(span as usize) as i64 - WIDEST_SKEW_MS as i64;
@@ -826,15 +834,21 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     /// What this step is, as a fault, on what it finds.
     fn note_step(&mut self, step: &Step) {
         match step {
-            Step::Crash(n) if !self.cluster.stopped(*n) => {
+            // Replacing a node that stopped by itself is a death, and no fault of the seed's.
+            Step::Crash(n) => {
                 self.deaths += 1;
-                self.fire(FaultKind::CrashRestart);
+                if !self.cluster.stopped(*n) {
+                    self.fire(FaultKind::CrashRestart);
+                }
             }
             Step::CrashInCommit(..) => {
                 self.deaths += 1;
                 self.fire(FaultKind::CrashInCommit);
             }
-            Step::PowerLoss(..) => self.deaths += 1,
+            Step::PowerLoss(n, _) => {
+                self.deaths += 1;
+                self.losing_syncs.remove(n);
+            }
             Step::Pause(_) => self.fire(FaultKind::StalledHolder),
             Step::Lose(_) => self.fire(FaultKind::StoreReplyLost),
             Step::NetLose(_) => self.fire(FaultKind::MessageLost),
@@ -847,12 +861,8 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
                 }
             }
             Step::SkewWall(..) => self.fire(FaultKind::ClockSkew),
-            Step::LoseSyncs(n, on) => {
-                if *on {
-                    self.losing_syncs.insert(*n);
-                } else {
-                    self.losing_syncs.remove(n);
-                }
+            Step::LoseSyncs(n, _) => {
+                self.losing_syncs.insert(*n);
             }
             Step::Boot(n) if !self.booted_once.insert(*n) => {
                 self.recovering_until
