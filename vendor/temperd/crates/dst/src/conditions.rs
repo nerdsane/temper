@@ -239,6 +239,7 @@ impl<A: Actor> Cluster<A> {
         self.nodes.get(&node).is_some_and(|h| {
             h.node.ownership().lease_state(h.now()) == temperd_ownership::LeaseState::Held
         }) && !self.conditions.filled_until.contains_key(&node)
+            && !self.disks.get(&node).is_some_and(|disk| disk.is_filled())
     }
     /// How often each condition has bitten.
     #[must_use]
