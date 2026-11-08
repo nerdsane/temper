@@ -7,7 +7,7 @@ use std::io::Read;
 use std::os::fd::{FromRawFd, RawFd};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use stateright::{Checker, Model};
+use stateright::{Checker, Model, Property};
 use temper_check::explorer::search::{Shortcut, search};
 use temper_step::explore::{Instance, RecordSlots};
 
@@ -248,6 +248,11 @@ impl Model for RegistryModel {
             }
         }
         Some(next)
+    }
+
+    // Stateright stops once it has nothing left to look for, so it is given a rule that always holds.
+    fn properties(&self) -> Vec<Property<Self>> {
+        vec![Property::always("every state", |_, _| true)]
     }
 }
 
