@@ -21,6 +21,7 @@
 //! the machine from the host, and a refused kernel move takes no declared path, is charged no budget and keeps
 //! no count (S-WORK-09).
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
@@ -798,6 +799,12 @@ pub struct Serving {
     pub control_position: u64,
 }
 
+/// What hears each move the one step decided, with what it was decided on, whatever caused it. S-VERIFY-05's
+/// invariant listens here in the simulator, and a serving node has none.
+pub trait MoveWatch: core::fmt::Debug + Send {
+    fn decided(&mut self, before: &ActorRecords, one: &Move, outcome: &StepOutcome);
+}
+
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
@@ -808,6 +815,13 @@ pub struct MoveMachine {
 impl MoveMachine {
     pub const fn new(table: TransitionTable, serving: Serving) -> Self {
         Self { table, serving }
+    }
+
+    /// This machine with every move it decides told to this watch. Not built yet: no move is told.
+    #[must_use]
+    pub fn watched_by(self, watch: Box<dyn MoveWatch>) -> Self {
+        drop(watch);
+        self
     }
 }
 

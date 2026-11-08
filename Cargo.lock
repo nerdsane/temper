@@ -893,6 +893,7 @@ dependencies = [
 name = "temper-scenarios"
 version = "0.1.0"
 dependencies = [
+ "temper-check",
  "temper-ir",
  "temper-kernel",
  "temper-sim",

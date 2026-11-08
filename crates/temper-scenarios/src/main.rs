@@ -15,6 +15,8 @@ mod sim_foundation;
 #[path = "../../../scenarios/sim/trace_check/mod.rs"]
 mod sim_trace_check;
 mod trace_check;
+#[path = "../../../scenarios/verify/one-meaning-cross-checks/mod.rs"]
+mod verify_one_meaning;
 mod workload;
 
 /// A scenario's ending: its trace hash, and what failed if something did.
@@ -46,6 +48,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(host_conformance::SCENARIOS)
         .chain(sim_trace_check::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
+        .chain(verify_one_meaning::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
