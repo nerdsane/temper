@@ -87,8 +87,7 @@ impl Int {
     /// The one store encoding (S-IR-04): a sign byte, 0 for zero and above and 1 below zero, then the
     /// magnitude's bytes.
     pub fn to_store_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(self.magnitude.len().saturating_add(1));
-        bytes.push(u8::from(self.negative));
+        let mut bytes = vec![u8::from(self.negative)];
         bytes.extend_from_slice(&self.magnitude);
         bytes
     }
@@ -120,7 +119,16 @@ impl Int {
 /// By the numbers' order, so that a set or a map of integers keeps it.
 impl Ord for Int {
     fn cmp(&self, other: &Self) -> Ordering {
-        let by_magnitude = |one: &[u8], two: &[u8]| one.len().cmp(&two.len()).then_with(|| one.cmp(two));
+        // With no leading zero byte, a longer magnitude is the larger, and then the first byte that differs says.
+        let by_magnitude = |one: &[u8], two: &[u8]| {
+            if one == two {
+                Ordering::Equal
+            } else if (one.len(), one) < (two.len(), two) {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            }
+        };
         match (self.negative, other.negative) {
             (false, true) => Ordering::Greater,
             (true, false) => Ordering::Less,

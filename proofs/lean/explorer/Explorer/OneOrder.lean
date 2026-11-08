@@ -12,20 +12,24 @@ records gives `Independent`, the first half of it.
 
 **This shortcut changes depth.** Renaming and hashing don't, and this one does: a deferred move runs
 later, so a violation `count` moves away in the real system can be further away in the reduced one.
-`Explorer/Examples.lean` has a system where a violation one move away is missed by a reduced search to
-depth 1. So:
+`Examples.one_order_moves_a_violation_one_level_deeper` has a violation one move away that a reduced
+search misses at depth 1 and finds at depth 2. So:
 
 * an exhausted reduced search means no violation at any depth (`one_order_exhausted_means_clean`);
-* a reduced search to depth `count * (maxRank + 1) + maxRank` covers `count` real moves, and a smaller
-  one doesn't in general (`one_order_finds_a_violation`);
+* a reduced search to depth `count * (maxRank + 1)` covers `count` real moves
+  (`one_order_finds_a_violation`), and that example shows less isn't enough at `count` 1 and `maxRank` 1;
 * "explored to depth N" under this shortcut means N moves of the **reduced** search, not N real moves.
+
+The "never enabled" line reads every move at each stored state, deferred ones too. Then it loses nothing
+either: what a real run can enable, a stored state enables (`one_order_keeps_what_can_run`), and the
+rule doesn't come into it.
 -/
 
 namespace Explorer
 
 set_option linter.unusedSectionVars false
 
-variable {State Move Seen : Type} [DecidableEq Move]
+variable {State Move Seen Action : Type} [DecidableEq Move] [DecidableEq Action]
 
 /-- The same system, trying in each state only the moves `tried` picks. -/
 def System.tryingOnly (sys : System State Move) (tried : State → Move → Bool) : System State Move where
@@ -157,15 +161,14 @@ theorem unseen_run {run : List Move} (unseen : ∀ move ∈ run, Unseen sys bad 
     rw [ih (fun other member => unseen other (List.mem_cons_of_mem _ member)) tail,
       unseen move (by simp) _ _ first]
 
-/-- **The shortcut loses no violation.** If a real run from `state` ends in a violation, a run of the
-reduced search from `state` ends in one too, and it is at most `run.length * (maxRank + 1) + rank state`
-moves long. It need not be the same state: if the rule can see a move, the reduced search may stop at
-an earlier state that already breaks the rule. -/
-theorem one_order_keeps_a_violation {rank : State → Nat} {maxRank : Nat}
+/-- The step behind `one_order_keeps_a_violation`. The extra count of `maxRank - rank state` is what lets
+each real move pay for all the deferring before it, and no more. -/
+theorem one_order_keeps_a_violation_counting {rank : State → Nat} {maxRank : Nat}
     (safe : SafeToDefer sys bad tried rank maxRank) {state last : State} {run : List Move}
     (replayed : replay sys state run = some last) (breaks : bad last = true) :
     ∃ reduced reached, replay (sys.tryingOnly tried) state reduced = some reached ∧
-      bad reached = true ∧ reduced.length ≤ run.length * (maxRank + 1) + rank state := by
+      bad reached = true ∧
+      (reduced = [] ∨ reduced.length + (maxRank - rank state) ≤ run.length * (maxRank + 1)) := by
   by_cases someTried : ∃ move ∈ run, tried state move = true
   · -- Something on the run is tried now: bring the first such move to the front.
     obtain ⟨before, move, after, isRun, deferred, moveTried⟩ := first_tried someTried
@@ -180,16 +183,20 @@ theorem one_order_keeps_a_violation {rank : State → Nat} {maxRank : Nat}
       simp only [List.length_append, List.length_cons]
       omega
     obtain ⟨reduced, reached, reducedRun, reachedBreaks, length⟩ :=
-      one_order_keeps_a_violation safe (replay_append frontRun toLast) breaks
+      one_order_keeps_a_violation_counting safe (replay_append frontRun toLast) breaks
     refine ⟨move :: reduced, reached,
       replay_cons.mpr ⟨front, step_tryingOnly.mpr ⟨stepFront, moveTried⟩, reducedRun⟩,
-      reachedBreaks, ?_⟩
+      reachedBreaks, Or.inr ?_⟩
     have bounded := safe.rankBounded front
+    have boundedHere := safe.rankBounded state
     have spread : run.length * (maxRank + 1) =
         (before ++ after).length * (maxRank + 1) + (maxRank + 1) := by
       rw [← shorter, Nat.succ_mul]
     simp only [List.length_cons]
-    omega
+    rcases length with empty | length
+    · simp only [empty, List.length_nil]
+      omega
+    · omega
   · -- Nothing on the run is tried now, so the whole run is deferred.
     have allDeferred : ∀ move ∈ run, tried state move = false := by
       intro move member
@@ -199,7 +206,7 @@ theorem one_order_keeps_a_violation {rank : State → Nat} {maxRank : Nat}
     by_cases empty : run = []
     · rw [empty] at replayed
       cases replayed
-      exact ⟨[], state, rfl, breaks, by simp⟩
+      exact ⟨[], state, rfl, breaks, Or.inl rfl⟩
     · obtain ⟨first, rest, isRun⟩ := List.exists_cons_of_ne_nil empty
       have firstOnRun : first ∈ run := by simp [isRun]
       obtain ⟨next, firstStep, _⟩ := replay_cons.mp (isRun ▸ replayed)
@@ -216,12 +223,19 @@ theorem one_order_keeps_a_violation {rank : State → Nat} {maxRank : Nat}
           safe.deferringEnds state other ahead first next otherTried otherStep
             (allDeferred first firstOnRun) firstStep
         obtain ⟨reduced, reached, reducedRun, reachedBreaks, length⟩ :=
-          one_order_keeps_a_violation safe aheadRun finalBreaks
+          one_order_keeps_a_violation_counting safe aheadRun finalBreaks
         refine ⟨other :: reduced, reached,
           replay_cons.mpr ⟨ahead, step_tryingOnly.mpr ⟨otherStep, otherTried⟩, reducedRun⟩,
-          reachedBreaks, ?_⟩
+          reachedBreaks, Or.inr ?_⟩
+        have boundedHere := safe.rankBounded state
+        have someMoves : 0 < run.length := by simp [isRun]
+        have atLeastOne : maxRank + 1 ≤ run.length * (maxRank + 1) :=
+          Nat.le_mul_of_pos_left _ someMoves
         simp only [List.length_cons]
-        omega
+        rcases length with none | length
+        · simp only [none, List.length_nil]
+          omega
+        · omega
       · -- The rule can see the tried move, so it can't see any move on the run, and the run didn't
         -- change what the rule says: `state` itself already breaks the rule.
         have runUnseen : ∀ move ∈ run, Unseen sys bad move := fun move member =>
@@ -229,41 +243,57 @@ theorem one_order_keeps_a_violation {rank : State → Nat} {maxRank : Nat}
         have stateBreaks : bad state = true := by
           rw [← unseen_run runUnseen replayed]
           exact breaks
-        exact ⟨[], state, rfl, stateBreaks, by simp⟩
+        exact ⟨[], state, rfl, stateBreaks, Or.inl rfl⟩
 termination_by (run.length, rank state)
 decreasing_by
   · exact Prod.Lex.left _ _ (by omega)
   · exact Prod.Lex.right _ lower
 
+/-- **The shortcut loses no violation.** If a real run from `state` ends in a violation, a run of the
+reduced search from `state` ends in one too, and it is at most `run.length * (maxRank + 1)` moves long.
+It need not be the same state: if the rule can see a move, the reduced search may stop at an earlier
+state that already breaks the rule. -/
+theorem one_order_keeps_a_violation {rank : State → Nat} {maxRank : Nat}
+    (safe : SafeToDefer sys bad tried rank maxRank) {state last : State} {run : List Move}
+    (replayed : replay sys state run = some last) (breaks : bad last = true) :
+    ∃ reduced reached, replay (sys.tryingOnly tried) state reduced = some reached ∧
+      bad reached = true ∧ reduced.length ≤ run.length * (maxRank + 1) := by
+  obtain ⟨reduced, reached, reducedRun, reachedBreaks, length⟩ :=
+    one_order_keeps_a_violation_counting safe replayed breaks
+  refine ⟨reduced, reached, reducedRun, reachedBreaks, ?_⟩
+  rcases length with empty | length
+  · simp [empty]
+  · omega
+
 /-- **A violation is found when the reduced depth allows for deferring.** A violation within `count`
-real moves is found if the depth bound is at least `count * (maxRank + 1) + maxRank` and the budget
-has room for the states of the reduced search within that depth. -/
+real moves is found if the depth bound is at least `count * (maxRank + 1)` and both budgets have room
+for the states of the reduced search within that depth. -/
 theorem one_order_finds_a_violation {Seen : Type} {store : Store State Seen} (lawful : store.Lawful)
     {rank : State → Nat} {maxRank : Nat} (safe : SafeToDefer sys bad tried rank maxRank)
     {bounds : Bounds} {count : Nat} {state : State} (within : WithinMoves sys count state)
-    (breaks : bad state = true) (deepEnough : count * (maxRank + 1) + maxRank ≤ bounds.maxDepth)
+    (breaks : bad state = true) (deepEnough : count * (maxRank + 1) ≤ bounds.maxDepth)
     {statesWithin : List State}
-    (listed : ∀ other, WithinMoves (sys.tryingOnly tried) (count * (maxRank + 1) + maxRank) other →
+    (listed : ∀ other, WithinMoves (sys.tryingOnly tried) (count * (maxRank + 1)) other →
       other ∈ statesWithin)
-    (roomEnough : statesWithin.length ≤ bounds.maxStates) :
+    (roomForStates : statesWithin.length ≤ bounds.maxStates)
+    (roomForBytes : store.RoomForBytes bounds.bytesPerState statesWithin) :
     ∃ trail, (search (sys.tryingOnly tried) store bad bounds).ending = .foundViolation trail := by
   obtain ⟨moves, atMost, start, initial, run, length, replayed⟩ := within
   obtain ⟨reduced, reached, reducedRun, reachedBreaks, reducedLength⟩ :=
     one_order_keeps_a_violation safe replayed breaks
-  have short : reduced.length ≤ count * (maxRank + 1) + maxRank := by
-    have rankOk := safe.rankBounded start
+  have short : reduced.length ≤ count * (maxRank + 1) := by
     have grow : run.length * (maxRank + 1) ≤ count * (maxRank + 1) := by
       rw [length]
       exact Nat.mul_le_mul_right _ atMost
     omega
   exact search_finds_a_violation_within_its_bounds lawful
     ⟨reduced.length, short, start, initial, reduced, rfl, reducedRun⟩
-    reachedBreaks deepEnough listed roomEnough
+    reachedBreaks deepEnough listed roomForStates roomForBytes
 
 /-- The real depth a reduced search has covered, once it has seen no violation within `reducedDepth`. -/
 theorem clean_of_one_order_clean {rank : State → Nat} {maxRank : Nat}
     (safe : SafeToDefer sys bad tried rank maxRank) {reducedDepth count : Nat}
-    (enough : count * (maxRank + 1) + maxRank ≤ reducedDepth)
+    (enough : count * (maxRank + 1) ≤ reducedDepth)
     (clean : CleanWithin (sys.tryingOnly tried) bad reducedDepth) : CleanWithin sys bad count := by
   rintro state ⟨moves, atMost, start, initial, run, length, replayed⟩
   cases isBad : bad state with
@@ -272,7 +302,6 @@ theorem clean_of_one_order_clean {rank : State → Nat} {maxRank : Nat}
     obtain ⟨reduced, reached, reducedRun, reachedBreaks, reducedLength⟩ :=
       one_order_keeps_a_violation safe replayed isBad
     have short : reduced.length ≤ reducedDepth := by
-      have rankOk := safe.rankBounded start
       have grow : run.length * (maxRank + 1) ≤ count * (maxRank + 1) := by
         rw [length]
         exact Nat.mul_le_mul_right _ atMost
@@ -281,15 +310,16 @@ theorem clean_of_one_order_clean {rank : State → Nat} {maxRank : Nat}
     simp [reachedBreaks] at this
 
 /-- What a report of the reduced search means **about the real system**. A depth it reached says only
-how far the reduced search went: it covers `count` real moves once
-`count * (maxRank + 1) + maxRank` is within that depth. -/
+how far the reduced search went: it covers `count` real moves once `count * (maxRank + 1)` is within
+that depth. -/
 def Report.IsTrueTryingOneOrder (report : Report State Move) (sys : System State Move)
     (bad : State → Bool) (maxRank : Nat) : Prop :=
   match report.ending with
   | .foundViolation trail => trail.IsReal sys report.depthReached ∧ bad trail.last = true
   | .exhausted => ∀ state, Reachable sys state → bad state = false
-  | .hitDepthBound | .ranOutOfBudget =>
-    ∀ count, count * (maxRank + 1) + maxRank ≤ report.depthReached → CleanWithin sys bad count
+  | .hitDepthBound | .ranOutOfBudget _ =>
+    ∀ count, count * (maxRank + 1) ≤ report.depthReached → CleanWithin sys bad count
+  | .checkerDefect _ => False
 
 /-- **Trying one order keeps the report true.** A reported violation is a real run. An exhausted
 search means no violation at any depth. A search that stops at a bound claims only the real depth its
@@ -298,7 +328,7 @@ theorem search_trying_one_order_is_true {store : Store State Seen} (lawful : sto
     {rank : State → Nat} {maxRank : Nat} (safe : SafeToDefer sys bad tried rank maxRank)
     (bounds : Bounds) :
     (search (sys.tryingOnly tried) store bad bounds).IsTrueTryingOneOrder sys bad maxRank := by
-  obtain ⟨_, _, _, ending⟩ :=
+  obtain ⟨_, _, _, _, ending⟩ :=
     search_report_is_true (sys := sys.tryingOnly tried) lawful bad bounds
   generalize search (sys.tryingOnly tried) store bad bounds = report at ending ⊢
   unfold Report.IsTrueTryingOneOrder
@@ -318,9 +348,11 @@ theorem search_trying_one_order_is_true {store : Store State Seen} (lawful : sto
   | hitDepthBound =>
     simp only [shape] at ending ⊢
     exact fun _ enough => clean_of_one_order_clean safe enough ending.1
-  | ranOutOfBudget =>
+  | ranOutOfBudget kind =>
     simp only [shape] at ending ⊢
     exact fun _ enough => clean_of_one_order_clean safe enough ending.1
+  | checkerDefect _ =>
+    simp only [shape] at ending
 
 /-- **An exhausted reduced search means no violation at any depth.** The plain statement of the case
 above, and the one a person will want. -/
@@ -332,5 +364,198 @@ theorem one_order_exhausted_means_clean {store : Store State Seen} (lawful : sto
   unfold Report.IsTrueTryingOneOrder at true_
   rw [exhausted] at true_
   exact true_
+
+/-! ## The "never enabled" line under one order -/
+
+/-- Where a split of `run ++ [move]` falls: at `move` itself, or somewhere on `run`. -/
+theorem split_of_end {run before rest : List Move} {move found : Move}
+    (split : run ++ [move] = before ++ found :: rest) :
+    (rest = [] ∧ found = move ∧ before = run) ∨
+      ∃ shorter, rest = shorter ++ [move] ∧ run = before ++ found :: shorter := by
+  rcases List.eq_nil_or_concat rest with empty | ⟨shorter, final, isRest⟩
+  · subst empty
+    obtain ⟨same, atEnd⟩ := List.append_inj' split rfl
+    simp only [List.cons.injEq, and_true] at atEnd
+    exact Or.inl ⟨rfl, atEnd.symm, same.symm⟩
+  · rw [List.concat_eq_append] at isRest
+    subst isRest
+    rw [show before ++ found :: (shorter ++ [final]) = (before ++ found :: shorter) ++ [final] by
+      simp] at split
+    obtain ⟨same, atEnd⟩ := List.append_inj' split rfl
+    simp only [List.cons.injEq, and_true] at atEnd
+    subst atEnd
+    exact Or.inr ⟨shorter, rfl, same⟩
+
+/-- The step behind `one_order_keeps_what_can_run`. -/
+theorem one_order_keeps_what_can_run_counting {rank : State → Nat} {maxRank : Nat}
+    (safe : SafeToDefer sys bad tried rank maxRank) {state last after : State} {run : List Move}
+    {move : Move} (replayed : replay sys state run = some last) (step : Step sys last move after) :
+    ∃ reduced reached next, replay (sys.tryingOnly tried) state reduced = some reached ∧
+      Step sys reached move next ∧
+      (reduced = [] ∨ reduced.length + (maxRank - rank state) ≤ run.length * (maxRank + 1)) := by
+  have whole : replay sys state (run ++ [move]) = some after := replay_snoc replayed step
+  by_cases someTried : ∃ other ∈ run ++ [move], tried state other = true
+  · obtain ⟨before, found, rest, isRun, deferred, foundTried⟩ := first_tried someTried
+    have split : replay sys state (before ++ found :: rest) = some after := isRun ▸ whole
+    obtain ⟨middle, toMiddle, tail⟩ := replay_of_append split
+    obtain ⟨next, foundStep, toAfter⟩ := replay_cons.mp tail
+    obtain ⟨front, stepFront, frontRun⟩ := bring_to_front
+      (fun other member => safe.independent state before middle toMiddle deferred other member found
+        foundTried) toMiddle foundStep
+    rcases split_of_end isRun with ⟨_, same, _⟩ | ⟨shorter, isRest, isRunBefore⟩
+    · -- The move itself is the first one tried, so it can already run here.
+      subst same
+      exact ⟨[], state, front, rfl, stepFront, Or.inl rfl⟩
+    · -- Something earlier on the run is tried: bring it to the front, and go on with what's left.
+      subst isRest
+      obtain ⟨newLast, frontRest, lastStep⟩ : ∃ newLast, replay sys front (before ++ shorter) = some newLast ∧
+          Step sys newLast move after := by
+        have combined := replay_append frontRun toAfter
+        rw [show before ++ (shorter ++ [move]) = (before ++ shorter) ++ [move] by simp] at combined
+        obtain ⟨newLast, toNew, last⟩ := replay_of_append combined
+        obtain ⟨other, finalStep, done⟩ := replay_cons.mp last
+        cases done
+        exact ⟨newLast, toNew, finalStep⟩
+      obtain ⟨reduced, reached, next', reducedRun, enabled, length⟩ :=
+        one_order_keeps_what_can_run_counting safe frontRest lastStep
+      refine ⟨found :: reduced, reached, next',
+        replay_cons.mpr ⟨front, step_tryingOnly.mpr ⟨stepFront, foundTried⟩, reducedRun⟩, enabled,
+        Or.inr ?_⟩
+      have bounded := safe.rankBounded front
+      have boundedHere := safe.rankBounded state
+      have shorterRun : (before ++ shorter).length + 1 = run.length := by
+        rw [isRunBefore]
+        simp only [List.length_append, List.length_cons]
+        omega
+      have spread : run.length * (maxRank + 1) =
+          (before ++ shorter).length * (maxRank + 1) + (maxRank + 1) := by
+        rw [← shorterRun, Nat.succ_mul]
+      simp only [List.length_cons]
+      rcases length with empty | length
+      · simp only [empty, List.length_nil]
+        omega
+      · omega
+  · -- Nothing on the run or the move is tried now.
+    have allDeferred : ∀ other ∈ run ++ [move], tried state other = false := by
+      intro other member
+      cases isTried : tried state other with
+      | false => rfl
+      | true => exact absurd ⟨other, member, isTried⟩ someTried
+    by_cases empty : run = []
+    · -- The move runs here, in a state the search stores, though it is deferred.
+      subst empty
+      cases replayed
+      exact ⟨[], state, after, rfl, step, Or.inl rfl⟩
+    · obtain ⟨first, rest, isRun⟩ := List.exists_cons_of_ne_nil empty
+      obtain ⟨next, firstStep, _⟩ := replay_cons.mp (isRun ▸ replayed)
+      obtain ⟨other, ahead, otherTried, otherStep⟩ := safe.triesSomething state first next firstStep
+      have independent := fun deferred member =>
+        safe.independent state (run ++ [move]) after whole allDeferred deferred member other otherTried
+      obtain ⟨final, aheadRun, lastStep⟩ := carry_along
+        (fun deferred member => independent deferred (List.mem_append_left _ member)) replayed otherStep
+      obtain ⟨_, _, moveAfter⟩ := (independent move (by simp)).diamond step lastStep
+      have lower : rank ahead < rank state :=
+        safe.deferringEnds state other ahead first next otherTried otherStep
+          (allDeferred first (by simp [isRun])) firstStep
+      obtain ⟨reduced, reached, next', reducedRun, enabled, length⟩ :=
+        one_order_keeps_what_can_run_counting safe aheadRun moveAfter
+      refine ⟨other :: reduced, reached, next',
+        replay_cons.mpr ⟨ahead, step_tryingOnly.mpr ⟨otherStep, otherTried⟩, reducedRun⟩, enabled,
+        Or.inr ?_⟩
+      have boundedHere := safe.rankBounded state
+      have someMoves : 0 < run.length := by simp [isRun]
+      have atLeastOne : maxRank + 1 ≤ run.length * (maxRank + 1) :=
+        Nat.le_mul_of_pos_left _ someMoves
+      simp only [List.length_cons]
+      rcases length with none | length
+      · simp only [none, List.length_nil]
+        omega
+      · omega
+termination_by (run.length, rank state)
+decreasing_by
+  · simp only [isRunBefore, List.length_append, List.length_cons]
+    exact Prod.Lex.left _ _ (by omega)
+  · exact Prod.Lex.right _ lower
+
+/-- **What a real run can enable, the reduced search stores a state that enables.** If `move` can run
+after a real run from `state`, it can run in a state the reduced search reaches from `state`, in at most
+`run.length * (maxRank + 1)` moves. Only the swaps and the limit on deferring are used, so this holds
+whatever the rule is. -/
+theorem one_order_keeps_what_can_run {rank : State → Nat} {maxRank : Nat}
+    (safe : SafeToDefer sys bad tried rank maxRank) {state last after : State} {run : List Move}
+    {move : Move} (replayed : replay sys state run = some last) (step : Step sys last move after) :
+    ∃ reduced reached next, replay (sys.tryingOnly tried) state reduced = some reached ∧
+      Step sys reached move next ∧ reduced.length ≤ run.length * (maxRank + 1) := by
+  obtain ⟨reduced, reached, next, reducedRun, enabled, length⟩ :=
+    one_order_keeps_what_can_run_counting safe replayed step
+  refine ⟨reduced, reached, next, reducedRun, enabled, ?_⟩
+  rcases length with empty | length
+  · simp [empty]
+  · omega
+
+/-- **Under one order the line says only true things about the real system.** An action on the list has
+no move that runs in any real state within `count` moves, once `count * (maxRank + 1)` is within the
+depth reached. An action off the list has a move that runs after a real run within that depth. The line
+reads every move at each stored state, not only those tried.
+
+This is one-sided at a depth bound: an action off the list may be enabled only further than `count`
+real moves. `one_order_never_enabled_is_exact_when_exhausted` is the exact case. -/
+theorem one_order_never_enabled_is_true {store : Store State Seen} (lawful : store.Lawful)
+    {rank : State → Nat} {maxRank : Nat} (safe : SafeToDefer sys bad tried rank maxRank)
+    (bounds : Bounds) (actionOf : Move → Action) (actions : List Action) (action : Action) :
+    (action ∈ (search (sys.tryingOnly tried) store bad bounds).neverEnabled sys actionOf actions →
+      ∀ count, count * (maxRank + 1) ≤ (search (sys.tryingOnly tried) store bad bounds).depthReached →
+        ∀ state, WithinMoves sys count state → ∀ move after, Step sys state move after →
+          actionOf move ≠ action) ∧
+    (action ∈ actions →
+      action ∉ (search (sys.tryingOnly tried) store bad bounds).neverEnabled sys actionOf actions →
+      ∃ state, WithinMoves sys (search (sys.tryingOnly tried) store bad bounds).depthReached state ∧
+        ∃ move after, actionOf move = action ∧ Step sys state move after) := by
+  obtain ⟨visited, _, _, _, _⟩ := search_report_is_true (sys := sys.tryingOnly tried) lawful bad bounds
+  generalize search (sys.tryingOnly tried) store bad bounds = report at visited ⊢
+  refine ⟨?_, ?_⟩
+  · intro listed count enough state ⟨moves, atMost, start, initial, run, length, replayed⟩ move after step
+    obtain ⟨reduced, reached, next, reducedRun, enabled, reducedLength⟩ :=
+      one_order_keeps_what_can_run safe replayed step
+    have short : reduced.length ≤ report.depthReached := by
+      have grow : run.length * (maxRank + 1) ≤ count * (maxRank + 1) := by
+        rw [length]
+        exact Nat.mul_le_mul_right _ atMost
+      omega
+    have stored : reached ∈ report.visitedStates :=
+      (visited reached).mpr ⟨reduced.length, short, start, initial, reduced, rfl, reducedRun⟩
+    exact (mem_neverEnabled.mp listed).2 _ stored _ _ enabled
+  · intro onList notListed
+    rw [mem_neverEnabled] at notListed
+    refine Classical.byContradiction fun none => notListed ⟨onList, ?_⟩
+    intro state stored move after step same
+    obtain ⟨count, le, reached⟩ := (visited state).mp stored
+    exact none ⟨state, ⟨count, le, reaches_of_tryingOnly reached⟩, move, after, same, step⟩
+
+/-- **A reduced search that ends exhausted prints an exact line.** An action on it has no move that
+runs in any state a real run reaches, at any depth, and every action off it has one that does. -/
+theorem one_order_never_enabled_is_exact_when_exhausted {store : Store State Seen}
+    (lawful : store.Lawful) {rank : State → Nat} {maxRank : Nat}
+    (safe : SafeToDefer sys bad tried rank maxRank) {bounds : Bounds}
+    (exhausted : (search (sys.tryingOnly tried) store bad bounds).ending = .exhausted)
+    (actionOf : Move → Action) (actions : List Action) (action : Action) :
+    action ∈ (search (sys.tryingOnly tried) store bad bounds).neverEnabled sys actionOf actions ↔
+      action ∈ actions ∧ ∀ state, Reachable sys state → ∀ move after, Step sys state move after →
+        actionOf move ≠ action := by
+  obtain ⟨visited, _, _, _, ending⟩ := search_report_is_true (sys := sys.tryingOnly tried) lawful bad bounds
+  rw [exhausted] at ending
+  obtain ⟨_, closed⟩ := ending
+  generalize search (sys.tryingOnly tried) store bad bounds = report at visited closed ⊢
+  rw [mem_neverEnabled]
+  refine and_congr_right fun _ => ⟨?_, ?_⟩
+  · rintro never state ⟨count, start, initial, run, _, replayed⟩ move after step
+    obtain ⟨reduced, reached, next, reducedRun, enabled, _⟩ :=
+      one_order_keeps_what_can_run safe replayed step
+    have stored : reached ∈ report.visitedStates :=
+      (visited reached).mpr (closed reached ⟨reduced.length, start, initial, reduced, rfl, reducedRun⟩)
+    exact never _ stored _ _ enabled
+  · intro never state stored move after step
+    obtain ⟨count, _, reached⟩ := (visited state).mp stored
+    exact never state ⟨count, reaches_of_tryingOnly reached⟩ move after step
 
 end Explorer

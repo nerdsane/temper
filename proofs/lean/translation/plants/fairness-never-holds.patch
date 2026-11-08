@@ -1,0 +1,14 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -221,9 +221,8 @@
+ 
+ /-- The one fairness predicate (S-VERIFY-03, S-VERIFY-04): everything queued ends, by being
+ delivered or by being given up. It says nothing about what a person or an agent does. -/
+-def Fair (app : App) (run : Nat → Step) : Prop :=
+-  ∀ n queued, queued ∈ (worldAt app run n).pending →
+-    ∃ m, n ≤ m ∧ Ends (worldAt app run m) (run m) queued
++def Fair (_app : App) (_run : Nat → Step) : Prop :=
++  False
+ 
+ /-- What each rule kind claims. Rules hold on every run, for any number of records. A liveness
+ rule is about every fair run. -/

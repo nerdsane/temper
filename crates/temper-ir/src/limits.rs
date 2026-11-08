@@ -170,3 +170,50 @@ impl Below {
         }
     }
 }
+
+/// How many records of a type one search holds, when its rule mentions the type.
+pub const RECORDS_A_RULE_MENTIONS: Limit<Count> = Limit::new(
+    "records of each type a rule mentions, in one search",
+    Count(2),
+    Reason::Spec("S-VERIFY-04: at least 2 records of each type a rule mentions"),
+);
+
+/// How many records of a type one search holds, when its rule compares records of that type.
+pub const RECORDS_A_RULE_COMPARES: Limit<Count> = Limit::new(
+    "records of a type a rule compares, in one search",
+    Count(3),
+    Reason::Spec("S-VERIFY-04: 3 when the rule compares records of one type"),
+);
+
+/// What one explored state may cost. A search that reaches this per state has run out of its budget.
+pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
+    "bytes per explored state",
+    Bytes(12_700),
+    Reason::Spec("B-04: bytes per explored state below v1's 12.7 KB"),
+);
+
+/// How many renamings of a state the search tries to find its one canonical form. It takes as many as
+/// the types' records can be ordered in, three records in each of three types here. A rule that needs
+/// more leaves the types past this unrenamed, which only costs states, and its report prints which.
+pub const RENAMINGS_PER_STATE: Limit<Count> = Limit::new(
+    "renamings tried per generated state",
+    Count(216),
+    Reason::Attack("a rule naming many record types, to make its renamings the product of their factorials"),
+);
+
+/// How many terms a polynomial may have while the checker normalizes one. Each product of sums multiplies
+/// what it holds, so without this a short proof text could ask for more terms than the machine has room.
+pub const POLYNOMIAL_TERMS: Limit<Count> = Limit::new(
+    "terms of one polynomial in a proof step",
+    Count(4096),
+    Reason::Attack("a proof whose products of sums grow a polynomial exponentially"),
+);
+
+/// How many nodes one term of a proof may have, written out in full. The arena shares what repeats, so a
+/// few lines of `let` can name a term whose full form has more nodes than there are atoms, and a walk over
+/// a term costs its full form.
+pub const TERM_NODES: Limit<Count> = Limit::new(
+    "nodes of one term in a proof, written out in full",
+    Count(1_048_576),
+    Reason::Attack("a proof that shares a term with itself until walking it would never end"),
+);
