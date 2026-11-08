@@ -19,7 +19,7 @@ use std::process::ExitCode;
 use temper_check::loader::{Admitted, BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::{Ceilings, check_app};
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
-use temper_ir::kinds::expr::{BinaryOp, Expr, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, UnaryOp};
 use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record};
@@ -310,11 +310,28 @@ fn pair_app() -> App {
         action(action_name, "Pair", from("Live"), keys, effects)
     };
     let nine = || number(9);
-    let child_amount = Expr::Field {
-        of: Box::new(binary(BinaryOp::Get, Expr::Table(name("Part")), id_of_child(PART))),
-        record: name("Part"),
-        field: name("amount"),
-    };
+    // How many parts hold 5, so that what it reads is the table, and what an effect on a part wrote shows.
+    let parts_holding_five = Expr::Unary(
+        UnaryOp::Size,
+        Box::new(Expr::Bind {
+            op: BindOp::Filter,
+            over: Box::new(Expr::Unary(UnaryOp::Keys, Box::new(Expr::Table(name("Part"))))),
+            bound: name("key"),
+            body: Box::new(binary(
+                BinaryOp::Equal,
+                Expr::Field {
+                    of: Box::new(binary(
+                        BinaryOp::Get,
+                        Expr::Table(name("Part")),
+                        Expr::Bound(name("key")),
+                    )),
+                    record: name("Part"),
+                    field: name("amount"),
+                },
+                number(5),
+            )),
+        }),
+    );
     let own_first_by_table = Expr::Field {
         of: Box::new(binary(BinaryOp::Get, Expr::Table(name("Pair")), input("me"))),
         record: name("Pair"),
@@ -331,6 +348,7 @@ fn pair_app() -> App {
         vec![pair, part],
         vec![
             on_pair("SeedPart", Vec::new(), vec![spawning(PART, number(5))]),
+            { let mut a = on_pair("ProbeChildThere", Vec::new(), Vec::new()); a.guard = vec![temper_ir::kinds::action::Require { condition: binary(BinaryOp::Contains, Expr::Unary(UnaryOp::Keys, Box::new(Expr::Table(name("Part")))), id_of_child(PART)), sentence: temper_ir::kinds::Sentence("x".to_string()) }]; a },
             on_pair(
                 "SwapOneWay",
                 Vec::new(),
@@ -364,7 +382,7 @@ fn pair_app() -> App {
             on_pair(
                 "ChildThenRead",
                 Vec::new(),
-                vec![on_child(PART, "amount", nine()), set("seen", child_amount)],
+                vec![on_child(PART, "amount", nine()), set("seen", parts_holding_five)],
             ),
             on_pair(
                 "SpawnThenCount",
@@ -442,7 +460,7 @@ fn effects_read_the_records_before_the_move(broken: &mut Vec<String>) -> Result<
         ("CopyThenSet", Vec::new(), own(9, 2, 1), None),
         ("SetThenTable", vec![("me", me)], own(9, 2, 1), None),
         ("SetThenChild", Vec::new(), own(9, 2, 0), Some(1)),
-        ("ChildThenRead", Vec::new(), own(1, 2, 5), Some(9)),
+        ("ChildThenRead", Vec::new(), own(1, 2, 1), Some(9)),
         ("SpawnThenCount", Vec::new(), own(1, 2, 1), Some(1)),
         ("SetThenSpawn", Vec::new(), own(9, 2, 0), Some(1)),
     ];
@@ -457,6 +475,9 @@ fn effects_read_the_records_before_the_move(broken: &mut Vec<String>) -> Result<
             ));
         }
     }
+    // PROBE
+    let probe = run_move(&table, &actor, "ProbeChildThere", "one", &[]);
+    println!("ir-vocabulary: PROBE a guard that the part is there: {}", match &probe { Ok(_) => "applied".to_string(), Err(why) => why.clone() });
     // A follow-on reads them too.
     let moved = run_move(&table, &actor, "SetThenFollow", "one", &[])?;
     match moved.follow_ons() {
