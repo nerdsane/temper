@@ -647,7 +647,7 @@ unsafe extern "C" fn x_write(
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
             if state.full {
                 state.refused_writes += 1;
-                return ffi::SQLITE_OK;
+                return ffi::SQLITE_FULL;
             }
             if !spend_write(state) {
                 return ffi::SQLITE_IOERR;
