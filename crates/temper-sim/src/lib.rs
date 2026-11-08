@@ -362,8 +362,6 @@ pub struct Sim<M: ActorMachine + Default + Send + 'static> {
     losing_syncs: BTreeSet<u64>,
     /// When each frame on its way left, on the run's clock.
     frames_sent: BTreeMap<u64, u64>,
-    /// Whether a power loss about to happen had already torn or lost anything.
-    power_loss_pending: Option<(bool, bool)>,
     handlers: u64,
     nodes_that_ran: BTreeSet<u64>,
 }
@@ -418,7 +416,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             holders: BTreeMap::new(),
             losing_syncs: BTreeSet::new(),
             frames_sent: BTreeMap::new(),
-            power_loss_pending: None,
             handlers: 0,
             nodes_that_ran: BTreeSet::new(),
         };
@@ -475,16 +472,14 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         Ok(())
     }
 
-    /// Send a message now, from this node. Returns its call number.
-    pub fn send(&mut self, from: u64, actor: &str, body: &[u8]) -> Result<u64, Failure> {
-        let call = self.next_call + 1;
+    /// Send a message now, from this node.
+    pub fn send(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
         let request = Request {
             actor: actor.to_owned(),
             body: body.to_vec(),
         };
-        let step = self.send_step(from, call, request);
-        self.take(step, &mut Quiet)?;
-        Ok(call)
+        let step = self.send_step(from, self.next_call + 1, request);
+        self.take(step, scenario)
     }
 
     /// Take one step exactly as written.
@@ -830,11 +825,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
     }
     /// What this step is, as a fault, on what it finds.
     fn note_step(&mut self, step: &Step) {
-        let tore = self.cluster.coverage.contains("a power loss tore a file");
-        let lost = self
-            .cluster
-            .coverage
-            .contains("a power loss took what a sync had promised");
         match step {
             Step::Crash(n) if !self.cluster.stopped(*n) => {
                 self.deaths += 1;
@@ -870,8 +860,6 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
             }
             _ => {}
         }
-        // The tear and the lost syncs show only once the power has gone, so they count after it.
-        self.power_loss_pending = matches!(step, Step::PowerLoss(..)).then_some((tore, lost));
     }
     fn failure(&self, message: String) -> Failure {
         Failure {
@@ -885,18 +873,15 @@ impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
         self.note_step(&step);
         self.trace.absorb(&step);
         self.transitions += 1;
+        let power_lost = matches!(step, Step::PowerLoss(..));
         let ran = self.cluster.step(step);
-        if let Some((tore, lost)) = self.power_loss_pending.take() {
-            if !tore && self.cluster.coverage.contains("a power loss tore a file") {
-                self.fire(FaultKind::TornWrite);
-            }
-            if !lost
-                && self
-                    .cluster
-                    .coverage
-                    .contains("a power loss took what a sync had promised")
-            {
-                self.fire(FaultKind::LostFsync);
+        // These show only once the power has gone. A run counts each of them at most once.
+        for (kind, path) in [
+            (FaultKind::TornWrite, "a power loss tore a file"),
+            (FaultKind::LostFsync, "a power loss took what a sync had promised"),
+        ] {
+            if power_lost && self.cluster.coverage.contains(path) && !self.fired.contains_key(&kind) {
+                self.fire(kind);
             }
         }
         let outputs = self.cluster.take_outputs();

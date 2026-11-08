@@ -54,14 +54,14 @@ fn stalled_with_a_run_open(seed: u64, checks: &mut OneAtATime) -> Result<Sim<Sam
         ..Options::default()
     };
     let mut sim = Sim::<Sample>::start(seed, options)?;
-    sim.send(1, ACTOR, &request("add", 1))?;
+    sim.send(1, ACTOR, &request("add", 1), checks)?;
     let opened = |world: &World<'_>| world.nodes().iter().any(|n| n.run_open(ACTOR));
     if !sim.drive(checks, |_| true, opened)? {
         return Ok(sim);
     }
     sim.apply(Step::Pause(1), checks)?;
     sim.pass(LEASE_PASSED_MS, &[2, 3], checks)?;
-    sim.send(2, ACTOR, &request("add", 2))?;
+    sim.send(2, ACTOR, &request("add", 2), checks)?;
     sim.drive(checks, |step| node_of(step) != Some(1), |_| false)?;
     Ok(sim)
 }

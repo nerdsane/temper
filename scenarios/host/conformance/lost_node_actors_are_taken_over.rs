@@ -40,7 +40,7 @@ fn scripted(seed: u64, checks: &mut TakenOver) -> Result<Sim<Sample>, temper_sim
         ..Options::default()
     };
     let mut sim = Sim::<Sample>::start(seed, options)?;
-    sim.send(1, ACTOR, b"timer t 30000 8 0")?;
+    sim.send(1, ACTOR, b"timer t 30000 8 0", checks)?;
     sim.drive(checks, |_| true, |_| false)?;
     sim.apply(Step::Crash(1), checks)?;
     sim.run(checks)?;

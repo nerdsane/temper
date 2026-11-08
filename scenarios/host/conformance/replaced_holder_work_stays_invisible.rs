@@ -71,23 +71,23 @@ fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, temper_sim::Fa
     };
     let mut sim = Sim::<Sample>::start(seed, options)?;
     // Node 1 holds the actor, and its first write is answered.
-    sim.send(1, ACTOR, &request("add", 1))?;
+    sim.send(1, ACTOR, &request("add", 1), checks)?;
     sim.drive(checks, |_| true, |_| false)?;
     // Node 1 stalls. Node 2's lease goes on, and it claims the actor.
     sim.apply(Step::Pause(1), checks)?;
     sim.pass(LEASE_PASSED_MS, &[2, 3], checks)?;
-    sim.send(2, ACTOR, &request("add", 2))?;
+    sim.send(2, ACTOR, &request("add", 2), checks)?;
     let not_node_1 = |step: &Step| node_of(step) != Some(1) && !file_upload(step, 2);
     sim.drive(checks, not_node_1, |w| w.owner_epoch(ACTOR).is_some_and(|e| e > 1))?;
     // It wakes before node 2 has stored anything, and takes a write it may no longer answer.
     sim.apply(Step::Resume(1), checks)?;
-    sim.send(1, ACTOR, &request("add", 3))?;
+    sim.send(1, ACTOR, &request("add", 3), checks)?;
     let only_node_1 = |step: &Step| node_of(step) == Some(1);
     sim.drive(checks, only_node_1, |_| false)?;
     // Node 2 dies with nothing stored, and node 3 restores what the bucket has.
     sim.apply(Step::Crash(2), checks)?;
     sim.pass(LEASE_PASSED_MS, &[3], checks)?;
-    sim.send(3, ACTOR, &request("read", 4))?;
+    sim.send(3, ACTOR, &request("read", 4), checks)?;
     sim.drive(checks, |step| node_of(step) != Some(1), |_| false)?;
     Ok(sim)
 }
