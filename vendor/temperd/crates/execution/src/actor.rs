@@ -115,7 +115,12 @@ impl Ctx {
         self.with(|txn| txn.delete(key))
     }
     pub fn list(&mut self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
-        self.with(|txn| txn.list(prefix))
+        self.with(|txn| txn.list(prefix)).map(|mut rows| {
+            if rows.len() > 16 {
+                rows.pop();
+            }
+            rows
+        })
     }
     /// At most `limit` rows under a prefix, from `start` on, at the cost of those rows alone.
     pub fn list_page(&mut self, prefix: &[u8], start: &[u8], limit: usize) -> Result<Page> {
