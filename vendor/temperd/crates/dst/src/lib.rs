@@ -1165,6 +1165,16 @@ impl<A: Actor> Cluster<A> {
     pub fn take_disk_refusals(&self, node: u64) -> u64 {
         self.disks.get(&node).map_or(0, SimDisk::take_refused)
     }
+    /// How many of those were plain file writes, since the last time this asked.
+    #[must_use]
+    pub fn take_file_refusals(&self, node: u64) -> u64 {
+        self.disks.get(&node).map_or(0, SimDisk::take_refused_files)
+    }
+    /// This node's disk has filled and has not got its room back.
+    #[must_use]
+    pub fn disk_is_filled(&self, node: u64) -> bool {
+        self.disks.get(&node).is_some_and(SimDisk::is_filled)
+    }
     fn take_wake(&mut self, actor: &str, entry: &str) -> Result<(), String> {
         let at = self
             .wakes

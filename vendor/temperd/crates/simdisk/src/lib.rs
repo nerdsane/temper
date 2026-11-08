@@ -72,6 +72,8 @@ struct State {
     room: Option<usize>,
     /// Writes it has refused for lack of room, since the last time someone asked.
     refused: u64,
+    /// Those that were plain file writes, since the last time someone asked.
+    refused_files: u64,
 }
 
 /// What a power loss left behind.
@@ -212,6 +214,16 @@ impl SimDisk {
     pub fn take_refused(&self) -> u64 {
         std::mem::take(&mut self.inner.lock().refused)
     }
+    /// How many plain file writes this disk has refused for lack of room since the last time someone
+    /// asked. They count in [`Self::take_refused`] too.
+    pub fn take_refused_files(&self) -> u64 {
+        std::mem::take(&mut self.inner.lock().refused_files)
+    }
+    /// The disk has filled and has not got its room back.
+    #[must_use]
+    pub fn is_filled(&self) -> bool {
+        self.inner.lock().room.is_some()
+    }
     /// Replace a file, durably, as `std::fs::write` would: if it does not all fit, what fits stays
     /// and this fails with what the OS says.
     pub fn write_if_room(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -230,6 +242,7 @@ impl SimDisk {
         );
         if kept.len() < bytes.len() {
             state.refused += 1;
+            state.refused_files += 1;
             return Err("No space left on device (os error 28)".to_owned());
         }
         Ok(())
