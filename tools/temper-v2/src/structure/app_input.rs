@@ -3,8 +3,8 @@
 //! and writes no error as bare text.
 //!
 //! Which function calls which is the compiler's to say: a method's name alone can't tell `self.0.len()`
-//! from a call to the method it sits in. So indexing and recursion are read from the MIR the compiler
-//! emits for each kernel crate. `rustc-with-mir` asks for it for workspace crates alone, which keeps
+//! from a call to the method it sits in. So indexing, shifts, recursion, a depth handed on unspent and
+//! text on its way to the store are read from the MIR the compiler emits for each kernel crate. `rustc-with-mir` asks for it for workspace crates alone, which keeps
 //! their dependencies those of the normal build and their own output apart from it, so this builds no
 //! second copy of the pinned runtime and a later `cargo build` has nothing to do again. The pinned
 //! toolchain fixes that text's form, and a run that finds no function is an error.
@@ -14,10 +14,12 @@
 //! over an enum. The release build keeps overflow checks on, so it and the simulator's agree.
 //!
 //! What this can't see: a call through a function pointer kept in data, recursion through another
-//! crate, recursion in code the compiler writes, such as `drop` and derived traits, and a panic inside
-//! a call to `std` that has no checked form, such as `Vec::remove` or `chunks(0)`. C-03's simulator run
-//! with bad bundles, corrupt rows and deep inputs is what catches those. That run needs a kernel that
-//! reads them, so `promises/held.txt` holds C-03 until it lands.
+//! crate, recursion in code the compiler writes, such as `drop` and derived traits, a depth or text kept
+//! in a struct's field and read back through another function, text made in another crate, keys joined
+//! from bytes that were never text, and a panic inside a call to `std` that has no checked form, such
+//! as `Vec::remove` or `chunks(0)`. C-03's simulator run with bad bundles, corrupt rows and deep inputs
+//! is what catches those. That run needs a kernel that reads them, so `promises/held.txt` holds C-03
+//! until it lands.
 //!
 //! The script builds this file alone, as a program (see `reading.rs`).
 
@@ -67,7 +69,7 @@ const ENDS_THE_PROCESS: [&str; 2] = ["process::exit", "process::abort"];
 const PANIC_CALLS: [&str; 3] = ["panicking", "begin_panic", "panic_fmt"];
 /// Calls into `std` that panic or abort on a miss, a zero or a size an app claims, and have a form that
 /// doesn't: the type or module, the call and that form.
-const CHECKED_FORMS: [(&str, &str, &str); 20] = [
+const CHECKED_FORMS: [(&str, &str, &str); 23] = [
     ("slice", "split_at", "split_at_checked"),
     ("slice", "split_at_mut", "split_at_mut_checked"),
     ("str", "split_at", "split_at_checked"),
@@ -88,7 +90,17 @@ const CHECKED_FORMS: [(&str, &str, &str); 20] = [
     ("num", "ilog2", "checked_ilog2"),
     ("num", "ilog10", "checked_ilog10"),
     ("num", "isqrt", "checked_isqrt"),
+    ("num", "pow", "checked_pow"),
+    ("num", "abs", "checked_abs"),
+    ("num", "next_power_of_two", "checked_next_power_of_two"),
 ];
+/// The seam's doors to the store (`crates/temper-kernel/src/lib.rs`), all of whose arguments but the
+/// transaction are the key, the value or the page.
+const STORE_TRAIT: &str = "Txn";
+const STORE_DOORS: [&str; 4] = ["get", "put", "delete", "list"];
+/// The types that hold text. A `&str` stands only as a literal.
+const TEXT_TYPE: &str = "String";
+const TEXT_SLICE: &str = "str";
 /// Calls that read their first argument as a query. Only a literal or a named constant may go there,
 /// with the data beside it as bound values. A typed kernel function picks another name.
 const QUERY_DOORS: [&str; 9] = [
@@ -226,6 +238,10 @@ fn manifest_rules(root: &Path) -> Result<Vec<String>> {
             "Cargo.toml: the release profile does not set overflow-checks = true, so an overflow would wrap there and panic in the simulator".to_string(),
         );
     }
+    // This reads a shift's check from the build it makes, in the dev profile. With no check, no shift shows.
+    if is_set("profile.dev.overflow-checks", "false") {
+        broken.push("Cargo.toml: the dev profile sets overflow-checks = false, so the simulator's profile would wrap".to_string());
+    }
     Ok(broken)
 }
 
@@ -287,6 +303,11 @@ fn crashes(scanned: &Scan) -> Vec<String> {
         }
         if token == "unsafe" {
             found.push("unsafe code: kernel crates forbid it".to_string());
+        }
+        // `let _ =` is clippy's. It says nothing of this form, which drops a failure just the same.
+        let before = i.checked_sub(1).map_or("", |j| word(j));
+        if token == "_" && word(i + 1) == "=" && !matches!(word(i + 2), "=" | ">") && before != "let" {
+            found.push("_ = drops what it is given, a store failure among it: handle it".to_string());
         }
         if token == "intrinsics" && word(i + 1) == "::" && word(i + 2) == "abort" {
             found.push("intrinsics::abort ends the process".to_string());
@@ -682,6 +703,30 @@ struct Function {
     /// The functions it names without calling them, which what it hands them to can call.
     named: Vec<Callee>,
     indexes: bool,
+    /// By an amount the compiler can't see is a constant, which panics past the type's width.
+    shifts: bool,
+    /// Its own body, then its closures', each with its own numbering of locals.
+    bodies: Vec<Body>,
+}
+
+/// A function's or a closure's MIR, as what flows where.
+#[derive(Default)]
+struct Body {
+    is_closure: bool,
+    /// The locals its signature takes, in order.
+    parameters: Vec<usize>,
+    /// Each local's type, as the compiler prints it.
+    types: BTreeMap<usize, String>,
+    statements: Vec<Statement>,
+}
+
+/// `target = value`, the value being a call or anything else.
+struct Statement {
+    target: usize,
+    value: String,
+    /// The locals the value reads, argument by argument for a call.
+    reads: Vec<Vec<usize>>,
+    call: Option<Callee>,
 }
 
 /// What a call names.
@@ -716,9 +761,11 @@ fn read_functions(root: &Path, mir: &str) -> Result<Vec<Function>> {
             let function = functions.entry(name.to_string()).or_default();
             function.name = name.to_string();
             function.identity = identity;
+            let parameters = header[open..].split(") ->").next().unwrap_or_default();
             if !closure {
-                function.parameters = header[open..].split(") ->").next().unwrap_or_default().to_string();
+                function.parameters = parameters.to_string();
             }
+            function.bodies.push(read_signature(parameters, closure));
             current = Some(name.to_string());
         } else if line == "}" {
             current = None;
@@ -726,6 +773,11 @@ fn read_functions(root: &Path, mir: &str) -> Result<Vec<Function>> {
             let line = line.trim();
             if line.starts_with("assert(") && line.contains("index out of bounds") {
                 function.indexes = true;
+            }
+            // A shift by a constant the compiler has held to the type's width.
+            let amount = line.split(") -> ").next().unwrap_or_default().rsplit(", ").next().unwrap_or_default();
+            if line.starts_with("assert(") && line.contains("attempt to shift") && !amount.starts_with("const ") {
+                function.shifts = true;
             }
             if let Some(callee) = callee_of(line) {
                 if matches!(&callee, Callee::Through { trait_name, .. } if trait_name == "Index" || trait_name == "IndexMut")
@@ -735,9 +787,84 @@ fn read_functions(root: &Path, mir: &str) -> Result<Vec<Function>> {
                 function.calls.push(callee);
             }
             function.named.extend(named_as_values(line));
+            if let Some(body) = function.bodies.last_mut() {
+                read_line(body, line);
+            }
         }
     }
     Ok(functions.into_values().collect())
+}
+
+/// A body with what its signature, `(_1: &E, _2: DepthLeft`, says.
+fn read_signature(parameters: &str, is_closure: bool) -> Body {
+    let mut body = Body {
+        is_closure,
+        ..Body::default()
+    };
+    let mut rest = parameters.trim_start_matches('(');
+    while !rest.is_empty() {
+        let end = at_top_level(rest, ", ").unwrap_or(rest.len());
+        if let Some((local, kind)) = rest[..end].split_once(": ")
+            && let Some(local) = local_number(local)
+        {
+            body.parameters.push(local);
+            body.types.insert(local, kind.to_string());
+        }
+        rest = rest.get(end + ", ".len()..).unwrap_or_default();
+    }
+    body
+}
+
+/// What a line of a body says: `let mut _3: T;` or `_3 = ...;`. A place on the left writes to its local.
+fn read_line(body: &mut Body, line: &str) {
+    if let Some(declared) = line.strip_prefix("let ") {
+        let declared = declared.strip_prefix("mut ").unwrap_or(declared);
+        if let Some((local, kind)) = declared.split_once(": ")
+            && let Some(local) = local_number(local)
+        {
+            body.types.insert(local, kind.trim_end_matches(';').to_string());
+        }
+        return;
+    }
+    let Some((place, value)) = line.split_once(" = ") else {
+        return;
+    };
+    let Some(&target) = locals_in(place).first() else {
+        return;
+    };
+    let call = callee_of(line);
+    let reads = if call.is_some() {
+        let open = opening_paren(value).map_or(0, |at| at + 1);
+        let close = value.rfind(") -> ").unwrap_or(value.len());
+        let mut reads = Vec::new();
+        let mut rest = value.get(open..close).unwrap_or_default();
+        while !rest.is_empty() {
+            let end = at_top_level(rest, ", ").unwrap_or(rest.len());
+            reads.push(locals_in(&rest[..end]));
+            rest = rest.get(end + ", ".len()..).unwrap_or_default();
+        }
+        reads
+    } else {
+        vec![locals_in(value)]
+    };
+    body.statements.push(Statement {
+        target,
+        value: value.to_string(),
+        reads,
+        call,
+    });
+}
+
+/// The number in `_12`.
+fn local_number(word: &str) -> Option<usize> {
+    word.strip_prefix('_')?.parse().ok()
+}
+
+/// The locals a piece of MIR names, in order, outside its string constants.
+fn locals_in(text: &str) -> Vec<usize> {
+    let code = text.split('"').step_by(2);
+    let words = code.flat_map(|part| part.split(|c: char| !c.is_alphanumeric() && c != '_'));
+    words.filter_map(local_number).collect()
 }
 
 /// Who a function is, or `None` for what a derive wrote: a recursive type holds itself through a
@@ -1006,9 +1133,28 @@ fn judge_functions(functions: &[Function]) -> Vec<String> {
                 function.name
             ));
         }
+        if function.shifts {
+            found.push(format!(
+                "{} shifts by an amount that is no constant, which panics past the type's width: use checked_shl or checked_shr",
+                function.name
+            ));
+        }
         for call in &function.calls {
-            if let Callee::Path(path) = call {
-                found.extend(crash_in_a_call(path, functions).map(|what| format!("{}: {what}", function.name)));
+            match call {
+                Callee::Path(path) => {
+                    found.extend(crash_in_a_call(path, functions).map(|what| format!("{}: {what}", function.name)));
+                }
+                Callee::Through {
+                    trait_name, method, ..
+                } if matches!(trait_name.as_str(), "Iterator" | "Sum" | "Product")
+                    && matches!(method.as_str(), "sum" | "product") =>
+                {
+                    found.push(format!(
+                        "{}: {method} panics when what it adds up overflows: fold with a checked or saturating form",
+                        function.name
+                    ));
+                }
+                Callee::Through { .. } => {}
             }
         }
         let reached = reached_from(&edges, index);
@@ -1042,8 +1188,179 @@ fn judge_functions(functions: &[Function]) -> Vec<String> {
                 function.name, other.name
             ));
         }
+        found.extend(depth_handed_on(functions, &edges, index));
+    }
+    found.extend(text_to_the_store(functions));
+    found
+}
+
+/// Which locals of a body may hold what `starts` holds. A statement's target holds what its value reads,
+/// unless `stops` says the statement makes something new. With `through_buffers`, text handed to a call
+/// also stays in any buffer that call was handed to write to, however it got a `&mut` to it.
+fn flows(
+    body: &Body,
+    starts: BTreeSet<usize>,
+    through_buffers: bool,
+    stops: &dyn Fn(&Statement) -> bool,
+) -> BTreeSet<usize> {
+    let is_buffer = |local: &usize| {
+        body.types
+            .get(local)
+            .is_some_and(|kind| kind.starts_with("&mut ") && (kind.contains("Vec<") || kind.contains(TEXT_TYPE)))
+    };
+    let mut held = starts;
+    loop {
+        let before = held.len();
+        for statement in &body.statements {
+            if stops(statement) {
+                continue;
+            }
+            let reads = statement.reads.iter().flatten();
+            if reads.clone().any(|local| held.contains(local)) {
+                held.insert(statement.target);
+                if through_buffers && statement.call.is_some() {
+                    held.extend(reads.clone().filter(|local| is_buffer(local)));
+                }
+            }
+            if through_buffers && statement.value.starts_with("&mut ") && held.contains(&statement.target) {
+                held.extend(reads);
+            }
+        }
+        if held.len() == before {
+            return held;
+        }
+    }
+}
+
+/// A call in a function's own cycle handed the depth it took, on a path that has not spent it. A long
+/// `not` chain down that path recurses with no limit, however the other paths spend theirs (L2-180).
+fn depth_handed_on(functions: &[Function], edges: &[Vec<usize>], index: usize) -> Vec<String> {
+    let function = &functions[index];
+    let is_depth = |kind: &String| last_segment(kind) == DEPTH;
+    let spends = |statement: &Statement| {
+        matches!(&statement.call, Some(Callee::Path(path)) if path.len() >= 2 && path[path.len() - 2] == DEPTH && path[path.len() - 1] == "deeper")
+    };
+    let mut found = Vec::new();
+    for body in &function.bodies {
+        let parameters = body.parameters.iter().copied();
+        let mut starts: BTreeSet<usize> = parameters.filter(|p| body.types.get(p).is_some_and(is_depth)).collect();
+        // A closure takes what it captured out of itself.
+        if body.is_closure {
+            let captured = body.statements.iter().filter(|s| s.value.contains(&format!("{DEPTH})")));
+            starts.extend(captured.map(|s| s.target));
+        }
+        let held = flows(body, starts, false, &spends);
+        for statement in &body.statements {
+            let Some(call) = &statement.call else { continue };
+            let gets_it = statement.reads.iter().flatten().any(|local| held.contains(local));
+            let in_its_cycle = || {
+                targets(functions, call)
+                    .into_iter()
+                    .any(|target| target == index || reached_from(edges, target)[index])
+            };
+            if gets_it && !spends(statement) && in_its_cycle() {
+                found.push(format!(
+                    "{} hands on the {DEPTH} it took unspent, in a call that comes back to it: call deeper first",
+                    function.name
+                ));
+                break;
+            }
+        }
     }
     found
+}
+
+/// Text built from data, on its way to the store. Two rows can't be told apart once a record `a/b` with
+/// a field `c` and a record `a` with a field `b/c` make one key. Text gets there from a local that holds
+/// it, from a function of this crate that returns it, and through one that hands its parameter on.
+fn text_to_the_store(functions: &[Function]) -> Vec<String> {
+    let is_door = |statement: &Statement| {
+        matches!(&statement.call, Some(Callee::Through { trait_name, method, .. })
+            if trait_name == STORE_TRAIT && STORE_DOORS.contains(&method.as_str()))
+    };
+    let reach_a_door = functions.iter().any(|f| f.bodies.iter().any(|b| b.statements.iter().any(is_door)));
+    if !reach_a_door {
+        return Vec::new();
+    }
+    let stops_nothing = |_: &Statement| false;
+    let mut returns_text = vec![false; functions.len()];
+    let mut door_parameters: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); functions.len()];
+    // A door's first argument is the transaction.
+    let into_a_door = |statement: &Statement, door_parameters: &[BTreeSet<usize>], held: &BTreeSet<usize>| {
+        let holds = |reads: &[usize]| reads.iter().any(|local| held.contains(local));
+        if is_door(statement) {
+            return statement.reads.iter().skip(1).any(|reads| holds(reads));
+        }
+        let Some(call) = &statement.call else { return false };
+        targets(functions, call).into_iter().any(|target| {
+            door_parameters[target]
+                .iter()
+                .any(|at| statement.reads.get(*at).is_some_and(|reads| holds(reads)))
+        })
+    };
+    let text_in = |body: &Body, returns_text: &[bool]| {
+        let mut starts = text_locals(body);
+        for statement in &body.statements {
+            let returned = statement.call.as_ref().is_some_and(|call| {
+                targets(functions, call).into_iter().any(|target| returns_text[target])
+            });
+            if returned {
+                starts.insert(statement.target);
+            }
+        }
+        flows(body, starts, true, &stops_nothing)
+    };
+    loop {
+        let mut changed = false;
+        for (index, function) in functions.iter().enumerate() {
+            for body in function.bodies.iter().filter(|body| !body.is_closure) {
+                if !returns_text[index] && text_in(body, &returns_text).contains(&0) {
+                    returns_text[index] = true;
+                    changed = true;
+                }
+                for (at, parameter) in body.parameters.iter().enumerate() {
+                    let held = flows(body, BTreeSet::from([*parameter]), true, &stops_nothing);
+                    let reaches = body
+                        .statements
+                        .iter()
+                        .any(|statement| into_a_door(statement, &door_parameters, &held));
+                    if reaches && door_parameters[index].insert(at) {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut found = BTreeSet::new();
+    for function in functions {
+        for body in &function.bodies {
+            let held = text_in(body, &returns_text);
+            if body.statements.iter().any(|s| into_a_door(s, &door_parameters, &held)) {
+                found.insert(format!(
+                    "{} hands text to the store, where two values can make one row: build the key from typed values",
+                    function.name
+                ));
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// The locals of a body that hold text: any that a `String` is in, and any with a `str` in them that is
+/// more than a literal.
+fn text_locals(body: &Body) -> BTreeSet<usize> {
+    let names = |kind: &str, name: &str| type_words(kind).any(|word| word == name);
+    let only_literals = |local: usize| {
+        let mut writes = body.statements.iter().filter(|s| s.target == local).peekable();
+        writes.peek().is_some() && writes.all(|s| s.value.starts_with("const "))
+    };
+    let text = body.types.iter().filter(|(local, kind)| {
+        names(kind, TEXT_TYPE) || (names(kind, TEXT_SLICE) && !only_literals(**local))
+    });
+    text.map(|(local, _)| *local).collect()
 }
 
 /// Does this function call this method of the type that limits recursion?
@@ -1135,8 +1452,10 @@ fn targets(functions: &[Function], callee: &Callee) -> Vec<usize> {
     }
 }
 
-/// Does this path name this function? A free function's is printed the same both ways. An inherent
-/// method's, printed with its type, may leave off or add the module its impl sits in.
+/// Does this path name this function? Either may leave off or add the module it sits in, since the
+/// compiler prints a name as short as it can tell apart: `fn walk` is reified as `audit::walk`. A longer
+/// path to a free function goes through modules of this crate, so not through a type (`Vec::push` is no
+/// free `push`) or a crate named by itself (`core::str::parse` is no free `parse`).
 fn names_function(path: &[String], function: &Function) -> bool {
     let identity = &function.identity;
     let own = &identity.path;
@@ -1144,7 +1463,14 @@ fn names_function(path: &[String], function: &Function) -> bool {
         return false;
     }
     if !function.name.contains("<impl at ") {
-        return path == own;
+        let shorter = path.len().min(own.len());
+        let is_module = |segment: &String| segment.starts_with(|c: char| c.is_lowercase() || c == '_');
+        let is_outside = |segment: &String| {
+            ["core", "std", "alloc"].contains(&segment.as_str()) || segment.starts_with(RUNTIME_CRATES) || segment.starts_with("temper_")
+        };
+        let longer_is_inside = path.len() <= own.len()
+            || (path[..path.len() - shorter].iter().all(is_module) && !path.first().is_some_and(is_outside));
+        return shorter > 0 && path[path.len() - shorter..] == own[own.len() - shorter..] && longer_is_inside;
     }
     if path.len() < 2 || own.len() < 2 || path.last() != own.last() {
         return false;

@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 
 use temper_ir::limits::{Bytes, Count, Levels};
+use temper_ir::values::Name;
 use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Taken, offered_moves};
 
 use super::bounds::{Renamings, renamings};
@@ -542,11 +543,17 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             LevelsEnd::Exhausted => Ending::Exhausted,
             LevelsEnd::HitDepthBound => Ending::HitDepthBound,
             LevelsEnd::RanOutOfBudget(kind) => Ending::RanOutOfBudget(kind),
-            LevelsEnd::AssignmentsPastBudget { action, product } => Ending::AssignmentsPastBudget {
-                action: self.facts.actions.get(action).cloned().unwrap_or_default(),
-                product,
-                budget: self.limits.states_budget,
-            },
+            LevelsEnd::AssignmentsPastBudget { action, product } => {
+                let named = self.facts.actions.get(action).map(|text| Name::parse(text));
+                let Some(Ok(action)) = named else {
+                    return Ending::CheckerDefect(Defect::ActionNotNamed);
+                };
+                Ending::AssignmentsPastBudget {
+                    action,
+                    product,
+                    budget: self.limits.states_budget,
+                }
+            }
             LevelsEnd::Defect(defect) => Ending::CheckerDefect(defect),
         }
     }

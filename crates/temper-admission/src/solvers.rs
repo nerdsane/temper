@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use temper_check::checker::Why;
 use temper_check::checker::text::{Sexp, read_sexps, write_sexp};
 use temper_io::{Finished, IoFailure, run_with_input, write_text};
-use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::limits::{Count, DepthLeft, Limit, RECURSION, Z3_WORK};
 use temper_step::terms::{Node, Quantifier, SortId, SortNode, TermError, TermId, Terms};
 
 /// What a solver said.
@@ -71,12 +71,12 @@ fn first_word(text: &str) -> &str {
 }
 
 /// Asks cvc5, and has it count its work in its own resource units.
-pub fn ask_cvc5(tools: &Tools, question: &str, work: &str) -> Result<Answer, SolverFailure> {
+pub fn ask_cvc5(tools: &Tools, question: &str, work: Limit<Count>) -> Result<Answer, SolverFailure> {
     let args = [
         "--lang=smt2".to_string(),
         "--dump-proofs".to_string(),
         "--proof-format-mode=cpc".to_string(),
-        format!("--rlimit={work}"),
+        format!("--rlimit={}", work.value().0),
     ];
     let input = solver_input(question, "(get-info :reason-unknown)\n");
     let finished = run_with_input(&tools.cvc5, &args, &input)?;
@@ -126,9 +126,9 @@ pub enum SecondOpinion {
 }
 
 /// Puts a question to Z3 (S-VERIFY-03), under its own resource count.
-pub fn second_opinion(tools: &Tools, question: &str, work: &str) -> Result<SecondOpinion, SolverFailure> {
+pub fn second_opinion(tools: &Tools, question: &str) -> Result<SecondOpinion, SolverFailure> {
     let args = ["-in".to_string(), "-smt2".to_string()];
-    let limit = format!("(set-option :rlimit {work})\n");
+    let limit = format!("(set-option :rlimit {})\n", Z3_WORK.value().0);
     let input = limit + &solver_input(question, "");
     let finished = run_with_input(&tools.z3, &args, &input)?;
     Ok(match first_word(&finished.output) {
@@ -180,9 +180,11 @@ pub fn judge_claims(
     declarations: &str,
     terms: &Terms,
     claims: &[StepClaim],
-    work: &str,
 ) -> Result<Result<Judged, usize>, SolverFailure> {
-    let mut script = format!("(set-option :rlimit {work})\n(set-logic ALL)\n{declarations}\n");
+    let mut script = format!(
+        "(set-option :rlimit {})\n(set-logic ALL)\n{declarations}\n",
+        Z3_WORK.value().0
+    );
     let mut free = BTreeSet::new();
     let mut written = String::new();
     let mut constants = BTreeSet::new();

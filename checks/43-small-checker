@@ -87,7 +87,6 @@ timeout 900 "$gate" run \
     --manifest proofs/checker/manifest.txt \
     --cvc5 "$cvc5" --z3 "$z3" --ethos "$ethos" --logos "$logos" --calculus "$calculus" \
     --scratch "$scratch" \
-    --work 2000000 --small-work 5 --z3-work 5000000 \
     --every 1 --audit no >"$output" 2>&1
 cat "$output"
 case "$(tail -1 "$output")" in
