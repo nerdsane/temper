@@ -199,7 +199,7 @@ const CLOSED_ENUMS: [(&str, &[&str]); 23] = [
 
 /// The enums code must read whole, since each is what a tool has to treat case by case. `Value` is
 /// left out: a function of two values refuses a pair it has no meaning for, and the type says which.
-const NO_CATCH_ALL: [&str; 17] = [
+const NO_CATCH_ALL: [&str; 18] = [
     "Kind",
     "ProofMethod",
     "Type",
