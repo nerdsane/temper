@@ -2,11 +2,11 @@
 //! with S-VERIFY-05's invariant listening to its every move, a workload drawn from the seed, and the key.
 use std::collections::BTreeMap;
 use std::fmt::Debug;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
-use temper_check::one_meaning::compare_move;
+use temper_check::one_meaning::{Disagreement, compare_move};
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::STAMP_NAMES;
@@ -16,11 +16,11 @@ use temper_kernel::commit::{MachineFrom, MoveReply, MoveRequest, MoveTable, Move
 use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable};
 
+use super::fixture_key::KEY;
 use crate::Ending;
 
-/// The fixture as authored, its marked part generated.
-pub const SPEC: &str = include_str!("fixture.qnt");
-const KEY: &str = include_str!("fixture.key");
+pub use super::fixture_app::SPEC;
+
 /// The bounds its guards hold a counter to.
 pub const LOWEST: i128 = -2;
 pub const HIGHEST: i128 = 3;
@@ -62,34 +62,30 @@ pub fn without_stamps(fields: &BTreeMap<Name, Value>) -> BTreeMap<Name, Value> {
 
 // ---- the invariant ----
 
-/// What the invariant has heard in this run. Machines come and go as a host makes them, and one thread runs them all.
-struct Tally {
-    compared: u64,
-    parted: Option<String>,
-}
-static TALLY: Mutex<Tally> = Mutex::new(Tally {
-    compared: 0,
-    parted: None,
-});
-
-fn tally() -> MutexGuard<'static, Tally> {
-    TALLY.lock().unwrap_or_else(PoisonError::into_inner)
-}
+/// How many moves the invariant has compared in this run. Machines come and go as a host makes them, and one thread
+/// runs them all.
+static COMPARED: AtomicU64 = AtomicU64::new(0);
+/// How the two readings first parted in this run, and 0 while they have not.
+static PARTED: AtomicU8 = AtomicU8::new(0);
 
 /// A new run counts from nothing.
 pub fn start_counting() {
-    let mut tally = tally();
-    tally.compared = 0;
-    tally.parted = None;
+    COMPARED.store(0, Ordering::Relaxed);
+    PARTED.store(0, Ordering::Relaxed);
 }
 
 pub fn compared() -> u64 {
-    tally().compared
+    COMPARED.load(Ordering::Relaxed)
 }
 
-/// The first move on which the step over solver terms and the machine's step over values parted.
-pub fn parted() -> Option<String> {
-    tally().parted.clone()
+/// How the step over solver terms and the machine's step over values first parted.
+pub fn parted() -> Option<&'static str> {
+    match PARTED.load(Ordering::Relaxed) {
+        0 => None,
+        1 => Some("no answer over solver terms"),
+        2 => Some("a decision"),
+        _ => Some("a next record"),
+    }
 }
 
 /// Reads each move as the spec is written, over solver terms, against what the machine's step over values did.
@@ -99,12 +95,16 @@ struct BothReadings {
 }
 impl MoveWatch for BothReadings {
     fn decided(&mut self, before: &ActorRecords, one: &Move, outcome: &StepOutcome) {
-        let compared = compare_move(&self.as_written, before, one, outcome);
-        let mut tally = tally();
-        tally.compared += 1;
-        if let Err(parted) = compared {
-            let said = format!("{} on {}: {parted:?}", one.action.as_str(), one.record.as_str());
-            tally.parted.get_or_insert(said);
+        COMPARED.fetch_add(1, Ordering::Relaxed);
+        if let Err(parted) = compare_move(&self.as_written, before, one, outcome)
+            && PARTED.load(Ordering::Relaxed) == 0
+        {
+            let how = match parted {
+                Disagreement::NoAnswer => 1,
+                Disagreement::Decision { .. } => 2,
+                _ => 3,
+            };
+            PARTED.store(how, Ordering::Relaxed);
         }
     }
 }
@@ -262,7 +262,7 @@ impl Scenario for EveryMoveCompared {
     }
     fn across_nodes(&mut self, _: &World<'_>) -> Result<(), String> {
         if let Some(parted) = parted() {
-            return Err(format!("the two readings parted at {parted}"));
+            return Err(format!("the two readings parted on {parted}"));
         }
         let compared = compared();
         if compared < self.reached {

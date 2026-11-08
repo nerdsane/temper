@@ -4,6 +4,8 @@ use crate::Entry;
 
 mod a_second_meaning_fails_the_run;
 mod fixture;
+mod fixture_app;
+mod fixture_key;
 mod fixture_readings_match_the_key;
 mod terms_and_values_agree_on_every_move;
 
