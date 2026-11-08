@@ -2,6 +2,7 @@ import Translation.Ir
 import Translation.Meaning
 import Translation.Logic
 import Translation.Questions
+import Translation.Trace
 import Translation.TermsMatchValues
 import Translation.Moves
 import Translation.SingleRecord
@@ -31,24 +32,45 @@ translation. Those four are what a person must read and agree with. `Main` holds
 translation asks is valid, the rule holds on every run, for any number of records. It covers
 single-record rules with a helper fact, cross-record rules over two different records with a helper
 fact per side, step rules on every move, first moves included, and liveness rules over a one-hop
-outline, on every run on which everything queued ends. A liveness rule with no outline gets no
-questions, so it is never proven.
+outline, on every run on which everything queued ends, however it ends. A liveness rule with no outline
+gets no questions, so it is never proven.
+
+A liveness rule here is what `RuleForm::Liveness` is: from any state where `whenever` holds, `eventually`
+holds then or later, over whole tables, with no record of its own. The questions are about one record, so
+only "there is a record such that" on both sides gets any (`livenessRuleQuestions`). What they prove is
+stronger, each such record arrives (`each_record_arrives`), and that gives the rule.
+
+An outline leans on a follow-on, and S-VERIFY-03 says the rule must hold on each way it ends. So what gets
+valid questions is a follow-on with an action for each end: a call whose four outcomes all name a path, as
+`every_charge_is_answered` shows. A timer and an intent have no paths, as in `temper-ir`, and a timer's
+give-up writes no record of the app (S-WORK-03). So a rule resting on one of those alone gets an invalid
+question, `the_timer_alone_has_an_invalid_question`, and rightly: `a_timer_that_gives_up_leaves_the_rule_false`.
+What it gets instead is `delivery_questions_mean_the_rule_holds_while_nothing_gives_up`, the same proof
+asking about delivery alone, with its claim limited to runs with no give-up, as
+`every_open_invoice_settles_while_nothing_gives_up` shows. See "Findings" below.
 
 `Example` proves rules of all four kinds on one app and shows a false rule whose question is rightly
 invalid. `RealRuns` shows this is not empty: moves commit, a run makes any number of records, a run
 exists on which a waiting record arrives, and every rule kind can be false. It also pins `Meaning` on
-small runs: declared initial values, due times, armed inputs, outside answers, give-ups, which record a
-follow-on moves, and that a refused move leaves everything as it was.
+small runs: declared initial values, due times, armed inputs, outside answers, ends by each path, which
+record a follow-on moves, and that a refused move leaves everything as it was.
 
-39 planted bugs under `plants/` each break the proof or `RealRuns`. For 19 of them a witness also
-proves the main claim false under that bug, so no other proof could exist either. A 40th stays on
-the list because it is not caught: see below. The other 20 are bugs in `Meaning` a proof about rules
+48 planted bugs under `plants/` each break the proof or `RealRuns`. For 21 of them a witness also
+proves the main claim false under that bug, so no other proof could exist either. A 49th stays on
+the list because it is not caught: see below. The other 27 are bugs in `Meaning` a proof about rules
 need not notice, or that would leave it empty, and they break `RealRuns`, which imports no such proof. The
 author of the proof wrote these plants, six of them from what a reviewer's audit got through, so they
 have had no independent round of their own.
 `check.sh` runs all of this, `plants/RESULTS.txt` keeps where each bug broke the proof, and `AXIOMS.txt`
 keeps the `#print axioms` output of every main theorem. `checks/49-lean-translation` runs `check.sh` on
 every gate run.
+
+`checks/49-lean-meaning` is decision 51's comparison. Apps in this model's part of the IR, which the real
+loader admits, and steps on them go through the real Rust step and through `Meaning`, and after every step
+the two must print the same records and the same queued follow-ons. Five bugs planted in `Meaning` must each
+make them differ. It compares one move at a time. No Rust delivers a follow-on yet, so which move a row's end
+leads to is the sample program's reading of SPEC, written once more, and that half compares two readings.
+It says nothing of what this model leaves out, and it samples: a difference no sample reaches stays unseen.
 
 ## What is assumed
 
@@ -57,7 +79,7 @@ every gate run.
   of the IR's meaning in the trusted base. `RealRuns` pins `Meaning` on a few runs, by one author's
   reading of SPEC. The plant `same-mistake-on-both-sides` reads `or` as `and` in both the step over
   values and the translation, and everything here still builds. What catches that is comparing
-  `Meaning` with the Rust step and Quint, which does not exist yet.
+  `Meaning` with the Rust step, `checks/49-lean-meaning`, which does. Nothing compares it with Quint yet.
 - An accepted proof means `Question.Valid`. S-VERIFY-03 makes the small checker the only judge, and no
   theorem here links `accepted_proof_means_the_claim_holds` (`proofs/lean/checker`) to `Question.Valid`,
   so the main theorem's hypothesis is not yet what admission would establish. Nothing prints a question
@@ -79,13 +101,14 @@ every gate run.
   S-EVOLVE-15's default of holding an app is another matter: its timers wait for a release, and nothing
   exempts a rule meanwhile. So a liveness rule proven here says nothing of a run on which an app stays
   held. With no held row the two predicates should agree, and nothing proves that.
-- For a liveness rule, a due fire or a give-up that its status and guard allow commits. A move is refused
-  here only for those two, so `ending_action_arrives` shows only that a due fire is not refused for
-  them. The real kernel can also refuse it for a reached budget or chain bound (S-WORK-09), at the door at
-  fire time (S-AUTH-06), or by a run-time rule check (S-VERIFY-06). On such a run the follow-on can be
-  over and the record still waiting, unless a declared path moves it on. A refusal whose declared path
-  is the outline's give-up action is the step `.giveUp` here. Any other is not a step here, so such a run
-  is not one this proof covers. This comes from reading the definitions against SPEC, not from a run.
+- For a liveness rule, the move a path names commits if its status and guard allow it. A move is refused
+  here only for those two, so `ending_action_arrives` shows only that it is not refused for them. The real
+  kernel can also refuse it for a reached budget or chain bound (S-WORK-09), at the door at fire time
+  (S-AUTH-06), or by a run-time rule check (S-VERIFY-06). A fire or an intent refused so writes no record,
+  which is the step `.giveUp` here, and a message or a call refused so takes a declared path, which is too.
+  If the move on that path is itself refused so, the follow-on is over and the record may still be waiting,
+  and that is no step here, so such a run is not one this proof covers. This comes from reading the
+  definitions against SPEC, not from a run.
 - The loader's checks: one effect per field, fields of the declared types, status names that exist, a
   first move that sets every field with no declared initial value, and a first move that reads no record.
   A row here gives every field a value, so nothing here refuses any of those.
@@ -99,15 +122,13 @@ proof here counts on a move going through that a real run could refuse.
 
 ## What is not done
 
-- Anything Rust. `temper-step` now has the one step over values (`one_move.rs`, `interpret.rs`), its
-  run-time rule checks, solver terms (`terms.rs`) and `run_is_fair`. It has no value side over solver
-  terms and `temper-check` has no obligation builder, so there is nothing yet for Verus to prove builds
-  these questions. The gate's comparison of `Meaning` with the step on sampled moves can be built now and
-  has not been, so nothing notices if `Meaning` and the step drift apart. `Meaning` can run, which
-  `the_invoice_opens_and_expires` shows, but nothing calls it from outside, and
-  `checks/49-lean-translation` reads no Rust.
+- Verus. `temper-step` now has the one step over values (`one_move.rs`, `interpret.rs`), its run-time rule
+  checks, solver terms (`terms.rs`) and `run_is_fair`. It has no value side over solver terms and
+  `temper-check` has no obligation builder, so there is nothing yet for Verus to prove builds these questions.
+- The reachable-state comparison `core-proofs` asks for, of small instances with the explorer. No real step
+  implements `ExploreStep` yet, so there is nothing to compare with.
 - The link from an accepted proof to `Question.Valid`, with statuses over a closed type: see above.
-- Held rows, and refusal paths for a fire or a give-up: see above. These are the next slice for liveness.
+- Held rows, and the refusal of a move a path names: see above. These are the next slice for liveness.
 - The IR as `temper-ir` has it, which is far richer than `Ir`. The differences that matter most:
   - A cross-record rule there is one expression over whole tables, with folds. Here it is only
     "for any two different records", so counts, sums and `exists` have no meaning here yet.
@@ -118,8 +139,11 @@ proof here counts on a move going through that a real run could refuse.
     reads only that one, so a cross-record rule provable here must hold however its records combine.
     Most useful cross-record rules need an entity group or a claim, so this is the next slice and the
     one most likely to change `Questions`.
-  - A leads-to outline there is a list of states, and a follow-on ends along typed outcome paths, four of
-    them. Here an outline names one follow-on, with one action for its fire and one for its give-up.
+  - A leads-to outline there is a list of states. Here it names one follow-on and the actions that arrive.
+  - A liveness rule there is any expression over whole tables. Here it is one "there is" or "every" over
+    one record type, and only the first gets questions.
+  - A message's outcome here returns as a later move with a blank input. No Rust delivers one yet, so that is
+    a reading of S-WORK-05 and S-MODULE-06. A liveness rule can't lean on a message: its outcome is two hops.
   - Helper facts and proof steps are lists there, and here each rule has at most one helper per record.
   - Created and updated stamps, and `Field.initial` as a field's own: here a first move's action carries
     the whole row it starts from, so two first moves on one type could differ, which only widens the model.
@@ -129,12 +153,37 @@ proof here counts on a move going through that a real run could refuse.
   is in flight: this model has no in-flight state a rule can name.
 - Value types beyond Booleans, integers, text, statuses and record ids: time, blobs, lists, sets, maps,
   records and sums. Rules over three or more records.
-- Liveness outlines of more than one hop, or whose fire and give-up reach different states.
+- Liveness outlines of more than one hop.
 - Vacuity witnesses, and printing a question for a solver.
 - The other direction. An invalid question does not mean a false rule:
   `without_its_helper_the_rule_has_an_invalid_question` shows one that is true.
 
-## A reading to confirm, and a finding
+## Findings, and a reading to confirm
+
+A rule resting on a timer alone can't be proven under SPEC as written, and that is the model following
+SPEC and not a limit of it. S-VERIFY-03 says a liveness rule must hold on each kernel path, a timer's give-up
+among them. SPEC's default for S-WORK-03 and `prep/SETTLED.md:436` say a give-up writes no record of the app,
+and `Timer` declares no path. So on the run where the runtime gives up, the record is still waiting and
+nothing is owed. Yet the corpus's `LeadsTo` rules mostly name deadline timers as what carries them, and
+S-VERIFY-03's planted defect treats an expiry timer as the difference from a person acting. S-WORK-03's status
+leaves how a give-up closes with Sesh. Giving a timer a give-up action in the IR, or counting these rules as
+proven by the weaker theorem, would each change what SPEC promises, so neither is done here. If Sesh decides
+a rule may rest on a timer with the give-up named in its basis, the theorem for that is already here.
+
+The corpus's `LeadsTo` says a record whose status is in `from` reaches one in `to`, so it is per record.
+`RuleForm::Liveness` is per state and names no record. Its nearest form, "there is a record such that" on both
+sides, says less, and nothing lowers one to the other yet.
+
+The explorer has no edge for a give-up: `offered_moves` offers a row's delivery and nothing else. This model
+has the step `.giveUp`. They stay that way, because a proof must hold on that path and a search gives no
+verdict (S-VERIFY-03), so only the proof needs it. Every run the explorer reports is then a run here. A
+timer's give-up writes no record, so it reaches no records the explorer doesn't, and a safety result is not
+missing a state for it. An intent's can, by letting a later row of its lane go without it, and there the proof
+covers what the search misses. A liveness rule false only on a give-up gets no run from the search, so it is
+refused as true but not yet proven and not as false with a run. That is the wrong one of S-VERIFY-03's three
+reasons and never a false proven. Giving it the right reason would take a second move on `PendingRow`, a
+place for it in the coverage report and more states for every timer. The reachable-state comparison that
+`core-proofs` asks for has to compare the explorer with this model's runs under `NothingGivesUp`.
 
 S-IR-04's default says a step rule is checked on every move, with one obligation per move kind, on the
 records before and after. It does not say what "before" is on a first move. This model follows what

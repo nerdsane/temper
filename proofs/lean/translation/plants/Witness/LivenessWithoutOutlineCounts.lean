@@ -5,8 +5,8 @@ import Witness.Tiny
 namespace Translation.Witness.LivenessWithoutOutlineCounts
 
 theorem plant_is_unsound :
-    ¬ ValidQuestionsMeanTheRuleHolds approvalApp (.liveness "T" isWaiting isDone none) := by
-  have asked : questionsFor approvalApp (.liveness "T" isWaiting isDone none) = some [] := rfl
+    ¬ ValidQuestionsMeanTheRuleHolds approvalApp (waitingLeadsToDone none) := by
+  have asked : questionsFor approvalApp (waitingLeadsToDone none) = some [] := rfl
   exact refuted asked (by simp) (an_approval_with_no_timer_breaks none)
 
 end Translation.Witness.LivenessWithoutOutlineCounts
