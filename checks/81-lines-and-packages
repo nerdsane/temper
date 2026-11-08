@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Each kernel crate stays within its line budget, the kernel crates and the pinned runtime stay below
-# v1's lines, and the outside packages stay below upstream's. The program is built here with rustc, so
-# a build that fails exits 2 and can't pass for a finding.
+# v1's lines, the outside packages stay below upstream's, and none is added without Sesh's words. The
+# program is built here with rustc, so a build that fails exits 2 and can't pass for a finding.
 # covers = ["B-13"]
 # route = "budget"
 set -euo pipefail

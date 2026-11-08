@@ -29,7 +29,7 @@ use json::Json;
 type Result<T> = std::result::Result<T, String>;
 
 /// B-09's ratchet, in bytes: SPEC's first number, no larger than v1's largest after #88. It only
-/// tightens, and raising it needs Sesh's approval, which `land` asks for on any change to this file.
+/// tightens, and raising it needs Sesh's words.
 const LARGEST_FUTURE_BUDGET: u64 = 24_720;
 /// How the compiler's type-size report starts a line about one type.
 const TYPE_LINE: &str = "print-type-size type: `";
@@ -52,6 +52,10 @@ const LINE_BUDGETS: [(&str, u64); 0] = [];
 const TOTAL_LINES_BELOW: u64 = 185_617;
 /// B-13's first number for the outside packages: they stay below upstream's.
 const OUTSIDE_PACKAGES_BELOW: usize = 664;
+/// B-13's list of the outside packages, one `name version source` a line, with no source for one from
+/// the tree. A change that adds a package or a version fails until its line is here, and adding a line
+/// needs Sesh's words, as raising a budget does. Taking a package away needs nothing.
+const APPROVED_OUTSIDE_PACKAGES: &str = include_str!("outside-packages.txt");
 /// The pinned runtime. Its lines count in the total, and it has no line budget of its own.
 const PINNED_RUNTIME: &str = "vendor/temperd";
 /// The file that lists the kernel crates, for B-13's reading of SPEC section 0.
@@ -310,10 +314,9 @@ fn crate_of(path: &str) -> &str {
 
 // ---- lines-and-packages ----
 
-/// Measures B-13 on the tree as it stands, and reports every number past its budget. What makes
-/// passing one a protected change is `land`: raising a budget changes this file, and adding an
-/// outside package changes `Cargo.lock`'s outside set or `vendor/`, and each of those needs Sesh's
-/// approval there.
+/// Measures B-13 on the tree as it stands, and reports every number past its budget and every outside
+/// package not on the approved list. Main moves by plain git, so what makes either a protected change
+/// is the gate: it stays red until the budget or the list changes, and each of those needs Sesh's words.
 fn lines_and_packages() -> Result<bool> {
     let root = env::current_dir().map_err(|e| e.to_string())?;
     let crates = crates_in_the_build()?;
@@ -370,6 +373,14 @@ fn lines_and_packages() -> Result<bool> {
             outside.len()
         );
         within = false;
+    }
+    let approved: BTreeSet<&str> = APPROVED_OUTSIDE_PACKAGES.lines().collect();
+    for package in &outside {
+        let line = package.list_line();
+        if !approved.contains(line.as_str()) {
+            println!("outside packages: not approved: {line}");
+            within = false;
+        }
     }
     Ok(within)
 }
@@ -447,6 +458,14 @@ struct LockedPackage {
     name: String,
     version: String,
     source: String,
+}
+
+impl LockedPackage {
+    /// How the approved list names this package.
+    fn list_line(&self) -> String {
+        let line = format!("{} {} {}", self.name, self.version, self.source);
+        line.trim_end().to_string()
+    }
 }
 
 fn locked_packages(lock: &Path) -> Result<Vec<LockedPackage>> {
