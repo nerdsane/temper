@@ -1561,7 +1561,6 @@ impl Execution {
     }
     /// Whatever this actor's state now calls for: a close, a load, or removal.
     fn settle(&mut self, now_ms: u64, actor: &str) {
-        let shutting_down = self.shutting_down;
         let Some(s) = self.actors.get_mut(actor) else {
             return;
         };
@@ -1571,10 +1570,6 @@ impl Execution {
             && s.close_retry_at_ms.is_none()
             && s.tickets.is_empty()
         {
-            self.send_close(actor);
-            return;
-        }
-        if shutting_down && s.idle() && s.close_retry_at_ms.is_none() {
             self.send_close(actor);
             return;
         }
