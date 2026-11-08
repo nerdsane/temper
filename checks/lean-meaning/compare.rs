@@ -259,8 +259,8 @@ fn bool_expr(rng: &mut Rng, depth: usize, reads: Reads) -> E {
         7 => E::Equal(boxed(int_expr(rng, below, reads)), boxed(int_expr(rng, below, reads))),
         8 => E::Less(boxed(int_expr(rng, below, reads)), boxed(int_expr(rng, below, reads))),
         9 => E::AtMost(boxed(int_expr(rng, below, reads)), boxed(int_expr(rng, below, reads))),
-        10 => E::And(boxed(bool_expr(rng, below, reads)), boxed(bool_expr(rng, below, reads))),
-        11 => E::Or(boxed(bool_expr(rng, below, reads)), boxed(bool_expr(rng, below, reads))),
+        10 => E::And(boxed(bool_expr(rng, below, reads)), boxed(second_side(rng, below, reads))),
+        11 => E::Or(boxed(bool_expr(rng, below, reads)), boxed(second_side(rng, below, reads))),
         12 => E::Not(boxed(bool_expr(rng, below, reads))),
         13 => E::If(
             boxed(bool_expr(rng, below, reads)),
@@ -269,6 +269,16 @@ fn bool_expr(rng: &mut Rng, depth: usize, reads: Reads) -> E {
         ),
         14 => E::Less(boxed(millis_expr(rng, reads)), boxed(millis_expr(rng, reads))),
         _ => E::Bool(rng.chance(70)),
+    }
+}
+
+/// The second side of an `and` or an `or`: often one that would stop, to show whether it ran.
+fn second_side(rng: &mut Rng, depth: usize, reads: Reads) -> E {
+    if rng.chance(40) {
+        let less = E::MinusCount(boxed(millis_expr(rng, reads)), boxed(E::Millis(rng.natural())));
+        E::Less(boxed(less), boxed(E::Millis(rng.natural())))
+    } else {
+        bool_expr(rng, depth, reads)
     }
 }
 
@@ -420,13 +430,18 @@ fn random_plan(rng: &mut Rng, record: &str, reads: Reads, counter: &mut usize) -
             Kind::Timer {
                 name: format!("{record}_timer{counter}"),
                 fires: moves[rng.below(moves.len())].clone(),
-                wait: millis_expr(
-                    rng,
-                    Reads {
-                        record: true,
-                        input: false,
-                    },
-                ),
+                // Often the field itself, so a move that changes it shows which record the wait reads.
+                wait: if rng.chance(50) {
+                    E::Field("wait")
+                } else {
+                    millis_expr(
+                        rng,
+                        Reads {
+                            record: true,
+                            input: false,
+                        },
+                    )
+                },
             }
         }
         1 => Kind::Intent {
