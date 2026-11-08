@@ -909,47 +909,31 @@ impl MoveMachine {
         self.commit_move(request, cause, None, txn)
     }
 
-    /// One move as one append, and if it is a timer's fire, that timer's arming spent in the same row.
+    /// One move as one append. Unfinished, for a red: it commits one row, with only the record it names, by the
+    /// holder's clock alone, and holds no follow-on, key, next due time, trace context or platform position.
     fn commit_move(
         &mut self,
         request: &MoveRequest,
         cause: Cause,
-        fired: Option<&Name>,
+        _fired: Option<&Name>,
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
-        let mut log = LogSoFar::read(txn)?;
-        log.spend_arming(fired);
-        let mut stored = Stored::at(log.commit_time(txn.now()), log.next_due());
-        stored.fired = fired.cloned();
-        match self.decide(request, cause, &stored.commit_time, &log.records) {
-            // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
-            Err(reason) if cause == Cause::Request => return Ok(MoveReply::Refused { reason }),
-            Err(reason) => stored.refused = Some(reason),
-            Ok(moved) => {
-                let changes = timer_changes(moved.follow_ons())
-                    .ok_or_else(|| MachineError(format!("{} arms a timer no seam takes", request.action.as_str())))?;
-                log.follow_timers(&changes);
-                for change in &changes {
-                    match change {
-                        // A fire's retries are the fire's own unit's to set (S-WORK-02).
-                        TimerChange::Set {
-                            timer,
-                            deadline_ms,
-                            input,
-                            ..
-                        } => {
-                            let fires = self.fire_of(timer, input, (log.next_position, request))?.to_bytes()?;
-                            txn.set_timer(timer.as_str(), *deadline_ms, &fires, 0)?;
-                        }
-                        TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
-                    }
-                }
-                stored.written = written_records(&moved)?;
-                stored.follow_ons = moved.follow_ons().to_vec();
-                stored.next_due = log.next_due();
-            }
-        }
-        self.append_commit(request, CommitCause::Move(cause), log.next_position, stored, txn)
+        let log = LogSoFar::read(txn)?;
+        let commit_time = Time(Int::from_i128(i128::from(txn.now())));
+        let moved = match self.decide(request, cause, &commit_time, &log.records) {
+            Err(reason) => return Ok(MoveReply::Refused { reason }),
+            Ok(moved) => moved,
+        };
+        let mut stored = Stored::at(commit_time, None);
+        stored.written = written_records(&moved)?;
+        stored.written.retain(|one| one.id == request.record);
+        let bare = MoveRequest {
+            key: String::new(),
+            trace_context: Vec::new(),
+            platform_positions: Vec::new(),
+            ..request.clone()
+        };
+        self.append_commit(&bare, CommitCause::Move(cause), log.next_position, stored, txn)
     }
 
     /// Appends one commit at the position after the log's last, every kind of commit by this one line, and
@@ -987,27 +971,13 @@ impl MoveMachine {
         Ok(reply)
     }
 
-    /// A commit the kernel makes on its own: one append to this actor's log, as the platform, writing no
-    /// record of the app (S-AUTH-07).
-    fn run_kernel_move(&self, asked: KernelMove, txn: &mut impl Txn) -> Result<MoveReply, MachineError> {
-        let log = LogSoFar::read(txn)?;
-        let stored = Stored::at(log.commit_time(txn.now()), log.next_due());
-        let request = MoveRequest {
-            action: Name::parse(KERNEL_COMMIT)?,
-            record: OpaqueId::new(String::new()),
-            input: Vec::new(),
-            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
-            key: String::new(),
-            trace_context: Vec::new(),
-            platform_positions: Vec::new(),
-        };
-        self.append_commit(
-            &request,
-            CommitCause::Kernel(asked.cause),
-            log.next_position,
-            stored,
-            txn,
-        )
+    /// A commit the kernel makes on its own. Unfinished, for a red: it refuses every one.
+    fn run_kernel_move(&self, _asked: KernelMove, _txn: &mut impl Txn) -> Result<MoveReply, MachineError> {
+        Ok(MoveReply::Refused {
+            reason: RefusedFor::CouldNotRun {
+                why: String::from("the kernel commits nothing on its own yet"),
+            },
+        })
     }
 
     /// One journaled move that changes stores outside every actor (S-LOG-04): a commit under this request's
