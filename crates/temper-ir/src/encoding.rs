@@ -114,14 +114,14 @@ pub(crate) fn read_byte(input: &[u8], at: usize) -> /*@ (result: @*/ Result<(u8,
     }
 }
 
-/// A value's lowest byte, which is how the form of a `u64` is cut up.
-#[rustfmt::skip] // rustfmt would drop the comment that names the result.
-fn lowest_byte(value: u64) -> /*@ (result: @*/ u8 /*@ ) @*/
-//@ ensures result == value as u8,
+/// Appends a value's lowest byte, which is how the form of a `u64` is cut up.
+fn push_lowest_byte(value: u64, out: &mut Vec<u8>)
+//@ ensures final(out)@ == old(out)@.push(value as u8),
 {
     //@ assert(value & 0xffu64 <= 0xffu64 && (value & 0xffu64) as u8 == value as u8) by (bit_vector);
-    let Ok(byte) = u8::try_from(value & 0xff) else { return 0 };
-    byte
+    if let Ok(byte) = u8::try_from(value & 0xff) {
+        out.push(byte);
+    }
 }
 
 impl Canonical for u8 {
@@ -154,14 +154,14 @@ impl Canonical for u64 {
 
     fn encode(&self, out: &mut Vec<u8>) {
         let value = *self;
-        out.push(lowest_byte(value >> 56));
-        out.push(lowest_byte(value >> 48));
-        out.push(lowest_byte(value >> 40));
-        out.push(lowest_byte(value >> 32));
-        out.push(lowest_byte(value >> 24));
-        out.push(lowest_byte(value >> 16));
-        out.push(lowest_byte(value >> 8));
-        out.push(lowest_byte(value));
+        push_lowest_byte(value >> 56, out);
+        push_lowest_byte(value >> 48, out);
+        push_lowest_byte(value >> 40, out);
+        push_lowest_byte(value >> 32, out);
+        push_lowest_byte(value >> 24, out);
+        push_lowest_byte(value >> 16, out);
+        push_lowest_byte(value >> 8, out);
+        push_lowest_byte(value, out);
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
     }
 
