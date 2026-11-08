@@ -3,9 +3,11 @@
 # trace check going soft must fail its own scenarios. C-11's route is proven, and this proves nothing,
 # so this cannot meet C-11's row. It shows that the trace check is awake and has no soft spot:
 #
-# - Each patch in guard-canaries/trace-check/ goes into one throwaway worktree of HEAD, and the check
+# - Each patch in guard-canaries/trace-check/ goes into a worktree of HEAD kept for this, and the check
 #   its header names must fail, saying what its header says. A patch with no `check:` or no `must-say:`
-#   line, one that does not apply or one that does not build has shown nothing, and fails this.
+#   line, one that does not apply or one that does not build has shown nothing, and fails this. Patches
+#   run side by side in slots, each with a worktree and a build of its own. They stay at one path
+#   between runs, so that a patch rebuilds only what it and the last one touched.
 # - Every guard in protocol.rs is switched off in turn, in one build, and planted_step_fails_the_run
 #   must then fail. A guard added later is in this sweep with nothing to write.
 # - Every fact the recording brings is taken away in turn, in the same build, and a scenario must then
@@ -14,18 +16,24 @@
 # route = "structure"
 set -euo pipefail
 
-state="$(git rev-parse --path-format=absolute --git-common-dir)/temper-v2"
+export state="$(git rev-parse --path-format=absolute --git-common-dir)/temper-v2"
 mkdir -p "$state"
-# Every worktree shares this build directory. When two trees build into it at once, cargo can take
-# one tree's crate for the other's, so one run holds it at a time, and this runs on its own build.
+# Two trees building into one directory at once can take one tree's crate for the other's, so one run
+# holds these at a time, and this runs on builds of its own.
 exec 9>"$state/trace-canary.lock"
 flock 9
-export CARGO_TARGET_DIR="$state/trace-canary-target"
-work="$state/trace-canary-worktree-$$"
-git worktree add --quiet --detach "$work" HEAD
-trap 'git worktree remove --force "$work"' EXIT
-binary="$CARGO_TARGET_DIR/debug/temper-scenarios"
-seeds=8
+head="$(git rev-parse HEAD)"
+slots=$(($(nproc) / 4))
+slots=$((slots > 0 ? slots : 1))
+for slot in $(seq 0 $((slots - 1))); do
+    work="$state/trace-canary-worktree-$slot"
+    if ! { [ -e "$work/.git" ] && git -C "$work" checkout --quiet --force --detach "$head"; }; then
+        git worktree prune
+        rm -rf "$work"
+        git worktree add --quiet --detach "$work" "$head"
+    fi
+done
+export seeds=8
 missed=0
 miss() {
     echo "$1: MISSED: $2"
@@ -56,18 +64,24 @@ scenario_says() {
     return 1
 }
 
-for patch in "$PWD"/guard-canaries/trace-check/*.patch; do
+# One patch, in the slot xargs gave it. It ends nonzero if the patch showed nothing.
+try_patch() {
+    local patch="$1" name check must_say
+    work="$state/trace-canary-worktree-$SLOT"
+    export CARGO_TARGET_DIR="$state/trace-canary-target-$SLOT"
+    binary="$CARGO_TARGET_DIR/debug/temper-scenarios"
+    missed=0
     name="$(basename "$patch" .patch)"
     check="$(header "$patch" check)"
     must_say="$(header "$patch" must-say)"
     if [ -z "$check" ] || [ -z "$must_say" ]; then
         miss "$name" "its header needs a check: and a must-say: line"
-        continue
+        return "$missed"
     fi
     reset
     if ! git -C "$work" apply --whitespace=nowarn "$patch"; then
         miss "$name" "it does not apply"
-        continue
+        return "$missed"
     fi
     if [ -x "$work/checks/$check" ]; then
         code=0
@@ -77,7 +91,7 @@ for patch in "$PWD"/guard-canaries/trace-check/*.patch; do
         else
             miss "$name" "$check exited $code, and must exit 1 and say: $must_say" "$said"
         fi
-        continue
+        return "$missed"
     fi
     if ! built="$(cd "$work" && cargo build -q --locked -p temper-scenarios 2>&1)"; then
         miss "$name" "it does not build" "$built"
@@ -86,8 +100,16 @@ for patch in "$PWD"/guard-canaries/trace-check/*.patch; do
     else
         miss "$name" "$check, over $seeds seeds, must fail and say: $must_say" "$said"
     fi
-done
+    return "$missed"
+}
+export -f miss header reset scenario_says try_patch
 
+printf '%s\0' "$PWD"/guard-canaries/trace-check/*.patch |
+    xargs -0 -n 1 -P "$slots" --process-slot-var=SLOT bash -euo pipefail -c 'try_patch "$1"' _ || missed=1
+
+work="$state/trace-canary-worktree-0"
+export CARGO_TARGET_DIR="$state/trace-canary-target-0"
+binary="$CARGO_TARGET_DIR/debug/temper-scenarios"
 reset
 git -C "$work" apply --whitespace=nowarn "$PWD/guard-canaries/trace-check/switches/guards-and-facts.switches"
 (cd "$work" && cargo build -q --locked -p temper-scenarios)
