@@ -143,10 +143,10 @@ pub struct Report<M> {
 impl<M> Report<M> {
     /// The budget it ran out of, if it did.
     pub fn out_of_budget(&self) -> Option<BudgetKind> {
-        match self.ending {
-            Ending::RanOutOfBudget(kind) => Some(kind),
-            Ending::AssignmentsPastBudget { budget, .. } => Some(budget),
-            _ => None,
+        if let Ending::RanOutOfBudget(kind) | Ending::AssignmentsPastBudget { budget: kind, .. } = self.ending {
+            Some(kind)
+        } else {
+            None
         }
     }
 

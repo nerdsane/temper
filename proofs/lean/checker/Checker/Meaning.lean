@@ -55,6 +55,8 @@ def read : Value C → Scalar C → Value C
 
 @[simp] theorem asBool_ofBool (b : Bool) : (ofBool b : Value C).asBool = b := rfl
 @[simp] theorem asInt_ofInt (n : Int) : (ofInt n : Value C).asInt = n := rfl
+@[simp] theorem asScalar_scalar (s : Scalar C) : (Value.scalar s).asScalar = s := rfl
+@[simp] theorem read_map (f : Scalar C → Value C) (k : Scalar C) : (Value.map f).read k = f k := rfl
 
 end Value
 
@@ -127,13 +129,22 @@ def productOf (vs : List (Value m.carrier)) : Int := vs.foldr (fun v acc => v.as
 def fieldSort (sig : Signature) (d c : Name) (i : Nat) : Ty :=
   ((sig.fieldsOf d c).bind (·[i]?)).getD .bool
 
+open Classical in
+/-- Whether all these values differ from each other. -/
+noncomputable def allDifferent : List (Value m.carrier) → Bool
+  | [] => true
+  | v :: vs => vs.all (fun w => decide (v ≠ w)) && allDifferent vs
+
 /-- What each head does to the values of its arguments. Any other shape is ill-sorted. -/
 noncomputable def meaning : Head → List (Value m.carrier) → Value m.carrier
   | .not, [a] => .ofBool (!a.asBool)
   | .and, vs => .ofBool (vs.all (·.asBool))
   | .or, vs => .ofBool (vs.any (·.asBool))
   | .implies, [a, b] => .ofBool (!a.asBool || b.asBool)
+  | .xor, [a, b] => .ofBool (a.asBool != b.asBool)
   | .eq, [a, b] => .ofBool (decide (a = b))
+  | .distinct, vs => .ofBool (allDifferent m vs)
+  | .purify, [a] => a
   | .ite, [c, a, b] => if c.asBool then a else b
   | .add, vs => .ofInt (sumOf m vs)
   | .sub, [a, b] => .ofInt (a.asInt - b.asInt)
@@ -204,8 +215,16 @@ theorem evalList_eq_map (ts : List Term) : evalList m ts env = ts.map (eval m ·
 @[simp] theorem eval_implies (a b : Term) : eval m (.implies a b) env =
     .ofBool (!(eval m a env).asBool || (eval m b env).asBool) := by
   simp [eval, evalList, Head.meaning]
+@[simp] theorem eval_xor (a b : Term) : eval m (.xor a b) env =
+    .ofBool ((eval m a env).asBool != (eval m b env).asBool) := by
+  simp [eval, evalList, Head.meaning]
 @[simp] theorem eval_eq (a b : Term) :
     eval m (.eq a b) env = .ofBool (decide (eval m a env = eval m b env)) := by
+  simp [eval, evalList, Head.meaning]
+@[simp] theorem eval_distinct (ts : List Term) : eval m (.app .distinct ts) env =
+    .ofBool (Head.allDifferent m (ts.map (eval m · env))) := by
+  simp [eval, evalList_eq_map, Head.meaning]
+@[simp] theorem eval_purify (t : Term) : eval m (.purify t) env = eval m t env := by
   simp [eval, evalList, Head.meaning]
 @[simp] theorem eval_ite (c a b : Term) : eval m (.ite c a b) env =
     if (eval m c env).asBool then eval m a env else eval m b env := by
@@ -228,6 +247,12 @@ theorem evalList_eq_map (ts : List Term) : evalList m ts env = ts.map (eval m ·
 @[simp] theorem eval_neg (a : Term) :
     eval m (.app .neg [a]) env = .ofInt (-(eval m a env).asInt) := by
   simp [eval, evalList, Head.meaning]
+@[simp] theorem eval_select (a i : Term) : eval m (.app .select [a, i]) env =
+    (eval m a env).read (eval m i env).asScalar := by
+  simp [eval, evalList, Head.meaning]
+@[simp] theorem eval_store (a i e : Term) : eval m (.app .store [a, i, e]) env =
+    .map fun k => if k = (eval m i env).asScalar then eval m e env else (eval m a env).read k := by
+  simp [eval, evalList, Head.meaning]
 @[simp] theorem eval_and (fs : List Term) :
     eval m (.and fs) env = .ofBool ((fs.map (eval m · env)).all (·.asBool)) := by
   simp [eval, evalList_eq_map, Head.meaning]
@@ -247,6 +272,7 @@ theorem evalList_eq_map (ts : List Term) : evalList m ts env = ts.map (eval m ·
 
 /-! ## When the common shapes hold -/
 
+@[simp] theorem holds_var (v : Var) : Holds m env (.var v) ↔ (env v).asBool = true := by simp [Holds]
 @[simp] theorem holds_bool (b : Bool) : Holds m env (.bool b) ↔ b = true := by simp [Holds]
 @[simp] theorem holds_not (a : Term) : Holds m env (.not a) ↔ ¬ Holds m env a := by
   simp [Holds]
@@ -258,6 +284,10 @@ theorem evalList_eq_map (ts : List Term) : evalList m ts env = ts.map (eval m ·
     Holds m env (.implies a b) ↔ (Holds m env a → Holds m env b) := by
   simp only [Holds, eval_implies, Value.asBool_ofBool]
   cases (eval m a env).asBool <;> simp
+@[simp] theorem holds_xor (a b : Term) :
+    Holds m env (.xor a b) ↔ ¬ (Holds m env a ↔ Holds m env b) := by
+  simp only [Holds, eval_xor, Value.asBool_ofBool]
+  cases (eval m a env).asBool <;> cases (eval m b env).asBool <;> simp
 @[simp] theorem holds_eq (a b : Term) :
     Holds m env (.eq a b) ↔ eval m a env = eval m b env := by simp [Holds]
 theorem holds_ite (c a b : Term) : Holds m env (.ite c a b) ↔
@@ -284,8 +314,8 @@ theorem holds_exists (v : Var) (body : Term) : Holds m env (.exists_ v body) ↔
 /-- A formula whose value is a Boolean whatever is inside it, sorted or not. -/
 def alwaysBool : Term → Bool
   | .bool _ => true
-  | .app .not _ | .app .and _ | .app .or _ | .app .implies _ | .app .eq _
-  | .app .lt _ | .app .le _ | .app .gt _ | .app .ge _ => true
+  | .app .not _ | .app .and _ | .app .or _ | .app .implies _ | .app .xor _ | .app .eq _
+  | .app .distinct _ | .app .lt _ | .app .le _ | .app .gt _ | .app .ge _ => true
   | .bind .forall_ _ _ | .bind .exists_ _ _ => true
   | _ => false
 

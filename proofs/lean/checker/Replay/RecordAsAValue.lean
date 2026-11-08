@@ -44,8 +44,10 @@ def t29 : Term := (.app .eq [t28, t20])
 def t30 : Term := (.app .not [t28])
 def t31 : Term := (.app (.ctor "Task" "task") [t5, t23, t2])
 def t32 : Term := (.app (.field "Task" "task" 2) [t31])
-def t33 : Term := (.app .eq [t6, t23])
-def t34 : Term := (.app (.field "Task" "task" 1) [t31])
+def t33 : Term := (.app .eq [t32, t2])
+def t34 : Term := (.app .eq [t6, t23])
+def t35 : Term := (.app (.field "Task" "task" 1) [t31])
+def t36 : Term := (.app .eq [t35, t23])
 
 def assertions : List Term := [t3, t4, t11]
 
@@ -65,25 +67,24 @@ def proof : List Line := [
   .apply .cong [11] [t30],
   .apply .arithLeqNorm [] [t23, t2],
   .apply .trans [13, 12] [],
-  .apply .dtCollapseSelector [] [t32],
+  .apply .dtCollapseSelector [] [t33],
   .apply .refl [] [t2],
-  .apply .arithPolyNorm [] [t33],
-  .apply .refl [] [t5],
-  .apply .cong [18, 17, 16] [t7],
-  .apply .cong [19] [t9],
-  .apply .trans [20, 15] [],
-  .apply .dtCollapseSelector [] [t34],
-  .apply .cong [19] [t8],
-  .apply .trans [23, 22] [],
-  .apply .cong [24, 21] [t10],
-  .apply .trans [25, 14] [],
-  .apply .cong [26] [t11],
-  .apply .trans [27, 9] [],
-  .apply .eqResolve [2, 28] [],
-  .apply .contra [29, 8] []]
+  .apply .arithPolyNorm [] [t34],
+  .apply .cong [17, 16] [t7],
+  .apply .cong [18] [t9],
+  .apply .trans [19, 15] [],
+  .apply .dtCollapseSelector [] [t36],
+  .apply .cong [18] [t8],
+  .apply .trans [22, 21] [],
+  .apply .cong [23, 20] [t10],
+  .apply .trans [24, 14] [],
+  .apply .cong [25] [t11],
+  .apply .trans [26, 9] [],
+  .apply .eqResolve [2, 27] [],
+  .apply .contra [28, 8] []]
 
 /-- The checker accepts cvc5's proof that these assertions can't all hold. -/
-theorem accepted : accepts signature assertions .false_ proof = true := by
+theorem accepted : accepts signature [] assertions .false_ proof = true := by
   decide +kernel
 
 end Checker.Replay.RecordAsAValue

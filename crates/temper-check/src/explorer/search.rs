@@ -12,7 +12,7 @@ use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Ta
 use super::bounds::{Renamings, renamings};
 use super::replay::replay;
 use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedSend, Report};
-use super::store::{Inserted, StateStore};
+use super::store::{Inserted, StateStore, filled, place_of};
 
 /// Whether two states that differ only by renaming records of one type count as one. Admission's search
 /// has it on. The gate turns it off to cross-check it (S-VERIFY-04), and so does a liveness search,
@@ -62,7 +62,7 @@ pub(super) struct Graph {
 impl Graph {
     /// The moves out of one state.
     pub(super) fn out_of(&self, index: u32) -> &[Edge] {
-        let index = index as usize;
+        let index = place_of(index);
         let start = match index.checked_sub(1) {
             Some(before) => self.ends.get(before).copied().unwrap_or(0),
             None => 0,
@@ -74,8 +74,13 @@ impl Graph {
     fn stored_bytes(&self) -> u64 {
         let edges = self.edges.len().saturating_mul(size_of::<Edge>());
         let ends = self.ends.len().saturating_mul(size_of::<usize>());
-        edges.saturating_add(ends) as u64
+        u64::try_from(edges.saturating_add(ends)).unwrap_or(u64::MAX)
     }
+}
+
+/// Which of a state's offered moves this is. One past what a `u32` holds finds no move when it is read.
+fn ordinal_of(ordinal: usize) -> u32 {
+    u32::try_from(ordinal).unwrap_or(u32::MAX)
 }
 
 /// How the levels ended, before anything is said about a rule.
@@ -147,8 +152,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             limits: *limits,
             store: StateStore::default(),
             graph,
-            enabled: alloc::vec![false; facts.actions.len()],
-            claim_refused: alloc::vec![false; facts.actions.len()],
+            enabled: Vec::new(),
+            claim_refused: Vec::new(),
             taken: Taken::none_of(facts.branches.len()),
             facts,
             generated: 0,
@@ -198,9 +203,9 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     /// exactly at the budget runs.
     fn assignments_past_budget(&self) -> Option<LevelsEnd> {
         (0..self.facts.actions.len()).find_map(|action| {
-            let inputs = self.facts.action_inputs.iter().filter(|(of, _)| *of == action);
-            let product = inputs.fold(Some(1_u64), |total, (_, input)| {
-                total?.checked_mul(self.instance.values_of(*input).len() as u64)
+            let mut inputs = self.facts.action_inputs.iter().filter(|(of, _)| *of == action);
+            let product = inputs.try_fold(1_u64, |total, (_, input)| {
+                total.checked_mul(u64::try_from(self.instance.values_of(*input).len()).ok()?)
             });
             match product {
                 Some(product) if product <= self.limits.max_states.0 => None,
@@ -211,6 +216,13 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
 
     /// Runs the levels through to an ending. `rule` is what stops it, if anything does.
     pub(super) fn run_levels(&mut self, rule: Option<usize>) -> LevelsEnd {
+        (self.enabled, self.claim_refused) = match (
+            filled(false, self.facts.actions.len()),
+            filled(false, self.facts.actions.len()),
+        ) {
+            (Ok(enabled), Ok(claim_refused)) => (enabled, claim_refused),
+            (Err(defect), _) | (_, Err(defect)) => return LevelsEnd::Defect(defect),
+        };
         if let Some(past) = self.assignments_past_budget() {
             return past;
         }
@@ -218,7 +230,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         for (ordinal, state) in starts.iter().enumerate() {
             self.canonicalize(state);
             let best = core::mem::take(&mut self.best);
-            let inserted = self.store.insert(&best, None, ordinal as u32);
+            let inserted = self.store.insert(&best, None, ordinal_of(ordinal));
             self.best = best;
             if inserted == Inserted::Full {
                 return LevelsEnd::Defect(Defect::StoreFull);
@@ -291,7 +303,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 self.tried = self.tried.saturating_add(1);
                 let next = self.step.step(&state, one_move, &mut self.taken);
                 if self.taken.take_refused_send() {
-                    self.note_refused_send(&state, index, ordinal as u32, one_move);
+                    self.note_refused_send(&state, index, ordinal_of(ordinal), one_move);
                 }
                 let Some(next) = next else {
                     continue;
@@ -302,7 +314,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 }
                 self.canonicalize(&next);
                 let best = core::mem::take(&mut self.best);
-                let inserted = self.store.insert(&best, Some(index), ordinal as u32);
+                let inserted = self.store.insert(&best, Some(index), ordinal_of(ordinal));
                 self.best = best;
                 let target = match inserted {
                     Inserted::New(target) => {
@@ -318,7 +330,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 if let Some(graph) = &mut self.graph {
                     graph.edges.push(Edge {
                         target,
-                        ordinal: ordinal as u32,
+                        ordinal: ordinal_of(ordinal),
                     });
                 }
             }
@@ -443,7 +455,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         let (root, rest) = chain.split_first().ok_or(Defect::StateNotStored)?;
         let (_, start_ordinal) = self.store.came_from(*root).ok_or(Defect::StateNotStored)?;
         let start = self.step.start(self.instance);
-        let start = start.get(start_ordinal as usize).ok_or(Defect::StateNotStored)?;
+        let start = start.get(place_of(start_ordinal)).ok_or(Defect::StateNotStored)?;
         let mut to_canonical = self.renaming_to(start, *root)?.clone();
         let mut state = self.decode(*root)?;
         let mut moves = Vec::new();
@@ -452,9 +464,9 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         for next in rest {
             let (_, ordinal) = self.store.came_from(*next).ok_or(Defect::StateNotStored)?;
             offered_moves(self.step, self.instance, &state, &mut offered);
-            let move_number = moves.len() as u64;
+            let move_number = u64::try_from(moves.len()).unwrap_or(u64::MAX);
             let does_not_replay = Defect::DoesNotReplay { move_number };
-            let one_move = offered.get(ordinal as usize).ok_or(does_not_replay)?;
+            let one_move = offered.get(place_of(ordinal)).ok_or(does_not_replay)?;
             moves.push(self.step.rename_move(one_move, &to_canonical.inverse()));
             let after = self.step.step(&state, one_move, &mut taken).ok_or(does_not_replay)?;
             to_canonical = to_canonical.then(self.renaming_to(&after, *next)?);
@@ -462,8 +474,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
         if let Some(ordinal) = then {
             offered_moves(self.step, self.instance, &state, &mut offered);
-            let move_number = moves.len() as u64;
-            let one_move = offered.get(ordinal as usize);
+            let move_number = u64::try_from(moves.len()).unwrap_or(u64::MAX);
+            let one_move = offered.get(place_of(ordinal));
             let one_move = one_move.ok_or(Defect::DoesNotReplay { move_number })?;
             moves.push(self.step.rename_move(one_move, &to_canonical.inverse()));
         }
@@ -508,11 +520,12 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     /// The real run that ends in a refused send, once it has replayed and shown that.
     fn refused_run(&self, index: u32, ordinal: u32) -> Result<BrokenRun<S::Move>, Defect> {
         let (start, moves) = self.real_run(index, Some(ordinal))?;
-        let states = replay(self.step, self.instance, &start, &moves)?;
-        let before = moves.len().checked_sub(2).and_then(|last| states.get(last));
-        let last_move = moves.last().ok_or(Defect::SendNotRefused)?;
+        let (last_move, before) = moves.split_last().ok_or(Defect::SendNotRefused)?;
+        let states = replay(self.step, self.instance, &start, before)?;
+        let state = states.last().unwrap_or(&start);
+        replay(self.step, self.instance, state, core::slice::from_ref(last_move))?;
         let mut taken = Taken::none_of(self.facts.branches.len());
-        self.step.step(before.unwrap_or(&start), last_move, &mut taken);
+        self.step.step(state, last_move, &mut taken);
         if !taken.take_refused_send() {
             return Err(Defect::SendNotRefused);
         }

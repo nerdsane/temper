@@ -208,7 +208,7 @@ impl Type {
         let mut next = 0;
         while let Some(current) = found.get(next).copied() {
             found.extend(current.parts());
-            next += 1;
+            next = next.saturating_add(1);
         }
         found
     }

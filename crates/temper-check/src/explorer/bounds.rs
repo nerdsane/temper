@@ -49,12 +49,14 @@ fn types_of<V>(facts: &AppFacts<V>, rule: &RuleFacts) -> Vec<usize> {
     }
     let mut next = 0;
     while let Some(record_type) = types.get(next).copied() {
-        next += 1;
+        next = next.saturating_add(1);
         for (from, to) in &facts.messages {
-            let other = match (*from == record_type, *to == record_type) {
-                (true, _) => *to,
-                (_, true) => *from,
-                _ => continue,
+            let other = if *from == record_type {
+                *to
+            } else if *to == record_type {
+                *from
+            } else {
+                continue;
             };
             if !types.contains(&other) {
                 types.push(other);
