@@ -8,7 +8,7 @@
 //! the rest go on, and to read which files the bucket holds, is the simulator's own.
 use crate::{DRIVE_STEPS, Event, Failure, FaultKind, IoId, NodeView, Scenario, Schedule, Sim, Step, World};
 use std::collections::BTreeSet;
-use temper_kernel::ActorMachine;
+use temper_kernel::MakesMachine;
 use temperd_dst::stream_seed;
 use temperd_execution::GiveUpRecord;
 use temperd_execution::engine::Output as EngineOutput;
@@ -171,7 +171,7 @@ impl Kit {
     }
 }
 
-impl<M: ActorMachine + Default + Send + 'static> Sim<M> {
+impl<M: MakesMachine> Sim<M> {
     /// What this step takes to the bucket's files, if it does.
     fn file_trip(&self, step: &Step) -> Option<FileTrip> {
         let Step::Apply(wanted @ IoId::Storage(_)) = step else {

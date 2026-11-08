@@ -877,7 +877,9 @@ impl<A: Actor> Cluster<A> {
         at_ms: u64,
     ) -> impl Iterator<Item = (&'a str, &'a [u8])> {
         let by_then = move |key: &str| self.landed_ms.get(key).is_some_and(|ms| *ms <= at_ms);
-        self.bucket.under(prefix).filter(move |(key, _)| by_then(key))
+        self.bucket
+            .under(prefix)
+            .filter(move |(key, _)| by_then(key))
     }
     /// What the bucket's change files add up to, read by the replay's own parser.
     pub fn stored_files(&self) -> Result<StoredFiles, String> {

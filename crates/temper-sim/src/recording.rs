@@ -241,7 +241,10 @@ fn outside_did<A: Actor>(operations: &[Operation], cluster: &Cluster<A>, steps: 
             commit,
         });
     }
-    steps.push(ProtocolStep::EpochWritten { actor: actor.clone(), record });
+    steps.push(ProtocolStep::EpochWritten {
+        actor: actor.clone(),
+        record,
+    });
     steps.push(ProtocolStep::Unload {
         node: TOOL.node,
         actor,
