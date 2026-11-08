@@ -249,6 +249,20 @@ pub const DESTINATION_DEADLINE_CEILING: Limit<Milliseconds> = Limit::new(
     Reason::Resource("how long one outside attempt may hold its slot on a node"),
 );
 
+/// How many redirects one call through the door follows. Past this, the call is refused (S-DOOR-08).
+pub const REDIRECTS_A_CALL_FOLLOWS: Limit<Count> = Limit::new(
+    "redirects one call through the door follows",
+    Count(5),
+    Reason::Attack("a redirect that never ends, which would hold a call's slot on a node for ever"),
+);
+
+/// How much of one reply a call through the door reads, before it decodes any of it.
+pub const REPLY_THROUGH_THE_DOOR: Limit<Bytes> = Limit::new(
+    "bytes of one reply through the door",
+    Bytes(16_777_216),
+    Reason::Attack("a far side that answers without end, until the node holding its reply runs out of memory"),
+);
+
 /// How many records of a type one search holds, when its rule mentions the type.
 pub const RECORDS_A_RULE_MENTIONS: Limit<Count> = Limit::new(
     "records of each type a rule mentions, in one search",
@@ -390,6 +404,14 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
     "calibration version of these budgets",
     Count(2),
     Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
+);
+
+/// Which proof checker a verdict was worked out by, which a verdict's key names, as `this_checker` says it
+/// in its own version. It holds nothing back, and it is here since C-04 lets no other kernel file hold a 2.
+pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
+    "version of the proof checker",
+    Count(2),
+    Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
 /// How much work Z3 may spend on a second opinion, in its own deterministic resource count.

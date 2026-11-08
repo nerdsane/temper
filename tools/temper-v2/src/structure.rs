@@ -15,6 +15,11 @@ use crate::{Result, cargo, is_build_setting, repo_root, toml};
 
 /// The target with no operating system that core crates build for (C-02).
 const NO_OS_TARGET: &str = "x86_64-unknown-none";
+/// What that build takes, since rustc 1.99.1 crashes compiling poly1305's AVX2 backend for that target: its
+/// software backend. It is not a file in the tree, which holds no build settings, and not a variable, which
+/// `clean_env` would clear. It is on the build's own command line, under that target's table, so no hosted
+/// build reads it.
+const NO_OS_RUSTFLAGS: &str = r#"["--cfg", "poly1305_backend=\"soft\""]"#;
 /// The pinned runtime. Nothing else under `vendor/` counts as it.
 const PINNED: &str = "vendor/temperd";
 /// Where a workspace crate may live, so that a scan reaches it.
@@ -453,9 +458,15 @@ pub fn core_build_cmd() -> Result<bool> {
             broken.push(format!("{name} declares the feature {feature}"));
         }
         for dep in &member.deps {
-            // By path and not by name: a crate elsewhere can carry a core crate's name.
-            if !dep.path.as_deref().is_some_and(|path| core_dirs.contains(path)) {
-                broken.push(format!("{name} depends on {}, outside the core", dep.name));
+            // By path and not by name: a crate elsewhere can carry a core crate's name. From outside
+            // the tree, only what a `uses` line names, as in crate-graph.
+            let in_core = dep.path.as_deref().is_some_and(|path| core_dirs.contains(path));
+            let named = dep.from_registry && classes.uses(name, &dep.name);
+            if !in_core && !named {
+                broken.push(format!(
+                    "{name} depends on {}: not in the core, nor an outside crate on its uses line in checks/crates.txt",
+                    dep.name
+                ));
             }
         }
         for kind in member.target_kinds.iter().filter(|k| *k != "lib") {
@@ -476,8 +487,8 @@ pub fn core_build_cmd() -> Result<bool> {
             broken.extend(unreadable(&file, &scanned));
         }
     }
-    // A planted dependency may not even resolve, so a build that can't answer adds nothing to a
-    // rule already broken.
+    // A planted dependency may not even resolve, so a build that can't answer leaves a rule already
+    // broken as a finding, and is said beside it: one failure must not hide another.
     match (build_with_no_os(&root, &core), reads) {
         (Ok(reached), Ok(_)) => broken.extend(reached),
         (Ok(reached), Err(error)) => {
@@ -485,9 +496,10 @@ pub fn core_build_cmd() -> Result<bool> {
             if broken.is_empty() {
                 return Err(error);
             }
+            broken.push(error);
         }
         (Err(error), _) if broken.is_empty() => return Err(error),
-        (Err(_), _) => {}
+        (Err(error), _) => broken.push(error),
     }
     verdict("core-build", &broken)
 }
@@ -497,6 +509,8 @@ pub fn core_build_cmd() -> Result<bool> {
 /// any other way is not an answer, so it is an error.
 fn build_with_no_os(root: &Path, core: &BTreeSet<&str>) -> Result<Vec<String>> {
     let mut command = cargo();
+    command.arg("--config");
+    command.arg(format!("target.{NO_OS_TARGET}.rustflags={NO_OS_RUSTFLAGS}"));
     command.args(["build", "--locked", "--message-format=json", "--target", NO_OS_TARGET]);
     for name in core {
         command.args(["-p", name]);
@@ -510,7 +524,11 @@ fn build_with_no_os(root: &Path, core: &BTreeSet<&str>) -> Result<Vec<String>> {
         return Ok(Vec::new());
     }
     let mut reached = Vec::new();
-    let mut other = String::from_utf8_lossy(&out.stderr).to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut other = stderr.to_string();
+    // Besides reaching std, did it fail? Only this says so, since cargo's stderr always names a crate
+    // that failed. It moves no verdict: with std reached this exits 1 either way.
+    let mut failed_otherwise = stderr.contains("process didn't exit successfully");
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let Ok(message) = Json::parse(line) else { continue };
         let message = message.get("message");
@@ -520,10 +538,14 @@ fn build_with_no_os(root: &Path, core: &BTreeSet<&str>) -> Result<Vec<String>> {
             reached.push(format!("building for {NO_OS_TARGET}: {text}"));
         } else if let Some(rendered) = message.get("rendered").str() {
             other.push_str(rendered);
+            failed_otherwise |= message.get("level").str() == Some("error") && !text.starts_with("aborting due to");
         }
     }
     if reached.is_empty() {
         return Err(format!("the core did not build for {NO_OS_TARGET}:\n{other}"));
+    }
+    if failed_otherwise {
+        reached.push(format!("the core did not build for {NO_OS_TARGET}:\n{other}"));
     }
     Ok(reached)
 }
