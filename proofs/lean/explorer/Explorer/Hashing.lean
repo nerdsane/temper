@@ -8,7 +8,7 @@ compares whole encoded states, so a collision costs time and never a state. Here
 `Store.Lawful` for **any** hash function, so every theorem about the search holds of it.
 
 Comparing the hash alone is the other design, and it isn't lawful: see `fingerprints_need_no_collision`
-here and `fingerprints_can_lose_a_violation` in `Explorer/Examples.lean`.
+here and `fingerprints_can_lose_a_violation` in `Explorer/Counterexamples.lean`.
 -/
 
 namespace Explorer
