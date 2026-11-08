@@ -489,17 +489,19 @@ impl Run {
         Ok(None)
     }
 
-    /// A move that asks for a call makes a record of it.
-    fn ask(&mut self) -> Going<OpaqueId> {
+    /// A move that asks for a call makes a record of it, if it is answered.
+    fn ask(&mut self) -> Going<Option<OpaqueId>> {
         self.records += 1;
         let record = OpaqueId::new(format!("call{}", self.records));
         match self.commit(record.as_str(), &move_on(&record, name(ASK), vec![]))? {
+            None => Ok(None),
             // A second go after a lost answer finds the first went in.
-            None
-            | Some(MoveReply::Applied { .. })
-            | Some(MoveReply::Refused {
-                reason: MoveRefusedFor::RecordExists,
-            }) => Ok(record),
+            Some(
+                MoveReply::Applied { .. }
+                | MoveReply::Refused {
+                    reason: MoveRefusedFor::RecordExists,
+                },
+            ) => Ok(Some(record)),
             Some(MoveReply::Refused { reason }) => {
                 Err(Stop::Said(format!("asking for a call was refused: {reason:?}")))
             }
@@ -570,7 +572,7 @@ impl Run {
     pub fn call(&mut self, descriptor: &EffectDescriptor<'_>) -> Going<Called> {
         let record = self.ask()?;
         let called = self.through_the_door(descriptor)?;
-        if let Some(refused) = called.refused().cloned() {
+        if let (Some(record), Some(refused)) = (record, called.refused().cloned()) {
             self.to_next_move(record, &refused)?;
         }
         Ok(called)
