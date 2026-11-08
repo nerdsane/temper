@@ -249,7 +249,8 @@ pub struct PendingRow<M> {
     pub position: u64,
     /// The row's record is quarantined, so the row waits until it is released (S-EVOLVE-15).
     pub held: bool,
-    /// The move that delivers this row, which is also what the row is known by.
+    /// The move that delivers this row, which is also what the row is known by. So a timer that arms
+    /// itself again names its arming here: the next arming is a new row, not this one still pending.
     pub delivers: M,
 }
 
@@ -273,20 +274,20 @@ pub fn may_go_next<M>(rows: &[PendingRow<M>]) -> Vec<&PendingRow<M>> {
 /// The one fairness predicate (S-VERIFY-04). `cycle` holds the pending rows of each state a run keeps
 /// coming back to, one entry for each, and a run that stops and stays in one state is a cycle of one.
 ///
-/// The run is fair when no row stays pending throughout it. So a due timer fires or its give-up is
-/// journaled, a queued follow-on is delivered or ends in a journaled outcome, and every outside call
-/// ends in an outcome, each of which takes its row away. A held row is not owed: its release is a
-/// person's move, and a liveness rule may never assume that a person or an agent acts.
+/// The run is fair when no row that `may_go_next` allows in every one of those states stays pending
+/// throughout. So a due timer fires or its give-up is journaled, a queued follow-on is delivered or ends
+/// in a journaled outcome, and every outside call ends in an outcome, each of which takes its row away.
+/// A held row is not owed, nor is a row behind one: a release is a person's move, and a liveness rule
+/// may never assume that a person or an agent acts. The answer does not depend on where the cycle starts.
 pub fn run_is_fair<M: PartialEq>(cycle: &[Vec<PendingRow<M>>]) -> bool {
     let Some((first, rest)) = cycle.split_first() else {
         return true;
     };
-    let owed = first.iter().filter(|row| !row.held);
-    let in_every_state = |row: &PendingRow<M>| {
+    let may_go_throughout = |row: &&PendingRow<M>| {
         rest.iter()
-            .all(|rows| rows.iter().any(|other| other.delivers == row.delivers))
+            .all(|rows| may_go_next(rows).iter().any(|other| other.delivers == row.delivers))
     };
-    !owed.into_iter().any(in_every_state)
+    !may_go_next(first).iter().any(may_go_throughout)
 }
 
 // ---- the step ----

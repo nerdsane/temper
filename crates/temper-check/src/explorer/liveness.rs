@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use temper_step::explore::{ExploreStep, Instance, PendingRow, RuleAt, offered_moves, run_is_fair};
+use temper_step::explore::{ExploreStep, Instance, PendingRow, RuleAt, may_go_next, offered_moves, run_is_fair};
 
 use super::replay::replay;
 use super::report::{Defect, Ending, NeverAnsweredRun};
@@ -251,11 +251,9 @@ fn fair_cycle<S: ExploreStep>(
     let lacks = |row: &PendingRow<S::Move>, index: u32| {
         !rows_at
             .get(index as usize)
-            .is_some_and(|rows| rows.iter().any(|other| other.delivers == row.delivers))
+            .is_some_and(|rows| may_go_next(rows).iter().any(|other| other.delivers == row.delivers))
     };
-    let owed: Vec<&PendingRow<S::Move>> = rows_at
-        .get(entry as usize)
-        .map_or(Vec::new(), |rows| rows.iter().filter(|row| !row.held).collect());
+    let owed: Vec<&PendingRow<S::Move>> = rows_at.get(entry as usize).map_or(Vec::new(), |rows| may_go_next(rows));
     let mut cycle = Vec::new();
     let mut at = entry;
     let mut visited = alloc::vec![entry];

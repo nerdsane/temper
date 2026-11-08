@@ -42,8 +42,9 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     println!(
         "not yet, so S-VERIFY-04 is not met in full: admission and its proof engine, the proof cache by obligation \
          hash, real apps through the one step, the corpus budgets calibrated on the reference machine, the known \
-         answers of the language trial and of v1's two checkers, and the shell that runs many searches. The one-order \
-         shortcut waits on corpus measurements, as S-VERIFY-04 says, so it is not built"
+         answers of the language trial and of v1's two checkers, the Verus and Lean proofs of the search (C-12), and \
+         the shell that runs many searches. The one-order shortcut waits on corpus measurements, as S-VERIFY-04 says, \
+         so it is not built"
     );
     Ok(())
 }
@@ -239,60 +240,73 @@ fn a_run_that_does_not_replay_is_a_checker_defect(log: &mut Log) {
     );
 }
 
-/// The predicate, on every small cycle of every small set of rows: fair exactly when no row that isn't
-/// held stays pending all the way round.
+/// The predicate, on every small cycle of every small set of rows, stated again here: fair exactly when
+/// no row stays able to go all the way round. A held row can't go, and neither can one behind it in its
+/// lane, and where the cycle starts changes nothing.
 fn the_one_fairness_predicate(log: &mut Log) {
-    let row = |id: u8, held: bool| PendingRow {
-        follow_on: FollowOn::Timer,
-        position: 0,
+    let lane = FollowOn::Queued { from: 0, to: 1 };
+    let row = |follow_on: FollowOn, position: u64, held: bool, id: u8| PendingRow {
+        follow_on,
+        position,
         held,
         delivers: id,
     };
-    let row_sets: Vec<Vec<PendingRow<u8>>> = (0..16_u8)
+    let universe = [
+        row(FollowOn::Timer, 0, false, 0),
+        row(FollowOn::Answer, 0, false, 1),
+        row(FollowOn::Timer, 0, true, 2),
+        // The same row, held in some states and not in others.
+        row(FollowOn::Timer, 0, false, 3),
+        row(FollowOn::Timer, 0, true, 3),
+        // A lane: the older row may be held, and the younger then waits behind it.
+        row(lane, 0, false, 4),
+        row(lane, 0, true, 4),
+        row(lane, 1, false, 5),
+    ];
+    let row_sets: Vec<Vec<PendingRow<u8>>> = (0..1_u16 << universe.len())
         .map(|bits| {
-            let mut rows = Vec::new();
-            if bits & 1 != 0 {
-                rows.push(row(0, false));
-            }
-            if bits & 2 != 0 {
-                rows.push(row(1, false));
-            }
-            if bits & 4 != 0 {
-                rows.push(row(2, true));
-            }
-            if bits & 8 != 0 {
-                rows.push(row(3, false));
-            }
-            rows
+            let in_set = universe.iter().enumerate().filter(|(nth, _)| bits & (1 << nth) != 0);
+            in_set.map(|(_, row)| row.clone()).collect()
         })
+        // A row is one row in a state, held or not.
+        .filter(|rows: &Vec<PendingRow<u8>>| (0..6).all(|id| rows.iter().filter(|row| row.delivers == id).count() <= 1))
         .collect();
+    let can_go = |rows: &[PendingRow<u8>], id: u8| {
+        rows.iter().any(|row| {
+            row.delivers == id
+                && !row.held
+                && !(row.follow_on == lane && rows.iter().any(|o| o.follow_on == lane && o.position < row.position))
+        })
+    };
     let mut wrong = 0;
     let mut checked = 0;
-    let by_bits = |set: &Vec<PendingRow<u8>>, id: u8| set.iter().any(|row| row.delivers == id);
     for one in &row_sets {
         for two in &row_sets {
-            for three in &row_sets {
-                let cycle = [one.clone(), two.clone(), three.clone()];
-                let owed_all_the_way = [0, 1, 3].iter().any(|id| cycle.iter().all(|set| by_bits(set, *id)));
-                checked += 1;
-                if run_is_fair(&cycle) == owed_all_the_way {
-                    wrong += 1;
-                }
+            let cycle = [one.clone(), two.clone()];
+            let swapped = [two.clone(), one.clone()];
+            let owed = (0..6).any(|id| cycle.iter().all(|rows| can_go(rows, id)));
+            checked += 1;
+            if run_is_fair(&cycle) == owed || run_is_fair(&swapped) == owed {
+                wrong += 1;
             }
         }
     }
     log.check(
         wrong == 0,
-        format!("the fairness predicate on all {checked} cycles of three states"),
+        format!("the fairness predicate on all {checked} cycles of two states, either way round: {wrong} wrong"),
     );
     log.check(run_is_fair::<u8>(&[]), "no cycle at all owes nothing");
     log.check(
-        run_is_fair(&[vec![row(2, true)]]),
+        run_is_fair(&[vec![row(FollowOn::Timer, 0, true, 2)]]),
         "a run may stop with only a held row pending: its release is a person's move",
     );
     log.check(
-        !run_is_fair(&[vec![row(0, false)]]),
-        "a run may not stop with a row pending",
+        run_is_fair(&[vec![row(lane, 0, true, 4), row(lane, 1, false, 5)]]),
+        "a run may stop with a row behind a held one: it can't go until the release",
+    );
+    log.check(
+        !run_is_fair(&[vec![row(FollowOn::Timer, 0, false, 0)]]),
+        "a run may not stop with a row pending that can go",
     );
 }
 

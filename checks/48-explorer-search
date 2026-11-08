@@ -12,7 +12,13 @@
 set -uo pipefail
 # Exit 1 means a promise is broken, so whatever can't even start has to say something else.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
-cargo build -q --release --locked --offline --manifest-path checks/explorer/Cargo.toml || exit 2
 scratch="$(mktemp -d)" || exit 2
 trap 'rm -rf "$scratch"' EXIT
+# Built from a copy, starting from its pinned lock file. So a crate of ours gaining a dependency neither
+# stops this program from building nor changes the tree.
+program="$scratch/program"
+mkdir -p "$program" || exit 2
+cp -r checks/explorer/Cargo.lock checks/explorer/src "$program" || exit 2
+sed "s|\.\./\.\./crates|$PWD/crates|" checks/explorer/Cargo.toml >"$program/Cargo.toml" || exit 2
+cargo build -q --release --offline --manifest-path "$program/Cargo.toml" || exit 2
 "$CARGO_TARGET_DIR/release/explorer-check" search "$scratch"
