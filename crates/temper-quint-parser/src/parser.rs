@@ -330,11 +330,11 @@ impl Follow {
     }
 }
 
-/// A token with more than one reading, and how many.
+/// A token with more than one reading, and the number of its last, counting from 0.
 #[derive(Clone, Copy)]
 struct Decision {
     at: usize,
-    readings: usize,
+    last: usize,
 }
 
 /// Where a definition or a declaration starts, so that it can be read again from there.
@@ -475,9 +475,9 @@ impl<'text> Parser<'text> {
 
     /// Which of a token's readings to take, the first until a dead end says otherwise. An expression asks
     /// again each time it hands the token to the one around it.
-    fn reading(&mut self, at: usize, readings: usize) -> usize {
-        if self.decisions.last().is_none_or(|last| last.at != at) {
-            self.decisions.push(Decision { at, readings });
+    fn reading(&mut self, at: usize, last: usize) -> usize {
+        if self.decisions.last().is_none_or(|decision| decision.at != at) {
+            self.decisions.push(Decision { at, last });
         }
         self.taken.get(&at).copied().unwrap_or(0)
     }
@@ -485,7 +485,7 @@ impl<'text> Parser<'text> {
     /// Does what stands here go on with this token, which a body owed here could also open with? Quint's
     /// grammar lists going on first.
     fn goes_on(&mut self, at: usize, owes_body: bool) -> bool {
-        !owes_body || self.reading(at, 2) == 0
+        !owes_body || self.reading(at, 1) == 0
     }
 
     /// The refusal to tell of this dead end: where the readings got furthest, or a fault of the last one if
@@ -521,7 +521,7 @@ impl<'text> Parser<'text> {
                 return Err(dead);
             };
             let next = self.taken.get(&decision.at).copied().unwrap_or(0).saturating_add(1);
-            if next < decision.readings {
+            if next <= decision.last {
                 self.taken.insert(decision.at, next);
                 break decision.at;
             }
@@ -1097,7 +1097,7 @@ impl<'text> Parser<'text> {
     /// Quint's grammar lists `Set[a]` and `List[a]` before the name alone, and the name alone before `T[a]`, so
     /// `val x = val y: T [a] [b]` has the body `[a][b]`.
     fn takes_arguments(&mut self, open: usize, arguments_first: bool, tail: bool) -> bool {
-        !tail || (self.reading(open, 2) == 0) == arguments_first
+        !tail || (self.reading(open, 1) == 0) == arguments_first
     }
 
     fn name_as_type(&mut self, written: TokenKind, name: QualifiedName<'text>) -> TypeKind<'text> {
@@ -1463,7 +1463,7 @@ impl<'text> Parser<'text> {
             let after_call = self.token_at(after(self.position)).group.close.map(after);
             let call_first = next == TokenKind::LeftParen
                 && (follow.owes_body || after_call.is_none_or(|at| self.kind_at(at) != TokenKind::LeftBrace));
-            let taken = self.reading(self.position, 2_usize.saturating_add(usize::from(call_first)));
+            let taken = self.reading(self.position, usize::from(call_first).saturating_add(1));
             reads_match = taken == usize::from(call_first);
             may_call = call_first && taken == 0;
         }
