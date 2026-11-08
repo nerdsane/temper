@@ -459,7 +459,7 @@ pub fn core_build_cmd() -> Result<bool> {
             let named = dep.from_registry && classes.uses(name, &dep.name);
             if !in_core && !named {
                 broken.push(format!(
-                    "{name} depends on {}, outside the core, and no uses line in checks/crates.txt names it",
+                    "{name} depends on {}: not in the core, nor an outside crate on its uses line in checks/crates.txt",
                     dep.name
                 ));
             }
