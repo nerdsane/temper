@@ -18,6 +18,7 @@ extern crate rustc_trait_selection;
 mod denylist;
 mod lints;
 mod path;
+mod structure;
 
 use rustc_driver::{Callbacks, Compilation};
 use rustc_interface::interface::{Compiler, Config};
@@ -42,6 +43,7 @@ impl Callbacks for DeterminismCallbacks {
     }
 
     fn config(&mut self, config: &mut Config) {
+        structure::SetUp::set_up(config);
         // Load the runtime's metadata even before user code references it, so
         // automatic fixes can check whether their replacement API exists.
         config.opts.externs = Externs::new(
@@ -62,21 +64,15 @@ impl Callbacks for DeterminismCallbacks {
             // Target-specific Cargo rustflags can override build.rustflags,
             // including the frontend's mode cfg. Track the mode as well so
             // those configurations cannot reuse diagnostics of the other mode.
-            sess.psess.env_depinfo.lock().insert((
-                Symbol::intern("DETERMINISM_FIX"),
-                env::var("DETERMINISM_FIX")
-                    .ok()
-                    .map(|value| Symbol::intern(&value)),
-            ));
             // Cargo reuses a crate's diagnostics until something it tracks changes,
             // and the wrapper that made them is not among those. A caller can name
             // this driver here, so another driver's diagnostics are not replayed.
-            sess.psess.env_depinfo.lock().insert((
-                Symbol::intern("DETERMINISM_DRIVER"),
-                env::var("DETERMINISM_DRIVER")
-                    .ok()
-                    .map(|value| Symbol::intern(&value)),
-            ));
+            for mode in ["DETERMINISM_FIX", structure::GATE, "DETERMINISM_DRIVER"] {
+                sess.psess.env_depinfo.lock().insert((
+                    Symbol::intern(mode),
+                    env::var(mode).ok().map(|value| Symbol::intern(&value)),
+                ));
+            }
             let all = &*lints::ALL_LINTS;
             store.register_lints(all);
             let strict = &*lints::STRICT_LINTS;
@@ -97,6 +93,7 @@ impl Callbacks for DeterminismCallbacks {
             );
 
             store.register_late_pass(|_| Box::new(lints::Determinism::default()));
+            structure::SetUp::set_up(store);
         }));
     }
 }

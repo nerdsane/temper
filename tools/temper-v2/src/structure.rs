@@ -533,7 +533,7 @@ fn build_with_no_os(root: &Path, core: &BTreeSet<&str>) -> Result<Vec<String>> {
 /// These whatever class `checks/crates.txt` gives them.
 const DETERMINISTIC: [&str; 4] = ["temper-kernel", "temper-host", "temper-sim", "temper-scenarios"];
 /// What the linter's driver reads for itself, which is not the crate's doing.
-const DRIVER_VARIABLES: [&str; 2] = ["DETERMINISM_FIX", "DETERMINISM_DRIVER"];
+const DRIVER_VARIABLES: [&str; 3] = ["DETERMINISM_FIX", "DETERMINISM_STRUCTURE", "DETERMINISM_DRIVER"];
 /// Where the scenarios crate's modules live, by `#[path]`.
 const SCENARIOS_DIR: &str = "scenarios";
 

@@ -27,9 +27,16 @@ unimplemented = "forbid"
 unwrap_used = "forbid"
 wildcard_enum_match_arm = "forbid"
 
-# The simulator runs SQLite under every step. Debug assertions and overflow checks stay on.
+# The simulator runs SQLite under every step. Debug assertions and overflow checks stay on. What the
+# workspace builds is rebuilt by every plant, so it stays at opt-level 1: what it depends on gets most of
+# the speed for no rebuild. No debug info: a panic still names its file and line, a plant rebuilds in two
+# thirds of the time, and CARGO_PROFILE_DEV_DEBUG=true brings it back for a debugger.
 [profile.dev]
 opt-level = 1
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 3
 
 # An overflow panics in the simulator's profile, so it must not wrap silently here: the two would
 # differ on values an app controls (C-03).

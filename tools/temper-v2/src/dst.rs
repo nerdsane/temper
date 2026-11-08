@@ -26,9 +26,10 @@ use crate::{Result, STOP_AT_RED, cargo, git, now, repo_root, run_in_box, state_d
 
 const BINARY: &str = "temper-scenarios";
 
-/// Half the machine, and at least four: one run of many seeds shares one list of work.
+/// One run of many seeds shares one list of work, on every core there is: each seed is one process on
+/// one thread.
 fn workers() -> usize {
-    thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(4))
+    thread::available_parallelism().map_or(4, |n| n.get())
 }
 
 /// One scenario's finished run at one commit. A stopped run writes nothing, so it is no result.

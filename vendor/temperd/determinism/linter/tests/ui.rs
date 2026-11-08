@@ -53,6 +53,18 @@ fn main() -> color_eyre::Result<()> {
         .envs
         .push((loader_var.into(), Some(lib_dir.into())));
 
+    // `cargo test` hands its own package's variables on to this process, and to the
+    // driver a package's variables say what it is compiling. Fixtures set their own.
+    for variable in [
+        "OUT_DIR",
+        "CARGO_PKG_NAME",
+        "CARGO_MANIFEST_DIR",
+        "CARGO_CRATE_NAME",
+        "CARGO_TARGET_TMPDIR",
+    ] {
+        config.program.envs.push((variable.into(), None));
+    }
+
     // `-Zui-testing` is what rustc's and clippy's own suites use: it makes
     // diagnostic rendering stable across compiler builds, so a snapshot does
     // not churn on unrelated compiler changes.

@@ -57,7 +57,8 @@ pub struct InputFacts<V> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppFacts<V> {
     pub record_types: Vec<String>,
-    /// Which types send messages to which, as `(from, to)` indexes into `record_types`.
+    /// Which types send messages to which, as `(from, to)` indexes into `record_types`. An intent is a
+    /// message from a type to itself.
     pub messages: Vec<(usize, usize)>,
     pub actions: Vec<String>,
     /// Which inputs each action takes, as `(action, input)` indexes. An action not here takes none.
