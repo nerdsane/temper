@@ -45,8 +45,9 @@ def Expr.eval {Slot : Type} (view : Slot → Row) : {t : ValueType} → Expr Slo
     if (condition.eval view : Bool) then a.eval view else b.eval view
 
 /-- Does evaluating this expression stop? It does on a count of milliseconds below zero, as
-`StepError::NegativeMilliseconds` does, and the move is then refused (`Refusal::CouldNotRun`). Only what Rust
-runs can stop: `and` and `or` skip what their first side settles, and `if` runs only the branch it picks. -/
+`StepError::NegativeMilliseconds` does, and the move is then refused (`Refusal::CouldNotRun` for a guard and
+`Refusal::EffectCannotApply` for the rest). Only what Rust runs can stop: `and` and `or` skip what their
+first side settles, and `if` runs only the branch it picks. -/
 def Expr.stops {Slot : Type} (view : Slot → Row) : {t : ValueType} → Expr Slot t → Bool
   | _, .literal _ => false
   | _, .read _ _ => false
