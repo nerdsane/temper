@@ -1,0 +1,104 @@
+//! An in-memory object store with S3's conditional-write semantics.
+use base64::Engine;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use temperd_ownership::store::{Condition, Operation, Response};
+
+/// Keys per listing page. Small, so that listings in tests span several pages.
+pub const PAGE_KEYS: usize = 3;
+
+/// ETags are content hashes, as on S3, so writing identical bytes keeps the tag.
+#[derive(Debug, Default)]
+pub struct MemoryBucket {
+    objects: BTreeMap<String, (String, Vec<u8>)>,
+    /// Negative control: ignore If-None-Match.
+    pub ignore_absent: bool,
+    /// Negative control: ignore If-Match.
+    pub ignore_matches: bool,
+}
+
+impl MemoryBucket {
+    /// Every object under a prefix, in key order. For the harness, not the protocol.
+    pub fn under<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = (&'a str, &'a [u8])> {
+        self.objects
+            .iter()
+            .filter(move |(key, _)| key.starts_with(prefix))
+            .map(|(key, (_, bytes))| (key.as_str(), bytes.as_slice()))
+    }
+    pub fn execute(&mut self, op: &Operation) -> Response {
+        match op {
+            Operation::Get { key } => {
+                self.objects
+                    .get(key)
+                    .map_or(Response::Missing, |(e, b)| Response::Found {
+                        etag: e.clone(),
+                        bytes: b.clone(),
+                    })
+            }
+            Operation::Put {
+                key,
+                condition,
+                bytes,
+                checksum,
+            } => {
+                if let Some(expected) = checksum
+                    && *expected != sha256_base64(bytes)
+                {
+                    return Response::Failed("BadDigest: the checksum did not match".into());
+                }
+                let current = self.objects.get(key).map(|(etag, _)| etag.as_str());
+                let holds = match condition {
+                    Condition::Absent => self.ignore_absent || current.is_none(),
+                    Condition::Matches(tag) => self.ignore_matches || current == Some(tag.as_str()),
+                };
+                if !holds {
+                    return Response::Conflict;
+                }
+                let etag = etag(bytes);
+                self.objects
+                    .insert(key.clone(), (etag.clone(), bytes.clone()));
+                Response::Stored { etag }
+            }
+            Operation::List { prefix, token } => self.list_hiding(prefix, token.as_deref(), &[]),
+            Operation::Delete { key } => {
+                self.objects.remove(key);
+                Response::Deleted
+            }
+        }
+    }
+    /// The token is the last key of the previous page, so an object that lands
+    /// after the listing passed its place does not appear, as on S3.
+    ///
+    /// `hidden` objects are left out: the listing passed their place before they landed.
+    #[must_use]
+    pub fn list_hiding(&self, prefix: &str, token: Option<&str>, hidden: &[String]) -> Response {
+        let mut matching = self
+            .objects
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .filter(|k| token.is_none_or(|t| k.as_str() > t))
+            .filter(|k| !hidden.contains(k))
+            .cloned();
+        let keys: Vec<String> = matching.by_ref().take(PAGE_KEYS).collect();
+        let next = matching.next().and(keys.last().cloned());
+        Response::Listed { keys, next }
+    }
+    /// Read outside the schedule, for state comparison.
+    #[must_use]
+    pub fn peek<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
+        let (_, bytes) = self.objects.get(key)?;
+        serde_json::from_slice(bytes).ok()
+    }
+}
+
+fn etag(bytes: &[u8]) -> String {
+    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("\"{hash:016x}\"")
+}
+
+#[must_use]
+pub fn sha256_base64(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(Sha256::digest(bytes))
+}

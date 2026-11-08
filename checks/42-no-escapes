@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Kernel crates hold no lint suppressions, expect attributes, escape comments, Verus trust escapes,
+# mutation-skip markers or cfg, compile only Rust files of their own and read nothing else while they
+# compile, their lints stay at forbid level, and no build setting in the tree can lower them.
+# covers = ["C-16"]
+# route = "structure"
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- no-escapes

@@ -1,0 +1,15 @@
+check: 50-ledger
+why: a unit test spelled by another path and under another cfg.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 23374ed..36d9ce9 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -1,2 +1,7 @@
+ //! The one interpreter of the transition table, written once over a value trait.
+ #![no_std]
++#[cfg(all(test))]
++mod more {
++    #[core::prelude::v1::test]
++    fn holds() {}
++}

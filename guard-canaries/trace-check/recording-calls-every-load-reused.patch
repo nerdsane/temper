@@ -1,0 +1,16 @@
+check: every_protocol_step_is_judged
+must-say: trace check: G-LOAD
+why: Every new actor's load is recorded as a reuse, which G-LOAD lets through only for a node's own closed copy.
+
+diff --git a/crates/temper-sim/src/recording.rs b/crates/temper-sim/src/recording.rs
+--- a/crates/temper-sim/src/recording.rs
++++ b/crates/temper-sim/src/recording.rs
+@@ -353,7 +353,7 @@ impl Recording {
+             }) => {
+                 let load = match (reused, plan) {
+                     (true, _) => Load::Reused,
+-                    (false, None) => Load::New,
++                    (false, None) => Load::Reused,
+                     (false, Some(plan)) => Load::Restored {
+                         from: plan.epoch,
+                         through: plan.objects.last().map_or(0, |name| name.txid),

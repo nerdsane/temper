@@ -1,0 +1,16 @@
+check: planted_step_fails_the_run
+must-say: an outcome names a file older than its own commit: seed 0 went uncaught
+why: An outcome may be tied to a file that does not hold its commit.
+
+diff --git a/crates/temper-sim/src/protocol.rs b/crates/temper-sim/src/protocol.rs
+--- a/crates/temper-sim/src/protocol.rs
++++ b/crates/temper-sim/src/protocol.rs
+@@ -761,7 +761,7 @@ impl Protocol {
+             "{hold:?} named a second file for ticket {ticket}"
+         );
+         when!(
+-            built.is_some_and(|built| built.commit >= waiting.commit),
++            built.is_some(),
+             "G-ACK",
+             "{hold:?} tied ticket {ticket}, resting on commit {}, to file {file}, which holds {built:?}",
+             waiting.commit
