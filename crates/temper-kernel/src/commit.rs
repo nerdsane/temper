@@ -37,6 +37,7 @@ use core::marker::PhantomData;
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
@@ -1258,7 +1259,7 @@ impl MoveMachine {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let stored = Stored::at(log.commit_time(txn.now()), log.next_due());
         let request = MoveRequest {
-            action: Name::parse(KERNEL_COMMIT)?,
+            action: Name::parse(KERNEL_COMMIT_ACTION)?,
             record: OpaqueId::new(String::new()),
             input: Vec::new(),
             principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
@@ -1295,8 +1296,6 @@ impl MoveMachine {
     }
 }
 
-/// What a kernel commit's `action` says, since no action of an app made it.
-const KERNEL_COMMIT: &str = "kernel_commit";
 /// The id of the platform principal a kernel commit acts as.
 const PLATFORM: &str = "platform";
 

@@ -48,9 +48,12 @@ mkdir -p "$work/bin" "$work/kept" "$work/empty" "$work/objects" "$work/profiles"
 
 # rustc for cargo and for a script that calls it. A script deletes the programs it builds for itself,
 # and a profile can be read only with the program that wrote it, so they are kept. A build for no
-# operating system runs nothing here, and has no runtime for this to write a profile with.
+# operating system runs nothing here, and has no runtime for this to write a profile with. A macro built
+# this way runs inside rustc, and `temper-v2` gives the cargo it runs no variable but its own list, so
+# rustc is told here where a profile goes. Otherwise each macro writes one into the tree.
 cat >"$work/bin/rustc" <<SHIM
 #!/usr/bin/env bash
+export LLVM_PROFILE_FILE="$work/profiles/%p-%m.profraw"
 case " \$* " in
 *unknown-none*) exec "$real_rustc" "\$@" ;;
 esac
