@@ -225,7 +225,7 @@ PLANTS = [
            "| .select, [.map _ v, _] => some v")),
     # ---- Which signatures the checker takes ----
     plant("a-constructor-said-twice-counts", "Checker/Syntax.lean", "constructor_said_twice_is_refused",
-          (" && noRepeats (d.2.map (·.1))) &&", ") &&")),
+          ("| n :: ns => !ns.contains n && noRepeats ns", "| n :: ns => noRepeats ns")),
     # What the Rust checker did with one selector over two fields: both of them read the first. Lean can't say
     # such a datatype, and the rule made to read that way is false.
     plant("dt-inst-reads-the-first-field-twice", RULES + "Datatypes.lean", "dtInst_is_sound",

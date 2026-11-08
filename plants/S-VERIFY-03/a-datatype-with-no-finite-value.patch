@@ -1,0 +1,21 @@
+check: 43-small-checker
+why: S-VERIFY-03: a datatype with no finite value is read again, which has no model, so a proof that takes a value of it for granted proves false from a question no solver reads.
+
+diff --git a/crates/temper-step/src/terms.rs b/crates/temper-step/src/terms.rs
+index ac7cbb7..048ec99 100644
+--- a/crates/temper-step/src/terms.rs
++++ b/crates/temper-step/src/terms.rs
+@@ -430,11 +430,8 @@ impl Terms {
+             }
+             has_a_value |= fields_have_values;
+         }
+-        if has_a_value {
+-            Ok(())
+-        } else {
+-            Err(TermError::BadDatatype)
+-        }
++        let _ = has_a_value;
++        Ok(())
+     }
+ 
+     /// Whether a sort has a value that doesn't first need one of this datatype. Every datatype already

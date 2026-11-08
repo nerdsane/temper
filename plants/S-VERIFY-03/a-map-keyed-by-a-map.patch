@@ -1,0 +1,16 @@
+check: 43-small-checker
+why: S-VERIFY-03: a map keyed by a map is read again, which Lean's values can't hold, so a proof over one is accepted with no theorem behind it.
+
+diff --git a/crates/temper-step/src/terms.rs b/crates/temper-step/src/terms.rs
+index ac7cbb7..7c98a13 100644
+--- a/crates/temper-step/src/terms.rs
++++ b/crates/temper-step/src/terms.rs
+@@ -460,7 +460,7 @@ impl Terms {
+                 continue;
+             }
+             match self.sort_node(sort)? {
+-                SortNode::Array { .. } => return Err(TermError::KeyHoldsAMap),
++                SortNode::Array { .. } => {}
+                 SortNode::Datatype(_) => {
+                     let held = self.constructors.get(&sort).ok_or(TermError::KeyHoldsAMap)?;
+                     for name in held {
