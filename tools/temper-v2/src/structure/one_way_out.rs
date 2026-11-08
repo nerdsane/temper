@@ -166,7 +166,8 @@ const CONNECT_STEPS: [(&str, &str); 7] = [
 /// What `connect` binds once: a second would stand in for what the steps above hold.
 const CONNECT_BINDS_ONCE: [&str; 2] = ["addresses", "protection"];
 /// All `is_same_place` says, since either half alone would let another place pass for the one checked.
-const SAME_PLACE: &str = "{ one . ip ( ) . to_canonical ( ) = = other . ip ( ) . to_canonical ( ) & & one . port ( ) = = other . port ( ) }";
+const SAME_PLACE: &str =
+    "{ one . ip ( ) . to_canonical ( ) = = other . ip ( ) . to_canonical ( ) & & one . port ( ) = = other . port ( ) }";
 /// What `check_address` tests, each by the words it says it in. A test gone is an address that passes,
 /// and one written without the first would let an IPv4 address through as IPv6. More may join them.
 const ADDRESS_TESTS: [&str; 8] = [
@@ -266,7 +267,11 @@ fn check() -> Result<Vec<String>> {
     };
     let lints: [(Vec<String>, &str, fn(Vec<String>) -> Vec<String>); 2] = [
         (names_of(&|_| true), KERNEL_SETTINGS, but_the_boundarys_dial),
-        (names_of(&|member| member.name == MODULE_HOST), MODULE_SETTINGS, |found| found),
+        (
+            names_of(&|member| member.name == MODULE_HOST),
+            MODULE_SETTINGS,
+            |found| found,
+        ),
     ];
     for (crates, settings, kept) in lints {
         match refused_calls(root, &crates, settings) {
