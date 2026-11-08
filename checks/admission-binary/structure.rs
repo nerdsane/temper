@@ -470,6 +470,7 @@ fn build_programs(root: &Path, built: &Path) -> Result<PathBuf> {
     succeed(
         Command::new("cargo")
             .args(["build", "-q", "--locked", "-p", ADMISSION, "-p", SERVE])
+            .args(["-p", "temper-check", "-p", IO, "-p", IR])
             .env("CARGO_TARGET_DIR", &target)
             .current_dir(root),
         "building the programs",
