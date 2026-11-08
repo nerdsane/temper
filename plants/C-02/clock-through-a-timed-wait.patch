@@ -1,0 +1,19 @@
+check: 47-determinism
+why: whether it times out depends on real time, and the scan counts sync as pure: a clock read
+with no clock in sight.
+
+diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
+index 807372b..a2ed78c 100644
+--- a/crates/temper-host/src/lib.rs
++++ b/crates/temper-host/src/lib.rs
+@@ -2,6 +2,10 @@
+ //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
+ #![forbid(unsafe_code)]
+ 
++pub fn audit_read() {
++    let _ = std::sync::mpsc::channel::<u8>().1.recv_timeout(std::time::Duration::from_millis(1));
++}
++
+ pub mod scope;
+ 
+ use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};

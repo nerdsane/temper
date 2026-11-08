@@ -1,0 +1,20 @@
+check: 47-determinism
+why: a stack address changes on every run, so this is randomness in a core crate with no std,
+no unsafe and no cast.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index aca92b6..4f0c693 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -1,6 +1,11 @@
+ //! The one interpreter of the transition table, written once over a value trait.
+ #![no_std]
+ 
++pub fn audit_read() -> usize {
++    let x = 0u8;
++    core::ptr::from_ref(&x).addr()
++}
++
+ extern crate alloc;
+ 
+ pub mod explore;

@@ -1,0 +1,23 @@
+check: 47-determinism
+why: a lifetime named r, then a string, in a macro call: a token scan can read a raw string opener,
+lose its place among the quotes and take the clock read for a string. rustc reads the code.
+
+diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
+index 807372b..ddd40a8 100644
+--- a/crates/temper-host/src/lib.rs
++++ b/crates/temper-host/src/lib.rs
+@@ -2,6 +2,14 @@
+ //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
+ #![forbid(unsafe_code)]
+ 
++/// Gives back the item between its two strings.
++macro_rules! between {
++    ($name:lifetime $open:literal $item:item $close:literal) => {
++        $item
++    };
++}
++between!('r"\"" pub fn real_clock() -> std::time::Instant { std::time::Instant::now() } "\"");
++
+ pub mod scope;
+ 
+ use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};

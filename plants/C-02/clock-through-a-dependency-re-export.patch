@@ -1,0 +1,34 @@
+check: 47-determinism
+why: rustc prints the shortest public path across direct dependencies, so a re-export at a
+dependency's root turns the call into temper_ir::Instant::now.
+
+diff --git a/crates/temper-ir/src/lib.rs b/crates/temper-ir/src/lib.rs
+index 9533fa4..4a4c736 100644
+--- a/crates/temper-ir/src/lib.rs
++++ b/crates/temper-ir/src/lib.rs
+@@ -1,6 +1,10 @@
+ //! Closed kinds and value types, canonical encoding, content hash and the transition table.
+ #![no_std]
+ 
++extern crate std;
++
++pub use std::time::Instant;
++
+ extern crate alloc;
+ 
+ pub mod encoding;
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index aca92b6..3ab7e1a 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -1,6 +1,10 @@
+ //! The one interpreter of the transition table, written once over a value trait.
+ #![no_std]
+ 
++pub fn read() {
++    let _ = temper_ir::Instant::now();
++}
++
+ extern crate alloc;
+ 
+ pub mod explore;

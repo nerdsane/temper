@@ -1,0 +1,37 @@
+check: 47-determinism
+why: findings go by place, and a macro's lint reports at its call, so one call naming the map many
+times would pass as the one finding kept.
+
+diff --git a/scenarios/sim/foundation/plant_hashmap_decision_changes_the_trace.rs b/scenarios/sim/foundation/plant_hashmap_decision_changes_the_trace.rs
+index 9127d3b..da74b2f 100644
+--- a/scenarios/sim/foundation/plant_hashmap_decision_changes_the_trace.rs
++++ b/scenarios/sim/foundation/plant_hashmap_decision_changes_the_trace.rs
+@@ -10,6 +10,19 @@ use std::collections::HashMap;
+ use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
+ use temper_sim::{Options, Request, Scenario, Schedule};
+ 
++macro_rules! many {
++    () => {
++        type Rows = HashMap<u64, ()>;
++        pub fn audit_a() -> HashMap<u8, u8> {
++            HashMap::new()
++        }
++        pub fn audit_b() -> HashMap<u16, u16> {
++            HashMap::new()
++        }
++    };
++}
++many!();
++
+ /// Replies with whichever row its map gives first.
+ #[derive(Debug, Default)]
+ struct DecidesByHashOrder;
+@@ -17,7 +30,7 @@ impl ActorMachine for DecidesByHashOrder {
+     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+         let id = crate::sample::request_id(request).unwrap_or(0);
+         txn.put(&crate::sample::row_key(id), b"1")?;
+-        let rows: HashMap<u64, ()> = ids(&txn.list(b"row/", b"", usize::MAX)?)
++        let rows: Rows = ids(&txn.list(b"row/", b"", usize::MAX)?)
+             .into_iter()
+             .map(|id| (id, ()))
+             .collect();

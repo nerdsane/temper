@@ -1,0 +1,33 @@
+check: 47-determinism
+why: no trick, outside the core: the type is written as temper_host::HashMap, and hash order
+decides. Where it is really defined is a path no list names.
+
+diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
+index 807372b..cb517f0 100644
+--- a/crates/temper-host/src/lib.rs
++++ b/crates/temper-host/src/lib.rs
+@@ -2,6 +2,8 @@
+ //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
+ #![forbid(unsafe_code)]
+ 
++pub use std::collections::HashMap;
++
+ pub mod scope;
+ 
+ use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
+diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
+index dd64004..f545a79 100644
+--- a/crates/temper-sim/src/lib.rs
++++ b/crates/temper-sim/src/lib.rs
+@@ -13,6 +13,11 @@
+ //! them to their terms without asking them, and keeps a record of what each really did.
+ #![forbid(unsafe_code)]
+ 
++pub fn audit_read() -> Option<u64> {
++    let m: temper_host::HashMap<u64, u64> = (0..9u64).map(|i| (i, i)).collect();
++    m.keys().next().copied()
++}
++
+ pub mod assertions;
+ pub mod protocol;
+ pub mod protocol_log;
