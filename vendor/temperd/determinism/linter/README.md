@@ -123,8 +123,10 @@ that belongs to a project.
 | `structure_second_implementation` | An `impl` of a production seam trait outside production crates and the named sample folders |
 | `structure_world_reach` | A path, call or value that lands on a thread, task, clock, socket, file, process or source of randomness, and `extern` or `asm!` |
 | `structure_harness_reach` | A path or call that lands on the runtime's harness outside the simulator, or anywhere unlisted from the simulator and the scenarios |
+| `structure_suppression` | `#[allow]`, `#[expect]`, `#[warn]` and a hand-written `#[automatically_derived]`, however produced, and a lint lowered on the command line |
 
-Refused cfgs report as rustc's own `unexpected_cfgs`, at the group's level.
+Refused cfgs report as rustc's own `unexpected_cfgs`, at the group's level. A crate
+held to the listed cfgs may ask after nothing but `LISTED_CFGS`.
 
 ## Opting out
 

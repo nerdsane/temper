@@ -54,6 +54,7 @@ Each is one commit on this repo's history, small enough to offer back.
 | Determinism linter: no second implementation of the seam | `determinism/linter`: `structure_second_implementation` | An `impl` a text scan can't read, with its trait renamed, re-exported or from a macro's input, and a `#[path]` that only looks like a sample folder |
 | Determinism linter: nothing under a seeded scheduler reaches the world | `determinism/linter`: `structure_world_reach` | The world by another name: through a rename, an alias, a macro, a dependency's re-export, `extern`, or a value whose type nobody wrote |
 | Determinism linter: one simulator, and scenarios call only it | `determinism/linter`: `structure_harness_reach` | A call past the simulator through a re-export, and what the runtime holds beside the seams of its simulation, such as a real clock |
+| Determinism linter: no lint lowered and no unlisted cfg in a kernel crate | `determinism/linter`: `structure_suppression`, `LISTED_CFGS` | An `allow` or a `cfg` a text scan can't see, built from a macro's input or under `cfg_attr`, and what a `cfg` that evaluates false leaves no trace of |
 
 `CRATES` and the lists beside it in `determinism/linter/src/structure.rs` name this project's crates, and the fixtures in `tests/ui/structure` use the same names. The rest of the structure lints is generic, so offering them back means replacing those lists.
 
