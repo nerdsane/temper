@@ -469,8 +469,15 @@ impl Event {
     /// How this call ended, in the terms the kernel reads, if this is a call ending.
     fn call_ended(&self) -> Option<(&str, CallEnded<'_>)> {
         match self {
-            Self::Answered { actor, reply, .. } => Some((actor, temper_host::call_ended(Ok(reply)))),
-            Self::NotAnswered { actor, told, .. } => Some((actor, temper_host::call_ended(Err(told)))),
+            Self::Answered { actor, reply, .. } => Some((actor, CallEnded::Replied(reply))),
+            Self::NotAnswered { actor, told, .. } => Some((
+                actor,
+                match told {
+                    SendError::Handler(_) => CallEnded::HandlerFailed,
+                    SendError::NeverRan(_) => CallEnded::NeverRan,
+                    SendError::Unknown(_) => CallEnded::MayHaveRun,
+                },
+            )),
             _ => None,
         }
     }

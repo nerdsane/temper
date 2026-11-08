@@ -957,7 +957,6 @@ version = "0.1.0"
 dependencies = [
  "temper-kernel",
  "temperd-execution",
- "temperd-messaging",
  "temperd-ownership",
 ]
 
