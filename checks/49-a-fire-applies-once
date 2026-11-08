@@ -56,23 +56,32 @@ cd "$root/models/kernel/stateright/timers" || exit 2
 CARGO_TARGET_DIR="$model_target" cargo build --release --offline -q || exit 2
 code=0
 said="$(timeout 600 "$model_target/release/timers-model" check --size=two-armings --threads=2 2>&1)" || code=$?
-if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+if [ "$code" -ne 0 ]; then
     tail -n 5 <<<"$said" | cut -c1-300
     exit 2
 fi
-if [ "$code" -eq 1 ] || grep -qE 'FAIL|counterexample|failed' <<<"$said"; then
-    tail -n 20 <<<"$said" | cut -c1-300
+if grep -qE ' FAILS$' <<<"$said"; then
+    grep -E ' FAILS$' <<<"$said" | cut -c1-300
     echo "the timers model does not hold at two-armings"
     exit 1
+fi
+if ! grep -q ' SC-4 .* holds$\|^ *SC-4 .*holds$' <<<"$said" || ! grep -q ' S-5a .*holds$' <<<"$said"; then
+    tail -n 20 <<<"$said" | cut -c1-300
+    echo "the timers model said nothing of SC-4 and S-5a"
+    exit 2
 fi
 echo "the model: two-armings holds"
 cd "$root/models/kernel/stateright/timers/races" || exit 2
 CARGO_TARGET_DIR="$model_target" cargo build --release --offline -q || exit 2
 code=0
 said="$(timeout 600 "$model_target/release/timers-races" check --threads=2 2>&1)" || code=$?
-if [ "$code" -ne 0 ]; then
-    tail -n 20 <<<"$said" | cut -c1-300
-    [ "$code" -eq 1 ] && exit 1
+if grep -q 'NOT AS REQUIRED' <<<"$said"; then
+    grep -B2 'NOT AS REQUIRED' <<<"$said" | cut -c1-300
+    echo "a race of the timers model is not as required"
+    exit 1
+fi
+if [ "$code" -ne 0 ] || ! grep -q 'as required' <<<"$said"; then
+    tail -n 5 <<<"$said" | cut -c1-300
     exit 2
 fi
 echo "the model's races: each holds with its rule and fails without it"
