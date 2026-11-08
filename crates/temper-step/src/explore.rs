@@ -16,6 +16,8 @@ use alloc::vec::Vec;
 
 // ---- what an app says about itself ----
 
+/*@ data { @*/
+
 /// Whether a rule speaks of each state or of what must eventually happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuleKind {
@@ -68,6 +70,10 @@ pub struct AppFacts<V> {
     pub rules: Vec<RuleFacts>,
 }
 
+/*@ } @*/
+
+/*@ verus! { @*/
+
 /// A value the search can step around: the constant itself, one below it and one above it.
 pub trait InputValue: Clone + Ord + core::fmt::Debug {
     /// What to try when no guard or rule compares the input with anything.
@@ -77,6 +83,8 @@ pub trait InputValue: Clone + Ord + core::fmt::Debug {
     /// The id whose record is in this slot. Past the last slot, it is an id no record has.
     fn id(slot: usize) -> Self;
 }
+
+/*@ } @*/
 
 impl InputValue for i64 {
     fn first() -> Self {
@@ -97,6 +105,8 @@ impl InputValue for i64 {
 }
 
 // ---- one instance of an app ----
+
+/*@ data { @*/
 
 /// The record slots of one type: slots `first_slot` up to, not including, `first_slot + count`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +131,8 @@ pub struct Instance<V> {
     pub inputs: Vec<InputValues<V>>,
 }
 
+/*@ } @*/
+
 impl<V> Instance<V> {
     /// How many record slots there are, of every type.
     pub fn slot_count(&self) -> usize {
@@ -144,6 +156,8 @@ impl<V> Instance<V> {
     }
 }
 
+/*@ data { @*/
+
 /// A renaming of record slots, each slot only ever to a slot of its own type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Renaming {
@@ -152,6 +166,8 @@ pub struct Renaming {
     /// What comes to each slot.
     back: Vec<usize>,
 }
+
+/*@ } @*/
 
 impl Renaming {
     /// Leaves every slot where it is.
@@ -202,6 +218,8 @@ impl Renaming {
     }
 }
 
+/*@ data { @*/
+
 /// What a move did besides giving a next state: the branches of the step it went down, by index into
 /// `AppFacts::branches`, and whether a send's receiver refused it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,6 +227,8 @@ pub struct Taken {
     marks: Vec<bool>,
     refused_send: bool,
 }
+
+/*@ } @*/
 
 impl Taken {
     /// None taken yet, out of this many branches.
@@ -246,6 +266,8 @@ impl Taken {
     }
 }
 
+/*@ data { @*/
+
 /// What a rule says of one state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuleAt {
@@ -259,7 +281,11 @@ pub enum RuleAt {
     Answered,
 }
 
+/*@ } @*/
+
 // ---- which follow-on may go next ----
+
+/*@ data { @*/
 
 /// What kind of work a pending row is, and so how it is ordered against the other rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -289,6 +315,66 @@ pub struct PendingRow<M> {
     pub delivers: M,
 }
 
+/*@ } @*/
+
+/*@ verus! { @*/
+
+/*@
+/// Is an older row of its lane still there? Timers and answers have no lane.
+pub open spec fn waits_for_older<M>(rows: Seq<PendingRow<M>>, row: PendingRow<M>) -> bool {
+    row.follow_on is Queued && exists|older: int| {
+        &&& 0 <= older < rows.len()
+        &&& #[trigger] rows[older].follow_on == row.follow_on
+        &&& rows[older].position < row.position
+    }
+}
+
+/// S-WORK-12's rule, as what follows states it.
+pub open spec fn may_go<M>(rows: Seq<PendingRow<M>>, row: PendingRow<M>) -> bool {
+    !row.held && !waits_for_older(rows, row)
+}
+@*/
+
+fn waits<M>(rows: &[PendingRow<M>], row: &PendingRow<M>) -> bool /*@ named waits @*/
+/*@ ensures waits == waits_for_older(rows@, *row), @*/
+{
+    match row.follow_on {
+        FollowOn::Timer | FollowOn::Answer => false,
+        FollowOn::Queued { from, to } => {
+            let mut found = false;
+            for older in /*@ it: @*/ rows.iter()
+            /*@
+                invariant
+                    row.follow_on == (FollowOn::Queued { from, to }),
+                    found == exists|at: int| {
+                        &&& 0 <= at < it.index@
+                        &&& #[trigger] rows@[at].follow_on == row.follow_on
+                        &&& rows@[at].position < row.position
+                    },
+            @*/
+            {
+                let same_lane = match older.follow_on {
+                    FollowOn::Queued {
+                        from: its_from,
+                        to: its_to,
+                    } => its_from == from && its_to == to,
+                    FollowOn::Timer | FollowOn::Answer => false,
+                };
+                /*@
+                proof {
+                    assert(rows@[it.index@ as int] == *older);
+                    assert(same_lane == (older.follow_on == row.follow_on));
+                }
+                @*/
+                if same_lane && older.position < row.position {
+                    found = true;
+                }
+            }
+            found
+        }
+    }
+}
+
 /// S-WORK-12: which pending follow-on may go next. This is the one statement of delivery order, called
 /// by the actor machine and the explorer. Each of the rows it returns may go next, whichever other
 /// allowed move lands first, and each goes as a move of its own.
@@ -296,15 +382,51 @@ pub struct PendingRow<M> {
 /// A held row does not go. Intents and messages from one actor to one actor go in the sender's log
 /// order, so a row waits for every older row of its lane, a held one included. Timers and answers wait
 /// for no other row.
-pub fn may_go_next<M>(rows: &[PendingRow<M>]) -> Vec<&PendingRow<M>> {
-    let waits = |row: &PendingRow<M>| match row.follow_on {
-        FollowOn::Timer | FollowOn::Answer => false,
-        FollowOn::Queued { .. } => rows
-            .iter()
-            .any(|older| older.follow_on == row.follow_on && older.position < row.position),
-    };
-    rows.iter().filter(|row| !row.held && !waits(row)).collect()
+pub fn may_go_next<M>(rows: &[PendingRow<M>]) -> Vec<&PendingRow<M>> /*@ named allowed @*/
+/*@
+    ensures
+        forall|at: int| 0 <= at < allowed@.len() ==> {
+            &&& rows@.contains(*#[trigger] allowed@[at])
+            &&& may_go(rows@, *allowed@[at])
+        },
+        forall|at: int| 0 <= at < rows@.len() && may_go(rows@, #[trigger] rows@[at]) ==> allowed@.contains(&rows@[at]),
+@*/
+{
+    let mut allowed: Vec<&PendingRow<M>> = Vec::new();
+    for row in /*@ it: @*/ rows.iter()
+    /*@
+        invariant
+            forall|at: int| 0 <= at < allowed@.len() ==> {
+                &&& rows@.contains(*#[trigger] allowed@[at])
+                &&& may_go(rows@, *allowed@[at])
+            },
+            forall|at: int| 0 <= at < it.index@ && may_go(rows@, #[trigger] rows@[at]) ==> allowed@.contains(&rows@[at]),
+    @*/
+    {
+        /*@ let ghost so_far = allowed@; @*/
+        /*@ proof { assert(rows@[it.index@ as int] == *row); } @*/
+        if !row.held && !waits(rows, row) {
+            allowed.push(row);
+            /*@
+            proof {
+                assert(allowed@.last() == row);
+                assert forall|at: int| 0 <= at < it.index@ + 1 && may_go(rows@, #[trigger] rows@[at])
+                    implies allowed@.contains(&rows@[at]) by {
+                    if at < it.index@ {
+                        let place = choose|place: int| 0 <= place < so_far.len() && so_far[place] == &rows@[at];
+                        assert(allowed@[place] == so_far[place]);
+                    } else {
+                        assert(allowed@[so_far.len() as int] == &rows@[at]);
+                    }
+                }
+            }
+            @*/
+        }
+    }
+    allowed
 }
+
+/*@ } @*/
 
 /// The one fairness predicate (S-VERIFY-04). `cycle` holds the pending rows of each state a run keeps
 /// coming back to, one entry for each, and a run that stops and stays in one state is a cycle of one.
@@ -327,30 +449,53 @@ pub fn run_is_fair<M: PartialEq>(cycle: &[Vec<PendingRow<M>>]) -> bool {
 
 // ---- the step ----
 
+/*@ verus! { @*/
+
 /// A step function, as the search and the reference checkers drive it.
 ///
 /// The search stores states as the bytes `encode` gives and never looks inside them. Renaming the
 /// records of a type must change nothing the step can tell: stepping a renamed state with the renamed
 /// move gives the renamed result, and a rule reads the same in both. Every run the explorer reports is
 /// replayed through `step`, so a step that breaks this fails as a checker defect and not as a false bug.
-pub trait ExploreStep {
+pub trait ExploreStep: Sized {
     type State: Clone;
     /// One move, an app's or a follow-on's. The step takes both.
     type Move: Clone + PartialEq + core::fmt::Debug;
     type Value: InputValue;
 
+    /*@
+    /// `step`, as a proof reads it: a step is a function of its state and its move, so what it gave once
+    /// it gives again.
+    spec fn gives(&self, state: Self::State, one_move: Self::Move, next: Self::State) -> bool;
+
+    /// `start`, as a proof reads it.
+    spec fn starts_at(&self, instance: Instance<Self::Value>) -> Seq<Self::State>;
+
+    /// `app_moves`, as a proof reads it.
+    spec fn app_moves_at(&self, instance: Instance<Self::Value>, state: Self::State) -> Seq<Self::Move>;
+
+    /// `pending`, as a proof reads it.
+    spec fn pending_at(&self, state: Self::State) -> Seq<PendingRow<Self::Move>>;
+
+    /// `rule_at`, as a proof reads it.
+    spec fn says_of(&self, rule: usize, state: Self::State) -> RuleAt;
+    @*/
+
     /// The rules, actions, branches, inputs and record types of the app.
     fn facts(&self) -> AppFacts<Self::Value>;
 
     /// The states a run may start from.
-    fn start(&self, instance: &Instance<Self::Value>) -> Vec<Self::State>;
+    fn start(&self, instance: &Instance<Self::Value>) -> Vec<Self::State> /*@ named starts @*/
+    /*@ ensures starts@ == self.starts_at(*instance), @*/;
 
     /// Every move anyone but the kernel may try here, an app's actions with each input value in the
     /// instance. The step may refuse any of them.
-    fn app_moves(&self, instance: &Instance<Self::Value>, state: &Self::State, moves: &mut Vec<Self::Move>);
+    fn app_moves(&self, instance: &Instance<Self::Value>, state: &Self::State, moves: &mut Vec<Self::Move>)
+    /*@ ensures final(moves)@ == old(moves)@ + self.app_moves_at(*instance, *state), @*/;
 
     /// The state's pending follow-ons.
-    fn pending(&self, state: &Self::State, rows: &mut Vec<PendingRow<Self::Move>>);
+    fn pending(&self, state: &Self::State, rows: &mut Vec<PendingRow<Self::Move>>)
+    /*@ ensures final(rows)@ == old(rows)@ + self.pending_at(*state), @*/;
 
     /// One move and no more, or `None` if the step refuses it here. Every state a record passes through
     /// stays visible, so this never runs a follow-on on the way (S-WORK-12).
@@ -358,13 +503,15 @@ pub trait ExploreStep {
     /// A send whose receiver refuses it, for its guard, its status, an absent record or an id already held,
     /// still commits: this gives the state with the refusal journaled and the row gone, and calls
     /// `Taken::refuse_send`.
-    fn step(&self, state: &Self::State, one_move: &Self::Move, taken: &mut Taken) -> Option<Self::State>;
+    fn step(&self, state: &Self::State, one_move: &Self::Move, taken: &mut Taken) -> Option<Self::State> /*@ named next @*/
+    /*@ ensures next matches Some(next) ==> self.gives(*state, *one_move, next), @*/;
 
     /// Which of `AppFacts::actions` this move belongs to.
     fn action_of(&self, one_move: &Self::Move) -> usize;
 
     /// What one of `AppFacts::rules` says of this state.
-    fn rule_at(&self, rule: usize, state: &Self::State) -> RuleAt;
+    fn rule_at(&self, rule: usize, state: &Self::State) -> RuleAt /*@ named says @*/
+    /*@ ensures says == self.says_of(rule, *state), @*/;
 
     /// Appends the state's full canonical bytes, as they would be with its record slots renamed.
     fn encode(&self, state: &Self::State, renaming: &Renaming, bytes: &mut Vec<u8>);
@@ -375,6 +522,24 @@ pub trait ExploreStep {
     /// The same move on the renamed records.
     fn rename_move(&self, one_move: &Self::Move, renaming: &Renaming) -> Self::Move;
 }
+
+/*@
+/// Is this move one that `offered_moves` gives for this state: one of the app's, or a copy of what a
+/// pending row delivers, of a row S-WORK-12 lets go?
+pub open spec fn offers<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    state: S::State,
+    one_move: S::Move,
+) -> bool {
+    ||| step.app_moves_at(instance, state).contains(one_move)
+    ||| exists|row: PendingRow<S::Move>| {
+        &&& step.pending_at(state).contains(row)
+        &&& may_go(step.pending_at(state), row)
+        &&& #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+    }
+}
+@*/
 
 /// Every move a state offers: the app's, then the follow-ons that `may_go_next` allows. Search and
 /// replay both read the moves from here, and so does anything else that drives the step.
@@ -388,10 +553,50 @@ pub fn offered_moves<S: ExploreStep>(
     instance: &Instance<S::Value>,
     state: &S::State,
     moves: &mut Vec<S::Move>,
-) {
+)
+/*@
+    ensures
+        forall|at: int| 0 <= at < final(moves)@.len()
+            ==> offers(*step, *instance, *state, #[trigger] final(moves)@[at]),
+@*/
+{
     moves.clear();
     step.app_moves(instance, state, moves);
+    /*@
+    proof {
+        assert forall|at: int| 0 <= at < moves@.len()
+            implies offers(*step, *instance, *state, #[trigger] moves@[at]) by {
+            assert(step.app_moves_at(*instance, *state)[at] == moves@[at]);
+        }
+    }
+    @*/
     let mut rows = Vec::new();
     step.pending(state, &mut rows);
-    moves.extend(may_go_next(&rows).into_iter().map(|row| row.delivers.clone()));
+    /*@ proof { assert(rows@ =~= step.pending_at(*state)); } @*/
+    let allowed = may_go_next(rows.as_slice());
+    for row in /*@ it: @*/ allowed.iter()
+    /*@
+        invariant
+            rows@ == step.pending_at(*state),
+            forall|at: int| 0 <= at < allowed@.len() ==> {
+                &&& rows@.contains(*#[trigger] allowed@[at])
+                &&& may_go(rows@, *allowed@[at])
+            },
+            forall|at: int| 0 <= at < moves@.len()
+                ==> offers(*step, *instance, *state, #[trigger] moves@[at]),
+    @*/
+    {
+        let delivers = row.delivers.clone();
+        /*@
+        proof {
+            let the_row = **row;
+            assert(*allowed@[it.index@ as int] == the_row);
+            assert(call_ensures(S::Move::clone, (&the_row.delivers,), delivers));
+            assert(offers(*step, *instance, *state, delivers));
+        }
+        @*/
+        moves.push(delivers);
+    }
 }
+
+/*@ } @*/
