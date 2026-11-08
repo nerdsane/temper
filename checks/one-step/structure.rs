@@ -24,8 +24,8 @@
 //!   function taken as a value reaches, whatever it is called and however it is imported:
 //!   `MoveMachine::append_commit` holds the one `Txn::put` of a commit's row and `JournalWriter::put` the
 //!   one of a typed view's, which sits under a prefix of its own and can't be a commit's. No other kernel
-//!   code reaches `Txn::put` or `Txn::delete`, but the read models' file, whose rows S-LOG-04 holds to what
-//!   folding the log gives.
+//!   code reaches `Txn::put` or `Txn::delete`, but the read models' file may `put`, whose rows S-LOG-04 holds
+//!   to what folding the log gives.
 //! - All of those go by fixed paths and names, and moving one would turn its rule off with nothing found,
 //!   even with the old path kept as an alias, which the compiler resolves past. So a run that does not see
 //!   `interpret` name each kind, the step's two functions, the journal's names and its two writes fails.
@@ -405,8 +405,7 @@ fn the_write_in(owner: &str) -> Option<&'static str> {
 /// make.
 fn second_store_write(place: &Place<'_>, path: &str) -> Option<&'static str> {
     let may = !SEAM_WRITES.contains(&path)
-        || in_module(place, READ_MODELS)
-        || (path == PUT && the_write_in(place.owner).is_some());
+        || (path == PUT && (the_write_in(place.owner).is_some() || in_module(place, READ_MODELS)));
     (!may).then_some("the journal schema has one store write, and this is another call of the transaction's put or delete")
 }
 
