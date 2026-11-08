@@ -1,0 +1,320 @@
+//! The Temper library for Quint, its one normative file (S-IR-02, S-IR-03). `TEXT` is that file: what
+//! ships with the kernel, what an authoring tool writes out as `temper.qnt` beside a spec, and what the
+//! pinned Quint reads in the gate.
+//!
+//! It lists every form a declaration may take, read as literal syntax with nothing evaluated, and the
+//! closed operators, in `temper_closed_operators`, which `checks/49-quint-skin` holds to what the skin
+//! lowers. `IR_VERSION` versions it, so it can't change outside a bundle's hash (S-IR-03).
+
+/// The file, as Quint reads it.
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 1 (the IR encoding's version, S-IR-03).
+//
+// An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
+// (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
+// cross-record rules. Nothing here runs anything: Quint's tools see follow-ons as inert values, v2's own loader reads every
+// form below as literal syntax with nothing evaluated, and the kernel carries them out after the commit.
+//
+// The forms of a record module. Each is a top-level definition, fully typed:
+//   type Row = { ... }                                   the record's fields
+//   type <Name>Id = Id                                   this record's id: a field of this type is a reference to it
+//   type Msg = ...    type Ask = ...                     what its moves send and ask, or NoMsgs and NoAsks
+//   pure val record: RecordDecl                          its wire name and which field is its status, a payload-free sum
+//   pure val moves: List[MoveDecl[Status]]               its transition table: each action's source statuses
+//   pure def <move>_guard(t: Row, i: In, c: Ctx): bool   a chain of require(condition, sentence), or `true`
+//   pure def <move>_apply(t: Row, i: In, c: Ctx): Move[Row, Do, Msg, Ask]  { next: ..., follow: [ ... ] }
+//                                                        A first move takes (i: In, c: Ctx). A record that owns children takes
+//                                                        the generated `v: View` in place of `t`, with `v.id`, `v.self` and
+//                                                        one `v.<child module>_rows` per child type.
+//   pure val marks: List[Mark]                           what its fields and moves carry beyond their types
+//   pure val initial: { ... }                            literal values for a record that has none yet
+//   pure val timers: List[TimerDecl]                     the one timer kind; `WaitFromRecord` reads <timer>_wait(t: Row): Millis
+//   pure val wire_names: List[WireName]                  a wire name where Quint or this library refuses the Quint name
+//   val <rule>: bool = rule(condition, sentence)         or rule_proved, leads_to, leads_to_by, over the generated tables
+//   pure def <rule>(before: Row, after: Row): bool = step_rule(condition, sentence)
+//   pure def, pure val                                   helpers, inlined under the work budget (S-TENANT-06)
+//   type                                                 records, sums and aliases over int, bool, str, Set, List, ->
+//
+// The forms of the app module, all optional:
+//   pure val imports: List[ImportDecl]     pure val doors: List[DoorDecl]         pure val modules: List[ModuleDecl]
+//   pure val converters: List[ConverterDecl]   pure val groups: List[str]         pure val roles: List[str]
+//   pure val statements: List[Statement]   pure val limits: List[LimitDecl]       pure val templates: List[TemplateUse]
+//
+// The accepted subset is exactly what those forms need, and these closed operators. Everything else is refused at its first
+// use, with a reason naming it and its line and column. v2's generator writes the rest of the file into the part between its two
+// marker lines: record tables, action templates and the wrapper Quint's simulator runs. The loader regenerates that part and
+// refuses any difference.
+module temper {
+  pure val temper_closed_operators: List[str] = [
+    "and", "or", "not", "implies", "iff", "eq", "neq", "if", "match",
+    "iadd", "isub", "imul", "idiv", "imod", "iuminus", "ilt", "ilte", "igt", "igte",
+    "Set", "contains", "in", "union", "intersect", "exclude", "subseteq", "size", "filter", "map", "forall", "exists", "fold",
+    "List", "nth", "append", "concat", "head", "tail", "length", "select", "foldl",
+    "Map", "keys", "get", "put", "set", "setBy", "mapBy", "field", "with",
+    "after", "between", "milliseconds", "seconds", "minutes", "hours", "whole_days",
+    "format", "as_text", "child_id", "person_of", "acting_for", "created_at", "updated_at", "cron_next",
+    "is_person", "is_agent", "is_app", "is_platform", "is_anonymous",
+    "by_request", "by_timer", "by_intent", "by_message", "by_module_answer", "by_effect_answer",
+    "require", "rule", "rule_proved", "step_rule", "leads_to", "leads_to_by",
+  ]
+
+  // ---- Small values
+
+  /// A value that may be missing. An input key of this type may be left out, meaning None (S-IR-06).
+  type Opt[a] = Some(a) | None
+
+  pure def is_some(o: Opt[a]): bool = match o {
+    | Some(_) => true
+    | None => false
+  }
+
+  pure def or_else(o: Opt[a], otherwise: a): a = match o {
+    | Some(x) => x
+    | None => otherwise
+  }
+
+  pure def larger(a: int, b: int): int = if (a >= b) a else b
+  pure def smaller(a: int, b: int): int = if (a <= b) a else b
+  pure def minus_stop_at_zero(a: int, b: int): int = if (a >= b) a - b else 0
+
+  /// For an action that takes no input, a record that sends no message and one that asks nothing.
+  type NoInput = | Nothing
+  type NoMsgs = | NoMessageSent
+  type NoAsks = | NoAskMade
+
+  // ---- Time: a moment and a count of milliseconds, each a type of its own in v2 and integers to Quint.
+
+  type Time = int
+  type Millis = int
+
+  pure def milliseconds(n: int): Millis = n
+  pure def seconds(n: int): Millis = n * 1000
+  pure def minutes(n: int): Millis = n * 60 * 1000
+  pure def hours(n: int): Millis = n * 60 * 60 * 1000
+  pure def whole_days(n: int): Millis = n * 24 * 60 * 60 * 1000
+  pure def after(t: Time, d: Millis): Time = t + d
+  pure def between(a: Time, b: Time): Millis = if (a <= b) b - a else a - b
+  /// A cron timer's next time after a moment: a pure function the kernel computes, opaque like format.
+  pure def cron_next(timer: str, moment: Time): Time = moment
+  /// A record's two times, which the kernel keeps from the commit's time. No field takes their names.
+  pure def created_at(r: a): Time = 0
+  pure def updated_at(r: a): Time = 0
+
+  // ---- Ids: opaque. They are stored, sent and compared for equality, and nothing else.
+
+  type Id = IdOf(List[str])
+  /// An id in another app, which the sender can only store and send. `type Foreign_<alias> = ForeignId` qualifies it.
+  type ForeignId = ForeignIdOf(str)
+  /// A child's id, from its parent's and a part. The id type's one constructor.
+  pure def child_id(parent: Id, part: str): Id = match parent {
+    | IdOf(path) => IdOf(path.append(part))
+  }
+  pure def child_of(key: Id, parent: Id): bool = match key {
+    | IdOf(path) => match parent {
+      | IdOf(prefix) => path.length() == prefix.length() + 1 and path.slice(0, prefix.length()) == prefix
+    }
+  }
+
+  /// What a blob field holds: the hash and size of its bytes, which the kernel computes.
+  type Blob = BlobOf({ hash: str, size: int })
+
+  // ---- Who acts, and why. Only the kernel builds these: a spec reads them through the operators below.
+
+  type User = UserOf(str)
+  type Principal =
+    | Person(User)
+    | AgentFor({ agent: str, person: User })
+    | FromApp(str)
+    | ThePlatform
+    | Nobody
+  type Cause = ByRequest | ByTimer | ByIntent | ByMessage | ByModuleAnswer | ByEffectAnswer
+  /// What every guard and apply receives besides the record and the input. `now` is the commit's own time.
+  type Ctx = { now: Time, principal: Principal, cause: Cause }
+
+  pure def person_of(p: Principal): User = match p {
+    | Person(u) => u
+    | AgentFor(a) => a.person
+    | _ => UserOf("")
+  }
+  pure def acting_for(c: Ctx): User = person_of(c.principal)
+  pure def is_person(c: Ctx): bool = match c.principal { | Person(_) => true | _ => false }
+  pure def is_agent(c: Ctx): bool = match c.principal { | AgentFor(_) => true | _ => false }
+  pure def is_app(c: Ctx): bool = match c.principal { | FromApp(_) => true | _ => false }
+  pure def is_platform(c: Ctx): bool = c.principal == ThePlatform
+  pure def is_anonymous(c: Ctx): bool = c.principal == Nobody
+  pure def by_request(c: Ctx): bool = c.cause == ByRequest
+  pure def by_timer(c: Ctx): bool = c.cause == ByTimer
+  pure def by_intent(c: Ctx): bool = c.cause == ByIntent
+  pure def by_message(c: Ctx): bool = c.cause == ByMessage
+  pure def by_module_answer(c: Ctx): bool = c.cause == ByModuleAnswer
+  pure def by_effect_answer(c: Ctx): bool = c.cause == ByEffectAnswer
+
+  // ---- Text: only the format function builds text from values, and a rule that reads such text is refused.
+
+  /// The template with each {} filled from `args` in the kernel. In Quint it returns the template.
+  pure def format(template: str, args: List[str]): str = template
+  /// A value as text, for `format`.
+  pure def as_text(v: a): str = "{}"
+
+  // ---- Guards and rules
+
+  /// One link of a guard. Quint sees `condition`; v2 keeps the sentence and shows it when the link refuses a move.
+  pure def require(condition: bool, sentence: str): bool = condition
+
+  /// A rule over the generated tables, with its sentence.
+  pure def rule(condition: bool, sentence: str): bool = condition
+  /// An agent's helper facts and proof steps, part of the spec and inside its hash.
+  type ProofNote =
+    | HelperFact({ name: str, holds: bool })
+    | ProofStep({ claim: bool, cites: List[str] })
+  pure def rule_proved(condition: bool, sentence: str, notes: List[ProofNote]): bool = condition
+  /// A pure value over one actor's records before and after one move, checked on every move.
+  pure def step_rule(condition: bool, sentence: str): bool = condition
+  /// From any state where `when` holds, `later` eventually does. Data to Quint; the small checker proves it.
+  pure def leads_to(when: bool, later: bool, sentence: str): bool = true
+  pure def leads_to_by(when: bool, later: bool, outline: List[bool], sentence: str): bool = true
+  /// `p` holds of every record of a table. Reading only that one record, this is a single-record rule.
+  pure def every(table: k -> r, p: (r) => bool): bool = table.keys().forall(id => p(table.get(id)))
+  pure def every_pair(one: j -> r, two: k -> s, p: (r, s) => bool): bool =
+    one.keys().forall(i => two.keys().forall(j => p(one.get(i), two.get(j))))
+  pure def every_two(table: k -> r, p: (r, r) => bool): bool =
+    table.keys().forall(one => table.keys().forall(two => one == two or p(table.get(one), table.get(two))))
+
+  // ---- What one move returns: the record after the move, every field computed from the record before it, and its follow-ons.
+
+  /// The moves a typed outcome goes on to, each by its action's name.
+  type Paths = { applied: Opt[str], failed: Opt[str], unknown: Opt[str], refused: Opt[str] }
+  pure val no_paths: Paths = { applied: None, failed: None, unknown: None, refused: None }
+
+  /// What a grant gives (S-POLICY-03).
+  type Grantable =
+    | GrantGroup(str)
+    | GrantRole(str)
+    | GrantClass(str)
+    | GrantKeyUse({ mod: str, destination: str })
+    | GrantOwnership
+    | GrantApprover
+  type GrantChange = { holder: User, what: Grantable, scope: Opt[str], expiry: Opt[Time], budget: Opt[int], paths: Paths }
+
+  /// `a` is this record's move values, `m` the values naming another record's or app's actions, `q` what it asks.
+  type Follow[a, m, q] =
+    | Intent(a)
+    | IntentOnChild({ child: Id, msg: m })
+    | SendToRecord({ to: Id, msg: m, paths: Paths })
+    | SendToApp({ alias: str, msg: m, foreign_id: Opt[ForeignId], paths: Paths })
+    | ArmTimer({ timer: str, input: a })
+    | CancelTimer(str)
+    | CallOutside({ destination: str, request: q, paths: Paths })
+    | RunModule({ mod: str, input: q, paths: Paths })
+    | GiveGrant(GrantChange)
+    | TakeGrant(GrantChange)
+
+  type Move[r, a, m, q] = { next: r, follow: List[Follow[a, m, q]] }
+
+  // ---- Declarations of a record module
+
+  type RecordDecl = { name: str, status: str }
+  type From[s] = Statuses(List[s]) | FirstMove
+  type MoveDecl[s] = { name: str, from: From[s] }
+  type WireName = { quint: str, wire: str }
+
+  type SpecValue = SpecInt(int) | SpecText(str) | SpecBool(bool)
+
+  type Mark =
+    | Indexed(str)
+    | ServerDerived(str)
+    | PersonalTo({ field: str, owner: str })
+    | ElementsOwnedBy({ field: str, owners: str })
+    | ThirdParty({ field: str, owner: Opt[str], destroyed_by: Opt[str] })
+    | ShortLived({ field: str, destroyed_by: Opt[str], expires_after: Opt[Millis] })
+    | FieldSays({ field: str, says: str })
+    | StatusSays({ status: str, says: str })
+    | Superstate({ name: str, statuses: List[str] })
+    | AlternateId({ name: str, fields: List[str] })
+    | ChildOf(str)
+    | MoveSays({ move: str, says: str })
+    | Published(str)
+    | KeyFromPrincipal({ move: str, key: str })
+    | KeyActingFor({ move: str, key: str })
+    | KeyCommitTime({ move: str, key: str })
+    | KeyStoredBytes({ move: str, key: str })
+    | KeyFromSpec({ move: str, key: str, value: SpecValue })
+
+  type TimerWhen = WaitFor(Millis) | WaitFromRecord | CronAt({ schedule: str, zone: str })
+  type TimerDecl = { name: str, fires: str, when: TimerWhen }
+
+  // ---- Declarations of the app module
+
+  /// A published input's shape names a type of the app module, written by value (S-TENANT-02).
+  type PublishedDecl = { move: str, shape: str, personal: List[str] }
+  type ImportDecl = { alias: str, app: str, published: List[PublishedDecl] }
+
+  type KeyPlace = InHeader(str) | InQuery(str)
+  type UrlScheme = PlainHttp | SecureHttp
+  type StreamForm = DeltasInServerSentEvents | DeltasInNewlineJson
+  type Reach =
+    | ReachEndpoint({
+        scheme: UrlScheme, host: str, port: int, path_prefix: str,
+        honours_keys: bool, may_carry_personal_data: bool, keeps_keys_for: Opt[Millis],
+        status_query: Opt[str], at_most_once: bool, streamed: Opt[StreamForm],
+      })
+    | ReachService({ service: str, tool: str })
+  type DoorDecl =
+    | RouteDoor({ name: str, path: str, verifier: str, key: str, move: str })
+    | KeyDoor({ name: str, place: KeyPlace })
+    | DestinationDoor({ name: str, deadline: Millis, reach: Reach })
+
+  /// `input` and `answer` name types of the app module. A constraint names a pure def of one parameter, the answer.
+  type ConstraintDecl = { holds: str, must_never_fail: bool }
+  type ModuleForm = PureModule | CallingModule(List[str])
+  type ModuleDecl = {
+    name: str, source_hash: str, form: ModuleForm, input: str, answer: str, constraints: List[ConstraintDecl],
+  }
+
+  /// `by` names a pure def of one parameter in the record's module: the old record, giving this version's fields.
+  type ConverterDecl = { record: str, from_version: str, by: str }
+
+  type Decide = Permit | Forbid
+  type WhoDecl =
+    | CallerPerson
+    | CallerAgent
+    | CallerApp
+    | CallerPlatform
+    | CallerAnonymous
+    | InGroup(str)
+    | HasRole(str)
+    | ImportedApp(str)
+  type ReadsDecl = AllFields | OnlyFields(List[str])
+  type WhatDecl = MovesOf({ record: str, moves: List[str] }) | ReadsOf({ record: str, fields: ReadsDecl })
+  /// A condition names a pure def of (t: Row, c: Ctx) in the record's module.
+  type WhenDecl = Always | WhenHolds(str)
+  type Statement = { decide: Decide, who: WhoDecl, what: WhatDecl, when: WhenDecl }
+
+  type LimitDecl =
+    | ModuleFuelLimit({ mod: str, fuel: int })
+    | ModuleMemoryLimit({ mod: str, bytes: int })
+    | ModuleCallsLimit({ mod: str, calls: int })
+    | ChainBoundLimit(int)
+    | BlobSizeLimit({ record: str, field: str, bytes: int })
+
+  /// A template's text is pasted in under a local prefix the authoring tool owns. This keeps its hash, which the sheet shows.
+  type TemplateUse = { prefix: str, hash: str }
+
+  // ---- What only the generated part calls
+
+  /// The children of one parent, out of a child type's table.
+  pure def children_of(table: Id -> r, parent: Id): Id -> r =
+    table.keys().filter(key => child_of(key, parent)).mapBy(key => table.get(key))
+  /// A child type's table, with what a move left of one parent's children written over it.
+  pure def written_over(table: Id -> r, later: Id -> r): Id -> r =
+    later.keys().fold(table, (so_far, key) => so_far.put(key, later.get(key)))
+  // What the wrapper picks from for Quint's simulator, and nothing else can name.
+  pure val wrapper_ids: Set[Id] = Set(IdOf(["r0"]), IdOf(["r1"]))
+  pure val wrapper_times: Set[Time] = Set(0, 1000)
+  pure val wrapper_spans: Set[Millis] = Set(0, 1000)
+  pure val wrapper_users: Set[User] = Set(UserOf("p0"), UserOf("p1"))
+  pure val wrapper_blobs: Set[Blob] = Set(BlobOf({ hash: "h0", size: 1 }))
+  pure val wrapper_foreign_ids: Set[ForeignId] = Set(ForeignIdOf("x0"))
+  pure val wrapper_people: Set[Principal] =
+    Set(Person(UserOf("p0")), AgentFor({ agent: "a0", person: UserOf("p0") }), FromApp("x0"), ThePlatform, Nobody)
+}
+"#;

@@ -1,0 +1,2420 @@
+//! From a spec's declarations to the IR's kinds: every form the library lists, read as literal syntax with
+//! nothing evaluated (S-IR-02, S-IR-04). A form this does not read does not exist, and what no form reads
+//! is refused, so nothing is accepted and then ignored.
+
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+
+use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::converter::Converter;
+use temper_ir::kinds::door::{
+    Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder, Verifier,
+};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr as Ir, UnaryOp};
+use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
+use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
+use temper_ir::kinds::policy::{
+    ActionRef, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+};
+use temper_ir::kinds::principal::CallerKind;
+use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Superstate, ThirdParty};
+use temper_ir::kinds::rule::{HelperFact, ProofStep, Rule, RuleForm};
+use temper_ir::kinds::timer::{Timer, TimerWhen};
+use temper_ir::kinds::{App, BundleLimit, Sentence};
+use temper_ir::limits::{Below, Bytes, Count, DepthLeft, Milliseconds, RECURSION};
+use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
+use temper_ir::values::{Int, Name, OpaqueId, Time, Type as IrType, Value};
+use temper_quint_parser::{BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, Span, Type, TypeKind};
+
+use crate::forms::{annotated, constructor_of, field_of, list_items, moves_of, record_of, text_of, texts_of, value_of};
+use crate::generate::{marked_part, move_value};
+use crate::lower::{Env, Held, Lowered, Lowering, Shape};
+use crate::program::{Found, Indexed, Program, TypeDeclared, parameter_names};
+use crate::refusal::{Reason, Refusal};
+use crate::shape::in_marked_part;
+
+/// A template's text is in the file: this keeps its prefix and hash for the sheet (S-IR-01).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TemplateUse {
+    pub prefix: Name,
+    pub hash: Vec<u8>,
+}
+
+/// What the skin reads out of one spec file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpecRead {
+    pub app: App,
+    /// The module sources the spec names, each by hash.
+    pub module_hashes: Vec<Vec<u8>>,
+    pub templates: Vec<TemplateUse>,
+}
+
+/// The names the forms of a record module take, each read by the form it is.
+const RECORD_FORMS: [&str; 6] = ["record", "moves", "marks", "initial", "timers", "wire_names"];
+/// The names the forms of an app module take.
+const APP_FORMS: [&str; 9] = [
+    "imports",
+    "doors",
+    "modules",
+    "converters",
+    "groups",
+    "roles",
+    "statements",
+    "limits",
+    "templates",
+];
+
+/// Reads a whole spec's declarations.
+pub fn lower_spec(program: &Program<'_>) -> Result<SpecRead, Refusal> {
+    let mut reading = Reading {
+        lowering: Lowering::new(program),
+        moves: BTreeMap::new(),
+        quint_moves: BTreeMap::new(),
+        imported_moves: BTreeMap::new(),
+    };
+    reading.index_records()?;
+    reading.read()
+}
+
+struct Reading<'p, 'a> {
+    lowering: Lowering<'p, 'a>,
+    /// Each move value's constructor: the module that declares the action, and its wire name.
+    moves: BTreeMap<String, (usize, Name)>,
+    /// Each action's Quint name, and its wire name.
+    quint_moves: BTreeMap<&'a str, Name>,
+    /// Each published action's constructor, and its wire name.
+    imported_moves: BTreeMap<String, Name>,
+}
+
+fn is_authored(module: &Indexed<'_>) -> bool {
+    !module.is_library
+}
+
+impl<'p, 'a> Reading<'p, 'a> {
+    fn program(&self) -> &'p Program<'a> {
+        self.lowering.program
+    }
+
+    fn text_of(&self, module: usize) -> &'a str {
+        self.lowering.text_of(module)
+    }
+
+    fn not_literal<T>(&self, module: usize, span: Span, named: &str) -> Result<T, Refusal> {
+        self.lowering.refuse_named(module, span, Reason::NotLiteral, named)
+    }
+
+    fn literal_text(&self, module: usize, expr: &'a Expr<'a>, label: &str) -> Result<&'a str, Refusal> {
+        match field_of(expr, label).and_then(text_of) {
+            Some(text) => Ok(text),
+            None => self.not_literal(module, expr.span, label),
+        }
+    }
+
+    fn literal_name(&self, module: usize, expr: &'a Expr<'a>, label: &str) -> Result<Name, Refusal> {
+        let text = self.literal_text(module, expr, label)?;
+        self.lowering.name_of(module, text, expr.span)
+    }
+
+    fn literal_field(&self, module: usize, expr: &'a Expr<'a>, label: &str) -> Result<&'a Expr<'a>, Refusal> {
+        match field_of(expr, label) {
+            Some(found) => Ok(found),
+            None => self.not_literal(module, expr.span, label),
+        }
+    }
+
+    fn literal_bool(&self, module: usize, expr: &'a Expr<'a>, label: &str) -> Result<bool, Refusal> {
+        match field_of(expr, label).map(|found| &found.kind) {
+            Some(ExprKind::Boolean(value)) => Ok(*value),
+            _ => self.not_literal(module, expr.span, label),
+        }
+    }
+
+    fn literal_int(&self, module: usize, expr: &'a Expr<'a>) -> Result<i128, Refusal> {
+        let negative = matches!(expr.kind, ExprKind::Negate(_));
+        let inner = match &expr.kind {
+            ExprKind::Negate(inner) => &**inner,
+            _ => expr,
+        };
+        let ExprKind::Integer(literal) = &inner.kind else {
+            return self.not_literal(module, expr.span, "integer");
+        };
+        let digits: String = literal.digits().collect();
+        let value = match literal.radix {
+            temper_quint_parser::Radix::Decimal => i128::from_str_radix(&digits, 10),
+            temper_quint_parser::Radix::Hexadecimal => i128::from_str_radix(&digits, 16),
+        };
+        match value {
+            Ok(value) if negative => Ok(value.saturating_neg()),
+            Ok(value) => Ok(value),
+            Err(_) => self.lowering.refuse(module, expr.span, Reason::IntegerTooLarge),
+        }
+    }
+
+    /// A literal count: never below zero, and held in 64 bits.
+    fn literal_count(&self, module: usize, expr: &'a Expr<'a>) -> Result<u64, Refusal> {
+        let value = self.literal_int(module, expr)?;
+        match u64::try_from(value) {
+            Ok(count) => Ok(count),
+            Err(_) => self.lowering.refuse(module, expr.span, Reason::ValueOutOfRange),
+        }
+    }
+
+    /// `seconds(5)` and the like, as a count of milliseconds. Nothing is evaluated but the unit.
+    fn literal_millis(&self, module: usize, expr: &'a Expr<'a>) -> Result<u64, Refusal> {
+        let (unit, count) = match &expr.kind {
+            ExprKind::Call { operator, arguments } => match arguments.as_slice() {
+                [count] => (operator.last().text, count),
+                _ => return self.lowering.refuse(module, expr.span, Reason::DurationNotLiteral),
+            },
+            _ => return self.lowering.refuse(module, expr.span, Reason::DurationNotLiteral),
+        };
+        let scale = match unit {
+            "milliseconds" => 1_u64.checked_mul(1),
+            "seconds" => 1_u64.checked_mul(1000),
+            "minutes" => 1_u64.checked_mul(60_000),
+            "hours" => 1_u64.checked_mul(3_600_000),
+            "whole_days" => 1_u64.checked_mul(86_400_000),
+            _ => None,
+        };
+        let total = scale.and_then(|scale| self.literal_count(module, count).ok()?.checked_mul(scale));
+        match total {
+            Some(total) => Ok(total),
+            None => self.lowering.refuse(module, expr.span, Reason::DurationNotLiteral),
+        }
+    }
+
+    /// `None` or `Some(this)` of a literal form.
+    fn literal_option(&self, module: usize, expr: &'a Expr<'a>, label: &str) -> Result<Option<&'a Expr<'a>>, Refusal> {
+        let held = self.literal_field(module, expr, label)?;
+        match constructor_of(held) {
+            Some(("None", None)) => Ok(None),
+            Some(("Some", Some(inner))) => Ok(Some(inner)),
+            _ => self.not_literal(module, held.span, label),
+        }
+    }
+
+    fn optional_name(&self, module: usize, expr: &'a Expr<'a>, label: &str) -> Result<Option<Name>, Refusal> {
+        match self.literal_option(module, expr, label)? {
+            None => Ok(None),
+            Some(inner) => match text_of(inner) {
+                Some(text) => self.lowering.name_of(module, text, inner.span).map(Some),
+                None => self.not_literal(module, inner.span, label),
+            },
+        }
+    }
+
+    fn literal_names(&self, module: usize, expr: &'a Expr<'a>) -> Result<Vec<Name>, Refusal> {
+        let Some(texts) = texts_of(expr) else {
+            return self.not_literal(module, expr.span, "names");
+        };
+        texts
+            .into_iter()
+            .map(|text| self.lowering.name_of(module, text, expr.span))
+            .collect()
+    }
+
+    // ---- the file's names ----
+
+    /// Each record module's wire names, tables and moves, which every later form reads.
+    fn index_records(&mut self) -> Result<(), Refusal> {
+        for (index, module) in self.program().modules.iter().enumerate() {
+            if !is_authored(module) {
+                continue;
+            }
+            let mut wires = BTreeMap::new();
+            if let Some(table) = value_of(module, "wire_names") {
+                let Some(items) = list_items(table) else {
+                    return self.not_literal(index, table.span, "wire_names");
+                };
+                for item in items {
+                    let quint = self.literal_text(index, item, "quint")?;
+                    let wire = self.literal_name(index, item, "wire")?;
+                    if wires.insert(quint.to_string(), wire).is_some() {
+                        return self.lowering.refuse_named(index, item.span, Reason::RepeatedName, quint);
+                    }
+                }
+            }
+            self.lowering.wires.insert(index, wires);
+            let Some((wire_name, _)) = record_of(module) else {
+                continue;
+            };
+            let record = self.lowering.name_of(index, wire_name, module.module.span)?;
+            let mut table = String::from(module.name);
+            table.push_str("_rows");
+            self.lowering.tables.insert(table, record.clone());
+            self.lowering.records.insert(index, record);
+            let Some(moves) = moves_of(module) else {
+                return self.not_literal(index, module.module.span, "moves");
+            };
+            for one in moves {
+                let wire = self.lowering.wire(index, one.name, one.span)?;
+                self.moves.insert(move_value(one.name), (index, wire.clone()));
+                self.quint_moves.insert(one.name, wire);
+            }
+        }
+        Ok(())
+    }
+
+    // ---- the whole file ----
+
+    fn read(mut self) -> Result<SpecRead, Refusal> {
+        let last = self.program().modules.len().saturating_sub(1);
+        let Some(app_module) = self.program().module(last) else {
+            return Err(Refusal::plain("", Span { start: 0, end: 0 }, Reason::ModuleOrder));
+        };
+        if record_of(app_module).is_some() {
+            return self.lowering.refuse(last, app_module.module.span, Reason::ModuleOrder);
+        }
+        for (index, module) in self.program().modules.iter().enumerate() {
+            if is_authored(module) && index != last && record_of(module).is_none() {
+                return self.lowering.refuse(index, module.module.span, Reason::ModuleOrder);
+            }
+        }
+        let imports = self.read_imports(last)?;
+        let mut records = Vec::new();
+        let mut actions = Vec::new();
+        let mut rules = Vec::new();
+        let mut timers = Vec::new();
+        let record_modules: Vec<usize> = self.lowering.records.keys().copied().collect();
+        for index in record_modules {
+            records.push(self.read_record(index)?);
+            actions.extend(self.read_actions(index)?);
+            timers.extend(self.read_timers(index)?);
+        }
+        let authored: Vec<usize> = self
+            .program()
+            .modules
+            .iter()
+            .enumerate()
+            .filter(|(_, module)| is_authored(module))
+            .map(|(index, _)| index)
+            .collect();
+        for index in authored.iter().copied() {
+            rules.extend(self.read_rules(index)?);
+        }
+        let doors = self.read_doors(last)?;
+        let (module_contracts, module_hashes) = self.read_modules(last)?;
+        let converters = self.read_converters(last)?;
+        let policy = self.read_policy(last)?;
+        let limits = self.read_limits(last)?;
+        let templates = self.read_templates(last)?;
+        for index in authored {
+            self.refuse_unused(index)?;
+        }
+        Ok(SpecRead {
+            app: App {
+                records,
+                actions,
+                rules,
+                timers,
+                imports,
+                doors,
+                module_contracts,
+                converters,
+                policy,
+                limits,
+            },
+            module_hashes,
+            templates,
+        })
+    }
+
+    /// What nothing read has no meaning anything enforces, so it is refused (S-IR-02).
+    fn refuse_unused(&mut self, index: usize) -> Result<(), Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(());
+        };
+        let marked = marked_part(module.text, module.module.span)?;
+        for declaration in &module.module.declarations {
+            if in_marked_part(declaration, marked) {
+                continue;
+            }
+            if let temper_quint_parser::DeclarationKind::Definition(temper_quint_parser::Definition::Operator(definition)) =
+                &declaration.kind
+            {
+                let name = definition.name.last().text;
+                let is_form = RECORD_FORMS.contains(&name) || APP_FORMS.contains(&name);
+                if !is_form
+                    && !matches!(definition.qualifier, Qualifier::Val)
+                    && !self.lowering.used.contains(&(index, name))
+                {
+                    return self
+                        .lowering
+                        .refuse_named(index, definition.span, Reason::UnusedDeclaration, name);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // ---- types ----
+
+    fn ir_type(
+        &self,
+        module: usize,
+        ty: &'a Type<'a>,
+        held: &BTreeMap<&'a str, IrType>,
+        depth: DepthLeft,
+    ) -> Result<IrType, Refusal> {
+        let below = self.lowering.deeper(module, ty.span, depth)?;
+        Ok(match &ty.kind {
+            TypeKind::Int => IrType::Int,
+            TypeKind::Str => IrType::Text,
+            TypeKind::Bool => IrType::Bool,
+            TypeKind::Variable(name) => match held.get(name.text) {
+                Some(known) => known.clone(),
+                None => return self.lowering.refuse_named(module, ty.span, Reason::TypeNotInTheIr, name.text),
+            },
+            TypeKind::Named(name) => self.named_ir_type(module, name, &[], ty.span, &below)?,
+            TypeKind::Set(item) => IrType::Set(Box::new(self.ir_type(module, item, held, below.child())?)),
+            TypeKind::List(item) => IrType::List(Box::new(self.ir_type(module, item, held, below.child())?)),
+            TypeKind::Function { argument, result } => IrType::Map(
+                Box::new(self.ir_type(module, argument, held, below.child())?),
+                Box::new(self.ir_type(module, result, held, below.child())?),
+            ),
+            TypeKind::Record(row) if row.rest.is_none() => {
+                let mut fields = BTreeMap::new();
+                for field in &row.fields {
+                    let name = self.lowering.wire(module, field.label.text, field.label.span)?;
+                    fields.insert(name, self.ir_type(module, &field.field_type, held, below.child())?);
+                }
+                IrType::Record(fields)
+            }
+            TypeKind::Application { constructor, arguments } => {
+                let mut given = Vec::new();
+                for argument in arguments {
+                    given.push(self.ir_type(module, argument, held, below.child())?);
+                }
+                self.named_ir_type(module, constructor, &given, ty.span, &below)?
+            }
+            TypeKind::Record(_) | TypeKind::Operator { .. } | TypeKind::Unit | TypeKind::Tuple(_) => {
+                return self.lowering.refuse(module, ty.span, Reason::TypeNotInTheIr);
+            }
+        })
+    }
+
+    fn named_ir_type(
+        &self,
+        module: usize,
+        name: &QualifiedName<'a>,
+        arguments: &[IrType],
+        span: Span,
+        below: &Below,
+    ) -> Result<IrType, Refusal> {
+        let Some((behind, declared)) = self.program().find_type(module, name) else {
+            return self.lowering.refuse_named(module, span, Reason::UnknownType, name.last().text);
+        };
+        self.declared_ir_type(behind, name.last().text, declared, arguments, span, below)
+    }
+
+    fn declared_ir_type(
+        &self,
+        behind: usize,
+        named: &'a str,
+        declared: TypeDeclared<'a>,
+        arguments: &[IrType],
+        span: Span,
+        below: &Below,
+    ) -> Result<IrType, Refusal> {
+        if self.program().is_from_library(behind) {
+            match named {
+                "Time" => return Ok(IrType::Time),
+                "Millis" => return Ok(IrType::Milliseconds),
+                "Blob" => return Ok(IrType::Blob),
+                "User" => return Ok(IrType::User),
+                "Principal" => return Ok(IrType::Principal),
+                "Id" | "ForeignId" => return self.lowering.refuse(behind, span, Reason::BareId),
+                "Cause" => return self.lowering.refuse(behind, span, Reason::TypeNotInTheIr),
+                _ => {}
+            }
+        }
+        match declared {
+            TypeDeclared::Abstract => self.lowering.refuse_named(behind, span, Reason::TypeNotInTheIr, named),
+            TypeDeclared::Alias { head, aliased } => {
+                let held: BTreeMap<&'a str, IrType> = head
+                    .parameters
+                    .iter()
+                    .map(|parameter| parameter.text)
+                    .zip(arguments.iter().cloned())
+                    .collect();
+                self.ir_type(behind, aliased, &held, below.child())
+            }
+            TypeDeclared::Bare { target, .. } => {
+                let Some((target_module, target_declared)) = self.program().find_plain_type(behind, target.text) else {
+                    return self.lowering.refuse_named(behind, span, Reason::UnknownType, target.text);
+                };
+                if self.program().is_from_library(target_module) {
+                    if target.text == "Id"
+                        && let Some(record) = named.strip_suffix("Id")
+                    {
+                        return Ok(IrType::Id(self.lowering.name_of(behind, record, span)?));
+                    }
+                    if target.text == "ForeignId"
+                        && let Some(alias) = named.strip_prefix("Foreign_")
+                    {
+                        return Ok(IrType::ForeignId(self.lowering.name_of(behind, alias, span)?));
+                    }
+                }
+                let further = match below.child().deeper() {
+                    Ok(further) => further,
+                    Err(reached) => return self.lowering.refuse(behind, span, reached),
+                };
+                self.declared_ir_type(target_module, target.text, target_declared, arguments, span, &further)
+            }
+            TypeDeclared::Sum { head, variants } => {
+                let held: BTreeMap<&'a str, IrType> = head
+                    .parameters
+                    .iter()
+                    .map(|parameter| parameter.text)
+                    .zip(arguments.iter().cloned())
+                    .collect();
+                let mut made = BTreeMap::new();
+                for variant in variants {
+                    let payload = match &variant.payload {
+                        Some(payload) => Some(self.ir_type(behind, payload, &held, below.child())?),
+                        None => None,
+                    };
+                    made.insert(self.lowering.wire(behind, variant.label.text, variant.label.span)?, payload);
+                }
+                Ok(IrType::Sum(made))
+            }
+        }
+    }
+
+    // ---- records ----
+
+    fn read_record(&mut self, index: usize) -> Result<Record, Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Err(Refusal::plain("", Span { start: 0, end: 0 }, Reason::ModuleOrder));
+        };
+        let span = module.module.span;
+        let Some((wire_name, status)) = record_of(module) else {
+            return self.lowering.refuse_named(index, span, Reason::NotLiteral, "record");
+        };
+        let name = self.lowering.name_of(index, wire_name, span)?;
+        let Some(TypeDeclared::Alias { aliased, .. }) = module.types.get("Row").copied() else {
+            return self.lowering.refuse_named(index, span, Reason::MissingDeclaration, "Row");
+        };
+        let TypeKind::Record(row) = &aliased.kind else {
+            return self.lowering.refuse_named(index, aliased.span, Reason::TypeNotInTheIr, "Row");
+        };
+        let mut fields = Vec::new();
+        for field in &row.fields {
+            fields.push(Field {
+                name: self.lowering.wire(index, field.label.text, field.label.span)?,
+                ty: self.ir_type(index, &field.field_type, &BTreeMap::new(), DepthLeft::of(RECURSION))?,
+                index: false,
+                server_derived: false,
+                personal_to: None,
+                initial: None,
+                elements_owned_by: None,
+                third_party: None,
+                short_lived: None,
+                sentence: None,
+            });
+        }
+        let mut record = Record {
+            name,
+            fields,
+            status: self.lowering.wire(index, status, span)?,
+            status_sentences: BTreeMap::new(),
+            superstates: Vec::new(),
+            alternate_ids: Vec::new(),
+            parent: None,
+        };
+        self.read_initial(index, module, &mut record)?;
+        if let Some(marks) = value_of(module, "marks") {
+            let Some(items) = list_items(marks) else {
+                return self.not_literal(index, marks.span, "marks");
+            };
+            for mark in items {
+                self.read_mark(index, mark, &mut record)?;
+            }
+        }
+        Ok(record)
+    }
+
+    fn read_initial(&self, index: usize, module: &Indexed<'a>, record: &mut Record) -> Result<(), Refusal> {
+        let Some(initial) = value_of(module, "initial") else {
+            return Ok(());
+        };
+        let ExprKind::Record { spread: None, fields } = &initial.kind else {
+            return self.not_literal(index, initial.span, "initial");
+        };
+        for field in fields {
+            let name = self.lowering.wire(index, field.label.text, field.label.span)?;
+            let Some(declared) = record.fields.iter_mut().find(|declared| declared.name == name) else {
+                return self
+                    .lowering
+                    .refuse_named(index, field.label.span, Reason::MissingDeclaration, field.label.text);
+            };
+            declared.initial =
+                Some(self.literal_value(index, &field.value, &declared.ty, DepthLeft::of(RECURSION))?);
+        }
+        Ok(())
+    }
+
+    /// A value the spec writes, of the type its place declares.
+    fn literal_value(&self, module: usize, expr: &'a Expr<'a>, ty: &IrType, depth: DepthLeft) -> Result<Value, Refusal> {
+        let below = self.lowering.deeper(module, expr.span, depth)?;
+        let int_of = |value: i128| Int::from_i128(value);
+        Ok(match (&expr.kind, ty) {
+            (ExprKind::Boolean(value), IrType::Bool) => Value::Bool(*value),
+            (ExprKind::Text(text), IrType::Text) => Value::Text(text.text.to_string()),
+            (ExprKind::Integer(_) | ExprKind::Negate(_), IrType::Int) => {
+                Value::Int(int_of(self.literal_int(module, expr)?))
+            }
+            (ExprKind::Integer(_), IrType::Time) => Value::Time(Time(int_of(self.literal_int(module, expr)?))),
+            (ExprKind::Call { .. }, IrType::Milliseconds) => {
+                Value::Milliseconds(int_of(i128::from(self.literal_millis(module, expr)?)))
+            }
+            (ExprKind::List(items), IrType::List(item)) => {
+                let mut made = Vec::new();
+                for each in items {
+                    made.push(self.literal_value(module, each, item, below.child())?);
+                }
+                Value::List(made)
+            }
+            (ExprKind::Call { operator, arguments }, IrType::Set(item)) if operator.last().text == "Set" => {
+                let mut made = BTreeSet::new();
+                for each in arguments {
+                    made.insert(self.literal_value(module, each, item, below.child())?);
+                }
+                Value::Set(made)
+            }
+            (ExprKind::Call { operator, arguments }, IrType::Map(..)) if operator.last().text == "Map" && arguments.is_empty() => {
+                Value::Map(BTreeMap::new())
+            }
+            (ExprKind::Record { spread: None, fields }, IrType::Record(declared)) => {
+                let mut made = BTreeMap::new();
+                for field in fields {
+                    let name = self.lowering.wire(module, field.label.text, field.label.span)?;
+                    let Some(field_type) = declared.get(&name) else {
+                        return self.not_literal(module, field.label.span, field.label.text);
+                    };
+                    made.insert(name, self.literal_value(module, &field.value, field_type, below.child())?);
+                }
+                Value::Record(made)
+            }
+            (_, IrType::Sum(variants)) => {
+                let Some((label, payload)) = constructor_of(expr) else {
+                    return self.not_literal(module, expr.span, "a value of a sum");
+                };
+                let variant = self.lowering.wire(module, label, expr.span)?;
+                let held = match (variants.get(&variant), payload) {
+                    (Some(None), None) => None,
+                    (Some(Some(payload_type)), Some(payload)) => {
+                        Some(Box::new(self.literal_value(module, payload, payload_type, below.child())?))
+                    }
+                    (Some(_) | None, _) => return self.not_literal(module, expr.span, label),
+                };
+                Value::Sum { variant, payload: held }
+            }
+            _ => return self.not_literal(module, expr.span, "a value"),
+        })
+    }
+
+    fn read_mark(&self, index: usize, mark: &'a Expr<'a>, record: &mut Record) -> Result<(), Refusal> {
+        let Some((form, payload)) = constructor_of(mark) else {
+            return self.not_literal(index, mark.span, "a mark");
+        };
+        let Some(payload) = payload else {
+            return self.not_literal(index, mark.span, form);
+        };
+        let span = mark.span;
+        match form {
+            "Indexed" | "ServerDerived" => {
+                let Some(field) = text_of(payload) else {
+                    return self.not_literal(index, span, form);
+                };
+                let declared = self.marked_field(index, record, field, span)?;
+                if form == "Indexed" {
+                    declared.index = true;
+                } else {
+                    declared.server_derived = true;
+                }
+            }
+            "PersonalTo" => {
+                let owner = self.field_wire(index, payload, "owner")?;
+                let field = self.literal_text(index, payload, "field")?;
+                self.marked_field(index, record, field, span)?.personal_to = Some(owner);
+            }
+            "ElementsOwnedBy" => {
+                let owners = self.field_wire(index, payload, "owners")?;
+                let field = self.literal_text(index, payload, "field")?;
+                self.marked_field(index, record, field, span)?.elements_owned_by = Some(owners);
+            }
+            "ThirdParty" => {
+                let third_party = ThirdParty {
+                    owner: self.optional_field_wire(index, payload, "owner")?,
+                    destroyed_by: self.optional_move(index, payload, "destroyed_by")?,
+                };
+                let field = self.literal_text(index, payload, "field")?;
+                self.marked_field(index, record, field, span)?.third_party = Some(third_party);
+            }
+            "ShortLived" => {
+                let expires_after = match self.literal_option(index, payload, "expires_after")? {
+                    Some(inner) => Some(Milliseconds(self.literal_millis(index, inner)?)),
+                    None => None,
+                };
+                let short_lived = ShortLived {
+                    destroyed_by: self.optional_move(index, payload, "destroyed_by")?,
+                    expires_after,
+                };
+                let field = self.literal_text(index, payload, "field")?;
+                self.marked_field(index, record, field, span)?.short_lived = Some(short_lived);
+            }
+            "FieldSays" => {
+                let says = Sentence(self.literal_text(index, payload, "says")?.to_string());
+                let field = self.literal_text(index, payload, "field")?;
+                self.marked_field(index, record, field, span)?.sentence = Some(says);
+            }
+            "StatusSays" => {
+                let says = Sentence(self.literal_text(index, payload, "says")?.to_string());
+                let status = self.field_wire(index, payload, "status")?;
+                record.status_sentences.insert(status, says);
+            }
+            "Superstate" => {
+                let names = self.literal_field(index, payload, "statuses")?;
+                let Some(texts) = texts_of(names) else {
+                    return self.not_literal(index, names.span, form);
+                };
+                let mut statuses = Vec::new();
+                for text in texts {
+                    statuses.push(self.lowering.wire(index, text, span)?);
+                }
+                record.superstates.push(Superstate {
+                    name: self.literal_name(index, payload, "name")?,
+                    statuses,
+                });
+            }
+            "AlternateId" => {
+                let names = self.literal_field(index, payload, "fields")?;
+                let Some(texts) = texts_of(names) else {
+                    return self.not_literal(index, names.span, form);
+                };
+                let mut fields = Vec::new();
+                for text in texts {
+                    fields.push(self.lowering.wire(index, text, span)?);
+                }
+                record.alternate_ids.push(AlternateId {
+                    name: self.literal_name(index, payload, "name")?,
+                    fields,
+                });
+            }
+            "ChildOf" => {
+                let Some(parent) = text_of(payload) else {
+                    return self.not_literal(index, span, form);
+                };
+                record.parent = Some(self.lowering.name_of(index, parent, span)?);
+            }
+            // These are about moves: `read_actions` takes them.
+            "MoveSays" | "Published" | "KeyFromPrincipal" | "KeyActingFor" | "KeyCommitTime" | "KeyStoredBytes"
+            | "KeyFromSpec" => {}
+            _ => return self.not_literal(index, span, form),
+        }
+        Ok(())
+    }
+
+    fn field_wire(&self, index: usize, payload: &'a Expr<'a>, label: &str) -> Result<Name, Refusal> {
+        let text = self.literal_text(index, payload, label)?;
+        self.lowering.wire(index, text, payload.span)
+    }
+
+    fn optional_field_wire(&self, index: usize, payload: &'a Expr<'a>, label: &str) -> Result<Option<Name>, Refusal> {
+        match self.literal_option(index, payload, label)? {
+            None => Ok(None),
+            Some(inner) => match text_of(inner) {
+                Some(text) => self.lowering.wire(index, text, inner.span).map(Some),
+                None => self.not_literal(index, inner.span, label),
+            },
+        }
+    }
+
+    fn optional_move(&self, index: usize, payload: &'a Expr<'a>, label: &str) -> Result<Option<Name>, Refusal> {
+        match self.literal_option(index, payload, label)? {
+            None => Ok(None),
+            Some(inner) => match text_of(inner) {
+                Some(text) => self.move_named(index, text, inner.span).map(Some),
+                None => self.not_literal(index, inner.span, label),
+            },
+        }
+    }
+
+    /// An action, by its Quint name in a form.
+    fn move_named(&self, index: usize, text: &str, span: Span) -> Result<Name, Refusal> {
+        match self.quint_moves.get(text) {
+            Some(wire) => Ok(wire.clone()),
+            None => self.lowering.name_of(index, text, span),
+        }
+    }
+
+    fn marked_field<'r>(
+        &self,
+        index: usize,
+        record: &'r mut Record,
+        field: &str,
+        span: Span,
+    ) -> Result<&'r mut Field, Refusal> {
+        let name = self.lowering.wire(index, field, span)?;
+        match record.fields.iter_mut().find(|declared| declared.name == name) {
+            Some(found) => Ok(found),
+            None => self.lowering.refuse_named(index, span, Reason::MissingDeclaration, field),
+        }
+    }
+
+    // ---- actions ----
+
+    fn read_actions(&mut self, index: usize) -> Result<Vec<Action>, Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(Vec::new());
+        };
+        let Some(record) = self.lowering.records.get(&index).cloned() else {
+            return Ok(Vec::new());
+        };
+        let Some(moves) = moves_of(module) else {
+            return self.not_literal(index, module.module.span, "moves");
+        };
+        let mut actions = Vec::new();
+        for one in moves {
+            actions.push(self.read_action(index, module, &record, &one)?);
+        }
+        Ok(actions)
+    }
+
+    fn part_of_move(
+        &mut self,
+        index: usize,
+        module: &Indexed<'a>,
+        one: &crate::forms::MoveForm<'a>,
+        suffix: &str,
+    ) -> Result<&'a OperatorDefinition<'a>, Refusal> {
+        let mut named = String::from(one.name);
+        named.push_str(suffix);
+        match module.definitions.get_key_value(named.as_str()) {
+            Some((name, definition)) => {
+                self.lowering.used.insert((index, *name));
+                Ok(*definition)
+            }
+            None => self.lowering.refuse_named(index, one.span, Reason::MissingDeclaration, &named),
+        }
+    }
+
+    /// What a move's guard and apply hold in their parameters.
+    fn env_of_move(
+        &mut self,
+        index: usize,
+        record: &Name,
+        one: &crate::forms::MoveForm<'a>,
+        definition: &'a OperatorDefinition<'a>,
+    ) -> Result<Env<'a>, Refusal> {
+        let names = parameter_names(definition);
+        let span = definition.span;
+        let wanted = if one.from.is_some() { 3 } else { 2 };
+        if names.len() != wanted {
+            return self.lowering.refuse_named(index, span, Reason::ApplyNotAMove, one.name);
+        }
+        let mut env: Env<'a> = Vec::new();
+        let mut names = names.into_iter();
+        if one.from.is_some()
+            && let Some(Some(view)) = names.next()
+        {
+            let has_children = self.has_children(record);
+            let held = if has_children {
+                Held::View { record: record.clone(), module: index }
+            } else {
+                Held::Value(Lowered {
+                    expr: Ir::This,
+                    shape: Shape::Record(record.clone()),
+                    nodes: 1,
+                })
+            };
+            env.push((view, held));
+        }
+        if let Some(Some(input)) = names.next() {
+            env.push((input, Held::Input));
+        }
+        if let Some(Some(context)) = names.next() {
+            env.push((context, Held::Context));
+        }
+        Ok(env)
+    }
+
+    fn has_children(&self, record: &Name) -> bool {
+        self.program()
+            .modules
+            .iter()
+            .filter(|module| is_authored(module))
+            .any(|module| crate::forms::parent_of(module) == Some(record.as_str()))
+    }
+
+    fn read_action(
+        &mut self,
+        index: usize,
+        module: &Indexed<'a>,
+        record: &Name,
+        one: &crate::forms::MoveForm<'a>,
+    ) -> Result<Action, Refusal> {
+        let name = self.lowering.wire(index, one.name, one.span)?;
+        let sources = match &one.from {
+            None => Sources::Absent,
+            Some(statuses) => {
+                let mut from = Vec::new();
+                for status in *statuses {
+                    let Some((label, None)) = constructor_of(status) else {
+                        return self.not_literal(index, status.span, "a status");
+                    };
+                    from.push(self.lowering.wire(index, label, status.span)?);
+                }
+                Sources::Statuses(from)
+            }
+        };
+        let guard_definition = self.part_of_move(index, module, one, "_guard")?;
+        let apply_definition = self.part_of_move(index, module, one, "_apply")?;
+        let input = self.read_input(index, module, one, apply_definition)?;
+        let guard_env = self.env_of_move(index, record, one, guard_definition)?;
+        let mut guard = Vec::new();
+        let Some(guard_body) = &guard_definition.body else {
+            return self.lowering.refuse_named(index, guard_definition.span, Reason::DefinitionWithNoBody, one.name);
+        };
+        self.guard_chain(index, guard_body, &guard_env, DepthLeft::of(RECURSION), &mut guard)?;
+
+        let apply_env = self.env_of_move(index, record, one, apply_definition)?;
+        let Some(apply_body) = &apply_definition.body else {
+            return self.lowering.refuse_named(index, apply_definition.span, Reason::DefinitionWithNoBody, one.name);
+        };
+        let (effects, follow_ons) =
+            self.read_apply(index, record, one.from.is_none(), apply_body, &apply_env, DepthLeft::of(RECURSION))?;
+        let (mut published, mut sentence) = (false, None);
+        if let Some(items) = value_of(module, "marks").and_then(list_items) {
+            for mark in items {
+                match constructor_of(mark) {
+                    Some(("Published", Some(payload))) if text_of(payload) == Some(one.name) => published = true,
+                    Some(("MoveSays", Some(payload))) if field_of(payload, "move").and_then(text_of) == Some(one.name) => {
+                        sentence = Some(Sentence(self.literal_text(index, payload, "says")?.to_string()));
+                    }
+                    Some(_) | None => {}
+                }
+            }
+        }
+        Ok(Action {
+            name,
+            record: record.clone(),
+            sources,
+            input,
+            guard,
+            effects,
+            follow_ons,
+            published,
+            sentence,
+        })
+    }
+
+    /// An action's closed input: the keys of the record type its apply names, or none for `NoInput`.
+    fn read_input(
+        &mut self,
+        index: usize,
+        module: &Indexed<'a>,
+        one: &crate::forms::MoveForm<'a>,
+        apply: &'a OperatorDefinition<'a>,
+    ) -> Result<InputSchema, Refusal> {
+        let Some((parameters, _)) = annotated(apply) else {
+            return self.lowering.refuse_named(index, apply.span, Reason::NotFullyTyped, one.name);
+        };
+        let Some(ty) = parameters.iter().rev().nth(1).copied() else {
+            return self.lowering.refuse_named(index, apply.span, Reason::ApplyNotAMove, one.name);
+        };
+        let lowered = self.ir_type_of_input(index, ty)?;
+        let mut keys = Vec::new();
+        let IrType::Record(fields) = lowered else {
+            return Ok(InputSchema { keys });
+        };
+        for (name, key_type) in fields {
+            let source = self.source_of_key(index, module, one.name, name.as_str())?;
+            keys.push(InputKey { name, ty: key_type, source });
+        }
+        Ok(InputSchema { keys })
+    }
+
+    /// `NoInput` is no record at all, and any other input is a record of keys.
+    fn ir_type_of_input(&self, index: usize, ty: &'a Type<'a>) -> Result<IrType, Refusal> {
+        if let TypeKind::Named(name) = &ty.kind
+            && name.last().text == "NoInput"
+        {
+            return Ok(IrType::Bool);
+        }
+        let lowered = self.ir_type(index, ty, &BTreeMap::new(), DepthLeft::of(RECURSION))?;
+        if matches!(lowered, IrType::Record(_)) {
+            Ok(lowered)
+        } else {
+            self.lowering.refuse(index, ty.span, Reason::TypeNotInTheIr)
+        }
+    }
+
+    /// Where a key's value comes from: a mark says if the kernel gives it (S-IR-06).
+    fn source_of_key(&self, index: usize, module: &Indexed<'a>, move_name: &str, key: &str) -> Result<InputSource, Refusal> {
+        let Some(items) = value_of(module, "marks").and_then(list_items) else {
+            return Ok(InputSource::Caller);
+        };
+        for mark in items {
+            let Some((form, Some(payload))) = constructor_of(mark) else {
+                continue;
+            };
+            let is_this_key = field_of(payload, "move").and_then(text_of) == Some(move_name)
+                && field_of(payload, "key").and_then(text_of) == Some(key);
+            if !is_this_key {
+                continue;
+            }
+            let source = match form {
+                "KeyFromPrincipal" => ServerSource::Principal,
+                "KeyActingFor" => ServerSource::ActingFor,
+                "KeyCommitTime" => ServerSource::CommitTime,
+                "KeyStoredBytes" => ServerSource::StoredBytes,
+                "KeyFromSpec" => ServerSource::Spec(self.spec_value(index, payload)?),
+                _ => continue,
+            };
+            return Ok(InputSource::Server(source));
+        }
+        Ok(InputSource::Caller)
+    }
+
+    fn spec_value(&self, index: usize, payload: &'a Expr<'a>) -> Result<Value, Refusal> {
+        let held = self.literal_field(index, payload, "value")?;
+        let Some((form, Some(inner))) = constructor_of(held) else {
+            return self.not_literal(index, held.span, "value");
+        };
+        match (form, &inner.kind) {
+            ("SpecInt", _) => Ok(Value::Int(Int::from_i128(self.literal_int(index, inner)?))),
+            ("SpecText", ExprKind::Text(text)) => Ok(Value::Text(text.text.to_string())),
+            ("SpecBool", ExprKind::Boolean(value)) => Ok(Value::Bool(*value)),
+            _ => self.not_literal(index, held.span, form),
+        }
+    }
+
+    /// A guard: a chain of `require`, through `and` and through helpers that are chains themselves.
+    fn guard_chain(
+        &mut self,
+        module: usize,
+        expr: &'a Expr<'a>,
+        env: &Env<'a>,
+        depth: DepthLeft,
+        out: &mut Vec<Require>,
+    ) -> Result<(), Refusal> {
+        let below = self.lowering.deeper(module, expr.span, depth)?;
+        match &expr.kind {
+            ExprKind::Boolean(true) => Ok(()),
+            ExprKind::AndBlock(items) => {
+                for item in items {
+                    self.guard_chain(module, item, env, below.child(), out)?;
+                }
+                Ok(())
+            }
+            ExprKind::Binary { operator: BinaryOperator::And, left, right } => {
+                self.guard_chain(module, left, env, below.child(), out)?;
+                self.guard_chain(module, right, env, below.child(), out)
+            }
+            ExprKind::Call { operator, arguments } => {
+                let named = operator.last().text;
+                if named == "and" && operator.as_plain().is_some() {
+                    for item in arguments {
+                        self.guard_chain(module, item, env, below.child(), out)?;
+                    }
+                    return Ok(());
+                }
+                match self.program().find_value(module, operator) {
+                    Some(Found::Definition { module: behind, .. })
+                        if named == "require" && self.program().is_from_library(behind) =>
+                    {
+                        let [condition, sentence] = arguments.as_slice() else {
+                            return self.lowering.refuse(module, expr.span, Reason::GuardNotAChain);
+                        };
+                        let Some(sentence) = text_of(sentence) else {
+                            return self.lowering.refuse(module, sentence.span, Reason::SentenceNotLiteral);
+                        };
+                        let condition = self.lowering.lower_value(module, condition, env, below.child())?;
+                        out.push(Require {
+                            condition: condition.expr,
+                            sentence: Sentence(sentence.to_string()),
+                        });
+                        Ok(())
+                    }
+                    Some(Found::Definition { module: behind, definition }) => {
+                        self.lowering.used.insert((behind, named));
+                        let Some(body) = &definition.body else {
+                            return self.lowering.refuse(module, expr.span, Reason::GuardNotAChain);
+                        };
+                        let parameters = parameter_names(definition);
+                        if parameters.len() != arguments.len() {
+                            return self.lowering.refuse(module, expr.span, Reason::WrongArgumentCount);
+                        }
+                        let mut inner: Env<'a> = Vec::new();
+                        for (parameter, argument) in parameters.iter().zip(arguments) {
+                            let held = self.lowering.lower(module, argument, env, below.child())?;
+                            if let Some(name) = parameter {
+                                inner.push((name, held));
+                            }
+                        }
+                        self.guard_chain(behind, body, &inner, below.child(), out)
+                    }
+                    Some(_) | None => self.lowering.refuse(module, expr.span, Reason::GuardNotAChain),
+                }
+            }
+            ExprKind::Let { definitions, body } => {
+                let mut inner = env.clone();
+                for definition in definitions {
+                    self.bind_let(module, definition, &mut inner, &below)?;
+                }
+                self.guard_chain(module, body, &inner, below.child(), out)
+            }
+            _ => self.lowering.refuse(module, expr.span, Reason::GuardNotAChain),
+        }
+    }
+
+    fn bind_let(
+        &mut self,
+        module: usize,
+        definition: &'a temper_quint_parser::Definition<'a>,
+        env: &mut Env<'a>,
+        below: &Below,
+    ) -> Result<(), Refusal> {
+        let temper_quint_parser::Definition::Operator(inner) = definition else {
+            return Err(Refusal::plain(self.text_of(module), Span { start: 0, end: 0 }, Reason::Destructuring));
+        };
+        let Some(body) = &inner.body else {
+            return self.lowering.refuse(module, inner.span, Reason::DefinitionWithNoBody);
+        };
+        if !parameter_names(inner).is_empty() {
+            return self.lowering.refuse(module, inner.span, Reason::NextNotAView);
+        }
+        let held = self.lowering.lower(module, body, env, below.child())?;
+        env.push((inner.name.last().text, held));
+        Ok(())
+    }
+
+    /// An apply: `{ next: ..., follow: [...] }`, through definitions in front of it and helpers.
+    fn read_apply(
+        &mut self,
+        module: usize,
+        record: &Name,
+        first_move: bool,
+        expr: &'a Expr<'a>,
+        env: &Env<'a>,
+        depth: DepthLeft,
+    ) -> Result<(Vec<Effect>, Vec<FollowOn>), Refusal> {
+        let below = self.lowering.deeper(module, expr.span, depth)?;
+        match &expr.kind {
+            ExprKind::Record { spread: None, .. } => {
+                let (Some(next), Some(follow)) = (field_of(expr, "next"), field_of(expr, "follow")) else {
+                    return self.lowering.refuse(module, expr.span, Reason::ApplyNotAMove);
+                };
+                let effects = self.read_next(module, record, first_move, next, env, &below)?;
+                let mut follow_ons = Vec::new();
+                self.read_follows(module, follow, env, below.child(), &mut follow_ons)?;
+                Ok((effects, follow_ons))
+            }
+            ExprKind::Let { definitions, body } => {
+                let mut inner = env.clone();
+                for definition in definitions {
+                    self.bind_let(module, definition, &mut inner, &below)?;
+                }
+                self.read_apply(module, record, first_move, body, &inner, below.child())
+            }
+            ExprKind::Call { operator, arguments } => {
+                let Some(Found::Definition { module: behind, definition }) = self.program().find_value(module, operator)
+                else {
+                    return self.lowering.refuse(module, expr.span, Reason::ApplyNotAMove);
+                };
+                self.lowering.used.insert((behind, operator.last().text));
+                let (Some(body), parameters) = (&definition.body, parameter_names(definition)) else {
+                    return self.lowering.refuse(module, expr.span, Reason::ApplyNotAMove);
+                };
+                let mut inner: Env<'a> = Vec::new();
+                for (parameter, argument) in parameters.iter().zip(arguments) {
+                    let held = self.lowering.lower(module, argument, env, below.child())?;
+                    if let Some(name) = parameter {
+                        inner.push((name, held));
+                    }
+                }
+                self.read_apply(behind, record, first_move, body, &inner, below.child())
+            }
+            _ => self.lowering.refuse(module, expr.span, Reason::ApplyNotAMove),
+        }
+    }
+
+    /// What a move's `next` changes, each effect reading the records as they were before the move.
+    fn read_next(
+        &mut self,
+        module: usize,
+        record: &Name,
+        first_move: bool,
+        next: &'a Expr<'a>,
+        env: &Env<'a>,
+        below: &Below,
+    ) -> Result<Vec<Effect>, Refusal> {
+        let mut effects = Vec::new();
+        let is_view = !first_move && self.has_children(record);
+        if !is_view {
+            let identity = (!first_move).then_some(Ir::This);
+            let changed = self.next_fields(module, record, identity.as_ref(), next, env, below.child())?;
+            for (field, value) in changed {
+                effects.push(Effect::Set { on: Target::This, field, value: value.expr });
+            }
+            return Ok(effects);
+        }
+        let ExprKind::Record { spread, fields } = &next.kind else {
+            return self.lowering.refuse(module, next.span, Reason::NextNotAView);
+        };
+        if let Some(spread) = spread {
+            let held = self.lowering.lower(module, spread, env, below.child())?;
+            if !matches!(held, Held::View { .. }) {
+                return self.lowering.refuse(module, spread.span, Reason::NextNotAView);
+            }
+        }
+        for field in fields {
+            match field.label.text {
+                "self" => {
+                    let identity = Ir::This;
+                    let changed = self.next_fields(module, record, Some(&identity), &field.value, env, below.child())?;
+                    for (name, value) in changed {
+                        effects.push(Effect::Set { on: Target::This, field: name, value: value.expr });
+                    }
+                }
+                "id" => {}
+                label => {
+                    let child = self.lowering.child_of_view(module, label, field.label.span)?;
+                    self.child_effects(module, &child, &field.value, env, below.child(), &mut effects)?;
+                }
+            }
+        }
+        Ok(effects)
+    }
+
+    /// A child type's table after the move: what it was, with a new child by `put` and a changed one by `set`.
+    fn child_effects(
+        &mut self,
+        module: usize,
+        child: &Name,
+        expr: &'a Expr<'a>,
+        env: &Env<'a>,
+        depth: DepthLeft,
+        effects: &mut Vec<Effect>,
+    ) -> Result<(), Refusal> {
+        let below = self.lowering.deeper(module, expr.span, depth)?;
+        let (operator, table, key, row): (&str, &'a Expr<'a>, &'a Expr<'a>, &'a Expr<'a>) = match &expr.kind {
+            ExprKind::MethodCall { receiver, operator, arguments } => match arguments.as_slice() {
+                [key, row] => (operator.last().text, &**receiver, key, row),
+                _ => return self.lowering.refuse(module, expr.span, Reason::NextNotAView),
+            },
+            ExprKind::Call { operator, arguments } => match arguments.as_slice() {
+                [table, key, row] => (operator.last().text, table, key, row),
+                _ => return self.lowering.refuse(module, expr.span, Reason::NextNotAView),
+            },
+            _ => {
+                let held = self.lowering.lower_value(module, expr, env, below.child())?;
+                if held.expr == Ir::Table(child.clone()) {
+                    return Ok(());
+                }
+                return self.lowering.refuse(module, expr.span, Reason::NextNotAView);
+            }
+        };
+        self.child_effects(module, child, table, env, below.child(), effects)?;
+        let key = self.lowering.lower_value(module, key, env, below.child())?;
+        match operator {
+            "put" => {
+                let fields = self.next_fields(module, child, None, row, env, below.child())?;
+                effects.push(Effect::Spawn {
+                    record: child.clone(),
+                    id: key.expr,
+                    fields: fields.into_iter().map(|(name, value)| (name, value.expr)).collect(),
+                });
+                Ok(())
+            }
+            "set" => {
+                let identity = Ir::Binary(BinaryOp::Get, Box::new(Ir::Table(child.clone())), Box::new(key.expr.clone()));
+                let changed = self.next_fields(module, child, Some(&identity), row, env, below.child())?;
+                for (field, value) in changed {
+                    effects.push(Effect::Set {
+                        on: Target::Child { record: child.clone(), id: key.expr.clone() },
+                        field,
+                        value: value.expr,
+                    });
+                }
+                Ok(())
+            }
+            _ => self.lowering.refuse(module, expr.span, Reason::NextNotAView),
+        }
+    }
+
+    /// The fields a next record gives that differ from `identity`, the record as it stands, if it stands.
+    fn next_fields(
+        &mut self,
+        module: usize,
+        record: &Name,
+        identity: Option<&Ir>,
+        expr: &'a Expr<'a>,
+        env: &Env<'a>,
+        depth: DepthLeft,
+    ) -> Result<BTreeMap<Name, Lowered>, Refusal> {
+        let below = self.lowering.deeper(module, expr.span, depth)?;
+        let field_of_identity = |field: &Name| {
+            identity.map(|of| Ir::Field {
+                of: Box::new(of.clone()),
+                record: record.clone(),
+                field: field.clone(),
+            })
+        };
+        match &expr.kind {
+            ExprKind::Record { spread, fields } => {
+                let mut changed = match spread {
+                    Some(spread) => self.next_fields(module, record, identity, spread, env, below.child())?,
+                    None => BTreeMap::new(),
+                };
+                for field in fields {
+                    let name = self.lowering.field_wire(record, field.label.text, module, field.label.span)?;
+                    let value = self.lowering.lower_value(module, &field.value, env, below.child())?;
+                    if field_of_identity(&name).as_ref() == Some(&value.expr) {
+                        changed.remove(&name);
+                    } else {
+                        changed.insert(name, value);
+                    }
+                }
+                Ok(changed)
+            }
+            ExprKind::If { branches, otherwise } => {
+                let mut result = self.next_fields(module, record, identity, otherwise, env, below.child())?;
+                for branch in branches.iter().rev() {
+                    let condition = self.lowering.lower_value(module, &branch.condition, env, below.child())?;
+                    let then = self.next_fields(module, record, identity, &branch.then, env, below.child())?;
+                    result = self.merge_branches(module, expr.span, &condition, then, result, &field_of_identity)?;
+                }
+                Ok(result)
+            }
+            ExprKind::Let { definitions, body } => {
+                let mut inner = env.clone();
+                for definition in definitions {
+                    self.bind_let(module, definition, &mut inner, &below)?;
+                }
+                self.next_fields(module, record, identity, body, &inner, below.child())
+            }
+            _ => {
+                let held = self.lowering.lower_value(module, expr, env, below.child())?;
+                if identity == Some(&held.expr) {
+                    Ok(BTreeMap::new())
+                } else {
+                    self.lowering.refuse(module, expr.span, Reason::NextNotAView)
+                }
+            }
+        }
+    }
+
+    /// One `if` over two next records: each field either branch changes takes its value by the condition, and
+    /// a branch that leaves it keeps what it is.
+    fn merge_branches(
+        &mut self,
+        module: usize,
+        span: Span,
+        condition: &Lowered,
+        then: BTreeMap<Name, Lowered>,
+        otherwise: BTreeMap<Name, Lowered>,
+        unchanged: &impl Fn(&Name) -> Option<Ir>,
+    ) -> Result<BTreeMap<Name, Lowered>, Refusal> {
+        let mut names: BTreeSet<Name> = then.keys().cloned().collect();
+        names.extend(otherwise.keys().cloned());
+        let mut merged = BTreeMap::new();
+        for name in names {
+            let side = |map: &BTreeMap<Name, Lowered>| -> Option<Ir> {
+                map.get(&name).map(|value| value.expr.clone()).or_else(|| unchanged(&name))
+            };
+            let (Some(when_then), Some(when_not)) = (side(&then), side(&otherwise)) else {
+                return self.lowering.refuse(module, span, Reason::NextNotAView);
+            };
+            let nodes = condition
+                .nodes
+                .saturating_add(then.get(&name).map_or(1, |value| value.nodes))
+                .saturating_add(otherwise.get(&name).map_or(1, |value| value.nodes));
+            merged.insert(
+                name,
+                Lowered {
+                    expr: Ir::If {
+                        condition: Box::new(condition.expr.clone()),
+                        then: Box::new(when_then),
+                        otherwise: Box::new(when_not),
+                    },
+                    shape: Shape::Plain,
+                    nodes,
+                },
+            );
+        }
+        Ok(merged)
+    }
+
+    // ---- follow-ons ----
+
+    fn read_follows(
+        &mut self,
+        module: usize,
+        expr: &'a Expr<'a>,
+        env: &Env<'a>,
+        depth: DepthLeft,
+        out: &mut Vec<FollowOn>,
+    ) -> Result<(), Refusal> {
+        let below = self.lowering.deeper(module, expr.span, depth)?;
+        if let Some(items) = list_items(expr) {
+            for item in items {
+                out.push(self.read_follow(module, item, env, &below)?);
+            }
+            return Ok(());
+        }
+        match &expr.kind {
+            ExprKind::MethodCall { receiver, operator, arguments } if operator.last().text == "concat" => {
+                self.read_follows(module, receiver, env, below.child(), out)?;
+                for argument in arguments {
+                    self.read_follows(module, argument, env, below.child(), out)?;
+                }
+                Ok(())
+            }
+            ExprKind::Let { definitions, body } => {
+                let mut inner = env.clone();
+                for definition in definitions {
+                    self.bind_let(module, definition, &mut inner, &below)?;
+                }
+                self.read_follows(module, body, &inner, below.child(), out)
+            }
+            _ => self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral),
+        }
+    }
+
+    fn read_follow(
+        &mut self,
+        module: usize,
+        expr: &'a Expr<'a>,
+        env: &Env<'a>,
+        below: &Below,
+    ) -> Result<FollowOn, Refusal> {
+        let Some((form, payload)) = constructor_of(expr) else {
+            return self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral);
+        };
+        let Some(payload) = payload else {
+            return self.lowering.refuse_named(module, expr.span, Reason::FollowOnNotLiteral, form);
+        };
+        let value_of_field = |reading: &mut Self, label: &str| -> Result<Lowered, Refusal> {
+            let held = reading.literal_field(module, payload, label)?;
+            reading.lowering.lower_value(module, held, env, below.child())
+        };
+        Ok(match form {
+            "Intent" => {
+                let (action, input, _) = self.read_move_value(module, payload, env, below)?;
+                FollowOn::Intent { action, on: Target::This, input }
+            }
+            "IntentOnChild" => {
+                let id = self.lower_child_key(module, self.literal_field(module, payload, "child")?, env, below)?;
+                let (action, input, owner) =
+                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below)?;
+                let Some(record) = owner.and_then(|owner| self.lowering.records.get(&owner).cloned()) else {
+                    return self.lowering.refuse(module, expr.span, Reason::MoveValueNotLiteral);
+                };
+                FollowOn::Intent { action, on: Target::Child { record, id: id.expr }, input }
+            }
+            "SendToRecord" => {
+                let to = value_of_field(self, "to")?;
+                let (action, input, _) =
+                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below)?;
+                let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
+                FollowOn::Message { action, to: to.expr, input, paths }
+            }
+            "SendToApp" => {
+                let alias = self.literal_name(module, payload, "alias")?;
+                let (action, input, _) =
+                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below)?;
+                let foreign_id = match self.literal_option(module, payload, "foreign_id")? {
+                    Some(inner) => Some(self.lowering.lower_value(module, inner, env, below.child())?.expr),
+                    None => None,
+                };
+                let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
+                FollowOn::ToOtherApp(AppMessage { alias, action, foreign_id, input, paths })
+            }
+            "ArmTimer" => {
+                let timer = self.literal_name(module, payload, "timer")?;
+                let (_, input, _) =
+                    self.read_move_value(module, self.literal_field(module, payload, "input")?, env, below)?;
+                FollowOn::ArmTimer { timer, input }
+            }
+            "CancelTimer" => {
+                let Some(timer) = text_of(payload) else {
+                    return self.not_literal(module, payload.span, form);
+                };
+                FollowOn::CancelTimer { timer: self.lowering.name_of(module, timer, payload.span)? }
+            }
+            "CallOutside" => FollowOn::OutsideCall {
+                destination: self.literal_name(module, payload, "destination")?,
+                request: value_of_field(self, "request")?.expr,
+                paths: self.read_paths(module, self.literal_field(module, payload, "paths")?)?,
+            },
+            "RunModule" => FollowOn::ModuleCall {
+                module: self.literal_name(module, payload, "mod")?,
+                input: value_of_field(self, "input")?.expr,
+                paths: self.read_paths(module, self.literal_field(module, payload, "paths")?)?,
+            },
+            "GiveGrant" | "TakeGrant" => FollowOn::Grant(self.read_grant(module, form == "GiveGrant", payload, env, below)?),
+            _ => return self.lowering.refuse_named(module, expr.span, Reason::FollowOnNotLiteral, form),
+        })
+    }
+
+    fn lower_child_key(
+        &mut self,
+        module: usize,
+        expr: &'a Expr<'a>,
+        env: &Env<'a>,
+        below: &Below,
+    ) -> Result<Lowered, Refusal> {
+        self.lowering.lower_value(module, expr, env, below.child())
+    }
+
+    fn read_grant(
+        &mut self,
+        module: usize,
+        gives: bool,
+        payload: &'a Expr<'a>,
+        env: &Env<'a>,
+        below: &Below,
+    ) -> Result<GrantChange, Refusal> {
+        let holder = self.literal_field(module, payload, "holder")?;
+        let holder = self.lowering.lower_value(module, holder, env, below.child())?.expr;
+        let what = self.read_grantable(module, self.literal_field(module, payload, "what")?)?;
+        let mut optional = |reading: &mut Self, label: &str| -> Result<Option<Ir>, Refusal> {
+            match reading.literal_option(module, payload, label)? {
+                Some(inner) => Ok(Some(reading.lowering.lower_value(module, inner, env, below.child())?.expr)),
+                None => Ok(None),
+            }
+        };
+        let scope = optional(self, "scope")?;
+        let expiry = optional(self, "expiry")?;
+        let budget = optional(self, "budget")?;
+        let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
+        Ok(GrantChange { gives, holder, what, scope, expiry, budget, paths })
+    }
+
+    fn read_grantable(&self, module: usize, expr: &'a Expr<'a>) -> Result<Grantable, Refusal> {
+        let Some((form, payload)) = constructor_of(expr) else {
+            return self.not_literal(module, expr.span, "what");
+        };
+        let named = |reading: &Self| -> Result<Name, Refusal> {
+            match payload.and_then(text_of) {
+                Some(text) => reading.lowering.name_of(module, text, expr.span),
+                None => reading.not_literal(module, expr.span, form),
+            }
+        };
+        Ok(match form {
+            "GrantGroup" => Grantable::Group(GroupRef(named(self)?)),
+            "GrantRole" => Grantable::Role(RoleRef(named(self)?)),
+            "GrantClass" => Grantable::ConsequenceClass(named(self)?),
+            "GrantKeyUse" => {
+                let Some(payload) = payload else {
+                    return self.not_literal(module, expr.span, form);
+                };
+                Grantable::KeyUse {
+                    module: self.literal_name(module, payload, "mod")?,
+                    destination: self.literal_name(module, payload, "destination")?,
+                }
+            }
+            "GrantOwnership" => Grantable::Ownership,
+            "GrantApprover" => Grantable::Approver,
+            _ => return self.not_literal(module, expr.span, form),
+        })
+    }
+
+    /// A move value: the action its constructor names, its keys, and the module that declares it, if this file
+    /// does.
+    fn read_move_value(
+        &mut self,
+        module: usize,
+        expr: &'a Expr<'a>,
+        env: &Env<'a>,
+        below: &Below,
+    ) -> Result<(Name, BTreeMap<Name, Ir>, Option<usize>), Refusal> {
+        let Some((label, payload)) = constructor_of(expr) else {
+            return self.lowering.refuse(module, expr.span, Reason::MoveValueNotLiteral);
+        };
+        let (action, owner) = if let Some((owner, wire)) = self.moves.get(label) {
+            (wire.clone(), Some(*owner))
+        } else if let Some(wire) = self.imported_moves.get(label) {
+            (wire.clone(), None)
+        } else {
+            return self.lowering.refuse_named(module, expr.span, Reason::MoveValueNotLiteral, label);
+        };
+        let mut input = BTreeMap::new();
+        match payload.map(|payload| (&payload.kind, payload)) {
+            None => {}
+            Some((ExprKind::Name(name), _)) if name.last().text == "Nothing" => {}
+            Some((ExprKind::Record { spread: None, fields }, _)) => {
+                for field in fields {
+                    let key = self.lowering.wire(owner.unwrap_or(module), field.label.text, field.label.span)?;
+                    let value = self.lowering.lower_value(module, &field.value, env, below.child())?;
+                    input.insert(key, value.expr);
+                }
+            }
+            Some(_) => return self.lowering.refuse_named(module, expr.span, Reason::MoveValueNotLiteral, label),
+        }
+        Ok((action, input, owner))
+    }
+
+    fn read_paths(&self, module: usize, expr: &'a Expr<'a>) -> Result<OutcomePaths, Refusal> {
+        let mut paths = OutcomePaths::default();
+        let fields = match &expr.kind {
+            ExprKind::Name(name) if name.last().text == "no_paths" => return Ok(paths),
+            ExprKind::Record { spread: None, fields } => fields,
+            ExprKind::Record { spread: Some(spread), fields }
+                if matches!(&spread.kind, ExprKind::Name(name) if name.last().text == "no_paths") =>
+            {
+                fields
+            }
+            _ => return self.not_literal(module, expr.span, "paths"),
+        };
+        for field in fields {
+            let chosen = match constructor_of(&field.value) {
+                Some(("None", None)) => None,
+                Some(("Some", Some(inner))) => match text_of(inner) {
+                    Some(text) => Some(self.move_named(module, text, inner.span)?),
+                    None => return self.not_literal(module, inner.span, "paths"),
+                },
+                _ => return self.not_literal(module, field.value.span, "paths"),
+            };
+            match field.label.text {
+                "applied" => paths.applied = chosen,
+                "failed" => paths.failed = chosen,
+                "unknown" => paths.unknown = chosen,
+                "refused" => paths.refused = chosen,
+                other => return self.not_literal(module, field.value.span, other),
+            }
+        }
+        Ok(paths)
+    }
+
+    // ---- rules ----
+
+    fn read_rules(&mut self, index: usize) -> Result<Vec<Rule>, Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(Vec::new());
+        };
+        let marked = marked_part(module.text, module.module.span)?;
+        let mut rules = Vec::new();
+        for declaration in &module.module.declarations {
+            if in_marked_part(declaration, marked) {
+                continue;
+            }
+            let temper_quint_parser::DeclarationKind::Definition(temper_quint_parser::Definition::Operator(definition)) =
+                &declaration.kind
+            else {
+                continue;
+            };
+            let Some(body) = &definition.body else {
+                continue;
+            };
+            let ExprKind::Call { operator, arguments } = &body.kind else {
+                continue;
+            };
+            let form = operator.last().text;
+            match definition.qualifier {
+                Qualifier::Val => rules.push(self.read_rule(index, definition, form, arguments)?),
+                Qualifier::PureDef if form == "step_rule" => {
+                    rules.push(self.read_step_rule(index, definition, arguments)?);
+                }
+                Qualifier::Def
+                | Qualifier::PureVal
+                | Qualifier::PureDef
+                | Qualifier::Action
+                | Qualifier::Run
+                | Qualifier::Temporal
+                | Qualifier::Nondet => {}
+            }
+        }
+        Ok(rules)
+    }
+
+    fn read_rule(
+        &mut self,
+        index: usize,
+        definition: &'a OperatorDefinition<'a>,
+        form: &'a str,
+        arguments: &'a [Expr<'a>],
+    ) -> Result<Rule, Refusal> {
+        let span = definition.span;
+        let name = self.lowering.wire(index, definition.name.last().text, span)?;
+        let env: Env<'a> = Vec::new();
+        let depth = DepthLeft::of(RECURSION);
+        let below = self.lowering.deeper(index, span, depth)?;
+        let sentence_of = |reading: &Self, expr: &'a Expr<'a>| -> Result<Sentence, Refusal> {
+            match text_of(expr) {
+                Some(text) => Ok(Sentence(text.to_string())),
+                None => reading.lowering.refuse(index, expr.span, Reason::SentenceNotLiteral),
+            }
+        };
+        match (form, arguments) {
+            ("rule", [condition, sentence]) => Ok(Rule {
+                name,
+                sentence: sentence_of(self, sentence)?,
+                form: self.read_condition(index, condition, &below)?,
+                helper_facts: Vec::new(),
+                proof_steps: Vec::new(),
+                leads_to_outline: Vec::new(),
+            }),
+            ("rule_proved", [condition, sentence, notes]) => {
+                let (helper_facts, proof_steps) = self.read_notes(index, notes, &below)?;
+                Ok(Rule {
+                    name,
+                    sentence: sentence_of(self, sentence)?,
+                    form: self.read_condition(index, condition, &below)?,
+                    helper_facts,
+                    proof_steps,
+                    leads_to_outline: Vec::new(),
+                })
+            }
+            ("leads_to", [when, later, sentence]) => Ok(Rule {
+                name,
+                sentence: sentence_of(self, sentence)?,
+                form: RuleForm::Liveness {
+                    when: self.lowering.lower_value(index, when, &env, below.child())?.expr,
+                    leads_to: self.lowering.lower_value(index, later, &env, below.child())?.expr,
+                },
+                helper_facts: Vec::new(),
+                proof_steps: Vec::new(),
+                leads_to_outline: Vec::new(),
+            }),
+            ("leads_to_by", [when, later, outline, sentence]) => {
+                let Some(outline) = list_items(outline) else {
+                    return self.not_literal(index, outline.span, form);
+                };
+                let mut leads_to_outline = Vec::new();
+                for point in outline {
+                    leads_to_outline.push(self.lowering.lower_value(index, point, &env, below.child())?.expr);
+                }
+                Ok(Rule {
+                    name,
+                    sentence: sentence_of(self, sentence)?,
+                    form: RuleForm::Liveness {
+                        when: self.lowering.lower_value(index, when, &env, below.child())?.expr,
+                        leads_to: self.lowering.lower_value(index, later, &env, below.child())?.expr,
+                    },
+                    helper_facts: Vec::new(),
+                    proof_steps: Vec::new(),
+                    leads_to_outline,
+                })
+            }
+            _ => self.lowering.refuse_named(index, span, Reason::NotARule, form),
+        }
+    }
+
+    /// `every(table, r => ...)` reading only `r` is a single-record rule. Any other condition is cross-record.
+    fn read_condition(&mut self, index: usize, condition: &'a Expr<'a>, below: &Below) -> Result<RuleForm, Refusal> {
+        let env: Env<'a> = Vec::new();
+        if let ExprKind::Call { operator, arguments } = &condition.kind
+            && operator.last().text == "every"
+            && let [table, function] = arguments.as_slice()
+            && let Held::Value(Lowered { shape: Shape::Table(record), .. }) =
+                self.lowering.lower(index, table, &env, below.child())?
+        {
+            let before = self.lowering.tables_read;
+            let this = Held::Value(Lowered {
+                expr: Ir::This,
+                shape: Shape::Record(record.clone()),
+                nodes: 1,
+            });
+            let function = self.lowering.lower(index, function, &env, below.child())?;
+            let Held::Function(function) = function else {
+                return self.lowering.refuse(index, condition.span, Reason::FunctionNotLiteral);
+            };
+            let holds = self.lowering.apply(&function, vec![this], condition.span, below.child())?;
+            let holds = self.lowering.value(index, condition.span, holds)?;
+            if self.lowering.tables_read == before {
+                return Ok(RuleForm::SingleRecord { record, holds: holds.expr });
+            }
+        }
+        let holds = self.lowering.lower_value(index, condition, &env, below.child())?;
+        Ok(RuleForm::CrossRecord { holds: holds.expr })
+    }
+
+    fn read_notes(
+        &mut self,
+        index: usize,
+        notes: &'a Expr<'a>,
+        below: &Below,
+    ) -> Result<(Vec<HelperFact>, Vec<ProofStep>), Refusal> {
+        let Some(items) = list_items(notes) else {
+            return self.not_literal(index, notes.span, "notes");
+        };
+        let env: Env<'a> = Vec::new();
+        let (mut facts, mut steps) = (Vec::new(), Vec::new());
+        for item in items {
+            let Some((form, Some(payload))) = constructor_of(item) else {
+                return self.not_literal(index, item.span, "notes");
+            };
+            match form {
+                "HelperFact" => {
+                    let holds = self.literal_field(index, payload, "holds")?;
+                    facts.push(HelperFact {
+                        name: self.literal_name(index, payload, "name")?,
+                        holds: self.lowering.lower_value(index, holds, &env, below.child())?.expr,
+                    });
+                }
+                "ProofStep" => {
+                    let claim = self.literal_field(index, payload, "claim")?;
+                    let cites = self.literal_field(index, payload, "cites")?;
+                    steps.push(ProofStep {
+                        claim: self.lowering.lower_value(index, claim, &env, below.child())?.expr,
+                        cites: self.literal_names(index, cites)?,
+                    });
+                }
+                _ => return self.not_literal(index, item.span, form),
+            }
+        }
+        Ok((facts, steps))
+    }
+
+    /// A step rule: a pure value of one record before and after one move, of every record both tables hold.
+    fn read_step_rule(
+        &mut self,
+        index: usize,
+        definition: &'a OperatorDefinition<'a>,
+        arguments: &'a [Expr<'a>],
+    ) -> Result<Rule, Refusal> {
+        let span = definition.span;
+        let name = self.lowering.wire(index, definition.name.last().text, span)?;
+        let Some(record) = self.lowering.records.get(&index).cloned() else {
+            return self.lowering.refuse(index, span, Reason::NotARule);
+        };
+        let [condition, sentence] = arguments else {
+            return self.lowering.refuse(index, span, Reason::NotARule);
+        };
+        let Some(sentence) = text_of(sentence) else {
+            return self.lowering.refuse(index, sentence.span, Reason::SentenceNotLiteral);
+        };
+        let parameters = parameter_names(definition);
+        let [Some(before), Some(after)] = parameters.as_slice() else {
+            return self.lowering.refuse(index, span, Reason::NotARule);
+        };
+        let key = self.lowering.name_of(index, "step_key", span)?;
+        let row_of = |table: Ir| Ir::Binary(BinaryOp::Get, Box::new(table), Box::new(Ir::Bound(key.clone())));
+        let held_of = |expr: Ir| {
+            Held::Value(Lowered {
+                expr,
+                shape: Shape::Record(record.clone()),
+                nodes: 1,
+            })
+        };
+        let env: Env<'a> = vec![
+            (*before, held_of(row_of(Ir::Table(record.clone())))),
+            (*after, held_of(row_of(Ir::NextTable(record.clone())))),
+        ];
+        let holds = self.lowering.lower_value(index, condition, &env, DepthLeft::of(RECURSION))?;
+        let is_still_there = Ir::Binary(
+            BinaryOp::Contains,
+            Box::new(Ir::Unary(UnaryOp::Keys, Box::new(Ir::NextTable(record.clone())))),
+            Box::new(Ir::Bound(key.clone())),
+        );
+        let every_record = Ir::Bind {
+            op: BindOp::ForAll,
+            over: Box::new(Ir::Unary(UnaryOp::Keys, Box::new(Ir::Table(record.clone())))),
+            bound: key.clone(),
+            body: Box::new(Ir::Binary(BinaryOp::Implies, Box::new(is_still_there), Box::new(holds.expr))),
+        };
+        self.lowering.used.insert((index, definition.name.last().text));
+        Ok(Rule {
+            name,
+            sentence: Sentence(sentence.to_string()),
+            form: RuleForm::Step { record, holds: every_record },
+            helper_facts: Vec::new(),
+            proof_steps: Vec::new(),
+            leads_to_outline: Vec::new(),
+        })
+    }
+
+    // ---- timers ----
+
+    fn read_timers(&mut self, index: usize) -> Result<Vec<Timer>, Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(Vec::new());
+        };
+        let Some(record) = self.lowering.records.get(&index).cloned() else {
+            return Ok(Vec::new());
+        };
+        let Some(timers) = value_of(module, "timers") else {
+            return Ok(Vec::new());
+        };
+        let Some(items) = list_items(timers) else {
+            return self.not_literal(index, timers.span, "timers");
+        };
+        let mut made = Vec::new();
+        for item in items {
+            let name_text = self.literal_text(index, item, "name")?;
+            let name = self.lowering.name_of(index, name_text, item.span)?;
+            let fires = self.literal_text(index, item, "fires")?;
+            let fires = self.move_named(index, fires, item.span)?;
+            let when = self.literal_field(index, item, "when")?;
+            let Some((form, payload)) = constructor_of(when) else {
+                return self.not_literal(index, when.span, "when");
+            };
+            let when = match (form, payload) {
+                ("WaitFor", Some(duration)) => {
+                    let total = i128::from(self.literal_millis(index, duration)?);
+                    TimerWhen::Wait { after: Ir::Literal(Value::Milliseconds(Int::from_i128(total))) }
+                }
+                ("WaitFromRecord", None) => {
+                    let after = self.read_timer_wait(index, module, &record, name_text, item.span)?;
+                    TimerWhen::Wait { after }
+                }
+                ("CronAt", Some(cron)) => TimerWhen::Cron {
+                    schedule: self.literal_text(index, cron, "schedule")?.to_string(),
+                    zone: self.literal_text(index, cron, "zone")?.to_string(),
+                },
+                _ => return self.not_literal(index, when.span, form),
+            };
+            made.push(Timer { name, record: record.clone(), when, fires });
+        }
+        Ok(made)
+    }
+
+    fn read_timer_wait(
+        &mut self,
+        index: usize,
+        module: &Indexed<'a>,
+        record: &Name,
+        timer: &str,
+        span: Span,
+    ) -> Result<Ir, Refusal> {
+        let mut wait = String::from(timer);
+        wait.push_str("_wait");
+        let Some((name, definition)) = module.definitions.get_key_value(wait.as_str()) else {
+            return self.lowering.refuse_named(index, span, Reason::MissingDeclaration, &wait);
+        };
+        self.lowering.used.insert((index, *name));
+        let this = Held::Value(Lowered { expr: Ir::This, shape: Shape::Record(record.clone()), nodes: 1 });
+        self.body_with(index, definition, vec![this])
+    }
+
+    /// A pure def of a form, with these held in its parameters.
+    fn body_with(&mut self, index: usize, definition: &'a OperatorDefinition<'a>, held: Vec<Held<'a>>) -> Result<Ir, Refusal> {
+        let Some(body) = &definition.body else {
+            return self.lowering.refuse(index, definition.span, Reason::DefinitionWithNoBody);
+        };
+        let parameters = parameter_names(definition);
+        if parameters.len() != held.len() {
+            return self.lowering.refuse(index, definition.span, Reason::WrongArgumentCount);
+        }
+        let mut env: Env<'a> = Vec::new();
+        for (parameter, value) in parameters.iter().zip(held) {
+            if let Some(name) = parameter {
+                env.push((name, value));
+            }
+        }
+        Ok(self.lowering.lower_value(index, body, &env, DepthLeft::of(RECURSION))?.expr)
+    }
+
+    // ---- the app's declarations ----
+
+    fn read_imports(&mut self, index: usize) -> Result<Vec<Import>, Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(Vec::new());
+        };
+        let Some(imports) = value_of(module, "imports") else {
+            return Ok(Vec::new());
+        };
+        let Some(items) = list_items(imports) else {
+            return self.not_literal(index, imports.span, "imports");
+        };
+        let mut made = Vec::new();
+        for item in items {
+            let published = self.literal_field(index, item, "published")?;
+            let Some(published) = list_items(published) else {
+                return self.not_literal(index, published.span, "published");
+            };
+            let mut inputs = Vec::new();
+            for input in published {
+                let action_text = self.literal_text(index, input, "move")?;
+                let action = self.lowering.name_of(index, action_text, input.span)?;
+                self.imported_moves.insert(move_value(action_text), action.clone());
+                let personal = self.literal_field(index, input, "personal")?;
+                let personal = self.literal_names(index, personal)?;
+                let shape = self.literal_text(index, input, "shape")?;
+                let lowered = self.named_alias(index, module, shape, input.span)?;
+                let IrType::Record(fields) = lowered else {
+                    return self.lowering.refuse_named(index, input.span, Reason::TypeNotInTheIr, shape);
+                };
+                let keys = fields
+                    .into_iter()
+                    .map(|(name, ty)| PublishedKey { personal: personal.contains(&name), name, ty })
+                    .collect();
+                inputs.push(PublishedInput { action, keys });
+            }
+            made.push(Import {
+                alias: self.literal_name(index, item, "alias")?,
+                app_id: OpaqueId::new(self.literal_text(index, item, "app")?.to_string()),
+                contract: PinnedContract { inputs },
+            });
+        }
+        Ok(made)
+    }
+
+    /// A type a form names by text, in the app module.
+    fn named_alias(&self, index: usize, module: &Indexed<'a>, shape: &str, span: Span) -> Result<IrType, Refusal> {
+        let Some((name, declared)) = module.types.get_key_value(shape) else {
+            return self.lowering.refuse_named(index, span, Reason::UnknownType, shape);
+        };
+        let below = self.lowering.deeper(index, span, DepthLeft::of(RECURSION))?;
+        self.declared_ir_type(index, name, *declared, &[], span, &below)
+    }
+
+    fn read_doors(&mut self, index: usize) -> Result<Vec<Door>, Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(Vec::new());
+        };
+        let Some(doors) = value_of(module, "doors") else {
+            return Ok(Vec::new());
+        };
+        let Some(items) = list_items(doors) else {
+            return self.not_literal(index, doors.span, "doors");
+        };
+        let mut made = Vec::new();
+        for item in items {
+            let Some((form, Some(payload))) = constructor_of(item) else {
+                return self.not_literal(index, item.span, "doors");
+            };
+            made.push(match form {
+                "RouteDoor" => Door::Route(Route {
+                    name: self.literal_name(index, payload, "name")?,
+                    path: self.literal_text(index, payload, "path")?.to_string(),
+                    verifier: Verifier {
+                        name: self.literal_name(index, payload, "verifier")?,
+                        key: self.literal_name(index, payload, "key")?,
+                    },
+                    action: self.move_named(index, self.literal_text(index, payload, "move")?, payload.span)?,
+                }),
+                "KeyDoor" => Door::KeyHandle(KeyHandle {
+                    name: self.literal_name(index, payload, "name")?,
+                    place: self.read_key_place(index, payload)?,
+                }),
+                "DestinationDoor" => Door::Destination(Destination {
+                    name: self.literal_name(index, payload, "name")?,
+                    deadline: Milliseconds(self.literal_millis(index, self.literal_field(index, payload, "deadline")?)?),
+                    reach: self.read_reach(index, self.literal_field(index, payload, "reach")?)?,
+                }),
+                _ => return self.not_literal(index, item.span, form),
+            });
+        }
+        Ok(made)
+    }
+
+    fn read_key_place(&self, index: usize, payload: &'a Expr<'a>) -> Result<KeyPlace, Refusal> {
+        let place = self.literal_field(index, payload, "place")?;
+        match constructor_of(place) {
+            Some(("InHeader", Some(inner))) => match text_of(inner) {
+                Some(text) => Ok(KeyPlace::Header(text.to_string())),
+                None => self.not_literal(index, inner.span, "place"),
+            },
+            Some(("InQuery", Some(inner))) => match text_of(inner) {
+                Some(text) => Ok(KeyPlace::QueryParameter(text.to_string())),
+                None => self.not_literal(index, inner.span, "place"),
+            },
+            _ => self.not_literal(index, place.span, "place"),
+        }
+    }
+
+    fn read_reach(&self, index: usize, reach: &'a Expr<'a>) -> Result<Reach, Refusal> {
+        let Some((form, Some(payload))) = constructor_of(reach) else {
+            return self.not_literal(index, reach.span, "reach");
+        };
+        match form {
+            "ReachService" => Ok(Reach::ConnectionService {
+                service: self.literal_name(index, payload, "service")?,
+                tool: self.literal_name(index, payload, "tool")?,
+            }),
+            "ReachEndpoint" => {
+                let scheme = match constructor_of(self.literal_field(index, payload, "scheme")?) {
+                    Some(("PlainHttp", None)) => Scheme::Http,
+                    Some(("SecureHttp", None)) => Scheme::Https,
+                    _ => return self.not_literal(index, payload.span, "scheme"),
+                };
+                let port = self.literal_count(index, self.literal_field(index, payload, "port")?)?;
+                let Ok(port) = u16::try_from(port) else {
+                    return self.lowering.refuse(index, payload.span, Reason::ValueOutOfRange);
+                };
+                let keeps_keys_for = match self.literal_option(index, payload, "keeps_keys_for")? {
+                    Some(inner) => Some(Milliseconds(self.literal_millis(index, inner)?)),
+                    None => None,
+                };
+                let status_query = match self.literal_option(index, payload, "status_query")? {
+                    Some(inner) => match text_of(inner) {
+                        Some(path) => Some(StatusQuery { path: path.to_string() }),
+                        None => return self.not_literal(index, inner.span, "status_query"),
+                    },
+                    None => None,
+                };
+                let streamed = match self.literal_option(index, payload, "streamed")? {
+                    Some(inner) => match constructor_of(inner) {
+                        Some(("DeltasInServerSentEvents", None)) => Some(StreamDecoder::TextDeltasInServerSentEvents),
+                        Some(("DeltasInNewlineJson", None)) => Some(StreamDecoder::TextDeltasInNewlineDelimitedJson),
+                        _ => return self.not_literal(index, inner.span, "streamed"),
+                    },
+                    None => None,
+                };
+                Ok(Reach::Endpoint(Endpoint {
+                    scheme,
+                    host: self.literal_text(index, payload, "host")?.to_string(),
+                    port,
+                    path_prefix: self.literal_text(index, payload, "path_prefix")?.to_string(),
+                    honours_keys: self.literal_bool(index, payload, "honours_keys")?,
+                    may_carry_personal_data: self.literal_bool(index, payload, "may_carry_personal_data")?,
+                    keeps_keys_for,
+                    status_query,
+                    at_most_once: self.literal_bool(index, payload, "at_most_once")?,
+                    streamed,
+                }))
+            }
+            _ => self.not_literal(index, reach.span, form),
+        }
+    }
+
+    fn read_modules(&mut self, index: usize) -> Result<(Vec<ModuleContract>, Vec<Vec<u8>>), Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let Some(modules) = value_of(module, "modules") else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let Some(items) = list_items(modules) else {
+            return self.not_literal(index, modules.span, "modules");
+        };
+        let (mut made, mut hashes) = (Vec::new(), Vec::new());
+        for item in items {
+            let source_hash = self.literal_hash(index, item, "source_hash")?;
+            hashes.push(source_hash.clone());
+            let form = self.literal_field(index, item, "form")?;
+            let form = match constructor_of(form) {
+                Some(("PureModule", None)) => ModuleForm::Pure,
+                Some(("CallingModule", Some(destinations))) => ModuleForm::Calling {
+                    destinations: self.literal_names(index, destinations)?,
+                },
+                _ => return self.not_literal(index, form.span, "form"),
+            };
+            let input = self.literal_text(index, item, "input")?;
+            let answer = self.literal_text(index, item, "answer")?;
+            let constraints = self.literal_field(index, item, "constraints")?;
+            let Some(constraints) = list_items(constraints) else {
+                return self.not_literal(index, constraints.span, "constraints");
+            };
+            let mut kept = Vec::new();
+            for constraint in constraints {
+                kept.push(self.read_constraint(index, module, constraint)?);
+            }
+            made.push(ModuleContract {
+                name: self.literal_name(index, item, "name")?,
+                source_hash,
+                form,
+                input: self.named_alias(index, module, input, item.span)?,
+                answer: self.named_alias(index, module, answer, item.span)?,
+                constraints: kept,
+            });
+        }
+        Ok((made, hashes))
+    }
+
+    fn read_constraint(&mut self, index: usize, module: &Indexed<'a>, expr: &'a Expr<'a>) -> Result<Constraint, Refusal> {
+        let holds = self.literal_text(index, expr, "holds")?;
+        let Some((name, definition)) = module.definitions.get_key_value(holds) else {
+            return self.lowering.refuse_named(index, expr.span, Reason::MissingDeclaration, holds);
+        };
+        self.lowering.used.insert((index, *name));
+        let parameters = parameter_names(definition);
+        let [Some(answer)] = parameters.as_slice() else {
+            return self.lowering.refuse_named(index, expr.span, Reason::WrongArgumentCount, holds);
+        };
+        let bound = self.lowering.name_of(index, answer, expr.span)?;
+        let held = Held::Value(Lowered { expr: Ir::Bound(bound.clone()), shape: Shape::Plain, nodes: 1 });
+        Ok(Constraint {
+            answer: bound,
+            holds: self.body_with(index, definition, vec![held])?,
+            must_never_fail: self.literal_bool(index, expr, "must_never_fail")?,
+        })
+    }
+
+    /// Lower-case hex of a whole number of bytes.
+    fn literal_hash(&self, index: usize, expr: &'a Expr<'a>, label: &str) -> Result<Vec<u8>, Refusal> {
+        let text = self.literal_text(index, expr, label)?;
+        let bytes = text.as_bytes();
+        let refused = || Refusal::at(self.text_of(index), expr.span, Reason::NotAHash, label);
+        if bytes.is_empty() || !bytes.len().is_power_of_two() && bytes.chunks_exact(2).remainder().len() == 1 {
+            return Err(refused());
+        }
+        let mut made = Vec::new();
+        for pair in bytes.chunks_exact(2) {
+            let [high, low] = pair else {
+                return Err(refused());
+            };
+            let digit = |byte: u8| match byte {
+                b'0'..=b'9' => byte.checked_sub(b'0'),
+                b'a'..=b'f' => byte.checked_sub(b'a').and_then(|from_a| from_a.checked_add(10)),
+                _ => None,
+            };
+            let (Some(high), Some(low)) = (digit(*high), digit(*low)) else {
+                return Err(refused());
+            };
+            made.push(high.saturating_mul(16).saturating_add(low));
+        }
+        if bytes.chunks_exact(2).remainder().is_empty() {
+            Ok(made)
+        } else {
+            Err(refused())
+        }
+    }
+
+    fn read_converters(&mut self, index: usize) -> Result<Vec<Converter>, Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(Vec::new());
+        };
+        let Some(converters) = value_of(module, "converters") else {
+            return Ok(Vec::new());
+        };
+        let Some(items) = list_items(converters) else {
+            return self.not_literal(index, converters.span, "converters");
+        };
+        let mut made = Vec::new();
+        for item in items {
+            let record = self.literal_name(index, item, "record")?;
+            let by = self.literal_text(index, item, "by")?;
+            let Some(owner) = self.record_module(&record) else {
+                return self.lowering.refuse_named(index, item.span, Reason::MissingDeclaration, record.as_str());
+            };
+            let Some(owning) = self.program().module(owner) else {
+                continue;
+            };
+            let Some((name, definition)) = owning.definitions.get_key_value(by) else {
+                return self.lowering.refuse_named(index, item.span, Reason::MissingDeclaration, by);
+            };
+            self.lowering.used.insert((owner, *name));
+            let parameters = parameter_names(definition);
+            let [Some(old)] = parameters.as_slice() else {
+                return self.lowering.refuse_named(index, item.span, Reason::WrongArgumentCount, by);
+            };
+            let Some(body) = &definition.body else {
+                return self.lowering.refuse_named(index, item.span, Reason::DefinitionWithNoBody, by);
+            };
+            let ExprKind::Record { spread: None, fields } = &body.kind else {
+                return self.lowering.refuse_named(index, item.span, Reason::NotLiteral, by);
+            };
+            let env: Env<'a> = vec![(
+                *old,
+                Held::Value(Lowered { expr: Ir::This, shape: Shape::Record(record.clone()), nodes: 1 }),
+            )];
+            let mut lowered = BTreeMap::new();
+            for field in fields {
+                let wire = self.lowering.wire(owner, field.label.text, field.label.span)?;
+                let value = self.lowering.lower_value(owner, &field.value, &env, DepthLeft::of(RECURSION))?;
+                lowered.insert(wire, value.expr);
+            }
+            made.push(Converter {
+                record,
+                from_version: self.literal_hash(index, item, "from_version")?,
+                fields: lowered,
+            });
+        }
+        Ok(made)
+    }
+
+    fn record_module(&self, record: &Name) -> Option<usize> {
+        self.lowering
+            .records
+            .iter()
+            .find(|(_, name)| *name == record)
+            .map(|(index, _)| *index)
+    }
+
+    fn read_policy(&mut self, index: usize) -> Result<Policy, Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(Policy::default());
+        };
+        let names = |reading: &Self, form: &str| -> Result<Vec<Name>, Refusal> {
+            match value_of(module, form) {
+                Some(list) => reading.literal_names(index, list),
+                None => Ok(Vec::new()),
+            }
+        };
+        let groups = names(self, "groups")?;
+        let roles = names(self, "roles")?;
+        let mut statements = Vec::new();
+        if let Some(list) = value_of(module, "statements") {
+            let Some(items) = list_items(list) else {
+                return self.not_literal(index, list.span, "statements");
+            };
+            for item in items {
+                statements.push(self.read_statement(index, item)?);
+            }
+        }
+        Ok(Policy { groups, roles, statements })
+    }
+
+    fn read_statement(&mut self, index: usize, item: &'a Expr<'a>) -> Result<Statement, Refusal> {
+        let decide = self.literal_field(index, item, "decide")?;
+        let decision = match constructor_of(decide) {
+            Some(("Permit", None)) => Decision::Permit,
+            Some(("Forbid", None)) => Decision::Forbid,
+            _ => return self.not_literal(index, decide.span, "decide"),
+        };
+        let who = self.read_who(index, self.literal_field(index, item, "who")?)?;
+        let (what, record) = self.read_what(index, self.literal_field(index, item, "what")?)?;
+        let when = self.literal_field(index, item, "when")?;
+        let condition = match constructor_of(when) {
+            Some(("Always", None)) => None,
+            Some(("WhenHolds", Some(named))) => {
+                let Some(named) = text_of(named) else {
+                    return self.not_literal(index, when.span, "when");
+                };
+                Some(self.read_policy_condition(index, &record, named, when.span)?)
+            }
+            _ => return self.not_literal(index, when.span, "when"),
+        };
+        Ok(Statement { decision, who, what, condition })
+    }
+
+    fn read_policy_condition(&mut self, index: usize, record: &Name, named: &str, span: Span) -> Result<Ir, Refusal> {
+        let Some(owner) = self.record_module(record) else {
+            return self.lowering.refuse_named(index, span, Reason::MissingDeclaration, record.as_str());
+        };
+        let Some(module) = self.program().module(owner) else {
+            return self.lowering.refuse_named(index, span, Reason::MissingDeclaration, record.as_str());
+        };
+        let Some((name, definition)) = module.definitions.get_key_value(named) else {
+            return self.lowering.refuse_named(index, span, Reason::MissingDeclaration, named);
+        };
+        self.lowering.used.insert((owner, *name));
+        let this = Held::Value(Lowered { expr: Ir::This, shape: Shape::Record(record.clone()), nodes: 1 });
+        self.body_with(owner, definition, vec![this, Held::Context])
+    }
+
+    fn read_who(&self, index: usize, who: &'a Expr<'a>) -> Result<Who, Refusal> {
+        let Some((form, payload)) = constructor_of(who) else {
+            return self.not_literal(index, who.span, "who");
+        };
+        let named = || -> Result<Name, Refusal> {
+            match payload.and_then(text_of) {
+                Some(text) => self.lowering.name_of(index, text, who.span),
+                None => self.not_literal(index, who.span, form),
+            }
+        };
+        Ok(match form {
+            "CallerPerson" => Who::Caller(CallerKind::Person),
+            "CallerAgent" => Who::Caller(CallerKind::AgentForPerson),
+            "CallerApp" => Who::Caller(CallerKind::App),
+            "CallerPlatform" => Who::Caller(CallerKind::Platform),
+            "CallerAnonymous" => Who::Caller(CallerKind::Anonymous),
+            "InGroup" => Who::Group(GroupRef(named()?)),
+            "HasRole" => Who::Role(RoleRef(named()?)),
+            "ImportedApp" => Who::ImportedApp(named()?),
+            _ => return self.not_literal(index, who.span, form),
+        })
+    }
+
+    fn read_what(&self, index: usize, what: &'a Expr<'a>) -> Result<(What, Name), Refusal> {
+        let Some((form, Some(payload))) = constructor_of(what) else {
+            return self.not_literal(index, what.span, "what");
+        };
+        let record = self.literal_name(index, payload, "record")?;
+        let owner = self.record_module(&record).unwrap_or(index);
+        match form {
+            "MovesOf" => {
+                let moves = self.literal_field(index, payload, "moves")?;
+                let Some(texts) = texts_of(moves) else {
+                    return self.not_literal(index, moves.span, form);
+                };
+                let mut actions = Vec::new();
+                for text in texts {
+                    actions.push(ActionRef(self.move_named(index, text, moves.span)?));
+                }
+                Ok((What::Moves { record: RecordRef(record.clone()), actions }, record))
+            }
+            "ReadsOf" => {
+                let reads = self.literal_field(index, payload, "fields")?;
+                let fields = match constructor_of(reads) {
+                    Some(("AllFields", None)) => ReadFields::All,
+                    Some(("OnlyFields", Some(names))) => {
+                        let Some(texts) = texts_of(names) else {
+                            return self.not_literal(index, names.span, form);
+                        };
+                        let mut only = Vec::new();
+                        for text in texts {
+                            only.push(self.lowering.wire(owner, text, names.span)?);
+                        }
+                        ReadFields::Only(only)
+                    }
+                    _ => return self.not_literal(index, reads.span, form),
+                };
+                Ok((What::Reads { record: RecordRef(record.clone()), fields }, record))
+            }
+            _ => self.not_literal(index, what.span, form),
+        }
+    }
+
+    fn read_limits(&self, index: usize) -> Result<Vec<BundleLimit>, Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(Vec::new());
+        };
+        let Some(limits) = value_of(module, "limits") else {
+            return Ok(Vec::new());
+        };
+        let Some(items) = list_items(limits) else {
+            return self.not_literal(index, limits.span, "limits");
+        };
+        let mut made = Vec::new();
+        for item in items {
+            let Some((form, Some(payload))) = constructor_of(item) else {
+                return self.not_literal(index, item.span, "limits");
+            };
+            let count = |label: &str| -> Result<u64, Refusal> {
+                self.literal_count(index, self.literal_field(index, payload, label)?)
+            };
+            made.push(match form {
+                "ModuleFuelLimit" => BundleLimit::ModuleFuel {
+                    module: self.literal_name(index, payload, "mod")?,
+                    fuel: Count(count("fuel")?),
+                },
+                "ModuleMemoryLimit" => BundleLimit::ModuleMemory {
+                    module: self.literal_name(index, payload, "mod")?,
+                    memory: Bytes(count("bytes")?),
+                },
+                "ModuleCallsLimit" => BundleLimit::ModuleCalls {
+                    module: self.literal_name(index, payload, "mod")?,
+                    calls: Count(count("calls")?),
+                },
+                "ChainBoundLimit" => BundleLimit::ChainBound { follow_ons: Count(self.literal_count(index, payload)?) },
+                "BlobSizeLimit" => BundleLimit::BlobSize {
+                    record: self.literal_name(index, payload, "record")?,
+                    field: self.literal_name(index, payload, "field")?,
+                    size: Bytes(count("bytes")?),
+                },
+                _ => return self.not_literal(index, item.span, form),
+            });
+        }
+        Ok(made)
+    }
+
+    fn read_templates(&self, index: usize) -> Result<Vec<TemplateUse>, Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(Vec::new());
+        };
+        let Some(templates) = value_of(module, "templates") else {
+            return Ok(Vec::new());
+        };
+        let Some(items) = list_items(templates) else {
+            return self.not_literal(index, templates.span, "templates");
+        };
+        let mut made = Vec::new();
+        for item in items {
+            made.push(TemplateUse {
+                prefix: self.literal_name(index, item, "prefix")?,
+                hash: self.literal_hash(index, item, "hash")?,
+            });
+        }
+        Ok(made)
+    }
+}
