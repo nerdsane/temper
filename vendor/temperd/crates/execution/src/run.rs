@@ -102,7 +102,8 @@ pub fn fire<A: Actor>(
             payload: row.payload,
         };
         let done = match instance.on_timer(&mut ctx, timer).await {
-            Ok(()) | Err(_) => ctx.fired(&firing).and_then(|()| ctx.note_change()),
+            Ok(()) => ctx.fired(&firing).and_then(|()| ctx.note_change()),
+            Err(error) => Err(error),
         };
         match done {
             Ok(()) => Ok((instance, ctx, vec![])),
