@@ -1,0 +1,61 @@
+# What must become of each question: what cvc5 answers, what the checker makes of its proof, and the
+# verdict once a search has found no run. A question in the directory and not here, or the other way
+# round, stops the run. An agent line names a proof in agent/, and the lemmas it cites, proved above it.
+# A refused line names a proof in refused/, the question it tries to prove and why the checker refuses
+# it. A question there that is read at all has a model, so accepting any of these would be wrong.
+#
+# question                            cvc5    checker  kind     reach          assumes          verdict
+counter_stays_in_bound                unsat   accepts  safety   one-actor      only-the-kernel  proven
+status_machine                        unsat   accepts  safety   one-actor      only-the-kernel  proven
+grant_budget_never_negative           unsat   accepts  safety   one-actor      only-the-kernel  proven
+position_never_goes_back              unsat   accepts  safety   one-actor      only-the-kernel  proven
+next_record_is_one_expression         unsat   accepts  safety   one-actor      only-the-kernel  proven
+record_as_a_value                     unsat   accepts  safety   one-actor      only-the-kernel  proven
+lease_payload                         unsat   accepts  safety   one-actor      only-the-kernel  proven
+one_state_read_twice                  unsat   accepts  safety   one-actor      only-the-kernel  proven
+distinct_slots                        unsat   accepts  safety   one-actor      only-the-kernel  proven
+claim_holder_is_exclusive             unsat   accepts  safety   under-a-claim  only-the-kernel  proven
+members_as_a_map                      unsat   accepts  safety   one-actor      only-the-kernel  proven
+unique_owner_over_a_map               unsat   accepts  safety   uncovered      only-the-kernel  proven
+unique_owner_any_number_of_records    unsat   accepts  safety   uncovered      only-the-kernel  proven
+child_points_at_live_parent           unsat   accepts  safety   uncovered      only-the-kernel  proven
+someone_is_still_owner                unsat   accepts  safety   uncovered      only-the-kernel  proven
+timer_rank_goes_down                  unsat   accepts  liveness one-actor      only-the-kernel  proven
+approval_waits_for_a_person           unsat   accepts  liveness one-actor      someone-acts     rejected:not-yet-proven
+induction_does_not_go_through         sat     none     safety   one-actor      only-the-kernel  runtime-enforced
+cross_record_with_no_cover            sat     none     safety   uncovered      only-the-kernel  rejected:needs-coordination
+claim_holder_with_no_proof            sat     none     safety   under-a-claim  only-the-kernel  rejected:not-yet-proven
+descending_forever_says_unknown       unknown none     liveness one-actor      only-the-kernel  rejected:not-yet-proven
+budget_runs_out                       budget  none     liveness one-actor      only-the-kernel  rejected:not-yet-proven
+uses_a_real_number                    unsat   none     liveness one-actor      only-the-kernel  rejected:not-yet-proven
+budget_with_multiplication            unsat   not-yet  safety   one-actor      only-the-kernel  runtime-enforced
+agent no_number_is_both
+agent cites_a_lemma no_number_is_both
+agent every_row_no_solver_reaches
+refused supposes_all_it_needs                         two_choices         NoRefutation
+refused names_a_closed_scopes_step                    two_choices         UnknownStep
+refused assumes_what_is_no_fact                       two_choices         AssumptionNotInQuestion
+refused states_what_the_rule_does_not_give            two_choices         ConclusionDiffers
+refused equality_under_a_binder_rests_on_an_assumption one_value_of_many  SideConditionFails
+refused instantiating_would_capture                   each_has_a_partner  Term
+refused names_are_no_values                           two_choices         SideConditionFails
+refused renaming_to_a_bound_variable                  two_choices         SideConditionFails
+refused a_real_number                                 two_choices         Unsupported
+refused a_number_too_large                            two_choices         NumberTooLarge
+refused a_witness_of_an_open_formula                  two_choices         Term
+refused a_term_with_no_sort                           two_choices         Term
+refused a_lemma_nobody_proved                         two_choices         LemmaNotHeld
+refused proves_another_question                       two_choices         ObligationDiffers
+refused says_nothing                                  two_choices         NoRefutation
+refused discharges_with_no_scope_open                 two_choices         NoScopeOpen
+refused one_name_twice                                two_choices         RepeatedName
+refused a_chain_that_does_not_join                    two_choices         SideConditionFails
+refused a_scope_process_with_nothing_to_process       two_choices         SideConditionFails
+refused a_polarity_that_is_no_polarity                two_choices         ArgumentsDoNotFit
+refused a_rule_no_table_has                           two_choices         UnknownRule
+refused resolving_with_the_pivot_on_the_wrong_side    two_choices         SideConditionFails
+refused too_deep                                      two_choices         Limit
+refused a_term_shared_with_itself                     two_choices         Term
+refused holds_a_skolem_anyway                         holds_a_skolem      Unsupported
+refused declares_a_reserved_word_anyway               declares_a_reserved_word ReservedName
+refused defines_a_function_anyway                     defines_a_function  Unsupported

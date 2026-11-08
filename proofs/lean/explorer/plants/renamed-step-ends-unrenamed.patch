@@ -1,0 +1,11 @@
+wrong: a renamed step need not end in the renamed state: the app may single out a record
+must-break: renamed_reaches canonical_form_is_reached
+--- a/Explorer/Symmetry.lean
++++ b/Explorer/Symmetry.lean
+@@ -43,5 +43,5 @@
+   /-- A renamed step is a step: the app can't treat one record of a type differently from another. -/
+   renamed_step : ∀ names before move after, Step sys before move after →
+-    Step sys (rename names before) (renameMove names move) (rename names after)
++    Step sys (rename names before) (renameMove names move) after
+   /-- The rule can't tell renamed states apart. It may compare records, not single one out. -/
+   rule_ignores_renaming : ∀ names state, bad (rename names state) = bad state

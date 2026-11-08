@@ -1,0 +1,200 @@
+# The explorer's search and its shortcuts, in Lean
+
+SPEC C-12 and decision 50: Lean proves the search and its shortcuts for any step function, and Verus proves the Rust does that search. This directory is the Lean half.
+
+It proves things about a model of the search. It says nothing yet about the Rust explorer, and nothing here runs at install.
+
+## What's proven
+
+`Explorer/System.lean` says what the explorer is given: a `System` with initial states, the moves to try in a state, and a step that can be **any function**. Nothing in these proofs looks inside it. The rule is any function from one state to a yes or no, `bad`.
+
+**The search** (`Search.lean`, `Coverage.lean`, `Finds.lean`), for any step function and any rule:
+
+| Theorem | What it says |
+|---|---|
+| `search_report_is_true` | The states stored are exactly those within the depth reached, each once, each with a real run to it, and each way of ending claims only what is so. A budget ending is right about the budget it names. The rest of this table follows from it, apart from the budgets. |
+| `every_reported_violation_is_a_real_run` | A reported violation starts at an initial state, replays through the step, and is a shortest one. |
+| `every_stored_state_has_a_real_run` | Every state the report holds comes with a run that replays to it. |
+| `search_finds_a_violation_within_its_bounds` | A violation within the depth bound is found, if both budgets have room for the states up to it. |
+| `search_visits_every_state_within_its_bounds` | Under the same bounds, with no violation stopping it early, every state within the depth is visited. |
+| `search_decides_a_finite_system` | If the reachable states fit in a list, the depth bound is at least its length and both budgets have room for it, it reports a violation exactly when one is reachable, and ends exhausted exactly when none is. |
+| `search_keeps_to_budget` | It claims no more states than its budget. Level 0 is always checked, even if the initial states alone are over it. |
+| `search_keeps_to_bytes_budget` | Past level 0, it claims no level that took the store to the bytes budget. |
+
+A search can't stop at a silent cap: stopping short has its own ending, and that ending has to be right about the budget it names. For `maxStates`, the next level has something new and takes the total over. For `bytesPerState`, which can run out with `maxStates` to spare, the store counts at least that much per state with the next level in.
+
+**What admission runs** (`RealRun.lean`). `explore` is the search over canonical states, and for a violation, the real run with the renamings undone, then replayed. The Rust's `explore_app` runs every safety rule this way.
+
+| Theorem | Assumes | What it says |
+|---|---|---|
+| `every_violation_explore_reports_is_a_real_run` | **Nothing** | A reported violation starts at an initial state of the real system, replays through the real step, and breaks the rule. The replay is inside `explore`, so this holds whatever `canon` and the renamings do. |
+| `a_run_that_does_not_stand_is_a_defect` | **Nothing** | A run that doesn't replay ends in a checker defect, never in a report. |
+| `undoRenamings_replays`, `brokenRun_stands` | The renamings are right | Undoing the renamings gives real moves, one for one, that replay. |
+| `explore_report_is_true` | The renamings are right | The report is true of the real system: depth is exact, what's stored is exactly the canonical forms of the real states within that depth, a violation is a real run, and a clean ending is clean. |
+| `explore_has_no_defect` | The renamings are right | So a real violation is never refused as a defect. |
+| `explore_finds_a_violation_within_its_bounds` | The renamings are right | A real violation within the bounds is found, and printed as a real run. |
+
+**The shortcuts**, each for any step function that meets the assumptions below:
+
+| Shortcut | Theorems | What happens to depth |
+|---|---|---|
+| State hashing (`Hashing.lean`) | `hashTable_is_lawful`: a table comparing whole encodings is a lawful store for any hash, collisions included, so all of the above holds of it. | Nothing changes. |
+| Renamed records as one state (`Symmetry.lean`) | `search_up_to_renaming_is_true`, `search_up_to_renaming_finds_a_violation`: no violation lost and none made up, and what is stored is exactly the canonical forms of the real states. | Exact: `count` moves are `count` moves. |
+| One order of independent moves (`OneOrder.lean`) | `one_order_keeps_a_violation`, `one_order_finds_a_violation`, `search_trying_one_order_is_true`, `one_order_exhausted_means_clean`: no violation lost and none made up. | **It changes.** See below. |
+| S-VERIFY-04's rule about records (`Footprints.lean`) | `independent_of_may_try_one_order`: moves that "neither write nor read each other's records nor both write records that one rule reads" are independent, for a step that keeps to its records. | |
+| All three at once (`AllTogether.lean`) | `all_shortcuts_find_a_violation`, `all_shortcuts_report_truly`, `all_shortcuts_report_real_runs`. **Narrower than the three alone.** See below. | As for one order. |
+
+### The "never enabled" line
+
+The line is per action, as the Rust prints it through `action_of`. `actions` is the list it picks from, and `actionOf` says which action a move belongs to.
+
+| Mode | Theorem | What it says |
+|---|---|---|
+| No shortcut | `never_enabled_is_exact` | Exact within the depth reached. |
+| Renaming, which is what admission runs | `never_enabled_is_exact_up_to_renaming`, `explore_never_enabled_is_exact` | Exact about the real system within the depth reached, if a renamed move stays the same action. |
+| One order | `one_order_never_enabled_is_exact_when_exhausted` | Exact about the real system at any depth, when the search ended exhausted. |
+| One order, stopped at a bound | `one_order_never_enabled_is_true` | One-sided. An action on the list is never enabled within `count` real moves, once `count * (maxRank + 1)` is within the depth reached. An action off the list is enabled by a real run within that depth, which may be further than `count`. |
+| All three | `all_shortcuts_never_enabled_is_exact_when_exhausted`, `all_shortcuts_never_enabled_is_true` | As for one order. Renaming has to be harmless on the real system here, not only the reduced one. |
+
+Under one order the line must read every move at each stored state, deferred ones too. `one_order_keeps_what_can_run` is why that loses nothing: what a real run can enable, a stored state enables.
+
+Per move, the line would be false. `Examples.move_by_move_line_would_be_false_under_renaming` has every assumption of renaming met and a search that ends exhausted, and it would print a move as never enabled that runs in an initial state. "Branches never taken" isn't modelled.
+
+### Trying one order does not keep depth
+
+Decision 50 asks that the shortcuts lose no violation. Trying one order loses none in the end, but it doesn't keep "within its bounds" as it stands, and no proof could. A deferred move runs later, so a violation `count` moves away can be further than that in the reduced search.
+
+`Examples.one_order_moves_a_violation_deeper` shows it with every assumption met: a violation two moves away is found by a full search to depth 2, missed by a reduced search to depth 2, and found by a reduced search to depth 3.
+
+What is true, and proven:
+
+- A reduced search that ends **exhausted** means no violation at any depth.
+- A reduced search to depth `count * (maxRank + 1)` covers `count` real moves. `maxRank` is the bound on how long a move can be put off. `Examples.one_order_moves_a_violation_one_level_deeper` shows less isn't enough at `count` 1 and `maxRank` 1, and nothing here says less isn't enough at every `count` and `maxRank`.
+- With this shortcut on, "explored to depth N" means N moves of the reduced search, not N real moves. A report has to say so to keep S-VERIFY-04's coverage claim exactly true.
+
+### All three at once is narrower than the three alone
+
+The all-shortcuts theorems need renaming to stay harmless once only the tried moves run. So at any state a renaming fixes, such as a blank start, a move and its renamed twin must be tried together (`twins_are_tried_together`).
+
+That rules out a real case. `one` before `two` on two records of a type from a blank start is allowed by S-VERIFY-04's rule about records, and on the instance S-VERIFY-04 requires, yet it meets no all-shortcuts theorem (`Examples.one_before_two_meets_no_all_shortcuts_theorem`).
+
+The restriction can't simply be dropped. `Examples.shortcuts_safe_alone_lose_a_violation_together` has a system that meets `RenamingsAreHarmless` and `SafeToDefer` separately. Each shortcut alone finds the violation, and with both on the search ends clean and exhausted, though one real move breaks the rule.
+
+S-VERIFY-04's text has no clause ruling this out. Nothing is lost today, since that shortcut isn't built, but it needs the lead before it is.
+
+## What's assumed
+
+**Trusted:**
+
+- Lean 4.34.0's kernel and its three standard axioms (`propext`, `Classical.choice`, `Quot.sound`). `AXIOMS.txt` keeps `#print axioms` for each main theorem. There is no `sorry`, no axiom of our own and no compiled evaluation (`native_decide`).
+- That the statements say what SPEC means. The kernel checks each proof, not whether `search` and `explore` are the search we mean or `Report.IsTrue` is the claim we mean, so a person has to read those.
+
+**About the search, always:**
+
+- `moves` is the whole of what gets searched. Every bound on inputs and on the number of records is a bound on that list, so a theorem says nothing about a move it leaves out. "Found if it exists" means in this finite instance, never in the app at every size.
+- The step is a function: one state and one move give one outcome or a refusal.
+- The rule looks at one state, so this is safety only. Each theorem takes one rule at a time, and S-VERIFY-04's clause about what "one rule reads" has to hold for each rule searched.
+- The store is lawful: it holds exactly what was put in it (`Store.Lawful`).
+- What the store counts for the bytes budget (`Store.bytes`) can be any function, and no proof looks inside it. Where a theorem needs the search not to stop for bytes, it assumes `Store.RoomForBytes`: with any of the states stored, the count stays under the budget.
+
+**For a hash table:** the encoding is one-to-one. Nothing is assumed about the hash.
+
+**For renamed records** (`RenamingsAreHarmless`):
+
+- A renamed initial state is an initial state.
+- A renamed step is a step, so the app can't treat one record of a type differently from another.
+- The rule gives the same answer on renamed states. It may compare records, and can't single one out.
+- The canonical form is a renaming of the state, and renamed states share one canonical form.
+
+**For the real run** (`RenamingsUndo`):
+
+- `undo` undoes a renaming, both ways round, and `andThen` is one renaming after another. The Rust's `inverse` and `then` must be that.
+- The canonical form comes from a renaming on the list the search tries.
+
+**For the "never enabled" line under renaming:** a renamed move is a move of the same action. The Rust's `action_of` and `rename_move` must keep to that.
+
+**For one order** (`SafeToDefer`):
+
+- A run of deferred moves stays independent of every move tried.
+- If anything can run, something tried can run.
+- A move can't be put off for ever: every step taken while something runnable is deferred lowers a `rank`, which stays at or below `maxRank`.
+
+**To get independence from S-VERIFY-04's rule** (`KeepsToFootprint`, `RuleReads`):
+
+- A move changes only the records it declares it writes.
+- Whether it can run, and what it writes, depend only on the records it declares it reads.
+- The rule depends only on the records it declares it reads.
+- A record is any part of the state a move can touch. A queue, counter or log position two moves both write is a shared record, so those two aren't independent.
+
+**To use one order and renaming together:** the choice of what to defer ignores renaming (`harmless_trying_only`), which is what makes this narrower than the three alone.
+
+So that these aren't vacuous, `Examples.lean` meets them on a small system: the store and both budgets, renaming and undoing it, one order, all at once, and S-VERIFY-04's rule on the same records written as a map, through to a whole `SafeToDefer` (`records_safe_to_defer`). There the shortcuts take a search from 8 stored states to 6 with renaming, 5 with one order and 4 with both. `Counterexamples.lean` shows what dropping one does:
+
+| Without | What goes wrong | Theorem |
+|---|---|---|
+| Comparing whole states | A violation is lost to a hash collision | `fingerprints_can_lose_a_violation` |
+| A rule that ignores renaming | A violation is lost | `rule_that_singles_out_a_record_loses_a_violation` |
+| A step that ignores renaming | A violation is **made up** | `step_that_singles_out_a_record_makes_up_a_violation` |
+| Undoing the renamings | The printed run doesn't replay | `stored_trail_does_not_replay` |
+| Undoing them correctly | A real violation is refused as a defect, and never printed wrong | `wrong_undoing_is_refused_as_a_defect` |
+| A line per action | A line that isn't so | `move_by_move_line_would_be_false_under_renaming` |
+| Room for bytes | The search ends out of budget with a violation it never reached | `bytes_budget_can_hide_a_violation` |
+| "nor both write records that one rule reads" | A violation is lost | `both_writing_what_the_rule_reads_loses_a_violation` |
+| "neither write nor read each other's records" | A violation is lost | `reading_what_the_other_writes_loses_a_violation` |
+| A limit on deferring | A violation is lost | `deferring_for_ever_loses_a_violation` |
+| Deferring that ignores renaming | A violation is lost, though each shortcut is safe alone | `shortcuts_safe_alone_lose_a_violation_together` |
+
+## How it lines up with the Rust
+
+This is from reading the explorer's Rust as it stood on 8 November, before it reached main. It's what Verus has to prove, and nothing here checks it.
+
+| Lean | Rust |
+|---|---|
+| `search`, `searchLevels` | `Walk::run_levels` |
+| `keepNew`, `nextLevel` | `Walk::next_level`, `StateStore::insert` |
+| `budgetRunOut` | The check on `Inserted::New` in `next_level`, then the bytes check in `run_levels` |
+| `Bounds` | `SearchLimits` |
+| `Ending`, `BudgetKind`, `Defect` | `Ending`, `BudgetKind`, `Defect` |
+| `Store.bytes` | `Walk::stored_bytes` |
+| `System.canonically` | `Walk::canonicalize` |
+| `undoRenamings`, `brokenRun` | `Walk::real_run`, `Walk::broken_run` |
+| `explore` | `search` with `Shortcut::Renaming`, and with `noRenaming` for `Shortcut::None` |
+| `replay` | `replay` |
+| `Report.neverEnabled` | `never_enabled`, from `enabled` and `note_coverage` |
+
+Three places differ on purpose. The Rust stops at the first new state over `maxStates`, and Lean counts the whole level, which `budgetRunOut`'s comment says gives the same ending. The Rust's counts saturate at `u64`, and Lean's don't. The Rust names some defects Lean's store can't have: see below.
+
+## What's not done
+
+- **The Rust.** Nothing connects this model to the Rust explorer. Verus proving that the Rust does this search (C-12) is a separate piece of work, and until then this says nothing about the code that runs. That includes `real_run`: `undoRenamings` is a model of it, and a bug in the Rust's own would still turn a real violation into a defect.
+- **The assumptions, on the real step.** Nothing here shows that v2's real step, rules or `tried` meet them. `SafeToDefer`, `RenamingsAreHarmless` and `KeepsToFootprint` also speak of every value of `State`, unreachable ones included. They can be met, but a real step could fail one on a state no run reaches, even where the search is fine. Until they're shown, decision 50's rule stands: the shortcuts count only once proven, and the gate cross-checks them.
+- **The gate.** `checks/` doesn't run `check.sh`, because adding it needs Sesh's approval. C-12's ledger row stays not met (decision 52).
+- **Liveness.** Counterexamples to liveness rules and the one fairness predicate aren't modelled.
+- **Branches never taken.** The step is opaque here, so there's nothing to say about branches.
+- **A whole app.** This is one search for one rule. Sharing an app's state budget between its rules, and the app's own "never enabled" line, which lists what every rule's search lists, aren't modelled.
+- **Stores that fail.** The Lean store can't fail, so `StateDoesNotDecode` and `StoreFull` aren't here, and `StateNotStored` is only the start of a run.
+- **Many workers.** Only the sequential search is modelled, as S-VERIFY-04's core is. The shell that merges many searches isn't.
+- **A search that chooses as it goes.** `tried` is a fixed function of the state, so a search deciding what to defer from what it has already seen isn't directly covered.
+- **What it prints.** The report's text, the bounds it lists and its counts, `generated`, `stored_bytes` and the bytes per state it works out, aren't modelled. `Report.IsTrue` takes the bounds from outside the report.
+- **Cost.** There's no claim about speed or memory. Since `Store.bytes` can be any function, the bytes budget is proven to stop the search when that count says so, and nothing is said about what a real store costs.
+- **The other references.** Decision 53's comparisons with Stateright and TLC, and decision 54's use of Lean as a reference, aren't here.
+
+## Planted bugs
+
+Each patch in `plants/` is a wrong version of a rule or a dropped case. Its first lines say what it gets wrong and which theorems must break. S-VERIFY-04's own plant, a silent cap while the report prints the bound it meant to reach, is `silent-cap.patch`.
+
+`plants/run.sh` applies each to a throwaway copy. A plant counts as caught only if the build fails with an error inside one of the theorems it names: a parse error or a missing name catches nothing. `plants/RESULTS.txt` keeps the last run, and all 45 are caught.
+
+A broken build shows a proof depends on what the plant changed. It doesn't by itself show the changed claim is false. `Counterexamples.lean` shows that for the assumptions, in the table above.
+
+## Checking it
+
+`lake` and `lean` 4.34.0 must be on PATH (`lean-toolchain` pins the version; `elan toolchain install leanprover/lean4:v4.34.0` installs it). Then:
+
+```
+./check.sh
+```
+
+It builds from nothing with warnings as errors, looks for anything in the source that could hide a claim from the kernel, compares `#print axioms` with `AXIOMS.txt`, and runs every plant. It takes under a minute. `./check.sh --update` rewrites the kept outputs.
+
+Build output goes to the repository's `target/lean-explorer`, which git already ignores.

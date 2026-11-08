@@ -1,0 +1,11 @@
+wrong: a move may be put off for ever
+must-break: one_order_keeps_a_violation_counting one_order_keeps_what_can_run_counting
+--- a/Explorer/OneOrder.lean
++++ b/Explorer/OneOrder.lean
+@@ -71,5 +71,5 @@
+   deferringEnds : ∀ state other next move after, tried state other = true →
+     Step sys state other next → tried state move = false → Step sys state move after →
+-    rank next < rank state
++    rank next ≤ rank state
+   /-- How far a move can be put off. -/
+   rankBounded : ∀ state, rank state ≤ maxRank

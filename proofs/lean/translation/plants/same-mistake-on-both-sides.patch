@@ -1,0 +1,22 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -34,7 +34,7 @@
+   | _, .plus a b => (a.eval view : Int) + b.eval view
+   | _, .minus a b => (a.eval view : Int) - b.eval view
+   | _, .and a b => (a.eval view : Bool) && b.eval view
+-  | _, .or a b => (a.eval view : Bool) || b.eval view
++  | _, .or a b => (a.eval view : Bool) && b.eval view
+   | _, .not a => !(a.eval view : Bool)
+   | _, .ifThenElse condition a b =>
+     if (condition.eval view : Bool) then a.eval view else b.eval view
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -27,7 +27,7 @@
+   | _, .plus a b => .add (a.toTerm reads) (b.toTerm reads)
+   | _, .minus a b => .sub (a.toTerm reads) (b.toTerm reads)
+   | _, .and a b => .conj (a.toTerm reads) (b.toTerm reads)
+-  | _, .or a b => .disj (a.toTerm reads) (b.toTerm reads)
++  | _, .or a b => .conj (a.toTerm reads) (b.toTerm reads)
+   | _, .not a => .neg (a.toTerm reads)
+   | _, .ifThenElse condition a b =>
+     .ite (condition.toTerm reads) (a.toTerm reads) (b.toTerm reads)
