@@ -452,10 +452,12 @@ impl Terms {
 
     /// The arguments of `term` if it is this operator.
     pub fn op_args(&self, term: TermId, op: Op) -> Result<Option<&[TermId]>, TermError> {
-        Ok(match self.node(term)? {
-            Node::Op { op: found, args } if *found == op => Some(args.as_slice()),
-            _ => None,
-        })
+        if let Node::Op { op: found, args } = self.node(term)?
+            && *found == op
+        {
+            return Ok(Some(args.as_slice()));
+        }
+        Ok(None)
     }
 
     /// The two sides of `term` if it is an equality.
@@ -568,25 +570,27 @@ impl Terms {
             }
             (Op::Add | Op::Mul, [_, ..]) | (Op::Neg, [_]) | (Op::Sub, [_, _]) => fits(all(INT)?, INT),
             (Op::Lt | Op::Le | Op::Gt | Op::Ge, [_, _]) => fits(all(INT)?, BOOL),
-            (Op::Select, [array, index]) => match self.sort_node(self.sort_of(*array)?)? {
-                SortNode::Array {
+            (Op::Select, [array, index]) => {
+                let SortNode::Array {
                     index: index_sort,
                     element,
-                } => fits(self.sort_of(*index)? == *index_sort, *element),
-                _ => Err(TermError::IllSorted),
-            },
+                } = self.sort_node(self.sort_of(*array)?)?
+                else {
+                    return Err(TermError::IllSorted);
+                };
+                fits(self.sort_of(*index)? == *index_sort, *element)
+            }
             (Op::Store, [array, index, value]) => {
                 let sort = self.sort_of(*array)?;
-                match self.sort_node(sort)? {
-                    SortNode::Array {
-                        index: index_sort,
-                        element,
-                    } => {
-                        let ok = self.sort_of(*index)? == *index_sort && self.sort_of(*value)? == *element;
-                        fits(ok, sort)
-                    }
-                    _ => Err(TermError::IllSorted),
-                }
+                let SortNode::Array {
+                    index: index_sort,
+                    element,
+                } = self.sort_node(sort)?
+                else {
+                    return Err(TermError::IllSorted);
+                };
+                let ok = self.sort_of(*index)? == *index_sort && self.sort_of(*value)? == *element;
+                fits(ok, sort)
             }
             _ => Err(TermError::IllSorted),
         }
@@ -663,7 +667,8 @@ impl Terms {
             .copied()
             .filter(|free| !distinct.contains(free))
             .collect();
-        let nodes = self.nodes_over(&[body])?.saturating_add(vars.len() as u64);
+        let bound = u64::try_from(vars.len()).unwrap_or(u64::MAX);
+        let nodes = self.nodes_over(&[body])?.saturating_add(bound);
         let node = Node::Quantified { quantifier, vars, body };
         Ok(self.intern(node, BOOL, free, nodes))
     }
@@ -681,17 +686,16 @@ impl Terms {
         if !self.free_vars(of)?.is_empty() {
             return Err(TermError::WitnessOfOpenFormula);
         }
-        let sort = match self.node(of)? {
-            Node::Quantified {
-                quantifier: Quantifier::Forall,
-                vars,
-                ..
-            } => {
-                let var = vars.get(index).ok_or(TermError::BadBinder)?;
-                self.sort_of(*var)?
-            }
-            _ => return Err(TermError::BadBinder),
+        let Node::Quantified {
+            quantifier: Quantifier::Forall,
+            vars,
+            ..
+        } = self.node(of)?
+        else {
+            return Err(TermError::BadBinder);
         };
+        let var = vars.get(index).ok_or(TermError::BadBinder)?;
+        let sort = self.sort_of(*var)?;
         // A witness stands for one value, and no walk goes on into what it witnesses.
         Ok(self.intern(Node::Witness { of, index }, sort, Vec::new(), 1))
     }
