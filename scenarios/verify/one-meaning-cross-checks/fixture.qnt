@@ -58,6 +58,98 @@ module counter_record {
 
   val items_stay_short: bool = rule(every(counter_record_rows, counter => counter.items.length() <= 2), "A counter holds two items at most.")
   // temper:generated begin
+  type Do =
+    | DoCreate(CreateIn)
+    | DoIncrement(ByIn)
+    | DoDecrement(ByIn)
+    | DoToggle(NoInput)
+    | DoPush(PushIn)
+    | DoClose(NoInput)
+    | DoReset(NoInput)
+  var counter_record_rows: CounterId -> Row
+  var counter_record_out: List[Follow[Do, Msg, Ask]]
+  action counter_record_init: bool = all {
+    counter_record_rows' = Map(),
+    counter_record_out' = [],
+  }
+  action counter_record_keep: bool = all {
+    counter_record_rows' = counter_record_rows,
+    counter_record_out' = [],
+  }
+  action do_create(id: CounterId, i: CreateIn, c: Ctx): bool = {
+    all {
+      not(counter_record_rows.keys().contains(id)),
+      create_guard(i, c),
+      counter_record_rows' = counter_record_rows.put(id, create_apply(i, c).next),
+      counter_record_out' = create_apply(i, c).follow,
+    }
+  }
+  action do_increment(id: CounterId, i: ByIn, c: Ctx): bool = {
+    all {
+      counter_record_rows.keys().contains(id),
+      Set(Open).contains(counter_record_rows.get(id).phase),
+      increment_guard(counter_record_rows.get(id), i, c),
+      counter_record_rows' = counter_record_rows.put(id, increment_apply(counter_record_rows.get(id), i, c).next),
+      counter_record_out' = increment_apply(counter_record_rows.get(id), i, c).follow,
+    }
+  }
+  action do_decrement(id: CounterId, i: ByIn, c: Ctx): bool = {
+    all {
+      counter_record_rows.keys().contains(id),
+      Set(Open).contains(counter_record_rows.get(id).phase),
+      decrement_guard(counter_record_rows.get(id), i, c),
+      counter_record_rows' = counter_record_rows.put(id, decrement_apply(counter_record_rows.get(id), i, c).next),
+      counter_record_out' = decrement_apply(counter_record_rows.get(id), i, c).follow,
+    }
+  }
+  action do_toggle(id: CounterId, i: NoInput, c: Ctx): bool = {
+    all {
+      counter_record_rows.keys().contains(id),
+      Set(Open).contains(counter_record_rows.get(id).phase),
+      toggle_guard(counter_record_rows.get(id), i, c),
+      counter_record_rows' = counter_record_rows.put(id, toggle_apply(counter_record_rows.get(id), i, c).next),
+      counter_record_out' = toggle_apply(counter_record_rows.get(id), i, c).follow,
+    }
+  }
+  action do_push(id: CounterId, i: PushIn, c: Ctx): bool = {
+    all {
+      counter_record_rows.keys().contains(id),
+      Set(Open).contains(counter_record_rows.get(id).phase),
+      push_guard(counter_record_rows.get(id), i, c),
+      counter_record_rows' = counter_record_rows.put(id, push_apply(counter_record_rows.get(id), i, c).next),
+      counter_record_out' = push_apply(counter_record_rows.get(id), i, c).follow,
+    }
+  }
+  action do_close(id: CounterId, i: NoInput, c: Ctx): bool = {
+    all {
+      counter_record_rows.keys().contains(id),
+      Set(Open).contains(counter_record_rows.get(id).phase),
+      close_guard(counter_record_rows.get(id), i, c),
+      counter_record_rows' = counter_record_rows.put(id, close_apply(counter_record_rows.get(id), i, c).next),
+      counter_record_out' = close_apply(counter_record_rows.get(id), i, c).follow,
+    }
+  }
+  action do_reset(id: CounterId, i: NoInput, c: Ctx): bool = {
+    all {
+      counter_record_rows.keys().contains(id),
+      Set(Closed).contains(counter_record_rows.get(id).phase),
+      reset_guard(counter_record_rows.get(id), i, c),
+      counter_record_rows' = counter_record_rows.put(id, reset_apply(counter_record_rows.get(id), i, c).next),
+      counter_record_out' = reset_apply(counter_record_rows.get(id), i, c).follow,
+    }
+  }
+  action counter_record_step(c: Ctx): bool = {
+    nondet id = oneOf(wrapper_ids)
+    any {
+      { nondet k_start = oneOf(Set(0, 1)) do_create(id, { start: k_start, }, c) },
+      { nondet k_by = oneOf(Set(0, 1)) do_increment(id, { by: k_by, }, c) },
+      { nondet k_by = oneOf(Set(0, 1)) do_decrement(id, { by: k_by, }, c) },
+      { do_toggle(id, Nothing, c) },
+      { nondet k_item = oneOf(Set(0, 1)) do_push(id, { item: k_item, }, c) },
+      { do_close(id, Nothing, c) },
+      { do_reset(id, Nothing, c) },
+    }
+  }
   // temper:generated end
 }
 
@@ -69,5 +161,22 @@ module fixture {
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Counter", moves: ["create", "increment", "decrement", "toggle", "push", "close", "reset"] }), when: Always },
   ]
   // temper:generated begin
+  var now: Time
+  action init: bool = all {
+    now' = wrapper_start,
+    counter_record::counter_record_init,
+  }
+  action step: bool = {
+    nondet principal = oneOf(wrapper_people)
+    val c: Ctx = { now: now, principal: principal, cause: ByRequest }
+    all {
+      now' = after(now, seconds(1)),
+      any {
+        all {
+          counter_record::counter_record_step(c),
+        },
+      },
+    }
+  }
   // temper:generated end
 }
