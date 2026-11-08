@@ -8,7 +8,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::limits::{DepthLeft, RECURSION};
-use temper_quint_parser::{Location, Span, Type, TypeKind};
+use temper_quint_parser::{Expr, Location, Span, Type, TypeKind};
 
 use crate::forms::{annotated, moves_of, parent_of, record_of};
 use crate::program::{Indexed, Program, TypeDeclared};
@@ -196,8 +196,21 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
     same.push_str("_rows");
     write_table_action(table, "_keep", &same, out);
 
+    let part = RecordPart {
+        module,
+        id_type: &id_type,
+        status,
+        children: &children,
+    };
     for (one, (_, input)) in moves.iter().zip(&inputs) {
-        write_template(module, one, input, &id_type, status, &children, out);
+        let start = one.from.map_or(Start::Absent, Start::Present);
+        write_template(&part, one, start, input, out);
+        if one.opening {
+            if !module.definitions.contains_key("initial") {
+                return refuse_missing(module, "initial");
+            }
+            write_template(&part, one, Start::Blank, input, out);
+        }
     }
     write_step(program, module, &moves, &inputs, out)?;
     Ok(())
@@ -216,69 +229,100 @@ fn write_table_action(table: &str, suffix: &str, rows: &str, out: &mut String) {
     out.push_str("_out' = [],\n  }\n");
 }
 
+/// What every template of one record type reads.
+struct RecordPart<'p, 'a> {
+    module: &'p Indexed<'a>,
+    id_type: &'p str,
+    status: &'a str,
+    children: &'p [&'p Indexed<'a>],
+}
+
+/// What a template starts from.
+#[derive(Clone, Copy)]
+enum Start<'a> {
+    /// A first move: the id is absent, and its guard and apply read no record.
+    Absent,
+    /// A move on an existing record, in one of these statuses.
+    Present(&'a [Expr<'a>]),
+    /// An action declared opening, on an absent id: its guard and apply read the record's `initial`.
+    Blank,
+}
+
+/// What an opening action's template on an absent id is called, beside its name's own. Both are one wire name.
+const ON_AN_ABSENT_ID: &str = "_first";
+
 /// One action's template: the first move's, which checks the id is absent, or the existing record's, which
 /// checks it is there and in a source status. One assignment per table of the entity group.
 fn write_template(
-    module: &Indexed<'_>,
+    part: &RecordPart<'_, '_>,
     one: &crate::forms::MoveForm<'_>,
+    start: Start<'_>,
     input: &str,
-    id_type: &str,
-    status: &str,
-    children: &[&Indexed<'_>],
     out: &mut String,
 ) {
+    let RecordPart {
+        module,
+        id_type,
+        status,
+        children,
+    } = *part;
     let table = module.name;
     let name = one.name;
     out.push_str("  action do_");
     out.push_str(name);
+    if matches!(start, Start::Blank) {
+        out.push_str(ON_AN_ABSENT_ID);
+    }
     out.push_str("(id: ");
     out.push_str(id_type);
     out.push_str(", i: ");
     out.push_str(input);
     out.push_str(", c: Ctx): bool = {\n");
-    let view = match &one.from {
-        Some(_) if !children.is_empty() => {
-            out.push_str("    val v: View = {\n      id: id,\n      self: ");
-            out.push_str(table);
-            out.push_str("_rows.get(id),\n");
-            for child in children {
-                out.extend([
-                    "      ",
-                    child.name,
-                    "_rows: children_of(",
-                    child.name,
-                    "::",
-                    child.name,
-                    "_rows, id),\n",
-                ]);
-            }
-            out.push_str("    }\n");
-            "v".to_string()
+    let mut read_row = String::from(table);
+    read_row.push_str("_rows.get(id)");
+    let row = match start {
+        Start::Absent => "",
+        Start::Present(_) => read_row.as_str(),
+        Start::Blank => "initial",
+    };
+    let reads_a_record = !matches!(start, Start::Absent);
+    let has_view = reads_a_record && !children.is_empty();
+    let view = if has_view {
+        out.push_str("    val v: View = {\n      id: id,\n      self: ");
+        out.push_str(row);
+        out.push_str(",\n");
+        for child in children {
+            out.extend([
+                "      ",
+                child.name,
+                "_rows: children_of(",
+                child.name,
+                "::",
+                child.name,
+                "_rows, id),\n",
+            ]);
         }
-        Some(_) => {
-            let mut row = String::from(table);
-            row.push_str("_rows.get(id)");
-            row
-        }
-        None => String::new(),
+        out.push_str("    }\n");
+        "v"
+    } else {
+        row
     };
     let mut call = String::new();
     call.push_str(name);
     call.push_str("_apply(");
-    if one.from.is_some() {
-        call.push_str(&view);
+    if reads_a_record {
+        call.push_str(view);
         call.push_str(", ");
     }
     call.push_str("i, c)");
-    let has_view = one.from.is_some() && !children.is_empty();
     out.push_str("    all {\n");
-    match &one.from {
-        Some(statuses) => {
+    match start {
+        Start::Present(statuses) => {
             out.push_str("      ");
             out.push_str(table);
             out.push_str("_rows.keys().contains(id),\n      Set(");
             let mut first = true;
-            for source in *statuses {
+            for source in statuses {
                 if !first {
                     out.push_str(", ");
                 }
@@ -289,20 +333,25 @@ fn write_template(
             if has_view {
                 out.push_str("v.self");
             } else {
-                out.push_str(&view);
+                out.push_str(view);
             }
             out.extend([".", status, "),\n      "]);
             out.push_str(name);
             out.push_str("_guard(");
-            out.push_str(&view);
+            out.push_str(view);
             out.push_str(", i, c),\n");
         }
-        None => {
+        Start::Absent | Start::Blank => {
             out.push_str("      not(");
             out.push_str(table);
             out.push_str("_rows.keys().contains(id)),\n      ");
             out.push_str(name);
-            out.push_str("_guard(i, c),\n");
+            out.push_str("_guard(");
+            if reads_a_record {
+                out.push_str(view);
+                out.push_str(", ");
+            }
+            out.push_str("i, c),\n");
         }
     }
     out.push_str("      ");
@@ -361,8 +410,11 @@ fn write_step(
     }
     out.push_str("{\n    nondet id = oneOf(wrapper_ids)\n    any {\n");
     let index = program.module_named(module.name).unwrap_or_default();
-    for (name, _) in inputs {
-        write_move_pick(program, index, module, name, out)?;
+    for (one, (name, _)) in moves.iter().zip(inputs) {
+        write_move_pick(program, index, module, name, "", out)?;
+        if one.opening {
+            write_move_pick(program, index, module, name, ON_AN_ABSENT_ID, out)?;
+        }
     }
     out.push_str("    }\n  }\n");
     Ok(())
@@ -374,6 +426,7 @@ fn write_move_pick(
     index: usize,
     module: &Indexed<'_>,
     name: &str,
+    template_ends: &str,
     out: &mut String,
 ) -> Result<(), Refusal> {
     let mut apply = String::from(name);
@@ -417,6 +470,7 @@ fn write_move_pick(
     }
     out.push_str("do_");
     out.push_str(name);
+    out.push_str(template_ends);
     out.push_str("(id, ");
     out.push_str(&literal);
     out.push_str(", c) },\n");

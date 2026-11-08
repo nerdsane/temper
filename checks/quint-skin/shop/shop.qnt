@@ -489,11 +489,72 @@ module order_record {
   // temper:generated end
 }
 
+module visit_record {
+  import temper.* from "./temper"
+
+  type VisitId = Id
+  type Status = Waiting | Seen | Left
+  type Row = {
+    status: Status,
+    times: int,
+    mark: str,
+    year: int,
+    month: int,
+    day: int,
+    hour: int,
+    minute: int,
+    second: int,
+    weekday: int,
+  }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+  type VisitIn = { note: str }
+
+  pure val record: RecordDecl = { name: "Visit", status: "status" }
+  pure val moves: List[MoveDecl[Status]] = [
+    { name: "visit", from: Opening([Waiting, Seen]) },
+    { name: "leave", from: Statuses([Seen]) },
+  ]
+  pure val initial: Row = {
+    status: Waiting,
+    times: 0,
+    mark: "",
+    year: 0,
+    month: 0,
+    day: 0,
+    hour: 0,
+    minute: 0,
+    second: 0,
+    weekday: 0,
+  }
+
+  pure def visit_guard(t: Row, i: VisitIn, c: Ctx): bool = require(i.note != "", "A visit says something.")
+  pure def visit_apply(t: Row, i: VisitIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: {
+      ...t,
+      status: Seen,
+      times: t.times + 1,
+      mark: digest(i.note),
+      year: utc_year(c.now),
+      month: utc_month(c.now),
+      day: utc_day(c.now),
+      hour: utc_hour(c.now),
+      minute: utc_minute(c.now),
+      second: utc_second(c.now),
+      weekday: utc_weekday(c.now),
+    },
+    follow: [],
+  }
+  pure def leave_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def leave_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, status: Left }, follow: [] }
+}
+
 module shop {
   import temper.* from "./temper"
   import item_record as item_record
   import customer_record as customer_record
   import order_record as order_record
+  import visit_record as visit_record
 
   type InvoiceIn = { amount: int, who: Opt[str] }
   type ScoreIn = { total: int }
