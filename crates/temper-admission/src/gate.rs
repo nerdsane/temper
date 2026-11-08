@@ -59,6 +59,7 @@ pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord
         },
         refused_at: Some(judged.refused_at.to_string()),
         rules: judged.rules,
+        log_positions: Vec::new(),
         basis: Basis {
             pinned_tools,
             trusted_base: list(&TRUSTED_BASE),

@@ -4,7 +4,8 @@
 //! The types here are the semantics crate's own. [`Moved`], the only form next records leave in, has no
 //! public way in, and only [`step`] makes one, so a copy of the step elsewhere has no next records to
 //! hand to anything that takes these (C-01). There is no way past the checks either: [`TransitionTable`]
-//! generates them as it is made, and [`step`] takes no verdict, no cause that skips them and no switch.
+//! generates them as it is made, [`step`] takes no verdict, no cause that skips them and no switch, and
+//! the step over values is private to this crate, so no other code runs a move that skips [`step`].
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
