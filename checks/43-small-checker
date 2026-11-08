@@ -121,7 +121,7 @@ at_least "real proofs were accepted" "$(grep -c 'checker=accepts' "$output")" 17
 at_least "questions got a verdict" "$(grep -c 'verdict-once-explored=' "$output")" 25
 at_least "agent proofs were accepted" "$(grep -c "an agent's proof, accepted" "$output")" 5
 at_least "hand-written proofs were refused" "$(number_after 'hand-written proofs refused, each for its own reason')" 111
-at_least "lemmas were refused as not held" "$(number_after 'lemmas refused as not held')" 3
+at_least "lemmas were refused as not held" "$(number_after 'lemmas refused as not held')" 4
 at_least "lemmas whose question it can't read were refused" "$(number_after 'lemmas it must refuse the question of')" 2
 at_least "verdicts came from a run" "$(number_after 'verdicts from a run the explorer found')" 2
 at_least "edited steps were refused" "$(number_after 'mutants refused: edited step')" 1242
