@@ -52,7 +52,7 @@ const SERVE_MAY_NAME: [&str; 5] = ["arguments", "files_in", "read_text", "say", 
 const MACHINE: [&str; 6] = ["std::env", "std::fs", "std::net", "std::os", "std::thread", "std::time"];
 /// What the I/O functions admission reaches may name of those parts. Anything else there is a clock, a
 /// variable or machine state: `current_dir`, `temp_dir`, `metadata`, `available_parallelism`.
-const MACHINE_ALLOWED: [&str; 14] = [
+const MACHINE_ALLOWED: [&str; 15] = [
     "std::env",
     "std::env::Args",
     "std::env::args",
@@ -66,7 +66,8 @@ const MACHINE_ALLOWED: [&str; 14] = [
     "std::fs::read_to_string",
     "std::fs::rename",
     "std::fs::write",
-    "std::thread::spawn",
+    "std::thread",
+    "std::thread::functions::spawn",
 ];
 /// The only function that reads a variable, and the only variable it may read.
 const READS_THE_PATH: &str = "find_on_path";
