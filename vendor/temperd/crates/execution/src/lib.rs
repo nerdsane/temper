@@ -18,6 +18,7 @@ pub mod run;
 pub type MessageId = u64;
 
 pub use temperd_timers::TimerChange;
+pub use temperd_timers::names::parse_entry_key;
 
 /// One setting of one timer, which a failed firing's retry run has to find again.
 #[derive(Clone, Debug, PartialEq, Eq)]

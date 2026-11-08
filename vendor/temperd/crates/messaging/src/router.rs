@@ -94,6 +94,11 @@ enum Todo {
         actor: String,
         body: Vec<u8>,
     },
+    /// The same goes for a wake on its way out.
+    Wake {
+        actor: String,
+        entry: String,
+    },
     Engine(EngineInput),
 }
 
@@ -234,6 +239,17 @@ impl Router {
                         self.effect(effect);
                     }
                 }
+                Todo::Wake { actor, entry } => {
+                    let local = self.local(&actor);
+                    let event = Event::Wake {
+                        actor,
+                        entry,
+                        local,
+                    };
+                    for effect in self.core.step(now, event) {
+                        self.effect(effect);
+                    }
+                }
                 Todo::Engine(input) => {
                     for output in self.engine.step(now, input) {
                         self.engine_output(output);
@@ -265,6 +281,10 @@ impl Router {
                 self.todo
                     .push_back(Todo::Engine(EngineInput::Receive(message)));
             }
+            Effect::Wake { actor, entry } => {
+                self.todo
+                    .push_back(Todo::Engine(EngineInput::Wake { actor, entry }));
+            }
             Effect::Finish { call, result } => match self.deliveries.remove(&call) {
                 Some((from, message)) => self.out.push(Output::DeliveryEnded {
                     from,
@@ -277,6 +297,11 @@ impl Router {
     }
 
     fn engine_output(&mut self, output: EngineOutput) {
+        // A wake's way from here is this layer's, so no executor hears of it.
+        if let EngineOutput::Wake { actor, entry } = output {
+            self.todo.push_back(Todo::Wake { actor, entry });
+            return;
+        }
         match &output {
             EngineOutput::Reply { message, outcome } => {
                 self.todo.push_back(Todo::Core(Event::Reply {

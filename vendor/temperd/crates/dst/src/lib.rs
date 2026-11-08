@@ -152,7 +152,8 @@ pub enum Step {
     FailDisk(u64, u64),
     /// Run one scan on this node now, regardless of time.
     Scan(u64),
-    /// A wake a scan sent reaches this node. Messaging will do this once it exists.
+    /// A wake a scan sent reaches this node. A node with a router sends its own wakes, so this stands
+    /// in for Messaging on a node with an engine alone.
     DeliverWake {
         node: u64,
         actor: String,

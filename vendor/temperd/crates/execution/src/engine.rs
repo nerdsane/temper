@@ -253,8 +253,9 @@ pub enum Output {
         retire: Vec<String>,
     },
     /// A scan found this entry due, for an actor not loaded here. The node that should load it is
-    /// Messaging's to choose, once it exists. Whoever gets this hands it to one engine as
-    /// [`Input::Wake`], and losing it does no harm: the entry stays and a later scan sends it again.
+    /// Messaging's to choose, and on a node with a router this never leaves it. Anyone else who gets
+    /// this hands it to one engine as [`Input::Wake`], and losing it does no harm: the entry stays and
+    /// a later scan sends it again.
     Wake {
         actor: String,
         entry: String,
@@ -263,8 +264,9 @@ pub enum Output {
     WakeRefused {
         actor: String,
     },
-    /// Ownership names this node for an actor a wake could not load. Messaging will use this as
-    /// it uses a route for a message.
+    /// For observers: ownership names this node for an actor a wake could not load. Messaging has
+    /// by then found the owner by its own lookup, so only a race between that lookup and this load
+    /// comes here. The entry stays, and a later scan looks again.
     WakeMoved {
         actor: String,
         node: u64,

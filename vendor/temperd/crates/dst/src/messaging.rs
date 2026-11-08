@@ -79,6 +79,8 @@ pub struct Measures {
     pub highest_arrivals_held: usize,
     pub refusal_limit_ended: u64,
     pub client_retries: u64,
+    pub wakes_delivered: u64,
+    pub wakes_ended: u64,
 }
 impl Measures {
     pub(super) fn add_counts(&mut self, counts: &temperd_messaging::core::Counts) {
@@ -88,6 +90,8 @@ impl Measures {
         self.over_arrival_limit += counts.over_arrival_limit;
         self.handler_send_errors += counts.handler_send_errors;
         self.refusal_limit_ended += counts.refusal_limit_ended;
+        self.wakes_delivered += counts.wakes_delivered;
+        self.wakes_ended += counts.wakes_ended;
         self.highest_peer_waiting = self.highest_peer_waiting.max(counts.highest_peer_waiting);
         self.highest_arrivals_held = self.highest_arrivals_held.max(counts.highest_arrivals_held);
     }
@@ -399,8 +403,14 @@ impl<A: Actor> Cluster<A> {
             sender: from,
             sequence: envelope.sequence,
         };
-        let Some(temperd_messaging::wire::envelope::Kind::Body(body)) = &envelope.kind else {
-            return Err("a frame with no body".into());
+        let body = match &envelope.kind {
+            Some(temperd_messaging::wire::envelope::Kind::Body(body)) => body,
+            // A wake is no client's message. Nobody hears how it ends, so this audit has nothing to read.
+            Some(temperd_messaging::wire::envelope::Kind::Wake(_)) => {
+                self.coverage.insert("a wake crossed to another node");
+                return Ok(());
+            }
+            None => return Err("a frame with no body".into()),
         };
         let (id, _) = exec::read_body(body)?;
         if let Some(other) = self.sends.wires.insert(wire, id)
@@ -720,6 +730,10 @@ impl<A: Actor> Cluster<A> {
                 RefuseReason::Overloaded => "a sender heard overloaded",
                 RefuseReason::OutOfFiles => "a sender heard out of files",
             });
+        }
+        // A wake is the only frame with no client's ID.
+        if id.is_none() && matches!(refused, Some(RefuseReason::Moved { .. })) {
+            self.coverage.insert("a wake was told the actor had moved");
         }
         self.tell(
             a.to,
