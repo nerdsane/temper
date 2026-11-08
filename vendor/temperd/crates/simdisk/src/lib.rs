@@ -222,6 +222,31 @@ impl SimDisk {
     pub fn take_refused(&self) -> u64 {
         std::mem::take(&mut self.inner.lock().refused)
     }
+    /// One byte of one file changes where it lies, chosen by `seed`, as a disk can return what no one
+    /// wrote. Returns whether there was a byte to change.
+    pub fn corrupt(&self, seed: u64) -> bool {
+        let chooser = scope(Config::seeded(seed), rng);
+        let mut state = self.inner.lock();
+        let files: Vec<String> = state
+            .files
+            .iter()
+            .filter(|(_, file)| !file.current.is_empty())
+            .map(|(path, _)| path.clone())
+            .collect();
+        if files.is_empty() {
+            return false;
+        }
+        let path = &files[chooser.below(files.len() as u64) as usize];
+        let Some(file) = state.files.get_mut(path) else {
+            return false;
+        };
+        let at = chooser.below(file.current.len() as u64) as usize;
+        file.current[at] ^= 1;
+        if let Some(byte) = file.synced.get_mut(at) {
+            *byte ^= 1;
+        }
+        true
+    }
     /// A file's current image. Empty if it does not exist.
     #[must_use]
     pub fn read(&self, path: &str) -> Vec<u8> {

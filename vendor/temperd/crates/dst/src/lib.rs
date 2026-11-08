@@ -216,6 +216,8 @@ pub enum Step {
     LoseNode(u64),
     /// From now on this node's disk refuses writes that need more room, or stops refusing them.
     DiskFull(u64, bool),
+    /// One byte of this node's disk changes where it lies, chosen by this seed.
+    CorruptDisk(u64, u64),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -262,6 +264,8 @@ pub enum Harm {
     DiskError,
     /// A full disk refused a write.
     DiskFull,
+    /// A byte of a node's disk changed where it lay.
+    DiskCorrupted,
 }
 
 /// One piece of harm, at which step of the run, and whether it came while the cluster was recovering:
@@ -1068,6 +1072,12 @@ impl<A: Actor> Cluster<A> {
             }
             Step::DiskFull(n, on) => {
                 self.disks.get(&n).ok_or("node never booted")?.fill(on);
+                Ok(())
+            }
+            Step::CorruptDisk(n, seed) => {
+                if self.disks.get(&n).ok_or("node never booted")?.corrupt(seed) {
+                    self.harmed(Harm::DiskCorrupted);
+                }
                 Ok(())
             }
             Step::Pause(n) => {
