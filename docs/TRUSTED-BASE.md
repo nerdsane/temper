@@ -1,0 +1,47 @@
+# What the kernel's proofs rest on
+
+C-12's trusted base: what a proven verdict believes without proof, and why each part is there. `checks/49-core-proofs` reads this table against SPEC's list, `checks/crates.txt` and its `uses` lines, so a crate added there has no base until it has a row here. A row's first cell is the part's exact name, and its second is the reason.
+
+Trusting a part means: if it is wrong, a proof here can be wrong with it, and nothing else in the gate is sure to notice.
+
+## The parts SPEC names
+
+| Part | Why it is trusted |
+|---|---|
+| every kernel crate outside the core | They hold what can't be proved: async shells, sockets, files, and calls into the runtime, wasmtime and Cedar. They decide nothing about a verdict's meaning by the rule of C-02, and simulation and QA check them. Each has its row below. |
+| the crates on C-02's list | Outside no_std crates a core crate may depend on. Each `uses` line in `checks/crates.txt` needs its own row below. There are none today, so no proof rests on one. |
+| the pinned runtime | `vendor/temperd` gives ownership, leases, takeover, one handler at a time, durable commits and timers, and it is not ours to prove. The machine relies only on the nine host facts in SPEC section 0, and S-LOG-06's kit checks each. C-13 and B-13 hold what it may carry. |
+| Verus with its bundled solver | It says every Verus proof here holds, and it trusts Z3 for that, unlike the small checker, which trusts no solver. Its version is pinned by `checks/49-core-proofs`, and the check runs with `--no-cheating`. |
+| rustc | Verus reads Rust through rustc, and the release build is rustc's output: a miscompile breaks what was proved. That includes its derived `Ord` on names, which `names_are_ordered` in the step's proof takes to be a lawful order, and its derived `PartialEq`. The toolchain is pinned in `rust-toolchain.toml`. |
+| cedar-policy | `temper-policy` evaluates the IR's typed policy with it. A proof of a policy rule is about the prover's encoding, and S-VERIFY-05's differential holds Cedar to that, sample by sample and not for all inputs. |
+| wasmtime | `temper-wasm` runs modules in it. A module's Verus proof is about its Rust, so what the compiled module does in the sandbox rests on wasmtime's compiler and its limits. |
+| Lean with its kernel | It says each Lean proof under `proofs/lean` holds: the checker's rules, the explorer's search and the translation. Each proof's check refuses `sorry` and any axiom past Lean's three standard ones, and the version is pinned by each `lean-toolchain`. |
+| the rule table's Lean statement | The theorem that a proof the checker accepts means the claim holds is about the rules as Lean states them. The 104 data rows are generated from `table.rs`, and the 46 by-hand rows are ports, so that they say what `apply.rs` and `arith.rs` do is trusted until the Verus proof of those lands. Every stored proof running through both checkers narrows this and does not close it. |
+| the Lean definition of the IR's meaning | "The rule holds on every run" means what `Translation.Meaning` says an app does. It is a model of the Rust step, and `checks/49-lean-meaning` compares the two on sampled moves, not on all of them. |
+
+## Each kernel crate outside the core
+
+| Part | Why it is trusted |
+|---|---|
+| temper-host | Maps the machine's transaction onto the runtime's handler context, and has to be async and call the runtime, which Verus can't read. The conformance kit and simulation check it. |
+| temper-api | Pure request handling, but over text and HTTP's shapes. It decides what reaches a move, not what a move means. Simulation and QA check it. |
+| temper-egress | The one way out, over an HTTP client no proof can reach. Simulation checks its door and QA uses it. |
+| temper-wasm | The host of modules, calling into wasmtime, which can't be proved. Simulation checks it. |
+| temper-policy | Calls cedar-policy, which can't be proved. The differential in S-VERIFY-05 checks it. |
+| temper-io | The only crate that calls files, the environment and processes. It moves bytes and decides nothing, so there is nothing of a verdict in it to prove. |
+| temper-serve | The serving binary, which wires the others together and links no solver or verifier. QA runs it. |
+| temper-admission | The install gate's binary. It pipes text to solvers and translates what they write, and the small checker judges all of that, so a bug here can refuse a rule and can't prove one. It does choose what the checker is asked, and that is what the translation's proof is for. |
+| temper-bundle | What an author runs on a bundle's files before proposing it. The install gate reads the result again, so a bug here can't get past admission. |
+
+## What these proofs say and how they read the code
+
+| Part | Why it is trusted |
+|---|---|
+| checks/core-proofs/open_marks.py | It makes what Verus reads from what rustc reads, by taking away the marks of comments, so it decides that the two are the same program. It is small, it only removes marks, and a mark may hold only ghost code or a pinned promise. |
+| the small checker's Rust | Until the Verus proof that it applies exactly the rule table lands, its judgment rests on the code as written, the mutation corpus and Lean's checker agreeing with it on every stored proof. The slice proved so far is how a run ends. |
+
+## What is not in the base
+
+Solvers and agents are not trusted: everything they produce is checked, by the small checker for a proof and by the gate for a build. So cvc5 is here only as a source of proofs, and Z3 only as Verus's solver and a second opinion that can refuse and can't accept. That solvers stay unproven is the default until Sesh answers (section 18 of SPEC).
+
+Lean runs only at the gate and in these proofs. No kernel crate links it or starts it, and `checks/49-core-proofs` holds that.

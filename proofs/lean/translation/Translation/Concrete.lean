@@ -16,6 +16,7 @@ macro "the_question_is_valid" "[" facts:Lean.Parser.Tactic.simpLemma,* "]" : tac
   intro values
   simp [keepsFact, keepsPairOnLeft, keepsPairOnRight, keepsStepRule, staysWaitingOrArrives,
     cannotStartWaiting, endingArrives, waiting, factAbout, assumingBefore, moveAllowed,
+    moveGoesThrough, moveStops, effectsStopTerm, FollowOn.stopsTerm, anyHolds, Expr.stopsTerm,
     recordBefore, termsAfter, effectOn, moveReads, pairReads, beforeAndAfterReads, movedRecord,
     otherRecord, initialRecord, blankRow, blankValue, statusIsOneOf, nothingMore, Expr.toTerm,
     Term.eval, $facts,*]
