@@ -71,26 +71,30 @@ theorem all_shortcuts_find_a_violation (oneToOne : ∀ one other, encode one = e
     ⟨reduced.length, short, start, initial, reduced, rfl, reducedRun⟩
     reachedBreaks deepEnough listed roomEnough
 
-/-- **With every shortcut on, a reported violation is really reached, and an exhausted search means no
-violation at any depth.** -/
+/-- What a report means **about the real system** with every shortcut on. -/
+def Report.IsTrueWithAllShortcuts (report : Report State Move) (sys : System State Move)
+    (bad : State → Bool) (maxRank : Nat) : Prop :=
+  match report.ending with
+  | .foundViolation trail => Reaches sys report.depthReached trail.last ∧ bad trail.last = true
+  | .exhausted => ∀ state, Reachable sys state → bad state = false
+  | .hitDepthBound | .ranOutOfBudget =>
+    ∀ count, count * (maxRank + 1) + maxRank ≤ report.depthReached → CleanWithin sys bad count
+
+/-- **With every shortcut on, the report is true.** A reported violation is really reached, an exhausted
+search means no violation at any depth, and a search that stops at a bound claims only the real depth
+its depth covers. -/
 theorem all_shortcuts_report_truly (oneToOne : ∀ one other, encode one = encode other → one = other)
     (harmless : RenamingsAreHarmless (sys.tryingOnly tried) bad canon rename renameMove)
     (safe : SafeToDefer sys bad tried rank maxRank) (bounds : Bounds) :
-    match (search (sys.withShortcuts tried canon) (hashTable encode hash) bad bounds).ending with
-    | .foundViolation trail =>
-      Reaches sys (search (sys.withShortcuts tried canon) (hashTable encode hash) bad bounds).depthReached
-        trail.last ∧ bad trail.last = true
-    | .exhausted => ∀ state, Reachable sys state → bad state = false
-    | .hitDepthBound | .ranOutOfBudget =>
-      ∀ count, count * (maxRank + 1) + maxRank ≤
-        (search (sys.withShortcuts tried canon) (hashTable encode hash) bad bounds).depthReached →
-        CleanWithin sys bad count := by
+    (search (sys.withShortcuts tried canon) (hashTable encode hash) bad bounds).IsTrueWithAllShortcuts
+      sys bad maxRank := by
   have report := search_up_to_renaming_is_true (hashTable_is_lawful hash oneToOne) harmless bounds
   have canonicalClean : ∀ depth, CleanWithin (sys.tryingOnly tried) bad depth →
       ∀ count, count * (maxRank + 1) + maxRank ≤ depth → CleanWithin sys bad count :=
     fun _ clean _ enough => clean_of_one_order_clean safe enough clean
   obtain ⟨_, ending⟩ := report
   generalize search (sys.withShortcuts tried canon) (hashTable encode hash) bad bounds = report at ending ⊢
+  unfold Report.IsTrueWithAllShortcuts
   cases shape : report.ending with
   | foundViolation trail =>
     simp only [shape] at ending ⊢

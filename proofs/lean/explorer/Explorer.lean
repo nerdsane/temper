@@ -5,3 +5,4 @@ import Explorer.Symmetry
 import Explorer.OneOrder
 import Explorer.Footprints
 import Explorer.AllTogether
+import Explorer.Examples

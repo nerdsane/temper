@@ -84,6 +84,40 @@ theorem search_finds_a_violation_within_its_bounds (lawful : store.Lawful) {boun
       fun item member => listed item ((moreWithin item member).mono (by omega))
     omega
 
+/-- **The search visits every state within its bounds.** This is decision 50's first claim. It holds
+when `depth` is within the depth bound, the budget has room for all the states within `depth`, and no
+violation within `depth` stops the search early. -/
+theorem search_visits_every_state_within_its_bounds (lawful : store.Lawful) {bounds : Bounds}
+    {depth : Nat} (deepEnough : depth ≤ bounds.maxDepth) {statesWithin : List State}
+    (listed : ∀ other, WithinMoves sys depth other → other ∈ statesWithin)
+    (roomEnough : statesWithin.length ≤ bounds.maxStates) (clean : CleanWithin sys bad depth)
+    {state : State} (within : WithinMoves sys depth state) :
+    state ∈ (search sys store bad bounds).visitedStates := by
+  obtain ⟨visited, _, _, ending⟩ := search_report_is_true (sys := sys) lawful bad bounds
+  generalize search sys store bad bounds = report at visited ending ⊢
+  refine (visited state).mpr ?_
+  cases shape : report.ending with
+  | foundViolation trail =>
+    rw [shape] at ending
+    obtain ⟨real, breaks, _⟩ := ending
+    refine within.mono (Nat.le_of_not_gt fun shallow => ?_)
+    have := clean _ (real.reaches.within.mono (Nat.le_of_lt shallow))
+    simp [breaks] at this
+  | exhausted =>
+    rw [shape] at ending
+    obtain ⟨count, _, reached⟩ := within
+    exact ending.2 state ⟨count, reached⟩
+  | hitDepthBound =>
+    rw [shape] at ending
+    exact within.mono (by omega)
+  | ranOutOfBudget =>
+    rw [shape] at ending
+    obtain ⟨_, _, more, noRepeats, tooMany, moreWithin⟩ := ending
+    refine within.mono (Nat.le_of_not_gt fun shallow => ?_)
+    have fits := length_le_of_nodup_of_subset noRepeats
+      fun item member => listed item ((moreWithin item member).mono shallow)
+    omega
+
 /-- **On a finite system the search decides the rule.** If every reachable state is on `all`, and
 both bounds are at least its length, the search never stops short, and it reports a violation exactly
 when one is reachable. -/
