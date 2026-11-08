@@ -81,8 +81,7 @@ fn script(run: &mut Script<'_, KeyedOnly>) -> Result<(), Failure> {
         })?;
     }
     let taken = ["x", "run:42", "run:42/step 3?é=1 #", &"y".repeat(key_limit())];
-    let mut position = 1;
-    for key in taken {
+    for (key, position) in taken.into_iter().zip(1..) {
         let applied = MoveReply::Applied { position };
         run.expect(
             &format!("the key {key:?}"),
@@ -90,7 +89,6 @@ fn script(run: &mut Script<'_, KeyedOnly>) -> Result<(), Failure> {
             &body_of(&money("Deposit", ACCOUNT, key, 5)),
             &applied,
         )?;
-        position += 1;
     }
     let log = run.log(ACCOUNT)?;
     run.require(log.field("balance") == Some(&int(20)), || {

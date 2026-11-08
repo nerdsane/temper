@@ -361,7 +361,7 @@ pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(
 );
 
 /// How long a key the kernel makes is, whatever went into it: a SHA-256 digest's length.
-pub const KERNEL_KEY: Limit<Bytes> = Limit::new(
+pub const KERNEL_DIGEST: Limit<Bytes> = Limit::new(
     "a key the kernel makes",
     Bytes(32),
     Reason::Spec("S-COMMIT-03: follow-on keys are fixed-size digests"),
