@@ -658,7 +658,7 @@ impl ValueSide for OnValues<'_> {
             return wrong_type("a calendar part of a time");
         };
         self.charge(0)?;
-        let found = calendar::part_of(part, moment).ok_or(StepError::TimeOffTheCalendar)?;
+        let found = calendar::part_of(part, moment)?;
         Ok(Value::Int(Int::from_i128(i128::from(found))))
     }
 }
