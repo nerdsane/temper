@@ -5,6 +5,7 @@
 use temper_ir::limits::HISTORY_PAGE;
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Name, Value};
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::platform::{app_in, tenant_in};
 
 const POST: &str = "POST";
@@ -121,11 +122,10 @@ fn action_named(segment: &str) -> Option<Name> {
     Name::parse(decoded(segment)?.strip_prefix(NAMESPACE)?).ok()
 }
 
-/// A move's route, whose record's actor is one segment under its app. Its name holds the set, which no id holds a
-/// name's place in, so no two records of different sets share an actor.
+/// A move's route, whose record's actor is one segment under its app, by the name the kernel knows it by.
 fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Option<Route> {
     let (set, id) = record_of(&decoded(record_segment)?)?;
-    let actor = ActorId::new(&format!("{}-{id}", set.as_str())).ok()?;
+    let actor = ActorId::new(&name_at_the_door(&set, &id)).ok()?;
     Some(Route::Move {
         app: app_named(id_of_app)?,
         record: id,
@@ -137,7 +137,7 @@ fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Op
 /// A read's route, whose actor is named as a move's is.
 fn read_route(id_of_app: &str, record_segment: &str, page: Option<PageAsked>) -> Option<Route> {
     let (set, id) = record_of(&decoded(record_segment)?)?;
-    let actor = ActorId::new(&format!("{}-{id}", set.as_str())).ok()?;
+    let actor = ActorId::new(&name_at_the_door(&set, &id)).ok()?;
     Some(Route::Read {
         app: app_named(id_of_app)?,
         set,
