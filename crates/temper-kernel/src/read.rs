@@ -109,21 +109,6 @@ impl AuthorizedRead {
         })
     }
 
-    /// Who the door let read this.
-    pub const fn caller(&self) -> &Principal {
-        &self.caller
-    }
-
-    /// The record's type.
-    pub const fn record(&self) -> &Name {
-        &self.record
-    }
-
-    /// The record's id.
-    pub const fn id(&self) -> &OpaqueId {
-        &self.id
-    }
-
     /// The position of its actor's log this is the value at.
     pub const fn position(&self) -> u64 {
         self.position
