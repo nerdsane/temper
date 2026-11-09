@@ -62,9 +62,11 @@ umask 022
 port=$((40000 + RANDOM % 20000))
 url=http://127.0.0.1:$port
 start_node() {
+    [ -s "$keys/node.pem" ] || "$root/tools/first-run/node-keys.sh" "$keys"
     "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket run \
         --bucket-keys "$base/secrets/keys" --node 1 --data "$base/data" --root-key "$keys/root" \
-        --platform-issuer "$keys/operator-issuer" --stores "$base/stores" "$@" >>"$out/node.log" 2>&1 &
+        --platform-issuer "$keys/operator-issuer" --messaging :0 --node-authority "$keys/node-authority.pem" \
+        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" --stores "$base/stores" "$@" >>"$out/node.log" 2>&1 &
     pid=$!
     echo "\$ temper-serve --listen :$port ... --stores $base/stores $*  # pid $pid"
 }
