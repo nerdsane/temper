@@ -41,12 +41,14 @@ const IO: &str = "temper-io";
 const IR: &str = "temper-ir";
 /// What the admission crate may name of the I/O crate: its declared inputs (its arguments, its bundle, the
 /// search path that finds its pinned tools), the store it journals to and the tools it runs.
-const ADMISSION_MAY_NAME: [&str; 10] = [
+const ADMISSION_MAY_NAME: [&str; 11] = [
     "arguments",
     "find_on_path",
     "make_directories",
     "read_bytes",
     "run_with_input",
+    // Verus's driver, with the two settings Sesh allowed it (decision 120: "yes, let Verus have those two settings").
+    "run_verus_driver",
     "say",
     "write_durably",
     "write_text",
@@ -62,7 +64,7 @@ const LIBRARY_READS_IN: &str = "tool_lock::compare";
 /// How admission runs a program, and the lock, whose literals name each tool it may be. A run hands it the field
 /// of `tools` named for its tool, so what runs is a path the lock can be compared with. Anything else, a name
 /// the search path finds or a path from elsewhere, is a tool nothing compared, and a verdict would rest on it.
-const RUNS_A_PROGRAM: &str = "temper_io::run_with_input";
+const RUNS_A_PROGRAM: [&str; 2] = ["temper_io::run_with_input", "temper_io::run_verus_driver"];
 const THE_LOCK: &str = "tool_lock::LOCK";
 /// What else runs a program, which admission's code may not name: of this, a program takes only its exit code.
 const STD_PROCESS: &str = "std::process";
@@ -289,7 +291,7 @@ fn dump(root: &Path, built: &Path, package: &str, target: &[&str]) -> Result<Dum
                 if recent[0].starts_with("span:") && recent[1] == "res: Def(" {
                     let names = found.mentions.entry(owner.clone()).or_default();
                     *names.entry(path.clone()).or_default() += 1;
-                    if path == RUNS_A_PROGRAM {
+                    if RUNS_A_PROGRAM.contains(&path.as_str()) {
                         let program = tools_field(lines.get(at + 1..).unwrap_or_default());
                         found.tool_runs.entry(owner.clone()).or_default().push(program);
                     }
