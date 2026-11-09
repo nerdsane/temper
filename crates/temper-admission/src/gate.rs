@@ -4,8 +4,9 @@
 
 use temper_check::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use temper_check::checker::hash::sha256;
-use temper_check::loader::{BundleFile, LoadRefusal, load};
+use temper_check::loader::{Admitted, BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
+use temper_check::sheet::{OffPathFindings, SheetFacts, policy_sheet};
 use temper_ir::encoding::to_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
@@ -46,7 +47,7 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
 }
 
 /// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate.
-fn load_bytes(bundle: &str) -> Result<App, LoadRefusal> {
+fn load_bytes(bundle: &str) -> Result<Admitted, LoadRefusal> {
     let files = [BundleFile {
         path: THE_SPEC.to_string(),
         text: bundle.to_string(),
@@ -54,7 +55,7 @@ fn load_bytes(bundle: &str) -> Result<App, LoadRefusal> {
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
-    load(&files, &ceilings).map(|admitted| admitted.ir)
+    load(&files, &ceilings)
 }
 
 /// What the steps made of these bytes.
@@ -63,6 +64,10 @@ struct Judged {
     rules: Vec<RuleVerdict>,
     bounds: Vec<String>,
     steps_not_run: Vec<String>,
+    /// What the loader took, if it took these bytes, which its policy sheet is rendered from.
+    admitted: Option<Admitted>,
+    /// Each run where a journal-only send is refused.
+    refused_sends: Vec<String>,
 }
 
 impl Judged {
@@ -72,6 +77,8 @@ impl Judged {
             rules: Vec::new(),
             bounds: Vec::new(),
             steps_not_run: STEPS.iter().skip(steps_run).map(ToString::to_string).collect(),
+            admitted: None,
+            refused_sends: Vec::new(),
         }
     }
 }
@@ -129,6 +136,8 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
             .skip_while(|step| **step != NEXT_STEP)
             .map(ToString::to_string)
             .collect(),
+        admitted: None,
+        refused_sends: judged.refused_sends,
     }
 }
 
@@ -136,10 +145,16 @@ fn judge(bundle: &[u8], tools: Option<&Tools>) -> Judged {
     match core::str::from_utf8(bundle).map(load_bytes) {
         Err(_) => Judged::stopped_at(NOT_TEXT.to_string(), 0),
         Ok(Err(refusal)) => Judged::stopped_at(format!("{REFUSED_BY_THE_LOADER}: {refusal:?}"), 0),
-        Ok(Ok(app)) => match tools {
-            Some(tools) => judge_every_rule(&app, tools),
-            None => Judged::stopped_at(NO_SOLVER.to_string(), 1),
-        },
+        Ok(Ok(admitted)) => {
+            let judged = match tools {
+                Some(tools) => judge_every_rule(&admitted.ir, tools),
+                None => Judged::stopped_at(NO_SOLVER.to_string(), 1),
+            };
+            Judged {
+                admitted: Some(admitted),
+                ..judged
+            }
+        }
     }
 }
 
@@ -155,9 +170,11 @@ pub fn verdict_with(bundle: &[u8], pinned_tools: Vec<PinnedTool>, tools: &Tools)
     record_of(bundle, judge(bundle, Some(tools)), pinned_tools)
 }
 
+/// The record of what the steps made of these bytes, with the policy sheet of a bundle the loader took (S-POLICY-08),
+/// which shows every verdict and what it rests on. No check off the admission path has run on a bundle still here.
 fn record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
     let list = |lines: &[&str]| lines.iter().map(ToString::to_string).collect();
-    VerdictRecord {
+    let mut record = VerdictRecord {
         key: VerdictKey {
             bundle: bundle_hash(bundle),
             versions: THIS_RELEASE,
@@ -173,5 +190,19 @@ fn record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<PinnedTool>) -> Ve
             bounds: judged.bounds,
             steps_not_run: judged.steps_not_run,
         },
+        sheet: Vec::new(),
+        published: Vec::new(),
+    };
+    if let Some(admitted) = &judged.admitted {
+        let sheet = policy_sheet(&SheetFacts {
+            app: &admitted.ir,
+            templates: &admitted.templates,
+            record: &record,
+            refused_sends: &judged.refused_sends,
+            off_path: &OffPathFindings::default(),
+        });
+        record.sheet = sheet.lines();
+        record.published = sheet.published_lines();
     }
+    record
 }

@@ -6,6 +6,7 @@
 //!
 //! The first path calls [`judge_rules`] with an app the loader took.
 
+use std::collections::BTreeSet;
 use std::string::ToString;
 
 use temper_check::checker::basis::{Basis, EvidenceDoesNotFit, issue};
@@ -59,6 +60,9 @@ pub struct RulesJudged {
     pub reused: u64,
     /// What refuses the bundle whatever its rules: a run that does not replay, or a send that is refused.
     pub defect: Option<String>,
+    /// Each run where a journal-only send is refused, with its sentence, which refuses nothing and goes on the policy
+    /// sheet (S-POLICY-08).
+    pub refused_sends: Vec<String>,
 }
 
 /// Why the step could not run, which counts as failed.
@@ -134,6 +138,19 @@ fn said_by(report: &Report<AppMove>) -> String {
     report.ending_line()
 }
 
+/// Each run on which a journal-only send was refused, once however many searches saw it, with its sentence.
+fn journal_only_runs(report: &AppReport<AppMove>) -> Vec<String> {
+    let mut runs = BTreeSet::new();
+    for searched in report.rules.iter().chain(&report.sends) {
+        for refused in &searched.refused_sends {
+            if let Some(sentence) = &refused.journal_only {
+                runs.insert(format!("{sentence}: {:?}", refused.run.moves));
+            }
+        }
+    }
+    runs.into_iter().collect()
+}
+
 /// The explorer on every rule, over the one step, under what is left of the app's budget.
 pub fn explore_rules(app: &App, budget: &Budget) -> AppReport<AppMove> {
     explore_app(&AppOnTheStep::new(app.clone()), budget)
@@ -186,6 +203,7 @@ pub fn judge_rules_under(
             defect = Some(said_by(searched));
         }
     }
+    let refused_sends = journal_only_runs(&report);
 
     // Only what the search left open goes to a solver: a run settles a rule, and a search that ran out of its
     // budget leaves nothing a proof can admit.
@@ -280,5 +298,6 @@ pub fn judge_rules_under(
         asked: proved.asked,
         reused: proved.reused,
         defect,
+        refused_sends,
     })
 }
