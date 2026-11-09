@@ -75,7 +75,10 @@ fn sets_status(called: &str, sources: Sources, variant: &str) -> Action {
 
 fn app() -> App {
     let either = || Sources::Statuses(vec![name("A"), name("B")]);
-    let moves = ["Open", "Flip", "Back"].iter().map(|one| ActionRef(name(one))).collect();
+    let moves = ["Open", "Flip", "Back"]
+        .iter()
+        .map(|one| ActionRef(name(one)))
+        .collect();
     App {
         records: vec![Record {
             name: name("Item"),
@@ -191,7 +194,8 @@ pub struct Chained {
 fn links_of(rows: &[(Vec<u8>, Vec<u8>)]) -> Result<Vec<Link>, String> {
     rows.iter()
         .map(|(key, row)| {
-            let commit = CommitRecord::from_row(row).map_err(|why| format!("a row of the log does not read: {why:?}"))?;
+            let commit =
+                CommitRecord::from_row(row).map_err(|why| format!("a row of the log does not read: {why:?}"))?;
             if *key != log_key(commit.position) {
                 return Err(format!("position {} sits under another's key", commit.position));
             }
@@ -252,7 +256,9 @@ impl Chained {
             }
             Ok(MoveReply::Refused { .. }) | Err(_) => {
                 return match named {
-                    Some(head) => Err(format!("an answer that commits nothing on {actor} names the head {head:?}")),
+                    Some(head) => Err(format!(
+                        "an answer that commits nothing on {actor} names the head {head:?}"
+                    )),
                     None => Ok(()),
                 };
             }
@@ -275,8 +281,12 @@ impl Chained {
                 self.reached.reads += 1;
                 self.keep(actor, position, head, "a read")
             }
-            (Some(position), None) => Err(format!("a read of {actor} reflects position {position} and names no head")),
-            (None, Some(head)) => Err(format!("a read of {actor} reflects no position and names the head {head:?}")),
+            (Some(position), None) => Err(format!(
+                "a read of {actor} reflects position {position} and names no head"
+            )),
+            (None, Some(head)) => Err(format!(
+                "a read of {actor} reflects no position and names the head {head:?}"
+            )),
             (None, None) => Ok(()),
         }
     }
@@ -379,9 +389,7 @@ impl Scenario for Chained {
     }
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         match event {
-            Event::Answered {
-                actor, body, reply, ..
-            } => self.heard_an_answer(actor, body, reply)?,
+            Event::Answered { actor, body, reply, .. } => self.heard_an_answer(actor, body, reply)?,
             Event::Finished { node, actor, .. } => {
                 self.unread.insert((*node, actor.clone()));
             }
@@ -463,7 +471,10 @@ impl Chained {
                 return Ok(reply);
             }
         }
-        let says = format!("{} was asked {LAST_LOOK_ASKS} times with the faults over and said nothing", request.actor);
+        let says = format!(
+            "{} was asked {LAST_LOOK_ASKS} times with the faults over and said nothing",
+            request.actor
+        );
         Err(stopped(sim, seed, says))
     }
 

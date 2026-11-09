@@ -15,10 +15,15 @@ const LEAST_RESTORES_WITH_A_HEAD: u64 = 1;
 
 fn holds(_: &temper_sim::Sim<super::chained::Items>, reached: &Reached) -> Result<(), String> {
     if reached.walks < LEAST_WALKS {
-        return Err(format!("only {} views of a log were walked: {reached:?}", reached.walks));
+        return Err(format!(
+            "only {} views of a log were walked: {reached:?}",
+            reached.walks
+        ));
     }
     if reached.restores_with_a_head < LEAST_RESTORES_WITH_A_HEAD {
-        return Err(format!("no holder came up on a log a caller had a head of: {reached:?}"));
+        return Err(format!(
+            "no holder came up on a log a caller had a head of: {reached:?}"
+        ));
     }
     Ok(())
 }
