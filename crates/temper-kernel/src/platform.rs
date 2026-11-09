@@ -47,6 +47,7 @@ use crate::commit::{
 use crate::keys::{KeyId, TenantKey, VaultKey};
 use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
+use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
 use crate::served::{HeldBundle, ServedMachine};
@@ -148,6 +149,8 @@ pub enum PlatformAction {
     /// The app, for a caller who may change it: its owner, or an agent for its owner under a binding that manages
     /// apps (S-EVOLVE-01). Anyone else is refused, and it writes nothing.
     ReadAppToChange,
+    /// The app an owner has under this readable name, which a request's redirect asks (S-READ-03).
+    ReadAppNamed,
     RecordImport,
     DeleteTenant,
     EraseUser,
@@ -156,7 +159,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    const ALL: [Self; 26] = [
+    const ALL: [Self; 27] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -178,6 +181,7 @@ impl PlatformAction {
         Self::ReadTenants,
         Self::ReadApps,
         Self::ReadAppToChange,
+        Self::ReadAppNamed,
         Self::RecordImport,
         Self::DeleteTenant,
         Self::EraseUser,
@@ -209,6 +213,7 @@ impl PlatformAction {
             Self::ReadTenants => "read_tenants",
             Self::ReadApps => "read_apps",
             Self::ReadAppToChange => "read_app_to_change",
+            Self::ReadAppNamed => "read_app_named",
             Self::RecordImport => "record_import",
             Self::DeleteTenant => "delete_tenant",
             Self::EraseUser => "erase_user",
@@ -591,6 +596,7 @@ impl Log<'_> {
             | PlatformAction::ReadApp
             | PlatformAction::ReadApps
             | PlatformAction::ReadAppToChange
+            | PlatformAction::ReadAppNamed
             | PlatformAction::RecordImport
             | PlatformAction::DeleteTenant
             | PlatformAction::EraseUser
@@ -753,6 +759,7 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::RecordVaultEntry
         | PlatformAction::ReadVaultEntry
         | PlatformAction::ReadApp
+        | PlatformAction::ReadAppNamed
         | PlatformAction::ReadTenants
         | PlatformAction::ReadApps
         | PlatformAction::RecordImport
@@ -1336,6 +1343,22 @@ impl Asked<'_> {
         Ok(Decided::Found(app.clone()))
     }
 
+    /// The app this owner has under this name now, if it is still live: a retired one's name reaches nothing, though it
+    /// stays taken for its owner.
+    fn read_app_named(&self) -> Result<Decided, PlatformRefusal> {
+        let [owner, readable] = taken(self.request, [field::INSTALLING_OWNER, field::READABLE_NAME])?;
+        let named = |app: &&Fields| {
+            field_in(app, field::INSTALLING_OWNER) == Some(owner)
+                && field_in(app, field::READABLE_NAME) == Some(readable)
+        };
+        let mut apps = self.facts.all_of(fact::APP).map(|(_, app)| app);
+        let app = apps.find(named).ok_or(PlatformRefusal::NoSuch)?;
+        if is_set(app, field::RETIRED) {
+            return Err(PlatformRefusal::Gone);
+        }
+        Ok(Decided::Found(app.clone()))
+    }
+
     /// An edge of who imports this app, added after the importer's deploy (S-EVOLVE-06).
     fn record_import(&self) -> Result<Decided, PlatformRefusal> {
         let [value, importer] = taken(self.request, [field::APP, field::IMPORTER])?;
@@ -1435,6 +1458,7 @@ impl Asked<'_> {
             PlatformAction::ReadTenants => self.read_tenants(),
             PlatformAction::ReadApps => self.read_apps(),
             PlatformAction::ReadAppToChange => self.read_app_to_change(),
+            PlatformAction::ReadAppNamed => self.read_app_named(),
             PlatformAction::RecordImport => self.record_import(),
             PlatformAction::DeleteTenant => self.delete_tenant(),
             PlatformAction::EraseUser => self.erase_user(),
@@ -1559,7 +1583,8 @@ impl ActorMachine for PlatformMachine {
     }
 
     /// Reads what this log says of the platform issuer, as the platform. A tenant's log refuses, which shows the
-    /// read path works as well as any answer (S-CLUSTER-03).
+    /// read path works as well as any answer (S-CLUSTER-03). It folds the whole log to say so, as every request of a
+    /// platform log does, so this start reads its history (`checks/83-start-read-idle` prints it as not yet).
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
         if let Some(app) = self.of_an_app() {
             return app.recovered(running, txn);
@@ -1601,6 +1626,12 @@ impl ActorMachine for PlatformMachine {
     fn serves(&mut self, bundle: Option<&HeldBundle>) {
         if let Some(app) = self.of_an_app() {
             app.serves(bundle);
+        }
+    }
+
+    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+        if let Some(app) = self.of_an_app() {
+            app.answers_through(doors, running);
         }
     }
 

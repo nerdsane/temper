@@ -27,7 +27,7 @@ use temper_wasm::{CallReport, FailedCall, LoadedModule, ModuleHost};
 #[path = "world.rs"]
 mod world;
 
-use world::{A_NOTE, A_RECORD, NOTE, THE_MODULE, World, app, contract, id, name, the_platform};
+use world::{A_NOTE, A_RECORD, NOTE, THE_MODULE, WHO, World, app, contract, id, name, the_platform};
 
 /// How long this whole check may take before it says that something ran past every limit, which is how a limit that went
 /// missing shows: this takes seconds with them all in place.
@@ -212,6 +212,29 @@ const ANSWERS_A_TEXT: &str = r#"(component
     (func (export "call") (param "input" s64) (result (option string))
         (canon lift (core func $i "call") (memory (core memory $i "memory")))))"#;
 
+/// `call: func(input: record { FIRST: string, SECOND: string }) -> option<s64>`, which answers the first's length times
+/// 1000 and the second's, so two inputs in each other's place show.
+const TWO_LENGTHS: &str = r#"(component
+    (core module $m
+        (memory (export "memory") 1)
+        (global $next (mut i32) (i32.const 1024))
+        (func (export "realloc") (param i32 i32 i32 i32) (result i32)
+            (global.get $next)
+            (global.set $next (i32.add (global.get $next) (local.get 3))))
+        (func (export "call") (param i32) (param $first i32) (param i32) (param $second i32) (result i32)
+            (i32.store8 (i32.const 0) (i32.const 1))
+            (i64.store
+                (i32.const 8)
+                (i64.add
+                    (i64.mul (i64.extend_i32_u (local.get $first)) (i64.const 1000))
+                    (i64.extend_i32_u (local.get $second))))
+            (i32.const 0)))
+    (core instance $i (instantiate $m))
+    (type $two (record (field "FIRST" string) (field "SECOND" string)))
+    (export $input "two-inputs" (type $two))
+    (func (export "call") (param "input" $input) (result (option s64))
+        (canon lift (core func $i "call") (memory (core memory $i "memory")) (realloc (core func $i "realloc")))))"#;
+
 /// Sends `input >> 32` debug messages of `input & 0xffffffff` bytes, and answers how many were kept.
 const SENDS_DEBUG_MESSAGES: &str = r#"(component
     (import "debug-message" (func $debug (param "message" (list u8)) (result bool)))
@@ -338,6 +361,35 @@ fn only_what_it_declares_reaches_it(host: &ModuleHost, broken: &mut Vec<String>)
     Ok(())
 }
 
+/// A contract with several inputs is called as well as one with one: wasmtime lowers a record's fields by position, so
+/// its interface declares them as the IR's record holds them, and each reaches the module in its own place.
+fn each_input_reaches_its_own_place(host: &ModuleHost, broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let fields = [(name(NOTE), Type::Text), (name(WHO), Type::Text)];
+    let record: temper_ir::sorted::SortedMap<Name, Type> = fields.into();
+    let mut two = contract(Type::Record(record.clone()));
+    two.answer = Type::Int;
+    let labels: Vec<String> = record.keys().map(label_of).collect();
+    let [first, second] = labels.as_slice() else {
+        return Err(MachineError(format!("two fields should have two labels: {labels:?}")));
+    };
+    let module = load(host, &two, &TWO_LENGTHS.replace("FIRST", first).replace("SECOND", second), vec![])?;
+    let text_of = |input: &Name| if *input == name(NOTE) { "12345" } else { "123" };
+    let keys: Vec<Name> = record.keys().cloned().collect();
+    let given = keys.iter().map(|input| (input.clone(), Given::Built(Value::Text(text_of(input).into())))).collect();
+    let inputs = DeclaredInputs::gather(&two, &given)
+        .map_err(|refused| MachineError(format!("two inputs were refused: {refused:?}")))?;
+    let [one, other] = keys.as_slice() else {
+        return Err(MachineError(format!("two fields should have two keys: {keys:?}")));
+    };
+    let wanted = i64::try_from(text_of(one).len() * 1000 + text_of(other).len())
+        .map_err(|_| MachineError("two short texts".to_owned()))?;
+    let heard = module.call(&inputs).ended;
+    if heard != Ok(Some(int(wanted))) {
+        broken.push(format!("two inputs, each in its place: wanted {wanted}, and heard {heard:?}"));
+    }
+    Ok(())
+}
+
 /// What no gathering looked at can't reach a call. Run by the compiler, against the real crates.
 fn inputs_are_only_gathered(target: &str, built: &str, broken: &mut Vec<String>) -> Result<(), MachineError> {
     let by_hand = "use temper_ir::values::Value;\nuse temper_kernel::module_call::DeclaredInputs;\n\
@@ -435,7 +487,7 @@ fn failures_are_contained(host: &ModuleHost, broken: &mut Vec<String>) -> Result
     }
     let answers_text = load(host, &wants_text, ANSWERS_A_TEXT, vec![])?;
     let heard = call_with(&answers_text, &wants_text, 1)?.ended;
-    if heard != Ok(Some(Value::Text("ok".to_owned()))) {
+    if heard != Ok(Some(Value::Text("ok".into()))) {
         broken.push(format!("a text where the contract says text: {heard:?}"));
     }
     let nothing = load(host, &ints, ANSWERS_NOTHING, vec![])?;
@@ -562,16 +614,16 @@ fn values_cross_as_their_types(broken: &mut Vec<String>) {
     let depth = || DepthLeft::of(RECURSION);
     let sum_type: BTreeMap<Name, Option<Type>> = [(name("Plain"), None), (name("Holds"), Some(Type::Int))].into();
     let list = Value::List(vec![int(1), int(2)]);
-    let set = Value::Set(BTreeSet::from([int(1), int(2)]));
-    let map = Value::Map(BTreeMap::from([(Value::Text("a".to_owned()), int(1))]));
-    let record = Value::Record(BTreeMap::from([(name("max_items"), int(1)), (name("maxRows"), int(2))]));
-    let record_type = Type::Record(BTreeMap::from([(name("max_items"), Type::Int), (name("maxRows"), Type::Int)]));
+    let set = Value::Set(BTreeSet::from([int(1), int(2)]).into());
+    let map = Value::Map(BTreeMap::from([(Value::Text("a".into()), int(1))]).into());
+    let record = Value::Record(BTreeMap::from([(name("max_items"), int(1)), (name("maxRows"), int(2))]).into());
+    let record_type = Type::Record(BTreeMap::from([(name("max_items"), Type::Int), (name("maxRows"), Type::Int)]).into());
     let pairs: Vec<(Value, Type)> = vec![
         (Value::Bool(true), Type::Bool),
         (int(-5), Type::Int),
         (Value::Time(Time(Int::from_i128(1_000))), Type::Time),
         (Value::Milliseconds(Int::from_i128(7)), Type::Milliseconds),
-        (Value::Text("words".to_owned()), Type::Text),
+        (Value::Text("words".into()), Type::Text),
         (record, record_type),
         (list, Type::List(Box::new(Type::Int))),
         (set, Type::Set(Box::new(Type::Int))),
@@ -581,14 +633,14 @@ fn values_cross_as_their_types(broken: &mut Vec<String>) {
                 variant: name("Plain"),
                 payload: None,
             },
-            Type::Sum(sum_type.clone()),
+            Type::Sum(sum_type.clone().into()),
         ),
         (
             Value::Sum {
                 variant: name("Holds"),
                 payload: Some(Box::new(int(3))),
             },
-            Type::Sum(sum_type),
+            Type::Sum(sum_type.into()),
         ),
         (
             Value::Id {
@@ -639,6 +691,25 @@ fn values_cross_as_their_types(broken: &mut Vec<String>) {
         broken.push("a value past the depth limit crossed".to_owned());
     }
 
+    // And on the way out: what fits comes back whole, and one level short of what it needs it stops.
+    let levels = RECURSION.value().0;
+    let fits = (1..levels).fold(int(1), |inside, _| Value::List(vec![inside]));
+    let fits_type = (1..levels).fold(Type::Int, |inside, _| Type::List(Box::new(inside)));
+    match (to_val(&fits, depth()), depth().deeper()) {
+        (Ok(crossing), Ok(below)) => {
+            if from_val(&crossing, &fits_type, depth()).as_ref() != Ok(&fits) {
+                broken.push("a value at the depth limit did not come back".to_owned());
+            }
+            if !matches!(from_val(&crossing, &fits_type, below.child()), Err(DidNotCross::TooDeep(_))) {
+                broken.push("an answer past the depth limit crossed".to_owned());
+            }
+        }
+        (crossing, _) => {
+            let heard = crossing.map(|_| "crossed");
+            broken.push(format!("a value at the depth limit would not go in: {heard:?}"));
+        }
+    }
+
     // A number past what the interface carries does not wrap.
     let past = Value::Int(Int::from_i128(i128::from(i64::MAX) + 1));
     if !matches!(to_val(&past, depth()), Err(DidNotCross::NotItsType)) {
@@ -650,6 +721,7 @@ fn run(target: &str, built: &str, broken: &mut Vec<String>) -> Result<(), Machin
     let host = ModuleHost::new().map_err(|refused| MachineError(format!("{refused:?}")))?;
     each_call_is_fresh(&host, broken)?;
     only_what_it_declares_reaches_it(&host, broken)?;
+    each_input_reaches_its_own_place(&host, broken)?;
     inputs_are_only_gathered(target, built, broken)?;
     failures_are_contained(&host, broken)?;
     a_fill_of_the_whole_memory_ends(&host, broken)?;

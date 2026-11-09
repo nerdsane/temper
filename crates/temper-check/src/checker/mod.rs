@@ -151,6 +151,8 @@ pub enum Arg {
 
 /*@ } @*/
 
+/*@ data { @*/
+
 /// A proof `check` accepted: the only way to hold the token `verdict` asks for. It names what it proves
 /// and which checker said so.
 #[derive(Debug, PartialEq, Eq)]
@@ -159,6 +161,14 @@ pub struct Acceptance {
     obligation: Hash,
     checker: CheckerId,
 }
+
+/// A lemma a proof may cite: a question, with what the checker said of a proof of it.
+pub struct Lemma<'a> {
+    pub question: &'a str,
+    pub accepted: &'a Acceptance,
+}
+
+/*@ } @*/
 
 impl Acceptance {
     /// The hash of the question this proves.
@@ -183,12 +193,6 @@ impl Acceptance {
             ..self
         }
     }
-}
-
-/// A lemma a proof may cite: a question, with what the checker said of a proof of it.
-pub struct Lemma<'a> {
-    pub question: &'a str,
-    pub accepted: &'a Acceptance,
 }
 
 /*@ verus! { @*/
@@ -236,7 +240,10 @@ pub fn check_within(
     trace: &mut Trace,
     most_steps: Count,
 ) -> Result<Acceptance, Refusal> {
-    let outside = GivenLemmas { lemmas };
+    let outside = GivenLemmas {
+        lemmas,
+        hashing: &BySha256,
+    };
     let Trace {
         terms,
         steps,
@@ -256,31 +263,20 @@ pub fn check_within(
     })
 }
 
-/// A run's lemmas, as the stored proofs a caller gives it. Only this reads a hash and which checker accepted what, none
-/// of which Verus reads: it is one function each, and `Acceptance` can be made nowhere else.
-struct GivenLemmas<'l, 'a> {
-    lemmas: &'l [Lemma<'a>],
-}
+/// What the proof of `GivenLemmas` doesn't read: SHA-256 and which checker this is.
+struct BySha256;
 
-impl GivenLemmas<'_, '_> {
-    fn lemma_named(&self, hash: &str) -> Option<&Lemma<'_>> {
-        self.lemmas.iter().find(|lemma| lemma.accepted.obligation.hex() == hash)
-    }
-}
-
-impl Outside for GivenLemmas<'_, '_> {
-    fn obligation(&self, canonical: &str) -> String {
-        sha256(canonical.as_bytes()).hex()
+impl Hashing for BySha256 {
+    fn hash(&self, text: &str) -> Hash {
+        sha256(text.as_bytes())
     }
 
-    fn question_named(&self, hash: &str) -> Option<&str> {
-        self.lemma_named(hash).map(|lemma| lemma.question)
+    fn hex(&self, hash: &Hash) -> String {
+        hash.hex()
     }
 
-    fn accepted(&self, hash: &str, canonical: &str) -> bool {
-        self.lemma_named(hash).is_some_and(|lemma| {
-            sha256(canonical.as_bytes()) == lemma.accepted.obligation && lemma.accepted.checker == this_checker()
-        })
+    fn checker(&self) -> CheckerId {
+        this_checker()
     }
 }
 
@@ -295,15 +291,153 @@ impl Outside for GivenLemmas<'_, '_> {
 
 /*@ verus! { @*/
 
-/// What a run asks of what Verus doesn't read: a text's hash, and what a stored lemma is. Whatever these answer, what
-/// `run_proof` promises holds: an answer can only say which question a lemma is and whether it counts.
+/// What a run asks of what is outside the proof it is checking: a text's hash, and what a stored lemma is. Whatever
+/// these answer, what `run_proof` promises holds: an answer can only say which question a lemma is and whether it counts.
 trait Outside {
+    /*@
+    /// The hash in hex that names a question read as this.
+    spec fn named_by(&self, canonical: Seq<char>) -> Seq<char>;
+
+    /// A proof of the question this hash names, read as this, counts as proved.
+    spec fn counts(&self, hash: Seq<char>, canonical: Seq<char>) -> bool;
+    @*/
+
     /// The hash of a question as it was read, in hex.
-    fn obligation(&self, canonical: &str) -> String;
+    fn obligation(&self, canonical: &str) -> String /*@ named hash @*/
+    /*@ ensures hash@ == self.named_by(canonical@), @*/;
     /// The text of the question this hash names.
     fn question_named(&self, hash: &str) -> Option<&str>;
     /// Whether a proof of a question with this hash was accepted by this checker, the question being read as this.
-    fn accepted(&self, hash: &str, canonical: &str) -> bool;
+    fn accepted(&self, hash: &str, canonical: &str) -> bool /*@ named counted @*/
+    /*@ ensures counted ==> self.counts(hash@, canonical@), @*/;
+}
+
+/// What Verus can't read of a stored lemma: what a text's hash is, how it is written and which checker this is. The
+/// proof takes each to be a function of what it reads, and nothing else of it, as `docs/TRUSTED-BASE.md` says.
+trait Hashing {
+    /*@
+    closed spec fn hash_of(&self, text: Seq<char>) -> Hash {
+        vstd::pervasive::arbitrary()
+    }
+
+    closed spec fn hex_of(&self, hash: Hash) -> Seq<char> {
+        vstd::pervasive::arbitrary()
+    }
+
+    closed spec fn this_checker(&self) -> CheckerId {
+        vstd::pervasive::arbitrary()
+    }
+    @*/
+
+    fn hash(&self, text: &str) -> Hash /*@ named made @*/
+    /*@ ensures made == self.hash_of(text@), @*/;
+    fn hex(&self, hash: &Hash) -> String /*@ named made @*/
+    /*@ ensures made@ == self.hex_of(*hash), @*/;
+    fn checker(&self) -> CheckerId /*@ named made @*/
+    /*@ ensures made == self.this_checker(), @*/;
+}
+
+/// A run's lemmas, as the stored proofs a caller gives it. `Acceptance` can be made nowhere else.
+struct GivenLemmas<'l, 'a, H> {
+    lemmas: &'l [Lemma<'a>],
+    hashing: &'l H,
+}
+
+/*@
+/// Two hashes are the same bytes.
+spec fn same_hash(one: Hash, two: Hash) -> bool {
+    one.0@ == two.0@
+}
+
+/// This lemma is named by this hash, its question read as this has the hash it says was accepted, and this checker is
+/// the one that accepted it: S-VERIFY-03's stored proof, held under the same obligation hash and checker.
+spec fn lemma_counts<H: Hashing>(hashing: &H, lemma: Lemma<'_>, hash: Seq<char>, canonical: Seq<char>) -> bool {
+    &&& hashing.hex_of(lemma.accepted.obligation) == hash
+    &&& same_hash(hashing.hash_of(canonical), lemma.accepted.obligation)
+    &&& lemma.accepted.checker.version@ == hashing.this_checker().version@
+    &&& same_hash(lemma.accepted.checker.table, hashing.this_checker().table)
+}
+@*/
+
+fn hashes_agree(one: &Hash, two: &Hash) -> bool /*@ named same @*/
+/*@ ensures same == same_hash(*one, *two), @*/
+{
+    let (first, second) = (one.0.as_slice(), two.0.as_slice());
+    let same = first == second;
+    /*@
+    proof {
+        if same {
+            assert(first@ =~= second@);
+        }
+        assert(first@ == one.0@);
+        assert(second@ == two.0@);
+    }
+    @*/
+    same
+}
+
+fn is_this_checker<H: Hashing>(hashing: &H, checker: &CheckerId) -> bool /*@ named same @*/
+/*@
+    ensures
+        same == (checker.version@ == hashing.this_checker().version@
+            && same_hash(checker.table, hashing.this_checker().table)),
+@*/
+{
+    let this = hashing.checker();
+    checker.version == this.version && hashes_agree(&checker.table, &this.table)
+}
+
+impl<'a, H: Hashing> GivenLemmas<'_, 'a, H> {
+    /// The first lemma this hash names.
+    fn lemma_named(&self, hash: &str) -> Option<&Lemma<'a>> /*@ named found @*/
+    /*@
+        ensures
+            found matches Some(lemma) ==> self.lemmas@.contains(*lemma) && self.hashing.hex_of(lemma.accepted.obligation) == hash@,
+    @*/ {
+        let mut at: usize = 0;
+        while at < self.lemmas.len()
+        /*@ decreases self.lemmas@.len() - at, @*/
+        {
+            let lemma = self.lemmas.get(at)?;
+            /*@ proof { assert(self.lemmas@[at as int] == *lemma); } @*/
+            if self.hashing.hex(&lemma.accepted.obligation).as_str() == hash {
+                return Some(lemma);
+            }
+            at = at.saturating_add(1);
+        }
+        None
+    }
+}
+
+impl<H: Hashing> Outside for GivenLemmas<'_, '_, H> {
+    /*@
+    closed spec fn named_by(&self, canonical: Seq<char>) -> Seq<char> {
+        self.hashing.hex_of(self.hashing.hash_of(canonical))
+    }
+
+    closed spec fn counts(&self, hash: Seq<char>, canonical: Seq<char>) -> bool {
+        exists|lemma: Lemma<'_>| self.lemmas@.contains(lemma) && lemma_counts(self.hashing, lemma, hash, canonical)
+    }
+    @*/
+
+    fn obligation(&self, canonical: &str) -> String {
+        self.hashing.hex(&self.hashing.hash(canonical))
+    }
+
+    fn question_named(&self, hash: &str) -> Option<&str> {
+        match self.lemma_named(hash) {
+            Some(lemma) => Some(lemma.question),
+            None => None,
+        }
+    }
+
+    fn accepted(&self, hash: &str, canonical: &str) -> bool {
+        let Some(lemma) = self.lemma_named(hash) else {
+            return false;
+        };
+        hashes_agree(&self.hashing.hash(canonical), &lemma.accepted.obligation)
+            && is_this_checker(self.hashing, &lemma.accepted.checker)
+    }
 }
 
 /// What a run works with that isn't the text it reads: how to cut words, what is outside, the table, and how deep to read.
@@ -347,6 +481,11 @@ struct Run<'t, 'l, C, O> {
 }
 
 /*@
+/// The world said a proof of the question each of these hashes names counts, however that question was read.
+spec fn lemmas_count<O: Outside>(outside: &O, told: Set<String>) -> bool {
+    forall|hash: String| #[trigger] told.contains(hash) ==> exists|canonical: Seq<char>| outside.counts(hash@, canonical)
+}
+
 /// This is the line a proof starts with, and it names this hash.
 spec fn proves_this(read: Read, hash: Seq<char>) -> bool {
     &&& read is List
@@ -451,7 +590,7 @@ proof fn lemma_lemmas_stay(before: Terms, after: Terms, lemmas: Map<String, Vec<
     }
 }
 
-impl<'t, 'l, C, O> Run<'t, 'l, C, O> {
+impl<'t, 'l, C, O: Outside> Run<'t, 'l, C, O> {
     /// What this arena declares.
     spec fn sig(&self) -> Sig {
         self.judge.terms.sig()
@@ -470,6 +609,7 @@ impl<'t, 'l, C, O> Run<'t, 'l, C, O> {
         &&& lemmas_held(*self.judge.terms, self.lemma_facts@)
         &&& lets_are_held(self.names@, self.judge.terms)
         &&& self.lemma_facts@.dom().subset_of(self.ledger@.told)
+        &&& lemmas_count(self.outside, self.ledger@.told)
         &&& self.ledger@.said == self.judge.facts_said()
         &&& self.started@.ready()
         &&& self.judge.terms.extends(&self.started@)
@@ -490,6 +630,7 @@ impl<'t, 'l, C, O> Run<'t, 'l, C, O> {
             self.lemma_facts == before.lemma_facts,
             self.names == before.names,
             self.rows == before.rows,
+            self.outside == before.outside,
             self.top == before.top,
             self.ledger == before.ledger,
             self.started == before.started,
@@ -521,6 +662,7 @@ impl<'t, 'l, C, O> Run<'t, 'l, C, O> {
     spec fn ran_on(&self, before: Self) -> bool {
         &&& self.ran_well()
         &&& self.rows == before.rows
+        &&& self.outside == before.outside
         &&& self.top == before.top
         &&& self.ledger@.said == before.ledger@.said
         &&& self.started == before.started
@@ -533,6 +675,7 @@ impl<'t, 'l, C, O> Run<'t, 'l, C, O> {
         &&& self.judge.state == before.judge.state
         &&& self.judge.numbers == before.judge.numbers
         &&& self.rows == before.rows
+        &&& self.outside == before.outside
         &&& self.top == before.top
         &&& self.ledger@.said == before.ledger@.said
         &&& self.ledger@.commands == before.ledger@.commands
@@ -609,6 +752,16 @@ impl<'t, 'l, C: Cut, O: Outside> Run<'t, 'l, C, O> {
         /*@
         proof {
             let told = self.ledger@.told.insert(key);
+            assert(lemmas_count(self.outside, told)) by {
+                assert(key@ == hash@);
+                assert(self.outside.counts(key@, read.canonical@));
+                assert forall|named: String| #[trigger] told.contains(named)
+                    implies exists|canonical: Seq<char>| self.outside.counts(named@, canonical) by {
+                    if named != key {
+                        assert(grown.ledger@.told.contains(named));
+                    }
+                }
+            }
             self.judge.terms.extends_itself();
             self.judge.terms.sig_grew_from(self.judge.terms);
             assert forall|hash: String| #[trigger] grown.known().contains_key(hash)
@@ -1197,6 +1350,8 @@ fn run_proof<'l, C: Cut, O: Outside>(
             &&& forall|t: Tm| #[trigger] earned.ledger@.said.contains(t) ==> sort_of(earned.ended_in@.sig(), t) == Some(BOOL)
             &&& each_rule_is_a_row(earned.ledger@.commands, world.rows@, world.top.levels())
             &&& earned.known@.dom().subset_of(earned.ledger@.told)
+            &&& lemmas_count(world.outside, earned.ledger@.told)
+            &&& earned.hash@@ == world.outside.named_by(earned.canonical@)
         },
 @*/ {
     let World {
@@ -1303,6 +1458,7 @@ fn run_proof<'l, C: Cut, O: Outside>(
             proves_this(all_at(proof.spec_bytes(), 0, top.levels())->0[0], hash@),
             run.ran_well(),
             run.rows == rows,
+            run.outside == outside,
             run.top == top,
             1 <= at <= commands@.len(),
             is_a_question(question, world.top.levels()),
@@ -1358,6 +1514,8 @@ fn run_proof<'l, C: Cut, O: Outside>(
                 assert(run.lemma_facts@.dom().contains(hash));
             }
         }
+        assert(lemmas_count(outside, run.ledger@.told));
+        assert(hash@ == outside.named_by(read.canonical@));
     }
     @*/
     Ok(Earned {

@@ -85,6 +85,13 @@ impl Slot {
             f(&mut writer.txn()?)
         }
     }
+    /// What this database's connection has cached goes, so that its next read is of the disk.
+    pub fn forget_cached_pages(&self) -> Result {
+        if self.is_closed() {
+            return Err("this actor has left the node".into());
+        }
+        self.writer()?.forget_cached_pages()
+    }
     /// Save a handler's changes, for the executor.
     pub fn save(&self) -> Result<Saved> {
         let mut writer = self.writer()?;
