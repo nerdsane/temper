@@ -86,6 +86,30 @@ pub enum Turn {
     Break,
 }
 
+/// What a TLS peer at an address shows a handshake (S-DOOR-08), as a scenario sets it. A peer no scenario set shows
+/// [`Shown::Good`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Signed by the authority this world's clients trust, naming the host dialled, and inside its time.
+    Good,
+    /// Signed by an authority no client here trusts.
+    Untrusted,
+    /// Signed and naming the host dialled, but its time ended a second before [`Outside::shows`] was called, since a
+    /// certificate's times are whole seconds.
+    Expired,
+    /// Signed and inside its time, but naming this host instead.
+    OtherName(String),
+}
+
+/// How a TLS peer at an address ends every handshake, as a scenario scripts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cut {
+    /// It closes the connection once it has read the client's first flight.
+    Closes,
+    /// It reads the client's first flight and never answers it.
+    Stalls,
+}
+
 /// One dial: where it was asked to go, and what was asked of it. Failed dials count, since a dial is
 /// already the door's decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,6 +164,8 @@ struct State {
     dials: Vec<Dial>,
     heard: Vec<Heard>,
     faults: u64,
+    /// Handshakes that ended before they finished, by the seed or a script.
+    handshakes_cut: u64,
 }
 
 /// The outside world of one run. A clone is the same world.
@@ -166,6 +192,7 @@ impl Outside {
             dials: vec![],
             heard: vec![],
             faults: 0,
+            handshakes_cut: 0,
         })))
     }
 
@@ -235,6 +262,24 @@ impl Outside {
     #[must_use]
     pub fn faults(&self) -> u64 {
         self.state().faults
+    }
+
+    /// What a TLS peer at this address shows every handshake from now on.
+    pub fn shows(&self, address: IpAddr, shown: Shown) {
+        let mut state = self.state();
+        let at = state.now_ms;
+        state.trace.absorb(&("shows", address, &shown, at));
+    }
+
+    /// How a TLS peer at this address ends every handshake from now on.
+    pub fn cuts(&self, address: IpAddr, cut: Cut) {
+        self.state().trace.absorb(&("cuts", address, cut));
+    }
+
+    /// How many handshakes have ended before they finished so far, by the seed or a script.
+    #[must_use]
+    pub fn handshakes_cut(&self) -> u64 {
+        self.state().handshakes_cut
     }
 
     /// This address is an operator's object store, off every node, as the store that holds blob bytes is
