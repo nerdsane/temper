@@ -116,7 +116,7 @@ fn renamed_value(value: &Value, renaming: &Renaming, depth: DepthLeft) -> Result
             for (name, field) in fields {
                 renamed.insert(name.clone(), renamed_value(field, renaming, below.child())?);
             }
-            Value::Record(renamed)
+            Value::Record(renamed.into())
         }
         Value::List(items) => {
             let mut renamed = Vec::new();
@@ -130,7 +130,7 @@ fn renamed_value(value: &Value, renaming: &Renaming, depth: DepthLeft) -> Result
             for item in items {
                 renamed.insert(renamed_value(item, renaming, below.child())?);
             }
-            Value::Set(renamed)
+            Value::Set(renamed.into())
         }
         Value::Map(entries) => {
             let mut renamed = BTreeMap::new();
@@ -140,7 +140,7 @@ fn renamed_value(value: &Value, renaming: &Renaming, depth: DepthLeft) -> Result
                     renamed_value(item, renaming, below.child())?,
                 );
             }
-            Value::Map(renamed)
+            Value::Map(renamed.into())
         }
         Value::Sum { variant, payload } => Value::Sum {
             variant: variant.clone(),
@@ -591,7 +591,7 @@ fn some_value(ty: &Type, principal: &Principal, depth: DepthLeft) -> Result<Opti
         Type::Bool => Value::Bool(false),
         Type::Int => Value::Int(Int::from_i128(0)),
         Type::Milliseconds => Value::Milliseconds(Int::from_i128(0)),
-        Type::Text => Value::Text(FRESH_TEXT.to_string()),
+        Type::Text => Value::Text(FRESH_TEXT.to_string().into()),
         Type::Time => Value::Time(Time(Int::from_i128(SEARCH_TIME_MS))),
         Type::Blob => Value::Blob(Blob {
             hash: Vec::new(),
@@ -605,11 +605,11 @@ fn some_value(ty: &Type, principal: &Principal, depth: DepthLeft) -> Result<Opti
                 };
                 values.insert(name.clone(), value);
             }
-            Value::Record(values)
+            Value::Record(values.into())
         }
         Type::List(_) => Value::List(Vec::new()),
-        Type::Set(_) => Value::Set(std::collections::BTreeSet::new()),
-        Type::Map(..) => Value::Map(BTreeMap::new()),
+        Type::Set(_) => Value::Set(std::collections::BTreeSet::new().into()),
+        Type::Map(..) => Value::Map(BTreeMap::new().into()),
         Type::Sum(variants) => {
             let Some((variant, payload)) = variants.iter().next() else {
                 return Ok(None);
@@ -1377,7 +1377,7 @@ impl ExploreStep for AppOnTheStep {
                 let rows = state.records.get(record).into_iter().flatten();
                 let mut all_hold = true;
                 for (id, fields) in rows {
-                    let this = Value::Record(fields.clone());
+                    let this = Value::Record(fields.clone().into());
                     let id = Value::Id {
                         record: record.clone(),
                         id: id.clone(),
@@ -1460,9 +1460,9 @@ impl AppOnTheStep {
                     record: declared.name.clone(),
                     id: id.clone(),
                 };
-                rows.insert(id, Value::Record(fields.clone()));
+                rows.insert(id, Value::Record(fields.clone().into()));
             }
-            tables.insert(declared.name.clone(), Value::Map(rows));
+            tables.insert(declared.name.clone(), Value::Map(rows.into()));
         }
         tables
     }
@@ -1757,7 +1757,7 @@ impl<'a> Reader<'a> {
         Some(match self.byte()? {
             0 => Value::Bool(*self.piece()?.first()? != 0),
             1 => Value::Int(self.int()?),
-            2 => Value::Text(self.text()?.to_string()),
+            2 => Value::Text((self.text()?.to_string()).into()),
             3 => Value::Time(Time(self.int()?)),
             4 => Value::Milliseconds(self.int()?),
             5 => Value::Blob(Blob {
@@ -1770,7 +1770,7 @@ impl<'a> Reader<'a> {
                     let name = self.name()?;
                     fields.insert(name, self.value(below.child())?);
                 }
-                Value::Record(fields)
+                Value::Record(fields.into())
             }
             7 => {
                 let mut items = Vec::new();
@@ -1784,7 +1784,7 @@ impl<'a> Reader<'a> {
                 for _ in 0..self.count()? {
                     items.insert(self.value(below.child())?);
                 }
-                Value::Set(items)
+                Value::Set(items.into())
             }
             9 => {
                 let mut entries = BTreeMap::new();
@@ -1792,7 +1792,7 @@ impl<'a> Reader<'a> {
                     let key = self.value(below.child())?;
                     entries.insert(key, self.value(below.child())?);
                 }
-                Value::Map(entries)
+                Value::Map(entries.into())
             }
             10 => {
                 let variant = self.name()?;
