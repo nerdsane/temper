@@ -1676,10 +1676,17 @@ impl Rig {
             local,
         })
     }
+    /// A frame of its own: a scan that sends a wake again sends it under a new sequence.
     fn wake_arrives(&mut self, stream: u64, local: Local) -> Vec<Effect> {
+        self.wake_arrives_on(stream, stream, local)
+    }
+    fn wake_arrives_on(&mut self, stream: u64, sequence: u64, local: Local) -> Vec<Effect> {
         self.step(Event::Arrived {
             stream,
-            envelope: wake_frame("a", ENTRY),
+            envelope: Envelope {
+                sequence,
+                ..wake_frame("a", ENTRY)
+            },
             local,
         })
     }
@@ -2132,6 +2139,31 @@ fn the_same_wake_twice_goes_to_execution_twice_and_costs_no_more() {
     let second = r.wake_taken(&second);
     assert!(answered_ok(&first, 5), "{first:?}");
     assert!(answered_ok(&second, 6), "{second:?}");
+    assert_eq!(r.m.arrivals_in_progress(), 0);
+}
+
+/// A frame runs once, whatever it carries. The same wake sent again is a new frame, as above.
+#[test]
+fn a_copy_of_a_wake_frame_goes_to_execution_once() {
+    let mut r = Rig::new();
+    let first = r.wake_arrives(5, HOLDS);
+    assert_eq!(wakes(&first), the_wake());
+    let copy = r.wake_arrives_on(6, 5, HOLDS);
+    assert!(wakes(&copy).is_empty(), "{copy:?}");
+    let told = copy.iter().any(|e| {
+        matches!(
+            e,
+            Effect::Respond {
+                stream: 6,
+                answer: Answer {
+                    kind: Some(answer::Kind::Copy(_))
+                },
+            }
+        )
+    });
+    assert!(told, "{copy:?}");
+    let first = r.wake_taken(&first);
+    assert!(answered_ok(&first, 5), "{first:?}");
     assert_eq!(r.m.arrivals_in_progress(), 0);
 }
 

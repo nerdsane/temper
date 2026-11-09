@@ -227,6 +227,24 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** this push. The door tells the machine its scope and its app's bundle as a start does, and a platform log answers for itself.
 
+## 45. A move that claims failed behind the door, and a message there left for an actor no door reads
+
+- **Scenario:** `a_value_is_claimed_under_the_name_the_door_gives_its_actor` seed 1, and `a_message_reaches_the_name_the_door_gives_its_receiver` seed 1.
+- **Found at:** 18bdfa73, after a probe of a stricter check on every move showed a Quint app's first move answering 503 for a name it did not expect.
+- **Wrong:** the door names a record's actor `<Set>-<id>`, and the machine took an actor's name for its record's id. So behind the door, a granted move failed its check of which actor it was for, and every move that gives a value of a unique key ended unknown. A conflict read the holder by its actor's name, found nothing, and named no one. A value given up was never released, since the release named the sender by its record's id and the hold named it by its actor's. A message went to its receiver's id, on an actor the door never reads, so what it moved or made was out of every caller's reach, and its answer came back to a third name, so the sender journaled it unknown. No scenario ran any of this: the scenarios of claims and messages each name an actor by its record's id.
+- **Where:** our code: `MoveMachine::handle`, `MoveMachine::claims_needed`, `Pending::copy_from`, and `ClaimedMove::heard`.
+- **Fixed:** in the commit before this entry. `claims::name_at_the_door` is the one place that says what the door calls an actor, and the route calls it. A granted move is held to either of an actor's two names, a claim and a copy of a message go by the name the actor's start was told, a message from an actor the door named goes to what the door would ask, and a conflict reads and names the record by its id.
+
+## 46. A real caller's path made a second record of one id
+
+- **Scenario:** `a_path_names_the_record_it_moves` seed 1, by a real caller's path, and `a_move_names_a_record_of_its_actor` seed 1, by a raw move. Both are on the local branch `dev/dst-strength-held`, since they can only fail until this is fixed.
+- **Found at:** the second round of wrong changes in `docs/DST-STRENGTH.md`. Both still failed at 93e20fba, which is that branch with main merged in at c8c61c76. There the machine holds a granted move to its actor's names, and a move with no grant still isn't.
+- **Wrong:** S-COMMIT-04 says a record commits in the actor its id names, and a path's set is part of that name. With `Note('n1')` already made, `POST /apps/<id>/tdata/Elsewhere('n1')/App.write` answers `recorded` at `...-Elsewhere-n1`, and there are two notes `n1`. The route doesn't read its set against the action's record, and the machine doesn't read a move's record against its actor.
+- **Shown:** `a path naming a set no app declares made a second note n1`, and `a move naming a record of no actor here committed`.
+- **Not shown:** what a second record does to a read of the first, or to anything that reads across a set. No scenario on main asks this.
+- **Where:** our code, `crates/temper-api/src/lib.rs` and `crates/temper-kernel/src/commit.rs`.
+- **Fixed:** open. Which of the route and the machine reads it is more than a small change, so it's reported here and not fixed.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
@@ -360,6 +378,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the scenario.
 - **Shown:** those counts, replayed through a look's rule, fail on exactly the seeds and floors the real run did. Replayed with a look of at most 4 seeds, 2 of 1,000 still fail, and with at most 5, none. A probe with `MOST_SEEDS` at 5, every floor as it stands and a 40-minute watch passed 1,000 of 1,000 through `temper-v2 dst` at c66f35bb.
 - **Fixed:** open. Either way it is an edit to a scenario that lets it allow more, so it needs a new red and Sesh's ruling.
+
+## 44. An image read in one run changed what the next run wrote to disk
+
+- **Scenario:** none of v2's: each of its scenarios runs in a process of its own. temperd's own `a_seed_reproduces_the_same_run` and `a_saved_schedule_replays_exactly_after_a_json_round_trip`, and the same pair for the execution, messaging and timer storms, under `vendor/temperd/scripts/run_tests.py`.
+- **Found at:** a9623912, by an audit of temperd's own tests. 109c8e2c brought it in: `a_seed_reproduces_the_same_run` passes on its parent, 700285c8, and fails on it.
+- **Wrong:** the memo of images read, added to make a sweep cheaper, outlived its run. A second run of a seed in one process, or a replay of it, wrote other bytes to its disks. Its trace and its notices were the same, so nothing that compares those saw it. The likely reason is that a read through a database draws on SQLite's one random generator, so a run that found an image already read drew less and wrote other salts. A new run forgetting the memo is the only change that made all eight pass. A run in a fresh process was never touched: at a9623912 with no fix, seeds 0, 7 and 41 of the first storm, three fresh processes each, gave the same disks every time.
+- **Where:** the simulator, in the harness.
+- **Fixed:** 50f08cb0.
 
 # Not sorted
 

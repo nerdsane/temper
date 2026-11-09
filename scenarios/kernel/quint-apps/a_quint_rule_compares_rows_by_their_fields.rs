@@ -21,7 +21,7 @@ const SAME_LABEL: &str = "A new label changes something.";
 const A_WHILE_MS: u64 = 5_000;
 
 fn label(text: &str) -> Vec<(String, Value)> {
-    vec![("label".to_owned(), Value::Text(text.to_owned()))]
+    vec![("label".to_owned(), Value::Text(text.into()))]
 }
 
 fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), Failure> {
@@ -35,7 +35,7 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     match ask(sim, run, seed, &same)? {
         MoveReply::Refused {
             reason: RefusedFor::Guard { sentence },
-        } if sentence.0 == SAME_LABEL => {}
+        } if sentence.0 == SAME_LABEL.into() => {}
         other => {
             return Err(stopped(
                 sim,

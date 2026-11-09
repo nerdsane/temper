@@ -32,7 +32,7 @@ fn post(part: &str, key: &str) -> MoveRequest {
         "Post",
         ACCOUNT,
         key,
-        vec![("amount", int(1)), ("part", Value::Text(part.to_owned()))],
+        vec![("amount", int(1)), ("part", Value::Text(part.into()))],
     )
 }
 

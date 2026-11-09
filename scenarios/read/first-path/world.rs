@@ -88,6 +88,7 @@ module notes {
 
   pure val statements: List[Statement] = [
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Note", moves: ["write", "amend", "close"] }), when: Always },
+    { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Note", fields: AllFields }), when: Always },
   ]
   // temper:generated begin
   // temper:generated end
@@ -564,7 +565,10 @@ impl World {
             key: world.key(),
             action: PlatformAction::RecordPlatformIssuer,
             input: vec![
-                (field::ISSUER.to_owned(), Value::Text(world.platform.name.clone())),
+                (
+                    field::ISSUER.to_owned(),
+                    Value::Text(world.platform.name.clone().into()),
+                ),
                 (field::KEYS.to_owned(), world.platform.keys_value()),
             ],
             principal: the_platform(),
@@ -1040,13 +1044,16 @@ impl Issuer {
     /// The one key it publishes, as a platform log holds a key.
     fn keys_value(&self) -> Value {
         let (x, y) = self.point();
-        let text = |value: &str| Value::Text(value.to_owned());
-        Value::List(vec![Value::Record(BTreeMap::from([
-            (name("kid"), text(&self.kid)),
-            (name("crv"), text("P-256")),
-            (name("x"), text(&x)),
-            (name("y"), text(&y)),
-        ]))])
+        let text = |value: &str| Value::Text(value.into());
+        Value::List(vec![Value::Record(
+            BTreeMap::from([
+                (name("kid"), text(&self.kid)),
+                (name("crv"), text("P-256")),
+                (name("x"), text(&x)),
+                (name("y"), text(&y)),
+            ])
+            .into(),
+        )])
     }
 
     /// The one key it publishes, as a request says it.

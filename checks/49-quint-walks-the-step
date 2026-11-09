@@ -10,7 +10,7 @@
 # and only when the caller and what refused it are those.
 # Anything else that differs fails this. Values of the library's opaque functions, which its stubs
 # can't compute, stay out of it, and so does every move a request can't make, since Quint's wrapper runs requests alone.
-# covers = ["S-VERIFY-05"]
+# covers = ["S-VERIFY-05", "S-IR-04"]
 # route = "structure"
 set -euo pipefail
 built="$(mktemp -d)"

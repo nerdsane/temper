@@ -19,11 +19,11 @@
 //! destruction does not yet put a value out of root's reach.
 
 use alloc::boxed::Box;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::mem::size_of;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::kinds::policy::{Decision, Policy, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::scope::{AppId, TenantId};
@@ -262,7 +262,7 @@ pub fn platform_read(action: PlatformAction, input: Vec<(String, Value)>) -> Opt
         key: 0,
         action,
         input,
-        principal: platform_principal(),
+        principal: platform_principal().ok()?,
         verified_under: None,
     };
     asked.to_bytes().ok()
@@ -339,8 +339,11 @@ impl CallerDoor {
         let body = platform_read(
             PlatformAction::ResolveIssuer,
             alloc::vec![
-                (String::from(field::ISSUER), Value::Text(shown.issuer.clone())),
-                (String::from(field::AUDIENCE), Value::Text(shown.audience.clone())),
+                (String::from(field::ISSUER), Value::Text(shown.issuer.clone().into())),
+                (
+                    String::from(field::AUDIENCE),
+                    Value::Text(shown.audience.clone().into())
+                ),
             ],
         );
         let reading = Reading {
@@ -362,8 +365,11 @@ impl CallerDoor {
         if named.name_another_than(ActsIn::Tenant(owner)) {
             return refused(CallerRefusal::NamesAnotherTenant);
         }
+        let Ok(id) = OpaqueId::parse(ANONYMOUS) else {
+            return UNAVAILABLE;
+        };
         Verifying::Done(Verification::Verified(Box::new(VerifiedCaller {
-            principal: Principal::verified(CallerKind::Anonymous, OpaqueId::new(String::from(ANONYMOUS)), None),
+            principal: Principal::verified(CallerKind::Anonymous, id, None),
             acts_in: ActsIn::Tenant(owner),
             verified_under: None,
             agent_kind: None,
@@ -408,16 +414,19 @@ impl CallerDoor {
         let body = platform_read(
             PlatformAction::ReadBinding,
             alloc::vec![
-                (String::from(field::ISSUER), Value::Text(reading.shown.issuer.clone())),
+                (
+                    String::from(field::ISSUER),
+                    Value::Text(reading.shown.issuer.clone().into())
+                ),
                 (
                     String::from(field::AUDIENCE),
-                    Value::Text(reading.shown.audience.clone())
+                    Value::Text(reading.shown.audience.clone().into())
                 ),
             ],
         );
         let stage = Stage::Binding {
             tenant,
-            log: log.clone(),
+            log: String::from(log.as_str()),
         };
         asking(log, body, reading, stage)
     }
@@ -428,8 +437,11 @@ impl CallerDoor {
         if let Some(refusal) = Self::refusal_under(&reading, keys, ActsIn::Platform) {
             return refused(refusal);
         }
+        let Ok(principal) = platform_principal() else {
+            return UNAVAILABLE;
+        };
         Verifying::Done(Verification::Verified(Box::new(VerifiedCaller {
-            principal: platform_principal(),
+            principal,
             acts_in: ActsIn::Platform,
             verified_under: None,
             agent_kind: None,
@@ -495,7 +507,9 @@ impl CallerDoor {
 
     /// Asks who the person is at this many erasures: the first time of the first id, which holds the count.
     fn ask_standing(&self, reading: Reading, bound: Bound, generation: u64) -> Verifying {
-        let id = self.person_id(bound.tenant, &reading.shown, generation);
+        let Some(id) = self.person_id(bound.tenant, &reading.shown, generation) else {
+            return UNAVAILABLE;
+        };
         let body = platform_read(
             PlatformAction::ReadStanding,
             alloc::vec![(String::from(field::USER), Value::User(id))],
@@ -534,7 +548,9 @@ impl CallerDoor {
     /// agent, whatever it claims, acting for its subject (S-AUTH-08).
     fn found(&self, reading: Reading, bound: Bound, generation: u64) -> Verifying {
         let shown = reading.shown;
-        let person = self.person_id(bound.tenant, &shown, generation);
+        let Some(person) = self.person_id(bound.tenant, &shown, generation) else {
+            return UNAVAILABLE;
+        };
         let agent = shown.client_id.as_ref().or(if bound.signs_people_in {
             None
         } else {
@@ -549,13 +565,16 @@ impl CallerDoor {
         });
         let principal = match agent {
             None => Principal::verified(CallerKind::Person, person.clone(), None),
-            Some(program) => Principal::verified_agent(
-                self.agent_id(bound.tenant, &shown.issuer, program),
-                person.clone(),
-                agent_kind.clone(),
-            ),
+            Some(program) => {
+                let Some(id) = self.agent_id(bound.tenant, &shown.issuer, program) else {
+                    return UNAVAILABLE;
+                };
+                Principal::verified_agent(id, person.clone(), agent_kind.clone())
+            }
         };
-        let first = self.person_id(bound.tenant, &shown, 0);
+        let Some(first) = self.person_id(bound.tenant, &shown, 0) else {
+            return UNAVAILABLE;
+        };
         let pair = IssuerAudience {
             issuer: shown.issuer.clone(),
             audience: shown.audience,
@@ -580,39 +599,39 @@ impl CallerDoor {
 
     /// The person's id at this many erasures: a keyed digest of issuer and subject, in lower-case letters and
     /// digits (S-AUTH-01).
-    fn person_id(&self, tenant: TenantId, shown: &Presented, generation: u64) -> OpaqueId {
+    fn person_id(&self, tenant: TenantId, shown: &Presented, generation: u64) -> Option<OpaqueId> {
         let mut framed = Vec::new();
-        put_text(PERSON_DIGEST, &mut framed);
-        put_text(&shown.issuer, &mut framed);
-        put_bytes(&shown.subject, &mut framed);
-        generation.encode(&mut framed);
-        OpaqueId::new(keyed_digest(&self.identity_key_of(tenant), &framed).hex())
+        put_text(PERSON_DIGEST, &mut framed).ok()?;
+        put_text(&shown.issuer, &mut framed).ok()?;
+        put_bytes(&shown.subject, &mut framed).ok()?;
+        write_u64(generation, &mut framed);
+        OpaqueId::parse(&keyed_digest(&self.identity_key_of(tenant)?, &framed).hex()).ok()
     }
 
     /// An agent's own id, which says which program it is and for no one: the person is who it acts for.
-    fn agent_id(&self, tenant: TenantId, issuer: &str, program: &str) -> OpaqueId {
+    fn agent_id(&self, tenant: TenantId, issuer: &str, program: &str) -> Option<OpaqueId> {
         let mut framed = Vec::new();
-        put_text(AGENT_DIGEST, &mut framed);
-        put_text(issuer, &mut framed);
-        put_text(program, &mut framed);
-        OpaqueId::new(keyed_digest(&self.identity_key_of(tenant), &framed).hex())
+        put_text(AGENT_DIGEST, &mut framed).ok()?;
+        put_text(issuer, &mut framed).ok()?;
+        put_text(program, &mut framed).ok()?;
+        OpaqueId::parse(&keyed_digest(&self.identity_key_of(tenant)?, &framed).hex()).ok()
     }
 
     /// The tenant's identity key, which keys every principal id in it.
-    fn identity_key_of(&self, tenant: TenantId) -> KeyMaterial {
+    fn identity_key_of(&self, tenant: TenantId) -> Option<KeyMaterial> {
         let mut framed = Vec::new();
-        put_text(IDENTITY_KEY, &mut framed);
-        put_text(&tenant.as_value_text(), &mut framed);
-        KeyMaterial::from_bytes(keyed_digest(&self.root, &framed).0)
+        put_text(IDENTITY_KEY, &mut framed).ok()?;
+        put_text(&tenant.as_value_text(), &mut framed).ok()?;
+        Some(KeyMaterial::from_bytes(keyed_digest(&self.root, &framed).0))
     }
 
     /// A user's key, which their identity record is sealed under.
-    fn user_key_of(&self, tenant: TenantId, user: &OpaqueId) -> KeyMaterial {
+    fn user_key_of(&self, tenant: TenantId, user: &OpaqueId) -> Option<KeyMaterial> {
         let mut framed = Vec::new();
-        put_text(USER_KEY, &mut framed);
-        put_text(&tenant.as_value_text(), &mut framed);
-        put_text(user.as_str(), &mut framed);
-        KeyMaterial::from_bytes(keyed_digest(&self.root, &framed).0)
+        put_text(USER_KEY, &mut framed).ok()?;
+        put_text(&tenant.as_value_text(), &mut framed).ok()?;
+        put_text(&user.to_string(), &mut framed).ok()?;
+        Some(KeyMaterial::from_bytes(keyed_digest(&self.root, &framed).0))
     }
 
     /// What makes this caller's identity record and user key, for the door to ask before its first write
@@ -622,9 +641,9 @@ impl CallerDoor {
     pub fn identity_ask(&self, caller: &VerifiedCaller, key: u64, nonce: &Nonce) -> Option<PendingAsk> {
         let person = caller.identity.as_ref()?;
         let sealed = seal(
-            &self.user_key_of(person.tenant, &person.id),
+            &self.user_key_of(person.tenant, &person.id)?,
             nonce,
-            person.id.as_str().as_bytes(),
+            person.id.to_string().as_bytes(),
             &person.subject,
         );
         let mut held = nonce.0.to_vec();
@@ -635,12 +654,12 @@ impl CallerDoor {
             action: PlatformAction::RecordIdentity,
             input: alloc::vec![
                 (String::from(field::USER), Value::User(person.id.clone())),
-                (String::from(field::ISSUER), Value::Text(person.issuer.clone())),
-                (String::from(field::SEALED_SUBJECT), Value::Text(hex_of(&held))),
+                (String::from(field::ISSUER), Value::Text(person.issuer.clone().into())),
+                (String::from(field::SEALED_SUBJECT), Value::Text(hex_of(&held).into())),
                 (String::from(field::FIRST_ID), Value::User(person.first.clone())),
                 (String::from(field::GENERATION), Value::Int(generation)),
             ],
-            principal: platform_principal(),
+            principal: platform_principal().ok()?,
             verified_under: None,
         };
         Some(PendingAsk {
@@ -656,9 +675,9 @@ impl CallerDoor {
         let held = bytes_of_hex(sealed)?;
         let (nonce, sealed) = held.split_first_chunk::<{ size_of::<NonceBytes>() }>()?;
         open(
-            &self.user_key_of(tenant, person),
+            &self.user_key_of(tenant, person)?,
             &Nonce(*nonce),
-            person.as_str().as_bytes(),
+            person.to_string().as_bytes(),
             sealed,
         )
     }
