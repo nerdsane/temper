@@ -20,13 +20,14 @@ use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{bundle_hash, sha256};
-use temper_ir::limits::{BOOT_ASK_AGAIN, DepthLeft, RECURSION};
+use temper_ir::limits::{BOOT_ASK_AGAIN, Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
 use temper_kernel::commit::{MoveReply, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
 use temper_kernel::outcome::ReadRequest;
+use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine, PlatformRequest};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
@@ -73,6 +74,27 @@ struct NamedApp {
     verdicts: String,
 }
 
+/// What the operator states for one app's overdue timers, each number with its reason (B-10).
+#[derive(Clone, Debug)]
+struct StatedFires {
+    prefix: String,
+    a_second: String,
+    why_that_rate: String,
+    at_once: String,
+    why_that_many: String,
+}
+
+impl StatedFires {
+    /// These as the kernel holds them. A number of none or with no reason is none an operator can state.
+    fn stated(&self) -> Result<StatedOverdue, WillNotServe> {
+        let malformed = || WillNotServe::Malformed("--overdue-fires takes two numbers, each with its reason");
+        let count = |text: &str| text.parse().map(Count).map_err(|_| malformed());
+        let rate = (count(&self.a_second)?, self.why_that_rate.as_str());
+        let many = (count(&self.at_once)?, self.why_that_many.as_str());
+        StatedOverdue::new(rate, many).ok_or_else(malformed)
+    }
+}
+
 /// What this program is told.
 #[derive(Debug, Default)]
 struct Settings {
@@ -85,6 +107,7 @@ struct Settings {
     root_key: String,
     platform_issuer: String,
     apps: Vec<NamedApp>,
+    overdue_fires: Vec<StatedFires>,
 }
 
 fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
@@ -106,6 +129,13 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
                 bundle: next("--app takes a bundle's hash")?,
                 verdicts: next("--app takes a directory of verdicts")?,
             }),
+            "--overdue-fires" => settings.overdue_fires.push(StatedFires {
+                prefix: next("--overdue-fires takes the app's key prefix")?,
+                a_second: next("--overdue-fires takes how many start in a second")?,
+                why_that_rate: next("--overdue-fires takes why that rate")?,
+                at_once: next("--overdue-fires takes how many are out at once")?,
+                why_that_many: next("--overdue-fires takes why that many")?,
+            }),
             _ => return Err(WillNotServe::Usage("no such flag")),
         }
     }
@@ -120,7 +150,13 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
         &settings.platform_issuer,
     ];
     if told.iter().any(|setting| setting.is_empty()) {
-        return Err(WillNotServe::Usage("every flag but --app is needed"));
+        return Err(WillNotServe::Usage(
+            "every flag but --app and --overdue-fires is needed",
+        ));
+    }
+    let names_an_app = |stated: &StatedFires| settings.apps.iter().any(|app| app.prefix == stated.prefix);
+    if !settings.overdue_fires.iter().all(names_an_app) {
+        return Err(WillNotServe::Usage("--overdue-fires names an app no --app names"));
     }
     Ok(settings)
 }
@@ -205,7 +241,7 @@ fn verdict_to_serve(app: &NamedApp) -> Result<Option<VerdictRecord>, WillNotServ
 
 /// The bundles this node starts with. An app is named by the operator's command line, and no request or record picks
 /// its scope: what the runtime would call its control actor is what the one door mints from.
-fn bundles_of(apps: &[NamedApp], api: &mut Api) -> Result<NodeBundles, WillNotServe> {
+fn bundles_of(apps: &[NamedApp], overdue_fires: &[StatedFires], api: &mut Api) -> Result<NodeBundles, WillNotServe> {
     let mut bundles = NodeBundles::default();
     for app in apps {
         let RunningScope::Actor(control) = mint_running(&format!("{}{CONTROL_ACTOR}", app.prefix))
@@ -213,6 +249,9 @@ fn bundles_of(apps: &[NamedApp], api: &mut Api) -> Result<NodeBundles, WillNotSe
         else {
             return Err(WillNotServe::Malformed("--app names a platform log"));
         };
+        for stated in overdue_fires.iter().filter(|stated| stated.prefix == app.prefix) {
+            bundles.state_overdue(&control.app(), stated.stated()?);
+        }
         let Some(verdict) = verdict_to_serve(app)? else {
             continue;
         };
@@ -361,7 +400,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let bucket_keys = bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?;
     let issuer = configured_issuer_of(&read("the platform issuer", &settings.platform_issuer)?)?;
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
-    let bundles = bundles_of(&settings.apps, &mut api)?;
+    let bundles = bundles_of(&settings.apps, &settings.overdue_fires, &mut api)?;
     let node = Node::start(
         NodeSettings {
             node: node_number,
@@ -369,6 +408,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             bucket_endpoint: settings.bucket_endpoint.clone(),
             bucket_name: settings.bucket.clone(),
             bucket_keys,
+            scan_ms: WAKE_SCAN_EVERY.value().0,
         },
         bundles,
     )

@@ -3,7 +3,7 @@ import Checker.Rules.Common
 /-!
 # Rewrites whose variable is a list
 
-These four are data in the Rust table, but their `List` variable spreads into the list it is written
+These six are data in the Rust table, but their `List` variable spreads into the list it is written
 in, which a shape can't say, so they are written out. A list argument is the operator's own list, or
 its identity for none.
 -/
@@ -115,6 +115,52 @@ theorem boolImpliesOrDistrib_is_sound : Sound boolImpliesOrDistrib := by
   · simp only [Option.map_eq_some_iff] at h
     obtain ⟨ys, _, rfl⟩ := h
     list_rewrite
+  · simp at h
+
+/-- `(xs ∨ w ∨ ys ∨ ¬ w ∨ zs) = true` -/
+def boolOrTaut : RuleFn
+  | _, [], [xs', w, ys', zs'] =>
+      match listUnderOr xs', listUnderOr ys', listUnderOr zs' with
+      | some xs, some ys, some zs => some (.eq (.or (xs ++ w :: ys ++ .not w :: zs)) .true_)
+      | _, _, _ => none
+  | _, _, _ => none
+
+theorem boolOrTaut_is_sound : Sound boolOrTaut := by
+  intro sig premises args c h hs hc m env hEnv hp
+  unfold boolOrTaut at h
+  split at h
+  · rename_i _ w _ _
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      apply holds_eq_of_iff rfl rfl
+      refine ⟨fun _ => by simp, fun _ => (holds_or _).2 ?_⟩
+      by_cases hw : Holds m env w
+      · exact ⟨w, by simp, hw⟩
+      · exact ⟨.not w, by simp, by simpa using hw⟩
+    · simp at h
+  · simp at h
+
+/-- `(xs ∨ ¬ w ∨ ys ∨ w ∨ zs) = true` -/
+def boolOrTaut2 : RuleFn
+  | _, [], [xs', w, ys', zs'] =>
+      match listUnderOr xs', listUnderOr ys', listUnderOr zs' with
+      | some xs, some ys, some zs => some (.eq (.or (xs ++ .not w :: ys ++ w :: zs)) .true_)
+      | _, _, _ => none
+  | _, _, _ => none
+
+theorem boolOrTaut2_is_sound : Sound boolOrTaut2 := by
+  intro sig premises args c h hs hc m env hEnv hp
+  unfold boolOrTaut2 at h
+  split at h
+  · rename_i _ w _ _
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      apply holds_eq_of_iff rfl rfl
+      refine ⟨fun _ => by simp, fun _ => (holds_or _).2 ?_⟩
+      by_cases hw : Holds m env w
+      · exact ⟨w, by simp, hw⟩
+      · exact ⟨.not w, by simp, by simpa using hw⟩
+    · simp at h
   · simp at h
 
 end Checker
