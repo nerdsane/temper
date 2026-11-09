@@ -6358,7 +6358,71 @@ impl Terms {
         ensures
             self.holds_sort(BOOL),
             self.holds_sort(INT),
+            self.ty_of(BOOL) == Ty::Bool,
+            self.ty_of(INT) == Ty::Int,
     {
+    }
+
+    /// A name says what it said as an arena grows.
+    pub proof fn name_stays(&self, before: &Terms, name: NameId)
+        requires
+            self.extends(before),
+            before.holds_name(name),
+        ensures
+            self.holds_name(name),
+            self.text_of(name) == before.text_of(name),
+    {
+        assert(self.names@[name.0 as int] == before.names@[name.0 as int]);
+    }
+
+    /// A sort is what it was as an arena grows.
+    pub proof fn ty_stays(&self, before: &Terms, sort: SortId)
+        requires
+            self.extends(before),
+            before.reads_well(),
+            before.holds_sort(sort),
+        ensures
+            self.holds_sort(sort),
+            self.ty_of(sort) == before.ty_of(sort),
+        decreases sort.at(),
+    {
+        let at = sort.at();
+        assert(self.sorts@[at] == before.sorts@[at]);
+        assert(before.node_fits(before.sorts@[at], at));
+        match before.sorts@[at] {
+            SortNode::Declared(name) | SortNode::Datatype(name) => {
+                self.name_stays(before, name);
+            }
+            SortNode::Array { index, element } => {
+                self.ty_stays(before, index);
+                self.ty_stays(before, element);
+            }
+            SortNode::Bool | SortNode::Int => {}
+        }
+    }
+
+    /// What a sort of a name is, as Lean's `Ty` has it.
+    pub proof fn ty_of_what_is_named(&self, sort: SortId, text: Name)
+        requires
+            self.is_named(sort, text),
+        ensures
+            self.ty_of(sort) == Ty::Sort(text) || self.ty_of(sort) == Ty::Data(text),
+    {
+    }
+
+    /// The sort of a map is the map of its parts.
+    proof fn a_map_is_a_map(&self, sort: SortId)
+        requires
+            self.reads_well(),
+            self.holds_sort(sort),
+            self.sorts@[sort.at()] is Array,
+        ensures
+            self.ty_of(sort) == Ty::Map(
+                Box::new(self.ty_of(self.sorts@[sort.at()]->index)),
+                Box::new(self.ty_of(self.sorts@[sort.at()]->element)),
+            ),
+    {
+        assert(self.node_fits(self.sorts@[sort.at()], sort.at()));
     }
 
     /// An arena that kept its declarations is as ready as it was.
@@ -7782,7 +7846,12 @@ impl Terms {
             final(self).well(),
             final(self).reads_well(),
             final(self).read_more_of(old(self)),
-            sort matches Ok(sort) ==> final(self).holds_sort(sort),
+            sort matches Ok(sort) ==> {
+                &&& final(self).holds_sort(sort)
+                &&& old(self).holds_sort(index)
+                &&& old(self).holds_sort(element)
+                &&& final(self).ty_of(sort) == Ty::Map(Box::new(old(self).ty_of(index)), Box::new(old(self).ty_of(element)))
+            },
     @*/ {
         /*@ proof { old(self).read_nothing_more(); sort_ids_are_ordered(); name_ids_are_ordered(); } @*/
         let mut seen: Vec<bool> = Vec::new();
@@ -7936,6 +8005,9 @@ impl Terms {
             self.a_map_adds_only_terms(&walked);
             self.adds_only_terms_on(&walked, old(self));
             self.well_as_it_declares_more(old(self));
+            self.ty_stays(old(self), index);
+            self.ty_stays(old(self), element);
+            self.a_map_is_a_map(made);
         }
         @*/
         Ok(made)
@@ -7992,6 +8064,9 @@ impl Terms {
             final(self).read_more_of(old(self)),
             final(self).holds(id),
             final(self).tm(id) is Var,
+            final(self).tm(id)->Var_0.sort == sort,
+            final(self).holds_name(final(self).tm(id)->Var_0.name),
+            final(self).text_of(final(self).tm(id)->Var_0.name) == name@,
     @*/ {
         let name = self.name(name);
         /*@ let ghost named = *self; @*/
