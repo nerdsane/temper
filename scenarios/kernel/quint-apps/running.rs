@@ -129,13 +129,31 @@ pub fn started(seed: u64, sample: Sample, steps: usize) -> Result<(Sim<ServedMac
     holding(seed, app, bundle, steps)
 }
 
+/// The seed's nodes up as a node's program runs one, holding this app, with its clients ready.
+pub fn started_as_a_node_runs(seed: u64, sample: Sample, steps: usize) -> Result<(Sim<ServedMachine>, Run), Ending> {
+    let app = sample.loaded().map_err(|why| Ending::failed(String::new(), why))?;
+    let bundle = sample.bundle(app.clone());
+    holding_under(seed, app, bundle, steps, Options::as_a_node_runs())
+}
+
 /// The seed's nodes up, holding this of this app, with its clients ready.
 fn holding(seed: u64, app: App, bundle: HeldBundle, steps: usize) -> Result<(Sim<ServedMachine>, Run), Ending> {
+    holding_under(seed, app, bundle, steps, Options::default())
+}
+
+/// The same, run this way.
+fn holding_under(
+    seed: u64,
+    app: App,
+    bundle: HeldBundle,
+    steps: usize,
+    run_as: Options,
+) -> Result<(Sim<ServedMachine>, Run), Ending> {
     let options = Options {
         steps,
         work_between_faults: WORK_BETWEEN_FAULTS,
         bundle: Some(bundle),
-        ..Options::default()
+        ..run_as
     };
     let seen = Seen::default();
     let asks = TableAsks::over(app.clone(), seen.clone());

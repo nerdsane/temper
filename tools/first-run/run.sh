@@ -33,13 +33,16 @@ $token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-ann first-run-agent >"$keys/agent.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-cara >"$keys/cara.token"
 $token sign "$keys/other.pem" k1 "$other" records subject-bea >"$keys/bea.token"
+"$root/tools/first-run/node-keys.sh" "$keys"
 umask 022
 
 # ---- the node, as its own process ----
 start_node() {
     "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
         --bucket-keys "$bucket_keys" --node 1 --data "$base/data" --root-key "$keys/root" \
-        --platform-issuer "$keys/operator-issuer" --stores "$base/stores" "$@" >>"$base/out/node.log" 2>&1 &
+        --platform-issuer "$keys/operator-issuer" --messaging ":$((port + 1))" --node-authority "$keys/node-authority.pem" \
+        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" --stores "$base/stores" "$@" \
+        >>"$base/out/node.log" 2>&1 &
     pid=$!
     echo "\$ temper-serve --listen :$port --bucket-endpoint $endpoint --bucket $bucket --data $base/data --stores $base/stores $*  # pid $pid"
 }
