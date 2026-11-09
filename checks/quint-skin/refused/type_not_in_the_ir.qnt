@@ -20,7 +20,7 @@ module thing_record {
   }
   type Msg = NoMsgs
   type Ask = NoAsks
-  type GoIn = { amount: int, note: str, whom: ThingId, shape: (int) => int } // here
+  type GoIn = { amount: int, note: str, whom: ThingId, shape: (int) => int } // here 63
   pure val record: RecordDecl = { name: "Thing", status: "status" }
   pure val moves: List[MoveDecl[Status]] = [{ name: "go", from: Statuses([On]) }]
   pure def go_guard(t: Row, i: GoIn, c: Ctx): bool = true
