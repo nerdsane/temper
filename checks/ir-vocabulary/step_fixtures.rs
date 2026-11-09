@@ -131,7 +131,7 @@ fn status_value(status: &str) -> Value {
 }
 
 fn text(value: &str) -> Value {
-    Value::Text(value.to_string())
+    Value::Text(value.to_string().into())
 }
 
 fn plain_field(field: &str, ty: Type, initial: Option<Value>) -> Field {
@@ -160,7 +160,7 @@ fn record(record: &str, parent: Option<&str>, statuses: &[&str], fields: Vec<Fie
         name: name(record),
         fields: all,
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: BTreeMap::new().into(),
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: parent.map(name),
@@ -284,7 +284,7 @@ fn expect_record(
     broken: &mut Vec<String>,
 ) {
     let found = actor.record(&name(record), &OpaqueId::new(id.to_string()));
-    if found != Some(expected) {
+    if found.as_ref() != Some(expected) {
         broken.push(format!("{what}: the {record} {id} must hold {expected:?}, and holds {found:?}"));
     }
 }
@@ -444,7 +444,7 @@ fn amount_of_the_part_written(moved: &Moved) -> Option<&Value> {
         Value::Id { id, .. } if *of_type == name("Part") => moved
             .next_records()
             .record(&name("Part"), id)
-            .and_then(|fields| fields.get(&name("amount"))),
+            .and_then(|fields| fields.get(&name("amount")).cloned()),
         _ => None,
     })
 }
@@ -878,7 +878,7 @@ fn holder_app() -> App {
 }
 
 /// The one part this move wrote, whole.
-fn part_written(moved: &Moved) -> Option<&BTreeMap<Name, Value>> {
+fn part_written(moved: &Moved) -> Option<BTreeMap<Name, Value>> {
     moved.written().iter().find_map(|(of_type, id)| match id {
         Value::Id { id, .. } if *of_type == name("Part") => moved.next_records().record(&name("Part"), id),
         _ => None,
@@ -901,8 +901,8 @@ fn child_fields_change_only_through_effects(broken: &mut Vec<String>) -> Result<
     let keys = note_keys(7);
     let holder_is_untouched = |moved: &Moved, broken: &mut Vec<String>, what: &str| {
         for field in ["status", "body", "count", "tag"] {
-            let found = moved.next_records().record(&name("Holder"), &id).and_then(|fields| fields.get(&name(field)));
-            if found != holder.get(&name(field)) {
+            let found = moved.next_records().record(&name("Holder"), &id).and_then(|fields| fields.get(&name(field)).cloned());
+            if found.as_ref() != holder.get(&name(field)) {
                 broken.push(format!("{what}: the holder's {field} must stay as it was, and holds {found:?}"));
             }
         }
@@ -1276,16 +1276,16 @@ fn integers_past_128_bits(broken: &mut Vec<String>) -> Result<(), String> {
     ];
     for (action_name, from_digits, by, wanted) in cases {
         let moved = run_move(&table, &holding(from_digits), action_name, "n", &[("by", big(by))])?;
-        let found = moved.next_records().record(&name("Number"), &id).and_then(|fields| fields.get(&name("n")));
-        if found != Some(&big(wanted)) {
+        let found = moved.next_records().record(&name("Number"), &id).and_then(|fields| fields.get(&name("n")).cloned());
+        if found != Some(big(wanted)) {
             broken.push(format!("{from_digits} {action_name} {by} must be {wanted}, and is {found:?}"));
         }
     }
     let orders = [(BIG, BIG_PLUS_ONE, true), (BIG_PLUS_ONE, BIG, false), (BIG, BIG, false), (BIG_NEGATED, BIG, true)];
     for (from_digits, by, below) in orders {
         let moved = run_move(&table, &holding(from_digits), "Compare", "n", &[("by", big(by))])?;
-        let found = moved.next_records().record(&name("Number"), &id).and_then(|fields| fields.get(&name("below")));
-        if found != Some(&Value::Bool(below)) {
+        let found = moved.next_records().record(&name("Number"), &id).and_then(|fields| fields.get(&name("below")).cloned());
+        if found != Some(Value::Bool(below)) {
             broken.push(format!("{from_digits} < {by} must be {below}, and is {found:?}"));
         }
     }

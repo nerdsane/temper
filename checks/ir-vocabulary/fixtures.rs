@@ -1085,7 +1085,7 @@ fn whole_app_loads(broken: &mut Vec<String>) {
         .push(action("OpenTicket", "Ticket", Sources::Absent, Vec::new()));
     the_action(&mut sharing, "OpenTicket").effects = vec![
         set("status", status("Closed")),
-        set("note", Expr::Literal(Value::Text(String::new()))),
+        set("note", Expr::Literal(Value::Text(String::new().into()))),
     ];
     let mut reopen = action("Reopen", "Ticket", from(&["Closed"]), Vec::new());
     reopen.effects = vec![set("status", status("Done"))];
@@ -4092,7 +4092,7 @@ fn counts_outside_the_forms() -> Vec<(&'static str, Expr)> {
         (
             "a fold over a literal that reads a table",
             fold(
-                Expr::Literal(Value::Set(BTreeSet::new())),
+                Expr::Literal(Value::Set(BTreeSet::new().into())),
                 number(0),
                 binary(BinaryOp::Add, total(), field()),
             ),
@@ -4823,12 +4823,12 @@ fn json_table(broken: &mut Vec<String>) {
         (Type::Bool, Value::Bool(false), Json::Bool(false)),
         (Type::Int, int(-3), json_number(-3)),
         (Type::Int, int(i128::MAX), json_number(i128::MAX)),
-        (Type::Text, Value::Text("a".to_string()), text("a")),
+        (Type::Text, Value::Text("a".to_string().into()), text("a")),
         (Type::Time, Value::Time(Time(Int::from_i128(5))), json_number(5)),
         (Type::Milliseconds, Value::Milliseconds(Int::from_i128(7)), json_number(7)),
         (
             Type::Record([(name("a"), Type::Int), (name("b"), Type::Text)].into()),
-            Value::Record([(name("a"), int(1)), (name("b"), Value::Text("x".to_string()))].into()),
+            Value::Record([(name("a"), int(1)), (name("b"), Value::Text("x".to_string().into()))].into()),
             Json::Object(vec![("a".to_string(), json_number(1)), ("b".to_string(), text("x"))]),
         ),
         (
@@ -4843,7 +4843,7 @@ fn json_table(broken: &mut Vec<String>) {
         ),
         (
             Type::Map(Box::new(Type::Int), Box::new(Type::Text)),
-            Value::Map([(int(2), Value::Text("b".to_string())), (int(1), Value::Text("a".to_string()))].into()),
+            Value::Map([(int(2), Value::Text("b".to_string().into())), (int(1), Value::Text("a".to_string().into()))].into()),
             Json::Array(vec![
                 Json::Array(vec![json_number(1), text("a")]),
                 Json::Array(vec![json_number(2), text("b")]),
