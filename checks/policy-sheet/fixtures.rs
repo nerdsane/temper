@@ -21,6 +21,7 @@ use temper_check::sheet::{
 };
 use temper_ir::kinds::action::Sources;
 use temper_ir::kinds::door::Door;
+use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr};
 use temper_ir::kinds::policy::{ActionRef, Decision, GroupRef, Grantable, RoleRef, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::App;
@@ -32,6 +33,7 @@ use temper_kernel::policy::{
     RequestPrincipal, RequestResource,
 };
 use temper_policy::CedarDoor;
+use temper_step::interpret::printed_form::printed;
 
 const CONTACTS: &str = "checks/policy-sheet/contacts";
 const COUNTER: &str = "checks/admission-binary/app.qnt";
@@ -135,7 +137,6 @@ fn sheet_of(admitted: &Admitted, record: &VerdictRecord, off_path: &OffPathFindi
         app: &admitted.ir,
         templates: &admitted.templates,
         record,
-        refused_sends: &[],
         off_path,
     })
 }
@@ -223,7 +224,7 @@ fn the_sections_say_what_the_app_declares(found: &mut Findings) -> Result<(), St
 
     // Every import with its pinned contract, and every action the app publishes.
     found.check(
-        has_row(&lines, &["billing", "app-billing", "invoice (amount: int, who: ErasedValue | PersonalValue(text) (personal))"]),
+        has_row(&lines, &["billing", "app-billing", "invoice (amount: int, who: ErasedValue \\| PersonalValue(text) (personal))"]),
         format!("the import billing does not show its pinned contract: {:?}", sheet.imports),
     );
     found.check(
@@ -810,6 +811,27 @@ fn the_sheet_shows_each_real_verdict(found: &mut Findings) -> Result<(), String>
     Ok(())
 }
 
+/// A statement's condition and a module's constraint have no sentence, so they read as what they hold.
+fn the_printed_form_says_what_it_holds(found: &mut Findings) {
+    let read_score = Expr::Field {
+        of: Box::new(Expr::Bound(name("one"))),
+        record: name("Contact"),
+        field: name("score"),
+    };
+    let every_one = Expr::Bind {
+        op: BindOp::ForAll,
+        over: Box::new(Expr::Table(name("Contact"))),
+        bound: name("one"),
+        body: Box::new(Expr::Binary(
+            BinaryOp::GreaterOrEqual,
+            Box::new(read_score),
+            Box::new(Expr::Literal(Value::Int(Int::from_i128(-3)))),
+        )),
+    };
+    let shown = printed(&every_one);
+    found.check(shown == "for every one in every Contact: (one.score >= -3)", format!("it reads {shown:?}"));
+}
+
 /// Who may read the whole sheet: its owners and its approver, by a grant.
 fn owners_and_the_approver_read_it(found: &mut Findings) {
     let authority = Authority::of(vec![
@@ -849,6 +871,7 @@ fn run(found: &mut Findings) -> Result<(), String> {
     no_sentence_no_admission(found)?;
     the_gate_journals_the_sheet(found)?;
     the_sheet_shows_each_real_verdict(found)?;
+    the_printed_form_says_what_it_holds(found);
     owners_and_the_approver_read_it(found);
     Ok(())
 }

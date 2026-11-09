@@ -14,7 +14,7 @@ set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
 # Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
-cargo build -q --locked -p temper-ir -p temper-kernel -p temper-check -p temper-policy -p temper-admission || exit 2
+cargo build -q --locked -p temper-ir -p temper-kernel -p temper-check -p temper-policy -p temper-admission -p temper-step || exit 2
 target="${CARGO_TARGET_DIR:-target}/debug"
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
 rustc --edition 2024 -o "$built/fixtures" -L "dependency=$target/deps" \
@@ -23,5 +23,6 @@ rustc --edition 2024 -o "$built/fixtures" -L "dependency=$target/deps" \
     --extern "temper_kernel=$target/libtemper_kernel.rlib" \
     --extern "temper_policy=$target/libtemper_policy.rlib" \
     --extern "temper_admission=$target/libtemper_admission.rlib" \
+    --extern "temper_step=$target/libtemper_step.rlib" \
     checks/policy-sheet/fixtures.rs || exit 2
 "$built/fixtures"

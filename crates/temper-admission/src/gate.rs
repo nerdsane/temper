@@ -66,8 +66,6 @@ struct Judged {
     steps_not_run: Vec<String>,
     /// What the loader took, if it took these bytes, which its policy sheet is rendered from.
     admitted: Option<Admitted>,
-    /// Each run where a journal-only send is refused.
-    refused_sends: Vec<String>,
 }
 
 impl Judged {
@@ -78,7 +76,6 @@ impl Judged {
             bounds: Vec::new(),
             steps_not_run: STEPS.iter().skip(steps_run).map(ToString::to_string).collect(),
             admitted: None,
-            refused_sends: Vec::new(),
         }
     }
 }
@@ -137,7 +134,6 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
             .map(ToString::to_string)
             .collect(),
         admitted: None,
-        refused_sends: judged.refused_sends,
     }
 }
 
@@ -198,7 +194,6 @@ fn record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<PinnedTool>) -> Ve
             app: &admitted.ir,
             templates: &admitted.templates,
             record: &record,
-            refused_sends: &judged.refused_sends,
             off_path: &OffPathFindings::default(),
         });
         record.sheet = sheet.lines();

@@ -47,8 +47,6 @@ pub struct SheetFacts<'a> {
     pub app: &'a App,
     pub templates: &'a [TemplateUse],
     pub record: &'a VerdictRecord,
-    /// Each run its search found where a journal-only send is refused.
-    pub refused_sends: &'a [String],
     pub off_path: &'a OffPathFindings,
 }
 
@@ -252,7 +250,6 @@ pub struct PolicySheet {
     pub secrets: Vec<SecretShown>,
     pub routes: Vec<RouteShown>,
     pub powers: Vec<PowerShown>,
-    pub refused_sends: Vec<String>,
     pub off_path: OffPathFindings,
     /// What the verdicts rest on, each list by its heading.
     pub basis: Vec<(&'static str, Vec<String>)>,
@@ -840,7 +837,6 @@ pub fn policy_sheet(facts: &SheetFacts<'_>) -> PolicySheet {
         secrets: secrets_shown(app),
         routes: routes_shown(app),
         powers: powers_shown(app),
-        refused_sends: facts.refused_sends.to_vec(),
         off_path: facts.off_path.clone(),
         basis: basis_shown(facts.record),
     }
@@ -962,7 +958,7 @@ fn shape_words(keys: &[ShapeKey]) -> String {
     }
     let each = keys.iter().map(|key| {
         let personal = if key.personal { " (personal)" } else { "" };
-        format!("{}: {}{personal}", key.name.as_str(), key.ty)
+        format!("{}: {}{personal}", key.name.as_str(), cell(&key.ty))
     });
     each.collect::<Vec<String>>().join(", ")
 }
@@ -1249,11 +1245,8 @@ impl PolicySheet {
         table(out, &["power", "decision"], powers.collect());
     }
 
-    /// What the explorer and the checks off the admission path found.
+    /// What the checks off the admission path found.
     fn found_lines(&self, out: &mut Vec<String>) {
-        heading(out, "Journal-only sends its search saw refused");
-        let sends: Vec<Vec<String>> = self.refused_sends.iter().map(|run| vec![cell(run)]).collect();
-        table(out, &["sentence and run"], sends);
         heading(out, "What checks off the admission path found");
         off_path_lines(out, "Guided search (S-VERIFY-04)", self.off_path.guided_search.as_ref());
         off_path_lines(
