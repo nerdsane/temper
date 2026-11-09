@@ -22,7 +22,7 @@ Can a fresh agent write a v2 app from a plain description? What follows is what 
 
 Five of those six sessions got through the skin in 5 to 10 tries, reached the rules' step, and spent the rest of their 12 tries there. The rules are as plain as "an order's total is never below 0", and the record says `explored to depth 4: 218 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule`. No solver is asked once the search runs out (`crates/temper-admission/src/rules.rs`), and nothing the author reads says what to do about it, so the sessions kept changing their rules and their moves, with no change in what they were told. The sixth session never got past `FieldOfNoRecord`.
 
-**Sesh's to decide**, as G-44 asks when agents fail far more in Quint. Whether B-04's budgets are the ones to keep is already his, in `promises/held.txt`: this is what they come to for an agent writing a small app. The first set says the language can be written. The second says that apps of 9 to 13 moves, with two simple rules each, were not admitted in any of these sessions, while a 4-move app with two was, in all of them.
+**Sesh's to decide**, as G-44 asks when agents fail far more in Quint. Whether B-04's budgets are the ones to keep is already his, in `promises/held.txt`: this is what they come to for an agent writing a small app. The first set says the language can be written. The second says that apps of about ten moves, with two simple rules each, got no passing verdicts in any of these sessions, while one of four moves with two such rules did, in all of them.
 
 ## What cost tries
 
@@ -68,4 +68,4 @@ Sessions' transcripts stay on the laptop, under `~/.cache/temper-authoring-pilot
 - Admission's later steps: a bundle's basis still names the evolution check and the vacuity and seed checks as not run.
 - Sessions on any other model, on modules, or on a real corpus app.
 - Anything that runs these sessions again: `docs/NOT-WIRED.md` says so. A rise can only be seen by a run of `sessions.py`, which costs about $25 a set.
-- The whole gate: `checks/83-authoring-pilot` and `checks/50-ledger` ran.
+- The whole gate: only `checks/83-authoring-pilot` and `checks/50-ledger` ran. The first passed on the merged tree, and it exited 1 when one bundle was changed by hand on a workspace to hold a construct the skin refuses. That shows it can fail, and is no plant.
