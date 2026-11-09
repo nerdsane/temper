@@ -1646,13 +1646,9 @@ impl<M: MakesMachine> Sim<M> {
         let has_files = (!self.options.listings_fail).then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
         let now_ms = self.cluster.elapsed_ms();
         let on_board = |key: &[u8]| self.cluster.board_get(from, key);
-        let told = match at_the_door::<M>(
-            self.bundles.as_ref(),
-            mint_running(&name),
-            (has_files, on_board),
-            body,
-            now_ms,
-        ) {
+        // The door is the node's, so what it decides under is what that life of the node was started with.
+        let given = self.cluster.given_of(from);
+        let told = match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
             AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario),
             AtTheDoor::Answered(reply) => Ok(reply),
             AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
