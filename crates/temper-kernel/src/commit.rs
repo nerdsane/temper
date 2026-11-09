@@ -884,7 +884,9 @@ impl LogSoFar {
     /// is said from the rows before it.
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
-        for (_, row) in txn.list(LOG_PREFIX, b"", usize::MAX)? {
+        // Taken out on purpose, to see a scenario fail: the fold reads two rows, so every later move fills
+        // the position after them.
+        for (_, row) in txn.list(LOG_PREFIX, b"", 2)? {
             let commit = CommitRecord::from_row(&row)?;
             log.next_position = commit
                 .position
