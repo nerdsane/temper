@@ -571,4 +571,36 @@ theorem intTightLb_is_sound : Sound intTightLb := by
   simp only [holds_gt, holds_ge, eval_int, Value.asInt_ofInt] at hp ⊢
   omega
 
+/-- `c·x ≥ k` over integers, for a positive literal `c`, is `x ≥ n`, for the least `n` whose multiple by `c` reaches
+`k`. cvc5's `arith-int-geq-tighten` says this through a real number, and this says it of integers alone. -/
+def intGeqScaled : RuleFn
+  | sig, _, [.eq (.ge (.mul [.int c, x]) (.int k)) (.ge x' (.int n))] =>
+      if 0 < c ∧ x' = x ∧ k ≤ c * n ∧ c * (n - 1) < k ∧ sortOf sig x = some .int then
+        some (.eq (.ge (.mul [.int c, x]) (.int k)) (.ge x' (.int n)))
+      else none
+  | _, _, _ => none
+
+theorem intGeqScaled_is_sound : Sound intGeqScaled := by
+  intro sig premises args c h hs hc m env hEnv hp
+  unfold intGeqScaled at h
+  split at h
+  · rename_i cc x k x' n
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      rename_i hcond
+      obtain ⟨hpos, rfl, hreach, hbelow, _⟩ := hcond
+      simp only [holds_eq, eval_ge, Value.bool.injEq, decide_eq_decide, productOf_two, eval_int, Value.asInt_ofInt]
+      generalize (eval m x' env).asInt = v
+      constructor
+      · intro hv
+        refine Int.not_lt.1 fun hlt => ?_
+        have hle : v ≤ n - 1 := by omega
+        have hmul := Int.mul_le_mul_of_nonneg_left hle (Int.le_of_lt hpos)
+        omega
+      · intro hv
+        have hmul := Int.mul_le_mul_of_nonneg_left hv (Int.le_of_lt hpos)
+        omega
+    · simp at h
+  · simp at h
+
 end Checker

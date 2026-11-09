@@ -2161,6 +2161,78 @@ pub fn int_tighten(terms: &mut Terms, premises: &[TermId], upper: bool) -> Resul
     Ok(terms.op(relation, parts)?)
 }
 
+/// `int_geq_scaled`: over integers, `(>= (* c x) k)` for a positive literal `c` is `(>= x n)`, for the least `n` whose
+/// multiple by `c` reaches `k`.
+pub fn int_geq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        args_held(*old(terms), args@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::int_geq_scaled(old(terms).sig(), arg_trees(*old(terms), args@))),
+@*/ {
+    let [Arg::Term(equality)] = args else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    proof {
+        assert(args@[0] == Arg::Term(*equality));
+        assert(arg_trees(*terms, args@)[0] == terms.tm(*equality));
+        assert(arg_trees(*terms, args@).len() == 1);
+    }
+    @*/
+    let Some((scaled, plain)) = terms.eq_sides(*equality)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let (Some(scaled_sides), Some(plain_sides)) = (terms.op_args(scaled, Op::Ge)?, terms.op_args(plain, Op::Ge)?) else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let ([product, bound], [variable, least]) = (scaled_sides, plain_sides) else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    proof {
+        assert(scaled_sides@[0] == *product);
+        assert(scaled_sides@[1] == *bound);
+        assert(plain_sides@[0] == *variable);
+        assert(plain_sides@[1] == *least);
+        assert(terms.tms(scaled_sides@) =~= seq![terms.tm(*product), terms.tm(*bound)]);
+        assert(terms.tms(plain_sides@) =~= seq![terms.tm(*variable), terms.tm(*least)]);
+    }
+    @*/
+    let Some(factors) = terms.op_args(*product, Op::Mul)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let [coefficient, times] = factors else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    proof {
+        assert(factors@[0] == *coefficient);
+        assert(factors@[1] == *times);
+        assert(terms.tms(factors@) =~= seq![terms.tm(*coefficient), terms.tm(*times)]);
+    }
+    @*/
+    let (Node::Int(coefficient), Node::Int(bound), Node::Int(least)) =
+        (terms.node(*coefficient)?, terms.node(*bound)?, terms.node(*least)?)
+    else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    if *coefficient <= 0 || *times != *variable || terms.sort_of(*times)? != INT {
+        return Err(Why::SideConditionFails);
+    }
+    let Some(below) = least.checked_sub(1) else {
+        return Err(Why::NumberTooLarge);
+    };
+    let (Some(reached), Some(short)) = (coefficient.checked_mul(*least), coefficient.checked_mul(below)) else {
+        return Err(Why::NumberTooLarge);
+    };
+    if reached < *bound || short >= *bound {
+        return Err(Why::SideConditionFails);
+    }
+    Ok(*equality)
+}
+
 /// A non-zero literal, and the difference it scales, read from `(* c (- x y))`.
 fn scaled_difference(terms: &Terms, term: TermId) -> Result<(i128, TermId, TermId), Why> /*@ named read @*/
 /*@

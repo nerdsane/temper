@@ -80,6 +80,7 @@ pub fn apply_proved(
         Computed::ArithPolyNormRel => arith::arith_poly_norm_rel(terms, premises, args),
         Computed::IntTightUb => arith::int_tighten(terms, premises, true),
         Computed::IntTightLb => arith::int_tighten(terms, premises, false),
+        Computed::IntGeqScaled => arith::int_geq_scaled(terms, args),
         Computed::Instantiate => instantiate(terms, premises, args),
         Computed::Skolemize => skolemize(terms, premises),
         Computed::SkolemIntro => skolem_intro(terms, args),

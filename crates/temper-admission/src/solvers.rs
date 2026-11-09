@@ -401,6 +401,9 @@ pub fn translate(solver_proof: &str, obligation: &str) -> Result<String, Why> {
     let mut translation = Translation {
         lists: BTreeMap::new(),
         vars: BTreeMap::new(),
+        defined: BTreeMap::new(),
+        real_names: BTreeSet::new(),
+        held_back: BTreeMap::new(),
         out: format!("(proves {obligation})\n"),
     };
     for command in &commands {
@@ -415,7 +418,35 @@ struct Translation<'a> {
     lists: BTreeMap<&'a str, Vec<Sexp<'a>>>,
     /// What the proof named with `define` that is a variable, which a quantifier's binder writes out.
     vars: BTreeMap<&'a str, (&'a str, Sexp<'a>)>,
+    /// Everything the proof named with `define`.
+    defined: BTreeMap<&'a str, Sexp<'a>>,
+    /// What it named that says something of a real number, which the language can't write.
+    real_names: BTreeSet<&'a str>,
+    /// The steps that say something through a real number, which the language can't write: their rule, premises and
+    /// arguments. A step over integers that rests on them gets written another way, or names what no step gave.
+    held_back: BTreeMap<&'a str, HeldBack<'a>>,
     out: String,
+}
+
+/// A step the translation has not written, since it says something of a real number.
+struct HeldBack<'a> {
+    rule: &'a str,
+    premises: Vec<Sexp<'a>>,
+    conclusion: Option<Sexp<'a>>,
+    args: Vec<Sexp<'a>>,
+}
+
+/// A fraction as cvc5 writes one, `-7/2`, over a positive denominator.
+fn fraction(word: &str) -> Option<(i128, i128)> {
+    let (top, under) = word.split_once('/')?;
+    let (top, under) = (top.parse::<i128>().ok()?, under.parse::<i128>().ok()?);
+    (under > 0).then_some((top, under))
+}
+
+/// The whole number this fraction times this one is, if it is one.
+fn whole_product((a, b): (i128, i128), (c, d): (i128, i128)) -> Option<i128> {
+    let (top, under) = (a.checked_mul(c)?, b.checked_mul(d)?);
+    (top.checked_rem(under)? == 0).then(|| top.checked_div(under)).flatten()
 }
 
 /// The parts of a step in the solver's text.
@@ -485,6 +516,21 @@ impl<'a> Translation<'a> {
             }
             [Sexp::Word("step"), Sexp::Word(name), rest @ ..] => {
                 let parts = step_parts(rest)?;
+                if self.says_of_a_real_number(&parts)? {
+                    self.held_back.insert(
+                        name,
+                        HeldBack {
+                            rule: parts.rule,
+                            premises: parts.premises.to_vec(),
+                            conclusion: parts.conclusion.cloned(),
+                            args: parts.args.to_vec(),
+                        },
+                    );
+                    return Ok(());
+                }
+                if self.tightened_through_a_real_number(name, &parts)? {
+                    return Ok(());
+                }
                 let mut premises = Vec::new();
                 premises.extend_from_slice(parts.premises);
                 let mut args = Vec::new();
@@ -518,7 +564,123 @@ impl<'a> Translation<'a> {
         }
     }
 
+    /// Whether this says what only a real number can: a fraction, `to_real`, `to_int`, or a name for one of them.
+    fn mentions_a_real_number(&self, sexp: &Sexp<'a>, depth: DepthLeft) -> Result<bool, Why> {
+        Ok(match sexp {
+            Sexp::Word(word) => {
+                matches!(*word, "to_real" | "to_int") || fraction(word).is_some() || self.real_names.contains(word)
+            }
+            Sexp::Quoted(_) => false,
+            Sexp::List(items) => {
+                let below = depth.deeper()?;
+                let mut any = false;
+                for item in items {
+                    any = any || self.mentions_a_real_number(item, below.child())?;
+                }
+                any
+            }
+        })
+    }
+
+    fn says_of_a_real_number(&self, parts: &StepParts<'_, 'a>) -> Result<bool, Why> {
+        let top = DepthLeft::of(RECURSION);
+        for said in parts.conclusion.into_iter().chain(parts.args) {
+            if self.mentions_a_real_number(said, top)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Writes `(= (>= p k) (>= x n))` over integers, where cvc5 went through `(>= (to_real x) q)`: a `trans` of its
+    /// `arith_poly_norm_rel`, from `(= (* a (to_real (- p k))) (* b (- (to_real x) q)))`, and its
+    /// `arith-int-geq-tighten` of `x`, `q` and `n`. `p - k` is then `c * x - m`, for `c = b / a` and `m = c * q`, which
+    /// `arith_poly_norm` can say of integers and `int_geq_scaled` can tighten. It says whether it wrote a thing. What
+    /// it writes counts for nothing until the checker accepts it, as with all of this file.
+    fn tightened_through_a_real_number(&mut self, name: &'a str, parts: &StepParts<'_, 'a>) -> Result<bool, Why> {
+        let ("trans", [Sexp::Word(norm), Sexp::Word(tighten)]) = (parts.rule, parts.premises) else {
+            return Ok(false);
+        };
+        let (Some(norm), Some(tighten)) = (self.held_back.get(norm), self.held_back.get(tighten)) else {
+            return Ok(false);
+        };
+        let ("arith_poly_norm_rel", "arith-int-geq-tighten") = (norm.rule, tighten.rule) else {
+            return Ok(false);
+        };
+        let [Sexp::Word(scaling)] = norm.premises.as_slice() else {
+            return Ok(false);
+        };
+        let [x, Sexp::Word(q), n] = tighten.args.as_slice() else {
+            return Ok(false);
+        };
+        let Some(scales) = self.held_back.get(scaling).and_then(|step| step.conclusion.as_ref()) else {
+            return Ok(false);
+        };
+        let Some(conclusion) = parts.conclusion else {
+            return Ok(false);
+        };
+        let result = self.written_out(conclusion);
+        let Some([Sexp::Word("="), left, _]) = result.list() else {
+            return Ok(false);
+        };
+        let left = self.written_out(left);
+        let Some([Sexp::Word(">="), p, k]) = left.list() else {
+            return Ok(false);
+        };
+        // The two scales, each the first of a product.
+        let scales = self.written_out(scales);
+        let Some([Sexp::Word("="), one, other]) = scales.list() else {
+            return Ok(false);
+        };
+        let scale_of = |product: &Sexp<'a>| match product.list() {
+            Some([Sexp::Word("*"), Sexp::Word(scale), ..]) => fraction(scale),
+            _ => None,
+        };
+        let (Some(a), Some(b), Some(q)) = (scale_of(one), scale_of(other), fraction(q)) else {
+            return Ok(false);
+        };
+        // c = b / a, and m = c * q. Dividing by a is multiplying by what it is upside down, kept over a positive number.
+        let upside_down = if a.0 < 0 {
+            (a.1.checked_neg().ok_or(Why::NumberTooLarge)?, a.0.checked_neg().ok_or(Why::NumberTooLarge)?)
+        } else {
+            (a.1, a.0)
+        };
+        let Some(c) = whole_product(b, upside_down) else {
+            return Ok(false);
+        };
+        let Some(m) = whole_product((c, 1), q) else {
+            return Ok(false);
+        };
+        let text = |sexp: &Sexp<'a>| -> Result<String, Why> {
+            let mut out = String::new();
+            write_sexp(sexp, &mut out, DepthLeft::of(RECURSION))?;
+            Ok(out)
+        };
+        let (p, k, x, n, stated) = (text(p)?, text(k)?, text(x)?, text(n)?, text(conclusion)?);
+        let scaled = format!("(>= (* {c} {x}) {m})");
+        self.out.push_str(&format!(
+            "(step {name}.scaled arith_poly_norm () ((= (* 1 (- {p} {k})) (* 1 (- (* {c} {x}) {m})))))\n\
+             (step {name}.moved arith_poly_norm_rel ({name}.scaled) ((= (>= {p} {k}) {scaled})))\n\
+             (step {name}.tight int_geq_scaled () ((= {scaled} (>= {x} {n}))))\n\
+             (step {name} trans ({name}.moved {name}.tight) () {stated})\n"
+        ));
+        Ok(true)
+    }
+
+    /// What this is, one name in, if it is a name the proof defined.
+    fn written_out(&self, sexp: &Sexp<'a>) -> Sexp<'a> {
+        match sexp {
+            Sexp::Word(name) => self.defined.get(name).unwrap_or(sexp).clone(),
+            _ => sexp.clone(),
+        }
+    }
+
     fn define(&mut self, name: &'a str, body: &Sexp<'a>) -> Result<(), Why> {
+        self.defined.insert(name, body.clone());
+        if self.mentions_a_real_number(body, DepthLeft::of(RECURSION))? {
+            self.real_names.insert(name);
+            return Ok(());
+        }
         if let Some([Sexp::Word("@list"), items @ ..]) = body.list() {
             self.lists.insert(name, items.to_vec());
             return Ok(());

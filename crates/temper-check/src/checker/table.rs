@@ -55,6 +55,7 @@ pub enum Computed {
     ArithPolyNormRel,
     IntTightUb,
     IntTightLb,
+    IntGeqScaled,
     Instantiate,
     Skolemize,
     SkolemIntro,
@@ -159,7 +160,7 @@ const fn from_premise(name: &'static str, vars: &'static str, premise: &'static 
 }
 
 /// Every rule there is.
-pub const RULES: [Row; 151] = [
+pub const RULES: [Row; 152] = [
     // ---- logic: one premise's shape gives a clause or a fact ----
     rewrite("split", "(F Bool)", "F", "(or F (not F))"),
     schema("eq_resolve", "(F Bool) (G Bool)", "F (= F G)", "", "G"),
@@ -736,6 +737,12 @@ pub const RULES: [Row; 151] = [
         "int_tight_lb",
         Computed::IntTightLb,
         "from (> s c), c a literal: (>= s (c + 1))",
+    ),
+    computed(
+        "int_geq_scaled",
+        Computed::IntGeqScaled,
+        "(= (>= (* c x) k) (>= x n)) over integers, where c is a positive literal and n the least number whose multiple \
+         by c reaches k: (* c n) is at least k and (* c (- n 1)) is less",
     ),
     // ---- quantifiers ----
     computed(
