@@ -15,6 +15,7 @@
 
 pub mod assertions;
 pub mod clients;
+pub mod conformance;
 pub mod outside;
 pub mod protocol;
 pub mod protocol_log;
@@ -43,14 +44,14 @@ pub use temperd_dst::exec::JobKind;
 use temperd_dst::exec::{ExecTuning, Op};
 use temperd_dst::messaging::MessagingTuning;
 use temperd_dst::replay::parse_file_key;
-use temperd_dst::{Cluster, Harm, Tuning, stream_seed};
+use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{IoId, Schedule, Step};
 use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::SendError;
 use temperd_messaging::router::Output;
 use temperd_ownership::store::Operation;
-use temperd_ownership::{Effect, Process, Timing};
+use temperd_ownership::{APP_MARK, Effect, Now, Process, Timing};
 use temperd_storage::node::Notice;
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
@@ -90,24 +91,28 @@ const QUIET_LEASES: u64 = 2;
 /// reads other nodes' leases as lapsed, and it has kept its own.
 const CREEPS: u64 = 4;
 
+/// A workload's callers wait for this many calls at most, so that work under way is not starved by more.
+const CALLS_OUT: usize = 6;
+
 /// The one tenant and app a run hosts, as the kernel writes a name (`temper_kernel::scope`). A scenario
 /// writes bare names, as an author does, and the host serves only a name it can mint a handle from, so a
 /// name goes under this on its way to the runtime and comes off on its way back.
 const RUN_APP: &str = "t00000000000000000000000000000001-a00000000000000000000000000000001-";
 
 /// The name the runtime holds a scenario's actor under. One the kernel wrote goes as it is, as does the
-/// cluster's log, which is in no scope, so a scenario can reach a tenant's platform log.
+/// cluster's log, which is in no scope, so a scenario can reach a tenant's platform log. A scenario writes
+/// an actor of a small app of its own as `<app>/<actor>`, and no name the host serves holds a `/`.
 fn runtime_name(actor: &str) -> String {
     if actor == CLUSTER_LOG || mint_running(actor).is_ok() {
         actor.to_owned()
     } else {
-        format!("{RUN_APP}{actor}")
+        format!("{RUN_APP}{}", actor.replace('/', APP_MARK))
     }
 }
 
 /// The name a scenario knows a runtime's actor by.
 fn scenario_name(actor: &str) -> String {
-    actor.strip_prefix(RUN_APP).unwrap_or(actor).to_owned()
+    actor.strip_prefix(RUN_APP).unwrap_or(actor).replace(APP_MARK, "/")
 }
 
 /// The kinds of fault a seed can inject.
@@ -349,6 +354,9 @@ pub struct Options {
     pub plant_illegal_steps: Option<PlantedSteps>,
     /// Keep the run's steps as the lines a log would hold.
     pub keep_log: bool,
+    /// The runtime runs with what the actor machine's seam asks of a node turned on, and the run goes as
+    /// S-LOG-06's kit needs. Off, a run is the pinned runtime's as it stands, lapsed leases ending it.
+    pub seam: bool,
     /// How many ordinary moves come between two draws for a fault, in or out of a recovery, for a workload
     /// that needs more done between them. No kind and no weight changes, and a draw lands as it always did, so
     /// what a run spends on its work is all this moves. None by default.
@@ -374,6 +382,7 @@ impl Default for Options {
             scan_every: 0,
             plant_illegal_steps: None,
             keep_log: false,
+            seam: false,
             work_between_faults: 0,
         }
     }
@@ -532,6 +541,8 @@ pub enum Event {
     },
     /// In a roll, this node came back on this version. Today every version is the same program.
     Upgraded { node: u64, version: u64 },
+    /// What the seam's node part said.
+    Node(conformance::NodeEvent),
 }
 
 impl Event {
@@ -570,11 +581,16 @@ pub type Rows = Result<Option<Vec<Row>>, String>;
 /// What checks may read of a cluster, whichever actor it runs.
 trait Peek {
     fn booted(&self, node: u64) -> bool;
+    fn up(&self, node: u64) -> bool;
+    fn can_serve(&self, node: u64) -> bool;
     fn engine(&self, node: u64) -> Option<&Engine>;
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows;
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
     fn elapsed_ms(&self) -> u64;
+    fn bitten(&self) -> Bitten;
+    fn disk_reads(&self, node: u64) -> u64;
+    fn now_on(&self, node: u64) -> Option<Now>;
     fn transitions(&self) -> usize;
     fn job_waiting(&self, node: u64, kind: JobKind) -> Option<u64>;
     fn ready(&self, node: u64, actor: &str) -> bool;
@@ -583,6 +599,13 @@ trait Peek {
 impl<A: Actor> Peek for Cluster<A> {
     fn booted(&self, node: u64) -> bool {
         Self::booted(self, node)
+    }
+    /// A process that has stopped serving, and waits only to be replaced, is not up.
+    fn up(&self, node: u64) -> bool {
+        Self::up(self, node)
+    }
+    fn can_serve(&self, node: u64) -> bool {
+        Self::can_serve(self, node)
     }
     fn engine(&self, node: u64) -> Option<&Engine> {
         Self::engine(self, node)
@@ -598,6 +621,15 @@ impl<A: Actor> Peek for Cluster<A> {
     }
     fn elapsed_ms(&self) -> u64 {
         Self::elapsed_ms(self)
+    }
+    fn bitten(&self) -> Bitten {
+        Self::bitten(self)
+    }
+    fn disk_reads(&self, node: u64) -> u64 {
+        Self::disk_reads(self, node)
+    }
+    fn now_on(&self, node: u64) -> Option<Now> {
+        Self::now_on(self, node)
     }
     fn transitions(&self) -> usize {
         self.trace.len()
@@ -663,15 +695,22 @@ impl NodeView<'_> {
 pub struct World<'a> {
     cluster: &'a dyn Peek,
     nodes: &'a [u64],
+    fired: &'a BTreeMap<FaultKind, u64>,
+    fired_in_recovery: u64,
+    seam: bool,
 }
 impl World<'_> {
-    /// The nodes up now.
+    /// The nodes up now. Under the seam, a process that has stopped is not up, and those that can serve
+    /// come first.
     #[must_use]
     pub fn nodes(&self) -> Vec<NodeView<'_>> {
-        self.nodes
-            .iter()
-            .filter(|n| self.cluster.booted(**n))
-            .map(|&id| NodeView {
+        let mut up: Vec<u64> = self.nodes.iter().copied().filter(|n| self.cluster.booted(*n)).collect();
+        if self.seam {
+            up.retain(|n| self.cluster.up(*n));
+            up.sort_by_key(|n| !self.cluster.can_serve(*n));
+        }
+        up.into_iter()
+            .map(|id| NodeView {
                 cluster: self.cluster,
                 id,
             })
@@ -843,6 +882,8 @@ pub struct Sim<M: MakesMachine> {
     creep_wanted: Option<(u64, u64)>,
     handlers: u64,
     nodes_that_ran: BTreeSet<u64>,
+    /// What S-LOG-06's kit adds: the conditions turned on, and what the seam's node part has said.
+    kit: conformance::Kit,
     /// The partition in force, if one is.
     partition: Option<sustained::Partition>,
     /// How many more ordinary moves come before the next draw for a fault.
@@ -945,6 +986,7 @@ impl<M: MakesMachine> Sim<M> {
             creep_wanted: None,
             handlers: 0,
             nodes_that_ran: BTreeSet::new(),
+            kit: conformance::Kit::new(seed),
             partition: None,
             moves_before_a_draw: 0,
             cut_shapes_left: vec![],
@@ -993,6 +1035,7 @@ impl<M: MakesMachine> Sim<M> {
         };
         let engine = ExecTuning {
             scanner: true,
+            seam: sim.options.seam,
             idle_ms: sim.options.idle_ms,
             log_limit_frames: sim.options.log_limit_frames,
             ..ExecTuning::default()
@@ -1069,11 +1112,14 @@ impl<M: MakesMachine> Sim<M> {
         Err(self.failure(format!("a task was still going after {DRIVE_STEPS} steps")))
     }
 
-    /// Send a message now, from this node. A node lost for good has no callers left, so they call from
-    /// the first node up.
+    /// Send a message now, from this node. Under the seam it wakes if it has stalled: code that runs there
+    /// is running. A node lost for good has no callers left, so they call from the first node up.
     pub fn send(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
         let up = self.up().first().copied();
         let from = up.filter(|_| self.gone.contains(&from)).unwrap_or(from);
+        if self.options.seam && self.cluster.paused(from) {
+            self.take(Step::Resume(from), scenario)?;
+        }
         let request = Request {
             actor: actor.to_owned(),
             body: body.to_vec(),
@@ -1145,6 +1191,26 @@ impl<M: MakesMachine> Sim<M> {
                 {
                     self.take(Step::Timer(*node), scenario)?;
                     self.drive(scenario, mine, |_| false)?;
+                }
+            }
+            if self.options.seam {
+                self.supervise(scenario)?;
+            }
+        }
+        Ok(())
+    }
+    /// A supervisor brings back what is down and replaces what has stopped, while time passes.
+    fn supervise(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        for _ in 0..2 {
+            for step in self.revive_steps() {
+                let booted = if let Step::Boot(node) = &step {
+                    Some(*node)
+                } else {
+                    None
+                };
+                self.take(step, scenario)?;
+                if let Some(node) = booted {
+                    self.drive(scenario, |step| node_of(step) == Some(node), |_| false)?;
                 }
             }
         }
@@ -1318,6 +1384,9 @@ impl<M: MakesMachine> Sim<M> {
         World {
             cluster: &self.cluster,
             nodes: &self.options.nodes,
+            fired: &self.fired,
+            fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
+            seam: self.options.seam,
         }
     }
 
@@ -1380,6 +1449,9 @@ impl<M: MakesMachine> Sim<M> {
     /// transition, so they are no likelier when little else can happen, except that while a node
     /// recovers some go for it as well.
     fn fault_step(&mut self) -> Option<Step> {
+        if let Some(step) = self.kit_fault_step() {
+            return Some(step);
+        }
         let up = self.up();
         let recovering = self.recovering_nodes();
         let rate = self.fault_rate;
@@ -1470,7 +1542,7 @@ impl<M: MakesMachine> Sim<M> {
                 .flat_map(|n| self.cluster.executor_steps(n))
                 .collect(),
             Move::Store => {
-                let steps = self.cluster.io_steps();
+                let steps = self.store_steps();
                 self.hold_back(steps)
             }
             Move::Net => {
@@ -1553,7 +1625,7 @@ impl<M: MakesMachine> Sim<M> {
     }
     fn request_steps(&mut self, scenario: &mut impl Scenario) -> Vec<Step> {
         let from = self.admitting();
-        if from.is_empty() {
+        if from.is_empty() || (self.options.seam && self.calls.len() >= CALLS_OUT) {
             return vec![];
         }
         let Some(request) = scenario.next_request(&mut self.work) else {
@@ -1996,6 +2068,7 @@ impl<M: MakesMachine> Sim<M> {
         events.extend(self.callers_gone());
         self.note_overdue();
         events.append(&mut self.news);
+        events.extend(self.kit.take_events());
         for event in &events {
             match event {
                 Event::Answered { .. } if self.partition.is_none() && self.sustained.partitions_healed > 0 => {
@@ -2066,6 +2139,9 @@ impl<M: MakesMachine> Sim<M> {
         let world = World {
             cluster: &self.cluster,
             nodes: &self.options.nodes,
+            fired: &self.fired,
+            fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
+            seam: self.options.seam,
         };
         // The pinned runtime does not keep its facts once a disk has been damaged, and the known-failing
         // list holds how such a run fails.
@@ -2252,7 +2328,10 @@ impl<M: MakesMachine> Sim<M> {
                 actor: scenario_name(&activation.actor),
             }),
             Output::Engine(EngineOutput::Owner(Effect::Stopped(reason))) => Some(Event::Stopped { node, reason }),
-            _ => None,
+            other => {
+                self.kit.heard(node, &other);
+                None
+            }
         }
     }
 }
