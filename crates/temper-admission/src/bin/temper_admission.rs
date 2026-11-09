@@ -3,7 +3,8 @@
 //! It has these two inputs and no modes (S-VERIFY-07). Before anything else it compares its tools with the
 //! lock and its proof checker with this release's key, and a difference stops it, naming what differs.
 //! Otherwise it journals its verdict and says what it was. Its exit code says whether the bundle was admitted,
-//! and its last line says the rest: `admission: admitted`, `admission: refused` or `admission: will not run`.
+//! and its last line says the rest: `admission: admitted`, `admission: refused` or `admission: will not run`. Its
+//! first line says what it was built from (C-13).
 
 use temper_admission::gate::verdict_with;
 use temper_admission::solvers::Tools;
@@ -11,6 +12,7 @@ use temper_admission::store::journal;
 use temper_admission::tool_lock::compare_with_path;
 use temper_check::checker::table::this_checker;
 use temper_io::{ExitCode, arguments, read_bytes, say};
+use temper_ir::built_from;
 use temper_ir::verdict_record::{PROOF_CHECKER_TABLE, THIS_RELEASE};
 
 /// Why a run gave no verdict.
@@ -79,6 +81,7 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
 }
 
 fn main() -> ExitCode {
+    say(&format!("admission: {}", built_from::said()));
     match run(&arguments()) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,

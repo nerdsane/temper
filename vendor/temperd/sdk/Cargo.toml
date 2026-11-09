@@ -1,5 +1,6 @@
 [package]
 name = "temper-sdk"
+publish = false
 description = "Runtime support for Temper applications, including deterministic clocks, randomness, and hash collections."
 version.workspace = true
 edition.workspace = true
