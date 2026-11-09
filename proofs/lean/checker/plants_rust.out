@@ -1,11 +1,11 @@
 caught      trans-no-middle: both.py: a_chain_that_does_not_join: the manifest says SideConditionFails, and the Rust checker said ('refused', 4, 'NoRefutation') 
-caught      cong-no-left-check: both.py: ps.txt line 92: marked no, and Rust said ('refused', 3, 'NoRefutation'): (step @e refl () ((> (var w Int) 0))) (step @s cong (@e) ((forall ((u Int)) (> u 0)))) 
+caught      cong-no-left-check: both.py: a_binders_name_taken_for_its_variable: the manifest says SideConditionFails, and the Rust checker said ('accepted',) 
 caught      cong-ignores-open-scopes: both.py: equality_under_a_binder_rests_on_an_assumption: the manifest says SideConditionFails, and the Rust checker said ('refused', 9, 'NoRefutation') 
 caught      distinct-elim-no-compare: both.py: distinct_with_another_meaning: the manifest says SideConditionFails, and the Rust checker said ('accepted',) 
 caught      distinct-values-no-check: both.py: names_are_no_values: the manifest says SideConditionFails, and the Rust checker said ('refused', 2, 'NoRefutation') 
 caught      aci-any: both.py: an_and_normalised_to_what_it_does_not_hold: the manifest says SideConditionFails, and the Rust checker said ('accepted',) 
 caught      instantiate-no-sort: both.py: instantiating_at_another_sort: the manifest says ArgumentsDoNotFit, and the Rust checker said ('accepted',) 
-caught      instantiate-no-length: both.py: ps.txt line 212: marked no, and Rust said ('refused', 3, 'NoRefutation'): (suppose @f (forall ((u Int) (v Int)) (> u v))) (step @s instantiate (@f) ((list x))) 
+caught      instantiate-no-length: both.py: proof-gate could not judge /tmp/tmpqbbzaycj/proof: [] 
 caught      rename-no-capture-check: both.py: renaming_to_a_bound_variable: the manifest says SideConditionFails, and the Rust checker said ('refused', 2, 'NoRefutation') 
 caught      alpha-no-free-check: both.py: renaming_a_free_variable: the manifest says SideConditionFails, and the Rust checker said ('accepted',) 
 caught      alpha-no-sort-check: both.py: renaming_to_another_sort: the manifest says ArgumentsDoNotFit, and the Rust checker said ('accepted',) 
