@@ -16,7 +16,7 @@ use temper_ir::limits::{Bytes, DepthLeft, RECURSION};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Value};
 use temper_step::Planned;
 
-use crate::MachineError;
+use crate::{MachineError, Row, Txn};
 
 /// The version of the log's one schema (S-LOG-04), the first thing in every commit row. A row of any other
 /// version is refused, never read as this one. Every actor's log holds this form, a kernel-run actor's and a
@@ -28,9 +28,17 @@ pub const LOG_SCHEMA_VERSION: &[u8] = b"1";
 /// for its own test actor's.
 pub const LOG_PREFIX: &[u8] = b"commit/";
 
+/// Every row of the dedup index starts with this: its rows are the log's, each holding its commit's entry.
+pub const DEDUP_PREFIX: &[u8] = LOG_PREFIX;
+
 /// The key of the commit row at this position of the actor's log.
 pub fn log_key(position: u64) -> Vec<u8> {
     format!("commit/{position:020}").into_bytes()
+}
+
+/// Every commit row of this actor's log, in position order, as this transaction sees them.
+pub(crate) fn commit_rows(txn: &mut impl Txn) -> Result<Vec<Row>, MachineError> {
+    txn.list(LOG_PREFIX, b"", usize::MAX)
 }
 
 impl From<InputError> for MachineError {
@@ -172,18 +180,27 @@ fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) -> Result<(), I
             out.push(b'U');
             put_text(id.as_str(), out);
         }
-        Value::Principal(principal) => {
-            out.push(b'P');
-            out.push(caller_kind_tag(principal.kind()));
-            put_text(principal.id().as_str(), out);
-            match principal.acting_for() {
-                Some(person) => {
-                    out.push(1);
-                    put_text(person.as_str(), out);
-                }
-                None => out.push(0),
+        Value::Principal(principal) => match (principal.agent_kind(), principal.acting_for()) {
+            // An agent of a kind has a letter of its own, so every other principal's form stays as it was.
+            (Some(kind), Some(person)) => {
+                out.push(b'A');
+                put_text(principal.id().as_str(), out);
+                put_text(person.as_str(), out);
+                put_text(kind.as_str(), out);
             }
-        }
+            (_, acting_for) => {
+                out.push(b'P');
+                out.push(caller_kind_tag(principal.kind()));
+                put_text(principal.id().as_str(), out);
+                match acting_for {
+                    Some(person) => {
+                        out.push(1);
+                        put_text(person.as_str(), out);
+                    }
+                    None => out.push(0),
+                }
+            }
+        },
     }
     Ok(())
 }
@@ -336,6 +353,11 @@ impl<'a> Reader<'a> {
                 let id = self.id()?;
                 let acting_for = if self.present()? { Some(self.id()?) } else { None };
                 Value::Principal(Principal::verified(kind, id, acting_for))
+            }
+            b'A' => {
+                let id = self.id()?;
+                let person = self.id()?;
+                Value::Principal(Principal::verified_agent(id, person, Some(self.name()?)))
             }
             _ => return Err(malformed("a stored value's kind")),
         })
