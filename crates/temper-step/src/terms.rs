@@ -1196,8 +1196,8 @@ impl Index {
         &&& self.far@.len() == count
         &&& 0 <= count <= self.prints@.len()
         &&& forall|p: int| 0 <= p < len ==> #[trigger] self.slots@[p] <= count
-        &&& forall|at: int| #![trigger self.far@[at]] 0 <= at < count ==> {
-            &&& self.far@[at] < len
+        &&& forall|at: int| 0 <= at < count ==> {
+            &&& #[trigger] self.far@[at] < len
             &&& self.slots@[slot_probed(slot_home(self.prints@[at], len), self.far@[at], len)] == at + 1
             &&& forall|j: nat| j < self.far@[at]
                 ==> self.slots@[#[trigger] slot_probed(slot_home(self.prints@[at], len), j, len)] != 0
@@ -1430,16 +1430,16 @@ impl Index {
         }
         /*@ let ghost before = self.slots@; @*/
         /*@ proof { lemma_filling_a_slot(before, i as int, (at + 1) as usize); } @*/
-        if i < self.slots.len() {
-            self.slots.set(i, at.saturating_add(1));
+        if let Some(slot) = self.slots.get_mut(i) {
+            *slot = at.saturating_add(1);
         }
         /*@
         proof {
             self.far = Ghost(self.far@.push(k as nat));
             let slots = self.slots@;
             assert(slots == before.update(i as int, (at + 1) as usize));
-            assert forall|b: int| #![trigger self.far@[b]] 0 <= b < at + 1 implies {
-                &&& self.far@[b] < len
+            assert forall|b: int| 0 <= b < at + 1 implies {
+                &&& #[trigger] self.far@[b] < len
                 &&& slots[slot_probed(slot_home(self.prints@[b], len as int), self.far@[b], len as int)] == b + 1
                 &&& forall|j: nat| j < self.far@[b]
                     ==> slots[#[trigger] slot_probed(slot_home(self.prints@[b], len as int), j, len as int)] != 0
