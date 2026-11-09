@@ -16,7 +16,8 @@ const ACK_OF: u64 = 1 << 60;
 
 /// The kit's actor: what the simulator's sample does, and:
 /// - `pointer 7`, which sets the row the start hook reads of the app's pointer;
-/// - `fill 0 5000`, which writes that many rows in one transaction;
+/// - `fill 0 5000`, which writes that many rows in one transaction, and `fill_both 0 5000`, which writes each
+///   with its pair, for a run whose other actors write pairs too;
 /// - `spread 7 3000`, which writes that many empty spots, and `mark 7 10`, which fills one. A spot keeps its
 ///   size, so a mark changes only its own page and a file of one mark does not carry another along;
 /// - `numbered 7 x`, which sends `x` a message naming the position this commit fills and the write;
@@ -79,6 +80,12 @@ impl ActorMachine for KitActor {
             ["fill", from, to] => {
                 for id in number(from)?..number(to)? {
                     txn.put(&row_key(id), b"1")?;
+                }
+                Ok(b"filled".to_vec())
+            }
+            ["fill_both", from, to] => {
+                for id in number(from)?..number(to)? {
+                    write_both(txn, id)?;
                 }
                 Ok(b"filled".to_vec())
             }
