@@ -103,11 +103,11 @@ fn decoded(segment: &str) -> Option<String> {
 }
 
 fn app_named(id: &str) -> Option<AppId> {
-    app_in(&Value::Text(id.to_owned()))
+    app_in(&Value::Text(id.into()))
 }
 
 fn tenant_named(id: &str) -> Option<TenantId> {
-    tenant_in(&Value::Text(id.to_owned()))
+    tenant_in(&Value::Text(id.into()))
 }
 
 /// `<Set>('<id>')`: the record's declared name and its id.

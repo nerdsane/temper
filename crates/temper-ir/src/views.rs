@@ -10,7 +10,8 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::encoding::Canonical;
+use crate::encoding::{Canonical, write_u64};
+use crate::limits::{DepthLeft, RECURSION};
 use crate::values::Name;
 
 /// What a field of a view shows. The list is closed, and none of it holds text or bytes from a run: a
@@ -37,7 +38,7 @@ impl View<'_> {
     pub fn encoded(&self) -> Vec<u8> {
         let mut out = Vec::new();
         word(self.what, &mut out);
-        u64::try_from(self.fields.len()).unwrap_or(u64::MAX).encode(&mut out);
+        write_u64(u64::try_from(self.fields.len()).unwrap_or(u64::MAX), &mut out);
         for (label, shown) in self.fields {
             word(label, &mut out);
             match shown {
@@ -51,7 +52,7 @@ impl View<'_> {
                 }
                 Shown::Number(number) => {
                     word("number", &mut out);
-                    number.encode(&mut out);
+                    write_u64(*number, &mut out);
                 }
             }
         }
@@ -60,7 +61,10 @@ impl View<'_> {
 }
 
 fn word(text: &str, out: &mut Vec<u8>) {
-    text.as_bytes().to_vec().encode(out);
+    // Bytes hold nothing nested, so the top of the depth limit is never past. Nothing half written goes out if it is.
+    if text.as_bytes().to_vec().encode(out, DepthLeft::of(RECURSION)).is_err() {
+        out.clear();
+    }
 }
 
 /// The one line a log shows: `what label=shown label=shown`.

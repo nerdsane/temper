@@ -117,7 +117,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
 
     // An app's id is not its name.
     let named = fresh_app(script, &first, "by_a_name", &mut apps)?;
-    if app_value(named) == Value::Text("by_a_name".to_owned()) {
+    if app_value(named) == Value::Text("by_a_name".into()) {
         return Err("an app's id is its name".into());
     }
     Ok(())

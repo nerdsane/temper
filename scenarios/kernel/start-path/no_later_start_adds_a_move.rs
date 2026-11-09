@@ -30,7 +30,7 @@ const AUDIENCE: &str = "records";
 const DRAIN_MS: u64 = 30_000;
 
 fn text(value: &str) -> Value {
-    Value::Text(value.to_owned())
+    Value::Text(value.into())
 }
 
 fn pair() -> Vec<(String, Value)> {
@@ -78,7 +78,7 @@ fn a_rotated_tenant(run: &mut Platform) -> Result<String, Failure> {
     position_of(run, &bound, "a binding")?;
     let rotated = run.ask_log(&log, PlatformAction::RotateKeys, with_keys(2))?;
     position_of(run, &rotated, "a rotation")?;
-    Ok(log)
+    Ok(log.to_string())
 }
 
 /// Every row of these logs, as they stand.

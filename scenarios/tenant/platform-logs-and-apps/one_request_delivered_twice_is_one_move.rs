@@ -229,7 +229,7 @@ fn tenant_of(run: &mut Run) -> Result<TenantMade, Failure> {
     };
     Ok(TenantMade {
         id: tenant,
-        log: log.clone(),
+        log: log.to_string(),
         made_at: position,
         people: pair("people", "records"),
         managing: pair("control", "apps"),

@@ -63,7 +63,7 @@ fn record(called: &str, parent: Option<&str>, statuses: &[&str], fields: Vec<Fie
         name: name(called),
         fields: all,
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: parent.map(name),
@@ -93,7 +93,7 @@ fn line_id(part: &str) -> Expr {
     Expr::Binary(
         BinaryOp::ChildId,
         Box::new(Expr::This),
-        Box::new(Expr::Literal(Value::Text(part.to_owned()))),
+        Box::new(Expr::Literal(Value::Text(part.into()))),
     )
 }
 
@@ -111,7 +111,7 @@ pub const SHIPMENT: &str = "s1";
 fn arm(timer: &str) -> FollowOn {
     FollowOn::ArmTimer {
         timer: name(timer),
-        input: BTreeMap::new(),
+        input: Default::default(),
     }
 }
 
@@ -126,7 +126,7 @@ fn tell_the_shipment() -> FollowOn {
             record: name("Shipment"),
             id: OpaqueId::new(SHIPMENT.to_owned()),
         }),
-        input: BTreeMap::new(),
+        input: Default::default(),
         paths: OutcomePaths::default(),
     }
 }
@@ -135,7 +135,7 @@ fn settle_later() -> FollowOn {
     FollowOn::Intent {
         action: name("Settled"),
         on: Target::This,
-        input: BTreeMap::new(),
+        input: Default::default(),
     }
 }
 
@@ -219,7 +219,7 @@ pub fn app() -> App {
                 field: name("seen"),
             }),
         ),
-        sentence: Sentence("a move's now is never before the time this order last saw".to_owned()),
+        sentence: Sentence("a move's now is never before the time this order last saw".into()),
     }];
     let actions = vec![
         action(

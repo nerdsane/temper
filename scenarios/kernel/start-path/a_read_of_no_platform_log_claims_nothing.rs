@@ -21,8 +21,8 @@ const STEPS_A_ROUND: usize = 300;
 
 fn pair() -> Vec<(String, Value)> {
     vec![
-        (field::ISSUER.to_owned(), Value::Text(ISSUER.to_owned())),
-        (field::AUDIENCE.to_owned(), Value::Text(AUDIENCE.to_owned())),
+        (field::ISSUER.to_owned(), Value::Text(ISSUER.into())),
+        (field::AUDIENCE.to_owned(), Value::Text(AUDIENCE.into())),
     ]
 }
 

@@ -17,7 +17,10 @@ use crate::errors::LimitReached;
 use crate::kinds::principal::Principal;
 use crate::limits::{Below, DepthLeft, RECURSION};
 use crate::values::{Blob, Name, Time, Type, Value};
+//@ use vstd::prelude::*;
 /*~ use crate::values::{OpaqueId, has_type, values_are_ordered}; ~*/
+
+//@ verus! {
 
 /*~ data { ~*/
 
@@ -61,6 +64,7 @@ pub enum ServerSource {
 }
 
 /*~ } ~*/
+//@ } // verus!
 
 impl ServerSource {
     /// The type this source's value has, or for the spec's value, the one its key must declare.
