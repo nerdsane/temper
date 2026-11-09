@@ -8,7 +8,7 @@
 
 use std::string::ToString;
 
-use temper_check::checker::basis::{Basis, EvidenceDoesNotFit, issue};
+use temper_check::checker::basis::{Basis, issue};
 use temper_check::checker::table::this_checker;
 use temper_check::checker::verdict::{Assumes, Exploration, Facts, ProofOutcome, RefusedAs, RuleKind, Verdict};
 use temper_check::explorer::report::{Ending, Report};
@@ -71,12 +71,6 @@ pub enum StepFailed {
 impl From<SolverFailure> for StepFailed {
     fn from(failure: SolverFailure) -> Self {
         Self::Solver(failure)
-    }
-}
-
-impl From<EvidenceDoesNotFit> for StepFailed {
-    fn from(_: EvidenceDoesNotFit) -> Self {
-        Self::EvidenceDoesNotFit
     }
 }
 
@@ -245,7 +239,7 @@ pub fn judge_rules_under(
         let basis = Basis::today(solver.clone(), this_checker(), Vec::new(), Vec::new());
         let run = matches!(facts.exploration, Exploration::FoundARun).then(|| said_by(searched));
         let refusal = refused.as_ref().map(|refused| refused.refusal);
-        let issued = issue(facts, basis, run, refusal)?;
+        let issued = issue(facts, basis, run, refusal).map_err(|_| StepFailed::EvidenceDoesNotFit)?;
         let ran_out = match searched.out_of_budget() {
             Some(kind) => Some(kind.to_string()),
             None => proof_ran_out,
