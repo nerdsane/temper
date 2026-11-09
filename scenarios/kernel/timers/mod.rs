@@ -2,7 +2,9 @@
 use crate::Entry;
 
 mod a_delivery_fires_only_a_live_due_arming;
+mod a_give_up_is_one_commit_of_its_arming;
 mod actor_that_cannot_run_delays_only_its_own_timers;
+mod an_early_delivery_keeps_the_timers_retries;
 mod log_with_a_live_arming_has_its_timer;
 mod lost_nodes_timers_fire_with_nothing_asking;
 mod tickets;
@@ -11,6 +13,14 @@ mod timer_out_of_retries_ends_in_a_journaled_give_up;
 mod timers_fire_after_every_node_restarts;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "an_early_delivery_keeps_the_timers_retries",
+        run: an_early_delivery_keeps_the_timers_retries::run,
+    },
+    Entry {
+        name: "a_give_up_is_one_commit_of_its_arming",
+        run: a_give_up_is_one_commit_of_its_arming::run,
+    },
     Entry {
         name: "a_delivery_fires_only_a_live_due_arming",
         run: a_delivery_fires_only_a_live_due_arming::run,

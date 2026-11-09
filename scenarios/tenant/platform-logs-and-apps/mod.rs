@@ -3,19 +3,49 @@
 use crate::Entry;
 
 mod a_decision_names_the_positions_it_read;
+mod a_delete_destroys_each_key_once;
 mod a_deleted_app_is_gone_for_good;
 mod a_deleted_tenant_is_gone_for_good;
+mod a_platform_log_keeps_its_commit_time;
+mod a_platform_move_takes_only_what_it_says;
 mod a_rotated_key_stays_rotated;
 mod caller_text_moves_no_key;
+mod every_row_of_the_table_is_held;
 mod ids_are_the_kernels_and_never_come_back;
 mod load;
+mod one_request_delivered_twice_is_one_move;
 mod only_a_person_makes_an_app;
 mod platform_facts_live_in_their_logs;
 mod readable_names_are_per_owner;
 mod script;
+mod two_holders_of_one_position_draw_two_ids;
 mod who_may_do_what_is_one_closed_table;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "two_holders_of_one_position_draw_two_ids",
+        run: two_holders_of_one_position_draw_two_ids::run,
+    },
+    Entry {
+        name: "a_platform_log_keeps_its_commit_time",
+        run: a_platform_log_keeps_its_commit_time::run,
+    },
+    Entry {
+        name: "a_delete_destroys_each_key_once",
+        run: a_delete_destroys_each_key_once::run,
+    },
+    Entry {
+        name: "a_platform_move_takes_only_what_it_says",
+        run: a_platform_move_takes_only_what_it_says::run,
+    },
+    Entry {
+        name: "one_request_delivered_twice_is_one_move",
+        run: one_request_delivered_twice_is_one_move::run,
+    },
+    Entry {
+        name: "every_row_of_the_table_is_held",
+        run: every_row_of_the_table_is_held::run,
+    },
     Entry {
         name: "a_rotated_key_stays_rotated",
         run: a_rotated_key_stays_rotated::run,
