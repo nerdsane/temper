@@ -25,6 +25,11 @@
 //! (S-WORK-03). A machine is made with the app's transition table, and a host makes one through
 //! [`MachineFrom`], which a [`MoveTable`] tells which table and bundle to serve.
 //!
+//! A bundle's converters change a record by a commit of its own (S-EVOLVE-03). A record a converter of this bundle
+//! takes, by the bundle it was last written under, reads as the converter maps it and that writes nothing. The next
+//! move on it first appends the conversion, as the kernel, and then runs. A [`KernelCause::Conversion`] appends only
+//! that, which is how a background pass reaches a record no one asks for.
+//!
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
@@ -42,6 +47,7 @@ use core::marker::PhantomData;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
+use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
@@ -50,6 +56,7 @@ use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
+use crate::control::AppMachine;
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::log::{
     LOG_PREFIX, Reader, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
@@ -246,6 +253,9 @@ pub enum KernelCause {
     /// A `GiveUp` commit: the host gave up on the timer armed at this position of this actor's log, and this
     /// consumes that arming (S-WORK-03).
     GiveUp { arming: u64 },
+    /// A commit of what a converter makes of this actor's records, under the deploy at this position of the
+    /// control actor's log (S-EVOLVE-03).
+    Conversion { deploy: u64 },
 }
 
 /*@ } @*/
@@ -265,6 +275,10 @@ impl KernelCause {
                 out.push(b'g');
                 arming.encode(out);
             }
+            Self::Conversion { deploy } => {
+                out.push(b'c');
+                deploy.encode(out);
+            }
         }
     }
 
@@ -278,6 +292,9 @@ impl KernelCause {
             }),
             b'g' => Ok(Self::GiveUp {
                 arming: reader.number()?,
+            }),
+            b'c' => Ok(Self::Conversion {
+                deploy: reader.number()?,
             }),
             _ => Err(InputError::Malformed {
                 reading: "why the kernel made a commit",
@@ -945,6 +962,8 @@ struct LogSoFar {
     timers: BTreeMap<Name, ArmedTimer>,
     /// Every timer any of its commits has armed, live or not.
     ever_armed: BTreeSet<Name>,
+    /// The bundle each record was last written under, kept only under a bundle with converters.
+    written_under: BTreeMap<(Name, OpaqueId), String>,
     /// The dedup index: each key's last commit (S-COMMIT-03).
     seen: BTreeMap<CommitKey, DedupEntry>,
     /// The position of the last commit that wrote each record, which an If-Match reads (S-READ-03).
@@ -1008,6 +1027,10 @@ impl LogSoFar {
                 log.records = log
                     .records
                     .with_stored(&written.record, &written.id, under_this_bundle(app, written));
+                if !app.converters.is_empty() {
+                    let record = (written.record.clone(), written.id.clone());
+                    log.written_under.insert(record, commit.bundle.clone());
+                }
                 log.wrote
                     .insert((written.record.clone(), written.id.clone()), commit.position);
             }
@@ -1288,23 +1311,108 @@ pub trait MoveTable: Send + 'static {
     fn watch() -> Option<Box<dyn MoveWatch>> {
         None
     }
+    /// The table of the bundle under this hash, if this host holds it with its modules compiled (S-EVOLVE-03).
+    fn table_of(_bundle: &str) -> Option<TransitionTable> {
+        None
+    }
 }
 
 /// What a host makes the one real machine from, for the app `T` names. It is no machine itself: the machine it
-/// makes is a [`MoveMachine`], so there is no second implementation of [`ActorMachine`] to differ from it.
+/// makes is an [`AppMachine`] over a [`MoveMachine`], so nothing written against a table can differ from them.
 #[derive(Debug)]
 pub struct MachineFrom<T>(PhantomData<T>);
 
 impl<T: MoveTable> MakesMachine for MachineFrom<T> {
-    type Machine = MoveMachine;
-    fn machine() -> MoveMachine {
-        let mut machine = MoveMachine::new(T::table(), T::serving());
-        machine.watch = T::watch();
-        machine
+    type Machine = AppMachine;
+    fn machine() -> AppMachine {
+        let mut moves = MoveMachine::new(T::table(), T::serving());
+        moves.watch = T::watch();
+        AppMachine::new(moves, T::table_of)
     }
 }
 
 impl MoveMachine {
+    pub(crate) const fn serving(&self) -> &Serving {
+        &self.serving
+    }
+
+    /// From here on this serves under what the app's pointer names, and if that is another bundle, by its table.
+    pub(crate) fn serve_under(
+        &mut self,
+        serving: Serving,
+        table_of: fn(&str) -> Option<TransitionTable>,
+    ) -> Result<(), MachineError> {
+        if serving.bundle != self.serving.bundle {
+            let Some(table) = table_of(&serving.bundle) else {
+                return Err(MachineError(format!(
+                    "the pointer names {}, which this host does not hold",
+                    serving.bundle
+                )));
+            };
+            self.table = table;
+        }
+        self.serving = serving;
+        Ok(())
+    }
+
+    /// Each record a converter of this bundle takes, as it maps it, by the bundle the record was last written under.
+    fn conversions(&self, log: &LogSoFar, now: &Time) -> Result<Vec<WrittenRecord>, MachineError> {
+        let mut converted = Vec::new();
+        if log.written_under.is_empty() {
+            return Ok(converted);
+        }
+        let app = self.table.app();
+        let platform = kernel_request(Vec::new())?.principal;
+        for ((record, id), bundle) in &log.written_under {
+            let takes = |one: &&Converter| one.record == *record && one.from_version == bundle.as_bytes();
+            let Some(converter) = app.converters.iter().find(takes) else {
+                continue;
+            };
+            let Value::Record(fields) = log
+                .records
+                .converted(app, converter, id, (now, &platform))
+                .map_err(|why| MachineError(format!("a converter of {} could not run: {why:?}", record.as_str())))?
+            else {
+                return Err(MachineError(format!(
+                    "a converter of {} left no record",
+                    record.as_str()
+                )));
+            };
+            converted.push(WrittenRecord {
+                record: record.clone(),
+                id: id.clone(),
+                fields,
+            });
+        }
+        Ok(converted)
+    }
+
+    /// This log with what its bundle's converters take appended first, as one commit of the kernel's, if they take
+    /// anything. Each such record is then under this bundle, so nothing converts it again.
+    fn converted_first(&self, mut log: LogSoFar, txn: &mut impl Txn) -> Result<LogSoFar, MachineError> {
+        let commit_time = log.commit_time(txn.now());
+        let written = self.conversions(&log, &commit_time)?;
+        if written.is_empty() {
+            return Ok(log);
+        }
+        let request = kernel_request(Vec::new())?;
+        let cause = CommitCause::Kernel(KernelCause::Conversion {
+            deploy: self.serving.control_position,
+        });
+        let mut stored = Stored::at(request.commit_key(cause), commit_time.clone(), log.next_due());
+        stored.written = written.clone();
+        Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
+        for one in written {
+            log.records = log.records.with_stored(&one.record, &one.id, one.fields);
+            let record = (one.record, one.id);
+            log.wrote.insert(record.clone(), log.next_position);
+            log.written_under.remove(&record);
+        }
+        log.next_position = log.next_position.saturating_add(1);
+        log.last_time = Some(commit_time);
+        Ok(log)
+    }
+
     /// What the one step makes of this request on these records.
     fn decide(
         &mut self,
@@ -1382,6 +1490,7 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
+        let log = self.converted_first(log, txn)?;
         let (reply, _) = if cause == Cause::Request {
             self.run_write(log.next_position, log, request, None, txn)?
         } else {
@@ -1485,7 +1594,10 @@ impl MoveMachine {
     /// One read, of the log as this transaction sees it, which it leaves as it found it. Absent comes only from
     /// a fold that read every row, so no error is ever said as absent (S-COMMIT-02).
     fn run_read(&self, request: &ReadRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        let log = LogSoFar::read(self.table.app(), txn)?;
+        let mut log = LogSoFar::read(self.table.app(), txn)?;
+        for one in self.conversions(&log, &log.commit_time(txn.now()))? {
+            log.records = log.records.with_stored(&one.record, &one.id, one.fields);
+        }
         let position = log.last_position();
         let reply = match (log.records.record(&request.record, &request.id), position) {
             (Some(fields), Some(position)) => ReadReply::Found {
@@ -1533,6 +1645,10 @@ impl MoveMachine {
     /// receipt.
     fn run_kernel_move(&self, asked: KernelMove, txn: &mut impl Txn) -> Result<MoveReply, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
+        if let KernelCause::Conversion { .. } = asked.cause {
+            let log = self.converted_first(log, txn)?;
+            return Ok(MoveReply::of_commit(log.last_position().unwrap_or_default(), None));
+        }
         let commit_time = log.commit_time(txn.now());
         let cause = CommitCause::Kernel(asked.cause);
         let request = kernel_request(Vec::new())?;
@@ -1574,6 +1690,29 @@ impl MoveMachine {
     }
 }
 
+/// Every commit of this actor's log, as the transaction sees it.
+pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, MachineError> {
+    let rows = txn.list(LOG_PREFIX, b"", usize::MAX)?;
+    rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
+}
+
+/// One move of an app's control actor, by the one line every commit is appended by. It writes nothing of the app's
+/// records, and runs under what the pointer named before it.
+pub(crate) fn append_control_move(
+    request: &MoveRequest,
+    cause: Cause,
+    at: (&Serving, u64),
+    commit_time: Time,
+    written: Vec<WrittenRecord>,
+    txn: &mut impl Txn,
+) -> Result<(), MachineError> {
+    let cause = CommitCause::Move(cause);
+    let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
+    stored.written = written;
+    MoveMachine::append_commit(at.0, request, cause, at.1, stored, txn)?;
+    Ok(())
+}
+
 /// One move of a platform log (S-LOG-11), a caller's request, by the one line every commit is appended by. A
 /// platform log runs under no bundle and no control actor, so its commits name neither.
 pub(crate) fn append_platform_move(
@@ -1604,7 +1743,7 @@ pub(crate) fn platform_principal() -> Principal {
 
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
 /// key is a digest of its cause, which the machine stores.
-fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
+pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
     Ok(MoveRequest {
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
         record: OpaqueId::new(String::new()),
@@ -1627,14 +1766,24 @@ impl ActorMachine for MoveMachine {
             Some(b'c') => {
                 let asked = Conditional::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
+<<<<<<< HEAD
                 let (reply, decided_on) =
                     self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
+=======
+                let log = self.converted_first(log, txn)?;
+                let (reply, decided_on) = self.run_write(log, &asked.request, asked.if_match, txn)?;
+>>>>>>> 7a61c363
                 Ok(reply.to_bytes(decided_on))
             }
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
+<<<<<<< HEAD
                 let (reply, decided_on) = self.run_write(log.next_position, log, &asked, None, txn)?;
+=======
+                let log = self.converted_first(log, txn)?;
+                let (reply, decided_on) = self.run_write(log, &asked, None, txn)?;
+>>>>>>> 7a61c363
                 Ok(reply.to_bytes(decided_on))
             }
         }
@@ -1660,6 +1809,7 @@ impl ActorMachine for MoveMachine {
                 return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
             }
         }
+        let log = self.converted_first(log, txn)?;
         self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
         Ok(())
     }

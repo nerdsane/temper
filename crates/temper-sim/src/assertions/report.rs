@@ -266,7 +266,7 @@ impl ActorMachine for ForgetsWrites {
 
 /// The real machine, for a machine here to go wrong after.
 fn kernel_machine() -> MoveMachine {
-    <KernelMoves as MakesMachine>::machine()
+    MoveMachine::new(NoteApp::table(), NoteApp::serving())
 }
 
 /// A move at a position ending in 3 leaves its commit row half written.

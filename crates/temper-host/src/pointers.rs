@@ -1,0 +1,354 @@
+//! What a node does for its apps' pointers, outside any handler (S-VERIFY-02, S-EVOLVE-03, and on one node
+//! S-CLUSTER-01's barrier): the pointer swap and the drain.
+//!
+//! One [`Pointers`] belongs to one life of one node, and whatever drives that node gives it a turn after each thing
+//! that happens, with the rows of the node's board and the replies to what it asked. Handlers and start hooks only
+//! read and write that board, so this is all that moves between them and the control actor.
+//!
+//! - The swap. The node reads the pointer by an ordinary request of the control actor, and its reply has passed the
+//!   reply check, so everything it shows is durable and in every later restore. Only then does the row handlers read
+//!   move, and every handler started from then on runs under it. So nothing adopts a change that can drop out of
+//!   history. A life's first read is what its waiting start hooks wait for.
+//! - The drain. A handler already running or held behind its check when the row moves may have decided under the
+//!   older position. A deploy is answered once each of those has ended, and new moves carry on meanwhile.
+//! - The older life. A process that died may have left a write on its way to the bucket. So before this life gives
+//!   its first answer for an app, each actor an older life still names has been claimed and its first snapshot
+//!   stored, which puts that write where no restore reads it. Being asked for an answer is what starts this, an actor
+//!   no one asks for included, and it costs a listing and one owner read for each actor, once.
+//! - The background pass. Under a bundle with converters, once it has had time to answer, this asks each actor of
+//!   the app in turn to commit its conversion, one at a time, so a record no one moves gets there too. An actor that
+//!   can't be reached is left for its next move, and for the pass of this node's next life.
+//!
+//! All of this is for one node. Beyond one node the barrier waits on Sesh's answer (S-CLUSTER-01).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use temper_kernel::commit::{KernelCause, KernelMove};
+use temper_kernel::control::{
+    CONTROL_ACTOR, ControlReply, ControlRequest, barrier_key, pointer_key, position_on_board, waiting_key,
+};
+use temper_kernel::{MachineError, Row};
+
+/// How long a node waits to ask for a pointer again, when asking failed.
+const ASK_AGAIN_MS: u64 = 1_000;
+/// How long a node waits for a reply to its asking before it asks again. A late reply still counts.
+const ASK_LASTS_MS: u64 = 30_000;
+/// How long a background pass waits after a deploy, so the deploy's own answer goes first.
+const PASS_AFTER_MS: u64 = 30_000;
+
+/// What is still open on one actor, as its node's execution says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpenWork {
+    /// The messages running or held behind their check.
+    pub messages: BTreeSet<u64>,
+    /// A run with no caller is running or held.
+    pub no_caller: bool,
+}
+
+/// How an actor stands in the bucket, as far as an older life goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// No owner record names a holder, so it was handed off clean.
+    Clean,
+    /// This life holds it, and its first snapshot is stored.
+    Stored,
+    /// This life holds it, and its first snapshot is on its way.
+    Claimed,
+    /// A holder other than this life is named.
+    Older,
+}
+
+/// What a node's turn reads of the node and its bucket.
+pub trait NodeFacts {
+    fn now_ms(&self) -> u64;
+    /// What is open on this actor now.
+    fn open_work(&self, actor: &str) -> OpenWork;
+    /// The actors held here under this name's start.
+    fn held_under(&self, prefix: &str) -> Vec<String>;
+    /// The actors the bucket has an owner record for under this name's start.
+    fn stored_under(&self, prefix: &str) -> Vec<String>;
+    fn standing(&self, actor: &str) -> Standing;
+}
+
+/// What a node asked an actor, for its reply to come back to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Pointer { app: String },
+    Conversion { app: String },
+}
+
+/// What whoever drives the node does for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NodeWork {
+    /// Send this to this actor, as a call with this node as its caller, and hand back the reply.
+    Ask { asked: Asked, actor: String, body: Vec<u8> },
+    /// Load this actor, with no message.
+    Load { actor: String },
+    /// Write this on the node's board.
+    Put { key: Vec<u8>, value: Vec<u8> },
+    /// Take this off the node's board, which wakes whatever waits on it.
+    Remove { key: Vec<u8> },
+}
+
+/// A work that a handler began before a swap may still end under its older position.
+#[derive(Debug)]
+struct Older {
+    messages: BTreeSet<u64>,
+    no_caller: bool,
+}
+
+impl Older {
+    fn has_ended(&self, now: &OpenWork) -> bool {
+        self.messages.is_disjoint(&now.messages) && !(self.no_caller && now.no_caller)
+    }
+}
+
+/// A background pass on one app.
+#[derive(Debug)]
+struct Pass {
+    deploy: u64,
+    due_ms: u64,
+    /// Who it has yet to reach, once it has begun.
+    left: Option<Vec<String>>,
+    asking: bool,
+}
+
+/// What one life of a node knows of one app.
+#[derive(Debug, Default)]
+struct OnNode {
+    adopted: Option<u64>,
+    /// The latest position this node has heard it must adopt.
+    wants: Option<u64>,
+    /// When its asking for the pointer began, while it is out.
+    asking_since_ms: Option<u64>,
+    /// It heard what it wants while it was asking, so that reply may be from before it.
+    heard_while_asking: bool,
+    ask_again_ms: u64,
+    older: BTreeMap<String, Older>,
+    /// No older life's write can still land for this app.
+    older_life_settled: bool,
+    passed: Option<u64>,
+    pass: Option<Pass>,
+    /// The last deploy a pass was begun for in this life.
+    pass_of: Option<u64>,
+}
+
+/// One life of one node's work for its apps' pointers.
+#[derive(Debug, Default)]
+pub struct Pointers {
+    apps: BTreeMap<String, OnNode>,
+}
+
+fn app_of<'a>(key: &'a [u8], kind: &[u8]) -> Option<&'a str> {
+    core::str::from_utf8(key.strip_prefix(kind)?).ok()
+}
+
+impl Pointers {
+    /// One turn: what a reply says, then what handlers left on the board, then what is due now.
+    pub fn turn(
+        &mut self,
+        board: &[Row],
+        replies: Vec<(Asked, Option<Vec<u8>>)>,
+        facts: &impl NodeFacts,
+    ) -> Result<Vec<NodeWork>, MachineError> {
+        let mut work = Vec::new();
+        for (asked, reply) in replies {
+            self.heard(asked, reply.as_deref(), board, facts, &mut work)?;
+        }
+        for (key, value) in board {
+            if let Some(app) = app_of(key, b"wants/") {
+                let position = position_on_board(value).unwrap_or_default();
+                let on = self.apps.entry(app.to_owned()).or_default();
+                on.wants = on.wants.max(Some(position));
+                on.heard_while_asking = on.asking_since_ms.is_some();
+            } else if let Some(app) = app_of(key, b"counts/") {
+                self.settle_older_life(app, facts, &mut work);
+            } else if let Some(app) = app_of(key, b"pass/") {
+                let on = self.apps.entry(app.to_owned()).or_default();
+                let deploy = position_on_board(value).unwrap_or_default();
+                if on.pass_of.is_none_or(|last| last < deploy) {
+                    on.pass_of = Some(deploy);
+                    on.pass = Some(Pass {
+                        deploy,
+                        due_ms: facts.now_ms().saturating_add(PASS_AFTER_MS),
+                        left: None,
+                        asking: false,
+                    });
+                }
+            } else {
+                continue;
+            }
+            work.push(NodeWork::Remove { key: key.clone() });
+        }
+        for (app, on) in &mut self.apps {
+            on.ask_for_the_pointer(app, facts, &mut work);
+            on.give_the_answer(app, facts, &mut work);
+            on.go_on_with_the_pass(app, facts, &mut work)?;
+        }
+        Ok(work)
+    }
+
+    fn heard(
+        &mut self,
+        asked: Asked,
+        reply: Option<&[u8]>,
+        board: &[Row],
+        facts: &impl NodeFacts,
+        work: &mut Vec<NodeWork>,
+    ) -> Result<(), MachineError> {
+        match asked {
+            Asked::Pointer { app } => {
+                let on = self.apps.entry(app.clone()).or_default();
+                on.asking_since_ms = None;
+                let read = reply.map(ControlReply::from_bytes).transpose()?;
+                let (Some(body), Some(ControlReply::Pointer { position, .. })) = (reply, read) else {
+                    on.ask_again_ms = facts.now_ms().saturating_add(ASK_AGAIN_MS);
+                    return Ok(());
+                };
+                on.adopt(&app, body, position, board, facts, work);
+                // A position still ahead of a read begun after it was heard was never committed, so nothing is owed.
+                if !on.heard_while_asking && on.wants > on.adopted {
+                    on.wants = None;
+                }
+                on.heard_while_asking = false;
+            }
+            Asked::Conversion { app } => {
+                let on = self.apps.entry(app).or_default();
+                if let Some(pass) = &mut on.pass {
+                    pass.asking = false;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Each actor an older life still names is claimed, and the answer waits until its first snapshot is stored.
+    /// Asked again for an answer, this looks again at what it has not seen settled.
+    fn settle_older_life(&mut self, app: &str, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
+        let on = self.apps.entry(app.to_owned()).or_default();
+        if on.older_life_settled {
+            return;
+        }
+        let mut settled = true;
+        for actor in facts.stored_under(app) {
+            match facts.standing(&actor) {
+                Standing::Clean | Standing::Stored => {}
+                Standing::Claimed => settled = false,
+                Standing::Older => {
+                    settled = false;
+                    work.push(NodeWork::Load { actor });
+                }
+            }
+        }
+        on.older_life_settled = settled;
+    }
+}
+
+impl OnNode {
+    /// The swap: from here on, every handler started runs under this. What may have decided under an older position
+    /// is what is open on the app's actors now, and hooks that waited for a first read can go on.
+    fn adopt(
+        &mut self,
+        app: &str,
+        body: &[u8],
+        position: u64,
+        board: &[Row],
+        facts: &impl NodeFacts,
+        work: &mut Vec<NodeWork>,
+    ) {
+        if self.adopted.is_some_and(|adopted| adopted >= position) {
+            return;
+        }
+        let swapped = self.adopted.is_some();
+        self.adopted = Some(position);
+        work.push(NodeWork::Put {
+            key: pointer_key(app),
+            value: body.to_vec(),
+        });
+        if swapped {
+            let control = format!("{app}{CONTROL_ACTOR}");
+            for actor in facts.held_under(app).into_iter().filter(|actor| *actor != control) {
+                let open = facts.open_work(&actor);
+                if !open.messages.is_empty() || open.no_caller {
+                    let older = Older {
+                        messages: open.messages,
+                        no_caller: open.no_caller,
+                    };
+                    self.older.insert(actor, older);
+                }
+            }
+        }
+        let waiting = waiting_key(app);
+        for (key, _) in board.iter().filter(|(key, _)| key.starts_with(&waiting)) {
+            work.push(NodeWork::Remove { key: key.clone() });
+        }
+    }
+
+    fn ask_for_the_pointer(&mut self, app: &str, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
+        let now_ms = facts.now_ms();
+        let behind = self.wants > self.adopted || (self.adopted.is_none() && self.wants.is_some());
+        let asked_lately = self
+            .asking_since_ms
+            .is_some_and(|since| now_ms < since.saturating_add(ASK_LASTS_MS));
+        if !behind || asked_lately || now_ms < self.ask_again_ms {
+            return;
+        }
+        let Ok(body) = ControlRequest::Pointer.to_bytes() else {
+            return;
+        };
+        self.asking_since_ms = Some(now_ms);
+        work.push(NodeWork::Ask {
+            asked: Asked::Pointer { app: app.to_owned() },
+            actor: format!("{app}{CONTROL_ACTOR}"),
+            body,
+        });
+    }
+
+    /// A deploy is answered once what ran under older positions has ended and no older life can write.
+    fn give_the_answer(&mut self, app: &str, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
+        self.older
+            .retain(|actor, older| !older.has_ended(&facts.open_work(actor)));
+        let Some(adopted) = self.adopted else {
+            return;
+        };
+        if self.older.is_empty() && self.older_life_settled && self.passed.is_none_or(|passed| passed < adopted) {
+            self.passed = Some(adopted);
+            work.push(NodeWork::Put {
+                key: barrier_key(app),
+                value: adopted.to_be_bytes().to_vec(),
+            });
+        }
+    }
+
+    fn go_on_with_the_pass(
+        &mut self,
+        app: &str,
+        facts: &impl NodeFacts,
+        work: &mut Vec<NodeWork>,
+    ) -> Result<(), MachineError> {
+        let Some(pass) = &mut self.pass else {
+            return Ok(());
+        };
+        if pass.asking || facts.now_ms() < pass.due_ms || self.adopted.is_none_or(|adopted| adopted < pass.deploy) {
+            return Ok(());
+        }
+        let control = format!("{app}{CONTROL_ACTOR}");
+        let left = pass.left.get_or_insert_with(|| {
+            let mut actors = facts.stored_under(app);
+            actors.retain(|actor| *actor != control);
+            actors
+        });
+        let Some(actor) = left.pop() else {
+            self.pass = None;
+            return Ok(());
+        };
+        pass.asking = true;
+        let cause = KernelCause::Conversion { deploy: pass.deploy };
+        work.push(NodeWork::Ask {
+            asked: Asked::Conversion { app: app.to_owned() },
+            actor,
+            body: KernelMove { cause }.to_bytes(),
+        });
+        Ok(())
+    }
+}
