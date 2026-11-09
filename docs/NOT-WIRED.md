@@ -117,8 +117,6 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
-| `explore_app`, `AppReport`, `AppOnTheStep`, `AppState`, `slot_id`, `rule_reads_true`, `compared_literals`, `tables_gone_through`, `actions_it_sends_to`, `actions_it_sends_to_input`, `Reads`, `search`, `search_liveness`, `search_sends`, `replay`, `Report`, `StateStore`, `input_candidates`, `instance_for`, `renamings`, `sends_no_rule_reaches`; `Instance`, `Renaming`, `Taken`, `run_is_fair` | The explorer. Only `checks/explorer` runs it (S-VERIFY-04, S-WORK-12, held) | the gate's rule step, `temper-admission/src/gate.rs`, on branch `work/rule-verdicts` | first-path | yes |
-| `prove_app`, `ProofStore`, `AppProof` | A whole app's proving under its budget. Only `checks/explorer` runs it (B-04, held) | the same | first-path | yes |
 | `verdict_of`, `issue`, `Issued`, `Basis::today`, `Acceptance`, `instances_of_row`, `solver_input`, `cvc5_version`, `ask_cvc5`, `ask_cvc5_counted`, `second_opinion_counted`, `translate`, `judge_claims`, `ethos_accepts`, `logos_accepts`, `mutants_of`, `compare_at`, `suggested_fix`, `Op::word`, `Terms::name_text`, `temper_io::read_text`, `write_text`, `files_in`, `run_with_input` | A rule's verdict from real solvers and the small checker. Only `proof-gate` runs them (S-VERIFY-03, held) | the same | first-path, small-checker | yes |
 | `Kind::proof_method`, `AggregateForm::proof_method` | The proof method a rule's kind gets (S-IR-04). Only a check reads it | the same | first-path | yes |
 | `Problem::suggestion` | What a refusal suggests instead (S-VERIFY-03). The gate prints a refusal with no suggestion | the gate's refused line, `temper-admission/src/gate.rs` | first-path | yes |
@@ -183,7 +181,7 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | C-15, `checks/44-admission-out-of-serve` | the serving binary | start-path, admission-binary | yes |
 | S-TENANT-01 | a run with two tenants | two-app-isolation | no |
 | S-LOG-04 | the key store's shell and the control actor | log-schema-and-key-table, deploy-one-node | yes |
-| S-VERIFY-03, S-VERIFY-04, S-VERIFY-07, S-WORK-12, B-04, `checks/48-explorer-search`, `checks/48-explorer-follow-ons`, `checks/82-proof-budget` | the gate's rule step, then real apps through it | first-path, explorer; proof-budget | yes; no |
+| S-VERIFY-03, S-VERIFY-04, S-VERIFY-07, S-WORK-12, B-04, `checks/48-explorer-search`, `checks/48-explorer-follow-ons`, `checks/82-proof-budget` | real apps through the gate's rule step, which `temper-admission`'s `main` reaches by `judge_rules` | first-path, explorer; proof-budget | yes; no |
 | S-EVOLVE-08, `checks/49-bundle-hash` | the lowered IR's bytes in a bundle's hash, which needs a route that takes canonical bytes, since it can't lower a spec | api-and-install | no |
 | S-EVOLVE-08, `checks/49-bundle-hash` | an approval and a deploy naming the hash, since no such move exists yet | approvals, deploy-one-node | no |
 | S-IR-02, `checks/49-quint-forms` | `cron_next`'s answer through the step, which gives `NoCronFunction` until the cron function lands, so only its lowering is held | S-WORK-10's unit | no |
@@ -193,7 +191,8 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | S-LOG-06 | its plants, and a send to another app's actor, which the seam can't write yet, with `kit_send_to_another_apps_actor` back with a new red | host-conformance-kit, messages-between-apps | no |
 | S-CLUSTER-06, B-06, B-07, `checks/83-start-read-idle` | what that check prints as not yet, and their plants | B-10's unit, deploy-one-node, read-model-index (S-READ-04), module-host, a real run on the bucket, the serving binary | yes; no |
 | S-WORK-03 | its plants, and scenarios for Quarantine's exception, for firing through a deploy and for firing through compaction, not wiring | timers, evolution-check, deploy-one-node, compaction | yes |
-| B-15, `checks/83-authoring-pilot` | its plant, and sessions whose rules can pass: `docs/AUTHORING-PILOT.md` says two apps of three stop at B-04's budget, and every bundle with a rule at the evolution check | plant-keeper; Sesh's reading of B-04, then evolution-check | no |
+| B-10, `checks/84-overdue-timers` | its plant; the confirming-bucket profile, which has no charge until a real run sets one, so only the slow drive is measured; a number for the app's other moves from B-03, so this holds them to its own first measurement; Quarantine's exception, since nothing is quarantined yet. Its backlog is 16,000 timers on 2,000 actors, since a gate run can't pay for an actor each | plant-keeper; B-03's unit; evolution-check | no |
+| B-15, `checks/83-authoring-pilot` | its plant, Sesh's ruling on "three corpus apps", and sessions whose rules passed: in `docs/AUTHORING-PILOT.md` no session of two apps of three passed, five of six running out of B-04's budget, and every bundle with a rule stops at the evolution check | plant-keeper; Sesh's reading of B-04, then evolution-check | no |
 
 ## Thin on the way to a message
 

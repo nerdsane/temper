@@ -19,7 +19,7 @@ use super::replay::replay_taking;
 /*@ use super::replay::{is_among, is_real_run}; @*/
 use super::report::{Defect, Ending, NeverAnsweredRun};
 use super::search::{Edge, Graph, LevelsEnd, SearchLimits, Searched, Setting, Shortcut, Walk};
-/*@ use super::search::{ending_is_so, report_is_so}; @*/
+/*@ use super::search::{ending_is_so, report_is_so, report_names_its_bounds}; @*/
 use super::store::{filled, place_of, same_bytes};
 /*@ use super::store::StateStore; @*/
 
@@ -1790,6 +1790,7 @@ pub(super) fn liveness_with<S: ExploreStep, F: FindsRuns<S>>(
 /*@
     ensures
         liveness_report_is_so(*step, *instance, setting.renamings.all@, setting.facts.actions@, setting.facts.branches@, *limits, rule, searched),
+        report_names_its_bounds(setting.bound_names, searched.report),
 @*/
 {
     let mut walk = Walk::new(step, instance, setting, limits, Some(Graph::empty()), true);
