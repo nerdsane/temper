@@ -2096,7 +2096,11 @@ fn move_of(
 impl MoveMachine {
     /// From its next move on its door decides under these grants (S-POLICY-04). A machine with no door has nothing to
     /// read them.
-    pub(crate) fn decides_under(&mut self, _authority: Authority) {}
+    pub(crate) fn decides_under(&mut self, authority: Authority) {
+        if let Some(under) = &mut self.door {
+            under.authority = authority;
+        }
+    }
 
     /// What this machine runs under.
     pub(crate) const fn serving(&self) -> &Serving {
