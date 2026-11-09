@@ -1,0 +1,36 @@
+# Red
+
+Every follow-on ends in a journaled outcome (S-WORK-09), and runs from the log and never from the request (S-WORK-15), on the one real machine through the simulator (`MachineFrom<ParcelsApp>`). Each scenario ran at the commit below, where `MoveMachine` puts a move's intents and messages in its commit and nothing delivers them, and failed on its own assertion on all five seeds from 0 to 4. The lines are for seed 0, and `work_outlives_the_caller_who_hung_up` has seed 1 as well, since even seeds kill the holder too and odd ones only the caller. S-WORK-05's route is proven, so it has no scenario here.
+
+scenario=refusal_behind_a_success_is_journaled seed=0 commit=1872e916b6c0c50555ff9fdf5ebcdbb71ff94cca assertion=transition 1423: o-closed's call was answered with success at position 1, and its log holds 0 outcomes of its message: ["Open", "ShipToClosed"]
+scenario=refused_intent_and_fire_are_journaled_with_their_cause seed=0 commit=1872e916b6c0c50555ff9fdf5ebcdbb71ff94cca assertion=transition 1319: o-doubt's commit at 1 left a IntentDelivery, and 0 commits end it: ["Open", "Doubt", "WhenBounced"]
+scenario=failed_receiver_is_never_a_refusal seed=0 commit=1872e916b6c0c50555ff9fdf5ebcdbb71ff94cca assertion=transition 1243: o-waits sent d-broken a message at 1, and after 300000 ms no handler has run it: nothing tried
+scenario=message_no_receiver_answers_ends_unknown seed=0 commit=1872e916b6c0c50555ff9fdf5ebcdbb71ff94cca assertion=transition 5725: d-broken never answered o-lost's message, and 610285000 ms in o-lost's log holds 0 outcomes of it: ["Open", "ShipToBroken"]
+scenario=fan_out_is_not_cut_at_an_invented_limit seed=0 commit=1872e916b6c0c50555ff9fdf5ebcdbb71ff94cca assertion=transition 1207: o-spreads's commit at 1 sent a message to Id { record: Name("Depot"), id: OpaqueId("d-spread-0") }, and its log holds 0 outcomes of it: it holds ["Open", "Spread"]
+scenario=work_outlives_the_caller_who_hung_up seed=0 commit=1872e916b6c0c50555ff9fdf5ebcdbb71ff94cca assertion=transition 3602: o-hung's commit at 1 left an intent, and its log holds 0 moves under its key: it holds ["Open", "Ship", "Reminded"]
+scenario=work_outlives_the_caller_who_hung_up seed=1 commit=1872e916b6c0c50555ff9fdf5ebcdbb71ff94cca assertion=transition 1084: o-hung's commit at 1 left an intent, and its log holds 0 moves under its key: it holds ["Open", "Ship", "Reminded"]
+scenario=retried_request_repeats_no_follow_on seed=0 commit=1872e916b6c0c50555ff9fdf5ebcdbb71ff94cca assertion=transition 1363: o-retried's commit at 1 left an intent, and its log holds 0 moves under its key: it holds ["Open", "Ship", "Reminded"]
+scenario=stalled_reader_delays_no_follow_on seed=0 commit=1872e916b6c0c50555ff9fdf5ebcdbb71ff94cca assertion=transition 1087: o-read's commit at 1 left an intent, and its log holds 0 moves under its key: it holds ["Open", "Ship", "Reminded"]
+scenario=every_follow_on_ends_once_under_faults seed=0 commit=1872e916b6c0c50555ff9fdf5ebcdbb71ff94cca assertion=transition 10101: f0's commit at 1 left an intent, and its log holds 0 moves under its key: it holds ["Open", "Ship", "ShipToNowhere", "Reminded"]
+
+What that commit added for these to read, with nothing doing the work yet: `CommitRecord::message_outcome`, with `MessageOutcome` and `MessageEnded`, where a sender's log journals how a message ended, naming the position of the commit that holds it and its step, its index in that commit's `follow_ons` and `follow_on_keys`; and `ALLOWED_CLOCK_SKEW` and `MESSAGE_RESEND_BOUND` in `limits.rs`. Those two values can change, since the scenarios read them from there.
+
+What these scenarios read of a finished machine, which the builder can say is wrong:
+
+- A receiver's decision is a commit under `Cause::Message` and the key its sender's commit stored at that step. A refused one wrote nothing and left nothing.
+- An intent's move commits under `Cause::IntentDelivery`, under the stored key, with `caused_by` naming the commit that left it.
+- A sender's outcome names its cause by `caused_by` too. A declared path runs in that same commit, as its `action`, as the model's M-3 has it. A message that ended unknown waited at least the bound and twice the skew in commit time.
+- Under no faults a follow-on ends within `SOON_MS`, and a message whose receiver was mended within `WATCHED_MS`. So a resend's backoff has to stay under that.
+
+What they don't reach yet, since no machine for it exists on main, so S-WORK-09 and S-WORK-15 aren't wholly covered here:
+
+- S-WORK-09's charge to the app's budget and a reached budget. `BundleLimit` holds no budget of follow-ons (S-TENANT-03). "Counted by that cause" is read from the logs, where each outcome names its cause, and no counter exists.
+- A reached chain bound, which is S-WORK-16's. `fan_out_is_not_cut_at_an_invented_limit` holds only that a bound on fan-out, when it comes, journals what it refuses.
+- Module and effect answers, and in S-WORK-15 the outside effect its plant names (S-MODULE-11, S-WORK-07).
+- The default that a deleted app's message lands with its outcome dropped and counted (S-WORK-06, S-TENANT-09).
+
+`every_follow_on_ends_once_under_faults` runs without a full disk, as the timers' scenarios do and for their reason: a due timer on a full disk spends no retry and runs again with no time passing, and a timer is what a pending message wakes by.
+
+`messages_land_in_their_senders_log_order` names S-WORK-05, whose route is proven, as `a_delivery_fires_only_a_live_due_arming` names S-WORK-02: it is what `checks/49-messages-between-actors` runs of the program, since the proof and the model say nothing of the code. It ran at the commit below, with nothing delivering a message yet, and failed on its own assertion on seeds 0 to 2. It has an app of its own, since no message in `parcels.rs` can fail on a receiver that takes the next one.
+
+scenario=messages_land_in_their_senders_log_order seed=0 commit=eb1bd2abc39dbff1339b0ad16bb1c86a1b89dfe2 assertion=transition 5839: k-together was freed and sent two messages, and its log holds ["Stick", "Free"]

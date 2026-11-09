@@ -468,6 +468,44 @@ pub const CLAIM_CHECK_AFTER: Limit<Milliseconds> = Limit::new(
     ),
 );
 
+/// How far apart two nodes' clocks may be, the one thing a message's at most once rests on.
+pub const ALLOWED_CLOCK_SKEW: Limit<Milliseconds> = Limit::new(
+    "skew allowed between two nodes' clocks",
+    Milliseconds(30_000),
+    Reason::Spec("S-WORK-05: a sender journals unknown only twice this past its message's bound"),
+);
+
+/// How long after its commit a message may be sent, sent again or taken by its receiver.
+pub const MESSAGE_RESEND_BOUND: Limit<Milliseconds> = Limit::new(
+    "time from a message's commit to its last send",
+    Milliseconds(604_800_000),
+    Reason::Spec("S-WORK-05: a week outlasts an outage of its receiver, and ends well inside the 30-day dedup window"),
+);
+const _: () = assert!(MESSAGE_RESEND_BOUND.value().0 > 2 * ALLOWED_CLOCK_SKEW.value().0);
+const _: () = assert!(MESSAGE_RESEND_BOUND.value().0 + 2 * ALLOWED_CLOCK_SKEW.value().0 < HISTORY_WINDOW.value().0);
+
+/// How long after its commit a pending message's sender journals unknown: past the bound and twice the skew, when no
+/// receiver can still decide a copy (S-WORK-05).
+pub const fn message_ends_unknown_after() -> Milliseconds {
+    Milliseconds(MESSAGE_RESEND_BOUND.value().0 + 2 * ALLOWED_CLOCK_SKEW.value().0)
+}
+
+/// The shortest wait between two copies of a message. A copy's answer takes a commit on each side, so a shorter wait
+/// mostly sends copies the first answer is about to end.
+pub const MESSAGE_RESEND_FIRST: Limit<Milliseconds> = Limit::new(
+    "shortest wait between two copies of a message",
+    Milliseconds(2_000),
+    Reason::Resource("a commit on each side of a message, each with its bucket write and ownership check"),
+);
+
+/// The longest wait between two copies of a message: the wait grows with the youngest pending message's age up to this.
+pub const MESSAGE_RESEND_MOST: Limit<Milliseconds> = Limit::new(
+    "longest wait between two copies of a message",
+    Milliseconds(120_000),
+    Reason::Spec("S-WORK-09: a message whose receiver is mended ends soon after, as a timer's retry does"),
+);
+const _: () = assert!(MESSAGE_RESEND_FIRST.value().0 < MESSAGE_RESEND_MOST.value().0);
+
 /// How long a caller's idempotency key may be. A longer one is refused like a missing one (S-COMMIT-03).
 pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(
     "a caller's idempotency key",

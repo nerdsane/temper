@@ -25,11 +25,12 @@ use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
+use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::kinds::record::AlternateId;
+use temper_ir::kinds::record::{AlternateId, KERNEL_COMMIT_ACTION};
 use temper_ir::limits::{CLAIM_CHECK_AFTER, MOVE_ATTEMPTS};
 use temper_ir::values::{Name, OpaqueId, Value};
-use temper_step::ActorRecords;
+use temper_step::{ActorRecords, Planned};
 
 use crate::MachineError;
 use crate::commit::{
@@ -597,8 +598,8 @@ pub(crate) struct KeyChanges {
     pub(crate) twice: Option<(Name, OpaqueId)>,
 }
 
-/// The slot of this record's value of this key: a digest, so no registry row holds the value and an equal value is
-/// the one slot. A record missing one of its fields has no value of the key.
+/// The slot of this record's value of this key: a digest's text, so no registry row holds the value, an equal value
+/// is the one slot, and a message can carry it. A record missing one of its fields has no value of the key.
 fn slot_of(alternate: &AlternateId, fields: &BTreeMap<Name, Value>) -> Result<Option<Slot>, InputError> {
     let mut fed = Vec::new();
     for field in &alternate.fields {
@@ -607,7 +608,51 @@ fn slot_of(alternate: &AlternateId, fields: &BTreeMap<Name, Value>) -> Result<Op
         };
         write_value(value, &mut fed)?;
     }
-    Ok(Some(Slot(sha256(&fed).0.to_vec())))
+    Ok(Some(Slot(sha256(&fed).hex().into_bytes())))
+}
+
+/// What the kernel's message that gives a value up names its slot by.
+const GIVEN_UP_SLOT: &str = "slot";
+
+/// The message a commit that gives up this value carries to its holder actor (S-WORK-05): no action of an app's, so
+/// it has no path to take and no app can send one, since no app may declare a kernel commit's action.
+pub(crate) fn give_up_message(given: &KeyedValue) -> Result<Planned<Value>, MachineError> {
+    let slot = String::from_utf8(given.slot.0.clone())
+        .map_err(|_| MachineError(String::from("a slot that is no digest's text")))?;
+    Ok(Planned::Message {
+        action: Name::parse(KERNEL_COMMIT_ACTION)?,
+        to: Value::Id {
+            record: given.key.clone(),
+            id: OpaqueId::new(given.holder.clone()),
+        },
+        input: BTreeMap::from([(Name::parse(GIVEN_UP_SLOT)?, Value::Text(slot))]),
+        paths: OutcomePaths::default(),
+    })
+}
+
+/// The slot this move gives up, if it is the kernel's message that does.
+pub(crate) fn given_up(request: &MoveRequest) -> Option<Slot> {
+    if request.action.as_str() != KERNEL_COMMIT_ACTION {
+        return None;
+    }
+    let slot = request.input.iter().find(|(key, _)| key == GIVEN_UP_SLOT)?;
+    match &slot.1 {
+        Value::Text(text) => Some(Slot(text.clone().into_bytes())),
+        Value::Bool(_)
+        | Value::Int(_)
+        | Value::Time(_)
+        | Value::Milliseconds(_)
+        | Value::Blob(_)
+        | Value::Record(_)
+        | Value::List(_)
+        | Value::Set(_)
+        | Value::Map(..)
+        | Value::Sum { .. }
+        | Value::Id { .. }
+        | Value::ForeignId { .. }
+        | Value::User(_)
+        | Value::Principal(_) => None,
+    }
 }
 
 /// What these writes, as a move left them, do to the unique keys of the records as they were.

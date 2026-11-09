@@ -17,6 +17,8 @@ mod kernel_commit_core;
 mod kernel_confirmed_outcomes;
 #[path = "../../../scenarios/kernel/idempotent-retries/mod.rs"]
 mod kernel_idempotent_retries;
+#[path = "../../../scenarios/kernel/messages-between-actors/mod.rs"]
+mod kernel_messages_between_actors;
 #[path = "../../../scenarios/kernel/timers/mod.rs"]
 mod kernel_timers;
 #[path = "../../../scenarios/kernel/unique-key-claims/mod.rs"]
@@ -69,6 +71,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_confirmed_outcomes::SCENARIOS)
         .chain(kernel_idempotent_retries::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
+        .chain(kernel_messages_between_actors::SCENARIOS)
         .chain(kernel_unique_key_claims::SCENARIOS)
 }
 
