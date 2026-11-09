@@ -1283,12 +1283,14 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
         let reply = MoveReply::of_commit(position, stored.refused.clone());
+        // Taken out on purpose, to see a scenario fail: a kernel commit says nothing of what it ran under.
+        let kernel = matches!(cause, CommitCause::Kernel(_));
         let asked = Envelope {
             action: request.action.clone(),
             principal: request.principal.clone(),
             key: request.commit_key(cause),
-            bundle: serving.bundle.clone(),
-            control_position: serving.control_position,
+            bundle: if kernel { String::new() } else { serving.bundle.clone() },
+            control_position: if kernel { 0 } else { serving.control_position },
             platform_positions: request.platform_positions.clone(),
             trace_context: request.trace_context.clone(),
         };
