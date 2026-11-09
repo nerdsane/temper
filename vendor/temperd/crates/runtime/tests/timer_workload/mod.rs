@@ -60,7 +60,7 @@ impl Actor for Worker {
         });
         Ok(Self::default())
     }
-    async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
+    async fn handle(&mut self, _: &(), message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         if self.timer_at.is_some_and(|at| Now::sample().wall_ms >= at) {
             self.past_deadline += 1;
         }
@@ -74,7 +74,7 @@ impl Actor for Worker {
         }
         Ok(vec![])
     }
-    async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+    async fn on_timer(&mut self, _: &(), ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let id = u64::from_be_bytes(timer.payload.try_into().map_err(|_| "a bad payload")?);
         say(&Say::Fired {
             id,

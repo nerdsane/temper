@@ -176,14 +176,32 @@ impl<A: Actor> Actor for Opaque<A> {
     fn said_at_start(&self) -> Vec<u8> {
         self.0.said_at_start()
     }
-    async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
-        self.0.handle(message, ctx).await
+    async fn handle(
+        &mut self,
+        given: &Self::Given,
+        message: Vec<u8>,
+        ctx: &mut Ctx,
+    ) -> Result<Vec<u8>, String> {
+        self.0.handle(given, message, ctx).await
     }
-    async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
-        self.0.on_timer(ctx, timer).await
+    async fn on_timer(
+        &mut self,
+        given: &Self::Given,
+        ctx: &mut Ctx,
+        timer: Timer,
+    ) -> Result<(), String> {
+        self.0.on_timer(given, ctx, timer).await
     }
-    async fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
-        self.0.on_give_up(ctx, timer).await
+    async fn on_give_up(
+        &mut self,
+        given: &Self::Given,
+        ctx: &mut Ctx,
+        timer: Timer,
+    ) -> Result<(), String> {
+        self.0.on_give_up(given, ctx, timer).await
+    }
+    fn fire_pace(&self) -> Option<temperd_execution::FirePace> {
+        self.0.fire_pace()
     }
     fn release(shared: &Shared) -> Option<Arc<dyn Release>> {
         A::release(shared)

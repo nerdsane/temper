@@ -47,6 +47,7 @@ impl<A: Registered> Instance for Typed<A> {
                 inner.slot(),
                 inner.now_ms(),
                 inner.shared().clone(),
+                Arc::default(),
             );
             let mut ctx = Ctx::<A>::for_handler(std::mem::replace(inner, stand_in));
             let result = self.0.dispatch(tag, incoming, &mut ctx).await;
@@ -66,6 +67,7 @@ fn build<A: Registered>(inner: &mut Inner) -> Boxed<'_, Box<dyn Instance>> {
             inner.slot(),
             inner.now_ms(),
             inner.shared().clone(),
+            Arc::default(),
         );
         let mut ctx = Ctx::<A>::for_activate(std::mem::replace(inner, stand_in));
         let built = A::activate(&mut ctx).await;
@@ -229,7 +231,12 @@ impl Actor for Dispatch {
     /// Messaging refuses a name this actor does not list before it gets here, so reaching this is a bug in the library, or a
     /// message that was already on its way as an owner went back a release. It fails as a handler error, before any of the
     /// author's code runs and with nothing changed, and it is counted in `UnknownNames`.
-    async fn handle(&mut self, message: Vec<u8>, ctx: &mut Inner) -> Result<Vec<u8>, String> {
+    async fn handle(
+        &mut self,
+        _: &(),
+        message: Vec<u8>,
+        ctx: &mut Inner,
+    ) -> Result<Vec<u8>, String> {
         let (tag, value) = frame::decode(&message)?;
         if !self.entry.tags.contains(tag) {
             self.table.unknown_messages.fetch_add(1, Ordering::Relaxed);
@@ -251,7 +258,7 @@ impl Actor for Dispatch {
     /// A payload this build cannot name may be a timer from a newer release, and failing would spend its retries. It is set
     /// again for later with the retries it had, which resets its attempt count, and the row stays because the name was set
     /// again.
-    async fn on_timer(&mut self, ctx: &mut Inner, timer: Timer) -> Result<(), String> {
+    async fn on_timer(&mut self, _: &(), ctx: &mut Inner, timer: Timer) -> Result<(), String> {
         let (tag, value) = frame::decode(&timer.payload)?;
         if !self.entry.tags.contains(tag) {
             self.table.unknown_timers.fetch_add(1, Ordering::Relaxed);

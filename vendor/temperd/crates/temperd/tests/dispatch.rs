@@ -113,10 +113,18 @@ impl Bed {
             self.slot(),
             5_000,
             self.shared.clone(),
+            Arc::default(),
         )
     }
     fn instance(&self) -> Dispatch {
-        let mut hook = Inner::hook("account/1".into(), 1, self.slot(), 1, self.shared.clone());
+        let mut hook = Inner::hook(
+            "account/1".into(),
+            1,
+            self.slot(),
+            1,
+            self.shared.clone(),
+            Arc::default(),
+        );
         now(Dispatch::activate(&(), &mut hook)).unwrap()
     }
 }
@@ -152,7 +160,7 @@ fn a_frame_reaches_its_handler_and_its_sends_land_in_executions_context() {
     let bed = Bed::new("routes");
     let mut instance = bed.instance();
     let mut ctx = bed.begun();
-    let reply = now(instance.handle(deposit(3), &mut ctx)).unwrap();
+    let reply = now(instance.handle(&(), deposit(3), &mut ctx)).unwrap();
     assert_eq!(Balance::decode(reply.as_slice()).unwrap().amount, 3);
 
     // The real context is back, with what the typed one did to it.
@@ -174,7 +182,7 @@ fn the_context_is_back_after_a_handler_fails() {
     let bed = Bed::new("failure");
     let mut instance = bed.instance();
     let mut ctx = bed.begun();
-    let error = now(instance.handle(framed("m:bank.Credit", &Credit::default()), &mut ctx));
+    let error = now(instance.handle(&(), framed("m:bank.Credit", &Credit::default()), &mut ctx));
     assert_eq!(error.unwrap_err(), "a handler that fails");
     assert_eq!(
         ctx.take_sends().len(),
@@ -203,7 +211,7 @@ fn a_message_name_on_no_list_is_a_handlers_error_and_runs_no_code() {
     let bed = Bed::new("unknown");
     let mut instance = bed.instance();
     let mut ctx = bed.begun();
-    let error = now(instance.handle(framed("m:bank.Newer", &Empty {}), &mut ctx)).unwrap_err();
+    let error = now(instance.handle(&(), framed("m:bank.Newer", &Empty {}), &mut ctx)).unwrap_err();
     assert_eq!(error, "account/1 has no handler for m:bank.Newer");
     assert!(ctx.take_sends().is_empty());
     bed.slot().rollback().unwrap();
@@ -214,12 +222,12 @@ fn a_damaged_frame_or_a_value_that_does_not_decode_is_a_handlers_error() {
     let bed = Bed::new("damaged");
     let mut instance = bed.instance();
     let mut ctx = bed.begun();
-    assert!(now(instance.handle(vec![0], &mut ctx)).is_err());
+    assert!(now(instance.handle(&(), vec![0], &mut ctx)).is_err());
     let bad = frame::encode("m:bank.Deposit", &[0xff]).unwrap();
-    assert!(now(instance.handle(bad, &mut ctx)).is_err());
+    assert!(now(instance.handle(&(), bad, &mut ctx)).is_err());
     // A timer's name in a message cannot decode as one.
     let timer = framed("t:bank.RetryCredit", &RetryCredit::default());
-    assert!(now(instance.handle(timer, &mut ctx)).is_err());
+    assert!(now(instance.handle(&(), timer, &mut ctx)).is_err());
     bed.slot().rollback().unwrap();
 }
 
@@ -234,7 +242,7 @@ fn a_response_reaches_its_handler_with_its_label() {
         reply: Credited::default().encode_to_vec(),
         error: String::new(),
     };
-    now(instance.handle(framed("r:bank.Credit", &body), &mut ctx)).unwrap();
+    now(instance.handle(&(), framed("r:bank.Credit", &body), &mut ctx)).unwrap();
     let saved = ctx.get(b"label").unwrap().unwrap();
     assert_eq!(
         Credited::decode(saved.as_slice()).unwrap().transfer_id,
@@ -247,7 +255,14 @@ fn a_response_reaches_its_handler_with_its_label() {
 fn an_address_of_a_type_this_node_did_not_register_fails_to_load() {
     let bed = Bed::new("stranger");
     let slot = bed.local.slot("stranger/1").unwrap();
-    let mut hook = Inner::hook("stranger/1".into(), 1, slot, 1, bed.shared.clone());
+    let mut hook = Inner::hook(
+        "stranger/1".into(),
+        1,
+        slot,
+        1,
+        bed.shared.clone(),
+        Arc::default(),
+    );
     let error = now(Dispatch::activate(&(), &mut hook)).unwrap_err();
     assert!(
         error.contains("did not register the actor type \"stranger\""),
@@ -258,14 +273,28 @@ fn an_address_of_a_type_this_node_did_not_register_fails_to_load() {
 #[test]
 fn a_node_with_no_table_fails_to_load() {
     let bed = Bed::new("no-table");
-    let mut hook = Inner::hook("account/1".into(), 1, bed.slot(), 1, Arc::new(()));
+    let mut hook = Inner::hook(
+        "account/1".into(),
+        1,
+        bed.slot(),
+        1,
+        Arc::new(()),
+        Arc::default(),
+    );
     assert!(now(Dispatch::activate(&(), &mut hook)).is_err());
 }
 
 #[test]
 fn activate_reads_saved_state_and_cannot_send() {
     let bed = Bed::new("activate");
-    let mut hook = Inner::hook("account/1".into(), 1, bed.slot(), 1, bed.shared.clone());
+    let mut hook = Inner::hook(
+        "account/1".into(),
+        1,
+        bed.slot(),
+        1,
+        bed.shared.clone(),
+        Arc::default(),
+    );
     now(Dispatch::activate(&(), &mut hook)).unwrap();
     assert!(
         hook.take_sends().is_empty(),
@@ -339,7 +368,7 @@ fn a_timer_with_a_damaged_payload_fails_as_a_handlers_error() {
         attempt: 0,
         payload: vec![9],
     };
-    assert!(now(instance.on_timer(&mut ctx, timer)).is_err());
+    assert!(now(instance.on_timer(&(), &mut ctx, timer)).is_err());
     bed.slot().rollback().unwrap();
 }
 

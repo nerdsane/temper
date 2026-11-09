@@ -40,7 +40,7 @@ impl Actor for Stamper {
         seen.hooks.lock().unwrap().push(ctx.now_ms());
         Ok(Self)
     }
-    async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
+    async fn handle(&mut self, _: &(), message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let (_, ops) = Self::read_program(&message)?;
         seen(ctx)?.handlers.lock().unwrap().push(ctx.now_ms());
         for op in ops {
@@ -74,7 +74,7 @@ impl Actor for Stamper {
         }
         Ok(vec![])
     }
-    async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+    async fn on_timer(&mut self, _: &(), ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let payload: TimerPayload =
             serde_json::from_slice(&timer.payload).map_err(|e| e.to_string())?;
         seen(ctx)?

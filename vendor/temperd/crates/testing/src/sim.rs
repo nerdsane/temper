@@ -127,14 +127,19 @@ impl Actor for Sim {
     async fn activate(given: &(), ctx: &mut Ctx) -> Result<Self, String> {
         Ok(Self(Dispatch::activate(given, ctx).await?))
     }
-    async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
+    async fn handle(
+        &mut self,
+        given: &(),
+        message: Vec<u8>,
+        ctx: &mut Ctx,
+    ) -> Result<Vec<u8>, String> {
         let (id, frame) = split(&message)?;
-        let reply = self.0.handle(frame.to_vec(), ctx).await?;
+        let reply = self.0.handle(given, frame.to_vec(), ctx).await?;
         name_sends(ctx, Some(id))?;
         Ok(reply)
     }
-    async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
-        self.0.on_timer(ctx, timer).await?;
+    async fn on_timer(&mut self, given: &(), ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+        self.0.on_timer(given, ctx, timer).await?;
         name_sends(ctx, None)
     }
     fn release(shared: &Shared) -> Option<Arc<dyn Release>> {

@@ -95,7 +95,14 @@ fn provided() -> Shared {
 #[test]
 fn now_and_dep_read_executions_context() {
     let bed = Bed::new("fields");
-    let inner = Inner::handler("account/1".into(), 1, bed.slot(), 1_234, provided());
+    let inner = Inner::handler(
+        "account/1".into(),
+        1,
+        bed.slot(),
+        1_234,
+        provided(),
+        Arc::default(),
+    );
     let ctx = Ctx::<Account>::for_handler(inner);
     assert_eq!(ctx.now(), Timestamp(1_234));
     assert_eq!(ctx.dep::<Payments>().unwrap().0, "fake");
@@ -109,7 +116,14 @@ fn now_and_dep_read_executions_context() {
 #[test]
 fn a_node_that_provided_nothing_fails_only_the_handler_that_asks() {
     let bed = Bed::new("nothing");
-    let inner = Inner::handler("account/1".into(), 1, bed.slot(), 0, Arc::new(()));
+    let inner = Inner::handler(
+        "account/1".into(),
+        1,
+        bed.slot(),
+        0,
+        Arc::new(()),
+        Arc::default(),
+    );
     let ctx = Ctx::<Account>::for_handler(inner);
     assert!(ctx.dep::<Payments>().unwrap_err().contains("Payments"));
 }
@@ -117,7 +131,14 @@ fn a_node_that_provided_nothing_fails_only_the_handler_that_asks() {
 #[test]
 fn activate_reads_the_same_fields_and_its_send_fails() {
     let bed = Bed::new("activate");
-    let inner = Inner::hook("account/1".into(), 1, bed.slot(), 7, provided());
+    let inner = Inner::hook(
+        "account/1".into(),
+        1,
+        bed.slot(),
+        7,
+        provided(),
+        Arc::default(),
+    );
     let mut ctx = Ctx::<Account>::for_activate(inner);
     assert_eq!(ctx.now(), Timestamp(7));
     assert_eq!(ctx.dep::<Payments>().unwrap().0, "fake");
@@ -129,7 +150,14 @@ fn activate_reads_the_same_fields_and_its_send_fails() {
 #[test]
 fn a_handlers_send_reaches_executions_context() {
     let bed = Bed::new("send");
-    let inner = Inner::handler("account/1".into(), 1, bed.slot(), 0, Arc::new(()));
+    let inner = Inner::handler(
+        "account/1".into(),
+        1,
+        bed.slot(),
+        0,
+        Arc::new(()),
+        Arc::default(),
+    );
     let mut ctx = Ctx::<Account>::for_handler(inner);
     let target = ctx.actor::<Account>("2");
     ctx.send(target, Deposit { amount: 1 }).unwrap();
@@ -142,7 +170,14 @@ fn a_handlers_send_reaches_executions_context() {
 #[test]
 fn a_messages_limit_leaves_with_a_send_and_with_a_request() {
     let bed = Bed::new("limit");
-    let inner = Inner::handler("account/1".into(), 1, bed.slot(), 0, Arc::new(()));
+    let inner = Inner::handler(
+        "account/1".into(),
+        1,
+        bed.slot(),
+        0,
+        Arc::new(()),
+        Arc::default(),
+    );
     let mut ctx = Ctx::<LimitedActor>::for_handler(inner);
     let target = ctx.actor::<LimitedActor>("2");
     ctx.send(target.clone(), Limited {}).unwrap();
@@ -160,7 +195,14 @@ fn a_messages_limit_leaves_with_a_send_and_with_a_request() {
 #[test]
 fn a_request_in_activate_fails_and_nothing_leaves() {
     let bed = Bed::new("request-activate");
-    let inner = Inner::hook("account/1".into(), 1, bed.slot(), 0, Arc::new(()));
+    let inner = Inner::hook(
+        "account/1".into(),
+        1,
+        bed.slot(),
+        0,
+        Arc::new(()),
+        Arc::default(),
+    );
     let mut ctx = Ctx::<LimitedActor>::for_activate(inner);
     let target = ctx.actor::<LimitedActor>("2");
     assert!(ctx.request(target, "label", Limited {}).is_err());
@@ -174,7 +216,7 @@ fn a_send_to_a_type_this_node_did_not_register_fails_at_the_send() {
         .register::<Account>()
         .into_shared()
         .unwrap();
-    let inner = Inner::handler("account/1".into(), 1, bed.slot(), 0, shared);
+    let inner = Inner::handler("account/1".into(), 1, bed.slot(), 0, shared, Arc::default());
     let mut ctx = Ctx::<LimitedActor>::for_handler(inner);
     let target = ctx.actor::<LimitedActor>("2");
     let error = ctx.send(target, Limited {}).unwrap_err();
@@ -185,7 +227,14 @@ fn a_send_to_a_type_this_node_did_not_register_fails_at_the_send() {
 #[test]
 fn an_address_over_the_limit_fails_at_the_send() {
     let bed = Bed::new("long");
-    let inner = Inner::handler("account/1".into(), 1, bed.slot(), 0, Arc::new(()));
+    let inner = Inner::handler(
+        "account/1".into(),
+        1,
+        bed.slot(),
+        0,
+        Arc::new(()),
+        Arc::default(),
+    );
     let mut ctx = Ctx::<Account>::for_handler(inner);
     let target = ctx.actor::<Account>(&"k".repeat(MAX_ADDRESS_BYTES));
     assert!(ctx.send(target, Deposit { amount: 1 }).is_err());
