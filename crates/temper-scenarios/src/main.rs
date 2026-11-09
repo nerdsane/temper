@@ -17,6 +17,8 @@ mod kernel_confirmed_outcomes;
 mod kernel_idempotent_retries;
 #[path = "../../../scenarios/kernel/timers/mod.rs"]
 mod kernel_timers;
+#[path = "../../../scenarios/policy/authorized-door/mod.rs"]
+mod policy_authorized_door;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
@@ -61,6 +63,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_confirmed_outcomes::SCENARIOS)
         .chain(kernel_idempotent_retries::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
+        .chain(policy_authorized_door::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
