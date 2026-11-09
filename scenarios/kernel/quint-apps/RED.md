@@ -149,3 +149,9 @@ scenario=a_personal_value_leaves_only_by_a_declared_door seed=0 commit=cfe283866
 Again on the merge commit below, since `watching.rs`, which these scenarios share, changed on main for policy first while this waited, before the code.
 
 scenario=a_personal_value_leaves_only_by_a_declared_door seed=0 commit=e6b7545b7c099895f8a75a54e8383e535e1c6de1 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
+
+Again on main as it stood when this was ready to land, since `running.rs` and `table_workload.rs`, which these scenarios share, changed on main while it waited: at the commit below the loader's door checks leave out the personal flows', for that one commit, and the commit after this line puts the call back byte for byte (decision 106). The run's state at that commit records seeds 0, 1 and 2 failing on an assertion. Its printed lines were lost with the connection, so the assertion below is the scenario's one sentence for that failure, as the runs above printed it.
+
+scenario=a_personal_value_leaves_only_by_a_declared_door seed=0 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
+scenario=a_personal_value_leaves_only_by_a_declared_door seed=1 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
+scenario=a_personal_value_leaves_only_by_a_declared_door seed=2 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
