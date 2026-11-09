@@ -26,7 +26,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use json::quote;
@@ -109,7 +111,7 @@ pub const IN_PLANT: &str = "TEMPER_V2_IN_PLANT";
 pub const STOP_AT_RED: &str = "TEMPER_V2_STOP_AT_RED";
 /// All that a check or a build inherits. Any other variable stays out: one could swap the tool a
 /// script runs, lower every lint (`RUSTFLAGS`) or wrap the compiler (`RUSTC_WRAPPER`).
-const INHERITED: [&str; 26] = [
+const INHERITED: [&str; 27] = [
     "PATH",
     "HOME",
     "USER",
@@ -124,6 +126,8 @@ const INHERITED: [&str; 26] = [
     "RUSTUP_HOME",
     "CARGO_BUILD_JOBS",
     "CARGO_TARGET_DIR",
+    // checks/60-dst builds its scenarios at another opt-level. No lint or assertion goes by this.
+    "CARGO_PROFILE_DEV_OPT_LEVEL",
     "Z3_SYS_Z3_HEADER",
     "Z3_LIBRARY_PATH_OVERRIDE",
     "LD_LIBRARY_PATH",
@@ -407,58 +411,23 @@ fn run_checks(tree: &Path, stop_at_red: bool) -> Result<Vec<CheckRun>> {
         println!("  (systemd scopes unavailable: checks run without a memory limit)");
     }
     let at_start = tree_hash(tree)?;
+    // Only a commit's checks can speak for that commit.
+    let commit = tree_is_commit(tree)?
+        .then(|| git(tree, &["rev-parse", "HEAD"]))
+        .transpose()?;
+    fs::remove_file(passed_file(&state_dir(tree)?, commit.as_deref().unwrap_or_default())).ok();
     let mut runs = Vec::new();
-    for script in check_scripts(tree)? {
+    let scripts = check_scripts(tree)?;
+    for batch in scripts.chunk_by(|a, b| runs_beside_others(a) && runs_beside_others(b)) {
         if tree_hash(tree)? != at_start {
             println!("  {TREE_UNCHANGED} ... FAIL: what the last check built or ran changed the tree");
             runs.push(stopped(TREE_UNCHANGED));
             return Ok(runs);
         }
-        let file_name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
-        // A name is a word in the results, so anything else in it could write a result of its own.
-        let name: String = file_name
-            .chars()
-            .map(|c| if is_plain_name(&c.to_string()) { c } else { '_' })
-            .collect();
-        print!("  {name} ... ");
-        io::stdout().flush().ok();
-        if name != file_name {
-            println!("FAIL (its name is not one plain word)");
-            runs.push(stopped(&name));
-            continue;
-        }
-        if !is_executable(&script) {
-            println!("FAIL (it is not executable, so it cannot run)");
-            runs.push(stopped(&name));
-            continue;
-        }
-        let start = Instant::now();
-        let out = run_boxed(tree, &script, boxed).map_err(|e| format!("{name}: {e}"))?;
-        let secs = start.elapsed().as_secs_f64();
-        let ok = out.status.success();
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let lines: Vec<&str> = text.lines().collect();
-        let tail = lines[lines.len().saturating_sub(40)..].join("\n");
-        println!("{} ({secs:.1}s)", if ok { "ok" } else { "FAIL" });
-        if !ok {
-            println!("{tail}");
-        } else {
-            // A check that passes says nothing here, but for what it left another machine to judge.
-            for line in lines.iter().filter(|line| line.starts_with("judged elsewhere: ")) {
-                println!("{line}");
-            }
-        }
-        runs.push(CheckRun {
-            name,
-            ok,
-            secs,
-            said: text,
-        });
-        if !ok && stop_at_red {
+        let done = run_batch(tree, batch, boxed, commit.as_deref(), stop_at_red)?;
+        let stop = stop_at_red && done.iter().any(|run| !run.ok);
+        runs.extend(done);
+        if stop {
             return Ok(runs);
         }
     }
@@ -467,6 +436,143 @@ fn run_checks(tree: &Path, stop_at_red: bool) -> Result<Vec<CheckRun>> {
         runs.push(stopped(TREE_UNCHANGED));
     }
     Ok(runs)
+}
+
+/// The build comes first, alone, since the rest build on what it leaves. From 60 up each wants every core
+/// there is. Those between take a few cores each, for a compile or a read of what one dumps, so they share.
+fn runs_beside_others(script: &Path) -> bool {
+    let name = script.file_name().unwrap_or_default().to_string_lossy();
+    *name >= *"20" && *name < *"60"
+}
+
+/// Runs these checks, side by side if there are many, and returns them in this order. The tree is hashed
+/// before and after the lot: a check may rewrite a file of its own with the same bytes, and until it ends
+/// its neighbour would see a tree that changed. Past a red when `stop_at_red` says so, only what has
+/// already started goes on.
+fn run_batch(
+    tree: &Path,
+    batch: &[PathBuf],
+    boxed: bool,
+    commit: Option<&str>,
+    stop_at_red: bool,
+) -> Result<Vec<CheckRun>> {
+    let cores = thread::available_parallelism().map_or(1, |n| n.get());
+    let workers = (cores / 3).clamp(1, batch.len());
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let done = Mutex::new(Vec::new());
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(script) = batch.get(at).filter(|_| !stop.load(Ordering::Relaxed)) else {
+                        return;
+                    };
+                    let run = run_one_check(tree, script, boxed, workers == 1);
+                    stop.fetch_or(
+                        run.as_ref().map_or(true, |run| !run.ok && stop_at_red),
+                        Ordering::Relaxed,
+                    );
+                    if let (Ok(run), Some(commit)) = (&run, commit)
+                        && run.ok
+                    {
+                        note_passed(tree, commit, &run.name);
+                    }
+                    if let Ok(mut done) = done.lock() {
+                        done.push((at, run));
+                    }
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap_or_default();
+    done.sort_by_key(|(at, _)| *at);
+    done.into_iter().map(|(_, run)| run).collect()
+}
+
+/// Where this commit's run of the checks says which have passed so far, so that plants need not run a
+/// check clean that this gate has just seen pass on this very commit.
+fn passed_file(state: &Path, commit: &str) -> PathBuf {
+    state.join("passed").join(commit)
+}
+
+fn note_passed(tree: &Path, commit: &str, check: &str) {
+    let Ok(state) = state_dir(tree) else { return };
+    fs::create_dir_all(state.join("passed")).ok();
+    let opened = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(passed_file(&state, commit));
+    if let Ok(mut file) = opened {
+        file.write_all(format!("{check}\n").as_bytes()).ok();
+    }
+}
+
+/// The checks seen to pass at this commit, in the run of them going on or the last one.
+fn passed_at(state: &Path, commit: &str) -> Vec<String> {
+    let text = fs::read_to_string(passed_file(state, commit)).unwrap_or_default();
+    text.lines().map(str::to_string).collect()
+}
+
+/// One check, in a scope of its own if `boxed`. Alone it says its name as it starts, and side by side, as it ends.
+fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool) -> Result<CheckRun> {
+    let file_name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
+    // A name is a word in the results, so anything else in it could write a result of its own.
+    let name: String = file_name
+        .chars()
+        .map(|c| if is_plain_name(&c.to_string()) { c } else { '_' })
+        .collect();
+    let refused = |why: &str| {
+        println!("  {name} ... FAIL ({why})");
+        CheckRun {
+            name: name.clone(),
+            ok: false,
+            secs: 0.0,
+            said: String::new(),
+        }
+    };
+    if name != file_name {
+        return Ok(refused("its name is not one plain word"));
+    }
+    if !is_executable(script) {
+        return Ok(refused("it is not executable, so it cannot run"));
+    }
+    if alone {
+        print!("  {name} ... ");
+        io::stdout().flush().ok();
+    }
+    let start = Instant::now();
+    let out = run_boxed(tree, script, boxed).map_err(|e| format!("{name}: {e}"))?;
+    let secs = start.elapsed().as_secs_f64();
+    let ok = out.status.success();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines: Vec<&str> = text.lines().collect();
+    let tail = lines[lines.len().saturating_sub(40)..].join("\n");
+    let mut shown = format!("{} ({secs:.1}s)", if ok { "ok" } else { "FAIL" });
+    if !ok {
+        shown = format!("{shown}\n{tail}");
+    } else {
+        // A check that passes says nothing here, but for what it left another machine to judge.
+        for line in lines.iter().filter(|line| line.starts_with("judged elsewhere: ")) {
+            shown = format!("{shown}\n{line}");
+        }
+    }
+    if alone {
+        println!("{shown}");
+    } else {
+        println!("  {name} ... {shown}");
+    }
+    Ok(CheckRun {
+        name,
+        ok,
+        secs,
+        said: text,
+    })
 }
 
 // ---- results ----

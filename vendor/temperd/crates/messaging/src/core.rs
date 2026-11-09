@@ -81,6 +81,14 @@ pub enum Event {
         message: MessageId,
         reason: RefuseReason,
     },
+    /// A wake came for an actor this node owns. It goes one way, since losing one does no harm: its
+    /// entry stays, and a later scan sends it again.
+    WakeMoved {
+        actor: String,
+        node: u64,
+        address: String,
+        entry: String,
+    },
     /// This node is stopping. Every send started here loses its waiter, and each ends now.
     Stop,
 }
@@ -112,6 +120,11 @@ pub enum Effect {
     },
     /// Hand a message to Execution.
     Receive(Message),
+    /// A wake for an actor this node owns came from another node.
+    WakeArrived {
+        actor: String,
+        entry: String,
+    },
     /// Tell the code that sent this message how it ended.
     Finish {
         call: u64,
@@ -318,6 +331,8 @@ pub struct Messaging {
     routes: BTreeMap<String, Target>,
     conns: BTreeMap<u64, Conn>,
     addresses: BTreeMap<u64, String>,
+    /// Wakes for a peer, by actor and entry, waiting for its connection to open.
+    wakes: BTreeMap<u64, Vec<(String, String)>>,
     sends: BTreeMap<u64, Send>,
     peer_waiting: BTreeMap<u64, usize>,
     lookups: BTreeMap<String, Lookup>,
@@ -351,6 +366,7 @@ impl Messaging {
             routes: BTreeMap::new(),
             conns: BTreeMap::new(),
             addresses: BTreeMap::new(),
+            wakes: BTreeMap::new(),
             sends: BTreeMap::new(),
             peer_waiting: BTreeMap::new(),
             lookups: BTreeMap::new(),
@@ -448,8 +464,18 @@ impl Messaging {
             [stage, y.wait_until_ms].into_iter().flatten()
         });
         let reads = self.reads.values().map(|(until, _)| *until);
+        let wakes = self
+            .wakes
+            .keys()
+            .filter_map(|peer| match self.conns.get(peer) {
+                Some(Conn::Opening { since_ms }) => {
+                    Some(since_ms.saturating_add(self.config.open_ms))
+                }
+                _ => None,
+            });
         sends
             .chain(reads)
+            .chain(wakes)
             .min()
             .map(|at| at.saturating_sub(now.mono_ms))
     }
@@ -497,6 +523,12 @@ impl Messaging {
                     self.answer(now, a.origin, (&reason).into());
                 }
             }
+            Event::WakeMoved {
+                actor,
+                node,
+                address,
+                entry,
+            } => self.wake_moved(now, actor, node, address, entry),
             Event::Stop => self.stop(),
         }
         std::mem::take(&mut self.out)
@@ -930,10 +962,59 @@ impl Messaging {
         }
     }
 
+    // ---- A wake on its way to the actor's owner ----
+
+    fn wake_moved(&mut self, now: Now, actor: String, node: u64, address: String, entry: String) {
+        if self.stopped {
+            return;
+        }
+        match self.conns.get(&node) {
+            Some(Conn::Open) => self.transmit_wake(node, actor, entry),
+            Some(Conn::Opening { .. }) => self.wakes.entry(node).or_default().push((actor, entry)),
+            None => {
+                self.addresses.insert(node, address.clone());
+                self.conns.insert(
+                    node,
+                    Conn::Opening {
+                        since_ms: now.mono_ms,
+                    },
+                );
+                self.wakes.entry(node).or_default().push((actor, entry));
+                self.out.push(Effect::Open {
+                    peer: node,
+                    address,
+                });
+            }
+        }
+    }
+    /// Only on a connection the core has seen open.
+    fn transmit_wake(&mut self, node: u64, actor: String, entry: String) {
+        self.next_sequence = self
+            .next_sequence
+            .checked_add(1)
+            .expect("message sequence exhausted");
+        self.out.push(Effect::Transmit {
+            peer: node,
+            envelope: Envelope {
+                sender_node: self.process.node,
+                sender_boot: self.process.boot,
+                sequence: self.next_sequence,
+                actor,
+                wants_reply: false,
+                limit_ms: None,
+                may_wait_for_room: false,
+                kind: Some(envelope::Kind::Wake(entry.into_bytes())),
+            },
+        });
+    }
+
     // ---- The connection ----
 
     fn opened(&mut self, _now: Now, peer: u64) {
         self.conns.insert(peer, Conn::Open);
+        for (actor, entry) in self.wakes.remove(&peer).unwrap_or_default() {
+            self.transmit_wake(peer, actor, entry);
+        }
         let address = self.addresses.get(&peer).cloned().unwrap_or_default();
         let opening: Vec<u64> = self
             .sends
@@ -950,6 +1031,7 @@ impl Messaging {
     fn open_failed(&mut self, now: Now, peer: u64) {
         self.reached.hit(Probe::OpenFailed);
         self.conns.remove(&peer);
+        self.wakes.remove(&peer);
         self.forget_routes_to(peer);
         let opening: Vec<u64> = self
             .sends
@@ -1278,6 +1360,20 @@ impl Messaging {
         Some(a)
     }
     fn arrived(&mut self, now: Now, stream: u64, envelope: Envelope, local: Local) {
+        if let Some(envelope::Kind::Wake(entry)) = &envelope.kind {
+            // Nobody waits on a wake, so its answer says nothing.
+            self.out.push(Effect::Respond {
+                stream,
+                answer: Answer { kind: None },
+            });
+            if let Ok(entry) = String::from_utf8(entry.clone()) {
+                self.out.push(Effect::WakeArrived {
+                    actor: envelope.actor,
+                    entry,
+                });
+            }
+            return;
+        }
         // A frame with no body, or a kind this build does not run, ends at once at the sender.
         let Some(envelope::Kind::Body(body)) = envelope.kind else {
             self.reached.hit(Probe::ArrivalWithNoBody);
@@ -1495,6 +1591,7 @@ impl Messaging {
     }
     fn stop(&mut self) {
         self.stopped = true;
+        self.wakes.clear();
         let sequences: Vec<u64> = self.sends.keys().copied().collect();
         for sequence in sequences {
             let Some(y) = self.sends.get(&sequence) else {

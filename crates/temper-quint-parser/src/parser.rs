@@ -1635,7 +1635,7 @@ impl<'text> Parser<'text> {
             );
             if is_operator && next == TokenKind::LeftParen && self.goes_on(after(self.position), follow.owes_body) {
                 let operator = self.operator_name()?;
-                return self.call(operator, any_expression);
+                return self.call_expression(operator, any_expression);
             }
             let name = self.qualified_name()?;
             let next = self.kind();
@@ -1651,7 +1651,7 @@ impl<'text> Parser<'text> {
                 let value = Box::new(self.expression(Binding::Comparison, follow, below.child())?);
                 Ok(ExprKind::Assign { variable: name, value })
             } else if may_call && next == TokenKind::LeftParen && self.goes_on(self.position, follow.owes_body) {
-                self.call(name, any_expression)
+                self.call_expression(name, any_expression)
             } else {
                 Ok(ExprKind::Name(name))
             }
@@ -1661,7 +1661,7 @@ impl<'text> Parser<'text> {
     }
 
     /// `(a, b)` after an operator's name.
-    fn call(
+    fn call_expression(
         &mut self,
         operator: QualifiedName<'text>,
         item: impl FnMut(&mut Self) -> Result<Expr<'text>, Refusal>,

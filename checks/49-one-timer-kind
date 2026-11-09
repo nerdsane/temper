@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# State timeouts, schedules and cron are one timer kind, which only a move's commit can arm, cancel or replace,
+# through the seam's set and cancel in that same transaction. From the compiler: nothing in the step, the machine
+# or the host sets or cancels a seam timer, or sleeps or starts a thread, but the lines that follow a commit's own
+# follow-ons and the host's one mapping of the seam; and the IR's timer has its two forms and the step's plan its
+# one, so there is no second kind to arm. From the real machine on a real app, through the seam: each commit holds
+# the timers it arms as absolute times, with who armed them, its position and what the fire takes, and the seam
+# hears exactly those, by declared name, in that run; moving the declarations about changes nothing; no status
+# arms on entry, so a move back to the same status leaves the timer alone; a child's timer is in the commit that
+# makes it; a refused move touches nothing; and a machine keeps nothing of a timer between runs, so a new one does
+# exactly what an old one would.
+#
+# Not yet: the machine's own wake-ups behind pending work. No pending work exists in the machine yet, so
+# nothing sets one, and the unit that adds the first adds it here.
+#
+# Exit 1 means a rule is broken, and anything else that stops this is no finding, and exits 2.
+# covers = ["S-WORK-01"]
+# route = "structure"
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+rustc --edition 2024 --cap-lints allow -o "$built/structure" checks/one-timer-kind/structure.rs || exit 2
+"$built/structure" "$built" || exit
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel || exit 2
+debug="$built/target/debug"
+compile() {
+    rustc --edition 2024 --cap-lints allow -o "$built/$1" -L "dependency=$debug/deps" \
+        --extern "temper_ir=$debug/libtemper_ir.rlib" \
+        --extern "temper_step=$debug/libtemper_step.rlib" \
+        --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+        "${@:2}"
+}
+# This program names every form a timer has and all a plan of one holds, with no wildcard. With another kind of
+# timer its build stops, which is the rule broken and not the check unable to run: the crates themselves just built.
+if ! compile pins --emit=metadata --crate-type=lib checks/one-timer-kind/must-compile/one_kind.rs; then
+    echo "one-timer-kind: there is another kind of timer, or a plan of one holds something else"
+    exit 1
+fi
+compile fixtures checks/one-timer-kind/fixtures.rs || exit 2
+"$built/fixtures" || exit
+echo "one-timer-kind: not yet: the machine's own wake-ups, until the first pending work"

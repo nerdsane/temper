@@ -89,13 +89,19 @@ pub fn fire<A: Actor>(
             name: row.name.clone(),
             generation: row.generation,
         };
+        let gave_up = row.gave_up;
         let timer = Timer {
             name: row.name,
             deadline_ms: row.deadline_ms,
             attempt: row.attempt,
             payload: row.payload,
         };
-        let done = match instance.on_timer(&mut ctx, timer).await {
+        let ran = if gave_up {
+            instance.on_give_up(&mut ctx, timer).await
+        } else {
+            instance.on_timer(&mut ctx, timer).await
+        };
+        let done = match ran {
             Ok(()) => ctx.fired(&firing).and_then(|()| ctx.note_change()),
             Err(error) => Err(error),
         };
@@ -136,11 +142,14 @@ pub fn library(
                     .timer(&firing.name)?
                     .filter(|row| row.generation == firing.generation)
                 {
-                    if row.retries_left == 0 {
-                        txn.timer_fired(&firing.name, firing.generation)?;
+                    let wait = names::backoff_ms(u64::from(row.attempt));
+                    let deadline = now.wall_ms.saturating_add(wait);
+                    if row.gave_up {
+                        txn.timer_give_up(&firing.name, firing.generation, deadline)?;
+                    } else if row.retries_left == 0 {
+                        // The actor hears of it next, so it comes due now.
+                        txn.timer_give_up(&firing.name, firing.generation, now.wall_ms)?;
                     } else {
-                        let wait = names::backoff_ms(u64::from(row.attempt));
-                        let deadline = now.wall_ms.saturating_add(wait);
                         txn.timer_retry(&firing.name, firing.generation, deadline)?;
                     }
                 }

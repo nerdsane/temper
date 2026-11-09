@@ -10,7 +10,7 @@
 //! Plants run side by side in slots, each with a worktree and a build directory of its own, kept
 //! between runs at one path so that a plant rebuilds only what it and the last one touched.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
@@ -25,8 +25,8 @@ use crate::dst::DstLine;
 use crate::ledger::Tree;
 use crate::source::is_plain_name;
 use crate::{
-    IN_BOX, IN_PLANT, Result, STOP_AT_RED, clean_env, git, git_paths, is_build_setting, now, repo_root, run_in_box,
-    state_dir, structure, toml, tree_hash,
+    IN_BOX, IN_PLANT, Result, STOP_AT_RED, clean_env, git, git_paths, is_build_setting, now, passed_at, repo_root,
+    run_in_box, state_dir, structure, toml, tree_hash,
 };
 
 /// A plant is a bug in the code, never a change to what judges it.
@@ -369,11 +369,41 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         .filter_map(DstLine::parse)
         .collect();
     // Each check once, before any patch goes in, and every plant with that check reads the one answer.
+    // What already passed at this commit, in this very gate, needs no second run.
+    let passed = passed_at(&state, &head);
     let mut clean = HashMap::new();
-    for plant in chosen.iter().filter(|plant| is_plain_name(&plant.check)) {
-        if !clean.contains_key(&plant.check) {
-            clean.insert(plant.check.clone(), benches[0].passes_clean(&plant.check, &results)?);
+    let checks: BTreeSet<&str> = chosen
+        .iter()
+        .map(|plant| plant.check.as_str())
+        .filter(|check| is_plain_name(check))
+        .collect();
+    let to_run: Vec<&str> = checks
+        .into_iter()
+        .filter(|check| {
+            let known = passed.iter().any(|name| name == check);
+            if known {
+                clean.insert(check.to_string(), true);
+            }
+            !known
+        })
+        .collect();
+    let next_check = AtomicUsize::new(0);
+    let answers = Mutex::new(Vec::new());
+    thread::scope(|scope| {
+        for bench in &benches {
+            let (to_run, next_check, answers, results) = (&to_run, &next_check, &answers, &results);
+            scope.spawn(move || {
+                while let Some(check) = to_run.get(next_check.fetch_add(1, Ordering::Relaxed)) {
+                    let answer = bench.passes_clean(check, results);
+                    if let Ok(mut answers) = answers.lock() {
+                        answers.push((check.to_string(), answer));
+                    }
+                }
+            });
         }
+    });
+    for (check, answer) in answers.into_inner().unwrap_or_default() {
+        clean.insert(check, answer?);
     }
 
     let next = AtomicUsize::new(0);
