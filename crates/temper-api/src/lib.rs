@@ -4,8 +4,8 @@
 //! [`Api::heard`] for an actor's reply and [`Api::admitted`] for the install gate's verdict.
 //!
 //! The routes are `POST /tenants` and `POST /tenants/<id>/issuers`, under the platform's credential alone, and
-//! `POST /apps`, `POST /apps/<id>/bundles`, `POST /apps/<id>/decisions`, `POST /apps/<id>/grants`,
-//! `POST /apps/<id>/grants/take` and `POST /apps/<id>/tdata/<Set>('<id>')/<Namespace>.<Action>`, never under it.
+//! `POST /apps`, `POST /apps/<id>/bundles`, `POST /apps/<id>/decisions` and
+//! `POST /apps/<id>/tdata/<Set>('<id>')/<Namespace>.<Action>`, never under it.
 //! The kernel's own are one list by route ([`kernel_routes`]). What an app's path says beyond its moves is generated from
 //! the IR its program holds ([`Api::hold`]): its `$metadata`, its OpenAPI document, the client generated from that, its
 //! policy sheet, and the options of its sets (S-READ-03). Anything else is a typed refusal that names what it refused. An
@@ -40,14 +40,14 @@ use temper_ir::encoding::write_u64;
 use temper_ir::hash::{bundle_hash, sha256};
 use temper_ir::json::{Json, to_json};
 use temper_ir::kinds::App;
-use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
+use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
     Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION,
     REQUEST_BODY,
 };
 use temper_ir::scope::{ActorId, AppId, TenantId};
-use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::caller::{
@@ -55,15 +55,12 @@ use temper_kernel::caller::{
 };
 use temper_kernel::claims::{ClaimedMove, TaskStep};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
-use temper_kernel::control::{
-    AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest, GrantAsked,
-};
+use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest};
 use temper_kernel::outcome::{
     CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, heard_refusal, read_outcome, write_outcome,
 };
 use temper_kernel::platform::{
-    CLUSTER_LOG, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, app_in, app_value, field,
-    is_a_key_set, tenant_value,
+    CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, app_in, app_value, field, is_a_key_set, tenant_value,
 };
 use temper_kernel::policy::{Authority, HeldGrant};
 use temper_kernel::refusal::{Asked, TypedRefusal};
@@ -97,15 +94,6 @@ const LIST_NOT_SERVED: &str = "list_not_served";
 /// What a bundle's answer says of whether every node has adopted its deploy, the barrier having answered it.
 const CONFIRMED: &str = "true";
 const NOT_YET_CONFIRMED: &str = "false";
-/// A change of one grant, as its route asks it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct GrantChanging {
-    gives: bool,
-    grant: GrantAsked,
-    key: String,
-    principal: Principal,
-}
-
 /// What is left of a bounded retry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Attempts {
@@ -223,12 +211,6 @@ enum Job {
         app: AppId,
         asked: Asked,
         record: OpaqueId,
-    },
-    ChangeGrant {
-        app: AppId,
-        gives: bool,
-        grant: GrantAsked,
-        key: String,
     },
     Move {
         app: AppId,
@@ -395,15 +377,6 @@ enum At {
         record: OpaqueId,
     },
     AskedDecision,
-    AppToChangeGrant {
-        change: Box<GrantChanging>,
-        log: String,
-    },
-    HolderOfOwnership {
-        change: Box<GrantChanging>,
-        control: String,
-    },
-    GrantChanged,
     AppToRead {
         reading: Box<Reading>,
     },
@@ -783,57 +756,6 @@ fn ask_of(body: &[u8]) -> Option<(Asked, OpaqueId)> {
     Some((asked?, record?))
 }
 
-/// What a grant's route says: who holds it and the one thing it gives, in the words its row holds them by, and when it
-/// ends, if it does. How far it reaches short of the app, and its budget, are not read yet (`docs/NOT-WIRED.md`).
-fn grant_of(body: &[u8]) -> Option<GrantAsked> {
-    let (mut holder, mut gives, mut expiry) = (None, None, None);
-    let (mut module, mut destination) = (None, None);
-    for (key, value) in fields_of(body)? {
-        match (key.as_str(), value) {
-            ("holder", value) if holder.is_none() => holder = Some(OpaqueId::new(some_text(value)?)),
-            ("expiry", value) if expiry.is_none() => expiry = Some(Value::Time(as_time(as_value(value)?)?)),
-            ("group", value) if gives.is_none() => {
-                gives = Some(Grantable::Group(GroupRef(Name::parse(&some_text(value)?).ok()?)));
-            }
-            ("role", value) if gives.is_none() => {
-                gives = Some(Grantable::Role(RoleRef(Name::parse(&some_text(value)?).ok()?)));
-            }
-            ("class", value) if gives.is_none() => {
-                gives = Some(Grantable::ConsequenceClass(Name::parse(&some_text(value)?).ok()?));
-            }
-            ("ownership", Json::Bool(true)) if gives.is_none() => gives = Some(Grantable::Ownership),
-            ("approver", Json::Bool(true)) if gives.is_none() => gives = Some(Grantable::Approver),
-            ("key_of_module", value) if module.is_none() => module = Some(Name::parse(&some_text(value)?).ok()?),
-            ("key_for_destination", value) if destination.is_none() => {
-                destination = Some(Name::parse(&some_text(value)?).ok()?);
-            }
-            _ => return None,
-        }
-    }
-    let key_use = match (module, destination) {
-        (Some(module), Some(destination)) => Some(Grantable::KeyUse { module, destination }),
-        (None, None) => None,
-        _ => return None,
-    };
-    let gives = match (gives, key_use) {
-        (Some(gives), None) => gives,
-        (None, Some(key_use)) => key_use,
-        _ => return None,
-    };
-    Some(GrantAsked {
-        expiry,
-        ..GrantAsked::of(holder?, gives)
-    })
-}
-
-/// A time a body gives as its count of milliseconds.
-fn as_time(value: Value) -> Option<Time> {
-    match value {
-        Value::Int(ms) => Some(Time(ms)),
-        _ => None,
-    }
-}
-
 fn text_of(fact: &std::collections::BTreeMap<Name, Value>, word: &str) -> Option<String> {
     if let Value::Text(text) = fact.get(&Name::parse(word).ok()?)? {
         Some(text.to_string())
@@ -1090,7 +1012,6 @@ impl Api {
             | Route::BindIssuer { .. }
             | Route::MakeApp
             | Route::AskDecision { .. }
-            | Route::ChangeGrant { .. }
             | Route::Move { .. }) => {
                 options.none()?;
                 Ok(Read::Write(write))
@@ -1145,12 +1066,6 @@ impl Api {
                 let (asked, record) = ask_of(body)?;
                 Job::AskDecision { app, asked, record }
             }
-            Route::ChangeGrant { app, gives } => Job::ChangeGrant {
-                app,
-                gives,
-                grant: grant_of(body)?,
-                key,
-            },
             Route::Move {
                 app,
                 set,
@@ -1363,18 +1278,6 @@ impl Api {
                 };
                 Self::ask_its_log(&caller, app, at)
             }
-            Job::ChangeGrant { app, gives, grant, key } => {
-                let Some(log) = caller.tenant_log().map(str::to_owned) else {
-                    return not_allowed();
-                };
-                let change = Box::new(GrantChanging {
-                    gives,
-                    grant,
-                    key,
-                    principal: caller.principal.clone(),
-                });
-                Self::ask_its_log(&caller, app, At::AppToChangeGrant { change, log })
-            }
             Job::Read {
                 app,
                 actor,
@@ -1482,11 +1385,6 @@ impl Api {
                 record,
             } => Self::heard_app_to_ask(platform_reply(reply), principal, asked, record),
             At::AskedDecision => Self::heard_ask(control_reply(reply)),
-            At::AppToChangeGrant { change, log } => {
-                Self::heard_app_to_change_grant(platform_reply(reply), change, &log)
-            }
-            At::HolderOfOwnership { change, control } => Self::heard_holder(platform_reply(reply), *change, &control),
-            At::GrantChanged => Self::heard_grant_change(control_reply(reply)),
             At::UnlessARepeat { actor, served, code } => Self::heard_if_repeat(reply, &actor, &served, code),
             At::AppToRead { reading } => Self::heard_app_to_read(platform_reply(reply), reading),
             At::PointerOfRead { reading, actors } => {
@@ -1884,63 +1782,6 @@ impl Api {
         match reply {
             Some(ControlReply::DecisionWaits { decision }) => {
                 done(answer(Status::Done, &[("decision", decision.to_string())]))
-            }
-            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
-            Some(_) | None => done(unavailable()),
-        }
-    }
-
-    /// The caller's tenant holds this app. An owner is a person, and only the tenant's log can say an id is one, so a grant
-    /// of ownership asks that first (S-POLICY-09). The control actor decides the rest, a current owner's move or no move.
-    fn heard_app_to_change_grant(reply: Option<PlatformReply>, change: Box<GrantChanging>, log: &str) -> Turn {
-        let actors = match actors_named(reply) {
-            Ok((actors, _)) => actors,
-            Err(turn) => return turn,
-        };
-        let control = format!("{actors}{CONTROL_ACTOR}");
-        if change.gives && change.grant.gives == Grantable::Ownership {
-            let holder = Value::User(change.grant.holder.clone());
-            let read = platform_read(PlatformAction::ReadIdentity, vec![(field::USER.to_owned(), holder)]);
-            let Some(body) = read else {
-                return done(unavailable());
-            };
-            return asking(log.to_owned(), body, At::HolderOfOwnership { change, control });
-        }
-        Self::change_grant(*change, &control)
-    }
-
-    /// What the tenant's log says of who would own the app.
-    fn heard_holder(reply: Option<PlatformReply>, change: GrantChanging, control: &str) -> Turn {
-        match reply {
-            Some(PlatformReply::Found { .. }) => Self::change_grant(change, control),
-            Some(PlatformReply::Refused {
-                reason: PlatformRefusal::NoSuch,
-                ..
-            }) => done(of_control(&ControlRefusal::BadGrant)),
-            Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
-            Some(PlatformReply::Applied { .. }) | None => done(unavailable()),
-        }
-    }
-
-    fn change_grant(change: GrantChanging, control: &str) -> Turn {
-        let GrantChanging {
-            gives,
-            grant,
-            key,
-            principal,
-        } = change;
-        let asked = if gives {
-            ControlRequest::Give { grant, principal, key }
-        } else {
-            ControlRequest::Take { grant, principal, key }
-        };
-        Self::ask_control(control, &asked, At::GrantChanged)
-    }
-
-    fn heard_grant_change(reply: Option<ControlReply>) -> Turn {
-        match reply {
-            Some(ControlReply::Committed { position }) => {
-                done(answer(Status::Done, &[("position", position.to_string())]))
             }
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),

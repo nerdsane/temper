@@ -43,22 +43,6 @@ use crate::query::CHECK_ONLY;
 const GET: &str = "GET";
 const POST: &str = "POST";
 
-/// What a change of a grant can come to.
-const GRANT_OUTCOMES: &[&str] = &[
-    "position",
-    "not_an_owner",
-    "bad_grant",
-    "last_owner",
-    "erased",
-    "no_such_grant",
-    "key_conflict",
-    "no_key",
-    "not_allowed",
-    "no_such",
-    "gone",
-    "unavailable",
-];
-
 /// Every route of the kernel's own, in the order they were added.
 pub const KERNEL_ROUTES: &[KernelRoute] = &[
     KernelRoute {
@@ -222,28 +206,6 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         options: &[],
         headers: &[],
         outcomes: &["redirect", "no_such", "gone", "unavailable"],
-    },
-    KernelRoute {
-        method: POST,
-        path: "/apps/{app}/grants",
-        operation: "give_grant",
-        principal: "a current owner of the app, in person",
-        takes_key: true,
-        body: RouteBody::Json,
-        options: &[],
-        headers: &[],
-        outcomes: GRANT_OUTCOMES,
-    },
-    KernelRoute {
-        method: POST,
-        path: "/apps/{app}/grants/take",
-        operation: "take_grant",
-        principal: "a current owner of the app, in person",
-        takes_key: true,
-        body: RouteBody::Json,
-        options: &[],
-        headers: &[],
-        outcomes: GRANT_OUTCOMES,
     },
     KernelRoute {
         method: POST,
