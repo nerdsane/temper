@@ -159,6 +159,8 @@ hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\):.*/\1/p' "$base/out/admissio
 KEY=setup-4 ask deploy ann POST "/apps/$app/bundles" "@$spec"
 KEY=setup-5 call ann POST "/apps/$app/grants" own '{"subject":"subject-who-never-signed-in","ownership":true}'
 show own "POST /grants {\"subject\":\"subject-who-never-signed-in\",\"ownership\":true}  # as ann, as run.sh does first"
+# docs/NOT-WIRED.md: "An identity record comes with a person's first app", so Cara makes one before she is given a role.
+KEY=setup-6 ask cara-first cara POST /apps '{"readable_name":"cara first"}'
 
 echo "==== what the app's generated description says of headers ===="
 unset KEY
@@ -224,6 +226,8 @@ said_same put1 put1-again
 KEY=k-put-1 ask put1-spaced ann POST "$(jar a)/App.put" '{ "coins" : 5 }'
 KEY=k-put-1 ask put1-body ann POST "$(jar a)/App.put" '{"coins":6}'
 KEY=k-put-1 ask put1-move ann POST "$(jar a)/App.take" '{"coins":5}'
+KEY=k-put-1 ask put1-move-ripen ann POST "$(jar a)/App.ripen" '{}'
+KEY=k-open-a ask open-a-as-put ann POST "$(jar a)/App.put" '{"coins":1}'
 KEY=k-put-1 ask put1-person cara POST "$(jar a)/App.put" '{"coins":5}'
 KEY=k-open-b ask open-b ann POST "$(jar b)/App.open" '{"label":"b"}'
 KEY=k-put-1 ask put1-other-record ann POST "$(jar b)/App.put" '{"coins":5}'
@@ -268,6 +272,12 @@ KEY=k-if-2 ask if2-stale ann POST "$(jar a)/App.put" '{"coins":2}' -H "If-Match:
 KEY=k-put-1 ask put1-stale ann POST "$(jar a)/App.put" '{"coins":5}' -H "If-Match: $im"
 said_same put1 put1-stale
 KEY=k-if-1 ask if1-body-stale ann POST "$(jar a)/App.put" '{"coins":3}' -H "If-Match: $im"
+KEY=k-if-r ask ifr-stale ann POST "$(jar a)/App.put" '{"coins":2}' -H "If-Match: $im"
+unset KEY; call ann GET "$(jar a)" etag3 ""
+im3=$(form_of "${shape:-plain}" "$(field position etag3)" "$(etag_of etag3)")
+KEY=k-if-r ask ifr-current ann POST "$(jar a)/App.put" '{"coins":2}' -H "If-Match: $im3"
+KEY=k-if-r ask ifr-again ann POST "$(jar a)/App.put" '{"coins":2}' -H "If-Match: $im"
+said_same ifr-current ifr-again
 coins a 4
 
 echo "==== 5. a pin of the bundle hash ===="
@@ -282,21 +292,23 @@ else
 fi
 
 echo "==== 6. a refusal keeps no key; a repeat after a role is taken ===="
-KEY=k-take-1 ask take-norole cara POST "$(jar a)/App.take" '{"coins":1}'
+KEY=k-take-1 ask take-norole cara POST "$(jar b)/App.take" '{"coins":1}'
 KEY=k-grant-1 ask grant ann POST "/apps/$app/grants" '{"subject":"subject-cara","role":"taker"}'
+KEY=k-grant-1 ask grant-again ann POST "/apps/$app/grants" '{"subject":"subject-cara","role":"taker"}'
 sleep 1
-KEY=k-take-1 ask take-role cara POST "$(jar a)/App.take" '{"coins":1}'
-KEY=k-take-big ask take-big cara POST "$(jar a)/App.take" '{"coins":1000}'
-KEY=k-put-big ask put-big ann POST "$(jar a)/App.put" '{"coins":1000}'
-KEY=k-take-big ask take-big-again cara POST "$(jar a)/App.take" '{"coins":1000}'
-KEY=k-take-big ask take-big-third cara POST "$(jar a)/App.take" '{"coins":1000}'
+KEY=k-take-1 ask take-role cara POST "$(jar b)/App.take" '{"coins":1}'
+KEY=k-take-big ask take-big cara POST "$(jar b)/App.take" '{"coins":1000}'
+KEY=k-put-big ask put-big ann POST "$(jar b)/App.put" '{"coins":1000}'
+KEY=k-take-big ask take-big-again cara POST "$(jar b)/App.take" '{"coins":1000}'
+KEY=k-take-big ask take-big-third cara POST "$(jar b)/App.take" '{"coins":1000}'
 said_same take-big-again take-big-third
 KEY=k-grant-2 ask ungrant ann POST "/apps/$app/grants/take" '{"subject":"subject-cara","role":"taker"}'
 sleep 1
-KEY=k-take-1 ask take-1-after cara POST "$(jar a)/App.take" '{"coins":1}'
+KEY=k-take-1 ask take-1-after cara POST "$(jar b)/App.take" '{"coins":1}'
 said_same take-role take-1-after
-KEY=k-take-new ask take-new-after cara POST "$(jar a)/App.take" '{"coins":1}'
-coins a 6
+KEY=k-take-new ask take-new-after cara POST "$(jar b)/App.take" '{"coins":1}'
+KEY=k-grant-1 ask grant-other-body ann POST "/apps/$app/grants" '{"subject":"subject-cara","role":"other"}'
+coins b 6
 
 echo "==== 7. a timer's move, and a retried open that armed it ===="
 KEY=k-open-d ask open-d ann POST "$(jar d)/App.open" '{"label":"d"}'
@@ -316,6 +328,11 @@ KEY=k-app-1 ask app1 ann POST /apps '{"readable_name":"second"}'
 KEY=k-app-1 ask app1-again ann POST /apps '{"readable_name":"second"}'
 KEY=k-app-1 ask app1-body ann POST /apps '{"readable_name":"third"}'
 KEY=k-app-1 ask app1-person cara POST /apps '{"readable_name":"second"}'
+KEY=k-app-1 ask app1-person-again cara POST /apps '{"readable_name":"second"}'
+KEY=k-app-1 ask app1-third ann POST /apps '{"readable_name":"third"}'
+KEY=k-app-1 ask app1-first ann POST /apps '{"readable_name":"second"}'
+KEY=k-tenant-1 ask tenant1 platform POST /tenants '{}'
+KEY=k-tenant-1 ask tenant1-again platform POST /tenants '{}'
 
 echo "==== 9. kill -9, a new life on the same disk and bucket, and the same keys again ===="
 echo "\$ kill -9 $last_pid"; kill -9 "$last_pid"; wait "$last_pid" 2>/dev/null
@@ -325,12 +342,14 @@ KEY=k-put-1 ask put1-life2 ann POST "$(jar a)/App.put" '{"coins":5}'
 said_same put1 put1-life2
 KEY=k-if-1 ask if1-life2 ann POST "$(jar a)/App.put" '{"coins":2}' -H "If-Match: $im"
 said_same if1 if1-life2
-KEY=k-take-big ask take-big-life2 cara POST "$(jar a)/App.take" '{"coins":1000}'
+KEY=k-take-big ask take-big-life2 cara POST "$(jar b)/App.take" '{"coins":1000}'
 said_same take-big-again take-big-life2
+KEY=k-app-1 ask app1-life2 ann POST /apps '{"readable_name":"second"}'
+KEY=k-app-1 ask app1-body-life2 ann POST /apps '{"readable_name":"third"}' 
 KEY=k-put-1 ask put1-body-life2 ann POST "$(jar a)/App.put" '{"coins":6}'
 KEY=k-put-1 ask put1-person-life2 cara POST "$(jar a)/App.put" '{"coins":5}'
 KEY=k-race ask race-life2 ann POST "$(jar c)/App.put" '{"coins":1}'
-coins a 9b; coins c 9; coins d 9
+coins a 9b; coins b 9; coins c 9; coins d 9
 echo "\$ kill -9 $last_pid"; kill -9 "$last_pid"; wait "$last_pid" 2>/dev/null
 
 echo "---- each life's log, counted"
