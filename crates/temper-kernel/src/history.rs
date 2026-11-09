@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::Principal;
-use temper_ir::limits::HISTORY_PAGE_MOVES;
+use temper_ir::limits::HISTORY_PAGE;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
 use crate::commit::CommitRecord;
@@ -274,7 +274,7 @@ pub(crate) fn history_page(
     now: &Time,
     txn: &mut impl Txn,
 ) -> Result<HistoryReply, MachineError> {
-    let room = usize::try_from(asked.most.min(HISTORY_PAGE_MOVES.value().0)).unwrap_or(usize::MAX);
+    let room = usize::try_from(asked.most.min(HISTORY_PAGE.value().0)).unwrap_or(usize::MAX);
     let opens = window_opens(now)?;
     let mut moves: Vec<HistoryMove> = Vec::new();
     let mut oldest = None;

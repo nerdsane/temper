@@ -34,7 +34,8 @@ use temper_step::Planned;
 
 use crate::MachineError;
 use crate::commit::{
-    ClaimId, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, NeededClaim, RefusedFor, Slot, WrittenRecord,
+    AskedOfASet, ClaimId, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, NeededClaim, RefusedFor, Slot,
+    WrittenRecord,
 };
 use crate::log::{Reader, feed, put_bytes, put_count, put_text, write_value};
 use crate::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
@@ -778,6 +779,8 @@ pub struct ClaimedMove {
     request: MoveRequest,
     /// What it asks its actor under, if it said (S-READ-03): the position it saw and the bundle it was built for.
     conditions: Option<(Option<u64>, Option<String>)>,
+    /// The set its route's path names, which its actor holds to the record its action moves.
+    set: Option<Name>,
     /// This attempt's number, which a claim request carries.
     attempt: u64,
     /// How many attempts it has begun, against the bound.
@@ -790,25 +793,34 @@ impl ClaimedMove {
     /// A task of this move on this actor, whose first attempt has this number, as its node counts them, and what
     /// it does first.
     pub fn start(actor: &str, request: MoveRequest, attempt: u64) -> Result<(Self, TaskStep), MachineError> {
-        Self::under(actor, request, None, attempt)
+        Self::under(actor, request, None, None, attempt)
     }
 
-    /// The same, of a write with what its caller made it depend on, which its actor reads at each of its asks: if the
-    /// position moved, the step runs again, and hears of it.
-    pub fn start_conditional(actor: &str, asked: Conditional, attempt: u64) -> Result<(Self, TaskStep), MachineError> {
-        Self::under(actor, asked.request, Some((asked.if_match, asked.pinned)), attempt)
+    /// The same, of a move a route heard, under the set its path names, and with what its caller made it depend on, if
+    /// it said, which its actor reads at each of its asks: if the position moved, the step runs again, and hears of it.
+    pub fn start_by_route(
+        actor: &str,
+        set: Name,
+        asked: Conditional,
+        attempt: u64,
+    ) -> Result<(Self, TaskStep), MachineError> {
+        let said = asked.if_match.is_some() || asked.pinned.is_some();
+        let conditions = said.then_some((asked.if_match, asked.pinned));
+        Self::under(actor, asked.request, conditions, Some(set), attempt)
     }
 
     fn under(
         actor: &str,
         request: MoveRequest,
         conditions: Option<(Option<u64>, Option<String>)>,
+        set: Option<Name>,
         attempt: u64,
     ) -> Result<(Self, TaskStep), MachineError> {
         let mut task = Self {
             actor: String::from(actor),
             request,
             conditions,
+            set,
             attempt,
             begun: 0,
             named: Vec::new(),
@@ -828,6 +840,14 @@ impl ClaimedMove {
             }
             .to_bytes()?,
             None => self.request.to_bytes()?,
+        };
+        let body = match &self.set {
+            Some(set) => AskedOfASet {
+                set: set.clone(),
+                asked: body,
+            }
+            .to_bytes()?,
+            None => body,
         };
         Ok(TaskStep::Ask {
             actor: self.actor.clone(),

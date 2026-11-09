@@ -5,7 +5,7 @@
 //! What the sample leaves out, it says: a quantifier over every value, the function a `filter`, a `transform` or a `fold`
 //! declared for itself, and the library's opaque functions, none of which a solver can compute from what it is told.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -157,20 +157,18 @@ pub fn value_text(value: &Value) -> Option<String> {
         Value::Text(text) => format!("(of_text {})", quoted(text)),
         Value::User(id) => format!("(of_user {})", text_of_id(id)),
         Value::List(items) => chain(items.iter().map(value_text))?,
+        // In the order the definitions above chain them, so that `=` is what it should be, whatever order the IR holds.
         Value::Set(items) => {
-            let mut items: Vec<&Value> = items.iter().collect();
-            items.sort_by_key(|item| solver_order(item));
+            let items: BTreeSet<&Value> = items.iter().collect();
             format!("(set_of {})", chain(items.into_iter().map(value_text))?)
         }
         Value::Map(entries) => {
-            let mut entries: Vec<(&Value, &Value)> = entries.iter().collect();
-            entries.sort_by_key(|(key, _)| solver_order(key));
+            let entries: BTreeMap<&Value, &Value> = entries.iter().collect();
             let entries = entries.into_iter().map(|(key, held)| entry_text(value_text(key), held));
             format!("(map_of {})", chain(entries)?)
         }
         Value::Record(fields) => {
-            let mut fields: Vec<(&Name, &Value)> = fields.iter().collect();
-            fields.sort_by_key(|(name, _)| name.as_str());
+            let fields: BTreeMap<&Name, &Value> = fields.iter().collect();
             let entries = fields
                 .into_iter()
                 .map(|(name, held)| entry_text(Some(format!("(of_text {})", quoted(name.as_str()))), held));
@@ -192,23 +190,9 @@ fn entry_text(key: Option<String>, held: &Value) -> Option<String> {
     Some(format!("(entry {} {})", key?, value_text(held)?))
 }
 
-/// Where the solver's `comes_before` puts a key among others of its kind, as the IR's own sorted maps need not: their
-/// order is their keys' canonical bytes, and the solver's is by number and by text.
-fn solver_order(value: &Value) -> (Option<i128>, String) {
-    match value {
-        Value::Int(number) | Value::Milliseconds(number) => (small(number), String::new()),
-        Value::Time(Time(moment)) => (small(moment), String::new()),
-        Value::Text(text) => (None, text.to_string()),
-        Value::Id { id, .. } => (None, id.as_str().to_owned()),
-        Value::Sum { variant, .. } => (None, variant.as_str().to_owned()),
-        _ => (None, String::new()),
-    }
-}
-
-fn chain(items: impl Iterator<Item = Option<String>>) -> Option<String> {
-    let items: Vec<Option<String>> = items.collect();
+fn chain(items: impl DoubleEndedIterator<Item = Option<String>>) -> Option<String> {
     let mut made = "nothing".to_owned();
-    for item in items.into_iter().rev() {
+    for item in items.rev() {
         made = format!("(cons {} {made})", item?);
     }
     Some(made)
