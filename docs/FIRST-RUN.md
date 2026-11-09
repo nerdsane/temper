@@ -6,8 +6,8 @@ A real Quint app answering over real HTTP from a real `temper-serve` process, on
 
 | | |
 |---|---|
-| Commit | `@@COMMIT@@`, the tree that landed on main with these four lines |
-| Where | `workspace-temper-v2-3`, a workspace, on 9 November 2026, about 12:15 UTC |
+| Commit | `d0b56aae` on `work/serve`, the tree that landed on main with the four lines below |
+| Where | `workspace-temper-v2-3`, a workspace, on 9 November 2026, about 13:30 UTC |
 | The node | `target/debug/temper-serve`, one process, `Hosted<PlatformMachine>`, with a `ServedMachine` for an app's actors and the Cedar door on each move and read, on `temperd_runtime::Runtime`: real threads, real SQLite files under `--data`, one node with no Messaging. It links no loader, no skin and no `temper-check`, and holds what the verdict holds, through the IR's one decoder |
 | The bucket | SeaweedFS 4.53 `4ab66fb76`, `chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0`, in docker on loopback: a tool outside the repo, not linked and no dependency. It is not AWS S3 |
 | Admission | `target/debug/temper-admission`, its own process, with its pinned tools on `PATH`, writing to the app's own store, named by the app's handle's `app_key_prefix()` (decision 82). The verdict it writes holds the IR's canonical bytes of what the one loader made, and `decide_load` picks that verdict, so a node decodes and serves only what a verdict named |
@@ -59,13 +59,11 @@ By name, with the lines above in. Findings that name no file of this work are li
 
 | Check | Result |
 |---|---|
-| `41-crate-graph`, `44-admission-out-of-serve`, `44-listener`, `44-serve-runs`, `48-scope`, `49-one-loader` | pass at `99c8f522`, the first four of them on this commit and the rest on the one before main's door. `49-bundle-hash` and `44-admission-no-modes` pass on main with what landed |
-| `42-no-escapes`, `43-one-way-out` | fail at `09568f75` on main's `temper-api`: `Verus trust escape admit()` in `lib.rs`, and a string naming `docs.oasis-open.org` in `described.rs`. None in `temper-serve` |
-| `47-determinism` | `temper-serve` holds no finding under its row, and `determinism: ok`. Its structure lints find `temper-kernel`'s P-256 calls past `KERNEL_THAT_SEALS`, in `presentation.rs` and `lib.rs`. Run at `e5fefa62` |
-| `46-limits` | second copies of `CALIBRATION_VERSION` and `HISTORY_PAGE_MOVES`, in a model and a scenario, from main. None in `temper-serve`. Run at `e5fefa62` |
-| `45-app-input`, `49-kernel-generic`, `49-one-owner`, `48-typed-ids`, `49-read-door`, `49-policy-sheet` | findings outside `temper-serve`, or a fixture that does not build on main (`49-policy-sheet`: `expected Text, found String`). Not run again since earlier merges, and none named a file of this work |
+| `41-crate-graph`, `44-admission-out-of-serve`, `44-listener`, `44-serve-runs`, `48-scope`, `50-ledger` | pass at `d0b56aae` |
+| `47-determinism` | `temper-serve` holds no finding under its row, and `determinism: ok`. Its structure lints find `temper-kernel`'s P-256 calls past `KERNEL_THAT_SEALS`, in `presentation.rs` and `lib.rs`, until the keeper's change lands |
+| `81-lines-and-packages` | fails on its total alone, as main did before this: past its budget of 185617, and `temper-serve` adds to that. No outside package is unapproved |
+| `42-no-escapes`, `43-one-way-out`, `45-app-input`, `46-limits`, `48-typed-ids`, `49-kernel-generic`, `49-one-loader`, `49-one-owner`, `49-policy-sheet`, `49-read-door` | not run at this commit. At earlier merges their findings named no file of this work |
 | `a_quint_app_answers_its_own_tenant`, `a_stored_bundle_runs_what_the_loader_made`, `an_admitting_verdict_holds_what_a_node_serves` | pass seeds 0, 1 and 2 at `e5fefa62`, under the policy door. Each of the last two was red first, in `scenarios/kernel/quint-apps/RED.md` |
-| `81-lines-and-packages` | fails on its total alone: 187369 here at `09568f75`, and 186628 on main itself at `ab380854`, against a budget below 185617. No line of this branch's raises it, and `temper-serve` adds to it. No outside package is unapproved |
 
 ## Again, by hand
 
@@ -85,10 +83,10 @@ tools/first-run/run.sh <run directory> http://127.0.0.1:18333 <bucket> <file of 
 ## The run, as it printed
 
 ```text
-99c8f522 Merge remote-tracking branch 'origin/main' into work/serve
-run directory /home/user/first-run/run-121239, bucket first-run-121239
+d0b56aae Merge work/serve-land into work/serve
+run directory /home/user/first-run/run-123819, bucket first-run-123819
 make bucket 200
-$ temper-serve --listen :18080 --bucket-endpoint http://127.0.0.1:18333 --bucket first-run-121239 --data /home/user/first-run/run-121239/data   # pid 3001324
+$ temper-serve --listen :18080 --bucket-endpoint http://127.0.0.1:18333 --bucket first-run-123819 --data /home/user/first-run/run-123819/data   # pid 3457024
 $ curl -X POST http://127.0.0.1:18080/tenants  # as platform
 200 {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform"}
 $ curl -X POST http://127.0.0.1:18080/tenants/eaca29d548843eae4646f3be4859ff31/issuers  # as platform
@@ -101,11 +99,11 @@ $ curl -X POST http://127.0.0.1:18080/apps  # as ann
 200 {"app":"6f975a03c365100fee98037f396bc42","position":1}
 $ curl -X POST http://127.0.0.1:18080/apps  # as ann
 200 {"app":"ede208a4adf2cf6fe88350b08f783444","position":3}
-$ temper-admission --bundle docs/first-run/spec.qnt --store /home/user/first-run/run-121239/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-
-admission: admitted b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be: /home/user/first-run/run-121239/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be/1-1-3-0-2.verdict
+$ temper-admission --bundle docs/first-run/spec.qnt --store /home/user/first-run/run-123819/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-
+admission: admitted b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be: /home/user/first-run/run-123819/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be/1-1-3-0-2.verdict
 exit 0
-$ kill -9 3001324
-$ temper-serve --listen :18080 --bucket-endpoint http://127.0.0.1:18333 --bucket first-run-121239 --data /home/user/first-run/run-121239/data --app teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be /home/user/first-run/run-121239/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be --app teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444- b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be /home/user/first-run/run-121239/stores/no-verdict-was-written  # pid 3002825
+$ kill -9 3457024
+$ temper-serve --listen :18080 --bucket-endpoint http://127.0.0.1:18333 --bucket first-run-123819 --data /home/user/first-run/run-123819/data --app teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be /home/user/first-run/run-123819/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be --app teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444- b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be /home/user/first-run/run-123819/stores/no-verdict-was-written  # pid 3458086
 $ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.write  # as ann
 422 {"code":"no_bundle"}
 $ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/bundles  # as ann
@@ -113,7 +111,7 @@ $ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/bundl
 $ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.write  # as ann
 200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","mark":"recorded"}
 $ curl -X GET http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')  # as ann
-200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","fields":{"says":"written over real http","phase":"Open","created":1794226364614,"updated":1794226364614}}
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","fields":{"says":"written over real http","phase":"Open","created":1794227905771,"updated":1794227905771}}
 $ curl -X GET http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/$metadata  # as ann
 200 <?xml version="1.0" encoding="utf-8"?><edmx:Edmx Version="4.01" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx"><edmx:DataServices><Schema Namespace="6f975a03c365100fee98037f396bc42" Alias="App" xmlns="http://docs.oasis-open.org/odata/ns/edm"><EntityType Name="Note"><Key><PropertyRef Name="id"/></Key><Property Name="id" Type="Edm.String" Nullable="false"/><Property Name="phase" Type="Edm.String"/><Property Name="says" Type="Edm.String"/></EntityType><Action Name="write" IsBound="true"><Parameter Name="bindingParameter" Type="App.Note"/><Parameter Name="says" Type="Edm.String"/></Action><Action Name="amend" IsBound="true"><Parameter Name="bindingParameter" Type="App.Note"/><Parameter Name="says" Type="Edm.String"/></Action><Action Name="close" IsBound="true"><Parameter Name="bindingParameter" Type="App.Note"/></Action><EntityContainer Name="Container"><EntitySet Name="Note" EntityType="App.Note"/></EntityContainer></Schema></edmx:DataServices></edmx:Edmx>
 $ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend  # as agent
@@ -127,20 +125,20 @@ $ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata
 $ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend  # as none
 401 {"code":"no_credential"}
 $ curl -X GET http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')  # as ann
-200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","fields":{"says":"written over real http","phase":"Open","created":1794226364614,"updated":1794226364614}}
-$ kill -9 3002825
-$ temper-serve --listen :18080 --bucket-endpoint http://127.0.0.1:18333 --bucket first-run-121239 --data /home/user/first-run/run-121239/data --app teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be /home/user/first-run/run-121239/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be --app teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444- b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be /home/user/first-run/run-121239/stores/no-verdict-was-written  # pid 3004064
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","fields":{"says":"written over real http","phase":"Open","created":1794227905771,"updated":1794227905771}}
+$ kill -9 3458086
+$ temper-serve --listen :18080 --bucket-endpoint http://127.0.0.1:18333 --bucket first-run-123819 --data /home/user/first-run/run-123819/data --app teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be /home/user/first-run/run-123819/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be --app teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444- b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be /home/user/first-run/run-123819/stores/no-verdict-was-written  # pid 3459097
 $ curl -X GET http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')  # as ann
-200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","fields":{"says":"written over real http","phase":"Open","created":1794226364614,"updated":1794226364614}}
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","fields":{"says":"written over real http","phase":"Open","created":1794227905771,"updated":1794227905771}}
 $ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend  # as ann
 200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":1,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","mark":"recorded"}
 $ curl -X GET http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')  # as ann
-200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":1,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","fields":{"says":"amended by a later life","phase":"Open","created":1794226364614,"updated":1794226366369}}
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":1,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","fields":{"says":"amended by a later life","phase":"Open","created":1794227905771,"updated":1794227907479}}
 $ curl -X POST http://127.0.0.1:18080/apps/ede208a4adf2cf6fe88350b08f783444/bundles  # as ann
 503 {"code":"admission_unknown"}
 $ curl -X POST http://127.0.0.1:18080/apps/ede208a4adf2cf6fe88350b08f783444/tdata/Note('first')/App.write  # as ann
 422 {"code":"no_bundle"}
-$ kill -9 3004064
+$ kill -9 3459097
 script exit 0
 ---- node log
 node: Max open files 524288 524288 files
@@ -197,6 +195,6 @@ serve: POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Note('first')/App.write
       3 probes/1
       1 wake
 ---- the disk
-400K	/home/user/first-run/run-121239/data
+400K	/home/user/first-run/run-123819/data
 actors
 ```
