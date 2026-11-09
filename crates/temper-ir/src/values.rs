@@ -288,8 +288,8 @@ fn name_string(bytes: &[u8]) -> String
 pub struct OpaqueId(Text, usize);
 
 /// A list of bytes with none in it yet.
-fn no_bytes() -> Vec<u8> /*~ named none ~*/
-//@ ensures none@ == Seq::<u8>::empty(),
+fn no_bytes() -> Vec<u8>
+//@ ensures result@ == Seq::<u8>::empty(),
 {
     Vec::new()
 }
