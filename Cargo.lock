@@ -1999,6 +1999,7 @@ dependencies = [
  "temper-egress",
  "temper-ir",
  "temper-kernel",
+ "temper-policy",
  "temperd-execution",
  "temperd-ownership",
 ]

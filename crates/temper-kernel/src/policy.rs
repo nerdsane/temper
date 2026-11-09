@@ -10,12 +10,16 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Debug;
 
+use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::policy::{ActionRef, AppPart, Grantable};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::VerdictRecord;
+use temper_step::authorized::{Authorized, NotAuthorized, WriteAsked, WriteRecord};
 use temper_step::{ActorRecords, Move, Moved};
+
+use crate::scope::{AppScope, ScopeHandle};
 
 /// The keys of a policy request, and whatever else the evaluator's own form of a request names beside them.
 /// A record's field or an input's key named like one of these changes nothing.
@@ -127,6 +131,11 @@ pub struct PolicyRequest {
 }
 
 impl PolicyRequest {
+    /// The request for one write the step has computed. A first move's resource is the record it would make.
+    pub fn for_write(asked: &WriteAsked<'_>, authority: &Authority) -> Self {
+        Self::on_record(asked.one, (asked.record, asked.id), Some(asked.fields), authority)
+    }
+
     /// The request for one move the step has computed. A first move's resource is the record it would make.
     pub fn for_move(one: &Move, action: &Action, before: &ActorRecords, moved: &Moved, authority: &Authority) -> Self {
         let fields = before
@@ -147,6 +156,15 @@ impl PolicyRequest {
     }
 
     fn on_fields(one: &Move, action: &Action, fields: Option<&BTreeMap<Name, Value>>, authority: &Authority) -> Self {
+        Self::on_record(one, (&action.record, &one.record), fields, authority)
+    }
+
+    fn on_record(
+        one: &Move,
+        (record, id): (&Name, &OpaqueId),
+        fields: Option<&BTreeMap<Name, Value>>,
+        authority: &Authority,
+    ) -> Self {
         let input = one.input.keys().filter_map(|key| {
             let value = one.input.get(key)?;
             Some((key.clone(), value.clone()))
@@ -158,8 +176,8 @@ impl PolicyRequest {
             now: one.now.clone(),
             action: ActionRef(one.action.clone()),
             resource: RequestResource {
-                record: action.record.clone(),
-                id: one.record.clone(),
+                record: record.clone(),
+                id: id.clone(),
                 fields: fields.cloned().unwrap_or_default(),
             },
             input: input.collect(),
@@ -261,10 +279,20 @@ pub enum DecidedBy {
 /// What answers the kernel's policy requests.
 pub trait PolicyDoor: Debug + Send {
     fn decide(&self, request: &PolicyRequest) -> PolicyAnswer;
+    /// The decision on one write, as the one value a commit at this position can write it with (S-AUTH-04). Only
+    /// the policy engine has such a value to give.
+    fn authorize(&self, request: &PolicyRequest, position: u64) -> Result<Authorized<WriteRecord>, NotAuthorized>;
     /// What decided this move.
     fn decided_by(&self, request: &PolicyRequest) -> DecidedBy;
     fn readable(&self, request: &ReadRequest) -> ReadAnswer;
     /// What decided this read, of the record as a whole: a forbid only if forbids stopped every field.
     fn read_decided_by(&self, request: &ReadRequest) -> DecidedBy;
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer;
+}
+
+/// What a host hands every machine it starts, so that each app's actors answer to that app's own policy and no
+/// other's (S-POLICY-01). It sits outside the core, since a core crate holds no evaluator.
+pub trait MakesDoors {
+    type Door: PolicyDoor + 'static;
+    fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> Self::Door;
 }

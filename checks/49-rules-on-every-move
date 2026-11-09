@@ -14,13 +14,14 @@ trap 'rm -rf "$built"' EXIT
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
 mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-check -p temper-kernel || exit 2
+CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-check -p temper-kernel -p temper-policy || exit 2
 debug="$built/target/debug"
 rustc --edition 2024 -o "$built/fixtures" -L "dependency=$debug/deps" \
     --extern "temper_ir=$debug/libtemper_ir.rlib" \
     --extern "temper_step=$debug/libtemper_step.rlib" \
     --extern "temper_check=$debug/libtemper_check.rlib" \
     --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    --extern "temper_policy=$debug/libtemper_policy.rlib" \
     checks/one-step/rule_fixtures.rs || exit 2
 "$built/fixtures"
 # Nothing but the generator makes a check, no table goes without its checks, and no move goes around them.
