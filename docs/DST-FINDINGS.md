@@ -509,6 +509,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-serve/src/main.rs`.
 - **Fixed:** in the push that adds this line. The nonce is a digest of `nonce`, the root key's file, the node's number, the boot's clock and a count, so it is also never the vault's draw from the same inputs. One node's clock set back to the same millisecond can still repeat one, as `docs/NOT-WIRED.md` says.
 
+## 86. A platform log took a second write under one key, and told another write the first one's receipt
+
+- **Scenario:** `another_move_under_a_key_is_no_second_delivery` seed 0, at 514435c4. An audit of this unit wrote it.
+- **Found at:** 514435c4.
+- **Wrong:** a retry after another move under its key ran again, since a log's fold kept the last commit under a key, and made a second app. The same key, caller and move with other input was told the first receipt and did nothing, since `handle` committed no input and so a commit's digest covered nothing: a rotation read as done while the old keys stayed. S-LOG-11 puts a platform log under the commit rules of any other actor, where either is a typed conflict.
+- **Where:** our code, `PlatformMachine::handle`.
+- **Fixed:** f0593ea2 on the branch `work/platform-logs-and-apps`. A commit's digest covers its input, a log's fold keeps the first commit under a key, its own write again is told that commit's receipt, and every other write under that key is `KeyConflict`, before anything else is looked at. A read writes nothing and stays out of it.
+
 # Part 2: bugs in the DST harness itself
 
 ## 73. The simulator's node asks its grants again only on a clock, where a real node asks on each control commit
@@ -590,6 +598,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** a platform request is not a move on its own actor, so 855f8714 doesn't cover it. An answer could come from another tenant's log, which gave a false "a deleted tenant's binding was read". A relay in `fault_list` hit the same thing, in 12a1b097.
 - **Where:** the simulator.
 - **Fixed:** in the first-path push: a request that names its actor whole is never re-aimed. Before it, `two_tenants_race_for_one_pair` seeds 108 and 134 saw one tenant's binding request committed in another tenant's log. 028b845d worked around it: the workload reads an answer only from the log it asked.
+- **Also fixed:** for a platform request, 07ce9d8b on the branch `work/platform-logs-and-apps`, which keeps it on the log it names. The workload's way around it, 028b845d, is gone, and an answer from any other log now fails its run. Any other request a move's check doesn't recognise, like the relay in `fault_list`, is still re-aimed, so that part is open.
 
 ## 16. A timer storm's third node had nobody looking after it
 

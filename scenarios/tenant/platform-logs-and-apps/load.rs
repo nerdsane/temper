@@ -10,10 +10,10 @@ use crate::Ending;
 use crate::workload::{ending, folded, run_seed};
 use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::platform::{
-    AppId, CLUSTER_LOG, IssuerAudience, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, TenantId,
-    Value, app_in, app_value, field, tenant_in,
+    AppId, CLUSTER_LOG, IssuerAudience, PlatformAction, PlatformMachine, PlatformRefusal, PlatformReply,
+    PlatformRequest, TenantId, Value, app_in, app_value, field, tenant_in,
 };
-use temper_sim::{Event, Options, Request, Scenario, Schedule, World};
+use temper_sim::{Event, NodeView, Options, Request, Scenario, Schedule, World};
 
 /// How many requests one seed's workload sends.
 const ASKS: u64 = 80;
@@ -27,6 +27,8 @@ const MOST_TURNS_WAITING: u64 = 100;
 const DELETE_AN_APP_FROM: u64 = ASKS / 2;
 /// The same for a tenant, on the asks between, and later, so that an app's delete goes first.
 const DELETE_A_TENANT_FROM: u64 = ASKS / 4;
+/// Once a tenant's delete is answered, one ask in this many goes to its log, while the faults are on.
+const ASK_THE_DELETED_ONE_IN: usize = 3;
 /// How many steps a run of the look takes, for its asks to go out a few at a time and be answered.
 pub const LOOK_STEPS: usize = 8_000;
 /// A look runs at least this many seeds, and goes on to the most for as long as it has not seen enough.
@@ -43,11 +45,15 @@ pub struct Shown {
     pub rotated: u64,
     pub keys_read_after_rotation: u64,
     pub apps_made: u64,
+    pub apps_renamed: u64,
     pub apps_deleted: u64,
     pub tenants_deleted: u64,
     /// Asks sent after an answered delete that were refused.
     pub gone_refused: u64,
+    /// Asks of a tenant's log after its answered delete, refused as gone while the faults were still on.
+    pub deleted_tenant_refused_under_faults: u64,
     pub restores_checked: u64,
+    pub views_read: u64,
 }
 impl Shown {
     fn add(&mut self, other: Self) {
@@ -56,10 +62,13 @@ impl Shown {
         self.rotated += other.rotated;
         self.keys_read_after_rotation += other.keys_read_after_rotation;
         self.apps_made += other.apps_made;
+        self.apps_renamed += other.apps_renamed;
         self.apps_deleted += other.apps_deleted;
         self.tenants_deleted += other.tenants_deleted;
         self.gone_refused += other.gone_refused;
+        self.deleted_tenant_refused_under_faults += other.deleted_tenant_refused_under_faults;
         self.restores_checked += other.restores_checked;
+        self.views_read += other.views_read;
     }
 }
 
@@ -107,6 +116,8 @@ enum Sent {
     DeleteApp { tenant: usize, app: usize },
     ReadApp { tenant: usize, app: usize, gone: bool },
     DeleteTenant { tenant: usize },
+    RenameApp,
+    OfADeletedTenant,
 }
 
 /// The workload and what it checks of the answers.
@@ -121,6 +132,8 @@ struct Load {
     /// The keys sent that have not ended.
     out: BTreeSet<u64>,
     turns_waiting: u64,
+    /// The run's faults have ended, so a refusal now says nothing of them.
+    faults_over: bool,
     watch: Watch,
     shown: Shown,
 }
@@ -135,6 +148,7 @@ impl Load {
             sent: BTreeMap::new(),
             out: BTreeSet::new(),
             turns_waiting: 0,
+            faults_over: false,
             watch: Watch::default(),
             shown: Shown::default(),
         }
@@ -270,6 +284,45 @@ impl Load {
         )
     }
 
+    fn rename_app(&mut self, tenant: usize, app: usize) -> Option<Request> {
+        self.next_title += 1;
+        let readable = format!("renamed{}", self.next_title);
+        let view = &self.tenants[tenant];
+        let (log, id, who) = (
+            view.log.clone(),
+            view.apps[app].id,
+            person(view.apps[app].owner, &view.pair),
+        );
+        self.request(
+            log,
+            &who,
+            PlatformAction::RenameApp,
+            input([(field::APP, app_value(id)), (field::READABLE_NAME, text(&readable))]),
+            Sent::RenameApp,
+        )
+    }
+
+    /// An ask of a tenant whose delete was answered, if the seed says so: a read or a move, and whoever holds its log
+    /// now, it is gone.
+    fn ask_a_deleted_tenant(&mut self, rng: &mut Schedule) -> Option<Request> {
+        let gone: Vec<usize> = (0..self.tenants.len()).filter(|t| self.tenants[*t].gone).collect();
+        if gone.is_empty() || rng.choose(ASK_THE_DELETED_ONE_IN) != 0 {
+            return None;
+        }
+        let view = &self.tenants[gone[rng.choose(gone.len())]];
+        let (log, pair) = (view.log.clone(), view.pair.clone());
+        let (who, action, asked) = match rng.choose(3) {
+            0 => (the_platform(), PlatformAction::ReadBinding, pair_input(&pair)),
+            1 => (the_platform(), PlatformAction::RotateKeys, rotate_input(&pair, 1)),
+            _ => (
+                person(PEOPLE[rng.choose(PEOPLE.len())], &pair),
+                PlatformAction::CreateApp,
+                input([(field::READABLE_NAME, text("after_its_delete"))]),
+            ),
+        };
+        self.request(log, &who, action, asked, Sent::OfADeletedTenant)
+    }
+
     /// A delete this run has not had answered yet, if this ask is one that goes for it.
     fn owed_delete(&mut self, live: &[usize], rng: &mut Schedule) -> Option<Request> {
         let left = self.asks_left;
@@ -331,6 +384,10 @@ impl Load {
                 self.read_app(tenant, app)
             }
             11 if rng.choose(4) == 0 => self.delete_tenant(tenant),
+            12 if apps > 0 => {
+                let app = rng.choose(apps);
+                self.rename_app(tenant, app)
+            }
             _ => self.read_keys(tenant),
         }
     }
@@ -408,6 +465,7 @@ impl Load {
                 self.tenants[tenant].apps.push(AppView { id, owner, gone: false });
                 self.shown.apps_made += 1;
             }
+            (Sent::RenameApp, PlatformReply::Applied { .. }) => self.shown.apps_renamed += 1,
             (Sent::DeleteApp { tenant, app }, PlatformReply::Applied { .. }) => {
                 self.tenants[tenant].apps[app].gone = true;
                 self.shown.apps_deleted += 1;
@@ -425,6 +483,18 @@ impl Load {
             (Sent::DeleteTenant { tenant }, PlatformReply::Applied { .. }) => {
                 self.tenants[tenant].gone = true;
                 self.shown.tenants_deleted += 1;
+            }
+            (
+                Sent::OfADeletedTenant,
+                PlatformReply::Refused {
+                    reason: PlatformRefusal::Gone,
+                    ..
+                },
+            ) => {
+                self.shown.deleted_tenant_refused_under_faults += u64::from(!self.faults_over);
+            }
+            (Sent::OfADeletedTenant, other) => {
+                return Err(format!("a deleted tenant's log answered {other:?}"));
             }
             _ => {}
         }
@@ -480,6 +550,9 @@ impl Scenario for Load {
         if let Some(delete) = self.owed_delete(&live, rng) {
             return Some(delete);
         }
+        if let Some(ask) = self.ask_a_deleted_tenant(rng) {
+            return Some(ask);
+        }
         if live.is_empty() || rng.choose(16) == 0 {
             return self.create_tenant();
         }
@@ -498,8 +571,6 @@ impl Scenario for Load {
                 .map(|request| request.key)
                 .map_err(|error| format!("a platform request did not read: {}", error.0))
         };
-        // The simulator's takeover may send an ask to whichever actor is restoring. What that actor did with
-        // it, the watch has heard, under that actor's name, and it says nothing of the log the ask meant.
         match event {
             Event::Answered { actor, body, reply, .. } => {
                 let reply = PlatformReply::from_bytes(reply)
@@ -508,7 +579,7 @@ impl Scenario for Load {
                 self.out.remove(&key);
                 match self.sent.get(&key).cloned() {
                     Some((meant, sent)) if meant == *actor => self.answered(sent, &reply)?,
-                    Some((_, sent)) => self.ended_unheard(sent),
+                    Some((meant, _)) => return Err(format!("{actor} answered an ask meant for {meant}")),
                     None => {}
                 }
             }
@@ -517,13 +588,17 @@ impl Scenario for Load {
                 self.out.remove(&key);
                 match self.sent.get(&key).cloned() {
                     Some((meant, sent)) if meant == *actor => self.not_answered(sent),
-                    Some((_, sent)) => self.ended_unheard(sent),
+                    Some((meant, _)) => return Err(format!("{actor} was sent an ask meant for {meant}")),
                     None => {}
                 }
             }
             _ => {}
         }
         Ok(())
+    }
+
+    fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
+        self.watch.in_node(node)
     }
 }
 
@@ -535,6 +610,7 @@ fn one_seed(seed: u64, options: Options, shown: &mut Shown) -> Result<String, En
         return Err(ending(&sim, failure, Ok(())));
     }
     load.asks_left = 0;
+    load.faults_over = true;
     if let Err(failure) = sim.quiet(&mut load) {
         return Err(ending(&sim, Some(failure), Ok(())));
     }
@@ -547,6 +623,7 @@ fn one_seed(seed: u64, options: Options, shown: &mut Shown) -> Result<String, En
         }
     }
     load.shown.restores_checked = load.watch.restores_checked;
+    load.shown.views_read = load.watch.views_read;
     shown.add(load.shown);
     Ok(sim.trace_hash())
 }
