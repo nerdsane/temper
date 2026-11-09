@@ -499,8 +499,49 @@ struct Quint {
     files: BTreeMap<PathBuf, QuintFile>,
 }
 
+/// Where Quint's answers on these files stay, under the hash of all it reads: the script, the pinned package, these files
+/// and every Quint file in the tree, any of which they may import. So only a change to one runs Quint again, as what
+/// passed stays for the proofs. The files this writes for Quint are named apart from where they are written, which differs
+/// from run to run. A file from outside both, as the private corpus is, may import anything, so that keeps nothing.
+fn kept_answers(run: &Run, files: &[PathBuf]) -> Option<(PathBuf, String, String)> {
+    let root = std::env::current_dir().ok()?.display().to_string();
+    let built = run.built.display().to_string();
+    if !files.iter().all(|file| file.starts_with(&root) || file.starts_with(&built)) {
+        return None;
+    }
+    let git = |args: &[&str]| -> Option<String> {
+        let out = Command::new("git").args(args).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let state = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let mut read: Vec<String> = vec![run.script.clone(), format!("{}/package.json", run.quint_package)];
+    read.extend(files.iter().map(|file| file.display().to_string()));
+    read.extend(git(&["ls-files", "--", "*.qnt"])?.lines().map(str::to_string));
+    let hashes = Command::new("sha256sum").args(&read).output().ok()?;
+    if !hashes.status.success() {
+        return None;
+    }
+    let hashes = String::from_utf8_lossy(&hashes.stdout).replace(&built, "BUILT").replace(&root, "ROOT");
+    let hashed = Command::new("sh")
+        .args(["-c", "printf %s \"$0\" | sha256sum", &hashes])
+        .output()
+        .ok()?;
+    let name = String::from_utf8_lossy(&hashed.stdout).split(' ').next()?.to_string();
+    let dir = Path::new(&state).join("temper-v2/quint-said");
+    fs::create_dir_all(&dir).ok()?;
+    Some((dir.join(name), root, built))
+}
+
 /// Runs the script over the files, a few at a time, since it takes a while for each.
 fn ask_quint(run: &Run, files: &[PathBuf]) -> Result<Quint, String> {
+    let kept = kept_answers(run, files);
+    if let Some((path, root, built)) = &kept
+        && let Ok(said) = fs::read_to_string(path)
+    {
+        let mut quint = Quint::default();
+        read_answers(&said.replace("\u{1}BUILT\u{1}", built).replace("\u{1}ROOT\u{1}", root), &mut quint)?;
+        return Ok(quint);
+    }
     let jobs: usize = thread::available_parallelism().map_or(1, |count| count.get()).clamp(1, 8);
     let chunk = files.len().div_ceil(jobs).max(1);
     let mut workers = Vec::new();
@@ -516,6 +557,7 @@ fn ask_quint(run: &Run, files: &[PathBuf]) -> Result<Quint, String> {
         }));
     }
     let mut quint = Quint::default();
+    let mut all_said = String::new();
     for worker in workers {
         let (status, output) = worker.join().map_err(|_| "a worker stopped".to_string())?;
         let status = status.map_err(|e| format!("node: {e}"))?;
@@ -524,6 +566,14 @@ fn ask_quint(run: &Run, files: &[PathBuf]) -> Result<Quint, String> {
         }
         let said = fs::read_to_string(&output).map_err(|e| e.to_string())?;
         read_answers(&said, &mut quint)?;
+        all_said.push_str(&said);
+    }
+    if let Some((path, root, built)) = &kept {
+        let moved = path.with_extension(format!("new-{}", std::process::id()));
+        let said = all_said.replace(built, "\u{1}BUILT\u{1}").replace(root, "\u{1}ROOT\u{1}");
+        if fs::write(&moved, said).is_ok() {
+            fs::rename(&moved, path).ok();
+        }
     }
     Ok(quint)
 }
