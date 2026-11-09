@@ -721,6 +721,7 @@ impl Control<'_> {
     /// of. So a retry needs no key of its own, and at most one waits per caller, action and record.
     fn ask_decision(
         &self,
+        position: u64,
         asked: &Asked,
         record: &OpaqueId,
         caller: &Principal,
@@ -739,7 +740,6 @@ impl Control<'_> {
         if let Some(waiting) = waiting {
             return Ok(ControlReply::DecisionWaits { decision: waiting.id });
         }
-        let position = self.log.next_position();
         let what = match asked {
             Asked::Move { action } => (name(ASKED_MOVE)?, Value::Text(String::from(action.as_str()))),
             Asked::Read { record } => (name(ASKED_READ)?, Value::Text(String::from(record.as_str()))),
@@ -750,9 +750,9 @@ impl Control<'_> {
             id: OpaqueId::new(position.to_string()),
             fields: fields.into_iter().collect(),
         };
-        let request = Self::caller_request(ASK_DECISION, caller, &format!("decision/{position}"))?;
-        let decision = self.append(&request, Cause::Request, written, txn)?;
-        Ok(ControlReply::DecisionWaits { decision })
+        let request = Self::caller_request(name(ASK_DECISION)?, caller, &format!("decision/{position}"))?;
+        self.append(position, &request, Cause::Request, written, txn)?;
+        Ok(ControlReply::DecisionWaits { decision: position })
     }
 
     /// Whether the barrier has answered this deploy. No node has adopted one yet, so none is answered.
@@ -800,7 +800,7 @@ impl Control<'_> {
                 asked,
                 record,
                 principal,
-            } => self.ask_decision(asked, record, principal, txn),
+            } => self.ask_decision(position, asked, record, principal, txn),
         }
     }
 }
