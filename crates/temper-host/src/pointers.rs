@@ -232,9 +232,6 @@ impl Pointers {
         for (asked, reply) in replies {
             self.heard(asked, reply.as_deref(), board, facts, &mut work)?;
         }
-        for (app, on) in &mut self.apps {
-            on.read_what_is_open(app, facts);
-        }
         for (key, value) in board {
             match node_signal(key, value) {
                 None => continue,
@@ -284,17 +281,6 @@ impl Pointers {
                     return Ok(());
                 };
                 on.adopt(&app, body, position, board, work);
-                let control = format!("{app}{CONTROL_ACTOR}");
-                for actor in facts.held_under(&app).into_iter().filter(|actor| *actor != control) {
-                    work.push(NodeWork::Ask {
-                        asked: Asked::Conversion { app: app.clone() },
-                        actor,
-                        body: KernelMove {
-                            cause: KernelCause::Conversion { deploy: position },
-                        }
-                        .to_bytes(),
-                    });
-                }
                 // A position still ahead of a read begun after it was heard was never committed, so nothing is owed.
                 if on.wants > on.adopted && on.wants <= wanted {
                     on.wants = None;
