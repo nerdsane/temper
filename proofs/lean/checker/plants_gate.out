@@ -53,7 +53,7 @@ caught      stated-ignored: the gate: FAIL states_what_the_rule_does_not_give: r
 caught      subst-may-capture: the gate: FAIL instantiating_would_capture: refused as NoRefutation, not Term
 caught      subst-under-binder: the gate: FAIL an_inner_binder_read_as_the_outer: the checker accepted a proof of a false claim
 caught      witness-of-open: the gate: FAIL a_witness_of_an_open_formula: refused as NoRefutation, not Term
-caught      binder-repeat: the gate: FAIL steps.txt line 344: marked no, and the checker says passes
+caught      binder-repeat: the gate: FAIL an_inner_binder_merged_with_the_one_it_hides: refused as SideConditionFails, not Term
 caught      binder-empty: the gate: FAIL steps.txt line 343: marked no, and the checker says passes
 caught      witness-keeps-frees-wrong: the gate: FAIL members_as_a_map: the checker not-yet, and the manifest says accepts
 caught      ite-branches-any: the gate: FAIL steps.txt line 358: marked no, and the checker says passes
@@ -115,6 +115,12 @@ caught      chain-leaves-the-last-first: the gate: FAIL steps.txt line 474: mark
 caught      chain-takes-any-number-of-pivots: the gate: FAIL a_chain_with_a_pivot_too_few: refused as PremisesDoNotFit, not ArgumentsDoNotFit
 caught      chain-of-no-pivots: the gate: FAIL a_chain_of_no_pivots: refused as NoRefutation, not ArgumentsDoNotFit
 caught      chain-premise-read-off-by-one: the gate: FAIL two_ways_in_and_both_are_shut: the checker not-yet, and the manifest says accepts
+caught      prenex-merges-any-quantifier: the gate: FAIL a_forall_over_an_exists_merged: refused as NoRefutation, not SideConditionFails
+caught      prenex-stops-at-the-first-level: the gate: FAIL a_forall_merged_only_part_of_the_way: refused as NoRefutation, not SideConditionFails
+caught      prenex-no-comparison: the gate: FAIL each_value_is_that_one_or_is_not: the checker accepted a mutant: wrong rule name at command 12
+caught      prenex-loses-the-outer-binder: the gate: FAIL adding_in_either_order_for_every_pair: the checker not-yet, and the manifest says accepts
+caught      prenex-inner-first: the gate: FAIL steps.txt line 510: marked ok, and the checker says refused 1 SideConditionFails
+caught      prenex-keeps-the-nested-body: the gate: FAIL adding_in_either_order_for_every_pair: the checker not-yet, and the manifest says accepts
 caught      or-taut-no-negation: the gate: FAIL each_value_is_that_one_or_is_not: the checker not-yet, and the manifest says accepts
 caught      or-taut2-no-negation: the gate: FAIL each_value_is_not_that_one_or_is: the checker not-yet, and the manifest says accepts
 caught      or-taut-false: the gate: FAIL each_value_is_that_one_or_is_not: the checker not-yet, and the manifest says accepts
@@ -173,7 +179,7 @@ caught      basis-names-a-fixed-solver: the gate: FAIL counter_stays_in_bound: i
 caught      basis-keeps-one-kernel-fact: the gate: FAIL timer_rank_goes_down: its basis says it assumes [(DueTimerFiresOrGiveUpIsJournaled, Assumed)], and it was given [DueTimerFiresOrGiveUpIsJournaled, QueuedFollowOnIsDeliveredOrEndsInAJournaledOutco
 caught      coordination-suggests-helper-facts: the gate: FAIL cross_record_with_no_cover: a verdict of rejected:needs-coordination suggests Some("add helper facts or proof steps in the proof language; the checker checks everything")
 caught      a-lemmas-facts-are-the-questions: the gate: FAIL a_lemmas_fact_assumed: the checker accepted a proof of a false claim
-caught      the-translate-command-prints-no-proof: the check: small-checker: proofs/lean/checker/stored/approval_waits_for_a_person.proof is not the proof cvc5 and the translation write today
+caught      the-translate-command-prints-no-proof: the check: small-checker: proofs/lean/checker/stored/adding_in_either_order_for_every_pair.proof is not the proof cvc5 and the translation write today
 caught      the-judge-command-accepts-whatever-it-reads: the check: small-checker: the gate's judge says 'accepted' of a proof that assumes what is no fact
 caught      token-for-any-checker: the gate: FAIL no_number_is_both: its proof gave no token for its own question, or gave one for an edited rule or as another checker's
-178 of 178 Rust plants caught
+184 of 184 Rust plants caught

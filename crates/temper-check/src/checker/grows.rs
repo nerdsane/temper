@@ -263,6 +263,7 @@ proof fn computed_grows(
             assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args));
         }
         Computed::Absorb => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
+        Computed::QuantMergePrenex => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::Factoring => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::Reordering => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::AndElim => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
