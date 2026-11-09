@@ -92,6 +92,8 @@ pub enum AppPart {
     VaultKeys,
 }
 
+/*~ } ~*/
+
 impl AppPart {
     /// What a refusal calls this part. Nothing keys on it.
     pub fn name(self) -> Name {
@@ -103,6 +105,8 @@ impl AppPart {
         })
     }
 }
+
+/*~ verus! { ~*/
 
 /// What a grant gives (S-POLICY-03).
 #[derive(Clone, Debug, PartialEq, Eq)]

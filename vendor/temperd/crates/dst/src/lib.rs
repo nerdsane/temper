@@ -166,6 +166,14 @@ pub enum Step {
         actor: String,
         entry: String,
     },
+    /// The next timer run of this actor, on whichever node, delivers this timer whatever its row says,
+    /// as a host may: "the code may run again after a crash". `again` is the row this name last ran
+    /// with, whatever became of it since, and otherwise it is the row set now, due or not.
+    DeliverTimer {
+        actor: String,
+        timer: String,
+        again: bool,
+    },
     /// This node loads this actor, with no message to do it.
     Load(u64, String),
     /// A wake a scan sent is lost.
@@ -517,6 +525,10 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     pub wakes: Vec<(String, String)>,
     /// The node ownership last named for an actor a wake could not load, as a route cache would.
     pub wake_routes: BTreeMap<String, u64>,
+    /// What each actor's next timer run delivers in place of what its transaction chose.
+    deliver_timer: BTreeMap<String, (String, bool)>,
+    /// The row each timer last ran with, by actor and name.
+    timer_rows_run: BTreeMap<(String, String), temperd_storage::db::TimerRow>,
     /// The actor behind each message that came out of the outbox.
     sender_of: BTreeMap<u64, String>,
     journal: Option<observations::Journal>,
@@ -616,6 +628,8 @@ impl<A: Actor> Cluster<A> {
             outbox: vec![],
             wakes: vec![],
             wake_routes: BTreeMap::new(),
+            deliver_timer: BTreeMap::new(),
+            timer_rows_run: BTreeMap::new(),
             sender_of: BTreeMap::new(),
             journal: None,
             storage_journal: None,
@@ -1352,6 +1366,14 @@ impl<A: Actor> Cluster<A> {
             }
             Step::WakeArrives { node, actor, entry } => {
                 self.engine_step(node, EngineInput::Wake { actor, entry })
+            }
+            Step::DeliverTimer {
+                actor,
+                timer,
+                again,
+            } => {
+                self.deliver_timer.insert(actor, (timer, again));
+                Ok(())
             }
             Step::Load(node, actor) => self.engine_step(node, EngineInput::Load { actor }),
             Step::LoseWake { actor, entry } => {

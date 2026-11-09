@@ -1,8 +1,6 @@
-//! covers = ["S-LOG-06", "C-09"]
+//! covers = ["S-LOG-06"]
 //! route = "dst"
 //! fact = "a timer is delivered at least once while set, even on an unloaded actor"
-//!
-//! `timer_is_delivered_on_one_node` is this scenario on one node.
 //!
 //! Each actor sets a timer, sets another and cancels that, and goes idle until it unloads. Nothing else
 //! asks for it, and faults go on. Every timer still set must run, and the cancelled one must not.

@@ -30,7 +30,7 @@ pub struct Firing {
 /// A run on the handler slot with no author code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LibraryRun {
-    /// Spend a retry and move the deadline, or delete the row and give up.
+    /// Spend a retry and move the deadline, or record a give-up.
     Retry(Firing),
     /// The current entry woke the actor early, so store a new one and make it current.
     Reconcile,

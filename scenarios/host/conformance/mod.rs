@@ -121,6 +121,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: wake_past_a_peers_limit_goes_on_the_next_scan::run,
     },
     Entry {
+        name: "timer_give_up_is_recorded",
+        run: timer_give_up_is_recorded::run,
+    },
+    Entry {
         name: "lost_node_actors_are_taken_over",
         run: lost_node_actors_are_taken_over::run,
     },
@@ -171,15 +175,6 @@ pub struct KnownFailing {
 }
 
 pub const KNOWN_FAILING: &[KnownFailing] = &[
-    KnownFailing {
-        scenario: "timer_give_up_is_recorded",
-        run: timer_give_up_is_recorded::run,
-        fact: "a give-up is recorded",
-        seed: 0,
-        every_seed: true,
-        fails_with: "holds no record",
-        description: "a timer out of retries is deleted with no record the actor or anyone else can read",
-    },
     KnownFailing {
         scenario: "barrier_can_tell_a_node_can_no_longer_reply",
         run: barrier_can_tell_a_node_can_no_longer_reply::run,

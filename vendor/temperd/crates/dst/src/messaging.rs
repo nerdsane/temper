@@ -399,6 +399,13 @@ impl<A: Actor> Cluster<A> {
         if self.audit.opaque {
             return Ok(());
         }
+        // A wake on its way to its actor's owner is no message of any send.
+        if matches!(
+            envelope.kind,
+            Some(temperd_messaging::wire::envelope::Kind::Wake(_))
+        ) {
+            return Ok(());
+        }
         let wire = WireId {
             sender: from,
             sequence: envelope.sequence,
