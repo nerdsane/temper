@@ -353,7 +353,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 16987a98.
 - **Wrong:** a machine with no door refuses every move, and `AuthorizedRead::mint` with no door let every field through to any caller. So a node whose machine lost its door, as finding 49's did, would have moved nothing and read everything. No scenario read through it, and nothing reached it on the paths that run today.
 - **Where:** our code.
-- **Fixed:** 7dc3cafd2: no door to ask ends a read as an engine error, as it ends a move.
+- **Fixed:** 59b2711dc: no door to ask ends a read as an engine error, as it ends a move.
 
 # Part 2: bugs in the DST harness itself
 

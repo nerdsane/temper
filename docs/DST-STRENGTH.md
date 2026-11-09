@@ -854,6 +854,8 @@ Wrong changes tried: 68. Passed every scenario before: 20. Still passing now: 2,
 - Every wrong change sits behind a number read at run time, in a throwaway copy. With every number off, every scenario passed on one seed at ed6e6ea9, but the one below, and this round's twelve passed on six at 53ef4702.
 - `a_route_says_what_a_refusal_says` failed on the clean copy at 16987a98 and ed6e6ea9, on every seed, which 3fc7cf7e fixed while this ran. The sweeps left it out.
 
+- This round's twelve passed 200 seeds once and 20 seeds twice at 0adde3e39, with main merged in. One of them took a line for main's new `told_on_nothing` after that, and all twelve passed three seeds twice on the tree that landed.
+
 This table is kept by hand from the runs. No gate reads it.
 
 | Wrong change | Code | Before | Now |
