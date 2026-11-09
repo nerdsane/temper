@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use temper_ir::hash::sha256;
+use temper_ir::hash::{Hash, sha256};
 use temper_ir::kinds::module::ModuleForm;
 
 /// What the program compiled, and the hash a verdict would name it by.
 pub struct Artefact {
     pub bytes: Vec<u8>,
-    pub named: [u8; 32],
+    pub named: Hash,
 }
 
 /// What admission's reading of a module says of it.
@@ -67,8 +67,8 @@ impl Compiler {
             stopped(format!("{}: {said}", String::from_utf8_lossy(text)));
         }
         let bytes = fs::read(&artefact).unwrap_or_else(|why| stopped(format!("{}: {why}", artefact.display())));
-        let named = sha256(&bytes).0;
-        let printed: String = named.iter().map(|byte| format!("{byte:02x}")).collect();
+        let named = sha256(&bytes);
+        let printed: String = named.0.iter().map(|byte| format!("{byte:02x}")).collect();
         if said.trim() != printed {
             stopped(format!("it printed {said}, and what it wrote hashes to {printed}"));
         }
