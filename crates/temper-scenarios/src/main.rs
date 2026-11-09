@@ -11,8 +11,11 @@ mod auth_agent_kind;
 mod auth_caller_identity;
 #[path = "../../../scenarios/door/declared-destinations/mod.rs"]
 mod door_declared_destinations;
+mod heavy;
 #[path = "../../../scenarios/host/conformance/mod.rs"]
 mod host_conformance;
+#[path = "../../../scenarios/host/host-conformance-kit/mod.rs"]
+mod host_conformance_kit;
 #[path = "../../../scenarios/kernel/app-input/mod.rs"]
 mod kernel_app_input;
 #[path = "../../../scenarios/kernel/commit-core/mod.rs"]
@@ -23,6 +26,10 @@ mod kernel_confirmed_outcomes;
 mod kernel_idempotent_retries;
 #[path = "../../../scenarios/kernel/timers/mod.rs"]
 mod kernel_timers;
+#[path = "../../../scenarios/policy/policy-engine/mod.rs"]
+mod policy_policy_engine;
+#[path = "../../../scenarios/read/read-door/mod.rs"]
+mod read_read_door;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
@@ -62,9 +69,12 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
     sim_foundation::SCENARIOS
         .iter()
         .chain(host_conformance::SCENARIOS)
+        .chain(host_conformance_kit::SCENARIOS)
         .chain(sim_trace_check::SCENARIOS)
         .chain(tenant_platform_logs_and_apps::SCENARIOS)
         .chain(door_declared_destinations::SCENARIOS)
+        .chain(policy_policy_engine::SCENARIOS)
+        .chain(read_read_door::SCENARIOS)
         .chain(kernel_app_input::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
         .chain(verify_one_meaning::SCENARIOS)

@@ -4,10 +4,11 @@
 //! Restarts drop no timer (L2-041) and a boot needs no one to re-arm any (L2-047). Tickets are armed, one of them
 //! under a log long enough that the runtime has stored a snapshot past its first, so a restore goes through it,
 //! and every node dies at once. Some seeds bring them back before the timers are due and others after. Then the
-//! nodes run under the seed's faults with no request at all, and every timer must fire.
+//! nodes run under the seed's faults with no request at all, and every timer must fire. The fire is read from the
+//! log, since the node that holds it can be lost before any view of it is read, and from before anyone asked.
+use super::real_log::log_from_before_asking;
 use super::tickets::{
-    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, faults_here, fired_once, log_when_asked, moved, scripted, settle,
-    stopped, watch,
+    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, faults_here, fired_once, moved, scripted, settle, stopped, watch,
 };
 use crate::Ending;
 use temper_sim::{Failure, Options, Schedule, Sim, Step};
@@ -48,17 +49,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
     watch(sim, checks, WATCHED_MS)?;
     let tickets = TICKETS.iter().map(|(_, ticket)| *ticket).chain([LONG]);
     for ticket in tickets {
-        if !checks.first_fire_ms.contains_key(ticket) {
-            return Err(stopped(
-                sim,
-                seed,
-                format!(
-                    "{ticket} was armed, every node restarted, and in {} ms with no request it had not fired",
-                    sim.world().elapsed_ms()
-                ),
-            ));
-        }
-        let log = log_when_asked(sim, checks, seed, ticket)?;
+        let log = log_from_before_asking(sim, checks, seed, ticket)?;
         fired_once(sim, seed, ticket, &log)?;
     }
     Ok(())

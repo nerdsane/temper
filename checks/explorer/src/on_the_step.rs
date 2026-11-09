@@ -898,11 +898,11 @@ fn bounds_come_from_the_app(log: &mut Log) {
     );
     let printed = comparing.to_string();
     for bound in [
-        "open_counter.amount in [9, 10, 11, 12]",
-        "open_counter.wait in [0, 1, 2]",
-        "open_counter.on in [Bool(false), Bool(true)]",
-        "open_counter.other in [s0, s1, s2, s3]",
-        "lower.by in [9, 10, 11, 12]",
+        "amount of open_counter in [9, 10, 11, 12]",
+        "wait of open_counter in [0, 1, 2]",
+        "on of open_counter in [Bool(false), Bool(true)]",
+        "other of open_counter in [s0, s1, s2, s3]",
+        "by of lower in [9, 10, 11, 12]",
         "every commit's time in [0]",
         "every move's principal in",
         "3 records of Counter",

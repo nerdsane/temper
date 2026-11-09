@@ -770,7 +770,8 @@ fn facts_of(app: &App, principal: &Principal) -> AppFacts<Pick> {
         for (key, ty) in caller_keys(&action.input) {
             action_inputs.push((index, inputs.len()));
             inputs.push(InputFacts {
-                name: format!("{}.{}", action.name.as_str(), key.as_str()),
+                // Words for a report's reader: no code reads this back, so it is no identifier.
+                name: format!("{} of {}", key.as_str(), action.name.as_str()),
                 kind: kind_of_key(app, &compared, action, key, ty, principal),
             });
         }

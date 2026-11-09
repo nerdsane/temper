@@ -2,10 +2,10 @@ check: 48-explorer-search
 why: S-VERIFY-04: a kept refused send looks up its start state by its move's number instead of its state's, so it spends a start its run doesn't hold: a start no run holds can stop a search that fits, and the count goes past the heap.
 
 diff --git a/crates/temper-check/src/explorer/search.rs b/crates/temper-check/src/explorer/search.rs
-index bd96721e..3b3f6529 100644
+index db0196f4..7faaa176 100644
 --- a/crates/temper-check/src/explorer/search.rs
 +++ b/crates/temper-check/src/explorer/search.rs
-@@ -865,7 +865,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
+@@ -864,7 +864,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
              .refused_bytes
              .saturating_add(count_of(entries))
              .saturating_add(count_of(sentence_bytes.saturating_mul(2)))

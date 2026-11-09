@@ -23,6 +23,8 @@ use temper_step::terms::{ConstructorDeclaration, FieldDeclaration, Op, Quantifie
 use super::Why;
 use super::hash::{Hash, sha256};
 
+/*@ data { @*/
+
 /// One S-expression.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sexp<'a> {
@@ -32,6 +34,8 @@ pub enum Sexp<'a> {
     Quoted(&'a str),
     List(Vec<Sexp<'a>>),
 }
+
+/*@ } @*/
 
 impl<'a> Sexp<'a> {
     /// The word this is, if it is one.
