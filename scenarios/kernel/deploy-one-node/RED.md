@@ -65,6 +65,12 @@ scenario=a_node_serves_a_bundle_it_was_not_started_with seed=1 commit=affc16779e
 
 scenario=the_pointer_moves_from_its_head_under_faults seed=11 commit=affc16779e790b9b09d2dfd776dd755dcd25e112 assertion=transition 559: t00000000000000000000000000000007-a00000000000000000000000000000001-control at position 5: the pointer moved to a bundle no verdict admits
 
+What the answer waited for was read before the row moved, so a handler between a node's turn and that turn's work was in no drain (the board model's F-1). The simulator's driver could not show it until it ran handlers there. No behaviour was taken out here: this is what the code did.
+
+scenario=a_handler_between_a_turn_and_its_row_is_in_the_drain seed=0 commit=a4b10207b439d1793bd0b70c1b7b8e956cf1e936 assertion=transition 220: the barrier passed the deploy at 5 with a move that read the old row still to be answered
+scenario=a_handler_between_a_turn_and_its_row_is_in_the_drain seed=1 commit=a4b10207b439d1793bd0b70c1b7b8e956cf1e936 assertion=transition 220: the barrier passed the deploy at 5 with a move that read the old row still to be answered
+scenario=a_handler_between_a_turn_and_its_row_is_in_the_drain seed=2 commit=a4b10207b439d1793bd0b70c1b7b8e956cf1e936 assertion=transition 220: the barrier passed the deploy at 5 with a move that read the old row still to be answered
+
 ## What the scenarios need of the machine
 
 - `ServedMachine` is one machine for every actor, the one a node's bundles are served by. It tells a control actor from the others by the name the runtime holds it under, `t<tenant>-a<app>-control`, as its start is told it.
