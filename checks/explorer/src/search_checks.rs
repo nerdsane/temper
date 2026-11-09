@@ -67,6 +67,7 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     a_refused_send_spends_what_it_keeps(log);
     a_refused_send_spends_only_the_start_it_keeps(log);
     each_budget_is_refused_by_name(log);
+    a_search_cut_at_its_depth_is_no_pass(log);
     an_action_past_its_budget_runs_nothing(log);
     no_search_stops_at_a_silent_cap(log);
     // B-04 counts this one in executed instructions, since Stateright counts no unit of ours and the two
@@ -810,6 +811,63 @@ fn each_budget_is_refused_by_name(log: &mut Log) {
         format!(
             "a liveness search whose states and edges reach {bytes_each} bytes per state is refused, naming that budget: {}",
             report.ending_line()
+        ),
+    );
+}
+
+/// A search cut at its depth bound says so, a liveness search as a safety search does: it can't clear what it did not
+/// reach. An app's budget names the depth each of its searches runs under, its sends' among them.
+fn a_search_cut_at_its_depth_is_no_pass(log: &mut Log) {
+    let one_level = Levels(1);
+    let facts = Approvals.facts();
+    let limits = SearchLimits {
+        max_depth: one_level,
+        ..no_limits()
+    };
+    for (index, rule) in facts.rules.iter().enumerate() {
+        let instance = instance_for(&facts, rule);
+        let report = search_liveness(&Approvals, &instance, index, &limits).report;
+        log.check(
+            report.ending == Ending::HitDepthBound && report.depth_reached == 1,
+            format!(
+                "{}: a liveness search stopped at depth 1 says it hit its bound: {}",
+                rule.name,
+                report.ending_line()
+            ),
+        );
+    }
+    let shallow = Budget {
+        max_depth: one_level,
+        states_per_rule: Count(u64::MAX),
+        states_per_app: Count(u64::MAX),
+        bytes_per_state: BYTES_PER_EXPLORED_STATE.value(),
+    };
+    let report = explore_app(&Approvals, &shallow);
+    log.check(
+        !report.rules.is_empty()
+            && report
+                .rules
+                .iter()
+                .all(|rule| rule.ending == Ending::HitDepthBound && rule.bounds.max_depth == one_level),
+        format!(
+            "approvals: every search of an app stops at the depth its budget names, and prints it: {:?}",
+            report.rules.iter().map(|rule| rule.ending_line()).collect::<Vec<_>>()
+        ),
+    );
+    let on_another_type = crate::fixtures::pairs::Pairs {
+        rules: vec![RuleFacts {
+            name: "says_nothing_of_the_sends".to_string(),
+            kind: RuleKind::Safety,
+            mentions: vec![4],
+            compares: vec![],
+        }],
+    };
+    let report = explore_app(&on_another_type, &shallow);
+    log.check(
+        report.sends.len() == 2 && report.sends.iter().all(|send| send.bounds.max_depth == one_level),
+        format!(
+            "pairs: so does each search of sends: {:?}",
+            report.sends.iter().map(|send| send.ending_line()).collect::<Vec<_>>()
         ),
     );
 }

@@ -548,6 +548,7 @@ pub fn search_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     a_rule_the_step_refuses(tlc, log)?;
     a_waiting_call_is_renamed_with_its_record(log);
     bounds_come_from_the_app(log);
+    a_guard_gets_the_value_it_names(log);
     an_action_past_its_budget_on_the_step(log);
     the_report_counts_only_what_ran(log);
     renaming_goes_through_a_childs_id(log);
@@ -574,6 +575,7 @@ pub fn follow_ons_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     a_rule_the_step_refuses(tlc, log)?;
     refused_sends(log);
     a_refused_intent_is_a_false_send(log);
+    admission_reads_a_false_send(log);
     a_lane_keeps_its_order(log);
     answers_come_as_moves_of_their_own(log);
     each_answer_runs_under_its_own_cause(log);
@@ -758,6 +760,13 @@ fn refused_sends(log: &mut Log) {
             rule.ending_line()
         ),
     );
+    let printed = rule.to_string();
+    for bound in ["seat of call in [s1, s2, s3]", "seat of sow in [s1, s2, s3, s4]"] {
+        log.check(
+            printed.contains(bound),
+            format!("sends, on the step: an id tries each seat and one absent, and a first move's one fresh too: {bound}:\n{printed}"),
+        );
+    }
     let refused: Vec<Vec<String>> = rule
         .refused_sends
         .iter()
@@ -843,6 +852,75 @@ fn a_refused_intent_is_a_false_send(log: &mut Log) {
             report.rules.iter().map(|rule| rule.ending_line()).collect::<Vec<_>>()
         ),
     );
+}
+
+/// What admission itself makes of a false send, on the path it runs: a run settles a rule with no solver asked, so
+/// these judge with none. A rule that holds only when a follow-on lands first is rejected as false, a false send under
+/// a rule that holds is too, and a false send no rule's search holds refuses the bundle by the send it is.
+fn admission_reads_a_false_send(log: &mut Log) {
+    let no_solvers = Tools {
+        cvc5: "/no/cvc5".to_string(),
+        z3: "/no/z3".to_string(),
+        ethos: "/no/ethos".to_string(),
+        logos: "/no/logos".to_string(),
+        calculus: "/no/calculus".to_string(),
+        scratch: "/no/scratch".to_string(),
+    };
+    let judged_with_no_solver = |what: &str, app: &App, log: &mut Log| -> Option<RulesJudged> {
+        let judged: Result<RulesJudged, StepFailed> = judge_rules(app, &no_solvers, &mut ProofStore::default());
+        log.check(
+            judged.as_ref().is_ok_and(|judged| judged.asked == 0),
+            format!(
+                "{what}, at admission: a run settles it, so no solver is asked: {:?}",
+                judged.as_ref().err()
+            ),
+        );
+        judged.ok()
+    };
+    let rejected_as_false = |what: &str, app: App, rule: &str, log: &mut Log| {
+        let Some(judged) = judged_with_no_solver(what, &app, log) else {
+            return;
+        };
+        let found = judged.rules.iter().find(|one| one.verdict.rule == rule);
+        log.check(
+            found.is_some_and(|one| one.verdict.outcome == RuleOutcome::RejectedFalse),
+            format!(
+                "{what}, at admission: {rule} is rejected as false: {:?}",
+                found.map(|one| one.verdict.outcome.word())
+            ),
+        );
+        log.check(
+            judged.defect.is_none() && judged.sends.is_empty(),
+            format!(
+                "{what}, at admission: a rule's search holds what it sends, so nothing else refuses it: {:?}, {:?}",
+                judged.defect, judged.sends
+            ),
+        );
+    };
+    rejected_as_false("door", apps::door(), "brought_only_while_open", log);
+    rejected_as_false("sends", apps::sends(false), "seats_are_seats", log);
+    rejected_as_false("stale bring", apps::stale_bring(), "doors_are_doors", log);
+
+    let mut with_no_rule = apps::sends(false);
+    with_no_rule.rules.clear();
+    if let Some(judged) = judged_with_no_solver("sends with no rule", &with_no_rule, log) {
+        log.check(
+            judged.defect.as_deref().is_some_and(|defect| {
+                defect.starts_with("the sends of Caller, Seat: false") && defect.contains("refuses a send")
+            }),
+            format!(
+                "sends with no rule, at admission: a false send no rule's search holds refuses the bundle, by name: {:?}",
+                judged.defect
+            ),
+        );
+        log.check(
+            matches!(&judged.sends[..], [(sends, _)] if sends == "the sends of Caller, Seat"),
+            format!(
+                "sends with no rule, at admission: its search is reported: {:?}",
+                judged.sends
+            ),
+        );
+    }
 }
 
 /// Two rows on one lane go in the sender's log order, so the second never runs into a status only the first gives.
@@ -1079,7 +1157,9 @@ fn bounds_come_from_the_app(log: &mut Log) {
     for bound in [
         "amount of open_counter in [9, 10, 11, 12]",
         "wait of open_counter in [0, 1, 2]",
+        "label of open_counter in [Text(fresh)]",
         "on of open_counter in [Bool(false), Bool(true)]",
+        "shade of open_counter in [Sum { variant: Name(\"Red\"), payload: None }, Sum { variant: Name(\"Blue\"), payload: Some(Bool(false)) }]",
         "other of open_counter in [s0, s1, s2, s3]",
         "by of lower in [9, 10, 11, 12]",
         "every commit's time in [0]",
@@ -1130,6 +1210,72 @@ fn bounds_come_from_the_app(log: &mut Log) {
             "every kind of input, on the step: its {} assignments are each a move of their own",
             moves.len()
         ),
+    );
+}
+
+/// A text tries what guards compare it with and a sum tries each variant, so an action whose guard wants one of those
+/// runs and is not called never enabled, a rule false only there has its run, and what it offers is what it printed.
+fn a_guard_gets_the_value_it_names(log: &mut Log) {
+    let app = on_step(NoTwin(apps::picked_whole));
+    let report = explore_app(&app, &enough());
+    log.check(
+        report.never_enabled.is_empty(),
+        format!(
+            "picked whole, on the step: each action runs on the value its guard wants: never enabled {:?}",
+            report.never_enabled
+        ),
+    );
+    let [named, azure, crimson, _] = &report.rules[..] else {
+        log.check(false, "picked whole, on the step: four rules, four searches");
+        return;
+    };
+    let cases = [(named, "name_it"), (azure, "paint_azure"), (crimson, "paint_crimson")];
+    for (rule, action) in cases {
+        log.check(
+            matches!(&rule.ending, Ending::Broken(run) if named_moves(&run.moves) == [action]),
+            format!(
+                "picked whole, on the step: {action} alone is the run: {}",
+                rule.ending_line()
+            ),
+        );
+    }
+    let bound_of = |input: &str| {
+        let found = named.bounds.inputs.iter().find(|(name, _)| name == input);
+        found.map(|(_, values)| values.clone())
+    };
+    let label = bound_of("label of name_it").unwrap_or_default();
+    log.check(
+        label.contains("secret") && label.contains("fresh"),
+        format!("picked whole, on the step: a text tries what a guard compares it with, and one fresh: {label}"),
+    );
+    for action in ["paint_azure", "paint_crimson"] {
+        let shade = bound_of(&format!("shade of {action}")).unwrap_or_default();
+        log.check(
+            shade.contains("Azure") && shade.contains("Crimson"),
+            format!("picked whole, on the step: a sum tries each of its variants: {shade}"),
+        );
+    }
+    let facts = app.facts();
+    let mut moves = Vec::new();
+    offered_moves(
+        &app,
+        &instance_for(&facts, &facts.rules[0]),
+        &AppState::default(),
+        &mut moves,
+    );
+    let as_guarded = |action: &str, key: &str, value: Value| request(action, 0, &[(key, value)]);
+    let sum_of = |variant: &str| Value::Sum {
+        variant: name(variant),
+        payload: None,
+    };
+    let wanted = [
+        as_guarded("name_it", "label", Value::Text("secret".to_string().into())),
+        as_guarded("paint_azure", "shade", sum_of("Azure")),
+        as_guarded("paint_crimson", "shade", sum_of("Crimson")),
+    ];
+    log.check(
+        wanted.iter().all(|one| moves.contains(one)),
+        "picked whole, on the step: what it offers holds the value each guard wants",
     );
 }
 

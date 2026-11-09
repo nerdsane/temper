@@ -9,6 +9,11 @@
 # route = "proven"
 set -uo pipefail
 # Exit 1 means a promise is broken, so whatever can't even start has to say something else.
+tools="${TEMPER_V2_SOLVERS:-}"
+if [ -z "$tools" ]; then
+    echo "explorer-follow-ons: TEMPER_V2_SOLVERS does not say where the solver tools are" >&2
+    exit 2
+fi
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 scratch="$(mktemp -d)" || exit 2
 trap 'rm -rf "$scratch"' EXIT
@@ -19,4 +24,4 @@ mkdir -p "$program" || exit 2
 cp -r checks/explorer/Cargo.lock checks/explorer/src "$program" || exit 2
 sed "s|\.\./\.\./crates|$PWD/crates|" checks/explorer/Cargo.toml >"$program/Cargo.toml" || exit 2
 cargo build -q --release --offline --manifest-path "$program/Cargo.toml" || exit 2
-"$CARGO_TARGET_DIR/release/explorer-check" follow-ons "$scratch"
+"$CARGO_TARGET_DIR/release/explorer-check" follow-ons "$tools" "$scratch"
