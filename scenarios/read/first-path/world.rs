@@ -274,6 +274,7 @@ impl Shell {
         loop {
             match turn {
                 Turn::Ask(asking) => {
+                    if let Ok(asked) = PlatformRequest::from_bytes(&asking.body) { if matches!(asked.action, PlatformAction::BindIssuer | PlatformAction::ClaimPair) { eprintln!("  EXCHANGE {index} asks {} {:?} key {} issuer {:?}", asking.actor, asked.action, asked.key, asked.input.first()); } }
                     self.out[index].at = At::Asking { asking, out: false };
                     return Ok(());
                 }
@@ -500,6 +501,7 @@ impl Scenario for Shell {
                 if let Ok(asked) = PlatformRequest::from_bytes(body) {
                     if asked.action == PlatformAction::ClaimPair {
                         let shown = PlatformReply::from_bytes(reply);
+                        eprintln!("  REPLY {:?}", PlatformReply::from_bytes(reply));
                         eprintln!("t{} CLAIM key {} input {:?} -> {:?}", world.transition(), asked.key, asked.input.iter().map(|(_, v)| format!("{v:?}")).collect::<Vec<_>>(), shown.map(|r| match r { PlatformReply::Applied{position, ..} => format!("applied {position}"), PlatformReply::Found{..} => "found".to_owned(), PlatformReply::Refused{reason, ..} => format!("{reason:?}") }));
                     }
                 }
