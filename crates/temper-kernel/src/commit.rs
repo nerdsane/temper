@@ -989,6 +989,13 @@ pub(crate) fn commit_time_after(last: Option<&Time>, clock_ms: u64) -> Time {
     }
 }
 
+/// Every commit of this actor's log, in order, as this transaction reads it. A row that does not read stops it, and
+/// nothing is said from the rows before it.
+pub(crate) fn commits_of_the_log(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, MachineError> {
+    let rows = txn.list(LOG_PREFIX, b"", usize::MAX)?;
+    rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
+}
+
 impl LogSoFar {
     /// Every row, in order, folded in this transaction. Nothing of an earlier run is read, so what comes
     /// back is the state at the position the next commit fills. A row that does not read stops it, and nothing
