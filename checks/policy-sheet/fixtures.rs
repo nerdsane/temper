@@ -19,7 +19,7 @@ use temper_check::loader_checks::{Ceilings, Problem};
 use temper_check::sheet::{
     FromState, MoveCell, OffPathFindings, PolicySheet, ReadOf, SheetFacts, ToState, Transition, policy_sheet,
 };
-use temper_ir::kinds::action::Sources;
+use temper_ir::kinds::action::{FollowOn, Sources};
 use temper_ir::kinds::door::Door;
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr};
 use temper_ir::kinds::policy::{ActionRef, Decision, GroupRef, Grantable, RoleRef, Who};
@@ -395,6 +395,13 @@ fn what_an_author_writes_stays_where_it_goes(found: &mut Findings) -> Result<(),
             destination.may_carry_personal_data = false;
         }
     }
+    // A request that holds a whole record reads every personal field of it.
+    let note = admitted.ir.actions.iter_mut().find(|action| action.name == name("note"));
+    let follow_on = note.and_then(|action| action.follow_ons.first_mut());
+    let Some(FollowOn::OutsideCall { request, .. }) = follow_on else {
+        return Err("the fixture's move note calls no door".to_owned());
+    };
+    *request = Expr::This;
     let rule = admitted.ir.rules.first_mut().ok_or("the fixture has no rule")?;
     rule.sentence.0 = "one | two\nthree\rfour".to_owned();
     let said = rule.name.as_str().to_owned();
@@ -405,6 +412,12 @@ fn what_an_author_writes_stays_where_it_goes(found: &mut Findings) -> Result<(),
         has_row(&lines, &["push", "email of Contact", "crm", "", "no"]),
         format!("a flow to a door not declared for it does not say so: {:?}", sheet.flows),
     );
+    for field in ["email", "phone"] {
+        found.check(
+            has_row(&lines, &["note", &format!("{field} of Contact"), "ledger", "", "no"]),
+            format!("a whole record in a request does not show its {field} as a flow: {:?}", sheet.flows),
+        );
+    }
     found.check(
         lines.iter().any(|line| {
             line.starts_with(&format!("| {said} | one \\| two three four |")) && line.contains("rejected-not-yet-proven")
