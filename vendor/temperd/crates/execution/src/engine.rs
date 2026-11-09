@@ -6,7 +6,7 @@
 //! as an [`Output`]. `step` is a pure function of the engine's state and its input, so a
 //! recorded list of inputs replays to the same outputs.
 use crate::{
-    Config, LibraryRun, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult,
+    Config, FirePace, LibraryRun, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult,
     TimerChange, TimerReport,
     core::{Effect, Event, Execution},
 };
@@ -17,6 +17,7 @@ use temperd_ownership::{
 };
 use temperd_storage::{
     core::Built,
+    failure::Failure,
     names::Plan,
     node::{Input as NodeInput, IoId, Node, Notice, Output as NodeOutput},
 };
@@ -166,7 +167,7 @@ pub enum Done {
     InstallFailed {
         work: u64,
         activation: Activation,
-        reason: String,
+        reason: Failure,
     },
     Built {
         work: u64,
@@ -174,11 +175,13 @@ pub enum Done {
         change: TimerChange,
         /// What the instance says of how its start went.
         said: Vec<u8>,
+        /// How its overdue timers are kept to a pace.
+        pace: Option<FirePace>,
     },
     BuildFailed {
         work: u64,
         activation: Activation,
-        error: String,
+        error: Failure,
     },
     Returned {
         work: u64,
@@ -220,7 +223,7 @@ pub enum Done {
     CaptureFailed {
         work: u64,
         activation: Activation,
-        reason: String,
+        reason: Failure,
     },
     Checkpointed {
         work: u64,
@@ -230,7 +233,7 @@ pub enum Done {
     CheckpointFailed {
         work: u64,
         activation: Activation,
-        reason: String,
+        reason: Failure,
     },
     Compacted {
         work: u64,
@@ -240,7 +243,7 @@ pub enum Done {
     CompactFailed {
         work: u64,
         activation: Activation,
-        reason: String,
+        reason: Failure,
     },
 }
 
@@ -305,7 +308,7 @@ pub enum Output {
     /// went, or why there is no instance.
     StartEnded {
         activation: Activation,
-        ended: Result<Vec<u8>, String>,
+        ended: Result<Vec<u8>, Failure>,
     },
     /// A start hook wants the app's pointer from its control actor's holder. Messaging asks, and
     /// [`Input::PointerRead`] brings the answer.
@@ -962,10 +965,15 @@ impl Engine {
                 activation,
                 change,
                 said,
+                pace,
             } => {
                 self.out.push(Output::StartEnded {
                     activation: activation.clone(),
                     ended: Ok(said),
+                });
+                self.tell_core(Event::Paced {
+                    activation: activation.clone(),
+                    pace,
                 });
                 self.tell_core(Event::Built {
                     work,
@@ -985,7 +993,7 @@ impl Engine {
                 self.tell_core(Event::BuildFailed {
                     work,
                     activation,
-                    error,
+                    error: error.said,
                 });
             }
             Done::Returned {

@@ -499,7 +499,7 @@ impl<A: Actor> Host<A> {
             .node
             .next_file(a, force_snapshot)
             .ok_or("this activation is not loaded")?;
-        self.local.capture(a, txid, snapshot, self.now().wall_ms)
+        Ok(self.local.capture(a, txid, snapshot, self.now().wall_ms)?)
     }
     fn now(&self) -> Now {
         let clock: Arc<dyn Clock> = self.clock.clone();
@@ -553,6 +553,9 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     lost_power: BTreeSet<u64>,
     /// How many writes each disk has refused since a schedule last asked.
     refused: BTreeMap<u64, u64>,
+    /// Every core's own rules are checked every this many steps.
+    validate_every: u64,
+    steps_unvalidated: u64,
     /// When each listing in progress sent its first page, by process and prefix.
     listing_began: BTreeMap<(Process, String), usize>,
     peers_look_dead: bool,
@@ -678,6 +681,8 @@ impl<A: Actor> Cluster<A> {
             built_seq: BTreeMap::new(),
             lost_power: BTreeSet::new(),
             refused: BTreeMap::new(),
+            validate_every: 1,
+            steps_unvalidated: 0,
             listing_began: BTreeMap::new(),
             peers_look_dead: false,
             disk_seed: None,
@@ -1065,7 +1070,7 @@ impl<A: Actor> Cluster<A> {
             return Ok(None);
         }
         let slot = h.local.slot(actor)?;
-        slot.call(true, |txn| txn.list(prefix)).map(Some)
+        Ok(Some(slot.call(true, |txn| txn.list(prefix))?))
     }
     /// The timers this node's database holds, as committed, by name. `None` while a handler has it
     /// open or the database is not here.
@@ -1197,6 +1202,11 @@ impl<A: Actor> Cluster<A> {
             self.apply_step(s)
         }
     }
+    /// Check every core's own rules every this many steps and not on each, for a run of many thousands
+    /// of actors, where each check reads every one of them that is loaded.
+    pub const fn validate_cores_every(&mut self, steps: u64) {
+        self.validate_every = steps;
+    }
     /// Run one step, then check every core's own rules on every node.
     fn apply_step(&mut self, s: Step) -> Result<(), String> {
         let ran = self.run_step(s);
@@ -1212,6 +1222,11 @@ impl<A: Actor> Cluster<A> {
         }
         self.note_probes();
         ran?;
+        self.steps_unvalidated += 1;
+        if self.steps_unvalidated < self.validate_every {
+            return Ok(());
+        }
+        self.steps_unvalidated = 0;
         self.validate_cores()
     }
     fn run_step(&mut self, s: Step) -> Result<(), String> {
@@ -1351,7 +1366,7 @@ impl<A: Actor> Cluster<A> {
             Step::CaptureRelease(n, actor) => {
                 let (h, _, _) = self.unpaused(n, &actor)?;
                 h.node.plain()?;
-                h.local.capture_release(&actor)
+                Ok(h.local.capture_release(&actor)?)
             }
             Step::CaptureAcquire(n, actor) => {
                 let (h, _, _) = self.unpaused(n, &actor)?;
@@ -1617,13 +1632,13 @@ impl<A: Actor> Cluster<A> {
             self.harmed(node, Harm::ReadFailed);
         }
     }
-    /// How many writes this node's disk has refused for lack of room since the last time this asked.
-    #[must_use]
     /// How many timer entries have heard S3's 409 from a [`Step::ContendEntries`].
     #[must_use]
     pub const fn entries_contended(&self) -> u64 {
         self.entries_contended
     }
+    /// How many writes this node's disk has refused for lack of room since the last time this asked.
+    #[must_use]
     pub fn take_disk_refusals(&mut self, node: u64) -> u64 {
         self.refused.remove(&node).unwrap_or(0)
     }
@@ -1938,7 +1953,7 @@ impl<A: Actor> Cluster<A> {
         if h.running.get(&actor) != Some(&id) {
             return Err("this handler is not running".into());
         }
-        h.local.with_txn(&actor, |txn| replay::spill(txn, id))
+        Ok(h.local.with_txn(&actor, |txn| replay::spill(txn, id))?)
     }
     fn abort(&mut self, id: u64) -> Result<(), String> {
         let (h, _, actor, _) = self.eligible(id)?;

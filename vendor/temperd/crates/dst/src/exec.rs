@@ -202,7 +202,7 @@ impl Actor for TestActor {
                 }
                 Op::PanicInCall => {
                     self.log.push(id);
-                    ctx.with(|_| -> Result<(), String> {
+                    ctx.with(|_| -> Result<(), temperd_execution::Failure> {
                         panic!("handler {id} panicked inside a call")
                     })?;
                 }
@@ -310,6 +310,9 @@ pub struct ExecTuning {
     pub scanner: bool,
     #[serde(default)]
     pub wake_limit: Option<usize>,
+    /// How often the elected scanner lists what is due. By default, what the release runtime has.
+    #[serde(default)]
+    pub scan_ms: Option<u64>,
     /// What the actor machine's seam asks of a node is on.
     #[serde(default)]
     pub seam: bool,
@@ -335,6 +338,7 @@ impl Default for ExecTuning {
             log_limit_frames: c.log_limit_frames,
             scanner: false,
             wake_limit: None,
+            scan_ms: None,
             seam: false,
             start_after_snapshot: false,
             waits_for_its_lease: false,
@@ -358,6 +362,9 @@ impl ExecTuning {
                 wake_limit: self
                     .wake_limit
                     .unwrap_or(temperd_timers::Config::default().wake_limit),
+                scan_ms: self
+                    .scan_ms
+                    .unwrap_or(temperd_timers::Config::default().scan_ms),
                 request_ms: timing.request_ms,
                 entry_retry_ms: timing.retry_ms,
                 ..temperd_timers::Config::default()
@@ -928,7 +935,7 @@ impl<A: Actor> Cluster<A> {
         if h.paused {
             return Err("node paused".into());
         }
-        let reason = "the disk failed".to_owned();
+        let reason = temperd_execution::Failure::from("the disk failed");
         let done = match h.exec.jobs.remove(&work) {
             Some(Job::Capture { activation, .. }) => Done::CaptureFailed {
                 work,
@@ -1063,7 +1070,10 @@ impl<A: Actor> Cluster<A> {
                     }
                     Done::RolledBack { work, seq }
                 }
-                Err(error) => Done::RollbackFailed { work, error },
+                Err(error) => Done::RollbackFailed {
+                    work,
+                    error: error.into(),
+                },
             },
             Job::Capture {
                 activation,
@@ -1185,7 +1195,7 @@ impl<A: Actor> Cluster<A> {
             }
             Job::Compact { activation, slot } => {
                 match slot
-                    .ok_or_else(|| "no database".to_owned())
+                    .ok_or_else(|| "no database".into())
                     .and_then(|s| s.compact())
                 {
                     Ok(ok) => {
@@ -1820,7 +1830,7 @@ impl<A: Actor> Cluster<A> {
                 work,
                 Done::Returned {
                     work,
-                    result: RunResult::Err(error),
+                    result: RunResult::Err(error.into()),
                     sends: vec![],
                     timers: TimerReport::default(),
                 },
@@ -2267,6 +2277,7 @@ fn finish_hook<A: Actor>(
             match run::read_change(&task.slot) {
                 Ok(change) => {
                     let said = instance.said_at_start();
+                    let pace = instance.fire_pace();
                     exec.parked.insert(work, (task.actor.clone(), instance));
                     exec.report(
                         work,
@@ -2275,6 +2286,7 @@ fn finish_hook<A: Actor>(
                             activation,
                             change,
                             said,
+                            pace,
                         },
                     );
                 }
@@ -2295,7 +2307,7 @@ fn finish_hook<A: Actor>(
                 Done::BuildFailed {
                     work,
                     activation,
-                    error,
+                    error: error.into(),
                 },
             );
             None
@@ -2306,7 +2318,7 @@ fn finish_hook<A: Actor>(
                 Done::BuildFailed {
                     work,
                     activation,
-                    error: run::hook_panicked(&error),
+                    error: run::hook_panicked(&error).into(),
                 },
             );
             None

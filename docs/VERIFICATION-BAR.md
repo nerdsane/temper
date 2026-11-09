@@ -111,12 +111,21 @@ passed on as a parameter. Ours and Stateright search the Rust model and stop at 
 - **Apalache**, 0.62.4, on `registry` with 3 records, with type annotations: `nobody_is_denied` false at 4 moves, as ours says,
   in 3 s. `one_holder_at_most` holds to length 6 in 4.6 s, and length 12 did not finish in 400 s. Ours searches all 134 states
   in a third of a millisecond. It is bounded and symbolic, so this is a check of an answer and no race.
-- **Where another tool finds what ours misses.** A search holds 2 records of a type a rule names and 3 of one it compares. A rule
-  "at most two lamps are lit", written with `filter(..).size() <= 2`, goes through its table once, so it gets 2 records and its
-  search exhausts them finding nothing, though 3 lamps break it. TLC on 3 records finds that, and on 2 it doesn't. Ours claims no
-  more than it did: it prints 2 records and "explored to depth 10", and the rule's verdict on that sample, run through the second
-  step, is `rejected-needs-coordination`, never proven. **That is the one case found where another tool does better**, and its
-  fix lands next.
+- **Where another tool found what ours missed, now closed.** A search held 2 records of a type a rule names and 3 of one it
+  compares. A rule "at most two lamps are lit", written with `filter(..).size() <= 2`, goes through its table once, so it got 2
+  records and its search found nothing, where TLC at 3 records finds it in 3 moves. Its verdict was
+  `rejected-needs-coordination`, never proven. Now a number a rule compares a count of records with asks for one more record than
+  that number, of every type the rule names: a size, a size across two types, a fold. A table gone through N times at once asks
+  for N. A number past `RECORDS_A_COUNT_TAKES`, which is 8, asks for nothing, since no search could reach it inside a rule's budget.
+  So a rule like that keeps what it names and goes to its proof, and its report prints what it held. What each search runs over
+  from what it is asked for is what `checks/49-core-proofs` proves of `bounds.rs`, and the number itself comes from `explore_app`,
+  which is outside those proofs. `same_states.rs` holds each form
+  to TLC at the size that finds it, on the same states and first bad run, and at too few, where TLC finds nothing either. The
+  number must be a literal: a rule comparing a count with a field or a sum of fields is not followed.
+- **What that cost.** Nothing on real rules: on the private ports, on the laptop, the second step before and after this gave every
+  rule the same verdict, depth, states and moves tried, as none of them compares a count of records with a number. Their counts
+  are in `work/`. On the public sample `lamps` with those two rules, the second step now finds both false, at 3 and at 4 lamps, on
+  249 and 990 states.
 - **Not exercised:** TLC or tla-ts on a real app's rule. No tool here reads an app but through the one step, so what holds real
   rules to an outside reading is Stateright on the same step, which shares that step's meaning, and the small apps above.
   The tools not run: Spin, Alloy, FizzBee and P, none pinned here.

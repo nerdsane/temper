@@ -119,6 +119,8 @@ impl<A: Amount> Limit<A> {
 
 /*~ } ~*/
 
+/*~ verus! { ~*/
+
 impl<A: Amount> Limit<A> {
     /// Only an amount has a unit, so `Limit<u64>` can't be made.
     const fn new(resource: &'static str, value: A, reason: Reason) -> Self {
@@ -128,7 +130,11 @@ impl<A: Amount> Limit<A> {
             reason,
         }
     }
+}
 
+/*~ } ~*/
+
+impl<A: Amount> Limit<A> {
     pub const fn resource(&self) -> &'static str {
         self.resource
     }
@@ -168,13 +174,17 @@ pub const fn fits_a_record_id(length: usize) -> Option<usize>
 
 //@ } // verus!
 
+/*~ verus! { ~*/
+
 /// How deep kernel code may recurse on what an app gave it. A deep input once overflowed the stack and
 /// took every tenant on the node with it (L2-180).
-pub const RECURSION: Limit<Levels> = Limit::new(
+pub /*~ exec ~*/ const RECURSION: Limit<Levels> = Limit::new(
     "recursion on app input",
     Levels(128),
     Reason::Resource("a thread's default 2 MiB stack, at up to 16 KiB a level"),
 );
+
+/*~ } ~*/
 
 /// How deep a value's one form may go as it is written or read. A list and each value in it spend a level each, so
 /// what `RECURSION` lets a value nest takes twice its levels here, and a value the step can read has a form.
@@ -564,6 +574,17 @@ pub const RECORDS_A_RULE_COMPARES: Limit<Count> = Limit::new(
     Reason::Spec("S-VERIFY-04: 3 when the rule compares records of one type"),
 );
 
+/// The most records of a type a number in a rule asks one search for. A rule that compares a count with a number takes
+/// one more record than that number to break, and past this no search could reach it inside a rule's budget, so the rule
+/// keeps the records it names and goes to its proof.
+pub const RECORDS_A_COUNT_TAKES: Limit<Count> = Limit::new(
+    "records of a type a number in a rule asks one search for",
+    Count(8),
+    Reason::Attack(
+        "a rule comparing a count with a number no search can reach, to make admission build that many records",
+    ),
+);
+
 /// How many records of a type one search holds, when only messages connect it to what the rule names.
 pub const RECORDS_MESSAGES_CONNECT: Limit<Count> = Limit::new(
     "records of a type connected by messages to what a rule names, in one search",
@@ -611,22 +632,30 @@ pub const RENAMINGS_PER_STATE: Limit<Count> = Limit::new(
     Reason::Attack("a rule naming many record types, to make its renamings the product of their factorials"),
 );
 
+/*~ verus! { ~*/
+
 /// How many terms a polynomial may have while the checker normalizes one. Each product of sums multiplies
 /// what it holds, so without this a short proof text could ask for more terms than the machine has room.
-pub const POLYNOMIAL_TERMS: Limit<Count> = Limit::new(
+pub /*~ exec ~*/ const POLYNOMIAL_TERMS: Limit<Count> = Limit::new(
     "terms of one polynomial in a proof step",
     Count(4096),
     Reason::Attack("a proof whose products of sums grow a polynomial exponentially"),
 );
 
+/*~ } ~*/
+
+/*~ verus! { ~*/
+
 /// How many nodes one term of a proof may have, written out in full. The arena shares what repeats, so a
 /// few lines of `let` can name a term whose full form has more nodes than there are atoms, and a walk over
 /// a term costs its full form.
-pub const TERM_NODES: Limit<Count> = Limit::new(
+pub /*~ exec ~*/ const TERM_NODES: Limit<Count> = Limit::new(
     "nodes of one term in a proof, written out in full",
     Count(1_048_576),
     Reason::Attack("a proof that shares a term with itself until walking it would never end"),
 );
+
+/*~ } ~*/
 
 /// How much work cvc5 may spend on one question, in its own deterministic resource count and never a clock.
 pub const CVC5_WORK: Limit<Count> = Limit::new(
@@ -912,6 +941,44 @@ pub const TIMER_DELIVERY_RETRIES: Limit<Count> = Limit::new(
     "retries of a timer's delivery",
     Count(8),
     Reason::Spec("S-WORK-03: a passing fault ends in a later fire, and only an actor that can't run gives up"),
+);
+
+/// How many of an app's overdue fires a node has out at once, from the start of each to its confirmed commit, unless the
+/// operator states another number for that app.
+pub const OVERDUE_FIRES_AT_ONCE: Limit<Count> = Limit::new(
+    "an app's overdue fires out at once on one node",
+    Count(8),
+    Reason::Spec("B-10: v1's stated cap, since 1,610 timers fired at once at boot left 861 events unwritten"),
+);
+
+/// How many of an app's overdue fires a node starts in any one second, unless the operator states another number for that
+/// app. A node of three then takes a backlog as fast as the runtime's scan wakes one.
+pub const OVERDUE_FIRES_A_SECOND: Limit<Count> = Limit::new(
+    "an app's overdue fires started in one second on one node",
+    Count(8),
+    Reason::Spec("B-10: an outage's backlog goes at a stated rate, and the app's other moves stay within B-03"),
+);
+
+/// The span a stated overdue rate is counted over.
+pub const OVERDUE_RATE_SPAN: Limit<Milliseconds> = Limit::new(
+    "the span an overdue rate is counted over",
+    Milliseconds(1_000),
+    Reason::Spec("B-10: the overdue rate is stated in fires per second"),
+);
+
+/// How long past its due time a timer's fire counts as overdue. A fire this soon is one a healthy node delivered on time.
+pub const OVERDUE_FROM: Limit<Milliseconds> = Limit::new(
+    "how late a timer's fire is before it counts as overdue",
+    Milliseconds(1_000),
+    Reason::Spec("B-10: only what an outage left overdue goes at the stated rate, far inside the lateness budget"),
+);
+
+/// How often the elected scanner lists what is due and wakes the actors that hold it, which is what an unloaded actor's
+/// timer waits for.
+pub const WAKE_SCAN_EVERY: Limit<Milliseconds> = Limit::new(
+    "the time between two scans for what is due",
+    Milliseconds(60_000),
+    Reason::Spec("B-10: an unloaded actor's timer lateness is set with the scan period as a typed limit"),
 );
 
 /// How many commits of its log an actor's start reads at most, and how often a commit says where they begin. It is what
