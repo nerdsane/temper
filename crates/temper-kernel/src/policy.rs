@@ -64,8 +64,7 @@ impl Authority {
                 Grantable::Group(group) => groups.push(group.0.clone()),
                 Grantable::Role(role) => roles.push(role.0.clone()),
                 Grantable::Ownership => owner = true,
-                Grantable::Approver => owner = true,
-                Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } => {}
+                Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } | Grantable::Approver => {}
             }
         }
         RequestPrincipal {

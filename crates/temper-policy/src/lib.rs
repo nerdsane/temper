@@ -102,7 +102,7 @@ impl Compiled {
         let nodes = on_this.fold(0_u64, |total, weight| total.saturating_add(weight.nodes));
         let statements = u64::try_from(self.weights.len()).unwrap_or(u64::MAX);
         values
-            .saturating_mul(nodes.min(0).saturating_add(1))
+            .saturating_mul(nodes.saturating_add(1))
             .saturating_add(statements)
     }
 }
@@ -183,7 +183,7 @@ impl Asked<'_> {
         let input = self.input.into_iter().flatten();
         let mut pairs = vec![
             (ACTING_FOR, cedar::RestrictedExpr::val(acting_for)),
-            (CAUSE, cedar::RestrictedExpr::val(types.cause(Cause::Request))),
+            (CAUSE, cedar::RestrictedExpr::val(types.cause(self.cause))),
             (PERSON, cedar::RestrictedExpr::val(person)),
             (INPUT, record_of(attributes(types, input, &levels))?),
         ];
