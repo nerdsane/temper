@@ -2,6 +2,7 @@
 use crate::Entry;
 
 mod a_proposal_may_only_check;
+mod a_refusal_says_what_to_do_instead;
 mod a_read_takes_what_the_subset_lets_it;
 mod a_request_says_what_it_was_built_for;
 mod an_app_is_described_from_what_it_serves;
@@ -25,6 +26,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_proposal_may_only_check",
         run: a_proposal_may_only_check::run,
+    },
+    Entry {
+        name: "a_refusal_says_what_to_do_instead",
+        run: a_refusal_says_what_to_do_instead::run,
     },
     Entry {
         name: "a_read_takes_what_the_subset_lets_it",
