@@ -11,6 +11,7 @@ mod a_read_of_no_control_actor_claims_nothing;
 mod a_read_of_no_platform_log_claims_nothing;
 mod a_read_of_nothing_claims_nothing;
 mod a_request_before_ready_waits_for_its_answer;
+mod a_start_reads_through_its_door;
 mod a_start_that_panics_stays_in_its_app;
 mod a_stored_bundle_that_reads_serves_beside_one_that_does_not;
 mod boot_with_a_corrupt_record_and_a_malformed_bundle;
@@ -21,6 +22,10 @@ mod starting;
 mod the_door_answers_under_the_apps_own_bundle;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_start_reads_through_its_door",
+        run: a_start_reads_through_its_door::run,
+    },
     Entry {
         name: "first_start_records_the_platform_issuer_once",
         run: first_start_records_the_platform_issuer_once::run,

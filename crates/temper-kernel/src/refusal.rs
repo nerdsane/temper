@@ -709,7 +709,7 @@ fn by_policy(
 }
 
 /// Does a refusal for this reason say something of the state of a record? The door decides whether its caller hears it.
-const fn tells_of_the_record(reason: &RefusedFor) -> bool {
+pub(crate) const fn tells_of_the_record(reason: &RefusedFor) -> bool {
     matches!(
         reason,
         RefusedFor::WrongStatus

@@ -1807,6 +1807,14 @@ fn read_by_its_schema(app: &App, declared: &Action, given: &[(String, Value)]) -
     read.collect()
 }
 
+/// A door that says yes to everything, on the tree this scenario's red line ran on.
+struct Waved;
+impl PolicySide for Waved {
+    fn authorize(&self, asked: &WriteAsked<'_>) -> Result<Authorized<WriteRecord>, NotAuthorized> {
+        Ok(Authorized::mint(asked.record.clone(), asked.id.clone(), asked.position))
+    }
+}
+
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
@@ -1875,6 +1883,9 @@ impl MoveMachine {
         moved: Moved,
         position: u64,
     ) -> Result<AuthorizedMove, RefusedFor> {
+        if matches!(one.cause, Cause::IntentDelivery | Cause::EffectAnswer) {
+            return through_the_door(moved, records, one, position, &Waved).map_err(|_| RefusedFor::PolicyRefused);
+        }
         let Some(under) = &self.door else {
             return Err(RefusedFor::EngineError {
                 why: String::from("no host has handed this machine a policy door"),
@@ -2157,6 +2168,24 @@ impl MoveMachine {
         MoveReply::Refused { reason }
             .telling(log.last_position(), told.as_ref())
             .map(Some)
+    }
+
+    /// What a caller hears of why a move it asked about would not go, which is what its own move would hear: what stopped
+    /// the step says something of the record, so a caller the policy would not let make it hears only that it may not
+    /// (S-POLICY-06).
+    fn what_an_asker_hears(&self, reason: RefusedFor, asked: &MoveRequest, now: &Time, log: &LogSoFar) -> RefusedFor {
+        if !refusal::tells_of_the_record(&reason) {
+            return reason;
+        }
+        let declared = self.table.app().action(&asked.action);
+        let app = self.table.app();
+        let one =
+            declared.and_then(|declared| Some((declared, move_of(app, asked, declared, Cause::Request, now).ok()?)));
+        let said = one.and_then(|(declared, one)| self.decided_of(&one, declared, log));
+        if said.is_some_and(|said| said != DecidedBy::Permit) {
+            return RefusedFor::PolicyRefused;
+        }
+        reason
     }
 
     /// A caller's write. A write with no key is refused, then a repeat of a committed key is answered from its
@@ -3174,6 +3203,13 @@ impl ActorMachine for MoveMachine {
     /// A machine made with its door keeps it. The door is over the bundle this actor's app serves, so what can't be
     /// loaded has no door to make, and `recovered` says why.
     fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+        if let (None, RunningScope::Actor(actor)) = (&self.door, running) {
+            let door = doors.door_of(self.table.app(), &actor.app());
+            self.door = Some(UnderPolicy {
+                door: Box::new(door),
+                authority: Authority::default(),
+            });
+        }
         if self.load_bundle(Some(running)).is_err() {
             return;
         }
@@ -3215,7 +3251,10 @@ impl ActorMachine for MoveMachine {
         let read = match asked {
             Ok((record, id)) => {
                 let principal = platform_principal().map_err(|_| StartFailure::RecoveryFailed)?;
-                self.run_read(Ok(&ReadRequest { record, id, principal }), &tail, txn)
+                let door = self.door.take();
+                let read = self.run_read(Ok(&ReadRequest { record, id, principal }), &tail, txn);
+                self.door = door;
+                read
             }
             // An id no record can have is absent, once the log it is absent from has read.
             Err(_) => {
@@ -3243,9 +3282,10 @@ impl ActorMachine for MoveMachine {
     }
 
     /// The one way a request is decided, on no rows. What leaves nothing is its answer: a read is absent, and a move
-    /// that isn't a first move, or a first move the step refuses, gets that refusal. What tried to leave something goes
-    /// to the actor, which claims as ever. So does what the step lets through to the policy door when no host has
-    /// handed this machine one, as a node's door has not: only the actor can ask it.
+    /// that isn't a first move, or a first move the step refuses, gets that refusal, as far as the door says its caller
+    /// may hear it. What tried to leave something goes to the actor, which claims as ever. So does what the step lets
+    /// through to a policy door no host has handed this machine, whose bundle could not be loaded: only the actor can
+    /// say why.
     fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
         let mut nothing = NothingStored { now_ms, wrote: false };
         let reply = self.handle(request, &mut nothing)?;

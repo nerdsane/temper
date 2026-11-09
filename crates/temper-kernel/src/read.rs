@@ -70,8 +70,9 @@ pub(crate) enum Minted {
 }
 
 impl AuthorizedRead {
-    /// The one constructor. A machine under no door has no statements to ask, which only a machine no node runs is:
-    /// `checks/49-read-door` holds that what a node's crates make has one.
+    /// The one constructor. A machine under no door has no statements to ask, so nothing has let this caller through and
+    /// it reads nothing, as it moves nothing (S-POLICY-01). `checks/49-read-door` holds that what a node's crates make
+    /// has one.
     pub(crate) fn mint(
         stored: StoredRecord,
         caller: &Principal,

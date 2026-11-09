@@ -2,6 +2,7 @@
 //! API to real platform logs and a real Quint app's actors, on real nodes, under the seed's faults.
 use crate::Entry;
 
+mod a_caller_no_statement_permits_reaches_nothing;
 mod a_quint_app_answers_its_own_tenant;
 mod a_route_says_what_a_refusal_says;
 mod a_token_acts_in_its_issuers_tenant_alone;
@@ -45,5 +46,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_route_says_what_a_refusal_says",
         run: a_route_says_what_a_refusal_says::run,
+    },
+    Entry {
+        name: "a_caller_no_statement_permits_reaches_nothing",
+        run: a_caller_no_statement_permits_reaches_nothing::run,
     },
 ];

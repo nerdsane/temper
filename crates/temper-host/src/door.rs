@@ -1,8 +1,9 @@
 //! What a node's door does with a caller's request for an actor it does not hold, before anything claims it
 //! (S-CLUSTER-02): it lists that actor's files, read-only. An actor with files loads as ever. On an actor with none, a
 //! read, a move that is not a first move, or a first move the step refuses gets its answer here, with no claim,
-//! activation or snapshot. A listing that failed says nothing of what is there, so what a caller hears of it is a typed
-//! failure and never absent.
+//! activation or snapshot. It asks the door a machine of that actor would be handed, so a caller hears here what it would
+//! hear there (S-POLICY-06). A listing that failed says nothing of what is there, so what a caller hears of it is a
+//! typed failure and never absent.
 
 use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::served::NodeBundles;
