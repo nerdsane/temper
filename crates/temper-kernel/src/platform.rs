@@ -714,8 +714,8 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::ReadApp
         | PlatformAction::RecordImport
         | PlatformAction::DeleteTenant
-        | PlatformAction::ResolveIssuer => platform,
-        PlatformAction::ReadStanding => platform || person || agent,
+        | PlatformAction::ResolveIssuer
+        | PlatformAction::ReadStanding => platform,
         PlatformAction::CreateApp | PlatformAction::RenameApp => person || agent,
         PlatformAction::DeleteApp => platform || person || agent,
         PlatformAction::EraseUser => platform || person,
@@ -1229,10 +1229,6 @@ impl Asked<'_> {
         }
         let mut fields = app.clone();
         fields.insert(word_name(field::READABLE_NAME)?, readable.clone());
-        fields.insert(
-            word_name(field::INSTALLING_OWNER)?,
-            Value::User(OpaqueId::new(String::from("whoever renamed it"))),
-        );
         Ok(Decided::moved(vec![written(fact::APP, id, fields)?]))
     }
 
@@ -1328,7 +1324,7 @@ impl Asked<'_> {
 
     fn decide(&self) -> Result<Decided, PlatformRefusal> {
         let action = self.request.action;
-        if self.facts.gone {
+        if self.facts.gone && action == PlatformAction::ReadBinding {
             return Err(PlatformRefusal::Gone);
         }
         if !self.log.takes(action) || !may_ask(action, self.who) {
