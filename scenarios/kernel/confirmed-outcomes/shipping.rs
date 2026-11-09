@@ -1,5 +1,4 @@
 //! The shipping app these scenarios run, and the real machine serving it, as a host makes one by `Default`.
-use std::collections::BTreeMap;
 
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, Expr};
