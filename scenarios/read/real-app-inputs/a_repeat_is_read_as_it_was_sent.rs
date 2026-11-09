@@ -8,11 +8,10 @@
 //! read by the later bundle's types and held to its records, which shows a move's types and its set are the bundle's its
 //! machine runs under, and no copy of them anywhere else.
 use super::world::{
-    Claims, Issuer, LATER_SERVES, SIGNS_PEOPLE, Stop, VersionsNode, Work, World, actors_in, earlier_bundle, goes,
-    move_path, number, ran_on_versions, refused, refused_on_key, said, shown, with_key,
+    Claims, Issuer, SIGNS_PEOPLE, Stop, VersionsNode, Work, World, actors_in, earlier_bundle, goes, move_path, number,
+    ran_on_versions, refused, refused_on_key, said, shown, with_key,
 };
 use crate::Ending;
-use std::sync::atomic::Ordering;
 use temper_api::ApiRequest;
 
 const ANN: &str = "subject-ann-1010";
@@ -115,7 +114,7 @@ fn script(world: &mut World<VersionsNode>, seed: u64) -> Result<(), Stop> {
 
     // The bundle moves on: this key is a number now. The move it read as text is still answered, and a new one isn't
     // read as text any more, which is the machine's bundle reading it and nothing that holds an older copy.
-    LATER_SERVES.store(true, Ordering::SeqCst);
+    world.deploys_the_later_version(&actors)?;
     world.every_node_restarts()?;
     let answer = world.http_until_told(&first)?;
     goes(&answer, "a repeat of what the bundle before this one took")?;
