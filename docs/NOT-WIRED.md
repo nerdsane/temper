@@ -191,6 +191,7 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | S-LOG-06 | its plants, and a send to another app's actor, which the seam can't write yet, with `kit_send_to_another_apps_actor` back with a new red | host-conformance-kit, messages-between-apps | no |
 | S-CLUSTER-06, B-06, B-07, `checks/83-start-read-idle` | what that check prints as not yet, and their plants | B-10's unit, deploy-one-node, read-model-index (S-READ-04), module-host, a real run on the bucket, the serving binary | yes; no |
 | S-WORK-03 | its plants, and scenarios for Quarantine's exception, for firing through a deploy and for firing through compaction, not wiring | timers, evolution-check, deploy-one-node, compaction | yes |
+| B-10, `checks/84-overdue-timers` | its plant; the confirming-bucket profile, which has no charge until a real run sets one, so only the slow drive is measured; a number for the app's other moves from B-03, so this holds them to its own first measurement; Quarantine's exception, since nothing is quarantined yet. Its backlog is 16,000 timers on 2,000 actors, since a gate run can't pay for an actor each | plant-keeper; B-03's unit; evolution-check | no |
 | B-15, `checks/83-authoring-pilot` | its plant, and sessions whose rules can pass: `docs/AUTHORING-PILOT.md` says two apps of three stop at B-04's budget, and every bundle with a rule at the evolution check | plant-keeper; Sesh's reading of B-04, then evolution-check | no |
 
 ## Thin on the way to a message
