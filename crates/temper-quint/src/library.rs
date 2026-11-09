@@ -7,7 +7,7 @@
 //! lowers. `IR_VERSION` versions it, so it can't change outside a bundle's hash (S-IR-03).
 
 /// The file, as Quint reads it.
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 2 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 3 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -31,7 +31,8 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 2
 //   pure val initial: { ... }                            literal values for a record that has none yet
 //   pure val timers: List[TimerDecl]                     the one timer kind; `WaitFromRecord` reads <timer>_wait(t: Row): Millis
 //   pure val wire_names: List[WireName]                  a wire name where Quint or this library refuses the Quint name
-//   val <rule>: bool = rule(condition, sentence)         or rule_proved, leads_to, leads_to_by, over the generated tables
+//   val <rule>: bool = rule(condition, sentence)         or rule_proved, leads_to, leads_to_by, over the generated tables,
+//                                                        or policy_rule, in the policy's own terms
 //   pure def <rule>(before: Row, after: Row): bool = step_rule(condition, sentence)
 //   pure def, pure val                                   helpers, inlined under the work budget (S-TENANT-06)
 //   type                                                 records, sums and aliases over int, bool, str, Set, List, ->
@@ -40,6 +41,7 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 2
 //   pure val imports: List[ImportDecl]     pure val doors: List[DoorDecl]         pure val modules: List[ModuleDecl]
 //   pure val converters: List[ConverterDecl]   pure val groups: List[str]         pure val roles: List[str]
 //   pure val statements: List[Statement]   pure val limits: List[LimitDecl]       pure val templates: List[TemplateUse]
+//   pure val short_lived_replies: List[ShortLivedReply]    a destination's replies or a module's answers, by its name
 //   pure val parents: List[str]            the hash of each bundle this one follows, which the authoring tool writes
 //
 // The accepted subset is exactly what those forms need, and these closed operators. Everything else is refused at its first
@@ -58,7 +60,7 @@ module temper {
     "digest", "utc_year", "utc_month", "utc_day", "utc_hour", "utc_minute", "utc_second", "utc_weekday",
     "is_person", "is_agent", "is_app", "is_platform", "is_anonymous",
     "by_request", "by_timer", "by_intent", "by_message", "by_module_answer", "by_effect_answer",
-    "require", "rule", "rule_proved", "step_rule", "leads_to", "leads_to_by",
+    "require", "rule", "rule_proved", "step_rule", "leads_to", "leads_to_by", "policy_rule",
   ]
 
   // ---- Small values
@@ -75,6 +77,9 @@ module temper {
     | Some(x) => x
     | None => otherwise
   }
+
+  /// What a personal field holds: its value, or once its owner is erased, the erased value (S-LOG-08).
+  type Personal[a] = PersonalValue(a) | ErasedValue
 
   pure def larger(a: int, b: int): int = if (a >= b) a else b
   pure def smaller(a: int, b: int): int = if (a <= b) a else b
@@ -243,6 +248,7 @@ module temper {
     | ElementsOwnedBy({ field: str, owners: str })
     | ThirdParty({ field: str, owner: Opt[str], destroyed_by: Opt[str] })
     | ShortLived({ field: str, destroyed_by: Opt[str], expires_after: Opt[Millis] })
+    | KeepsTextForm(str)
     | FieldSays({ field: str, says: str })
     | StatusSays({ status: str, says: str })
     | Superstate({ name: str, statuses: List[str] })
@@ -287,6 +293,9 @@ module temper {
     name: str, source_hash: str, form: ModuleForm, input: str, answer: str, constraints: List[ConstraintDecl],
   }
 
+  /// `of` names a destination or a module, whose replies are sealed under a key a move or an expiry destroys.
+  type ShortLivedReply = { of: str, destroyed_by: Opt[str], expires_after: Opt[Millis] }
+
   /// `by` names a pure def of one parameter in the record's module: the old record, giving this version's fields.
   type ConverterDecl = { record: str, from_version: str, by: str }
 
@@ -308,6 +317,8 @@ module temper {
   /// A condition names a pure def of (t: Row, c: Ctx) in the record's module, so a statement of ReadsOfApp has none.
   type WhenDecl = Always | WhenHolds(str)
   type Statement = { decide: Decide, who: WhoDecl, what: WhatDecl, when: WhenDecl }
+  /// What the policy itself must decide for this caller, whatever else its statements say. Data to Quint.
+  pure def policy_rule(who: WhoDecl, what: WhatDecl, decide: Decide, sentence: str): bool = true
 
   type LimitDecl =
     | ModuleFuelLimit({ mod: str, fuel: int })

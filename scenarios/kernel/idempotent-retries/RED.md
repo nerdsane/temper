@@ -1,0 +1,24 @@
+# Red
+
+Retries return the first receipt (S-COMMIT-03), on the real machine through the simulator. Each scenario ran at the commit below, where `MoveMachine` writes no dedup entry and reads none, so every repeat runs again, takes a write with no key, keeps no params digest and no follow-on keys, reads neither If-Match nor a pin, and makes no digest for a key of its own. Each failed on its own assertion against that unfinished production path. These are the seed 0 lines, pasted as `temper-v2 dst` printed them, taken again after the scenarios' files were edited (`LogView::entry`'s latest entry, the last look of `a_repeat_comes_before_if_match_and_a_pin`, and names that lints reject), which is what makes this commit's lines the ones that count.
+
+scenario=a_repeat_gets_its_first_receipt seed=0 commit=9e5bfc206432a08fea2bc5d63a792a1cf351fdbe assertion=transition 156: repeated on node 1, Deposit at position 2: its key Caller("pay") is already in the commit at 1
+scenario=same_key_another_write_is_a_typed_conflict seed=0 commit=9e5bfc206432a08fea2bc5d63a792a1cf351fdbe assertion=transition 134: contested on node 1, Withdraw at position 2: its key Caller("pay") is already in the commit at 1
+scenario=a_write_without_a_key_is_refused seed=0 commit=9e5bfc206432a08fea2bc5d63a792a1cf351fdbe assertion=transition 86: unkeyed on node 1, Deposit at position 1: it commits under a key of 0 bytes
+scenario=keys_stay_out_of_record_state seed=0 commit=9e5bfc206432a08fea2bc5d63a792a1cf351fdbe assertion=transition 72: kept on node 1, Open at position 0: its commit keeps no digest of its params
+scenario=a_repeat_comes_before_if_match_and_a_pin seed=0 commit=9e5bfc206432a08fea2bc5d63a792a1cf351fdbe assertion=transition 162: moved-on on node 1, Deposit at position 2: its key Caller("pay") is already in the commit at 1
+scenario=a_key_belongs_to_the_actor_it_reaches seed=0 commit=9e5bfc206432a08fea2bc5d63a792a1cf351fdbe assertion=transition 151: a repeat of "open" on here, first committed at 0, was refused: RecordExists
+scenario=follow_ons_keep_keys_of_their_own seed=0 commit=9e5bfc206432a08fea2bc5d63a792a1cf351fdbe assertion=transition 142: sender-one on node 1, Tell at position 1: its commit holds 1 follow-ons and 0 keys for them
+scenario=a_caller_cannot_take_a_kernel_key seed=0 commit=9e5bfc206432a08fea2bc5d63a792a1cf351fdbe assertion=transition 138: the commit that arms it keeps [], and a caller worked out Kernel([])
+scenario=a_kernel_move_keeps_a_digest_of_its_cause seed=0 commit=9e5bfc206432a08fea2bc5d63a792a1cf351fdbe assertion=transition 114: booked on node 1, kernel_commit at position 1: a kernel's commit keeps a key of 10 bytes
+scenario=past_the_window_a_repeat_is_new seed=0 commit=9e5bfc206432a08fea2bc5d63a792a1cf351fdbe assertion=transition 210: busy-1 on node 1, Deposit at position 2: its key Caller("seed-write-1") committed 0 ms before, inside the window
+
+A scenario stops at the first thing it holds that fails, so each ran only as far as the line above. What its script asks after that has not run, and the builder is the first to meet it. If a scenario is wrong, say so.
+
+These ran on a build workspace, through `ws-run`, so the simulator's record of them is in that workspace's clone, and not in any other checkout's results.
+
+What the builder fills in, all of it already in the production crates with its body not doing the work: `DedupEntry::to_row` and `from_row` and `follow_on_key` in `crates/temper-kernel/src/dedup.rs`, and in `crates/temper-kernel/src/commit.rs` the path through `MoveMachine::handle` and `commit_move`, which must read `Conditional`, answer `MoveReply::Replayed` and the new `RefusedFor` reasons, and fill a commit's `params_digest` and `follow_on_keys`, and a fire's and a kernel move's key.
+
+The pointer that names an app's bundle and its barrier are not built, so `Script::deploy` in `accounts.rs` is what a node can see of a deploy: the table and `Serving` that `Accounts` gives change, and every node starts again, so each machine from then on is the real machine made from the version after it. When the pointer is built, this is what to replace.
+
+Not here, because the machine each needs is not built, and left to the units that build it: that a receipt shows only what the caller may read now, since a `MoveReply` shows only a position so far (the reads, S-READ-01); a calling module's key, stored in its call's start (S-MODULE-11); and an inbound webhook's key, its provider's event id (the inbound door).
