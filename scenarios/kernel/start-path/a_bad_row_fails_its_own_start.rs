@@ -98,8 +98,8 @@ const WORKLOAD: usize = 20;
 /// How many notes come after the row that goes bad, and how long each is. Each fills a page of its own and spills into
 /// no other, since SQLite reads a long value past its cache. What a restore reads in checking the log has then pushed
 /// that row's page out of a database's page cache, 256 KiB, long before the end.
-const NOTES: usize = 80;
-const NOTE_BYTES: usize = 3_000;
+const NOTES: usize = 400;
+const NOTE_BYTES: usize = 700;
 
 /// The bytes a holder's database file holds that start the row at this position, up to the end of its version.
 fn start_of_row(run: &Script, node: u64, actor: &str, position: u64) -> Result<Vec<u8>, Failure> {
