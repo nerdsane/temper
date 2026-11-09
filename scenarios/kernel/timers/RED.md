@@ -91,3 +91,7 @@ scenario=a_delivery_fires_only_a_live_due_arming seed=0 commit=485191b8242aec18c
 `timers_fire_once_under_heavy_load` passed 12 seeds with a fire's checks, the give-up and the wake's way out, as `armings_end_under_every_fault` and the rest went red on. It now takes doomed tickets, a host's chosen deliveries and each ticket's real log, read with nothing asking first. It ran at the commit below with those three taken out as they were at 485191b8, and failed on its own assertion. The next commit puts them back exactly. `docs/DST-STRENGTH.md` says what each of the three does alone.
 
 scenario=timers_fire_once_under_heavy_load seed=0 commit=5b41d18d5d00fa482499ce728b798bc63b7e6c77 assertion=seed 0, transition 7715: load-7-2 on node 2 at epoch 4: the fire at 9 committed at Time(Int { negative: false, magnitude: [2, 94, 73] }), before its arming's due time Time(Int { negative: false, magnitude: [2, 151, 59] })
+
+The same again at the commit below, with the same three out, once its floor for nodes killed in recovery had moved under the worst three seeds in a row, since a seed of two hundred went below it. It failed on the same assertion on the same seed. The next commit puts them back exactly.
+
+scenario=timers_fire_once_under_heavy_load seed=0 commit=eb9ca8f483f17273b6d3a4af72153d5cf5714cab assertion=seed 0, transition 7715: load-7-2 on node 2 at epoch 4: the fire at 9 committed at Time(Int { negative: false, magnitude: [2, 94, 73] }), before its arming's due time Time(Int { negative: false, magnitude: [2, 151, 59] })
