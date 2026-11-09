@@ -562,7 +562,11 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 Ok(None) => Ending::Exhausted,
                 Err(defect) => Ending::CheckerDefect(defect),
             },
-            end => self.ending_of(end),
+            end @ (LevelsEnd::Broken(_)
+            | LevelsEnd::HitDepthBound
+            | LevelsEnd::RanOutOfBudget(_)
+            | LevelsEnd::AssignmentsPastBudget { .. }
+            | LevelsEnd::Defect(_)) => self.ending_of(end),
         };
         self.into_searched(Some(rule), ending)
     }
