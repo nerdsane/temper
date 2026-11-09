@@ -39,10 +39,11 @@ use runs::Runs;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
-use temper_ir::limits::ACTOR_IDLE_PERIOD;
+use temper_ir::limits::{ACTOR_IDLE_PERIOD, WAKE_SCAN_EVERY};
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::history::{HistoryOutcome, history_outcome};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
+use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{RunningScope, mint_running};
@@ -384,6 +385,12 @@ pub struct Options {
     pub stored_apps: Vec<(String, Vec<u8>, Serving)>,
     /// What the operator's configuration names, as each node reads it when it boots.
     pub operator: OperatorConfig,
+    /// What the operator states for the overdue timers of each app named here by one of its actors (B-10).
+    pub overdue_fires: Vec<(String, StatedOverdue)>,
+    /// How many steps go by between two looks at the whole world, by every core's own rules and by the assertion library,
+    /// each of which reads every actor. One by default. A budget that measures many thousands of actors reads what it came
+    /// for from what they do.
+    pub steps_between_whole_looks: u64,
     /// The bucket answers a door's listings with a failure.
     pub listings_fail: bool,
     /// The runtime runs with what the actor machine's seam asks of a node turned on, and the run goes as
@@ -436,6 +443,8 @@ impl Default for Options {
             apps: vec![],
             stored_apps: vec![],
             operator: OperatorConfig::default(),
+            overdue_fires: vec![],
+            steps_between_whole_looks: 1,
             listings_fail: false,
             seam: false,
             count_bucket: false,
@@ -464,6 +473,8 @@ impl Debug for Options {
             .field("outside", &self.outside.is_some())
             .field("bundle", &self.bundle.is_some())
             .field("apps", &self.apps.len())
+            .field("overdue_fires", &self.overdue_fires)
+            .field("steps_between_whole_looks", &self.steps_between_whole_looks)
             .field("work_between_faults", &self.work_between_faults)
             .finish()
     }
@@ -611,6 +622,9 @@ pub enum Event {
         requests: Vec<Vec<u8>>,
         found_own: bool,
     },
+    /// This many of the holder's waiting outcomes, oldest first, passed its ownership check, a run with no caller's
+    /// included, which `Released` says nothing of.
+    OutcomesLeft { node: u64, actor: String, count: usize },
     /// This node's claim went through and it is restoring the actor.
     RestoreBegan { node: u64, actor: String, epoch: u64 },
     /// This holder's database is ready, and these rows are what a restore gave it.
@@ -1245,6 +1259,7 @@ impl<M: MakesMachine> Sim<M> {
             bundles: Arc::new(NodeBundles::default()),
         };
         sim.cluster.record_outputs();
+        sim.cluster.validate_cores_every(sim.options.steps_between_whole_looks);
         // What every node is started with comes with no fault of its own: its program has it before it serves.
         let one_app = sim
             .options
@@ -1263,6 +1278,12 @@ impl<M: MakesMachine> Sim<M> {
         for (named, stored, serving) in sim.options.stored_apps.clone() {
             if let Ok(RunningScope::Actor(actor)) = mint_running(&named) {
                 held.hold_stored(&actor.app(), &stored, serving);
+                holds_any = true;
+            }
+        }
+        for (named, stated) in sim.options.overdue_fires.clone() {
+            if let Ok(RunningScope::Actor(actor)) = mint_running(&runtime_name(&named)) {
+                held.state_overdue(&actor.app(), stated);
                 holds_any = true;
             }
         }
@@ -1287,16 +1308,7 @@ impl<M: MakesMachine> Sim<M> {
             timing,
             disk_seed: Some(stream_seed(seed, "disk")),
         };
-        let engine = ExecTuning {
-            scanner: true,
-            seam: sim.options.seam,
-            // A real node's machine starts on its first snapshot. S-LOG-06's kit holds the host with a sample machine
-            // that doesn't, and stages a holder with its first snapshot on its way and a handler's file behind it.
-            start_after_snapshot: !sim.options.seam || <M::Machine as ActorMachine>::STARTS_ON_ITS_FIRST_SNAPSHOT,
-            idle_ms: sim.options.idle_ms,
-            log_limit_frames: sim.options.log_limit_frames,
-            ..ExecTuning::default()
-        };
+        let engine = sim.engine_tuning();
         sim.take(Step::Configure(tuning), scenario)?;
         sim.take(Step::UseEngine(engine), scenario)?;
         let defaults = MessagingTuning::default();
@@ -1310,6 +1322,20 @@ impl<M: MakesMachine> Sim<M> {
         }
         sim.drive(scenario, |_| true, |_| false)?;
         Ok(sim)
+    }
+
+    fn engine_tuning(&self) -> ExecTuning {
+        ExecTuning {
+            scanner: true,
+            scan_ms: Some(WAKE_SCAN_EVERY.value().0),
+            seam: self.options.seam,
+            // A real node's machine starts on its first snapshot. S-LOG-06's kit holds the host with a sample machine
+            // that doesn't, and stages a holder with its first snapshot on its way and a handler's file behind it.
+            start_after_snapshot: !self.options.seam || <M::Machine as ActorMachine>::STARTS_ON_ITS_FIRST_SNAPSHOT,
+            idle_ms: self.options.idle_ms,
+            log_limit_frames: self.options.log_limit_frames,
+            ..ExecTuning::default()
+        }
     }
 
     /// Run the seed's schedule under this scenario, until it is done or its steps are used.
@@ -1528,6 +1554,44 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         Ok(())
+    }
+    /// As [`Self::pass`], in ticks of `tick_ms`, with each upload of a slow store waiting out its price on the run's clock
+    /// (S-LOG-06's slow store), so that many on their way at once cost one wait and not the sum of them. There is no end to
+    /// how much moves along in a tick, as a backlog's budget needs: only the store takes time.
+    pub fn pass_at_the_stores_pace(
+        &mut self,
+        (ms, tick_ms): (u64, u64),
+        nodes: &[u64],
+        scenario: &mut impl Scenario,
+    ) -> Result<(), Failure> {
+        let mut left = ms;
+        while left > 0 {
+            let by = left.min(tick_ms);
+            left -= by;
+            self.take(Step::Advance(by), scenario)?;
+            self.work_at_the_stores_pace(scenario)?;
+            for node in nodes {
+                if self.cluster.booted(*node)
+                    && !self.cluster.paused(*node)
+                    && self.cluster.next_wakeup_ms(*node) == Some(0)
+                {
+                    self.take(Step::Timer(*node), scenario)?;
+                    self.work_at_the_stores_pace(scenario)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    fn work_at_the_stores_pace(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        loop {
+            let mut steps = self.work_steps();
+            steps.retain(|step| !self.cluster.waits_for_the_store(step));
+            if steps.is_empty() {
+                return Ok(());
+            }
+            let step = steps[self.pick.choose(steps.len())].clone();
+            self.take(step, scenario)?;
+        }
     }
     /// A supervisor brings back what is down and replaces what has stopped, while time passes.
     fn supervise(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
@@ -2669,7 +2733,8 @@ impl<M: MakesMachine> Sim<M> {
             verdict?;
             said?;
         }
-        let verdict = if judged {
+        let looks = (self.transitions as u64).is_multiple_of(self.options.steps_between_whole_looks);
+        let verdict = if judged && looks {
             self.assertions.hear_world(&world)
         } else {
             Ok(())
@@ -2819,6 +2884,11 @@ impl<M: MakesMachine> Sim<M> {
                 replies,
             })) => {
                 let found = self.epoch_reads.remove(&recording::read_id(check)).flatten();
+                self.news.push(Event::OutcomesLeft {
+                    node,
+                    actor: scenario_name(&activation.actor),
+                    count: replies.len(),
+                });
                 let requests = replies
                     .iter()
                     .filter_map(|ticket| self.tickets.remove(&(node, *ticket)));
