@@ -12,7 +12,6 @@ use super::owners::{
 use crate::Ending;
 use crate::auth_caller_identity::{Claims, Stop, World, input, presenting};
 use temper_ir::kinds::policy::{Grantable, RoleRef};
-use temper_ir::kinds::principal::Principal;
 use temper_ir::values::Value;
 use temper_kernel::caller::CallerDoor;
 use temper_kernel::platform::{PlatformAction, PlatformMachine, field};
