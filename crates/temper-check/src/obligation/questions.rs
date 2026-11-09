@@ -693,7 +693,13 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
     }
     @*/
 
-    fn on_tables(&mut self, holds: &Expr, tables: &Tables<S::Term>, next: Option<&Tables<S::Term>>, depth: &Below) -> Option<String> /*@ named said @*/
+    fn on_tables(
+        &mut self,
+        holds: &Expr,
+        tables: &Tables<S::Term>,
+        next: Option<&Tables<S::Term>>,
+        depth: &Below,
+    ) -> Option<String> /*@ named said @*/
     /*@
         requires
             names_are_ordered(),
@@ -705,8 +711,7 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
                 old(self).side.answers(), *old(self).app, Self::truth(), *holds, *tables,
                 match next { Some(next) => Some(*next), None => None }, depth.levels(),
             ) == Some(said@),
-    @*/
-    {
+    @*/ {
         self.side.beginning_reading();
         let frame = Frame::over(self.app, tables);
         let frame = match next {
@@ -719,7 +724,14 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
         }
     }
 
-    fn on_row(&mut self, holds: &Expr, tables: &Tables<S::Term>, row: &S::Term, id: &S::Term, depth: &Below) -> Option<String> /*@ named said @*/
+    fn on_row(
+        &mut self,
+        holds: &Expr,
+        tables: &Tables<S::Term>,
+        row: &S::Term,
+        id: &S::Term,
+        depth: &Below,
+    ) -> Option<String> /*@ named said @*/
     /*@
         requires
             names_are_ordered(),
@@ -730,8 +742,7 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
             said matches Some(said) ==> says_on_row::<S>(
                 old(self).side.answers(), *old(self).app, Self::truth(), *holds, *tables, *row, *id, depth.levels(),
             ) == Some(said@),
-    @*/
-    {
+    @*/ {
         self.side.beginning_reading();
         let frame = Frame::over(self.app, tables).reading_this(row, id);
         match eval(&mut self.side, holds, &frame, depth.child()) {
@@ -752,8 +763,7 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
             said matches Some(said) ==> helpers_say::<S>(
                 old(self).side.answers(), *old(self).app, Self::truth(), rule.helper_facts@, *tables, depth.levels(), rule.helper_facts@.len(),
             ) == Some(texts(said@)),
-    @*/
-    {
+    @*/ {
         let mut said: Vec<String> = Vec::new();
         for helper in /*@ it: @*/ rule.helper_facts.iter()
         /*@
@@ -805,8 +815,7 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
             said matches Some(said) ==> owes_of_each_row::<S>(
                 old(self).side.answers(), *old(self).app, Self::truth(), *record, *holds, moved.next, moved.written@, depth.levels(), moved.written@.len(),
             ) == Some(texts(said.1@)),
-    @*/
-    {
+    @*/ {
         /*@ let ghost answers = self.side.answers(); @*/
         let mut assumed: Vec<String> = Vec::new();
         let mut owed: Vec<String> = Vec::new();
@@ -887,7 +896,13 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
     }
 
     /// What this move may assume and what it owes for this rule.
-    fn of_move(&mut self, rule: &Rule, one: &OneMove<'a, S::Term>, before: &Tables<S::Term>, depth: &Below) -> Option<(Vec<String>, Vec<String>)> /*@ named said @*/
+    fn of_move(
+        &mut self,
+        rule: &Rule,
+        one: &OneMove<'a, S::Term>,
+        before: &Tables<S::Term>,
+        depth: &Below,
+    ) -> Option<(Vec<String>, Vec<String>)> /*@ named said @*/
     /*@
         requires
             names_are_ordered(),
@@ -895,8 +910,7 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
         ensures
             final(self).app == old(self).app,
             said matches Some(said) ==> move_asks::<S>(*old(self).app, Self::truth(), *rule, *before, *one, depth.levels(), texts(said.0@), texts(said.1@)),
-    @*/
-    {
+    @*/ {
         self.side.reading_after(one.action, one.own);
         /*@ let ghost answers = self.side.answers(); @*/
         /*@ let ghost own_fact = match one.own { Some(exists) => Some(S::own_record_is(one.action.record, exists)), None => None }; @*/

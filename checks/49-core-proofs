@@ -198,12 +198,12 @@ echo "trusted base: every part C-12 names has its reason in $base"
 # What C-12 names that no Verus proof here holds yet. A line leaves when the proof that holds it lands, and
 # promises/held.txt holds the row until none is left.
 cat <<'NOT_YET'
-not yet: the step past its transition, its checks, what each rule's check is and what an expression means in terms of its operations: what each operation gives, in on_values.rs and on_terms.rs
+not yet: the step past what one action decides and what each check reads, in terms of its operations: what each operation gives, in on_values.rs, on_terms.rs and sorted_terms.rs
 not yet: the commit path past the step, the record and the seam's timers: commit_move around them, how a row spells a record, and the fold that reads the log back
 not yet: that the checker's Rust applies exactly the rule table: row_named, and Run in mod.rs around what Judge proves
 not yet: of the arena of terms, what a question's reader calls to declare
 not yet: of the explorer past its reported runs, what it covers and the never-enabled line: that a report says what the levels hold, and that a liveness search that finds no run has missed none
-not yet: the translation from an app to its logic questions: `temper-check`'s `obligation::questions` builds them, with no proof of its own yet, and the Lean half is held by checks/49-lean-translation
+not yet: the translation past which moves each question asks about and what it asks: that sorted_terms.rs writes each operation's meaning as its text, and the Lean half is held by checks/49-lean-translation
 not yet: the skin's parser past its termination and depth bound: how the letters of one token read, then its grammar
 not yet: the rest of the core crates: temper-ir's encoding and schema, temper-kernel, temper-quint
 NOT_YET

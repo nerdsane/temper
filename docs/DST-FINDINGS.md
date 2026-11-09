@@ -203,6 +203,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, in the assertion library.
 - **Fixed:** this commit. A holder's entry keeps each run's writes in the order its runs ended, and a check lets go only the run it releases. With one run to a body, which is every scenario before the driver, it says what it said before. `checks/45-assertion-backends` still breaks it on its planted runs.
 
+## 20. A roll going when the faults ended left a node draining for good
+
+- **Scenario:** `ready_means_recovered` seed 51.
+- **Found at:** on the way to S-CLUSTER-03's green, on a commit that did not reach main. The seed may have moved since.
+- **Wrong:** `Sim::quiet` says every node ends up serving, and a roll's moves are made only by the seed's schedule. A roll that had drained node 1 when the faults ended never stopped it. With node 2 lost for good, every read sent through node 1 was refused as `ShuttingDown` for the rest of the run, until its budget ran out.
+- **Where:** the simulator.
+- **Fixed:** in the push that holds this line: `quiet` takes a roll under way to its end, by the roll's own moves.
+
+## 21. A node that woke in quiet with its lease gone stayed stopped
+
+- **Scenario:** `first_start_records_the_platform_issuer_once` seeds 6 and 8.
+- **Found at:** on the way to S-CLUSTER-02's green, on a commit that did not reach main. The seeds may have moved since.
+- **Wrong:** `Sim::quiet` replaced what had stopped and then let time pass. A node that woke from a stall with its lease long gone looked at it only during that time, and stopped, so nothing replaced it, and every ask sent through it was refused as `ShuttingDown`.
+- **Where:** the simulator.
+- **Fixed:** in the push that holds this line: `quiet` replaces what has stopped again after that time passes, as `deploy-one-node`'s simulator does.
+
 # Not sorted
 
 ## Not sure

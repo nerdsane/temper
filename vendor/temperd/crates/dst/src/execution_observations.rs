@@ -591,7 +591,7 @@ impl ExecutionJournal {
     ) -> Result {
         match output {
             // Messaging's journal holds these. The lower models have no such step to compare.
-            Output::GaveUp { .. } => {}
+            Output::GaveUp { .. } | Output::StartEnded { .. } => {}
             Output::Send(id, _) => {
                 if let IoId::Core(req) = id
                     && let Some(host) = c.nodes.get(&n)
@@ -1027,6 +1027,7 @@ pub fn execution_tour(c: &mut Cluster, seed: u64) -> Result {
         scanner: false,
         wake_limit: None,
         seam: false,
+        start_after_snapshot: false,
         mailbox_limit: 2,
         loaded_limit: 2,
         loading_limit: 1,

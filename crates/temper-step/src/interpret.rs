@@ -654,12 +654,7 @@ impl<'a, T> Frame<'a, T> {
     }
 }
 
-pub fn eval<S: ValueSide>(
-    side: &mut S,
-    expr: &Expr,
-    frame: &Frame<'_, S::Term>,
-    depth: DepthLeft,
-) -> Step<S::Term> /*@ named made @*/
+pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, depth: DepthLeft) -> Step<S::Term> /*@ named made @*/
 /*@
     requires
         names_are_ordered(),
