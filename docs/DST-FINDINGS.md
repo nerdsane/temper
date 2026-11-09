@@ -333,7 +333,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: what `vendor/temperd/crates/runtime/src/node.rs` starts a node on.
 - **Fixed:** this push. `Config::waits_for_its_lease`, on in `Config::of_a_node`, holds what comes in until the node has its lease, as the seam does. It leaves the seam off on a real node, where a lapsed lease ends the process, which `checks/44-serve-runs` holds, and it is one line to take back if the lead turns the seam on there.
 
-## 60. A log the kernel runs committed whatever a caller sent it
+## 85. A log the kernel runs committed whatever a caller sent it
 
 - **Scenario:** `caller_text_stops_at_its_type` seed 1, and `a_proposal_holds_only_bundle_hashes` seed 1.
 - **Found at:** 4a47a500, on seeds 1 to 3 of each.
@@ -349,13 +349,13 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** c900235f, on that branch: the first answer says it too.
 
-## 59. A commit kept a caller's key and trace context as whatever came
+## 84. A commit kept a caller's key and trace context as whatever came
 
 - **Scenario:** `a_key_and_a_trace_stop_at_their_types` seed 1, and `a_control_key_stops_at_its_type` seed 1.
 - **Found at:** c2c12bb48, on seeds 1 to 3 of each.
 - **Wrong:** A key of any bytes within its bound went in a commit, so one with line ends or a control character did, and a control actor took any at all. A trace context was any bytes. So what a caller pasted there reached the log untyped, against S-DOOR-09 and C-03.
 - **Where:** our code, `crates/temper-kernel/src/commit.rs` and `control.rs`.
-- **Fixed:** this push. A key is a `CallerKey` and a trace context a `TraceContext`, each in `crates/temper-kernel/src/facts.rs`, read at the commit line itself, and `checks/44-secret-type` holds that.
+- **Fixed:** this push. A key is a `CallerKey`, refused like a missing one when it is no key, and a trace context a `TraceContext`, a W3C traceparent, and one that is not is ignored as W3C says a receiver does: each in `crates/temper-kernel/src/facts.rs`, read at the commit line itself, and `checks/44-secret-type` holds that.
 
 ## 57. Admission refused every bundle: this release's key named a checker that no longer ran
 
@@ -751,7 +751,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator.
 - **Fixed:** this push. A machine says what it starts on, `ActorMachine::STARTS_ON_ITS_FIRST_SNAPSHOT`, and all of ours say so. S-LOG-06's kit keeps its sample machine, which does not, since `kit_restore_starts_from_a_first_snapshot` stages that window on purpose. It passes both before and after.
 
-## 58. A proposal in a start-path scenario named no bundle
+## 86. A proposal in a start-path scenario named no bundle
 
 - **Scenario:** `a_read_of_no_control_actor_claims_nothing` seeds 0 and 1, told `Refused { reason: NotABundle }`.
 - **Found at:** the keeper's run at a21ed3ef, after 41c584967 made a control actor refuse a bundle that is no hash, as decision 102 asks. The last `dst all` before that push ran at e6435c7d, before this scenario came in by a merge, and the push's final merges had none.
