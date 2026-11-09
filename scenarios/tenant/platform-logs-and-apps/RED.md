@@ -50,6 +50,15 @@ scenario=platform_facts_live_in_their_logs seed=1 commit=b70ccd0e7b3233c81a6f2fa
 scenario=a_deleted_tenant_is_gone_for_good seed=1 commit=ee82e74f69ae9e91e51d0e2ebe71ddab8237dcc2 assertion=a tenant's delete left its key tdc88c0cdb296e7d50b720b13e951a41c-/data whole
 scenario=platform_facts_live_in_their_logs seed=1 commit=ee82e74f69ae9e91e51d0e2ebe71ddab8237dcc2 assertion=a node's join is not in the cluster's log
 
+## Four scenarios again: a vault key names its app
+
+The platform machine resolved a vault name across the whole tenant, which S-DOOR-03 forbids. So `platform_facts_live_in_their_logs.rs`, `a_deleted_tenant_is_gone_for_good.rs`, `a_deleted_app_is_gone_for_good.rs` and `caller_text_moves_no_key.rs` now send an app with each vault move, and hold that a key resolves only in its own scope. The commit below has a vault key's new type, and a machine that refuses both vault moves. These four lines are the ones that count for these four.
+
+scenario=platform_facts_live_in_their_logs seed=1 commit=fc08fa397d1f6294d1391311f347682a34354a56 assertion=record_vault_entry by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on tf3599d8fca3e7ae5df18367b81649965-platform should have committed, and got Refused { reason: BadInput { why: "a vault's key names its app, and this machine can't resolve one yet" }, read: [PlatformPosition { log: "tf3599d8fca3e7ae5df18367b81649965-platform", position: 6 }] }
+scenario=a_deleted_tenant_is_gone_for_good seed=1 commit=fc08fa397d1f6294d1391311f347682a34354a56 assertion=record_vault_entry by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "a vault's key names its app, and this machine can't resolve one yet" }, read: [PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 4 }] }
+scenario=a_deleted_app_is_gone_for_good seed=1 commit=fc08fa397d1f6294d1391311f347682a34354a56 assertion=record_vault_entry by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "a vault's key names its app, and this machine can't resolve one yet" }, read: [PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 3 }] }
+scenario=caller_text_moves_no_key seed=1 commit=fc08fa397d1f6294d1391311f347682a34354a56 assertion=record_vault_entry by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "a vault's key names its app, and this machine can't resolve one yet" }, read: [PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 5 }] }
+
 ## What these do not reach yet
 
 Each waits on a machine that is not there, so no scenario here can run it. Whoever counts these rows should know they rest on it.
