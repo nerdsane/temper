@@ -76,3 +76,7 @@ scenario=a_stored_bundle_runs_what_the_loader_made seed=1 commit=da8626342c2f58e
 A verdict is all a node has to go by, so what it serves comes from the verdict that lets it. At the commit below a verdict that admits a bundle holds nothing to serve.
 
 scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=bb684bd937d2362687d53b8858b443d4e01cba10 assertion=a verdict that admits a bundle holds nothing to serve
+
+`an_admitting_verdict_holds_what_a_node_serves` now says its statements already permit its moves, which the sample's new field asks, and asserts what it did. Here no host hands a machine its door, on seed 1, through `ws-run`.
+
+scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=96fd03c18c56677eb6afbbbbb331ceb04d100b8d assertion=transition 90: note-1: write was refused for EngineError { why: "no host has handed this machine a policy door" } on the log at None, and the step says otherwise
