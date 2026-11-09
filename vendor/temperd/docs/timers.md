@@ -171,7 +171,7 @@ The same person chose the bugs and wrote the tests, so these rates are not an es
 ## Limits
 
 - **Step 9 is open:** Messaging does not exist. In the simulator a test step carries each wake, and on real threads a wake loops back inside one node. No real run has crossed nodes, and timers cannot ship before this.
-- **Placement:** on real threads, a woken actor no other node owns loads on the scanner's node, and a wake for an actor another node owns is dropped. In the simulator a test step picks the node.
+- **Placement:** on real threads, a woken actor no other node owns loads on the scanner's node, and a wake for an actor another node owns goes there as a message that only reads, through the router. In the simulator a test step picks the node.
 - **Giving up:** a give-up deletes the row and records nothing. The plan says it logs.
 - **Audit:** its turn and mailbox rules read Execution's own view, so those two depend on the code they check.
 - **Real S3:** the bucket here is `MemoryBucket` or a loopback server around it. `crates/s3/tests/real_s3.rs` has not been run.

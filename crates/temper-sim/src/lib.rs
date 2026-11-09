@@ -1481,7 +1481,8 @@ impl<M: MakesMachine> Sim<M> {
             .collect()
     }
     /// As the release runtime has it: a wake goes back to the node whose scan found it, where it waits
-    /// while that node stalls and is gone if that node dies. A route from a refused load reaches nobody.
+    /// while that node stalls and is gone if that node dies. A load another node owns the actor for goes
+    /// there through the router, as a message does.
     fn wake_steps(&self) -> Vec<Step> {
         let mut steps = vec![];
         for (origin, actor, entry) in &self.wakes {
