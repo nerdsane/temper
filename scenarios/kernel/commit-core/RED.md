@@ -60,3 +60,7 @@ scenario=a_kernel_commit_holds_its_time_due_and_bundle seed=1 commit=94d7c9baf68
 A kernel commit blanks its bundle and control position:
 
 scenario=a_kernel_commit_holds_its_time_due_and_bundle seed=1 commit=62ab77521d3345730884e1b88e93e290de22f7aa assertion=transition 102: ledgered on node 1, kernel_commit at position 1: its commit says it ran under ""
+
+The fold reads two rows, so every later move fills the position after them:
+
+scenario=a_row_stays_once_written seed=1 commit=27160dc4ce9fdbba3035bdf2b53042a80c777a31 assertion=transition 116: kept on node 1: position 2 held Hold under the key Caller("kept-2"), and now holds Touch under the key Caller("kept-3")
