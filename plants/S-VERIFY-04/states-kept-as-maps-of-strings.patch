@@ -1,0 +1,42 @@
+check: 48-explorer-search
+why: S-VERIFY-04: the search keeps each state as a map of strings, as v1's joint walk did, one string for where each byte is and one for its value, so a state costs what B-04 forbids.
+
+diff --git a/crates/temper-check/src/explorer/store.rs b/crates/temper-check/src/explorer/store.rs
+index f8c298cea..17f467471 100644
+--- a/crates/temper-check/src/explorer/store.rs
++++ b/crates/temper-check/src/explorer/store.rs
+@@ -3,6 +3,9 @@
+ //! costs a comparison and never hides a state. States go in in the order the search found them, so this
+ //! is its queue as well: a level is a range of indexes here.
+ 
++use alloc::collections::BTreeMap;
++use alloc::format;
++use alloc::string::String;
+ use alloc::vec::Vec;
+ use core::mem::size_of;
+ 
+@@ -38,6 +41,8 @@ pub struct StateStore {
+     bytes: Vec<u8>,
+     entries: Vec<Entry>,
+     table: Vec<Slot>,
++    /// Each state as a map of strings, as v1's joint walk kept it.
++    maps: Vec<BTreeMap<String, String>>,
+ }
+ 
+ /// What putting a state in did.
+@@ -185,6 +190,7 @@ impl StateStore {
+             bytes: Vec::new(),
+             entries: Vec::new(),
+             table: Vec::new(),
++            maps: Vec::new(),
+         }
+     }
+ 
+@@ -319,6 +325,7 @@ impl StateStore {
+         }
+         /*@ let ghost before = self.bytes@; @*/
+         self.bytes.extend_from_slice(bytes);
++        self.maps.push(bytes.iter().enumerate().map(|(at, byte)| (format!("byte {at}"), format!("{byte}"))).collect());
+         let end = self.bytes.len();
+         self.entries.push(Entry {
+             end,

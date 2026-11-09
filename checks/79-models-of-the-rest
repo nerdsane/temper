@@ -28,6 +28,8 @@
 # caught. A stopped search is no result, never a pass.
 # covers = ["C-11"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models", "scenarios", "crate:temper-kernel", "crate:temper-ir", "checks/models-of-the-rest"]
 
 import os
 import re

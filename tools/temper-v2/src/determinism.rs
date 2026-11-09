@@ -18,6 +18,7 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::iter;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -132,9 +133,16 @@ impl Linter {
     }
 
     /// The structure lints, over the whole workspace. Going on past a crate with a finding, so one crate's
-    /// does not hide another's. No flags, by the variable that outranks every config file.
-    fn check_structure(&self, root: &Path, target: &Path) -> Result<Output> {
-        self.cargo_check(target)
+    /// does not hide another's. No flags, by the variable that outranks every config file. A crate in `judged`
+    /// had its findings counted on an earlier pass, and plain rustc builds it on this one, so that what depends
+    /// on it is compiled, and linted, at all: a finding fails its crate, and cargo builds nothing on a crate
+    /// that failed.
+    fn check_structure(&self, root: &Path, target: &Path, judged: &BTreeSet<String>) -> Result<Output> {
+        let mut command = self.cargo_check(target);
+        if !judged.is_empty() {
+            command.env("RUSTC_WORKSPACE_WRAPPER", self.judged_wrapper(target, judged)?);
+        }
+        command
             .args(["--workspace", "--keep-going"])
             .env("CARGO_ENCODED_RUSTFLAGS", "")
             .env("CARGO_INCREMENTAL", "0")
@@ -142,6 +150,36 @@ impl Linter {
             .current_dir(root)
             .output()
             .map_err(|e| format!("cargo check: {e}"))
+    }
+
+    /// The compiler cargo runs for a workspace crate on a pass after the first: plain rustc for these crates,
+    /// and the driver under its gate for every other. Its path names the set, and cargo keeps a crate's
+    /// output apart by the wrapper that built it, so a crate plain rustc built is never taken later for one the
+    /// lints read.
+    fn judged_wrapper(&self, target: &Path, judged: &BTreeSet<String>) -> Result<PathBuf> {
+        let names: Vec<&str> = judged.iter().map(String::as_str).collect();
+        let names = names.join(" ");
+        let driver = self.driver.to_string_lossy();
+        let plain = |name: &str| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !judged.iter().all(|name| plain(name)) || driver.contains('\'') {
+            return Err(format!(
+                "a crate's name or the driver's path can't be written in a script: {names} {driver}"
+            ));
+        }
+        // FNV-1a, so the same set is the same directory on every run.
+        let hash = names.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let dir = target.join(format!("judged-{hash:016x}"));
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let wrapper = dir.join("rustc");
+        let script = format!(
+            "#!/bin/sh\n# temper-v2 determinism: the structure findings of these crates are counted, so plain rustc builds them.\ncase ' {names} ' in\n  *\" $CARGO_PKG_NAME \"*) exec \"$@\" ;;\nesac\nexec '{driver}' \"$@\"\n"
+        );
+        fs::write(&wrapper, script).map_err(|e| format!("{}: {e}", wrapper.display()))?;
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("{}: {e}", wrapper.display()))?;
+        Ok(wrapper)
     }
 }
 
@@ -315,20 +353,52 @@ fn lint(root: &Path, crates: &BTreeSet<String>, profiles: &[&[&str]]) -> Result<
 
 /// The structure lints, over every crate of the workspace. What the pinned runtime's crates say under
 /// plain rustc is no finding: `unexpected_cfgs` is rustc's own lint too.
+///
+/// A finding fails its crate, and cargo compiles nothing that depends on a crate that failed, so one finding in
+/// `temper-io` once left every crate above it unread. So this goes again, with each crate that had a finding built
+/// by plain rustc, until a pass finds no crate it had not judged.
 fn lint_structure(root: &Path) -> Result<bool> {
     let (members, target) = members(root)?;
     let target = target.join("determinism");
     let linter = Linter::build(root, &target.join("driver"))?;
-    let out = linter.check_structure(root, &target.join("structure"))?;
-    let lines = messages(&out.stdout);
-    let dirs: BTreeSet<&PathBuf> = members.iter().map(|m| &m.dir).collect();
-    let found = findings(&lines, is_structure_finding).into_iter();
-    let broken: Vec<String> = found.filter(|f| dirs.contains(&f.dir)).map(|f| f.shown).collect();
-    if !out.status.success() && broken.is_empty() {
-        let why = refused(&lines, &out.stderr);
-        return Err(format!(
-            "cargo check with the structure lints did not finish, so it judged nothing:\n{why}"
-        ));
+    let name_of: Vec<(&PathBuf, &str)> = members.iter().map(|m| (&m.dir, m.name.as_str())).collect();
+    let mut judged: BTreeSet<String> = BTreeSet::new();
+    let mut broken: BTreeSet<String> = BTreeSet::new();
+    loop {
+        let out = linter.check_structure(root, &target.join("structure"), &judged)?;
+        let lines = messages(&out.stdout);
+        let mut failed = BTreeSet::new();
+        for found in findings(&lines, is_structure_finding) {
+            // A judged crate's findings were counted when the driver built it, and plain rustc says only its own.
+            let crate_of = name_of.iter().find(|(dir, _)| **dir == found.dir);
+            if let Some((_, name)) = crate_of.filter(|(_, name)| !judged.contains(*name)) {
+                failed.insert((*name).to_string());
+                broken.insert(found.shown);
+            }
+        }
+        if out.status.success() {
+            break;
+        }
+        let new: Vec<String> = failed.difference(&judged).cloned().collect();
+        if new.is_empty() {
+            if broken.is_empty() {
+                let why = refused(&lines, &out.stderr);
+                return Err(format!(
+                    "cargo check with the structure lints did not finish, so it judged nothing:\n{why}"
+                ));
+            }
+            // Something failed past every finding counted, so what depends on it was not read.
+            if !judged.is_empty() {
+                let names: Vec<&str> = judged.iter().map(String::as_str).collect();
+                broken.insert(format!(
+                    "cargo check did not finish with {} built by plain rustc, so what depends on what failed was not linted:\n{}",
+                    names.join(", "),
+                    refused(&lines, &out.stderr)
+                ));
+            }
+            break;
+        }
+        judged.extend(new);
     }
-    verdict("structure lints", &broken)
+    verdict("structure lints", &broken.into_iter().collect::<Vec<_>>())
 }
