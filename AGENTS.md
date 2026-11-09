@@ -47,6 +47,8 @@ Sesh has had to ask about these again and again: "i wanna make sure we dont slip
 - **A fabricated fault.** An error made up in the harness instead of coming from the simulated disk, network or clock.
 - **The world leaking in.** A clock, thread or random source outside the seam. `47-determinism` and the determinism linter (`vendor/temperd/determinism`) refuse these. A lint you'd have to quiet is telling you something.
 - **A check made easier.** Widening an allow list, renaming to get past a word, or matching a check's text by luck. Calling it a correction doesn't change that: leave it red and say what line it needs, for Sesh.
+- **A wait that spins.** A loop that checks again with no pause, such as `until grep -q done log; do read -t 3 < /dev/zero || true; done`, uses a whole core for nothing: `read` from `/dev/zero` returns at once. To wait for a process, use `timeout 590 tail --pid=<pid> -f /dev/null`. To wait for a line in a log, use the `Monitor` tool, or a background command that exits when the line comes. A loop that polls must `sleep` 30 seconds or more between tries.
+- **A build on the laptop.** Builds, checks, scenarios, proofs and model checks run on a workspace through `ws-run`, never on the laptop, unless the lead says so for that run, as for real UniKon apps. If `ws-run` says no workspace answered, wait until one does: don't fall back to the laptop.
 
 Correct first, then fast. A speedup never changes a verdict.
 
