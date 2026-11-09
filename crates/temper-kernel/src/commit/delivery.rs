@@ -196,11 +196,11 @@ struct Answer {
 }
 
 impl Answer {
-    fn to_bytes(&self) -> Vec<u8> {
+    fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
         let mut out = alloc::vec![b'o'];
-        self.key.put(&mut out);
-        self.outcome.put(&mut out);
-        out
+        self.key.put(&mut out)?;
+        self.outcome.put(&mut out)?;
+        Ok(out)
     }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
@@ -418,7 +418,7 @@ impl MoveMachine {
             step: message.step,
             ended,
         };
-        let key = outcome_key(&message.key);
+        let key = outcome_key(&message.key)?;
         let position = log.next_position;
         if let Some(path) = path {
             let no_input = BTreeMap::new();
@@ -477,7 +477,7 @@ impl MoveMachine {
             ended,
         };
         let answer = Answer { key: copy.key, outcome };
-        txn.send(&copy.from, copy.sent_at, answer.to_bytes());
+        txn.send(&copy.from, copy.sent_at, answer.to_bytes()?);
         Ok(Vec::new())
     }
 

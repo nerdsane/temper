@@ -686,7 +686,7 @@ impl MessageOutcome {
             MessageEnded::Applied => out.push(b'a'),
             MessageEnded::Refused { reason } => {
                 out.push(b'r');
-                reason.write(out);
+                reason.write(out)?;
             }
             MessageEnded::Unknown => out.push(b'u'),
         }

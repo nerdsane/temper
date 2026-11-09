@@ -139,10 +139,10 @@ pub fn follow_on_key(sender: &str, parent: &CommitKey, position: u64, step: u64)
 
 /// The key of the commit that journals how the message under this key ended: a fixed-size digest of that key, so one
 /// message has one outcome however many answers come back.
-pub(crate) fn outcome_key(message: &CommitKey) -> CommitKey {
+pub(crate) fn outcome_key(message: &CommitKey) -> Result<CommitKey, InputError> {
     let mut fed = alloc::vec![b'o'];
-    message.put(&mut fed);
-    CommitKey::Kernel(sha256(&fed).0.to_vec())
+    message.put(&mut fed)?;
+    Ok(CommitKey::Kernel(sha256(&fed).0.to_vec()))
 }
 
 /// The key of a move the kernel makes on its own: a fixed-size digest of its cause.
