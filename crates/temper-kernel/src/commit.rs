@@ -24,7 +24,7 @@
 //! nothing to fire (S-WORK-02). A timer the host gave up on ends in one `GiveUp` commit, valid like a fire
 //! (S-WORK-03). A machine is made with the app's transition table, and a host makes one through
 //! [`MachineFrom`], which a [`MoveTable`] tells which table and bundle to serve, or through
-//! [`ServedMachine`](crate::served::ServedMachine), which asks its node what it holds of its app.
+//! [`ServedMachine`](crate::served::ServedMachine), which its host tells what its node was started with for its app.
 //!
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
