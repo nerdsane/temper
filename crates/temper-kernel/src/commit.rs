@@ -71,7 +71,8 @@ use crate::claims::{
 };
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::effects::{
-    AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectsSoFar, GoAhead, WAKE_TIMER,
+    self,
+    AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectsSoFar, GoAhead,
     WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text, effect_step_key,
     put_effects, read_effects,
 };
@@ -1641,12 +1642,12 @@ struct Origin {
 
 /// The seam's one timer behind an actor's pending intents and messages (S-WORK-05), which no timer of the IR can share,
 /// since a declared name has no `.` in it.
-const WORK_WAKE: &str = ".work";
+const WAKE_TIMER: &str = ".work";
 
 /// Wakes this actor at this time for the work its log holds pending. A commit that leaves work calls this in the
 /// transaction of that commit, so that work never waits on anything but the log and this timer.
 fn wake_for_work(deadline_ms: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
-    txn.set_timer(WORK_WAKE, deadline_ms, &[], fire_retries())
+    txn.set_timer(WAKE_TIMER, deadline_ms, &[], fire_retries())
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
@@ -2497,7 +2498,7 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
     let Some(deadline_ms) = at.as_ref() else {
         return Ok(());
     };
-    let (timer, fires) = (String::from(WAKE_TIMER), Vec::new());
+    let (timer, fires) = (String::from(effects::WAKE_TIMER), Vec::new());
     txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
     Ok(())
 }
@@ -2656,10 +2657,10 @@ impl ActorMachine for MoveMachine {
         if let Some(wake) = ClaimWake::from_payload(&timer.payload)? {
             return self.wake_for_claim(&wake, txn);
         }
-        if timer.name == WORK_WAKE {
+        if timer.name == WAKE_TIMER {
             return self.run_work(txn);
         }
-        if timer.name == WAKE_TIMER {
+        if timer.name == effects::WAKE_TIMER {
             return self.on_wake(txn);
         }
         let request = MoveRequest::from_bytes(&timer.payload)?;
@@ -2687,11 +2688,11 @@ impl ActorMachine for MoveMachine {
             self.wake_for_claim(&wake, txn)?;
             return Ok(true);
         }
-        if timer.name == WORK_WAKE {
+        if timer.name == WAKE_TIMER {
             self.work_gave_up(txn)?;
             return Ok(true);
         }
-        if timer.name == WAKE_TIMER {
+        if timer.name == effects::WAKE_TIMER {
             self.on_wake(txn)?;
             return Ok(true);
         }
