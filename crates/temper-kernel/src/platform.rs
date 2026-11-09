@@ -843,7 +843,10 @@ impl Asked<'_> {
         let [node, certificate] = taken(self.request, [field::NODE, field::CERTIFICATE])?;
         let id = OpaqueId::new(String::from(some_text(node)?));
         some_text(certificate)?;
-                let fields = fields_of([(field::NODE, node.clone()), (field::CERTIFICATE, certificate.clone())])?;
+        if self.facts.fact(fact::NODE, &id).is_some() {
+            return Err(PlatformRefusal::AlreadyRecorded);
+        }
+        let fields = fields_of([(field::NODE, node.clone()), (field::CERTIFICATE, certificate.clone())])?;
         Ok(Decided::moved(vec![written(fact::NODE, id, fields)?]))
     }
 
