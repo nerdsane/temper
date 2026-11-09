@@ -132,3 +132,15 @@ scenario=answers_hold_under_heavy_load seed=0 commit=7a8496f70b80bb393f054d078a3
 The builder of messages between actors found that `a_fire_commits_its_writes_and_follow_ons` required every timer set on the actor to be an arming in the log, while a commit that leaves an intent or a message now has the machine's own wake-up `.work` too, which S-WORK-01 says is no timer of the IR's. So it compares declared names now, and the line above for it can no longer count. Its red is the second kind again, since the code is on main. The commit below took the same behaviour out of `crates/temper-kernel/src/commit.rs`, and it failed on the same assertion on all three seeds from 0 to 2. A later commit on that branch puts the code back exactly. It says what the lines above for this scenario say, and no more. This ran on a build workspace, through `ws-run`, so the simulator's record of it starts in that workspace's clone.
 
 scenario=a_fire_commits_its_writes_and_follow_ons seed=0 commit=c677143f174426e142338848178bbe267de87bee assertion=transition 108: fired on node 1, Expired at position 2: its action leaves [ArmTimer { timer: Name("reminder"), at: Time(Time(Int { negative: false, magnitude: [33, 52] })), input: {} }, CancelTimer { timer: Name("deadline") }, Message { action: Name("Told"), to: Id { record: Name("Shipment"), id: OpaqueId("s1") }, input: {}, paths: OutcomePaths { applied: None, failed: None, unknown: None, refused: None } }, Intent { action: Name("Settled"), on: None, input: {} }], and its commit holds []
+
+## A repeat and a failure's sentence
+
+Wrong changes that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below had a repeat's params leave out the record they are for, and gave the store's failure the runtime's sentence. Each scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So they show that each scenario can fail on what it is for, and not a run before the code was first written. They ran on a build workspace through `ws-run`.
+
+A repeat's params leave out the record they are for, so one key on another record reads as a repeat.
+
+scenario=a_repeat_must_ask_what_its_first_asked seed=0 commit=245c02bea957d940a0e57e483a6eba54fb28b4db assertion=transition 130: one key on another record answered Replayed { position: 3 }, and the first it holds is at 3
+
+The store's failure says the runtime's sentence.
+
+scenario=a_failure_says_its_own_sentence seed=0 commit=245c02bea957d940a0e57e483a6eba54fb28b4db assertion=transition 52: Store says "the runtime could not answer", which names no store

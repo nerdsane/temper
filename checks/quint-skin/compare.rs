@@ -7,6 +7,7 @@
 //! - Every file under `refused/` is refused for the reason its first line names, at the line marked `// here`.
 //! - Every file under `ill-typed/`, one per closed operator and declaration form, is refused by Quint and by v2,
 //!   and for one marked `type`, by v2's typechecker, which is what a typechecker that lets one through must trip.
+//!   An operator or a form of the skin's or the library's with no file of its own fails this.
 //! - Across every Quint file it is given: a file v2's typechecker takes whole and Quint refuses fails this, and
 //!   so does a definition v2 types and Quint types differently, or says reads or updates different state.
 //!
@@ -22,13 +23,49 @@ use std::thread;
 use temper_quint::closed::{FORMS, OPERATORS};
 use temper_quint::forms::{list_items, text_of, value_of};
 use temper_quint::library::TEXT as LIBRARY;
-use temper_quint::program::Program;
+use temper_quint::lower_app::{APP_FORMS, RECORD_FORMS};
+use temper_quint::program::{Program, TypeDeclared};
 use temper_quint::typecheck::{Verdict, typecheck};
 use temper_quint::{BUILTIN_MODULE, Reason, Source, builtin_names, builtin_tree, builtins, read_spec, write_generated};
 use temper_quint_parser::{Spec, parse};
 
 /// What the library's first line says of its version, which the IR's encoding version also versions (S-IR-03).
 const LIBRARY_VERSION: &str = "the Temper library for Quint, version ";
+
+/// The ill-typed file of each form a declaration may take, by the name the skin reads it under.
+const FILE_OF_EACH_FORM: [(&str, &str); 18] = [
+    ("record", "form_record"),
+    ("moves", "form_moves"),
+    ("marks", "form_marks_unknown"),
+    ("initial", "form_initial"),
+    ("timers", "form_timer_when"),
+    ("wire_names", "form_wire_names"),
+    ("parents", "form_parents"),
+    ("imports", "form_imports"),
+    ("doors", "form_door_route"),
+    ("modules", "form_module"),
+    ("short_lived_replies", "form_short_lived_reply"),
+    ("converters", "form_converter"),
+    ("groups", "form_groups"),
+    ("roles", "form_roles"),
+    ("agent_kinds", "form_agent_kinds"),
+    ("statements", "form_statement_decide"),
+    ("limits", "form_limit_chain"),
+    ("templates", "form_template"),
+];
+/// The library's types each of whose constructors is a declaration form of its own, and its file by the constructor.
+const FILE_OF_EACH_CONSTRUCTOR: [(&str, &str, &str); 8] = [
+    ("DoorDecl", "RouteDoor", "form_door_route"),
+    ("DoorDecl", "KeyDoor", "form_door_key"),
+    ("DoorDecl", "DestinationDoor", "form_door_destination"),
+    ("LimitDecl", "ModuleFuelLimit", "form_limit_fuel"),
+    ("LimitDecl", "ModuleMemoryLimit", "form_limit_memory"),
+    ("LimitDecl", "ModuleCallsLimit", "form_limit_calls"),
+    ("LimitDecl", "ChainBoundLimit", "form_limit_chain"),
+    ("LimitDecl", "BlobSizeLimit", "form_limit_blob"),
+];
+/// The same for types whose constructors' files are named after them.
+const FILES_NAMED_BY_CONSTRUCTOR: [(&str, &str); 2] = [("Mark", "form_mark_"), ("Follow", "form_follow_")];
 
 /// What the typechecker's own reasons are, as against a reason any stage may give.
 fn is_a_type_refusal(reason: &Reason) -> bool {
@@ -84,7 +121,7 @@ fn main() -> ExitCode {
 }
 
 fn judge(mut run: Run, fixtures: &Path, corpus: Option<&Path>) -> Result<Vec<String>, String> {
-    closed_list_is_the_librarys(&mut run);
+    closed_list_is_the_librarys(&mut run, fixtures)?;
     let tree = run.built.join("tree");
     fs::create_dir_all(&tree).map_err(|e| e.to_string())?;
     fs::write(tree.join("temper.qnt"), LIBRARY).map_err(|e| e.to_string())?;
@@ -134,7 +171,7 @@ fn judge(mut run: Run, fixtures: &Path, corpus: Option<&Path>) -> Result<Vec<Str
 /// The whole apps another check runs through the step, each with its marked part written. Each must load.
 fn fixture_apps(run: &mut Run, fixtures: &Path, tree: &Path) -> Result<Vec<PathBuf>, String> {
     let mut written = Vec::new();
-    for path in sorted_files(&fixtures.join("apps"))? {
+    for path in sorted_files(&fixtures.join("apps"))?.into_iter().chain(sorted_files(&fixtures.join("forms"))?) {
         let shown = path.file_name().unwrap_or_default().to_string_lossy().to_string();
         let text = fs::read_to_string(&path).map_err(|e| format!("{shown}: {e}"))?;
         let generated = with_generated(&text);
@@ -151,7 +188,7 @@ fn fixture_apps(run: &mut Run, fixtures: &Path, tree: &Path) -> Result<Vec<PathB
     Ok(written)
 }
 
-fn closed_list_is_the_librarys(run: &mut Run) {
+fn closed_list_is_the_librarys(run: &mut Run, fixtures: &Path) -> Result<(), String> {
     let first_line = LIBRARY.lines().next().unwrap_or_default();
     let said = first_line.split_once(LIBRARY_VERSION).map(|(_, rest)| rest);
     let version = said.and_then(|rest| rest.split_whitespace().next()).and_then(|word| word.parse::<u64>().ok());
@@ -160,11 +197,11 @@ fn closed_list_is_the_librarys(run: &mut Run) {
     }
     let Ok(spec) = parse(LIBRARY) else {
         run.broken.push("the library does not parse".to_string());
-        return;
+        return Ok(());
     };
     let Ok(builtin) = builtin_tree() else {
         run.broken.push("the builtins do not parse".to_string());
-        return;
+        return Ok(());
     };
     let names = builtin_names(&builtin);
     let is_builtin = |name: &str| names.contains(name) || builtins::is_builtin_form(name);
@@ -174,9 +211,15 @@ fn closed_list_is_the_librarys(run: &mut Run) {
     ];
     let Ok(program) = Program::index(&sources, &is_builtin) else {
         run.broken.push("the library does not index".to_string());
-        return;
+        return Ok(());
     };
     let module = program.module_named("temper").and_then(|index| program.module(index));
+    let constructors = |of: &str| -> Vec<String> {
+        match module.and_then(|module| module.types.get(of)) {
+            Some(TypeDeclared::Sum { variants, .. }) => variants.iter().map(|variant| variant.label.text.to_string()).collect(),
+            _ => Vec::new(),
+        }
+    };
     let listed: BTreeSet<&str> = module
         .and_then(|module| value_of(module, "temper_closed_operators"))
         .and_then(list_items)
@@ -192,6 +235,37 @@ fn closed_list_is_the_librarys(run: &mut Run) {
     for name in lowered.difference(&listed) {
         run.broken.push(format!("the skin lowers {name}, which the library does not list"));
     }
+    let mut wanted = Vec::new();
+    wanted.extend(lowered.iter().map(|name| (format!("op_{name}"), format!("the closed operator {name}"))));
+    for form in RECORD_FORMS.iter().chain(APP_FORMS.iter()) {
+        match FILE_OF_EACH_FORM.iter().find(|(named, _)| named == form) {
+            Some((_, file)) => wanted.push((file.to_string(), format!("the form {form}"))),
+            None => run.broken.push(format!("the form {form} has no ill-typed file this names")),
+        }
+    }
+    for (of, prefix) in FILES_NAMED_BY_CONSTRUCTOR {
+        let held = constructors(of);
+        if held.is_empty() {
+            run.broken.push(format!("the library declares no constructor of {of}"));
+        }
+        wanted.extend(held.iter().map(|one| (format!("{prefix}{one}"), format!("the form {one} of {of}"))));
+    }
+    for (of, _, _) in FILE_OF_EACH_CONSTRUCTOR {
+        for one in constructors(of) {
+            match FILE_OF_EACH_CONSTRUCTOR.iter().find(|(type_of, named, _)| *type_of == of && *named == one) {
+                Some((_, _, file)) => wanted.push((file.to_string(), format!("the form {one} of {of}"))),
+                None => run.broken.push(format!("the form {one} of {of} has no ill-typed file this names")),
+            }
+        }
+    }
+    let files = sorted_files(&fixtures.join("ill-typed"))?;
+    let stems: BTreeSet<String> = files.iter().filter_map(|path| Some(path.file_stem()?.to_string_lossy().to_string())).collect();
+    for (file, what) in wanted {
+        if !stems.contains(&file) {
+            run.broken.push(format!("{what} has no ill-typed file: ill-typed/{file}.qnt"));
+        }
+    }
+    Ok(())
 }
 
 fn whole_form_loads(run: &mut Run, shop: &str) {
