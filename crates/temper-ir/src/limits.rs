@@ -549,7 +549,7 @@ pub const EFFECT_WAKE_AFTER: Limit<Milliseconds> = Limit::new(
 /// How many times a node's outside work asks its actor to journal what it knows, before leaving that to the next
 /// holder's unknown.
 pub const EFFECT_JOURNAL_ASKS: Limit<Count> = Limit::new(
-    "tries to journal an attempt's end",
+    "asks to journal an attempt's end",
     Count(3),
     Reason::Resource("what a node cut off from its actor's holder spends before that attempt ends unknown"),
 );
