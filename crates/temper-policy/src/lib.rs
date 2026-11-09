@@ -18,6 +18,7 @@ use cedar_policy_core::extensions::Extensions;
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause};
+use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_VALUES, POLICY_WORK};
 use temper_ir::values::{Name, Time, Value};
@@ -187,6 +188,8 @@ fn declared_fields(app: &App) -> BTreeMap<Name, Vec<Name>> {
 pub struct CedarDoor {
     compiled: Result<Compiled, Undecided>,
     budget: Count,
+    /// The records this version's converters map, which is what lets a conversion move write them (S-AUTH-04).
+    converted: Vec<Name>,
     /// This policy as it is asked of a record that isn't there. It is itself none only in the door that is that.
     of_nothing: Option<Box<Self>>,
 }
@@ -317,11 +320,13 @@ impl CedarDoor {
         let of_nothing = Self {
             compiled: Compiled::of(app, serving_in, AskedOf::Nothing),
             budget,
+            converted: app.converters.iter().map(|one| one.record.clone()).collect(),
             of_nothing: None,
         };
         Self {
             compiled: Compiled::of(app, serving_in, AskedOf::ARecord),
             budget,
+            converted: app.converters.iter().map(|one| one.record.clone()).collect(),
             of_nothing: Some(Box::new(of_nothing)),
         }
     }
@@ -512,6 +517,18 @@ impl PolicyDoor for CedarDoor {
             return Err(NotAuthorized::Undecided {
                 why: "what is asked of a record that isn't there writes nothing".to_owned(),
             });
+        }
+        // A conversion takes its value from the version whose converter it applies, and no statement says anything of it
+        // (S-AUTH-04). Only the kernel asks under this action, which the loader lets no app declare.
+        if request.action.0.as_str() == KERNEL_COMMIT_ACTION {
+            if !self.converted.contains(&request.resource.record) {
+                return Err(NotAuthorized::Refused);
+            }
+            return Ok(Authorized::mint(
+                request.resource.record.clone(),
+                request.resource.id.clone(),
+                position,
+            ));
         }
         match self.decide_move(request) {
             Ok(true) => Ok(Authorized::mint(

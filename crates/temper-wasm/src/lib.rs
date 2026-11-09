@@ -1,6 +1,7 @@
 //! The module host: it runs a compiled component (S-MODULE-05) inside its limits (S-MODULE-09), from what
 //! [`DeclaredInputs`] holds and nothing else (S-MODULE-04), and only a component whose imports it can name
-//! (S-MODULE-01).
+//! (S-MODULE-01). It holds no compiler, so what it runs is what admission compiled with `tools/module-compile`, loaded by
+//! `temper-module-load` only if it is what a verdict named.
 //!
 //! Each call is a new store and a new instance, dropped when the call ends, so nothing survives from one call to the
 //! next. Values cross only as the component's typed interface: `call: func(input: I) -> option<A>`, with `I` and `A`
@@ -12,6 +13,8 @@
 pub mod imports;
 pub mod values;
 
+use std::collections::BTreeMap;
+
 use temper_ir::hash::Hash;
 use temper_ir::kinds::App;
 use temper_ir::kinds::module::ModuleContract;
@@ -20,8 +23,10 @@ use temper_ir::limits::{
     MODULE_DEADLINE_TICK, MODULE_DEBUG_BYTES_PER_CALL, MODULE_DEBUG_MESSAGE_BYTES, MODULE_DEBUG_MESSAGES_PER_CALL,
     Milliseconds, RECURSION,
 };
-use temper_ir::values::{Type, Value};
-use temper_kernel::module_call::{CallLimits, DeclaredInputs};
+use temper_ir::values::{Name, Type, Value};
+pub use temper_kernel::module_call::FailedCall;
+use temper_kernel::module_call::{CallLimits, DeclaredInputs, ModuleEnded};
+use temper_kernel::scope::{AppScope, Scoped};
 use temper_module_load::{NotLoaded, load_what_was_named};
 use wasmtime::component::{InstancePre, Linker, Val, WasmList};
 use wasmtime::{Config, Engine, ModuleVersionStrategy, ResourceLimiter, Store, StoreContextMut, Trap};
@@ -53,26 +58,6 @@ pub enum LoadRefused {
     Import(ImportRefused),
     /// Its imports passed, and this host has no function for one of them, as for a calling module's door.
     NotLinked(String),
-}
-
-/// How a call ended without an answer it may use. Each is contained: nothing of the call is left, and the next call
-/// of the same module starts as this one did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FailedCall {
-    /// A trap: `unreachable`, a bad memory access, a stack overflow.
-    Trapped,
-    /// It reached its instruction limit.
-    OutOfInstructions,
-    /// It reached its memory or table limit, whether growing or at instantiation.
-    OverMemory,
-    /// It reached the real-time deadline, the one stop known to work on a loop of `memory.fill`.
-    PastDeadline,
-    /// It answered, and the answer is not of its interface's type or the contract's, or holds more than may cross into
-    /// the host, so it is never used.
-    AnswerDidNotDecode,
-    /// The component has no such call, or its call does not take these inputs: what admission refuses, kept out of a
-    /// node's way all the same, or an input the interface can't carry.
-    CouldNotCall,
 }
 
 /// A module's debug messages from one call, which go only to telemetry (S-OBSERVE-01). Nothing here reaches the
@@ -329,6 +314,69 @@ impl LoadedModule {
         })?;
         let [answer] = &answer;
         values::answer_of(answer, &self.answer).map_err(|_| FailedCall::AnswerDidNotDecode)
+    }
+}
+
+/// One module's artefact, as a verdict names it: the module, the hash of what admission compiled, and those bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedArtefact {
+    pub module: Name,
+    /// A hash's bytes, as a scenario or a verdict spells them.
+    pub named: [u8; size_of::<Hash>()],
+    pub bytes: Vec<u8>,
+}
+
+/// Why a node holds none of an app's modules: what it was given for this one is no use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppModulesRefused {
+    pub module: Name,
+    pub why: LoadRefused,
+}
+
+/// Every module of one app a node runs, each loaded from what a verdict named, reached only through that app's handle. A
+/// module the app's contracts declare with no artefact, or with one that does not load, leaves the app with none (C-15).
+pub struct AppModules {
+    loaded: BTreeMap<Name, (ModuleContract, LoadedModule)>,
+}
+
+impl Scoped for AppModules {
+    type Scope = AppScope;
+}
+
+impl AppModules {
+    pub fn load(host: &ModuleHost, app: &App, artefacts: &[NamedArtefact]) -> Result<Self, AppModulesRefused> {
+        let mut loaded = BTreeMap::new();
+        for contract in &app.module_contracts {
+            let refused = |why| AppModulesRefused {
+                module: contract.name.clone(),
+                why,
+            };
+            let artefact = artefacts.iter().find(|one| one.module == contract.name);
+            let artefact = artefact.ok_or_else(|| refused(LoadRefused::NotWhatWasNamed))?;
+            let module = host
+                .load(app, contract, &Hash(artefact.named), &artefact.bytes)
+                .map_err(refused)?;
+            loaded.insert(contract.name.clone(), (contract.clone(), module));
+        }
+        Ok(Self { loaded })
+    }
+
+    /// One call of this module on what its asking commit stored, and what it ran. Its inputs are gathered here, so a call
+    /// that can't start from them is refused by name and nothing runs (S-MODULE-04).
+    pub fn run(&self, module: &Name, stored: &Value) -> (ModuleEnded, Count) {
+        let Some((contract, loaded)) = self.loaded.get(module) else {
+            return (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0));
+        };
+        let inputs = match DeclaredInputs::of_stored(contract, stored) {
+            Ok(inputs) => inputs,
+            Err(refused) => return (ModuleEnded::Refused(refused), Count(0)),
+        };
+        let report = loaded.call(&inputs);
+        let ended = match report.ended {
+            Ok(answer) => ModuleEnded::Answered(answer),
+            Err(failed) => ModuleEnded::Failed(failed),
+        };
+        (ended, report.instructions)
     }
 }
 

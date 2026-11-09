@@ -2,7 +2,7 @@ check: 41-crate-graph
 why: the serving binary links a crate that ships in no node binary.
 
 diff --git a/crates/temper-serve/Cargo.toml b/crates/temper-serve/Cargo.toml
-index e089cc6a..afd4b8e1 100644
+index 590fcfc1d..5d7baedb7 100644
 --- a/crates/temper-serve/Cargo.toml
 +++ b/crates/temper-serve/Cargo.toml
 @@ -12,6 +12,7 @@ path = "src/bin/temper-serve.rs"
@@ -10,6 +10,6 @@ index e089cc6a..afd4b8e1 100644
  [dependencies]
  temper-api = { path = "../temper-api" }
 +temper-v2 = { path = "../../tools/temper-v2" }
+ temper-egress = { path = "../temper-egress" }
  temper-host = { path = "../temper-host" }
  temper-io = { path = "../temper-io" }
- temper-ir = { path = "../temper-ir" }
