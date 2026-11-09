@@ -137,7 +137,7 @@ pub struct Sentence(pub Text);
 
 impl Clone for Sentence {
     fn clone(&self) -> Self /*~ named copy ~*/
-    /*~ ensures copy == *self, ~*/ {
+    /*~ ensures copy.0@ == self.0@, ~*/ {
         Self(self.0.clone())
     }
 }

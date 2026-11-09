@@ -2157,7 +2157,7 @@ pub closed spec fn decides_as<S: ValueSide>(
             let frame = frame_of_move(app, before, this, id);
             &&& guard_stops::<S>(answers, action.guard@, frame, levels, action.guard@.len()) matches Some(stopped)
             &&& match stopped {
-                Some(sentence) => decided == Decided::Refused(Refusal::Guard { sentence }),
+                Some(sentence) => decided matches Decided::Refused(Refusal::Guard { sentence: said }) && said.0@ == sentence.0@,
                 None => {
                     &&& answers(Asked::Now) matches Some(now)
                     &&& own_row::<S>(answers, record, this, now) matches Some(own)
@@ -2580,7 +2580,7 @@ pub fn transition<S: ValueSide>(
             let sentence = require.sentence.clone();
             /*@
             proof {
-                assert(sentence == require.sentence);
+                assert(sentence.0@ == require.sentence.0@);
                 assert(decides_as::<S>(answers, *app, *action, *before, *given_id, depth.levels(), Decided::Refused(Refusal::Guard { sentence })));
             }
             @*/

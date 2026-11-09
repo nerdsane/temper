@@ -12,8 +12,8 @@
 //! whose order it does not know.
 
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::string::String;
-use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -39,20 +39,17 @@ pub const ERASED_VALUE: &str = "ErasedValue";
 /*~ verus! { ~*/
 
 /// Text, as its UTF-8 bytes. `Text::new` takes it from a `&str`, and the decoder checks it.
-///
-/// It holds them behind an `Arc` because a copy of it is then that very text, as a proof can say: nothing can show that
-/// two `Vec`s are one from what they hold.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub struct Text {
-    utf8: Arc<Vec<u8>>,
+    utf8: Vec<u8>,
 }
 
 impl Clone for Text {
     fn clone(&self) -> Self /*~ named copy ~*/
-    /*~ ensures copy == *self, ~*/ {
-        Self {
-            utf8: self.utf8.clone(),
-        }
+    /*~ ensures copy@ == self@, ~*/ {
+        let utf8 = self.utf8.clone();
+        /*~ proof { assert(utf8@ =~= self.utf8@); } ~*/
+        Self { utf8 }
     }
 }
 
@@ -93,7 +90,7 @@ impl Canonical for Text {
         if !utf8(bytes.as_slice()) {
             return Err(InputError::Malformed { reading: "text" });
         }
-        Ok((Self { utf8: Arc::new(bytes) }, next))
+        Ok((Self { utf8: bytes }, next))
     }
 }
 
@@ -305,7 +302,7 @@ impl OpaqueId {
             done = done.saturating_add(1);
         }
         //@ assert(utf8@ =~= text@);
-        let found = Self(Text { utf8: Arc::new(utf8) });
+        let found = Self(Text { utf8 });
         //@ assert(found@ == text@);
         Ok(found)
     }
@@ -331,7 +328,7 @@ impl Canonical for OpaqueId {
         if !id_text(bytes.as_slice()) {
             return Err(InputError::Malformed { reading: "an id" });
         }
-        let found = Self(Text { utf8: Arc::new(bytes) });
+        let found = Self(Text { utf8: bytes });
         //@ assert(found@ == bytes@);
         Ok((found, next))
     }
@@ -494,13 +491,13 @@ pub enum Value {
 impl Text {
     pub fn new(text: &str) -> Self {
         Self {
-            utf8: Arc::new(text.as_bytes().to_vec()),
+            utf8: text.as_bytes().to_vec(),
         }
     }
 
     /// The text. Every `Text` is UTF-8, as it came from a `&str` or through the decoder's check.
     pub fn as_str(&self) -> &str {
-        core::str::from_utf8(self.utf8.as_slice()).unwrap_or_default()
+        core::str::from_utf8(&self.utf8).unwrap_or_default()
     }
 }
 
@@ -521,7 +518,7 @@ impl From<&str> for Text {
 impl From<String> for Text {
     fn from(text: String) -> Self {
         Self {
-            utf8: Arc::new(text.into_bytes()),
+            utf8: text.into_bytes(),
         }
     }
 }
@@ -575,23 +572,18 @@ impl OpaqueId {
         Self::parse_bytes(text.as_bytes())
     }
 
-    /// A child's id (S-COMMIT-04): `<parent>.<own>`. Its own part holds no `.` and is not empty, so that no
-    /// two pairs of a parent and a part give one id, and the whole is held to the one rule of an id.
+    /// A child's id (S-COMMIT-04): the parent's id with its length before it, and its own part, so that no two pairs
+    /// of a parent and a part give one id, and the whole is held to the one rule of an id.
     pub fn child(&self, own: &str) -> Result<Self, InputError> {
-        if own.is_empty() || own.contains('.') {
-            return Err(InputError::Malformed {
-                reading: "a child's part",
-            });
-        }
-        let mut whole = (*self.0.utf8).clone();
-        whole.push(b'.');
-        whole.extend_from_slice(own.as_bytes());
-        if !id_text(&whole) {
+        let whole = format!("{}:{}{own}", self.0.utf8.len(), self.0.as_str());
+        if !id_text(whole.as_bytes()) {
             return Err(InputError::Malformed {
                 reading: "a child's id",
             });
         }
-        Ok(Self(Text { utf8: Arc::new(whole) }))
+        Ok(Self(Text {
+            utf8: whole.into_bytes(),
+        }))
     }
 
     /// How many bytes it holds, which is what copying it costs.
