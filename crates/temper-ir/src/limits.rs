@@ -168,8 +168,6 @@ pub const POLICY_WORK: Limit<Count> = Limit::new(
     Reason::Attack("a request built to hold a node in policy evaluation"),
 );
 
-/*~ verus! { ~*/
-
 /// How many tokens the Quint parser may read again, past the file's one pass, while it looks for the reading
 /// Quint's own parser takes. A file of any size that people write takes far less, since a dead end lies near
 /// the token that caused it. A file built so that each of its readings dies at its end takes the square of
@@ -179,6 +177,8 @@ pub const QUINT_TOKENS_READ_AGAIN: Limit<Count> = Limit::new(
     Count(4_194_304),
     Reason::Attack("a Quint file built so that every reading of it dies at its end"),
 );
+
+/*~ verus! { ~*/
 
 /// How many more levels a recursive function may go. Every recursive function in kernel code takes one
 /// and spends it, so that no input can take it past its limit (C-03). It can't be copied or kept after
@@ -459,4 +459,12 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
     "resource units of a question that asks to run out",
     Count(5),
     Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
+);
+
+/// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's
+/// backoff, 2 s doubling to 2 minutes, that is about six minutes of failing.
+pub const TIMER_DELIVERY_RETRIES: Limit<Count> = Limit::new(
+    "retries of a timer's delivery",
+    Count(8),
+    Reason::Spec("S-WORK-03: a passing fault ends in a later fire, and only an actor that can't run gives up"),
 );

@@ -5,7 +5,8 @@
 //! - After real moves, a request's, a refused fire's and a kernel move's, each of an actor's rows is a commit in
 //!   the one schema, at its own position, in its one form, or is what folding the log says it is. So a journal
 //!   written beside the commit, in any format and by any path these moves take, is found here.
-//! - A row of another schema version, or of none, is refused.
+//! - A row of another schema version, or of none, is refused, every version up to this one and just past it among
+//!   them, so a reader that also takes the next version, or a bump that still reads the last, is found.
 //! - A move that changes the key table, the vault or the blob bytes is one commit that names the key or the hash:
 //!   it reads back, holds no key and no wrapped key, leaves no row beside it, sends nothing and leaves later moves
 //!   as they were. A record of that type holding anything else reads as no change, and no app may declare it.
@@ -39,6 +40,7 @@ use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep
 use temper_kernel::scope::{RunningScope, ScopeHandle, mint_running};
 use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::outside::{Journaled, OutsideChange};
+use temper_kernel::platform::PlatformMachine;
 use temper_kernel::read_models;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, open, seal};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
@@ -349,6 +351,18 @@ fn moves_leave_only_the_log(broken: &mut Vec<String>) -> Result<Rows, MachineErr
     Ok(rows)
 }
 
+/// Every version up to this one and the two past it. A second format arrives as a reader that also takes the next
+/// version, or as a bump that keeps reading an earlier one.
+fn nearby_versions(broken: &mut Vec<String>) -> Vec<Vec<u8>> {
+    let ours = std::str::from_utf8(LOG_SCHEMA_VERSION).ok().and_then(|text| text.parse::<u64>().ok());
+    let Some(ours) = ours else {
+        broken.push(format!("the schema's version {LOG_SCHEMA_VERSION:?} is no number, so its neighbours can't be tried"));
+        return Vec::new();
+    };
+    let others = (0..=ours + 2).filter(|version| *version != ours);
+    others.map(|version| version.to_string().into_bytes()).collect()
+}
+
 fn the_schema_is_versioned(rows: &Rows, broken: &mut Vec<String>) {
     let Some(row) = rows.rows.get(&log_key(0)) else {
         broken.push("no commit at the log's first position".to_string());
@@ -360,7 +374,9 @@ fn the_schema_is_versioned(rows: &Rows, broken: &mut Vec<String>) {
     };
     // One that starts with this version's bytes too, so a reader that compares a prefix reads it.
     let later = [LOG_SCHEMA_VERSION, b"0"].concat();
-    for other in [b"another".to_vec(), later, Vec::new()] {
+    let mut others = vec![b"another".to_vec(), later, Vec::new()];
+    others.extend(nearby_versions(broken));
+    for other in others {
         let row = [version_bytes(&other), rest.to_vec()].concat();
         if CommitRecord::from_row(&row).is_ok() {
             broken.push(format!("a commit row of schema version {other:?} was read as this one"));
@@ -862,8 +878,28 @@ fn sealing_keeps_to_the_rfc(broken: &mut Vec<String>) {
     }
 }
 
+/// A platform log arms no timer, so nothing a simulator runs fires one. One that came anyway writes no row.
+fn a_platform_log_writes_nothing_for_a_timer(broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let mut rows = Rows {
+        rows: BTreeMap::new(),
+        left: 0,
+    };
+    let timer = DueTimer {
+        name: "stray".to_string(),
+        deadline_ms: NOW,
+        attempt: 0,
+        payload: Vec::new(),
+    };
+    PlatformMachine::default().on_timer(&timer, &mut rows)?;
+    if !rows.rows.is_empty() || rows.left != 0 {
+        broken.push("a platform log wrote or sent something for a timer it never armed".to_string());
+    }
+    Ok(())
+}
+
 fn run(broken: &mut Vec<String>) -> Result<(), MachineError> {
     sealing_keeps_to_the_rfc(broken);
+    a_platform_log_writes_nothing_for_a_timer(broken)?;
     let mut rows = moves_leave_only_the_log(broken)?;
     the_schema_is_versioned(&rows, broken);
     no_app_declares_that_record(broken);
