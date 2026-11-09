@@ -152,6 +152,7 @@ pub fn of_platform(reason: &PlatformRefusal) -> ApiAnswer {
         PlatformRefusal::PairClaimed => refused(Status::Conflict, "pair_claimed"),
         PlatformRefusal::NoSuch => refused(Status::NotFound, "no_such"),
         PlatformRefusal::Gone => refused(Status::Gone, "gone"),
+        PlatformRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
         PlatformRefusal::StaleVersion { .. } => refused(Status::Conflict, "stale_version"),
     }
 }
