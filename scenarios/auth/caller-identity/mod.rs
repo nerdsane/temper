@@ -2,7 +2,9 @@
 //! issuer outside v2, through the production door to real platform logs and real actors on real nodes.
 use crate::Entry;
 
+mod a_binding_keeps_what_it_was_bound_with;
 mod a_credential_acts_only_in_its_tenant;
+mod a_credential_is_read_one_way;
 mod a_follow_on_acts_as_its_cause_stored;
 mod a_pair_is_bound_in_one_tenant;
 mod an_erased_person_comes_back_new;
@@ -24,6 +26,14 @@ pub use world::{
 };
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_binding_keeps_what_it_was_bound_with",
+        run: a_binding_keeps_what_it_was_bound_with::run,
+    },
+    Entry {
+        name: "a_credential_is_read_one_way",
+        run: a_credential_is_read_one_way::run,
+    },
     Entry {
         name: "two_principals_forge_nothing",
         run: two_principals_forge_nothing::run,
