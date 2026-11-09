@@ -5,7 +5,7 @@
 //! [`Node::ask`] sends one message and waits for how it ended. A refused message never reached a
 //! handler, so it goes again until its time is up. Nothing else is sent twice, since a handler may
 //! have run.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::{Future, poll_fn};
 use std::io;
 use std::pin::Pin;
@@ -16,8 +16,11 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 use temperd_execution::actor::Actor;
 use temperd_execution::{Config, Message, Outcome, RefuseReason};
+use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{Now, Process};
 use temperd_s3::{Bucket, PlainSettings};
+use temperd_storage::names::list_prefix;
+use tokio::runtime::{Builder, Runtime as Tokio};
 
 use crate::{Event, Options, Runtime, Threads, spawn};
 
@@ -25,6 +28,10 @@ use crate::{Event, Options, Runtime, Threads, spawn};
 const ASK_WITHIN_MS: u64 = 60_000;
 /// How long a refused ask waits before it goes again.
 const ASK_AGAIN_MS: u64 = 200;
+
+/// How many actors a node remembers seeing a file of, so a warm request pays for no listing. Past this it forgets them
+/// all, and each costs one listing more.
+const KEPT_WITH_FILES: usize = 65_536;
 
 /// All a node is started on.
 #[derive(Clone, Debug)]
@@ -35,6 +42,8 @@ pub struct NodeSettings {
     pub bucket_endpoint: String,
     pub bucket_name: String,
     pub bucket_keys: PlainSettings,
+    /// How often this node, if it is the elected scanner, lists what is due.
+    pub scan_ms: u64,
 }
 
 /// How an ask ended.
@@ -88,8 +97,13 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// A running node, as what asks it sees it. Any thread may ask, and a clone is the same node.
-#[derive(Debug)]
 pub struct Node<A: Actor>(Arc<Running<A>>);
+
+impl<A: Actor> std::fmt::Debug for Node<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Node").finish_non_exhaustive()
+    }
+}
 
 impl<A: Actor> Clone for Node<A> {
     fn clone(&self) -> Self {
@@ -97,12 +111,18 @@ impl<A: Actor> Clone for Node<A> {
     }
 }
 
-#[derive(Debug)]
 struct Running<A: Actor> {
     runtime: Mutex<Runtime<A>>,
     waiting: Waiting,
     telling: Telling,
     next: AtomicU64,
+    /// What its actors' code starts with, which a door reads as well.
+    given: Arc<A::Given>,
+    bucket: Bucket,
+    /// What a door's listing waits on, on the thread that asks.
+    listing: Tokio,
+    /// The actors this node has seen a file of. A file stays, so these need no listing.
+    with_files: Mutex<BTreeSet<String>>,
 }
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
@@ -166,6 +186,8 @@ impl<A: Actor> Node<A> {
     /// a new boot of its node, by the clock.
     pub fn start(settings: NodeSettings, given: A::Given) -> io::Result<Self> {
         say_open_files();
+        let mut execution = Config::of_a_node();
+        execution.timers.scan_ms = settings.scan_ms;
         let options = Options {
             process: Process {
                 node: settings.node,
@@ -173,7 +195,7 @@ impl<A: Actor> Node<A> {
             },
             address: format!("node-{}", settings.node),
             root: settings.root,
-            execution: Config::of_a_node(),
+            execution,
             storage: temperd_storage::Config::default(),
             threads: Threads::default(),
             record: false,
@@ -183,7 +205,8 @@ impl<A: Actor> Node<A> {
             settings.bucket_name,
             Some(&settings.bucket_endpoint),
         );
-        let mut runtime = Runtime::start_with(options, bucket, Arc::new(given))?;
+        let given = Arc::new(given);
+        let mut runtime = Runtime::start_with(options, bucket.clone(), given.clone())?;
         let events = runtime
             .take_events()
             .ok_or_else(|| io::Error::other("a new node's events were taken"))?;
@@ -198,7 +221,40 @@ impl<A: Actor> Node<A> {
             waiting,
             telling,
             next: AtomicU64::new(1),
+            given,
+            bucket,
+            listing: Builder::new_current_thread().enable_all().build()?,
+            with_files: Mutex::new(BTreeSet::new()),
         })))
+    }
+
+    /// What this node's actors' code starts with.
+    #[must_use]
+    pub fn given(&self) -> &A::Given {
+        &self.0.given
+    }
+
+    /// Whether the bucket holds any file of this actor, read-only, for a door to ask before anything claims it, or
+    /// nothing if the listing failed, which says nothing of what is there.
+    #[must_use]
+    pub fn has_files(&self, actor: &str) -> Option<bool> {
+        if held(&self.0.with_files).contains(actor) {
+            return Some(true);
+        }
+        let asked = Operation::list(list_prefix(actor), None);
+        let Response::Listed { keys, .. } = self.0.listing.block_on(self.0.bucket.execute(&asked))
+        else {
+            return None;
+        };
+        let any = !keys.is_empty();
+        if any {
+            let mut with_files = held(&self.0.with_files);
+            if with_files.len() >= KEPT_WITH_FILES {
+                with_files.clear();
+            }
+            with_files.insert(actor.to_owned());
+        }
+        Some(any)
     }
 
     /// Runs `work` off any handler, on a thread of its own, one call at a time: with each commit this node confirms

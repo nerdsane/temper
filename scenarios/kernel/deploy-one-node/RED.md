@@ -53,3 +53,19 @@ Each of these at a commit that takes its behaviour out: a control actor needs a 
 
 scenario=a_node_with_no_bundle_serves_only_the_control_actor seed=1 commit=10dfb7256d2045293c04ac88e7c5a9f36c6f915c assertion=transition 802: t00000000000000000000000000000007-a00000000000000000000000000000002-control was asked 10 times and never answered
 scenario=an_admission_ends_once_by_its_verdict seed=1 commit=10dfb7256d2045293c04ac88e7c5a9f36c6f915c assertion=transition 154: an admission that ended Refused { why: "its verdict does not admit it" } ended again as Admitted
+
+## What a caller sends stops at its type
+
+S-DOOR-09 and C-03, on the real machine, before `crates/temper-kernel/src/facts.rs`: a control actor journals any text as a bundle or a parent, and a verdict's text as why it refused.
+
+scenario=a_proposal_holds_only_bundle_hashes seed=1 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=transition 60: a proposal of "sk-live-mark" on "e38146216231136647cbf1da85df830a3d89a8af4165054ff5b6e82e0826404f" answered Proposed { position: 0 }
+scenario=a_proposal_holds_only_bundle_hashes seed=2 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=transition 60: a proposal of "sk-live-mark" on "e38146216231136647cbf1da85df830a3d89a8af4165054ff5b6e82e0826404f" answered Proposed { position: 0 }
+scenario=a_proposal_holds_only_bundle_hashes seed=3 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=transition 60: a proposal of "sk-live-mark" on "e38146216231136647cbf1da85df830a3d89a8af4165054ff5b6e82e0826404f" answered Proposed { position: 0 }
+
+A move that names a record of another actor (S-COMMIT-04), on `deploying.rs` as it names a record now: by its id, past its actor's scope. The machine doesn't read a move's record against its actor at this commit.
+
+scenario=a_move_names_a_record_of_its_actor seed=1 commit=343efa922292d912ab0f10e2e6905a2d651905cf assertion=transition 104: a move naming a record of no actor here committed on t00000000000000000000000000000007-a00000000000000000000000000000001-mine, from 1 rows to 2, writing ["mine", "a-record-of-no-actor-here"]; a read of that id there hears Found { fields: {Name("created"): Time(Time(Int { negative: false, magnitude: [] })), Name("served_by"): Text(bundle-first), Name("status"): Sum { variant: Name("Open"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [] }))}, reflects: Reflects { actor: "t00000000000000000000000000000007-a00000000000000000000000000000001-mine", position: Some(1) } }
+
+Again beside main as it stood before this landed, since the Rust these scenarios share moved under the reds above: at a commit that takes the behaviour out. The commit after next puts it back.
+
+scenario=a_move_names_a_record_of_its_actor seed=1 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=transition 104: a move naming a record of no actor here committed on t00000000000000000000000000000007-a00000000000000000000000000000001-mine, from 1 rows to 2, writing ["mine", "a-record-of-no-actor-here"]; a read of that id there hears Found { fields: {Name("created"): Time(Time(Int { negative: false, magnitude: [] })), Name("served_by"): Text(bundle-first), Name("status"): Sum { variant: Name("Open"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [] }))}, reflects: Reflects { actor: "t00000000000000000000000000000007-a00000000000000000000000000000001-mine", position: Some(1) } }

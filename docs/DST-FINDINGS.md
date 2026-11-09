@@ -245,13 +245,13 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 46. A real caller's path made a second record of one id
 
-- **Scenario:** `a_path_names_the_record_it_moves` seed 1, by a real caller's path, and `a_move_names_a_record_of_its_actor` seed 1, by a raw move. Both are on the local branch `dev/dst-strength-held`, since they can only fail until this is fixed.
-- **Found at:** the second round of wrong changes in `docs/DST-STRENGTH.md`. Both still failed at 93e20fba, which is that branch with main merged in at c8c61c76. There the machine holds a granted move to its actor's names, and a move with no grant still isn't.
+- **Scenario:** `a_path_names_the_record_it_moves` seed 1, by a real caller's path, and `a_move_names_a_record_of_its_actor` seed 1, by a raw move.
+- **Found at:** the second round of wrong changes in `docs/DST-STRENGTH.md`. Both still failed at 93e20fba, with main merged in at c8c61c76, on a branch of their own until this was fixed. There the machine held a granted move to its actor's names, and a move with no grant still wasn't.
 - **Wrong:** S-COMMIT-04 says a record commits in the actor its id names, and a path's set is part of that name. With `Note('n1')` already made, `POST /apps/<id>/tdata/Elsewhere('n1')/App.write` answers `recorded` at `...-Elsewhere-n1`, and there are two notes `n1`. The route doesn't read its set against the action's record, and the machine doesn't read a move's record against its actor.
 - **Shown:** `a path naming a set no app declares made a second note n1`, and `a move naming a record of no actor here committed`.
-- **Not shown:** what a second record does to a read of the first, or to anything that reads across a set. No scenario on main asks this.
+- **Not shown:** what a second record does to a read of the first, or to anything that reads across a set. No scenario on main asks this. A child a move makes has an id in the step's form (`7:order-1a`), which `root_of` doesn't read back, so the hold asks the log about those. `actor_of_record` and `move_is_for_me` still take such a child for an actor of its own, so by reading, a granted move on one would stop there. No scenario runs that.
 - **Where:** our code, `crates/temper-api/src/lib.rs` and `crates/temper-kernel/src/commit.rs`.
-- **Fixed:** a real caller's path, in the commit that adds this line. Its route tells the actor the set its path names, and the machine refuses a set other than its action's record as `undeclared_action`, with or without `Api::hold`. `a_path_names_its_actions_record` holds it, and its seeds 0 to 3 failed at 03e121a8 with `Elsewhere('one')/App.make_tag` committing a second tag. A raw move that names a record of no actor here is open: it comes by no route, and this changes nothing there.
+- **Fixed:** a real caller's path, in the commit that adds this line. Its route tells the actor the set its path names, and the machine refuses a set other than its action's record as `undeclared_action`, with or without `Api::hold`. `a_path_names_its_actions_record` holds it, and its seeds 0 to 3 failed at 03e121a8 with `Elsewhere('one')/App.make_tag` committing a second tag. A raw move, in the commit that adds this sentence: `decide`, which every move goes through, refuses as `NoSuchRecord` a record whose id doesn't name this actor and that its log doesn't hold, so nothing commits there whatever caused the move, and an ask hears the same. `a_move_names_a_record_of_its_actor` and `a_permit_moves_only_a_record_of_its_actor` hold it. Scenarios that named a record by its actor's whole name, or an actor by a word of their own, now name each truly.
 
 ## 48. A read's option with no IR to read it by was answered as an outage
 
@@ -292,6 +292,13 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** 1365ff13, on this unit's checkout until it lands.
 
+## 55. A 409 on a timer's entry left an armed timer with nothing to wake it
+
+- **Scenario:** `a_409_on_a_timers_entry_loses_no_timer` seed 0.
+- **Found at:** 070b38d2. Upstream's real S3 work named this first (its 2145081d9a), and this scenario then failed on our copy, so DST reproduced it and did not find it.
+- **Wrong:** the bucket client read S3's 409 as a conflict, and the timers core reads a conflict on an entry as an earlier send having landed. The move's reply said Ok with no entry in the bucket, so once the actor left memory nothing would wake it for its timer.
+- **Where:** the pinned runtime.
+- **Fixed:** 2e49f198.
 ## 54. A stale ready hid a failed control actor
 
 - **Scenario:** `a_failed_control_actor_fails_its_app` seed 0.
@@ -306,7 +313,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** cd57ccf9, by an audit's probe, on every seed it ran. On record at fad711fa.
 - **Wrong:** `ServedMachine::told_on_nothing` sent anything that read as a `ControlRequest` to the actor, so a read of the pointer through the door left owner epoch 1 and a first snapshot, against S-CLUSTER-02's default. It went by the bytes alone, so the same bytes claimed an ordinary actor with no files too.
 - **Where:** our code, `crates/temper-kernel/src/served.rs`.
-- **Fixed:** this push. A machine is told the scope it runs in before a door asks it, as `runs_in` always was, so its app's control actor answers on no rows what leaves nothing, and those bytes are nothing to any other actor.
+- **Fixed:** this push. A door hands a machine the scope it minted, as a start hands `recovered` its own, so an app's control actor answers on no rows what leaves nothing, and those bytes are nothing to any other actor.
 
 ## 52. A real node's configuration refused requests as it came back
 
@@ -314,7 +321,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** cd57ccf9, by an audit's probe of a read on 8 seeds with the seam off, which failed on 2. On record at fad711fa, with a read and a move for each of three orders, on all 4 seeds run.
 - **Wrong:** `Node::start` leaves the seam off, so `booting` is false, and a node with no lease yet refuses with `Fenced`. A request sent as the nodes come back, with nothing gone wrong, ends `NeverRan(Refused(Fenced))`, against S-CLUSTER-03's "wait". Nothing saw it because the scenarios run with the seam on, and because `ready_means_recovered` accepts a failure for its early read.
 - **Where:** our code: what `vendor/temperd/crates/runtime/src/node.rs` starts a node on.
-- **Fixed:** this push. `Config::waits_for_its_lease`, on in `Config::of_a_node`, holds what comes in until the node has its lease, as the seam does. It leaves the seam off on a real node, whose runtime answers no `PointerWanted`, and it is one line to take back if the lead turns the seam on there.
+- **Fixed:** this push. `Config::waits_for_its_lease`, on in `Config::of_a_node`, holds what comes in until the node has its lease, as the seam does. It leaves the seam off on a real node, where a lapsed lease ends the process, which `checks/44-serve-runs` holds, and it is one line to take back if the lead turns the seam on there.
+
+## 55. A log the kernel runs committed whatever a caller sent it
+
+- **Scenario:** `caller_text_stops_at_its_type` seed 1, and `a_proposal_holds_only_bundle_hashes` seed 1.
+- **Found at:** 4a47a500, on seeds 1 to 3 of each.
+- **Wrong:** A platform log held any text with something in it as an issuer, an audience, a readable name, a certificate or a sealed subject, so a URL holding a credential or a query went in, and it held anything beside a key's parts and an app's id in any form it read. A control actor journaled any text as a bundle or a parent, and a verdict's text as why it refused. So a secret a caller sent there reached the log as text, against S-DOOR-09 and C-03, and `checks/44-secret-type` had been loosened to let it.
+- **Where:** our code, `crates/temper-kernel/src/platform.rs` and `control.rs`.
+- **Fixed:** this push. Those logs' commits hold only a `Fact`, each part read by its own type first (`crates/temper-kernel/src/facts.rs`), and the check holds that again.
 
 # Part 2: bugs in the DST harness itself
 

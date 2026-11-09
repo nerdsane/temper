@@ -56,12 +56,14 @@ impl ExploreStep for Seats {
                     kind: RuleKind::Safety,
                     mentions: vec![0],
                     compares: vec![0],
+                    at_least: 0,
                 },
                 RuleFacts {
                     name: "seat_in_range".to_string(),
                     kind: RuleKind::Safety,
                     mentions: vec![0],
                     compares: vec![],
+                    at_least: 0,
                 },
             ],
         }

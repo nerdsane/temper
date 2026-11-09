@@ -1,0 +1,31 @@
+[package]
+name = "temper-module-load"
+version = "0.1.0"
+description = "The one unsafe call in Temper v2's own code: loading a module admission precompiled, only if it is what a verdict named"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Not `workspace = true`, as every other crate is: the workspace forbids `unsafe_code`, and no attribute can lower a
+# forbid. Here it is denied, so one attribute can let one call through and a second `unsafe` does not compile. The rest
+# is the workspace's list, word for word. `checks/49-one-unsafe-call` holds this file and `src/lib.rs` as they are.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+allow_attributes = "forbid"
+arithmetic_side_effects = "forbid"
+as_conversions = "forbid"
+dbg_macro = "forbid"
+expect_used = "forbid"
+let_underscore_must_use = "forbid"
+match_wildcard_for_single_variants = "forbid"
+panic = "forbid"
+todo = "forbid"
+unimplemented = "forbid"
+unwrap_used = "forbid"
+wildcard_enum_match_arm = "forbid"
+
+[dependencies]
+temper-ir = { path = "../temper-ir" }
+wasmtime = { version = "=36.0.20", default-features = false, features = ["component-model", "runtime", "std"] }

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use temper_sdk::determinism::time;
@@ -21,10 +21,13 @@ use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_execution::engine::{Done, Engine, Input};
 use temperd_execution::{Config, Message, Outcome, RefuseReason};
 use temperd_loopback::{Store, client};
-use temperd_ownership::{Now, Process, RENEW_MS};
+use temperd_messaging::router::Input as Routed;
+use temperd_ownership::store::Response;
+use temperd_ownership::{Now, Process, RENEW_MS, RequestId};
 use temperd_runtime::{Event, Options, Recorded, Runtime, Threads, spawn};
 use temperd_storage::db::{ActorDb, LocalDisk};
 use temperd_storage::ltx::ChangeFile;
+use temperd_storage::node::IoId;
 use tokio::sync::oneshot;
 
 /// Long enough for a node to answer through its threads on a shared machine.
@@ -247,7 +250,8 @@ struct Dir(PathBuf);
 impl Dir {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "temperd-real-{}-{name}",
+            "temperd-real-{}-{}-{name}",
+            std::process::id(),
             time::monotonic().as_nanos()
         ));
         fs::create_dir_all(&dir).unwrap();
@@ -505,17 +509,16 @@ fn storage_failures(recording: &[Recorded]) -> Vec<String> {
     recording
         .iter()
         .filter_map(|r| match &r.input {
+            Input::Done(Done::CommitFailed { error, .. } | Done::RollbackFailed { error, .. }) => {
+                Some(error.clone())
+            }
             Input::Done(
-                Done::CommitFailed { error, .. }
-                | Done::RollbackFailed { error, .. }
-                | Done::BuildFailed { error, .. },
-            ) => Some(error.clone()),
-            Input::Done(
-                Done::InstallFailed { reason, .. }
+                Done::BuildFailed { error: reason, .. }
+                | Done::InstallFailed { reason, .. }
                 | Done::CaptureFailed { reason, .. }
                 | Done::CheckpointFailed { reason, .. }
                 | Done::CompactFailed { reason, .. },
-            ) => Some(reason.clone()),
+            ) => Some(reason.said.clone()),
             _ => None,
         })
         .collect()
@@ -618,6 +621,84 @@ fn held_handler_threads_leave_renewals_and_checks_on_time() {
     );
     node.ok("a", &put("third", b"3"));
     node.runtime.stop();
+}
+
+/// Timers still run when the core's queue keeps emptying. Results nobody waits for come from a few
+/// threads less than 1 ms apart, so a message ends every wait for a timer, and the queue is empty
+/// often enough that the fixed-rate look never comes due. Each result costs the core next to
+/// nothing, so this holds at any `opt-level`.
+#[test]
+fn a_stream_with_gaps_under_a_millisecond_leaves_renewals_on_time() {
+    stream_leaves_renewals_on_time(4);
+}
+
+/// The same with more senders, since on a machine doing other work every sender of a few can stall
+/// together for a millisecond, and that one gap is all a due timer needs.
+#[test]
+fn a_denser_stream_leaves_renewals_on_time() {
+    stream_leaves_renewals_on_time(24);
+}
+
+fn stream_leaves_renewals_on_time(senders: u32) {
+    let bucket = Bucket::new();
+    let dir = Dir::new("stream");
+    let process = Process { node: 1, boot: 1 };
+    let mut runtime =
+        Runtime::<Kv>::start(options(1, 1, dir.path("root")), client(&bucket.endpoint)).unwrap();
+    let events = runtime.take_events().unwrap();
+    let deadline = time::monotonic() + ANSWER;
+    while !bucket
+        .store
+        .writes()
+        .iter()
+        .any(|w| w.key == "nodes/1.json")
+    {
+        assert!(time::monotonic() < deadline, "no first lease");
+        assert!(events.recv_timeout(Duration::from_millis(5)).is_err());
+    }
+    let runtime = Arc::new(Mutex::new(runtime));
+    let sent = Arc::new(AtomicU64::new(0));
+    let start = time::monotonic();
+    let until = start + Duration::from_millis(2 * RENEW_MS + 2_000);
+    let threads: Vec<_> = (0..senders)
+        .map(|i| {
+            let runtime = runtime.clone();
+            let sent = sent.clone();
+            spawn::thread(format!("stream-{i}"), move || {
+                let (_keep, never) = mpsc::channel::<()>();
+                while time::monotonic() < until {
+                    let stray = RequestId {
+                        process,
+                        sequence: u64::MAX,
+                    };
+                    let result = Input::Completed(IoId::Core(stray), Response::Missing);
+                    runtime.lock().unwrap().call(Routed::Engine(result));
+                    sent.fetch_add(1, Ordering::Relaxed);
+                    let _ = never.recv_timeout(Duration::from_micros(200));
+                }
+            })
+            .unwrap()
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let sent = sent.load(Ordering::Relaxed);
+    let end = time::monotonic().as_millis();
+    let gap = bucket.longest_renewal_gap(1, start.as_millis(), end);
+    let stopped: Vec<_> = events
+        .try_iter()
+        .filter(|e| matches!(e, Event::Stopped(_)))
+        .collect();
+    println!(
+        "{sent} results in {} ms, longest renewal gap {gap} ms, stopped {stopped:?}",
+        end - start.as_millis()
+    );
+    assert!(stopped.is_empty(), "{stopped:?}");
+    assert!(
+        gap < u128::from(RENEW_MS) + 2_000,
+        "renewals fell behind: {gap} ms"
+    );
 }
 
 /// Timers still run when the core's queue never empties. Every message here is refused by

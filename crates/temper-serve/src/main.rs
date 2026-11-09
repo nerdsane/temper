@@ -8,7 +8,8 @@
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
 //! only admission wrote says what this node loads and holds it (C-15), as the IR's canonical bytes, so nothing here reads
 //! a skin (S-EVOLVE-08). It names each app it serves, since a node serves what it was started with, one bundle per app.
-//! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`.
+//! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`. It says what it was built from (C-13) as it starts,
+//! and `temper-serve --built-from` says only that.
 
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
@@ -16,17 +17,20 @@ use std::collections::BTreeMap;
 use temper_api::http::{Framing, frame, framed};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, Turn};
 use temper_host::Hosted;
+use temper_host::door::{AtTheDoor, at_the_door};
 use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
+use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{bundle_hash, sha256};
-use temper_ir::limits::{BOOT_ASK_AGAIN, DepthLeft, RECURSION};
+use temper_ir::limits::{BOOT_ASK_AGAIN, Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
 use temper_kernel::commit::{MoveReply, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
 use temper_kernel::outcome::ReadRequest;
+use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine, PlatformRequest};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
@@ -73,6 +77,27 @@ struct NamedApp {
     verdicts: String,
 }
 
+/// What the operator states for one app's overdue timers, each number with its reason (B-10).
+#[derive(Clone, Debug)]
+struct StatedFires {
+    prefix: String,
+    a_second: String,
+    why_that_rate: String,
+    at_once: String,
+    why_that_many: String,
+}
+
+impl StatedFires {
+    /// These as the kernel holds them. A number of none or with no reason is none an operator can state.
+    fn stated(&self) -> Result<StatedOverdue, WillNotServe> {
+        let malformed = || WillNotServe::Malformed("--overdue-fires takes two numbers, each with its reason");
+        let count = |text: &str| text.parse().map(Count).map_err(|_| malformed());
+        let rate = (count(&self.a_second)?, self.why_that_rate.as_str());
+        let many = (count(&self.at_once)?, self.why_that_many.as_str());
+        StatedOverdue::new(rate, many).ok_or_else(malformed)
+    }
+}
+
 /// What this program is told.
 #[derive(Debug, Default)]
 struct Settings {
@@ -85,6 +110,7 @@ struct Settings {
     root_key: String,
     platform_issuer: String,
     apps: Vec<NamedApp>,
+    overdue_fires: Vec<StatedFires>,
 }
 
 fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
@@ -106,6 +132,13 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
                 bundle: next("--app takes a bundle's hash")?,
                 verdicts: next("--app takes a directory of verdicts")?,
             }),
+            "--overdue-fires" => settings.overdue_fires.push(StatedFires {
+                prefix: next("--overdue-fires takes the app's key prefix")?,
+                a_second: next("--overdue-fires takes how many start in a second")?,
+                why_that_rate: next("--overdue-fires takes why that rate")?,
+                at_once: next("--overdue-fires takes how many are out at once")?,
+                why_that_many: next("--overdue-fires takes why that many")?,
+            }),
             _ => return Err(WillNotServe::Usage("no such flag")),
         }
     }
@@ -120,7 +153,13 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
         &settings.platform_issuer,
     ];
     if told.iter().any(|setting| setting.is_empty()) {
-        return Err(WillNotServe::Usage("every flag but --app is needed"));
+        return Err(WillNotServe::Usage(
+            "every flag but --app and --overdue-fires is needed",
+        ));
+    }
+    let names_an_app = |stated: &StatedFires| settings.apps.iter().any(|app| app.prefix == stated.prefix);
+    if !settings.overdue_fires.iter().all(names_an_app) {
+        return Err(WillNotServe::Usage("--overdue-fires names an app no --app names"));
     }
     Ok(settings)
 }
@@ -205,7 +244,7 @@ fn verdict_to_serve(app: &NamedApp) -> Result<Option<VerdictRecord>, WillNotServ
 
 /// The bundles this node starts with. An app is named by the operator's command line, and no request or record picks
 /// its scope: what the runtime would call its control actor is what the one door mints from.
-fn bundles_of(apps: &[NamedApp], api: &mut Api) -> Result<NodeBundles, WillNotServe> {
+fn bundles_of(apps: &[NamedApp], overdue_fires: &[StatedFires], api: &mut Api) -> Result<NodeBundles, WillNotServe> {
     let mut bundles = NodeBundles::default();
     for app in apps {
         let RunningScope::Actor(control) = mint_running(&format!("{}{CONTROL_ACTOR}", app.prefix))
@@ -213,6 +252,9 @@ fn bundles_of(apps: &[NamedApp], api: &mut Api) -> Result<NodeBundles, WillNotSe
         else {
             return Err(WillNotServe::Malformed("--app names a platform log"));
         };
+        for stated in overdue_fires.iter().filter(|stated| stated.prefix == app.prefix) {
+            bundles.state_overdue(&control.app(), stated.stated()?);
+        }
         let Some(verdict) = verdict_to_serve(app)? else {
             continue;
         };
@@ -259,6 +301,27 @@ impl Shell {
         Nonce(bytes)
     }
 
+    /// One ask of an actor, through this node's door: on an actor with no files, what leaves nothing gets its answer
+    /// with no claim, and a listing that failed is no answer, so nothing is said to be absent (S-CLUSTER-02).
+    fn ask(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
+        let listed = self.node.has_files(actor);
+        match at_the_door::<PlatformMachine>(self.node.given(), mint_running(actor), listed, body, now_ms) {
+            AtTheDoor::ToTheActor => reply_of(self.node.ask(actor, body)),
+            AtTheDoor::Answered(reply) => Some(reply),
+            AtTheDoor::ListingFailed => {
+                say(&format!("serve: a listing of {actor} failed"));
+                None
+            }
+            AtTheDoor::Unreadable(why) => {
+                say(&format!(
+                    "serve: the door of {actor} could not read what it was asked: {why:?}"
+                ));
+                None
+            }
+        }
+    }
+
     /// What this request comes to.
     fn answer(&self, request: &ApiRequest) -> ApiAnswer {
         let mut turn = self
@@ -268,7 +331,7 @@ impl Shell {
             match turn {
                 Turn::Done(answer) => return answer,
                 Turn::Ask(asking) => {
-                    let reply = reply_of(self.node.ask(&asking.actor, &asking.body));
+                    let reply = self.ask(&asking.actor, &asking.body);
                     if is_of_a_move(&asking.body) {
                         tell_a_moves_end(&asking.actor, reply.as_deref());
                     }
@@ -332,7 +395,7 @@ fn first_start(shell: &Shell, config: &OperatorConfig) {
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
         if let Some(ask) = starts.next_ask(now_ms) {
             waited = false;
-            let reply = reply_of(shell.node.ask(CLUSTER_LOG, &ask));
+            let reply = shell.ask(CLUSTER_LOG, &ask);
             starts.heard(reply.as_deref(), Node::<Hosted<PlatformMachine>>::now_ms());
         } else if waited {
             break;
@@ -352,6 +415,7 @@ fn first_start(shell: &Shell, config: &OperatorConfig) {
 }
 
 fn run(settings: Settings) -> Result<(), WillNotServe> {
+    say(&format!("serve: {}", built_from::said()));
     let read = |what, path: &str| read_text(path).map_err(|failure| WillNotServe::File(what, failure));
     let seed: KeyBytes = sha256(read("the root key", &settings.root_key)?.as_bytes()).0;
     let node_number = settings
@@ -361,7 +425,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let bucket_keys = bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?;
     let issuer = configured_issuer_of(&read("the platform issuer", &settings.platform_issuer)?)?;
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
-    let bundles = bundles_of(&settings.apps, &mut api)?;
+    let bundles = bundles_of(&settings.apps, &settings.overdue_fires, &mut api)?;
     let node = Node::start(
         NodeSettings {
             node: node_number,
@@ -369,6 +433,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             bucket_endpoint: settings.bucket_endpoint.clone(),
             bucket_name: settings.bucket.clone(),
             bucket_keys,
+            scan_ms: WAKE_SCAN_EVERY.value().0,
         },
         bundles,
     )
@@ -403,7 +468,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
 }
 
 fn main() -> ExitCode {
-    let went = settings_of(&arguments()).and_then(run);
+    let args = arguments();
+    if matches!(args.as_slice(), [only] if only == "--built-from") {
+        say(&format!("serve: {}", built_from::said()));
+        return ExitCode::SUCCESS;
+    }
+    let went = settings_of(&args).and_then(run);
     match went {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
