@@ -45,3 +45,8 @@ scenario=a_full_store_reports_failed_and_delays_no_one seed=2 commit=4db1527c882
 scenario=boot_with_a_corrupt_record_and_a_malformed_bundle seed=0 commit=4db1527c882210a5e9b5c4c468e2702719c787bc assertion=transition 8072: t00000000000000000000000000000003-a0000000000000000000000000000000b-beside answered beside the failures and no node reports it ready: [(1, Starting), (2, Starting), (3, Starting)]
 scenario=boot_with_a_corrupt_record_and_a_malformed_bundle seed=1 commit=4db1527c882210a5e9b5c4c468e2702719c787bc assertion=transition 7325: t00000000000000000000000000000003-a0000000000000000000000000000000b-beside answered beside the failures and no node reports it ready: [(1, Starting), (2, Starting), (3, Starting)]
 scenario=boot_with_a_corrupt_record_and_a_malformed_bundle seed=2 commit=4db1527c882210a5e9b5c4c468e2702719c787bc assertion=transition 6554: t00000000000000000000000000000003-a0000000000000000000000000000000b-beside answered beside the failures and no node reports it ready: [(1, Starting), (2, Starting), (3, Starting)]
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=a_configured_value_that_differs_is_reported_not_applied seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: recording the issuer was told Refused { reason: NoSuch, read: [] }
+scenario=no_later_start_adds_a_move seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=a drive was still going after 20000 steps

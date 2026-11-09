@@ -31,3 +31,7 @@ The rest of a deploy, on `work/deploy-swap` with the node's board and in `docs/N
 - S-VERIFY-02, "a move that applies a message runs at or after the position its sender ran under", and its plant's variant. Nothing delivers a message yet (S-WORK-05).
 - S-EVOLVE-03's variant of a partitioned node, and the barrier beyond one node, which wait on Sesh's answer (S-CLUSTER-01).
 - S-EVOLVE-03, "taken only from the callers S-EVOLVE-01 lists". `a_deploy_on_an_old_base_is_a_conflict` holds only that an anonymous caller is refused.
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=a_refused_admission_moves_no_pointer seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 46: Open on t00000000000000000000000000000007-a00000000000000000000000000000001-kept did not commit: it answered Ok(Refused { reason: NoKey })
