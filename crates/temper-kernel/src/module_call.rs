@@ -11,13 +11,19 @@ use temper_ir::errors::{InputError, LimitReached};
 use temper_ir::json::{from_json, json_from_text};
 use temper_ir::kinds::App;
 use temper_ir::kinds::BundleLimit;
+use temper_ir::kinds::action::{Action, OutcomePaths};
 use temper_ir::kinds::module::ModuleContract;
+use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
-    Bytes, Count, DepthLeft, MODULE_CALL_INPUT_CEILING, MODULE_CALL_INSTRUCTIONS_CEILING, MODULE_CALL_MEMORY_CEILING,
-    MODULE_RUN_CALLS_CEILING, RECURSION,
+    Bytes, Count, DepthLeft, EFFECT_WAKE_AFTER, MODULE_CALL_INPUT_CEILING, MODULE_CALL_INSTRUCTIONS_CEILING,
+    MODULE_CALL_MEMORY_CEILING, MODULE_RUN_CALLS_CEILING, RECURSION,
 };
+use temper_ir::schema::InputSource;
 use temper_ir::values::{Name, OpaqueId, Type, Value};
 
+use temper_step::Planned;
+
+use crate::commit::CommitRecord;
 use crate::log::{Reader, put_count, put_text, read_value, write_value};
 use crate::outcome::ReadOutcome;
 
@@ -268,6 +274,125 @@ pub(crate) fn read_modules(reader: &mut Reader<'_>) -> Result<(Vec<AskedModule>,
         });
     }
     Ok((asked, journal))
+}
+
+/// What an actor's log says of one call with no outcome yet.
+#[derive(Clone, Debug)]
+pub(crate) struct WaitingCall {
+    pub(crate) asked: AskedModule,
+    pub(crate) module: Name,
+    pub(crate) input: Value,
+    pub(crate) paths: OutcomePaths,
+    pub(crate) principal: Principal,
+    pub(crate) trace_context: Vec<u8>,
+    /// The position of the commit that asks it.
+    pub(crate) position: u64,
+    /// The time of that commit, or of the outcome before it, from when its wake-up counts.
+    moved_at: u64,
+}
+
+/// The calls of a log with no outcome yet, in the order their commits ask them. Only the first is in flight.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CallsSoFar {
+    waiting: Vec<WaitingCall>,
+}
+
+impl CallsSoFar {
+    /// The call in flight, or next to go.
+    pub(crate) fn first(&self) -> Option<&WaitingCall> {
+        self.waiting.first()
+    }
+
+    /// The call this key names, while it is the one in flight.
+    pub(crate) fn in_flight(&self, key: &str) -> Option<&WaitingCall> {
+        self.first().filter(|call| call.asked.key == key)
+    }
+
+    /// When the actor wakes behind these, if any waits, so a holder that stops leaves something for a takeover to see.
+    pub(crate) fn wake_at(&self) -> Option<u64> {
+        self.first()
+            .map(|call| call.moved_at.saturating_add(EFFECT_WAKE_AFTER.value().0))
+    }
+
+    /// Folds in what one commit, at this time, asks and journals.
+    pub(crate) fn fold(&mut self, commit: &CommitRecord, time: u64) {
+        let asker = (&commit.principal, commit.trace_context.as_slice());
+        self.asked_now(
+            &commit.asked_modules,
+            &commit.follow_ons,
+            asker,
+            (commit.position, time),
+        );
+        self.journal(&commit.module_journal, time);
+    }
+
+    /// Folds in these entries of a commit at this time. Each ends its call, and what comes next starts its wait now.
+    pub(crate) fn journal(&mut self, entries: &[ModuleEntry], time: u64) {
+        for entry in entries {
+            self.waiting.retain(|one| one.asked.key != entry.key);
+            if let Some(next) = self.waiting.first_mut() {
+                next.moved_at = time;
+            }
+        }
+    }
+
+    /// Folds in the calls a move at this position and time asks, each the module call at its turn among the follow-ons.
+    pub(crate) fn asked_now(
+        &mut self,
+        asked: &[AskedModule],
+        follow_ons: &[Planned<Value>],
+        (principal, trace_context): (&Principal, &[u8]),
+        (position, time): (u64, u64),
+    ) {
+        let calls = follow_ons.iter().filter_map(|one| match one {
+            Planned::ModuleCall { module, input, paths } => Some((module, input, paths)),
+            Planned::Intent { .. }
+            | Planned::Message { .. }
+            | Planned::ToOtherApp { .. }
+            | Planned::ArmTimer { .. }
+            | Planned::CancelTimer { .. }
+            | Planned::OutsideCall { .. }
+            | Planned::Grant { .. }
+            | Planned::GiveUp { .. } => None,
+        });
+        for (asked, (module, input, paths)) in asked.iter().zip(calls) {
+            self.waiting.push(WaitingCall {
+                asked: asked.clone(),
+                module: module.clone(),
+                input: input.clone(),
+                paths: paths.clone(),
+                principal: principal.clone(),
+                trace_context: trace_context.to_vec(),
+                position,
+                moved_at: time,
+            });
+        }
+    }
+}
+
+/// What this answer says of this move's input: a record gives each key its schema takes from a caller by name, and any
+/// other answer is the one key it takes. What it does not say the move refuses, by name, as a request's would be.
+pub(crate) fn answer_as_input(action: Option<&Action>, answer: &Value) -> Vec<(String, Value)> {
+    let Some(action) = action else {
+        return Vec::new();
+    };
+    let wanted = action
+        .input
+        .keys
+        .iter()
+        .filter(|key| matches!(key.source, InputSource::Caller));
+    let mut input = Vec::new();
+    for key in wanted {
+        let said = if let Value::Record(fields) = answer {
+            fields.get(&key.name).cloned()
+        } else {
+            Some(answer.clone())
+        };
+        if let Some(said) = said {
+            input.push((String::from(key.name.as_str()), said));
+        }
+    }
+    input
 }
 
 /// What the kernel has for one declared input.
