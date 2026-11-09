@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# An app's policy sheet is rendered from its IR and what admission found, and says what the app really does. Through
+# the real loader, on a fixture app read line by line and on every sample bundle: each section S-POLICY-08 lists holds
+# each thing the app declares, so nothing is silently left out. Through the real door: each cell of the sheet's tables
+# of moves and reads decides what Cedar decides, for every kind of caller. Through the real gate and journal: a bundle
+# with a guard or a rule with no sentence is refused and has no sheet, and any other the loader took has its sheet in
+# its one record, which comes back as written, with each rule's verdict from the real solvers and small checker.
+#
+# This is the structure route's check, of what the build can hold. The entry's own route is qa: an agent checking the
+# sheet against the app's behaviour, which comes from another agent and over a served route.
+# covers = ["S-POLICY-08"]
+# route = "structure"
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
+cargo build -q --locked -p temper-ir -p temper-kernel -p temper-check -p temper-policy -p temper-admission -p temper-step || exit 2
+target="${CARGO_TARGET_DIR:-target}/debug"
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=$target/deps" \
+    --extern "temper_ir=$target/libtemper_ir.rlib" \
+    --extern "temper_check=$target/libtemper_check.rlib" \
+    --extern "temper_kernel=$target/libtemper_kernel.rlib" \
+    --extern "temper_policy=$target/libtemper_policy.rlib" \
+    --extern "temper_admission=$target/libtemper_admission.rlib" \
+    --extern "temper_step=$target/libtemper_step.rlib" \
+    checks/policy-sheet/fixtures.rs || exit 2
+"$built/fixtures"
