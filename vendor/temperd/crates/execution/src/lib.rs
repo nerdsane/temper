@@ -148,6 +148,8 @@ pub struct Config {
     /// An activation's hook runs only once its first snapshot is in the bucket and a check begun after that
     /// found it still the owner. Off, its hook runs as soon as its database is ready.
     pub start_after_snapshot: bool,
+    /// Each confirmed commit told as it happens, on a node with no seam, for what runs off any handler there.
+    pub tell_commits: bool,
 }
 
 impl Default for Config {
@@ -168,6 +170,7 @@ impl Default for Config {
             timers: temperd_timers::Config::default(),
             seam: false,
             start_after_snapshot: false,
+            tell_commits: false,
         }
     }
 }
