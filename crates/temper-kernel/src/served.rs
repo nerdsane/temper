@@ -6,7 +6,8 @@
 //! actor the host makes a [`ServedMachine`] and tells it what the node holds of that actor's app, by the handle it minted
 //! from the name the runtime holds the actor under (S-TENANT-01), so no request picks what serves it. A node that holds
 //! no bundle for an app serves that app's actors nothing, but for its control actor, which is how a bundle gets deployed
-//! ([`control`](crate::control)) and holds no record of the app's.
+//! ([`control`](crate::control)) and holds no record of the app's. What a node hosts is a
+//! [`PlatformMachine`](crate::platform::PlatformMachine), which hands this every actor of an app.
 //!
 //! This is thin, and `docs/NOT-WIRED.md` says how: a node serves what it was started with, one bundle per app, with no
 //! swap, and takes up no move of its app's pointer (S-VERIFY-02), `HeldBundle::of` takes the `App` itself until the bytes admission stores can be read
@@ -14,13 +15,14 @@
 //! files goes to the actor, which claims it (S-CLUSTER-02).
 
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
 use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving};
-use crate::control::{NodeHolds, is_control_actor, read_of_its_log, run_control};
+use crate::control::{ControlRequest, NodeHolds, is_control_actor, read_of_its_log, run_control};
 use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use crate::start::{ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
@@ -99,6 +101,30 @@ pub struct ServedMachine {
 }
 
 impl ServedMachine {
+    /// One that serves nothing yet.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            moves: None,
+            holds: None,
+            control_read: None,
+        }
+    }
+
+    /// A machine made knowing what it serves, as a node started with one table is: every app it meets is served by these
+    /// moves, and that table's bundle is the one bundle compiled on it.
+    pub(crate) fn serving_only(moves: MoveMachine) -> Self {
+        let first = moves.serving().clone();
+        let holds = NodeHolds {
+            compiled: vec![first.bundle.clone()],
+            first,
+        };
+        Self {
+            moves: Some(moves),
+            holds: Some(holds),
+            control_read: None,
+        }
+    }
+
     fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {
         self.moves
             .as_mut()
@@ -107,13 +133,20 @@ impl ServedMachine {
 }
 
 impl ActorMachine for ServedMachine {
+    /// What its node was started with for this actor's app, over anything it was made knowing.
     fn serves(&mut self, bundle: Option<&HeldBundle>) {
-        self.holds = bundle.map(HeldBundle::holds);
-        self.moves = bundle.cloned().map(HeldBundle::machine);
+        if let Some(bundle) = bundle {
+            self.holds = Some(bundle.holds());
+            self.moves = Some(bundle.clone().machine());
+        }
     }
 
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
         if is_control_actor(running) {
+            // What an app stands as is what its control actor's start came to, so a bundle that can't be loaded shows.
+            if let Some(moves) = &mut self.moves {
+                moves.load_bundle(running)?;
+            }
             self.control_read = Some(read_of_its_log(txn)?);
             return Ok(());
         }
@@ -128,6 +161,15 @@ impl ActorMachine for ServedMachine {
             (Some(read), _) => read,
             (None, Some(moves)) => moves.read_at_start(),
             (None, None) => Err(StartFailure::RecoveryFailed),
+        }
+    }
+
+    /// What a door says on an actor with no files is the moves' to say. It has no name to go by, so a control actor's
+    /// request, which only its log can answer, goes to the actor.
+    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+        match &mut self.moves {
+            Some(moves) if ControlRequest::from_bytes(request).is_err() => moves.told_on_nothing(request, now_ms),
+            Some(_) | None => Ok(None),
         }
     }
 

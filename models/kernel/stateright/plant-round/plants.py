@@ -22,8 +22,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 STATERIGHT = HERE.parent
 
-# The check's own arguments are passed as given. Each plant: name, size arguments, [(text, replacement), ...] in src/model.rs,
-# and the rule it removes, for RESULTS.md's table. A text must occur exactly once.
+# The check's own arguments are passed as given. Each plant: name, size arguments, [(text, replacement), ...] in src/model.rs
+# or the store crate, and the rule it removes, for RESULTS.md's table. A text must occur exactly once.
 RECHECK_LOG = "if !x.up || part.epoch != s.store.epoch || !s.store.holds(part) {"
 LOG = [
     ("reply-fence-gone", "--size=two-nodes", [(RECHECK_LOG, "if !x.up || !s.store.holds(part) {")]),
@@ -43,7 +43,7 @@ LOG = [
     ]),
     ("restore-takes-the-longest-list", "--size=two-nodes", [
         ("        for area in self.areas.iter().rev() {\n            if let Some(list) = &area.snap {\n                return list.iter().chain(&area.writes).copied().collect();\n            }\n        }\n        vec![]\n",
-         "        let lists = self.areas.iter().filter_map(|area| area.snap.as_ref().map(|list| list.iter().chain(&area.writes).copied().collect::<Vec<_>>()));\n        lists.max_by_key(|list: &Vec<Commit>| list.len()).unwrap_or_default()\n"),
+         "        let lists = self.areas.iter().filter_map(|area| area.snap.as_ref().map(|list| list.iter().chain(&area.writes).copied().collect::<Vec<_>>()));\n        lists.max_by_key(|list: &Vec<R>| list.len()).unwrap_or_default()\n"),
     ]),
     ("restore-reads-every-epochs-files", "--size=two-nodes", [
         ("        for area in self.areas.iter().rev() {\n            if let Some(list) = &area.snap {\n                return list.iter().chain(&area.writes).copied().collect();\n            }\n        }\n        vec![]\n",
@@ -193,16 +193,21 @@ def main() -> int:
     # The folder's name is the build's name, so this copy never builds over the model's own.
     copy = scratch / f"{model}-plant-round"
     shutil.copytree(STATERIGHT / FOLDERS[model], copy, ignore=shutil.ignore_patterns("races", "runs.log", "*.md"))
-    pristine = (copy / "src/model.rs").read_text()
+    # The log and timers models read their store from here, and a plant may change either file.
+    shutil.copytree(STATERIGHT / "on-host/host-store", scratch / "host-store")
+    files = [copy / "src/model.rs", scratch / "host-store/src/lib.rs"]
+    pristine = {file: file.read_text() for file in files}
     for name, arguments, edits in plants:
-        text = pristine
-        bad = [old for old, _ in edits if text.count(old) != 1]
+        texts = dict(pristine)
+        bad = [old for old, _ in edits if sum(text.count(old) for text in texts.values()) != 1]
         if bad:
             print(f"{name} | {arguments} | BAD PLANT: its text is not there once: {bad[0][:70]!r}", flush=True)
             continue
         for old, new in edits:
-            text = text.replace(old, new)
-        (copy / "src/model.rs").write_text(text)
+            file = next(file for file in files if old in texts[file])
+            texts[file] = texts[file].replace(old, new)
+        for file in files:
+            file.write_text(texts[file])
         done = subprocess.run([scratch / "run.sh", copy.name, "check", *arguments.split(), "--threads=2"], capture_output=True, text=True)
         output = done.stdout + done.stderr
         if done.returncode != 0:
