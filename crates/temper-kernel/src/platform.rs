@@ -651,6 +651,8 @@ struct Facts {
     app_keys: BTreeMap<OpaqueId, Vec<KeyId>>,
     /// The commit each key made, which is what an earlier delivery of a request finds.
     receipts: BTreeMap<CommitKey, CommitRecord>,
+    /// Each commit's row as the log stores it, by its position, which is what a read of one commit answers with.
+    rows: BTreeMap<u64, Vec<u8>>,
     /// A delete-tenant committed here.
     gone: bool,
 }
@@ -689,6 +691,7 @@ impl Facts {
                 facts.app_keys.insert(app.id.clone(), made);
             }
             facts.last_time = Some(commit.commit_time.clone());
+            facts.rows.insert(commit.position, row);
             facts.receipts.insert(commit.key.clone(), commit);
         }
         Ok(facts)
@@ -1348,19 +1351,15 @@ impl Asked<'_> {
         })
     }
 
-    /// One commit of this log, which holds what it changed outside every actor by name alone.
+    /// One commit of this log, which holds what it changed outside every actor by name alone: its row as the log
+    /// stores it, which is no encoding of this machine's own.
     fn read_commit(&self) -> Result<Decided, PlatformRefusal> {
         let [position] = taken(self.request, [field::POSITION])?;
         let position = a_position(position)?;
-        let mut commits = self.facts.receipts.values();
-        let commit = commits.find(|commit| commit.position == position);
-        let row = commit
-            .ok_or(PlatformRefusal::NoSuch)?
-            .to_row()
-            .map_err(|_| bad_input("a commit that writes no row"))?;
+        let row = self.facts.rows.get(&position).ok_or(PlatformRefusal::NoSuch)?;
         Ok(Decided::Found(fields_of([(
             field::COMMIT,
-            Value::Text(hex_of(&row).into()),
+            Value::Text(hex_of(row).into()),
         )])?))
     }
 
