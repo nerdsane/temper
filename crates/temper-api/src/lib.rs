@@ -2055,8 +2055,10 @@ impl Api {
             principal,
         } = change;
         let asked = if gives {
+            let key = control_key(&key, "give", 0);
             ControlRequest::Give { grant, principal, key }
         } else {
+            let key = control_key(&key, "take", 0);
             ControlRequest::Take { grant, principal, key }
         };
         Self::ask_control(control, &asked, At::GrantChanged)
