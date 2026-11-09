@@ -8,7 +8,8 @@
 //! `POST /apps/<id>/tdata/<Set>('<id>')/App.<Action>`, never under it.
 //! `GET /apps/<id>/tdata/<Set>('<id>')` reads one record. Anything else is a typed refusal. A move's answer is its
 //! receipt or its typed outcome and holds no record data, and a read's holds only what the read door minted for its
-//! caller, which this crate can't make: it has only the bytes that came back (S-READ-01).
+//! caller, which this crate can't make: it has only the bytes that came back (S-READ-01). `GET /status` and
+//! `GET /status/<id>` are the platform's alone ([`status`]).
 //!
 //! Who a caller is comes from the door alone, `temper_kernel::caller`, and each scope's name comes from the platform
 //! log that holds it, as the handle of its create move wrote it, so no text from a request picks a scope: an id a
@@ -21,6 +22,7 @@ pub mod http;
 mod json;
 mod refusal;
 mod route;
+mod status;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::hash::{bundle_hash, sha256};
@@ -46,10 +48,13 @@ use temper_kernel::platform::{
 };
 use temper_kernel::refusal::Asked;
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
+use temper_kernel::status::NodeReport;
 
 use crate::json::{as_value, parse, quoted, written};
-use crate::refusal::{Status, answer, of_caller, of_move, of_platform, of_read, refused, refused_for, unavailable};
+use crate::refusal::{Status, answer, of_caller, of_move, of_platform, refused, refused_for, telling, unavailable};
 use crate::route::{Route, route_of};
+pub use crate::status::{NodeAsk, NodeHeard};
+use crate::status::{StatusAsked, StatusAt};
 
 /// The header a write's key comes in (S-COMMIT-03).
 const IDEMPOTENCY_HEADER: &str = "idempotency-key";
@@ -110,6 +115,31 @@ pub struct Admitting {
     proposal: Box<Proposing>,
 }
 
+impl Asking {
+    /// What this asks of the node that runs this API, if that is who it asks. A shell answers it by [`Api::reported`] or
+    /// [`Api::changed`], and every other ask by sending it to its actor.
+    pub fn of_the_node(&self) -> Option<NodeAsk> {
+        if let At::Status(at) = self.at.as_ref() {
+            at.of_the_node()
+        } else {
+            None
+        }
+    }
+
+    /// Whether what a node heard can have moved what this wait reads, for an ask of [`NodeAsk::Change`].
+    pub fn moved_by(&self, heard: &NodeHeard<'_>) -> bool {
+        if let At::Status(StatusAt::Change(waiting)) = self.at.as_ref() {
+            match heard {
+                NodeHeard::Start(actor) => waiting.moved_by_start_of(actor),
+                NodeHeard::Commit(actor) => waiting.moved_by_commit_of(actor),
+                NodeHeard::NodeWent => true,
+            }
+        } else {
+            false
+        }
+    }
+}
+
 /// What happens next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Turn {
@@ -158,6 +188,7 @@ enum Job {
         set: Name,
         record: String,
     },
+    Status(Box<StatusAsked>),
 }
 
 /// What binds a pair: what the tenant's log takes beside the claim's position.
@@ -252,6 +283,7 @@ enum At {
         actor: String,
         bundle: String,
     },
+    Status(StatusAt),
 }
 
 /// A move on its actor, as the node-local task that claims what it has to first and then commits it (S-COMMIT-04).
@@ -510,6 +542,17 @@ impl Api {
         if REQUEST_BODY.within(body_bytes).is_err() {
             return done(refused(Status::Malformed, "body_past_its_limit"));
         }
+        if let Route::Status { app, after } = route {
+            if !request.body.is_empty() {
+                return malformed_body();
+            }
+            let asked = StatusAsked {
+                app,
+                after,
+                request: request.clone(),
+            };
+            return self.go_on_from(first, Job::Status(Box::new(asked)), now_ms);
+        }
         // A read is no write, and has no key to repeat under.
         let key = if matches!(route, Route::Read { .. }) {
             Some(String::new())
@@ -583,6 +626,7 @@ impl Api {
                     record,
                 }
             }
+            Route::Status { .. } => return None,
         })
     }
 
@@ -729,6 +773,12 @@ impl Api {
                 };
                 Self::read_app(log, app, at)
             }
+            Job::Status(asked) => {
+                if caller.acts_in != ActsIn::Platform {
+                    return not_allowed();
+                }
+                status::first_ask(*asked)
+            }
         }
     }
 
@@ -792,6 +842,26 @@ impl Api {
                 Self::heard_pointer_of_read(control_reply(reply), *reading, &actors)
             }
             At::Reading { actor, bundle } => Self::heard_read(reply, &actor, &bundle),
+            At::Status(at) => status::heard(at, reply),
+        }
+    }
+
+    /// What each node says of itself, for an ask of [`NodeAsk::Reports`].
+    pub fn reported(&self, asked: Asking, nodes: &[NodeReport], _now_ms: u64) -> Turn {
+        if let At::Status(StatusAt::Reports(reading)) = asked.at.as_ref() {
+            status::reported(reading, nodes)
+        } else {
+            done(unavailable())
+        }
+    }
+
+    /// What a status says may have moved, for an ask of [`NodeAsk::Change`]: it starts again, from who is asking, so it
+    /// goes on under no decision made before it waited. A status seals nothing, so it needs no nonce of its own.
+    pub fn changed(&self, asked: Asking, now_ms: u64) -> Turn {
+        if let At::Status(StatusAt::Change(waiting)) = asked.at.as_ref() {
+            self.begin(&waiting.request, now_ms, &Nonce(NonceBytes::default()))
+        } else {
+            done(unavailable())
         }
     }
 
@@ -1213,7 +1283,11 @@ impl Api {
             ReadOutcome::Failed {
                 code: FailureCode::ReadRefused,
                 ..
-            } => of_read(heard_refusal(ended).as_ref()),
+            } => telling(
+                Status::NotAllowed,
+                vec![("code", quoted("not_allowed"))],
+                heard_refusal(ended).as_ref(),
+            ),
             ReadOutcome::Failed { .. } => unavailable(),
         })
     }

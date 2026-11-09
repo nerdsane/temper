@@ -13,21 +13,21 @@ One scenario stays out of main's list and tree, at the commits its lines below n
 Each of these failed as written, and in the scenario, not the host, so none of the old lines for the first three can count: their files changed, or came back. Their new lines are in the section after this one.
 
 - `kit_failed_timer_run_commits_nothing`: back in the tree. `done` asks that the timer's setting was answered and that a run succeeded, since a run could end with the setting committed and its answer not back, which read as nothing tested.
-- `kit_list_reads_one_page`: back in the tree. It asks `fill_both`, which writes each row with its pair. `fill` wrote `row/` with no `pair/`, in a run whose other actors write both, and the C-10 library read that as half a commit. `kit_reads_keep_their_page_cache` still uses `fill`.
+- `kit_list_reads_one_page`: back in the tree. It asks `fill_both`, which writes each row with its pair. `fill` wrote `row/` with no `pair/`, in a run whose other actors write both, and the C-10 library read that as half a commit. `kit_reads_keep_their_page_cache` still uses `fill`. Its page is 64 rows and no longer 100, since `checks/46-limits` read a `PAGE` of 100 as a second copy of `HISTORY_PAGE_MOVES`, which it has nothing to do with. That changed its file again, so its line below is new.
 - `kit_membership_and_placement`: passes `RECORD_PASSED_MS` and not `LEASE_PASSED_MS`. A node that renews with its clock crept ahead has a record running 46666 ms under a 20000 ms lease (seed 974). The assertion stays as it was, and the creep stays on.
 - `kit_point_in_time_read_and_actor_from_image`: `ask_once` in `kit.rs` forgets a number's old answer where it forgets `ended`, so the load's `add 1` can't answer the scenario's (seed 818). This scenario's own file doesn't change, so its lines below stand and it needs no new red.
 
 ## The fixed scenarios' first failures
 
-The first failure of each fixed scenario, on the kit as it now stands. The pinned copy and the host keep these facts, so each line is against a patch with its fact removed, which stands in for red and is also its plant. Each stand-in is one commit and the commit after it takes it back, so together they change nothing. The runs are `temper-v2 dst <name> --seeds 6` on a clean tree on a workspace.
+The first failure of each fixed scenario, on the kit as it now stands. The pinned copy and the host keep these facts, so each line is against a patch with its fact removed, which stands in for red and is also its plant. Each stand-in is one commit and the commit after it takes it back, so together they change nothing, except a135f239: the commit after it holds its line, since a green counts only a line already in its parent, and the one after that takes it back. The runs are `temper-v2 dst <name> --seeds 6` on a clean tree on a workspace.
 
 | Commit | Without |
 | --- | --- |
-| 824e576d | a page of a large prefix, in the pinned copy: a page is the whole prefix |
+| a135f239 | a page of a large prefix, in the pinned copy: a page is the whole prefix. It is 824e576d's patch again, for a page of 64 |
 | 0fe9713b | a lost node leaving the members, in the host: a lease that ran out still counts |
 | c478f0bc | all or nothing for a due timer, in the pinned copy: a run that returned an error still commits what it wrote |
 
-scenario=kit_list_reads_one_page seed=1 commit=824e576d604725913fbb522df1ea9954fc04a7c3 assertion=under CrashesMidAppend: a page of at most 100 gave 5000 rows
+scenario=kit_list_reads_one_page seed=1 commit=a135f239a74914c63a47dd130389fc6a6ad56142 assertion=under CrashesMidAppend: a page of at most 64 gave 5000 rows
 scenario=kit_membership_and_placement seed=1 commit=0fe9713b4dc51f39a58f824c92e832b80a80e52a assertion=under CrashesMidAppend: node 2 still counts 1 as a member past its lease: [1, 2, 3]
 scenario=kit_failed_timer_run_commits_nothing seed=1 commit=c478f0bc8259d6bb514ad01b3f535fe39e8a0f7e assertion=transition 16008: under CrashesMidAppend: failing-timer on node 2 holds what a timer's failed run wrote
 
