@@ -157,11 +157,11 @@ fn script(run: &mut Script) -> Result<(), Failure> {
         run.sim.run_for(STEPS_OF_FAULTS, &mut run.heard)?;
         run.sim.quiet(&mut run.heard)?;
         door_answers_itself(run, at)?;
-        // Every node up runs ahead of the cluster by as much as a skew may, from clocks that agree.
-        run.sim.clocks_agree(&mut run.heard)?;
+        // Every node up runs ahead of the cluster by as much as a skew may. The harness holds a skew to that, so one asked
+        // for twice as far lands there whatever a node's clock was before.
         for node in run.up() {
             run.sim
-                .apply(Step::SkewWall(node, ahead_ms.cast_signed()), &mut run.heard)?;
+                .apply(Step::SkewWall(node, (2 * ahead_ms).cast_signed()), &mut run.heard)?;
         }
         // Short of the nodes' clocks, and ahead of the cluster's by more than a listing takes.
         let deadline_ms = run.sim.world().elapsed_ms() + ahead_ms * 9 / 10;
