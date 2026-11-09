@@ -81,7 +81,7 @@ impl ExploreStep for Seats {
         }
     }
 
-    fn pending(&self, _: &Vec<Reservation>, _: &mut Vec<PendingRow<Move>>) {}
+    fn pending(&self, _: &Instance<Self::Value>, _: &Vec<Reservation>, _: &mut Vec<PendingRow<Move>>) {}
 
     fn step(&self, state: &Vec<Reservation>, one_move: &Move, taken: &mut Taken) -> Option<Vec<Reservation>> {
         let mut next = state.clone();
