@@ -708,7 +708,7 @@ impl Api {
             At::Moving { actor, bundle } => Self::heard_move(reply, &actor, &bundle),
             At::AppToRead { reading } => Self::heard_app_to_read(platform_reply(reply), reading),
             At::PointerOfRead { reading, actors } => {
-                Self::heard_pointer_of_read(control_reply(reply), reading, &actors)
+                Self::heard_pointer_of_read(control_reply(reply), *reading, &actors)
             }
             At::Reading { actor, bundle } => Self::heard_read(reply, &actor, &bundle),
         }
@@ -1015,7 +1015,7 @@ impl Api {
 
     /// With no deploy yet, no record has anything to be read under. The caller's id goes to the actor, whose door
     /// decides on what its log holds.
-    fn heard_pointer_of_read(reply: Option<ControlReply>, reading: Box<Reading>, actors: &str) -> Turn {
+    fn heard_pointer_of_read(reply: Option<ControlReply>, reading: Reading, actors: &str) -> Turn {
         let Some(ControlReply::Pointer { bundle, position }) = reply else {
             return done(unavailable());
         };
@@ -1025,7 +1025,7 @@ impl Api {
         let actor = format!("{actors}{}", reading.actor.as_str());
         let Reading {
             principal, set, record, ..
-        } = *reading;
+        } = reading;
         let asked = ReadRequest {
             record: set,
             id: OpaqueId::new(record),
@@ -1042,18 +1042,19 @@ impl Api {
         let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
         done(match read_outcome(actor, ended) {
             ReadOutcome::Found { fields, reflects } => {
-                let form = to_json(&Value::Record(fields), DepthLeft::of(RECURSION));
+                let form = to_json(&Value::Record(fields), DepthLeft::of(RECURSION)).ok();
+                let form = form.and_then(|form| written(&form, DepthLeft::of(RECURSION)));
                 match (form, reflects.position) {
-                    (Ok(form), Some(position)) => answer(
+                    (Some(form), Some(position)) => answer(
                         Status::Done,
                         &[
                             ("actor", quoted(&reflects.actor)),
                             ("position", position.to_string()),
                             ("bundle", quoted(bundle)),
-                            ("fields", written(&form)),
+                            ("fields", form),
                         ],
                     ),
-                    (Ok(_) | Err(_), _) => unavailable(),
+                    (Some(_) | None, _) => unavailable(),
                 }
             }
             ReadOutcome::Absent { .. } => refused(Status::NotFound, "no_such_record"),
