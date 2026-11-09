@@ -112,3 +112,15 @@ scenario=a_time_off_the_calendar_is_no_effects_fault seed=0 commit=a82e730737532
 An activation goes on past a name in no scope.
 
 scenario=an_actor_in_no_scope_serves_nothing seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 113: an app's machine under a name no handle wrote answered 3 moves
+
+## What wrong fires passed
+
+Wrong changes that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below took these out of code that exists: the trace context a fire takes from its arming, and the order a fold spends a fire's arming and what its move armed. Each scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So they show that each scenario can fail on what it is for, on the same simulator and machine it now passes on, and not a run before the code was first written. They ran on a build workspace through `ws-run`.
+
+A fire loses the trace context its arming stored.
+
+scenario=a_fire_takes_what_its_arming_stored seed=0 commit=674acc94851d2c7e79b7805351ac399a9995061a assertion=transition 108: takes on node 1, the fire at position 2: it holds the trace context [], and its arming stored [116, 114, 97, 99, 101, 32, 111, 102, 32, 115, 99, 114, 105, 112, 116, 45, 50]
+
+A fold spends a fire's arming after what its own move armed, so a timer that arms itself fires once.
+
+scenario=a_fire_that_arms_itself_keeps_firing seed=0 commit=674acc94851d2c7e79b7805351ac399a9995061a assertion=transition 347: a timer whose fire arms it, armed 60000 ms ago and due every 2000 ms, has fired 1 times
