@@ -11,7 +11,7 @@ use crate::{
 };
 use std::collections::{BTreeMap, VecDeque};
 use temperd_execution::{
-    Message, MessageId, READ_POINTER,
+    Message, MessageId, Outcome, READ_POINTER,
     engine::{Engine, Input as EngineInput, Output as EngineOutput},
 };
 use temperd_ownership::{Activation, Effect as OwnerEffect, Now, Process};
@@ -95,6 +95,17 @@ enum Todo {
         call: u64,
         actor: String,
         body: Vec<u8>,
+    },
+    /// The same goes for a wake on its way out.
+    Wake {
+        actor: String,
+        entry: String,
+    },
+    /// And for whether this node can take a wake that got here.
+    TakeWake {
+        message: MessageId,
+        actor: String,
+        entry: String,
     },
     /// A start hook's read of the app's pointer, from the control actor's holder wherever it is.
     AskPointer {
@@ -249,6 +260,17 @@ impl Router {
                         self.effect(effect);
                     }
                 }
+                Todo::Wake { actor, entry } => {
+                    let local = self.local(&actor);
+                    let event = Event::Wake {
+                        actor,
+                        entry,
+                        local,
+                    };
+                    for effect in self.core.step(now, event) {
+                        self.effect(effect);
+                    }
+                }
                 Todo::AskPointer { call, actor } => {
                     let local = self.local(&actor);
                     let event = Event::Send {
@@ -260,6 +282,31 @@ impl Router {
                         has_caller: false,
                         retry_ms: None,
                         local,
+                    };
+                    for effect in self.core.step(now, event) {
+                        self.effect(effect);
+                    }
+                }
+                Todo::TakeWake {
+                    message,
+                    actor,
+                    entry,
+                } => {
+                    // A wake's load answers nobody, so a node that admits nothing says so here, as
+                    // `receive` does for a message. Its sender then drops the route and looks again,
+                    // and a later scan finds the owner's lease run out.
+                    let event = match self.engine.execution().refusal() {
+                        Some(reason) => Event::Refuse { message, reason },
+                        None => {
+                            for output in self.engine.step(now, EngineInput::Wake { actor, entry })
+                            {
+                                self.engine_output(output);
+                            }
+                            Event::Reply {
+                                message,
+                                outcome: Outcome::Ok(vec![]),
+                            }
+                        }
                     };
                     for effect in self.core.step(now, event) {
                         self.effect(effect);
@@ -291,14 +338,25 @@ impl Router {
                 self.out.push(Output::Transmit { peer, envelope });
             }
             Effect::Respond { stream, answer } => self.out.push(Output::Respond { stream, answer }),
-            Effect::WakeArrived { actor, entry } => {
-                self.todo
-                    .push_back(Todo::Engine(EngineInput::Wake { actor, entry }));
-            }
             Effect::Receive(message) => {
                 self.out.push(Output::Received(message.clone()));
                 self.todo
                     .push_back(Todo::Engine(EngineInput::Receive(message)));
+            }
+            Effect::Wake {
+                message,
+                actor,
+                entry,
+            } => {
+                self.todo.push_back(Todo::TakeWake {
+                    message,
+                    actor,
+                    entry,
+                });
+            }
+            Effect::WakeNotSent { entry } => {
+                self.todo
+                    .push_back(Todo::Engine(EngineInput::WakeNotSent { entry }));
             }
             Effect::Finish { call, result } => {
                 if let Some(activation) = self.hooks.remove(&call) {
@@ -325,6 +383,11 @@ impl Router {
     }
 
     fn engine_output(&mut self, output: EngineOutput) {
+        // A wake's way from here is this layer's, so no executor hears of it.
+        if let EngineOutput::Wake { actor, entry } = output {
+            self.todo.push_back(Todo::Wake { actor, entry });
+            return;
+        }
         match &output {
             EngineOutput::Reply { message, outcome } => {
                 self.todo.push_back(Todo::Core(Event::Reply {

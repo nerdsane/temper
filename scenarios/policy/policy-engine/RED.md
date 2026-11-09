@@ -26,3 +26,9 @@ A time between two times read as a subtraction in Cedar, so below zero when the 
 
 scenario=a_condition_decides_what_it_says seed=1 commit=bcd9c2d23c315722f2c67a49f00608dce1ec1ad1 assertion=transition 538: alice moving SinceMade on d0 must end as Applied, and it answered Refused { reason: PolicyRefused }
 scenario=a_condition_decides_what_it_says seed=2 commit=bcd9c2d23c315722f2c67a49f00608dce1ec1ad1 assertion=transition 560: alice moving SinceMade on d0 must end as Applied, and it answered Refused { reason: PolicyRefused }
+
+Each of these at a commit that takes its behaviour out: the approver's grant makes an owner, a request's work counts its values and not its conditions' nodes, and a statement reads every cause as a request. The commit after this puts all three back.
+
+scenario=a_grant_gives_only_what_it_names seed=1 commit=93dd88210789735ce792dd5d42590dce3357a020 assertion=transition 644: desk-0 on node 1: ByOwners by apra is in its log at 9, and nothing that policy lets through asked it
+scenario=a_request_is_weighed_before_it_is_read seed=1 commit=93dd88210789735ce792dd5d42590dce3357a020 assertion=transition 168: a move that must end as EngineError answered Applied { position: 3 }
+scenario=a_fire_is_decided_under_every_fault seed=1 commit=93dd88210789735ce792dd5d42590dce3357a020 assertion=transition 256: note-stamped on node 2: NoteStamp by alice is in its log at 2, and nothing that policy lets through asked it
