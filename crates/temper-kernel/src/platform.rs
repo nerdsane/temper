@@ -1410,6 +1410,8 @@ pub struct PlatformMachine {
     /// What this holder's start read through its door came to.
     read_at_start: Result<ReadAnswer, StartFailure>,
     apps: ServedMachine,
+    /// This actor is an app's, which is what a machine made beside what serves apps takes it for until it is told.
+    is_an_apps: bool,
 }
 
 impl Default for PlatformMachine {
@@ -1418,6 +1420,7 @@ impl Default for PlatformMachine {
             running: None,
             read_at_start: Ok(ReadAnswer::Absent),
             apps: ServedMachine::default(),
+            is_an_apps: false,
         }
     }
 }
@@ -1427,16 +1430,14 @@ impl PlatformMachine {
     pub(crate) fn beside(apps: ServedMachine) -> Self {
         Self {
             apps,
+            is_an_apps: true,
             ..Self::default()
         }
     }
 
     /// The machine this actor is an app's actor of, if it is one.
     fn of_an_app(&mut self) -> Option<&mut ServedMachine> {
-        match self.running {
-            Some(RunningScope::Actor(_)) => Some(&mut self.apps),
-            Some(RunningScope::PlatformLog(_)) | None => None,
-        }
+        self.is_an_apps.then_some(&mut self.apps)
     }
 
     /// Which log this is. A name in no scope is the cluster's, the one log that belongs to no tenant.
@@ -1463,6 +1464,7 @@ impl ActorMachine for PlatformMachine {
     /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
+        self.is_an_apps = matches!(self.running, Some(RunningScope::Actor(_)));
         Ok(())
     }
 
@@ -1496,10 +1498,10 @@ impl ActorMachine for PlatformMachine {
     }
 
     fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
-        match &self.running {
-            Some(RunningScope::Actor(_)) => self.apps.read_at_start(),
-            Some(RunningScope::PlatformLog(_)) | None => self.read_at_start,
+        if self.is_an_apps {
+            return self.apps.read_at_start();
         }
+        self.read_at_start
     }
 
     /// A platform log's request goes to its log, which is the one place that can say. What the door knows here is the
