@@ -26,6 +26,8 @@ mod kernel_idempotent_retries;
 mod kernel_timers;
 #[path = "../../../scenarios/policy/policy-engine/mod.rs"]
 mod policy_policy_engine;
+#[path = "../../../scenarios/read/read-door/mod.rs"]
+mod read_read_door;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
@@ -69,6 +71,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(tenant_platform_logs_and_apps::SCENARIOS)
         .chain(door_declared_destinations::SCENARIOS)
         .chain(policy_policy_engine::SCENARIOS)
+        .chain(read_read_door::SCENARIOS)
         .chain(kernel_app_input::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
         .chain(verify_one_meaning::SCENARIOS)
