@@ -3,15 +3,19 @@
 //! against what the logs hold, on every transition, whatever the seed's faults do.
 use std::collections::{BTreeMap, BTreeSet};
 
-use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::Row;
-use temper_kernel::commit::{CommitRecord, MoveRequest};
+use temper_kernel::commit::{CommitCause, CommitRecord, MoveRequest, RefusedFor};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{ReadOutcome, ReadRequest, Receipt, Reflects, WriteOutcome};
-use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
+use temper_step::Planned;
 
-use super::shipping::{Shipping, name_of, start_on_the_first_bundle};
+use super::shipping::{
+    FAR_REACH_MS, PRIORITY, Shipping, declared_by_the_second_alone, deploy_the_second_bundle, name_of,
+    start_on_the_first_bundle,
+};
 use crate::Ending;
 use crate::workload::folded;
 
@@ -28,6 +32,12 @@ const FIRE_WAITS: usize = 30;
 const FIRE_WAIT_MS: u64 = 5_000;
 /// A run under the seed's faults, after a script.
 const STEPS_UNDER_FAULTS: usize = 1_500;
+/// How many transitions, at most, pass before a handler's reads may go wrong again.
+const READS_GO_WRONG_WITHIN: usize = 200;
+/// How long a note must be for what reads it to go to the disk every time, past SQLite's page cache.
+const NOTE_THAT_FILLS_THE_CACHE: usize = 512 * 1024;
+/// The pause that has `far` come due twenty seconds on, which the seam can hold.
+pub const PAUSE_THAT_FITS_MS: i128 = FAR_REACH_MS / 20_000;
 
 pub fn the_agent() -> Principal {
     Principal::verified(
@@ -80,6 +90,38 @@ pub fn note(order: &str, value: i128, text: &str) -> Vec<u8> {
     write_as(the_agent(), "Note", order, value, vec![text])
 }
 
+/// A `Tally` with this divisor, which a set of `ratio` divides by.
+pub fn tally(order: &str, value: i128, divisor: i128) -> Vec<u8> {
+    write_as(the_agent(), "Tally", order, value, vec![("divisor", int(divisor))])
+}
+
+/// A `SpawnScaled` with this divisor, which a spawned label's `scale` divides by.
+pub fn spawn_scaled(order: &str, value: i128, divisor: i128) -> Vec<u8> {
+    write_as(
+        the_agent(),
+        "SpawnScaled",
+        order,
+        value,
+        vec![("divisor", int(divisor))],
+    )
+}
+
+/// An `ArmScaled` with this divisor, which the argument of a timer divides by.
+pub fn arm_scaled(order: &str, value: i128, divisor: i128) -> Vec<u8> {
+    write_as(the_agent(), "ArmScaled", order, value, vec![("divisor", int(divisor))])
+}
+
+/// A `Postpone` with this pause, which the wait of a timer divides by.
+pub fn postpone(order: &str, value: i128, pause_ms: i128) -> Vec<u8> {
+    let pause = Value::Milliseconds(temper_ir::values::Int::from_i128(pause_ms));
+    write_as(the_agent(), "Postpone", order, value, vec![("pause", pause)])
+}
+
+/// A `Note` long enough that every handler after it on this order reads from the disk, past SQLite's cache.
+pub fn long_note(order: &str, value: i128) -> Vec<u8> {
+    note(order, value, &"x".repeat(NOTE_THAT_FILLS_THE_CACHE))
+}
+
 /// A read of this order.
 pub fn read(order: &str) -> Vec<u8> {
     read_of("Order", order)
@@ -112,8 +154,17 @@ fn value_of(body: &[u8]) -> Option<i128> {
     number(value)
 }
 
-/// The number a commit's move came with, which it wrote on its order.
+/// Whether this commit is a timer's fire.
+fn is_a_fire(commit: &CommitRecord) -> bool {
+    commit.action == name_of("Expired")
+}
+
+/// The number a commit's move came with, which it wrote on its order. A fire came with none: what it leaves in
+/// `last` is the number of the move before it.
 pub fn value_in(commit: &CommitRecord) -> Option<i128> {
+    if is_a_fire(commit) {
+        return None;
+    }
     let order = commit.written.iter().find(|one| one.record == name_of("Order"))?;
     number(order.fields.get(&name_of("last"))?)
 }
@@ -146,8 +197,12 @@ pub fn commits_in(rows: &[Row]) -> Result<Vec<CommitRecord>, String> {
 }
 
 /// A scenario that keeps what callers heard, until a script asks for it.
-pub trait Hears: Scenario {
+pub trait Hears: Scenario + Sized {
     fn calls(&mut self) -> &mut Vec<Event>;
+    /// What a run goes on to do once its script has ended.
+    fn after_script(_run: &mut Run<Self>) -> Result<(), Failure> {
+        Ok(())
+    }
 }
 
 /// The body a call was made with, if this is a call ending.
@@ -332,7 +387,7 @@ pub fn scripted<S: Hears>(seed: u64, options: Options, checks: S, script: Script
         Ok(run) => run,
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };
-    match script(&mut run) {
+    match script(&mut run).and_then(|()| S::after_script(&mut run)) {
         Ok(()) => Ending::passed(run.sim.trace_hash()),
         Err(failure) => Ending::failed(
             failure.trace,
@@ -341,41 +396,59 @@ pub fn scripted<S: Hears>(seed: u64, options: Options, checks: S, script: Script
     }
 }
 
-/// The seed's faults, but a frame arriving twice, which runs its move twice until a move's key dedups it
-/// (S-COMMIT-03): the second run's refusal or second commit would then be an answer no rule here can hold.
+/// The seed's faults, a frame arriving twice among them. A frame is one try and runs once, so its copy can
+/// commit nothing its caller was told refused or failed (S-COMMIT-02).
 pub fn under_faults() -> Options {
-    let defaults = Options::default();
-    Options {
-        faults: defaults
-            .faults
-            .iter()
-            .copied()
-            .filter(|kind| *kind != FaultKind::MessageDuplicated)
-            .collect(),
-        ..defaults
-    }
+    Options::default()
 }
 
-/// A script on one run under [`Truth`], and then a workload under the seed's faults, and a last look. The
-/// script itself draws no fault, so what it sets out to test is always there.
-pub fn script_then_faults(seed: u64, script: fn(&mut Run<Truth>) -> Result<(), Failure>) -> Ending {
-    let options = Options {
+/// How a script goes on once it has ended, under [`Truth`]: the seed's faults, for this long.
+pub fn after_a_script() -> Options {
+    Options {
         steps: STEPS_UNDER_FAULTS,
         ..under_faults()
-    };
-    let mut run = match Run::start(seed, options, Truth::working()) {
-        Ok(run) => run,
-        Err(failure) => return Ending::failed(failure.trace, failure.message),
-    };
-    let went = script(&mut run)
-        .and_then(|()| run.sim.run(&mut run.checks))
-        .and_then(|()| run.last_look());
-    match went {
-        Ok(()) => Ending::passed(run.sim.trace_hash()),
-        Err(failure) => Ending::failed(
-            failure.trace,
-            format!("transition {}: {}", failure.transition, failure.message),
-        ),
+    }
+}
+
+/// A script on one run under [`Truth`], and then a workload on what it asked of, under the seed's faults, and a
+/// last look at the same. The script itself draws no fault, so what it sets out to test is always there.
+pub fn script_then_faults(seed: u64, script: Script<Truth>) -> Ending {
+    scripted(seed, after_a_script(), Truth::working(), script)
+}
+
+/// Several runs under [`Truth`], each driven this way, and what callers heard over all of them must be enough to
+/// say the rules were met.
+pub fn over_runs(
+    seed: u64,
+    runs: u64,
+    options: &Options,
+    truth: impl Fn(u64) -> Truth,
+    drive: Script<Truth>,
+    enough: fn(&Tally) -> Result<(), String>,
+) -> Ending {
+    let mut hashes = vec![];
+    let mut told = Tally::default();
+    for one in seed..seed.saturating_add(runs) {
+        let mut run = match Run::start(one, options.clone(), truth(one)) {
+            Ok(run) => run,
+            Err(failure) => {
+                hashes.push(failure.trace);
+                return Ending::failed(folded(&hashes), format!("seed {one} did not boot: {}", failure.message));
+            }
+        };
+        let went = drive(&mut run);
+        hashes.push(run.sim.trace_hash());
+        if let Err(failure) = went {
+            return Ending::failed(
+                folded(&hashes),
+                format!("seed {one}, transition {}: {}", failure.transition, failure.message),
+            );
+        }
+        told.absorb(run.checks.told);
+    }
+    match enough(&told) {
+        Ok(()) => Ending::passed(folded(&hashes)),
+        Err(message) => Ending::failed(folded(&hashes), format!("over {runs} runs {message}: {told:?}")),
     }
 }
 
@@ -407,6 +480,17 @@ pub struct Tally {
     pub restores_after_a_loss: u64,
     /// Nodes lost with their disks while they held an actor with a receipt on it.
     pub holders_lost: u64,
+    /// Fires seen in a log that applied, and that were refused.
+    pub fires_applied: u64,
+    pub fires_refused: u64,
+    /// Reads found, each held to what a later restore's commits stored.
+    pub folds_checked: u64,
+    /// Of what those reads said, the values no commit stored and a bundle's declared default gave.
+    pub defaults_read: u64,
+    /// Whether this run deployed its second bundle.
+    pub deployed: u64,
+    /// Times reads of a disk went wrong under a handler.
+    pub reads_gone_wrong: u64,
 }
 impl Tally {
     pub const fn absorb(&mut self, other: Self) {
@@ -419,6 +503,12 @@ impl Tally {
         self.restores_checked += other.restores_checked;
         self.restores_after_a_loss += other.restores_after_a_loss;
         self.holders_lost += other.holders_lost;
+        self.fires_applied += other.fires_applied;
+        self.fires_refused += other.fires_refused;
+        self.folds_checked += other.folds_checked;
+        self.defaults_read += other.defaults_read;
+        self.deployed += other.deployed;
+        self.reads_gone_wrong += other.reads_gone_wrong;
     }
 }
 
@@ -428,7 +518,7 @@ struct AnsweredRead {
     actor: String,
     order: String,
     position: u64,
-    last: Option<i128>,
+    fields: BTreeMap<Name, Value>,
     epoch: u64,
 }
 
@@ -458,14 +548,48 @@ fn order_moved(body: &[u8]) -> Option<String> {
 /// - a receipt names the position its move holds, and every restore after it holds that move there;
 /// - a read found reflects a confirmed move: every restore after it holds what it said at that position;
 /// - a read that began after a receipt reflects that receipt's position or a later one, and absent is never
-///   said of an order that began it with a receipt.
+///   said of an order that began it with a receipt;
+/// - a move that began after a receipt on its order is never told not found, and a create on it never commits;
+/// - a fire takes who it acts as and what it carries from the commit that armed it, under a cause of its own
+///   that names that commit (S-COMMIT-05);
+/// - what a read found is what the commits a later restore holds stored, up to the position it names, and what
+///   none of them stored reads as a bundle's declared default, one way, whichever bundle serves it.
+///
+/// It draws a workload on the actors a script has asked of, or on [`ORDERS`] if none has.
 #[derive(Debug, Default)]
 pub struct Truth {
     calls: Vec<Event>,
     pub told: Tally,
-    /// Draw a workload, or leave the moves to a script.
-    working: bool,
+    /// Leave the moves to a script: the workload is over.
+    resting: bool,
     next_value: i128,
+    /// The actors a script asked of, before any draw.
+    asked_by_a_script: BTreeSet<String>,
+    left_alone: BTreeSet<String>,
+    drawing: bool,
+    /// The workload arms timers.
+    arming: bool,
+    /// How many draws go by before the second bundle is deployed, if a run deploys it.
+    deploy_after: Option<u64>,
+    drawn: u64,
+    /// Stop the seed's schedule from this transition, whatever it is doing.
+    stop_at: Option<usize>,
+    /// Stop the seed's schedule from this transition, at the next handler of an order to start, before it reads.
+    handler_from: Option<usize>,
+    /// The handlers running now, by node and order, while one is looked for.
+    open: BTreeSet<(u64, String)>,
+    /// The node a handler has just started on.
+    just_opened: Option<u64>,
+    /// Stop the seed's schedule at each answer that says a move is confirmed, and name who ran it.
+    hunting: bool,
+    ran_on: BTreeMap<Vec<u8>, u64>,
+    answered_by: Option<u64>,
+    /// This node's reads are going wrong now, so a rule's own look at its disk waits.
+    reads_wrong_on: Option<u64>,
+    /// The orders with a long note committed, whose handlers read from the disk.
+    long_noted: BTreeSet<String>,
+    /// The fires already counted.
+    fires_seen: BTreeSet<(String, u64)>,
     /// Each move told committed, by its number. The simulator can send a move to an actor its order is not
     /// on, so what a read may say of an order goes by the moves on that order.
     receipts: BTreeMap<i128, Receipt>,
@@ -480,9 +604,9 @@ pub struct Truth {
     /// The epoch the last read of each actor ended under on a holder not replaced.
     read_epochs: BTreeMap<String, u64>,
     answered_reads: Vec<AnsweredRead>,
-    /// Each read a handler has begun and no caller has heard of, with the last receipt of its actor then, and
-    /// whether the order it reads had one.
-    reads_begun: BTreeMap<Vec<u8>, (Option<u64>, bool)>,
+    /// Each call a handler has begun and no caller has heard of, with the last receipt of its actor then, and
+    /// whether the order it is about had one.
+    begun: BTreeMap<Vec<u8>, (Option<u64>, bool)>,
     /// Actors whose holder was lost with its disk, and no restore has looked since.
     lost_holders_of: BTreeSet<String>,
     unread: BTreeSet<(u64, String)>,
@@ -492,14 +616,54 @@ impl Hears for Truth {
     fn calls(&mut self) -> &mut Vec<Event> {
         &mut self.calls
     }
+    /// A workload on what the script asked of, under the seed's faults, and a last look at the same.
+    fn after_script(run: &mut Run<Self>) -> Result<(), Failure> {
+        run.under_the_seeds_faults(STEPS_UNDER_FAULTS)?;
+        run.last_look()
+    }
 }
 
 impl Truth {
     pub fn working() -> Self {
+        Self::default()
+    }
+
+    /// A workload that arms timers and deploys the second bundle after this many draws.
+    pub fn deploying_after(draws: u64) -> Self {
         Self {
-            working: true,
-            next_value: FIRST_DRAWN,
+            arming: true,
+            deploy_after: Some(draws),
             ..Self::default()
+        }
+    }
+
+    /// The actors this run's workload moves and reads.
+    fn orders(&self) -> Vec<String> {
+        if self.asked_by_a_script.is_empty() {
+            ORDERS.iter().map(|order| (*order).to_owned()).collect()
+        } else {
+            self.asked_by_a_script.iter().cloned().collect()
+        }
+    }
+
+    /// The workload draws on [`ORDERS`] as well as on what a script asked of.
+    pub fn draws_on_the_orders_too(&mut self) {
+        self.asked_by_a_script
+            .extend(ORDERS.iter().map(|order| (*order).to_owned()));
+    }
+
+    /// The workload makes no move on this order and reads it only in a last look, so what its commits stored stays
+    /// as a script left it.
+    pub fn leaves_alone(&mut self, order: &str) {
+        self.left_alone.insert(order.to_owned());
+    }
+
+    /// The orders whose handlers read from the disk, or if none does yet, every order.
+    fn read_from_the_disk(&self) -> Vec<String> {
+        if self.long_noted.is_empty() {
+            self.orders()
+        } else {
+            self.long_noted.iter().cloned().collect()
         }
     }
 
@@ -510,21 +674,147 @@ impl Truth {
     }
 
     fn draw(&mut self, rng: &mut Schedule) -> Vec<u8> {
-        self.next_value += 1;
+        self.next_value = self.next_value.max(FIRST_DRAWN) + 1;
         let value = self.next_value;
-        let order = ORDERS[rng.choose(ORDERS.len())];
-        match rng.choose(16) {
-            0..=2 => write("Open", order, value),
-            3..=7 => note(order, value, "a note"),
-            8 => write("Ship", order, value),
-            9 => write("Close", order, value),
+        let mut orders = self.orders();
+        orders.retain(|order| !self.left_alone.contains(order));
+        let order = orders[rng.choose(orders.len())].as_str();
+        let who = if rng.choose(2) == 0 { the_agent() } else { a_person() };
+        let divisor = i128::try_from(rng.choose(3)).unwrap_or(0);
+        match rng.choose(32) {
+            0..=4 => write_as(who, "Open", order, value, vec![]),
+            5..=11 => note(order, value, "a note"),
+            12 => write_as(who, "Ship", order, value, vec![]),
+            13 => write_as(who, "Close", order, value, vec![]),
+            14..=15 if self.arming => write_as(who, "Arm", order, value, vec![]),
+            16 => tally(order, value, divisor),
+            17 => spawn_scaled(order, value, divisor),
+            18 if self.arming => arm_scaled(order, value, divisor),
+            19 if self.arming => postpone(order, value, [0, 1, PAUSE_THAT_FITS_MS][rng.choose(3)]),
+            20 => write_as(who, "UsePriority", order, value, vec![]),
             _ => read_by(value, order),
         }
+    }
+
+    /// A fire in this view of a log takes who it acts as and what it carries from the commit that armed it.
+    fn fires_hold(&mut self, actor: &str, commits: &[CommitRecord]) -> Result<(), String> {
+        for fire in commits.iter().filter(|commit| is_a_fire(commit)) {
+            let at = fire.position;
+            let Some(armed_at) = fire.caused_by() else {
+                return Err(format!("the fire at {at} of {actor} links to nothing"));
+            };
+            let Some(arming) = commits.iter().find(|commit| commit.position == armed_at) else {
+                return Err(format!(
+                    "the fire at {at} of {actor} links to {armed_at}, not in the log"
+                ));
+            };
+            if fire.principal != arming.principal {
+                return Err(format!(
+                    "the fire at {at} of {actor} ran as {:?}, and the commit that armed it at {armed_at} stored {:?}",
+                    fire.principal, arming.principal
+                ));
+            }
+            if fire.cause != CommitCause::Move(Cause::TimerFire) {
+                return Err(format!("the fire at {at} of {actor} has the cause {:?}", fire.cause));
+            }
+            let mut armed = arming.follow_ons.iter().filter_map(|one| match one {
+                Planned::ArmTimer { input, .. } => Some(input),
+                _ => None,
+            });
+            let Some(armed) = armed.next() else {
+                return Err(format!(
+                    "the fire at {at} of {actor} links to the commit at {armed_at}, which arms nothing"
+                ));
+            };
+            let first_time = u64::from(self.fires_seen.insert((actor.to_owned(), at)));
+            if fire.refused.is_some() {
+                self.told.fires_refused += first_time;
+                continue;
+            }
+            self.told.fires_applied += first_time;
+            let order = fire.written.iter().find(|one| one.record == name_of("Order"));
+            let written = order.and_then(|one| one.fields.get(&name_of("mark")));
+            if written != armed.get(&name_of("mark")) {
+                return Err(format!(
+                    "the fire at {at} of {actor} wrote mark {written:?}, and the commit that armed it stored {:?}",
+                    armed.get(&name_of("mark"))
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// A read found earlier said what the commits of this restore stored, whichever bundle served it.
+    fn folds_hold(&mut self, actor: &str, epoch: u64, commits: &[CommitRecord]) -> Result<(), String> {
+        let mut folds = 0;
+        let mut defaults = 0;
+        for read in self.answered_reads.iter().filter(|read| read.actor == actor) {
+            if read.epoch >= epoch || read.order.is_empty() {
+                continue;
+            }
+            let up_to = commits.iter().filter(|commit| commit.position <= read.position);
+            let written = up_to.flat_map(|commit| &commit.written);
+            let mut of_it = written.filter(|one| one.record == name_of("Order") && one.id.as_str() == read.order);
+            let Some(stored) = of_it.next_back() else {
+                return Err(format!(
+                    "a read of {} on {actor} at {} found what no commit up to it stored",
+                    read.order, read.position
+                ));
+            };
+            folds += 1;
+            for (field, value) in &stored.fields {
+                if read.fields.get(field) != Some(value) {
+                    return Err(format!(
+                        "a read of {} at {} said {field:?} is {:?}, and its commit stored {value:?}",
+                        read.order,
+                        read.position,
+                        read.fields.get(field)
+                    ));
+                }
+            }
+            for (field, value) in &read.fields {
+                if stored.fields.contains_key(field) {
+                    continue;
+                }
+                if declared_by_the_second_alone(field).is_none() || number(value) != declared_by_the_second_alone(field)
+                {
+                    return Err(format!(
+                        "a read of {} at {} said {field:?} is {value:?}, and no commit stored it",
+                        read.order, read.position
+                    ));
+                }
+                defaults += 1;
+            }
+        }
+        self.told.folds_checked += folds;
+        self.told.defaults_read += defaults;
+        Ok(())
     }
 
     fn told_write(&mut self, actor: &str, body: &[u8], event: &Event) -> Result<(), String> {
         let (value, order) = (value_of(body), order_moved(body));
         let outcome = event.write_outcome();
+        let (_, its_order_had_one) = self.begun.remove(body).unwrap_or((None, false));
+        match &outcome {
+            Some(WriteOutcome::Refused {
+                reason: RefusedFor::NoSuchRecord,
+                ..
+            }) if its_order_had_one => {
+                return Err(format!(
+                    "a move on {actor} began after a receipt on its order and was told {outcome:?}"
+                ));
+            }
+            Some(WriteOutcome::Committed { .. })
+                if its_order_had_one
+                    && value.is_some_and(|value| !self.receipts.contains_key(&value))
+                    && MoveRequest::from_bytes(body).is_ok_and(|asked| asked.action == name_of("Open")) =>
+            {
+                return Err(format!(
+                    "a create on {actor} began after a receipt on its order and was told {outcome:?}"
+                ));
+            }
+            _ => {}
+        }
         let may_have_run = matches!(event, Event::NotAnswered { may_have_run: true, .. });
         if may_have_run && !matches!(outcome, Some(WriteOutcome::Unknown { .. })) {
             return Err(format!(
@@ -545,6 +835,10 @@ impl Truth {
                     let last = self.orders_with_receipts.entry((actor.to_owned(), order)).or_insert(0);
                     *last = receipt.position.max(*last);
                 }
+                if body.len() > NOTE_THAT_FILLS_THE_CACHE {
+                    self.long_noted.insert(actor.to_owned());
+                }
+                self.confirmed_by(body);
             }
             Some(WriteOutcome::Refused { reflects, .. } | WriteOutcome::Failed { reflects, .. }) => {
                 if matches!(outcome, Some(WriteOutcome::Refused { .. })) {
@@ -575,6 +869,13 @@ impl Truth {
         Ok(())
     }
 
+    /// A caller has just heard that this call's move is confirmed.
+    fn confirmed_by(&mut self, body: &[u8]) {
+        if self.hunting {
+            self.answered_by = self.ran_on.get(body).copied();
+        }
+    }
+
     /// The position of this actor's last receipt so far.
     fn last_receipt(&self, actor: &str) -> Option<u64> {
         let of_it = self.receipts.values().filter(|receipt| receipt.actor == actor);
@@ -584,7 +885,7 @@ impl Truth {
     fn told_read(&mut self, actor: &str, body: &[u8], event: &Event) -> Result<(), String> {
         let outcome = event.read_outcome();
         let said = said_of_read(&outcome);
-        let (began_after, its_order_had_one) = self.reads_begun.remove(body).unwrap_or((None, false));
+        let (began_after, its_order_had_one) = self.begun.remove(body).unwrap_or((None, false));
         let reflects = match &outcome {
             Some(ReadOutcome::Found { fields, reflects }) => {
                 self.told.found += 1;
@@ -596,13 +897,20 @@ impl Truth {
                         "a read of {actor} began after a receipt at {began_after:?} and was told {said}"
                     ));
                 }
+                let priority = number_of(fields, "priority");
+                if priority.is_some_and(|priority| priority != PRIORITY) {
+                    return Err(format!(
+                        "a read of {actor} found a priority of {priority:?}, which no move sets and is declared {PRIORITY}"
+                    ));
+                }
                 self.answered_reads.push(AnsweredRead {
                     actor: actor.to_owned(),
                     order: order_read(body).unwrap_or_default(),
                     position,
-                    last: number_of(fields, "last"),
+                    fields: fields.clone(),
                     epoch: self.read_epochs.get(actor).copied().unwrap_or(0),
                 });
+                self.confirmed_by(body);
                 reflects
             }
             Some(ReadOutcome::Absent { reflects }) => {
@@ -625,8 +933,18 @@ impl Truth {
 
     /// What this view of a log holds, against what callers were told.
     fn hold_to_a_view(&mut self, actor: &str, commits: &[CommitRecord]) -> Result<(), String> {
+        self.fires_hold(actor, commits)?;
         for commit in commits {
             let Some(value) = value_in(commit) else { continue };
+            if commit.action == name_of("UsePriority") {
+                let order = commit.written.iter().find(|one| one.record == name_of("Order"));
+                let copied = order.and_then(|one| number_of(&one.fields, "copied"));
+                if copied != Some(PRIORITY) {
+                    return Err(format!(
+                        "move {value} on {actor} copied a priority of {copied:?}, and it is declared {PRIORITY}"
+                    ));
+                }
+            }
             if let Some(told) = self.told_nothing.get(&value) {
                 return Err(format!(
                     "move {value} was told {told}, and {actor}'s log holds it at position {}",
@@ -667,10 +985,11 @@ impl Truth {
             }
             looked = true;
             let held = commits.iter().any(|commit| commit.position == answered.position);
-            if !held || answered.last != last_on(commits, &answered.order, answered.position) {
+            let last = number_of(&answered.fields, "last");
+            if !held || last != last_on(commits, &answered.order, answered.position) {
                 return Err(format!(
-                    "{actor} restored at epoch {epoch} without what a read said of position {}: {:?}",
-                    answered.position, answered.last
+                    "{actor} restored at epoch {epoch} without what a read said of position {}: {last:?}",
+                    answered.position
                 ));
             }
         }
@@ -686,8 +1005,15 @@ impl Truth {
 
 impl Scenario for Truth {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
-        if !self.working {
+        if self.resting {
             return None;
+        }
+        self.drawing = true;
+        self.drawn += 1;
+        if self.deploy_after.is_some_and(|draws| self.drawn > draws) {
+            deploy_the_second_bundle();
+            self.deploy_after = None;
+            self.told.deployed += 1;
         }
         let body = self.draw(rng);
         let request = if let Ok(asked) = MoveRequest::from_bytes(&body) {
@@ -701,13 +1027,15 @@ impl Scenario for Truth {
 
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         match event {
-            Event::Started { actor, body, .. } if ReadRequest::from_bytes(body).is_ok() => {
+            Event::Called { actor, .. } if !self.drawing => {
+                self.asked_by_a_script.insert(actor.clone());
+            }
+            Event::Started { actor, body, .. } => {
                 let last = self.last_receipt(actor);
                 let its_order_had_one = order_read(body)
+                    .or_else(|| order_moved(body))
                     .is_some_and(|order| self.orders_with_receipts.contains_key(&(actor.clone(), order)));
-                self.reads_begun
-                    .entry(body.clone())
-                    .or_insert((last, its_order_had_one));
+                self.begun.entry(body.clone()).or_insert((last, its_order_had_one));
             }
             Event::Finished {
                 node,
@@ -717,6 +1045,11 @@ impl Scenario for Truth {
                 replaced,
             } => {
                 self.unread.insert((*node, actor.clone()));
+                if self.hunting
+                    && let Some(body) = body
+                {
+                    self.ran_on.insert(body.clone(), *node);
+                }
                 if !replaced && let Some(body) = body {
                     if ReadRequest::from_bytes(body).is_ok() {
                         self.read_epochs.insert(actor.clone(), *epoch);
@@ -735,6 +1068,7 @@ impl Scenario for Truth {
                 let commits = commits_in(rows).map_err(|why| format!("a row {actor} restored does not read: {why}"))?;
                 self.hold_to_a_view(actor, &commits)?;
                 self.hold_to_a_restore(actor, *epoch, &commits)?;
+                self.folds_hold(actor, *epoch, &commits)?;
             }
             Event::NodeLost { holding, .. } => {
                 let has_a_receipt = |actor: &&String| self.receipts.values().any(|receipt| receipt.actor == **actor);
@@ -760,7 +1094,13 @@ impl Scenario for Truth {
             if !self.unread.contains(&(node.id(), actor.clone())) {
                 continue;
             }
-            if let Some(rows) = node.rows(&actor, LOG_PREFIX)? {
+            let rows = match node.rows(&actor, LOG_PREFIX) {
+                // A rule's own look at a disk whose reads are going wrong waits for them to stop, and the actor
+                // stays unread till then.
+                Err(_) if self.reads_wrong_on == Some(node.id()) => continue,
+                rows => rows?,
+            };
+            if let Some(rows) = rows {
                 self.unread.remove(&(node.id(), actor.clone()));
                 let commits =
                     commits_in(&rows).map_err(|why| format!("a row of {actor}'s log does not read: {why}"))?;
@@ -769,14 +1109,128 @@ impl Scenario for Truth {
         }
         Ok(())
     }
+
+    fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
+        let Some(from) = self.handler_from else {
+            return Ok(());
+        };
+        let orders = self.read_from_the_disk();
+        let mut open = BTreeSet::new();
+        for node in world.nodes() {
+            let running = orders.iter().filter(|order| node.run_open(order));
+            open.extend(running.map(|order| (node.id(), order.clone())));
+        }
+        if world.transition() >= from {
+            self.just_opened = open.difference(&self.open).next().map(|(node, _)| *node);
+        }
+        self.open = open;
+        Ok(())
+    }
+
+    fn done(&self, world: &World<'_>) -> bool {
+        self.answered_by.is_some()
+            || self.just_opened.is_some()
+            || self.stop_at.is_some_and(|at| world.transition() >= at)
+    }
 }
 
 impl Run<Truth> {
+    /// Reads of this node's disk go wrong this way under the handlers it is running, until they have gone as far
+    /// as they can. Only their runs see it, as what the runtime does beside them reads no record.
+    pub fn reads_go_wrong(&mut self, node: u64, fault: fn(u64, bool) -> Step) -> Result<(), Failure> {
+        let landed = |run: &Self| {
+            let landed = run.sim.landed();
+            landed.get(&FaultKind::DiskError).map_or(0, |landed| landed.times)
+        };
+        let before = landed(self);
+        self.checks.reads_wrong_on = Some(node);
+        self.sim.apply(fault(node, true), &mut self.checks)?;
+        let polls = |step: &Step| matches!(step, Step::Poll(on, _) if *on == node);
+        self.sim.drive(&mut self.checks, polls, |_| false)?;
+        self.sim.apply(fault(node, false), &mut self.checks)?;
+        self.checks.reads_wrong_on = None;
+        self.checks.told.reads_gone_wrong += landed(self) - before;
+        Ok(())
+    }
+
+    /// The seed's schedule, its faults and its workload, for this many transitions. At moments the seed picks,
+    /// recoveries among them, reads of a holder's disk go wrong under a handler it is running (L2-001).
+    pub fn under_the_seeds_faults(&mut self, steps: usize) -> Result<(), Failure> {
+        let mut picks = Schedule::stream(self.seed, "reads gone wrong");
+        let end = self.sim.world().transition() + steps;
+        loop {
+            let now = self.sim.world().transition();
+            if now >= end {
+                self.checks.stop_at = None;
+                self.checks.handler_from = None;
+                return Ok(());
+            }
+            self.checks.stop_at = Some(end);
+            self.checks.handler_from = Some(now + picks.choose(READS_GO_WRONG_WITHIN));
+            self.sim.run(&mut self.checks)?;
+            self.checks.handler_from = None;
+            if let Some(node) = self.checks.just_opened.take() {
+                let fault: fn(u64, bool) -> Step = if picks.choose(2) == 0 {
+                    Step::FailReads
+                } else {
+                    Step::RefuseNextRead
+                };
+                self.reads_go_wrong(node, fault)?;
+            }
+        }
+    }
+
+    /// The seed's schedule for this many transitions, and of the moments a caller hears that a move is confirmed,
+    /// the seed picks one in `one_in` for the node that ran it to be lost with its disk, right then, whatever is
+    /// still on its way from it. Another node stays up. A lost node with nothing on the bucket shows at the next
+    /// restore, which is where each receipt and answered read is held to it.
+    pub fn losing_holders_as_they_answer(&mut self, steps: usize, one_in: usize) -> Result<(), Failure> {
+        let mut picks = Schedule::stream(self.seed, "holders lost");
+        let end = self.sim.world().transition() + steps;
+        self.checks.hunting = true;
+        self.checks.stop_at = Some(end);
+        while self.sim.world().transition() < end {
+            self.sim.run(&mut self.checks)?;
+            let Some(holder) = self.checks.answered_by.take() else {
+                continue;
+            };
+            let up = self.up();
+            if up.len() > 1 && up.contains(&holder) && picks.choose(one_in) == 0 {
+                self.sim.apply(Step::LoseNode(holder), &mut self.checks)?;
+            }
+        }
+        self.checks.hunting = false;
+        self.checks.answered_by = None;
+        self.checks.stop_at = None;
+        Ok(())
+    }
+
+    /// Twice, every holder of an order dies and a new one rebuilds it, with no fault drawn. So each order is read
+    /// under the machine a holder makes now, and that read is held to what the next restore's commits stored.
+    pub fn rebuilt_twice(&mut self) -> Result<(), Failure> {
+        for _ in 0..2 {
+            let orders = self.checks.orders();
+            let world = self.sim.world();
+            let nodes = world.nodes();
+            let holds_one = |node: &&NodeView<'_>| orders.iter().any(|order| node.ready(order));
+            let holders: Vec<u64> = nodes.iter().filter(holds_one).map(NodeView::id).collect();
+            for holder in holders {
+                self.sim.apply(Step::Crash(holder), &mut self.checks)?;
+            }
+            self.sim.quiet(&mut self.checks)?;
+            for order in &orders {
+                self.read_around(order, &read(order))?;
+            }
+        }
+        Ok(())
+    }
+
     /// The faults end and each order is read: a caller hears what its log holds, at or after each receipt.
     pub fn last_look(&mut self) -> Result<(), Failure> {
         self.sim.quiet(&mut self.checks)?;
-        self.checks.working = false;
-        for order in ORDERS {
+        self.checks.resting = true;
+        for order in self.checks.orders() {
+            let order = order.as_str();
             let (of_the_actor, of_the_order) = self.checks.owed_to_a_read(order);
             let (_, outcome) = self.read_around(order, &read(order))?;
             match outcome {
