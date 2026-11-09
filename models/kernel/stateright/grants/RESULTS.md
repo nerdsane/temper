@@ -39,3 +39,15 @@ Each is the shortest run, one thread, at the size named. The README says what ea
 | `lease` | `no_node_decides_under_what_an_answered_change_replaced` | 6 | 313 |
 
 19 rules taken out, 0 not as required.
+
+## Walked against the code
+
+`models/grants-tie` walks this model's own source against the control actor and two nodes' `FollowedGrants` on `main`, in `checks/79-models-of-the-rest`. Run on a workspace at commit `baffc67c5`, 9 November 2026, in 46 s of wall clock on a shared machine:
+
+```
+grants-tie: walks at [("default", 3000), ("long", 3000), ("lost-tail", 400), ("adoption", 400)], 82627 steps, 22600 rows landed, 8858 refusals, 4673 changes of owners, 6484 roles given, 85 last owners kept, 192 platform records refused, 311 refusals of a role called owner, 304 tails lost, 269 older answers heard, 10992 answers decided under, the model and the machine at one on each, and with each of the 6 rules taken out of the model a walk finds the machine keeping it
+```
+
+The six are `only_an_owner_changes_the_owners`, `no_kernel_rule_keys_on_a_role_called_owner`, `the_last_owner_is_never_taken`, `the_platform_records_an_owner_only_then`, `a_role_is_given_only_by_who_may_give_it` and `a_node_keeps_the_newest_it_heard`. Each guard they stand for, taken out of `control.rs` or `grants.rs` on a scratch commit, made the walk exit 1 too. The tie's README has the line each printed, both ways.
+
+It found the model and the code at one on each rule it walks. They differ on two moves SPEC says nothing of, which the walk leaves out: a giving of what its holder already holds, which this model's door refuses as no change and the code writes as a second row, read back as the same holders, and the role given to a guest, whom the kernel has as a person and this model as a link alone. Neither is a finding against SPEC.

@@ -1,6 +1,6 @@
 # What ties the grants model to the real control actor and a node's following
 
-`src/main.rs` compiles the grants model's own `model.rs` and `props.rs` with `temper-kernel`, takes seeded walks of the model's steps at `default`, `long`, `lost-tail` and `adoption`, and asks each step of the real code too: the control actor on the machine a host makes, `ServedMachine`, over rows in memory at the seam (`Txn`), and each of the model's nodes as a `FollowedGrants`, keeping what it adopts as a node's program does. The app starts as a create-app commit leaves it, its first owner recorded by `ControlRequest::first_owner`. The door is asked every move a caller of that size could try that `main` has a request for, not only the ones the model lets through, so each refusal is asked too.
+`src/main.rs` compiles the grants model's own `model.rs` and `props.rs` with `temper-kernel`, takes seeded walks of the model's steps at `default`, `long`, `lost-tail` and `adoption`, and asks each step of the real code too: the control actor on the machine a host makes, `ServedMachine`, over rows in memory at the seam (`Txn`), and each of the model's nodes as a `FollowedGrants`, keeping what it adopts as a node's program does. The app starts as a create-app commit leaves it, its first owner recorded by `ControlRequest::first_owner`. The door is asked each move a caller of that size could try that `main` has a request for, not only the ones the model lets through, so each refusal is asked too, except two that the last section names.
 
 At each step the two must agree on whether a change was written or refused, and at what position. Then they must agree on who the owners are (`owners_in`), which grants count (`grants_in`), and which decisions wait (`pending_decisions`). On each node they must agree on what each read on its way back saw, what position it adopted, and who the grants it decides under (`AdoptedGrants::authority_at`) make owners and holders of the role. So a change to the model's guards that the code doesn't make fails `checks/79-models-of-the-rest`, and so does a change to the code. If the model's types or the machine's change, it stops compiling, and that fails too.
 
@@ -8,7 +8,7 @@ It holds the code to `only_an_owner_changes_the_owners`, `no_kernel_rule_keys_on
 
 ## How it shows it can fail
 
-From the model: once its walks agree, it takes each rule `walks.txt` names out of the model in turn (`Grants::at(size, &[], Some(rule))`) and must find a walk where the machine still keeps it, or it exits 1 saying the rule isn't walked. Seeds go round the sizes, so each is found in a few walks. What it found for each, on stderr:
+From the model: once its walks agree, it takes each rule its row in `walks.txt` names, as it was when the tie was built, out of the model in turn (`Grants::at(size, &[], Some(rule))`) and must find a walk where the machine still keeps it, or it exits 1 saying the rule isn't walked. Seeds go round the sizes, so each is found in a few walks. What it found for each, on stderr:
 
 | Rule taken out of the model | The first walk that differs |
 |---|---|
