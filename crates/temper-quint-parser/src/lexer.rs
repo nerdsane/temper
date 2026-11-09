@@ -809,7 +809,8 @@ fn word_is(bytes: &[u8], start: usize, end: usize, spelling: &[u8]) -> bool /*@ 
     end.wrapping_sub(start) == spelling.len() && spells_at(bytes, start, spelling)
 }
 
-/// The kind of the word from here to there.
+/// The kind of the word from here to there. Its spellings are arrays of bytes, which Verus reads, and not byte strings,
+/// which it doesn't.
 fn word_kind_of(bytes: &[u8], start: usize, end: usize) -> TokenKind /*@ named kind @*/
 /*@
     requires
@@ -818,107 +819,112 @@ fn word_kind_of(bytes: &[u8], start: usize, end: usize) -> TokenKind /*@ named k
         kind == word_kind(bytes@.subrange(start as int, end as int)),
 @*/
 {
-    if word_is(bytes, start, end, &[b'm', b'o', b'd', b'u', b'l', b'e']) {
+    if word_is(bytes, start, end, [b'm', b'o', b'd', b'u', b'l', b'e'].as_slice()) {
         return TokenKind::Module;
     }
-    if word_is(bytes, start, end, &[b'c', b'o', b'n', b's', b't']) {
+    if word_is(bytes, start, end, [b'c', b'o', b'n', b's', b't'].as_slice()) {
         return TokenKind::Const;
     }
-    if word_is(bytes, start, end, &[b'v', b'a', b'r']) {
+    if word_is(bytes, start, end, [b'v', b'a', b'r'].as_slice()) {
         return TokenKind::Var;
     }
-    if word_is(bytes, start, end, &[b'a', b's', b's', b'u', b'm', b'e']) {
+    if word_is(bytes, start, end, [b'a', b's', b's', b'u', b'm', b'e'].as_slice()) {
         return TokenKind::Assume;
     }
-    if word_is(bytes, start, end, &[b'v', b'a', b'l']) {
+    if word_is(bytes, start, end, [b'v', b'a', b'l'].as_slice()) {
         return TokenKind::Val;
     }
-    if word_is(bytes, start, end, &[b'p', b'u', b'r', b'e']) {
+    if word_is(bytes, start, end, [b'p', b'u', b'r', b'e'].as_slice()) {
         return TokenKind::Pure;
     }
-    if word_is(bytes, start, end, &[b't', b'y', b'p', b'e']) {
+    if word_is(bytes, start, end, [b't', b'y', b'p', b'e'].as_slice()) {
         return TokenKind::Type;
     }
-    if word_is(bytes, start, end, &[b'd', b'e', b'f']) {
+    if word_is(bytes, start, end, [b'd', b'e', b'f'].as_slice()) {
         return TokenKind::Def;
     }
-    if word_is(bytes, start, end, &[b'a', b'c', b't', b'i', b'o', b'n']) {
+    if word_is(bytes, start, end, [b'a', b'c', b't', b'i', b'o', b'n'].as_slice()) {
         return TokenKind::Action;
     }
-    if word_is(bytes, start, end, &[b'r', b'u', b'n']) {
+    if word_is(bytes, start, end, [b'r', b'u', b'n'].as_slice()) {
         return TokenKind::Run;
     }
-    if word_is(bytes, start, end, &[b't', b'e', b'm', b'p', b'o', b'r', b'a', b'l']) {
+    if word_is(
+        bytes,
+        start,
+        end,
+        [b't', b'e', b'm', b'p', b'o', b'r', b'a', b'l'].as_slice(),
+    ) {
         return TokenKind::Temporal;
     }
-    if word_is(bytes, start, end, &[b'n', b'o', b'n', b'd', b'e', b't']) {
+    if word_is(bytes, start, end, [b'n', b'o', b'n', b'd', b'e', b't'].as_slice()) {
         return TokenKind::Nondet;
     }
-    if word_is(bytes, start, end, &[b'i', b'n', b't']) {
+    if word_is(bytes, start, end, [b'i', b'n', b't'].as_slice()) {
         return TokenKind::IntType;
     }
-    if word_is(bytes, start, end, &[b's', b't', b'r']) {
+    if word_is(bytes, start, end, [b's', b't', b'r'].as_slice()) {
         return TokenKind::StrType;
     }
-    if word_is(bytes, start, end, &[b'b', b'o', b'o', b'l']) {
+    if word_is(bytes, start, end, [b'b', b'o', b'o', b'l'].as_slice()) {
         return TokenKind::BoolType;
     }
-    if word_is(bytes, start, end, &[b'a', b'l', b'l']) {
+    if word_is(bytes, start, end, [b'a', b'l', b'l'].as_slice()) {
         return TokenKind::All;
     }
-    if word_is(bytes, start, end, &[b'a', b'n', b'y']) {
+    if word_is(bytes, start, end, [b'a', b'n', b'y'].as_slice()) {
         return TokenKind::Any;
     }
-    if word_is(bytes, start, end, &[b'i', b'f']) {
+    if word_is(bytes, start, end, [b'i', b'f'].as_slice()) {
         return TokenKind::If;
     }
-    if word_is(bytes, start, end, &[b'e', b'l', b's', b'e']) {
+    if word_is(bytes, start, end, [b'e', b'l', b's', b'e'].as_slice()) {
         return TokenKind::Else;
     }
-    if word_is(bytes, start, end, &[b'a', b'n', b'd']) {
+    if word_is(bytes, start, end, [b'a', b'n', b'd'].as_slice()) {
         return TokenKind::And;
     }
-    if word_is(bytes, start, end, &[b'o', b'r']) {
+    if word_is(bytes, start, end, [b'o', b'r'].as_slice()) {
         return TokenKind::Or;
     }
-    if word_is(bytes, start, end, &[b'i', b'f', b'f']) {
+    if word_is(bytes, start, end, [b'i', b'f', b'f'].as_slice()) {
         return TokenKind::Iff;
     }
-    if word_is(bytes, start, end, &[b'i', b'm', b'p', b'l', b'i', b'e', b's']) {
+    if word_is(bytes, start, end, [b'i', b'm', b'p', b'l', b'i', b'e', b's'].as_slice()) {
         return TokenKind::Implies;
     }
-    if word_is(bytes, start, end, &[b'l', b'e', b'a', b'd', b's', b'T', b'o']) {
+    if word_is(bytes, start, end, [b'l', b'e', b'a', b'd', b's', b'T', b'o'].as_slice()) {
         return TokenKind::LeadsTo;
     }
-    if word_is(bytes, start, end, &[b'm', b'a', b't', b'c', b'h']) {
+    if word_is(bytes, start, end, [b'm', b'a', b't', b'c', b'h'].as_slice()) {
         return TokenKind::Match;
     }
-    if word_is(bytes, start, end, &[b'S', b'e', b't']) {
+    if word_is(bytes, start, end, [b'S', b'e', b't'].as_slice()) {
         return TokenKind::SetWord;
     }
-    if word_is(bytes, start, end, &[b'L', b'i', b's', b't']) {
+    if word_is(bytes, start, end, [b'L', b'i', b's', b't'].as_slice()) {
         return TokenKind::ListWord;
     }
-    if word_is(bytes, start, end, &[b'i', b'm', b'p', b'o', b'r', b't']) {
+    if word_is(bytes, start, end, [b'i', b'm', b'p', b'o', b'r', b't'].as_slice()) {
         return TokenKind::Import;
     }
-    if word_is(bytes, start, end, &[b'e', b'x', b'p', b'o', b'r', b't']) {
+    if word_is(bytes, start, end, [b'e', b'x', b'p', b'o', b'r', b't'].as_slice()) {
         return TokenKind::Export;
     }
-    if word_is(bytes, start, end, &[b'f', b'r', b'o', b'm']) {
+    if word_is(bytes, start, end, [b'f', b'r', b'o', b'm'].as_slice()) {
         return TokenKind::From;
     }
-    if word_is(bytes, start, end, &[b'a', b's']) {
+    if word_is(bytes, start, end, [b'a', b's'].as_slice()) {
         return TokenKind::As;
     }
-    if word_is(bytes, start, end, &[b't', b'r', b'u', b'e'])
-        || word_is(bytes, start, end, &[b'f', b'a', b'l', b's', b'e'])
+    if word_is(bytes, start, end, [b't', b'r', b'u', b'e'].as_slice())
+        || word_is(bytes, start, end, [b'f', b'a', b'l', b's', b'e'].as_slice())
     {
         return TokenKind::Boolean;
     }
     let hole = [b'_'];
     /*@ proof { assert(hole@ =~= seq![b'_']); } @*/
-    if word_is(bytes, start, end, &hole) {
+    if word_is(bytes, start, end, hole.as_slice()) {
         return TokenKind::Hole;
     }
     let upper = match bytes.get(start) {
@@ -941,36 +947,36 @@ fn punctuation_of(bytes: &[u8], at: usize) -> Option<(TokenKind, usize)> /*@ nam
         found == punctuation(bytes@, at as int),
 @*/
 {
-    let spelling = &[b'.', b'.', b'.'];
-    if spells_at(bytes, at, spelling) {
+    let spelling = [b'.', b'.', b'.'];
+    if spells_at(bytes, at, spelling.as_slice()) {
         return Some((TokenKind::Spread, spelling.len()));
     }
-    let spelling = &[b':', b':'];
-    if spells_at(bytes, at, spelling) {
+    let spelling = [b':', b':'];
+    if spells_at(bytes, at, spelling.as_slice()) {
         return Some((TokenKind::DoubleColon, spelling.len()));
     }
-    let spelling = &[b'-', b'>'];
-    if spells_at(bytes, at, spelling) {
+    let spelling = [b'-', b'>'];
+    if spells_at(bytes, at, spelling.as_slice()) {
         return Some((TokenKind::Arrow, spelling.len()));
     }
-    let spelling = &[b'=', b'>'];
-    if spells_at(bytes, at, spelling) {
+    let spelling = [b'=', b'>'];
+    if spells_at(bytes, at, spelling.as_slice()) {
         return Some((TokenKind::FatArrow, spelling.len()));
     }
-    let spelling = &[b'>', b'='];
-    if spells_at(bytes, at, spelling) {
+    let spelling = [b'>', b'='];
+    if spells_at(bytes, at, spelling.as_slice()) {
         return Some((TokenKind::GreaterOrEqual, spelling.len()));
     }
-    let spelling = &[b'<', b'='];
-    if spells_at(bytes, at, spelling) {
+    let spelling = [b'<', b'='];
+    if spells_at(bytes, at, spelling.as_slice()) {
         return Some((TokenKind::LessOrEqual, spelling.len()));
     }
-    let spelling = &[b'!', b'='];
-    if spells_at(bytes, at, spelling) {
+    let spelling = [b'!', b'='];
+    if spells_at(bytes, at, spelling.as_slice()) {
         return Some((TokenKind::NotEqual, spelling.len()));
     }
-    let spelling = &[b'=', b'='];
-    if spells_at(bytes, at, spelling) {
+    let spelling = [b'=', b'='];
+    if spells_at(bytes, at, spelling.as_slice()) {
         return Some((TokenKind::DoubleEqual, spelling.len()));
     }
     if spells_byte_at(bytes, at, b'{') {
