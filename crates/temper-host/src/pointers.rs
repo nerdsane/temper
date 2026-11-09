@@ -61,9 +61,7 @@ pub fn board_key(running: &RunningScope, row: NodeRow) -> Option<Vec<u8>> {
     };
     Some(match row {
         NodeRow::Waiting => key_of(row, &actor.runtime_name()),
-        NodeRow::Pointer | NodeRow::Barrier | NodeRow::Wants | NodeRow::Counts | NodeRow::Pass => {
-            key_of(row, &actor.app().app_key_prefix())
-        }
+        NodeRow::Pointer | NodeRow::Barrier | NodeRow::Wants | NodeRow::Counts | NodeRow::Pass => key_of(row, ""),
     })
 }
 
