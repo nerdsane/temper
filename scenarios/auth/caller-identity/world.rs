@@ -509,8 +509,8 @@ impl Issuer {
 
     /// The one key it publishes, as a binding holds a key.
     pub fn key(&self) -> Value {
-        let point = self.signing.verifying_key().to_sec1_bytes();
-        let (x, y) = point[1..].split_at(32);
+        let point = self.signing.verifying_key().to_sec1_point(false);
+        let (x, y) = point.as_bytes()[1..].split_at(32);
         Value::Record(BTreeMap::from([
             (name("kid"), text(&self.kid)),
             (name("crv"), text("P-256")),
