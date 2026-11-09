@@ -1321,6 +1321,7 @@ impl Api {
             | Route::List { .. }
             | Route::Read { .. }
             | Route::History { .. }
+            | Route::Commits { .. }
             | Route::NotServedYet { .. }
             | Route::Authorize
             | Route::KernelRoutes
