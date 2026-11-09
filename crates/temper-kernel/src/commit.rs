@@ -1766,24 +1766,16 @@ impl ActorMachine for MoveMachine {
             Some(b'c') => {
                 let asked = Conditional::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
-<<<<<<< HEAD
+                let log = self.converted_first(log, txn)?;
                 let (reply, decided_on) =
                     self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
-=======
-                let log = self.converted_first(log, txn)?;
-                let (reply, decided_on) = self.run_write(log, &asked.request, asked.if_match, txn)?;
->>>>>>> 7a61c363
                 Ok(reply.to_bytes(decided_on))
             }
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
-<<<<<<< HEAD
-                let (reply, decided_on) = self.run_write(log.next_position, log, &asked, None, txn)?;
-=======
                 let log = self.converted_first(log, txn)?;
-                let (reply, decided_on) = self.run_write(log, &asked, None, txn)?;
->>>>>>> 7a61c363
+                let (reply, decided_on) = self.run_write(log.next_position, log, &asked, None, txn)?;
                 Ok(reply.to_bytes(decided_on))
             }
         }
