@@ -3,6 +3,8 @@
 # program is built here with rustc, so a build that fails exits 2 and can't pass for a finding.
 # covers = ["B-09"]
 # route = "budget"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "checks/crates.txt"]
 set -euo pipefail
 program="${CARGO_TARGET_DIR:-target}/budgets/budgets"
 mkdir -p "$(dirname "$program")"
