@@ -18,39 +18,33 @@ const ROUNDS: [u32; 64] = [
     0xc67178f2,
 ];
 
+/*~ verus! { ~*/
+
 /// The state before any byte is read.
 const START: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
 
-/// A block's length.
-const BLOCK_BYTES: usize = 64;
+/*~ } ~*/
 
-/// The words a block holds.
-const WORDS: usize = BLOCK_BYTES / size_of::<u32>();
-
-/// What ends a message: a one bit.
-const ONE_BIT: u8 = 0x80;
+/// One block's worth of padding: a one bit and then zeros. Its length is the block's.
+const PADDING: [u8; 64] = [
+    0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
 
 /// What a hash is written in.
 const HEX_DIGITS: [char; 16] = [
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
 ];
 
-/*~ verus! { ~*/
-
-/// What a hash holds: the state's words, as bytes.
-const HASH_BYTES: usize = 32;
-
-/*~ } ~*/
-
-const _: () = assert!(HASH_BYTES == START.len() * size_of::<u32>());
-
 /*~ data { ~*/
 
-/// A SHA-256 hash.
+/// A SHA-256 hash: the state's words, as bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Hash(pub [u8; HASH_BYTES]);
+pub struct Hash(pub [u8; START.len() * size_of::<u32>()]);
 
 /*~ } ~*/
 
@@ -102,7 +96,7 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
 
 /// The SHA-256 of these bytes.
 pub fn sha256(bytes: &[u8]) -> Hash {
-    let (blocks, rest) = bytes.as_chunks::<BLOCK_BYTES>();
+    let (blocks, rest) = bytes.as_chunks::<{ PADDING.len() }>();
     let mut state = START;
     for block in blocks {
         state = one_block(state, block);
@@ -111,28 +105,34 @@ pub fn sha256(bytes: &[u8]) -> Hash {
     let bits = u64::try_from(bytes.len())
         .unwrap_or(u64::MAX)
         .wrapping_mul(u64::from(u8::BITS));
-    let mut last = [[0u8; BLOCK_BYTES]; 2];
-    for (place, byte) in last.as_flattened_mut().iter_mut().zip(rest.iter().chain(&[ONE_BIT])) {
+    let mut last = [0u8; PADDING.len() + PADDING.len()];
+    for (place, byte) in last.iter_mut().zip(rest.iter().chain(PADDING.first())) {
         *place = *byte;
     }
-    let room = BLOCK_BYTES.saturating_sub(size_of::<u64>());
-    let blocks_left = if rest.len() < room { 1 } else { last.len() };
-    if let Some(block) = last.get_mut(blocks_left.saturating_sub(1)) {
-        let (_, length) = block.split_at_mut(room);
-        length.copy_from_slice(&bits.to_be_bytes());
+    let room = PADDING.len().saturating_sub(size_of::<u64>());
+    let (end, length_at) = if rest.len() < room {
+        (PADDING.len(), room)
+    } else {
+        (last.len(), PADDING.len().saturating_add(room))
+    };
+    for (place, byte) in last.iter_mut().skip(length_at).zip(bits.to_be_bytes()) {
+        *place = byte;
     }
-    for block in last.iter().take(blocks_left) {
+    for block in last.as_chunks::<{ PADDING.len() }>().0.iter().take(end / PADDING.len()) {
         state = one_block(state, block);
     }
-    let mut hash = [0u8; HASH_BYTES];
+    let mut hash = [0u8; START.len() * size_of::<u32>()];
     for (place, word) in hash.as_chunks_mut::<{ size_of::<u32>() }>().0.iter_mut().zip(state) {
         *place = word.to_be_bytes();
     }
     Hash(hash)
 }
 
-/// The schedule's next 16 words, from its last 16: each is made from the words 16, 15, 7 and 2 places back.
-fn next_words(words: [u32; WORDS]) -> [u32; WORDS] {
+/// The words of a block, and of the schedule at each turn of it.
+type Words = [u32; PADDING.len() / size_of::<u32>()];
+
+/// The schedule's next words, from its last: each is made from the words 16, 15, 7 and 2 places back.
+fn next_words(words: Words) -> Words {
     let [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] = words;
     let n0 = word_after(w0, w1, w9, w14);
     let n1 = word_after(w1, w2, w10, w15);
@@ -172,13 +172,13 @@ fn round((a, b, c): (u32, u32, u32), d: &mut u32, (e, f, g): (u32, u32, u32), h:
     *h = first.wrapping_add(big0.wrapping_add(majority));
 }
 
-fn one_block(state: [u32; START.len()], block: &[u8; BLOCK_BYTES]) -> [u32; START.len()] {
-    let mut words = [0u32; WORDS];
+fn one_block(state: [u32; START.len()], block: &[u8; PADDING.len()]) -> [u32; START.len()] {
+    let mut words: Words = Default::default();
     for (place, word) in words.iter_mut().zip(block.as_chunks::<{ size_of::<u32>() }>().0) {
         *place = u32::from_be_bytes(*word);
     }
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-    for constants in ROUNDS.as_chunks::<WORDS>().0 {
+    for constants in ROUNDS.as_chunks::<{ PADDING.len() / size_of::<u32>() }>().0 {
         let [k0, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15] = *constants;
         let [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] = words;
         round((a, b, c), &mut d, (e, f, g), &mut h, k0.wrapping_add(w0));

@@ -1410,6 +1410,7 @@ fn run_proof<'l, C: Cut, O: Outside>(
         Err(why) => return Err(Refusal { command: 0, why }),
     };
     let hash = outside.obligation(read.canonical.as_str());
+    let named_by = hash.clone();
     /*@
     proof {
         terms.ready_holds();
@@ -1566,7 +1567,7 @@ fn run_proof<'l, C: Cut, O: Outside>(
         /*@ facts: Ghost(facts), @*/
         /*@ read_into: Ghost(read_into), @*/
         /*@ hash: Ghost(hash), @*/
-        named_by: hash,
+        named_by,
         /*@ ended_in: Ghost(ended_in), @*/
         /*@ known: Ghost(known), @*/
     })
