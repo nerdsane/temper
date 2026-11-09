@@ -19,7 +19,7 @@
 
 pub mod http;
 mod json;
-mod refusal;
+pub mod refusal;
 mod route;
 
 use temper_ir::encoding::write_u64;
@@ -37,7 +37,7 @@ use temper_kernel::caller::{
 };
 use temper_kernel::claims::{ClaimedMove, TaskStep};
 use temper_kernel::commit::{MoveReply, MoveRequest, PlatformPosition};
-use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest};
+use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::outcome::{
     CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, heard_refusal, read_outcome, write_outcome,
 };
@@ -48,7 +48,9 @@ use temper_kernel::refusal::Asked;
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
 
 use crate::json::{as_value, parse, quoted, written};
-use crate::refusal::{Status, answer, of_caller, of_move, of_platform, of_read, refused, refused_for, unavailable};
+use crate::refusal::{
+    Status, answer, of_caller, of_control, of_move, of_platform, of_read, refused, refused_for, unavailable,
+};
 use crate::route::{Route, route_of};
 
 /// The header a write's key comes in (S-COMMIT-03).
@@ -449,18 +451,6 @@ fn platform_reply(reply: Option<&[u8]>) -> Option<PlatformReply> {
 /// A control actor's reply, or `None` if none came or it does not read.
 fn control_reply(reply: Option<&[u8]>) -> Option<ControlReply> {
     ControlReply::from_bytes(reply?).ok()
-}
-
-/// What a caller hears of a control actor's refusal.
-fn of_control(reason: &ControlRefusal) -> ApiAnswer {
-    match reason {
-        ControlRefusal::Caller => refused(Status::NotAllowed, "not_allowed"),
-        ControlRefusal::NoSuchProposal => refused(Status::NotFound, "no_such_proposal"),
-        ControlRefusal::NotAdmitted => refused(Status::Refused, "not_admitted"),
-        ControlRefusal::NotCompiled => refused(Status::Refused, "not_compiled"),
-        ControlRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
-        ControlRefusal::CouldNotRun { .. } => unavailable(),
-    }
 }
 
 /// A key for the control log, which holds it whole: a digest of the caller's key and what this is the key of, so a

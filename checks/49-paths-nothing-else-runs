@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # What no scenario or other check reaches, each with what it must do: a verdict store that can't be written says
-# so, a byte keeps its one form through the encoding, and what a tenant and an app keep in the bucket holds their
-# own actors' files and no neighbour's.
+# so, a byte keeps its one form, what a tenant and an app keep in the bucket holds their own actors' files and no
+# neighbour's, what the parser refuses says where and why, a proof's term reads or is refused, a `\u` escape and a
+# number read in a body or don't, what a caller hears of a control actor's refusal, a reply with a corrupt refusal
+# is no reply, what a machine does on an actor with no files, and an app of every form as the solver's questions. A
+# machine and what a node holds print the same on every run.
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["C-14"]
 # route = "structure"
@@ -10,11 +13,14 @@ built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
 mkdir -p "$libs" || exit 2
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-admission -p temper-host -p temper-ir -p temper-kernel || exit 2
-rustc --edition 2024 -o "$built/paths" -L "dependency=$libs/debug/deps" \
-    --extern "temper_admission=$libs/debug/libtemper_admission.rlib" \
-    --extern "temper_host=$libs/debug/libtemper_host.rlib" \
-    --extern "temper_ir=$libs/debug/libtemper_ir.rlib" \
-    --extern "temper_kernel=$libs/debug/libtemper_kernel.rlib" \
+crates=(temper-admission temper-api temper-check temper-host temper-ir temper-kernel temper-quint-parser temper-step)
+packages=()
+externs=()
+for crate in "${crates[@]}"; do
+    packages+=(-p "$crate")
+    externs+=(--extern "${crate//-/_}=$libs/debug/lib${crate//-/_}.rlib")
+done
+CARGO_TARGET_DIR="$libs" cargo build -q --locked "${packages[@]}" || exit 2
+rustc --edition 2024 -o "$built/paths" -L "dependency=$libs/debug/deps" "${externs[@]}" \
     checks/paths-nothing-else-runs/paths.rs || exit 2
 "$built/paths" "$built"
