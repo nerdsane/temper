@@ -95,8 +95,13 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// A running node, as what asks it sees it. Any thread may ask, and a clone is the same node.
-#[derive(Debug)]
 pub struct Node<A: Actor>(Arc<Running<A>>);
+
+impl<A: Actor> std::fmt::Debug for Node<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Node").finish_non_exhaustive()
+    }
+}
 
 impl<A: Actor> Clone for Node<A> {
     fn clone(&self) -> Self {
@@ -104,7 +109,6 @@ impl<A: Actor> Clone for Node<A> {
     }
 }
 
-#[derive(Debug)]
 struct Running<A: Actor> {
     runtime: Mutex<Runtime<A>>,
     waiting: Waiting,

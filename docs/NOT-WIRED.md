@@ -17,7 +17,6 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | A node holds files open for each actor, and no program of v2's may raise its limit, so `temper-serve` only says at start what it has | `temperd_runtime::node::say_open_files` | start-path |
 | Plain HTTP on a loopback name. No TLS, for the reason below | `run` | Sesh's words, then start-path |
 | One node and no Messaging: what a handler sends leaves no node (`Event::Deliver` is dropped), and no node-local work runs, so no follow-on and no outside effect is carried out | `temperd_runtime::node::hear_events` | messages-between-actors, outside-effects |
-| The door is not asked (`temper_host::door::at_the_door`), since nothing lists a bucket for it: a request for an actor with no files claims it, a read of no record included | `Shell::answer` | start-path |
 | Only a first start's asks reach `NodeStarts`: how each actor's start ended goes to standard error, and no status route says it | `temperd_runtime::node::hear_events`, `first_start` | start-path |
 | A request's nonce is a digest of the root key, the boot's clock and a count, as the crate has no random source of its own: a clock set back to the same millisecond could repeat one | `Shell::nonce` | start-path |
 | The root key and the bucket's keys are files the operator names, and nothing rotates them | `run` | log-schema-and-key-table |
