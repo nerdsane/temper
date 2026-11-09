@@ -954,7 +954,6 @@ impl<A: Actor> Cluster<A> {
     }
     /// One piece of disk work, or one part of a capture.
     pub(super) fn run_job(&mut self, node: u64, work: u64) -> Result<(), String> {
-        let seam = self.exec_tuning.is_some_and(|tuning| tuning.seam);
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         if h.paused {
             return Err("node paused".into());
