@@ -356,17 +356,17 @@ impl SimDisk {
             },
         );
     }
-    /// Remove every file whose path starts with `prefix`, and the shared memory beside each. On a real
-    /// disk that memory is a file in the same directory, and it is still there when a database's last
-    /// close could not checkpoint: a new database must not read the old one's wal-index.
+    /// Remove every file whose path starts with `prefix`.
     pub fn remove_all(&self, prefix: &str) {
-        let mut state = self.inner.lock();
+        let state = &mut *self.inner.lock();
         state.files.retain(|path, _| !path.starts_with(prefix));
+        // The shared memory of those files goes with them, as a `-shm` file does. A connection that could not
+        // finish closing leaves it behind, and the next one to open a file of that name must not read it.
         let (gone, kept) = std::mem::take(&mut state.shm)
             .into_iter()
-            .partition::<BTreeMap<_, _>, _>(|(path, _)| path.starts_with(prefix));
+            .partition(|(path, _)| path.starts_with(prefix));
         state.shm = kept;
-        // A handle still open on one of these files may hold pointers into its memory.
+        let gone: BTreeMap<String, Shm> = gone;
         state.retired.extend(gone.into_values());
     }
     /// Every file's path, in order.

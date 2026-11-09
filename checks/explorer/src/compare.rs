@@ -174,7 +174,8 @@ fn never_reached<F: ExploreStep>(
     for state in states {
         offered_moves(fixture, instance, state, &mut moves);
         for one_move in &moves {
-            if fixture.step(state, one_move, &mut taken).is_some() {
+            let went = fixture.step(state, one_move, &mut taken).is_some();
+            if !taken.take_refused_action() && went {
                 enabled[fixture.action_of(one_move)] = true;
             }
         }
