@@ -19,6 +19,7 @@ const APPS: &str = "apps";
 const BUNDLES: &str = "bundles";
 const RECORDS: &str = "tdata";
 const DECISIONS: &str = "decisions";
+const VAULT: &str = "vault";
 const GRANTS: &str = "grants";
 const TAKE: &str = "take";
 /// What the platform's read of the cluster is called, and what asks it for a change from a version it has seen.
@@ -62,6 +63,11 @@ pub enum Route {
     /// A caller's own ask for a pending decision (S-POLICY-06).
     AskDecision {
         app: AppId,
+    },
+    /// A person's write of one of the app's vault keys, whose body is the value (S-DOOR-03).
+    WriteVaultKey {
+        app: AppId,
+        handle: Name,
     },
     /// A current owner gives a grant, or takes one away (S-POLICY-03, S-POLICY-09).
     ChangeGrant {
@@ -138,6 +144,7 @@ impl Route {
         match self {
             Self::ProposeBundle { app }
             | Self::AskDecision { app }
+            | Self::WriteVaultKey { app, .. }
             | Self::ChangeGrant { app, .. }
             | Self::ProposalOf { app, .. }
             | Self::Move { app, .. }
@@ -317,6 +324,10 @@ fn post_route(segments: &[&str]) -> Option<Route> {
         [APPS] => Some(Route::MakeApp),
         [APPS, id, BUNDLES] => Some(Route::ProposeBundle { app: app_named(id)? }),
         [APPS, id, DECISIONS] => Some(Route::AskDecision { app: app_named(id)? }),
+        [APPS, id, VAULT, handle] => Some(Route::WriteVaultKey {
+            app: app_named(id)?,
+            handle: Name::parse(handle).ok()?,
+        }),
         [APPS, id, GRANTS] => Some(Route::ChangeGrant {
             app: app_named(id)?,
             gives: true,

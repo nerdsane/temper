@@ -2512,6 +2512,23 @@ impl<'p, 'a> Reading<'p, 'a> {
                 Some(text) => Ok(KeyPlace::QueryParameter(text.to_string().into())),
                 None => self.not_literal(index, inner.span, "place"),
             },
+            Some(("HeaderOf", Some(inner))) => Ok(KeyPlace::HeaderOf {
+                destination: self.literal_name(index, inner, "destination")?,
+                header: self.literal_text(index, inner, "header")?.to_string().into(),
+                prefix: self.literal_text(index, inner, "prefix")?.to_string().into(),
+            }),
+            Some(("BasicPasswordOf", Some(inner))) => Ok(KeyPlace::BasicPasswordOf {
+                destination: self.literal_name(index, inner, "destination")?,
+                user: self.literal_text(index, inner, "user")?.to_string().into(),
+            }),
+            Some(("JsonFieldOf", Some(inner))) => Ok(KeyPlace::JsonFieldOf {
+                destination: self.literal_name(index, inner, "destination")?,
+                field: self.literal_text(index, inner, "field")?.to_string().into(),
+            }),
+            Some(("FormFieldOf", Some(inner))) => Ok(KeyPlace::FormFieldOf {
+                destination: self.literal_name(index, inner, "destination")?,
+                field: self.literal_text(index, inner, "field")?.to_string().into(),
+            }),
             _ => self.not_literal(index, place.span, "place"),
         }
     }
