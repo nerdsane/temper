@@ -10,13 +10,8 @@
 //! README.md names what is left out, each with the reason. Each step's doc comment names
 //! the protocol step it implements, and each named check (G-...) is marked where it is made.
 
+pub use host_store::{Epoch, Key, Node, Role, Spot};
 use std::collections::BTreeSet;
-
-pub type Node = u8;
-pub type Epoch = u8;
-pub type Key = u8;
-/// A write's place in its epoch's area. The `Snap` fills spot 0.
-pub type Spot = u8;
 
 /// When a write reached the store, for the properties only (3.8's ghost state).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -39,72 +34,15 @@ pub struct Commit {
     pub landed: Landed,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Body {
-    /// The new owner's first record, carrying the list it restored (4.9).
-    Snap(Vec<Commit>),
-    Write(Commit),
-}
+pub type Body = host_store::Body<Commit>;
+pub type Part = host_store::Part<Commit>;
+pub type Area = host_store::Area<Commit>;
+pub type Store = host_store::Store<Commit>;
 
-/// One write on its way to the store (3.5's `Append`, one part per append).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Part {
-    pub epoch: Epoch,
-    pub spot: Spot,
-    pub body: Body,
-}
-
-/// `store.area[a][e]`: what one epoch's owner has stored.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Area {
-    pub snap: Option<Vec<Commit>>,
-    pub writes: Vec<Commit>,
-}
-
-impl Area {
-    pub fn len(&self) -> usize {
-        self.snap.is_some() as usize + self.writes.len()
+impl host_store::Written for Commit {
+    fn is_same_write(&self, other: &Commit) -> bool {
+        self.key == other.key && self.by == other.by
     }
-}
-
-/// The store (3.3). The epoch record is one conditional write; the areas take any epoch's write.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Store {
-    pub epoch: Epoch,
-    pub owner: Option<Node>,
-    pub areas: Vec<Area>,
-}
-
-impl Store {
-    /// `restore(a)` (4.9): the list in the `Snap` that starts the highest epoch's area that
-    /// starts with one, followed by the rest of that area.
-    pub fn restore(&self) -> Vec<Commit> {
-        for area in self.areas.iter().rev() {
-            if let Some(list) = &area.snap {
-                return list.iter().chain(&area.writes).copied().collect();
-            }
-        }
-        vec![]
-    }
-
-    pub fn a_later_snap_is_stored(&self, epoch: Epoch) -> bool {
-        self.areas[epoch as usize + 1..].iter().any(|area| area.snap.is_some())
-    }
-
-    fn holds(&self, part: &Part) -> bool {
-        let area = &self.areas[part.epoch as usize];
-        match &part.body {
-            Body::Snap(list) => area.snap.as_ref() == Some(list),
-            Body::Write(c) => area.writes.get(part.spot as usize - 1).is_some_and(|w| w.key == c.key && w.by == c.by),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Role {
-    Follower,
-    Recovering,
-    Holder,
 }
 
 /// One node's memory of the actor (3.4). All of it is lost on a crash.
