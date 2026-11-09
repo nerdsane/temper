@@ -12,6 +12,8 @@
 # keeping their signs.
 # covers = ["S-IR-04", "S-IR-06"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/ir-vocabulary", "checks/quint-skin", "checks/one-door", "checks/kernel-generic", "checks/crates.txt", "crates", "vendor", ".cargo"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT

@@ -6,6 +6,8 @@
 # never changes where a call goes, and this cluster's own API is refused at the deploy and on every hop.
 # covers = ["S-DOOR-07"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-ir", "crate:temper-kernel", "crate:temper-io", "crate:temper-egress", "checks/crates.txt", ".cargo"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
@@ -55,8 +57,9 @@ use reading::source::scan;
 use reading::{Result, finish, workspace};
 
 const DOOR_FILE: &str = "crates/temper-egress/src/door.rs";
-/// All that can be called on the door's types. Anything new here could take an address.
-const DOOR_FUNCTIONS: [&str; 4] = ["call", "new", "next_move", "word"];
+/// All that can be called on the door's types. Anything new here could take an address. `call_with_key` walks the same
+/// hops as `call` with a key bound to its destination (S-DOOR-10; Sesh, decision 143, item 4).
+const DOOR_FUNCTIONS: [&str; 5] = ["call", "call_with_key", "new", "next_move", "word"];
 
 /// Every probe has these in hand, as a crate of its own that links the real ones.
 const PROBE_HEAD: &str = r#"#![allow(unused)]

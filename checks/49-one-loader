@@ -9,6 +9,8 @@
 # a bundle, read back from its text, holds bytes that the IR crate's one decoder reads as exactly what the loader made.
 # covers = ["S-IR-01"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/quint-skin", "checks/crates.txt", "crates", "vendor", ".cargo"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
