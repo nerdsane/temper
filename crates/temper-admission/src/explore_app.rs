@@ -1518,12 +1518,10 @@ fn caller_tag(kind: CallerKind) -> u8 {
     }
 }
 
-/// What `read_value` refuses, so that a value too deep to write can't pass for a state.
-const NOT_A_VALUE: u8 = b'!';
-
 fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) {
+    // A value too deep to write leaves a tag no value has, so that it can't pass for a state.
     let Ok(below) = depth.deeper() else {
-        out.push(NOT_A_VALUE);
+        out.push(b'!');
         return;
     };
     let tag_and_piece = |tag: u8, piece: &[u8], out: &mut Vec<u8>| {
