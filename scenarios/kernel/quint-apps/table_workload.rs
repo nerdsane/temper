@@ -130,8 +130,9 @@ impl TableAsks {
         }
     }
 
-    /// Usually a move a record's status lets it make, on a record a commit has shown, and now and then a new record or
-    /// any action of the table anywhere, which is how a refusal for a status or a missing record gets tried.
+    /// Usually a move a record's status lets it make, on a record a commit has shown, then a first move on a new record,
+    /// and now and then any action of the table anywhere, which is how a refusal for a status or a missing record gets
+    /// tried. A type whose first move the draw rarely passes still gets asked until it has records to move.
     fn what_next(&mut self, rng: &mut Schedule) -> (Action, Place) {
         if rng.choose(ANY_ACTION_ONE_IN) != 0
             && rng.choose(NEW_RECORD_ONE_IN) != 0
@@ -149,6 +150,27 @@ impl TableAsks {
             let fitting: Vec<&Action> = self.app.actions.iter().filter(fits).collect();
             if !fitting.is_empty() {
                 return (fitting[rng.choose(fitting.len())].clone(), place);
+            }
+        }
+        // Nothing to move yet, or now and then more of it: a first move, on a record no one has named.
+        if rng.choose(ANY_ACTION_ONE_IN) != 0 {
+            let first_moves: Vec<&Action> = self
+                .app
+                .actions
+                .iter()
+                .filter(|action| matches!(action.sources, Sources::Absent | Sources::Opening(_)))
+                .filter(|action| {
+                    self.app
+                        .record(&action.record)
+                        .is_some_and(|record| record.parent.is_none())
+                })
+                .collect();
+            if !first_moves.is_empty() {
+                let action = first_moves[rng.choose(first_moves.len())].clone();
+                self.next_record += 1;
+                let id = format!("{}-{}", action.record.as_str().to_lowercase(), self.next_record);
+                self.roots.entry(action.record.clone()).or_default().push(id.clone());
+                return (action, (id.clone(), OpaqueId::new(id)));
             }
         }
         let action = self.app.actions[rng.choose(self.app.actions.len())].clone();
