@@ -43,7 +43,8 @@ use temper_kernel::keys::{KeyTable, RootKey};
 use temper_kernel::outcome::ReadRequest;
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{
-    CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, changes_in_commit, commit_ask,
+    CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, a_start_told_on_nothing,
+    changes_in_commit, commit_ask,
 };
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
@@ -435,6 +436,30 @@ impl Shell {
 
     /// One ask of an actor, through this node's door: on an actor with no files, what leaves nothing gets its answer
     /// with no claim, and a listing that failed is no answer, so nothing is said to be absent (S-CLUSTER-02).
+    /// One ask of a start, of the cluster's log. On a log with no files, its read is told what it finds with no claim,
+    /// as a caller's is at the door, and nothing of the log's moves is on its way (S-CLUSTER-02). Its record writes, so
+    /// it goes to the log, as the door would send it, and so does an ask of a log with files. A listing that failed is
+    /// no answer.
+    fn ask_at_start(&self, body: &[u8], now_ms: u64) -> Option<Vec<u8>> {
+        match self.node.has_files(CLUSTER_LOG) {
+            None => {
+                say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
+                None
+            }
+            Some(true) => reply_of(self.node.ask(CLUSTER_LOG, body)),
+            Some(false) => match a_start_told_on_nothing(mint_running(CLUSTER_LOG), body, now_ms) {
+                Ok(Some(reply)) => Some(reply),
+                Ok(None) => reply_of(self.node.ask(CLUSTER_LOG, body)),
+                Err(why) => {
+                    say(&format!(
+                        "serve: the cluster's log could not read what a start asked: {why:?}"
+                    ));
+                    None
+                }
+            },
+        }
+    }
+
     fn ask(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
         let listed = self.node.has_files(actor);
@@ -687,7 +712,7 @@ fn first_start(shell: &Shell, config: &OperatorConfig) {
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
         if let Some(ask) = starts.next_ask(now_ms) {
             waited = false;
-            let reply = shell.ask(CLUSTER_LOG, &ask);
+            let reply = shell.ask_at_start(&ask, now_ms);
             starts.heard(reply.as_deref(), Node::<Hosted<PlatformMachine>>::now_ms());
         } else if waited {
             break;
