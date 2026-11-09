@@ -3292,6 +3292,7 @@ dependencies = [
  "temper-io",
  "temper-ir",
  "temper-kernel",
+ "temper-wasm",
  "temperd-runtime",
  "temperd-s3",
 ]

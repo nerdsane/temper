@@ -54,6 +54,7 @@ use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::caller::{
     ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
 };
+use temper_kernel::chain::{CommitRange, Link, links_from_reply};
 use temper_kernel::claims::{ClaimedMove, TaskStep};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
 use temper_kernel::control::{
@@ -79,7 +80,7 @@ use crate::described::{
     ASKED_MS_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, is_internal,
     kernel_openapi, metadata, openapi, text_of as document_text,
 };
-use crate::json::{as_value, object, parse, quoted, written};
+use crate::json::{as_value, object, parse, quoted, written, written_object};
 use crate::kernel_routes::{KERNEL_ROUTES, VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
 use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, PageAsked, SELECT};
 use crate::refusal::{
@@ -314,6 +315,10 @@ enum OfApp {
         ask: ListAsk,
         pinned: Option<String>,
     },
+    Commits {
+        actor: ActorId,
+        from: u64,
+    },
     NotServedYet {
         what: &'static str,
     },
@@ -455,6 +460,9 @@ enum At {
         actor: String,
         bundle: String,
         ask: ReadAsked,
+    },
+    ReadingCommits {
+        bundle: String,
     },
     ReadingHistory {
         actor: String,
@@ -706,6 +714,20 @@ fn document_or_unavailable(kind: &str, body: Option<String>) -> ApiAnswer {
 
 fn json_array(items: impl Iterator<Item = String>) -> String {
     format!("[{}]", items.collect::<Vec<String>>().join(","))
+}
+
+/// Bytes as an answer's text holds them.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// One entry of a range of commits.
+fn link_answer(link: &Link) -> String {
+    written_object(&[
+        ("position", link.position.to_string()),
+        ("previous", quoted(&hex(&link.previous))),
+        ("sealed", quoted(&hex(&link.sealed))),
+    ])
 }
 
 /// What a caller asks to authorize, if it is what that route takes.
@@ -1168,6 +1190,14 @@ impl Api {
                     page,
                 }))
             }
+            Route::Commits { app, actor } => {
+                body_empty()?;
+                let asked = OfApp::Commits {
+                    actor,
+                    from: options.position_from()?,
+                };
+                Ok(Read::Job(Job::OfApp { app, asked }))
+            }
             Route::List { app, set } => {
                 body_empty()?;
                 let ask = ListAsk::of(options)?;
@@ -1347,6 +1377,7 @@ impl Api {
             | Route::List { .. }
             | Route::Read { .. }
             | Route::History { .. }
+            | Route::Commits { .. }
             | Route::NotServedYet { .. }
             | Route::Authorize
             | Route::KernelRoutes
@@ -1740,6 +1771,7 @@ impl Api {
                 actors,
                 set,
             } => self.heard_history(ended, &actor, &bundle, &actors, &set),
+            At::ReadingCommits { bundle } => Self::heard_commits(reply, &bundle),
             At::AppToServe { serving } => Self::heard_app_to_serve(platform_reply(reply), serving),
             At::GrantsToServe { serving, actors } => {
                 Self::heard_grants_to_serve(control_reply(reply), serving, actors, now_ms)
@@ -2463,6 +2495,19 @@ impl Api {
         }
     }
 
+    /// What the actor's door lets this caller have of its log: each entry's position, previous hash and bytes as stored, in
+    /// hex, for a tool to check against heads it kept (S-LOG-07). The app's anchor comes with the index actor it is built
+    /// by.
+    fn heard_commits(reply: Option<&[u8]>, bundle: &str) -> Turn {
+        let links = reply.map(links_from_reply);
+        let answered = match links {
+            Some(Ok(Some(links))) => answer(Status::Done, &[("links", json_array(links.iter().map(link_answer)))]),
+            Some(Ok(None)) => refused(Status::NotAllowed, "not_allowed"),
+            Some(Err(_)) | None => unavailable(),
+        };
+        done(under_bundle(answered, bundle))
+    }
+
     /// The page the door let this caller have, or the outcome that says why not. A page that can't be served is
     /// unavailable and may be asked again, and a page at the window's edge is a page, which says so.
     fn heard_history(&self, ended: CallEnded<'_>, actor: &str, bundle: &str, actors: &str, set: &Name) -> Turn {
@@ -2617,6 +2662,17 @@ impl Api {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
+        if let OfApp::Commits { actor, from } = &serving.asked {
+            let actor = format!("{actors}{}", actor.as_str());
+            let asked = CommitRange {
+                principal: serving.principal.clone(),
+                from: *from,
+            };
+            return match asked.to_bytes() {
+                Ok(body) => asking(actor, body, At::ReadingCommits { bundle }),
+                Err(_) => done(unavailable()),
+            };
+        }
         let answered = self.served(serving, actors, &bundle);
         done(under_bundle(answered, &bundle))
     }
@@ -2641,7 +2697,7 @@ impl Api {
             }
             OfApp::Described(Describing::Sheet) => Self::sheet_answer(&held, serving),
             OfApp::List { set, ask, pinned } => Self::list_answer(&held.app, set, ask, pinned.as_deref(), bundle),
-            OfApp::NotServedYet { what } => refused_naming(Status::Unavailable, "not_served_yet", what),
+            OfApp::Commits { .. } | OfApp::NotServedYet { .. } => unavailable(),
         }
     }
 

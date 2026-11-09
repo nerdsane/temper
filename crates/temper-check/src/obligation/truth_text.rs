@@ -137,6 +137,28 @@ pub open spec fn texts_of(items: Seq<&str>) -> Seq<Seq<char>> {
 }
 @*/
 
+/// How many letters this text holds, which is never all a `usize` can count in a text as short as an opening.
+fn letters_of(text: &str) -> usize /*@ named count @*/
+/*@
+    requires
+        text@.len() < usize::MAX,
+    ensures
+        count == text@.len(),
+@*/ {
+    let mut count: usize = 0;
+    for _letter in /*@ it: @*/ text.chars()
+    /*@
+        invariant
+            it.seq() == text@,
+            text@.len() < usize::MAX,
+            count == it.index@,
+    @*/
+    {
+        count = count.saturating_add(1);
+    }
+    count
+}
+
 /// What is between these letters and this text's end, if it opens with them and closes a list.
 fn inside(one: &str, opening: &str, letters: usize) -> Option<String> /*@ named under @*/
 /*@
@@ -216,7 +238,7 @@ pub fn not_text(one: &str) -> String /*@ named text @*/
     }
     // What is under one `not` is one term, since `one` is.
     /*@ proof { reveal_strlit("(not "); } @*/
-    if let Some(under) = inside(one, "(not ", 5) {
+    if let Some(under) = inside(one, "(not ", letters_of("(not ")) {
         return under;
     }
     let mut text = "(not ".to_string();
@@ -626,7 +648,7 @@ pub fn literal_number(text: &str) -> Option<i128> /*@ named number @*/
         },
 @*/ {
     /*@ proof { reveal_strlit("(- "); } @*/
-    if let Some(negative) = inside(text, "(- ", 3) {
+    if let Some(negative) = inside(text, "(- ", letters_of("(- ")) {
         let value = number_in_word_of(negative.as_str())?;
         return 0i128.checked_sub(value);
     }
@@ -663,8 +685,9 @@ fn push_decimal(number: u128, out: &mut String)
     decreases number,
 @*/
 {
-    if number >= 10 {
-        push_decimal(number / 10, out);
+    let before_the_last = number / 10;
+    if before_the_last > 0 {
+        push_decimal(before_the_last, out);
     }
     /*@ let ghost before = out@; @*/
     out.push(digit_character(number % 10));
