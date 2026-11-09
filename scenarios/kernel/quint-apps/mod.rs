@@ -23,11 +23,16 @@ mod a_quint_repeat_gets_its_first_receipt;
 mod a_quint_rule_compares_rows_by_their_fields;
 mod a_quint_shop_runs_under_faults;
 mod a_quint_timer_fires_on_its_own;
+mod a_stopped_rule_refuses_every_move;
 mod a_stored_bundle_runs_what_the_loader_made;
 mod a_verifier_no_kernel_ships_is_refused;
 mod an_admitting_verdict_holds_what_a_node_serves;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_stopped_rule_refuses_every_move",
+        run: a_stopped_rule_refuses_every_move::run,
+    },
     Entry {
         name: "a_personal_value_leaves_only_by_a_declared_door",
         run: a_personal_value_leaves_only_by_a_declared_door::run,

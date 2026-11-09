@@ -16,19 +16,25 @@ use temper_api::{Api, ApiAnswer, ApiRequest, Asking, Turn};
 use temper_check::gate::{bundle_hash, verdict_on};
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
+use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
+use temper_ir::verdict_record::THIS_RELEASE;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
+use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{CallEnded, ReadRequest};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
 use temper_kernel::policy::{Authority, PolicyDoor};
+use temper_kernel::scope::{AppScope, ScopeHandle};
 use temper_kernel::seal::{KeyMaterial, Nonce};
 use temper_kernel::{MachineError, MakesMachine, Row};
 use temper_policy::CedarDoor;
-use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World as SimWorld};
+use temper_sim::{
+    BundleStore, Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World as SimWorld,
+};
 use temper_step::TransitionTable;
 
 /// Past the longest lease a seed can draw, and past the 20 s a caller's keepalive gives a silent peer.
@@ -407,20 +413,14 @@ impl MoveTable for Sample {
 /// The one machine a node runs, for a run of the sample app.
 pub type SampleNode = MachineFrom<Sample>;
 
-/// What a host loads when an actor starts, in this run: the first version, until a script says the later one serves.
-pub static LATER_SERVES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 /// What a node serves the two versions from. No version here runs under a door, so a person's move reaches its step
-/// under either, and which table reads a move's input is all the versions differ by.
+/// under either, and which table reads a move's input is all the versions differ by. It starts knowing the earlier, and
+/// what a deploy names it finds in [`versions_store`].
 #[derive(Debug)]
 pub struct Versions;
 impl MoveTable for Versions {
     fn table() -> TransitionTable {
-        if LATER_SERVES.load(std::sync::atomic::Ordering::SeqCst) {
-            TransitionTable::new(later_app().clone())
-        } else {
-            TransitionTable::new(earlier_app().clone())
-        }
+        TransitionTable::new(earlier_app().clone())
     }
     fn serving() -> Serving {
         Serving {
@@ -431,6 +431,35 @@ impl MoveTable for Versions {
 }
 /// The one machine a node runs, for a run of the two versions.
 pub type VersionsNode = MachineFrom<Versions>;
+
+/// What a node's program finds of the two versions, as the IR's one encoder writes them: all of an app's bundles that a
+/// verdict lets it load.
+fn read_versions(_at: &str, _app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>> {
+    let depth = || DepthLeft::of(RECURSION);
+    let held = if bundle == bundle_hash(earlier_bundle().as_bytes()) {
+        earlier_app()
+    } else if bundle == later_hash() {
+        later_app()
+    } else {
+        return None;
+    };
+    value_to_ir_bytes(held, depth(), depth())
+        .ok()
+        .map(|bytes| bytes.as_slice().to_vec())
+}
+
+fn versions_store() -> BundleStore {
+    BundleStore {
+        at: "where admission writes".to_owned(),
+        read: read_versions,
+    }
+}
+
+/// The hash of the later version.
+pub fn later_hash() -> String {
+    static HELD: OnceLock<String> = OnceLock::new();
+    HELD.get_or_init(|| bundle_hash(written(LATER_SPEC).as_bytes())).clone()
+}
 
 /// Why a script ended early: what it asserted, or what the simulator's own checks found.
 #[derive(Debug)]
@@ -835,10 +864,11 @@ pub struct World<N: MakesMachine> {
 }
 
 impl<N: MakesMachine> World<N> {
-    fn start(seed: u64, declared: Option<&'static App>) -> Result<Self, Stop> {
+    fn start(seed: u64, declared: Option<&'static App>, store: Option<BundleStore>) -> Result<Self, Stop> {
         let mut shell = Shell::new(seed, declared);
         let options = Options {
             steps: STEPS_UNDER_FAULTS,
+            store,
             ..Options::default()
         };
         let sim = Sim::<N>::start(seed, options, &mut shell)?;
@@ -946,6 +976,64 @@ impl<N: MakesMachine> World<N> {
         self.sim.apply(Step::Boot(holder), &mut self.shell)?;
         self.sim.drive(&mut self.shell, |_| true, |_| false)?;
         Ok(())
+    }
+
+    /// The later version, deployed through the app's control actor as far as its commit. A route refuses a new version
+    /// until the evolution check lands, so this asks the actor as the route would. Its answer needs a barrier across this
+    /// run's nodes, which waits on `cluster-and-barrier`, so a script goes on from here by starting every node again, and
+    /// each start reads the pointer. The verdict is what admission's tools wrote of it, made beforehand and read as a store
+    /// holds it.
+    pub fn deploys_the_later_version(&mut self, actors: &str) -> Result<(), Stop> {
+        let control = format!("{actors}{CONTROL_ACTOR}");
+        let person = Principal::verified(
+            CallerKind::Person,
+            OpaqueId::new("the-deployer".to_owned()),
+            Some(OpaqueId::new("the-deployer".to_owned())),
+        );
+        let versions = THIS_RELEASE;
+        let propose = ControlRequest::Propose {
+            bundle: later_hash(),
+            parent: bundle_hash(earlier_bundle().as_bytes()),
+            principal: person.clone(),
+            key: "propose-the-later-version".to_owned(),
+        };
+        let ControlReply::Proposed { position: proposal } = self.of_control(&control, &propose)? else {
+            return Err("a proposal of the later version was not journaled".into());
+        };
+        let bundle = later_hash();
+        let verdict = format!(
+            "temper-verdict\nbundle {bundle}\nkernel {}\nverifier {}\nproof-checker {}\nreviewer {}\nbudget {}\n\
+         tool z3 4.13.0 0000000000000000000000000000000000000000000000000000000000000000\ntrusted-base rustc\nnot-yet-proven the-step\nend\n",
+            versions.kernel, versions.verifier, versions.proof_checker, versions.reviewer, versions.calibration
+        );
+        let end = ControlRequest::EndAdmission { proposal, verdict };
+        if !matches!(
+            self.of_control(&control, &end)?,
+            ControlReply::Admission {
+                outcome: AdmissionOutcome::Admitted
+            }
+        ) {
+            return Err("a verdict that admits the later version did not end its admission Admitted".into());
+        }
+        let deploy = ControlRequest::Deploy {
+            proposal,
+            principal: person.clone(),
+            key: "deploy-the-later-version".to_owned(),
+        };
+        match self.of_control(&control, &deploy)? {
+            ControlReply::Committed { .. } => Ok(()),
+            other => Err(format!("a deploy of an admitted version answered {other:?}").into()),
+        }
+    }
+
+    fn of_control(&mut self, control: &str, request: &ControlRequest) -> Result<ControlReply, Stop> {
+        let body = request
+            .to_bytes()
+            .map_err(|why| format!("a control request has no form: {why:?}"))?;
+        let Some(reply) = self.ask_now(control, &body)? else {
+            return Err(format!("{request:?} got no answer").into());
+        };
+        Ok(ControlReply::from_bytes(&reply).map_err(|why| format!("a control reply does not read: {why:?}"))?)
     }
 
     /// Every node goes down and comes back, so every actor's next start is a new one.
@@ -1180,20 +1268,21 @@ impl<N: MakesMachine> World<N> {
 
 /// A run of one script over the sample app, as an ending.
 pub fn ran(seed: u64, script: impl FnOnce(&mut World<SampleNode>) -> Result<(), Stop>) -> Ending {
-    ran_on(seed, Some(sample_app()), script)
+    ran_on(seed, Some(sample_app()), None, script)
 }
 
 /// A run of one script over the two versions, as an ending.
 pub fn ran_on_versions(seed: u64, script: impl FnOnce(&mut World<VersionsNode>) -> Result<(), Stop>) -> Ending {
-    ran_on(seed, None, script)
+    ran_on(seed, None, Some(versions_store()), script)
 }
 
 fn ran_on<N: MakesMachine>(
     seed: u64,
     declared: Option<&'static App>,
+    store: Option<BundleStore>,
     script: impl FnOnce(&mut World<N>) -> Result<(), Stop>,
 ) -> Ending {
-    let mut world = match World::<N>::start(seed, declared) {
+    let mut world = match World::<N>::start(seed, declared, store) {
         Ok(world) => world,
         Err(stop) => return ending_of(String::new(), stop),
     };

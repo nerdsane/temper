@@ -2,13 +2,15 @@
 //!
 //! ```text
 //! temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name> --bucket-keys <file> --data <directory>
-//!     --root-key <file> --platform-issuer <file> [--vault-store <url>]
+//!     --root-key <file> --platform-issuer <file> [--stores <directory>] [--vault-store <url>]
 //!     [--app <app's key prefix> <bundle's hash> <verdicts directory>]...
 //! ```
 //!
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
 //! only admission wrote says what this node loads and holds it (C-15), as the IR's canonical bytes, so nothing here reads
-//! a skin (S-EVOLVE-08). It names each app it serves, since a node serves what it was started with, one bundle per app.
+//! a skin (S-EVOLVE-08). A node learns an app while it runs: admission writes to the app's own store, under `--stores` by
+//! the app's key prefix (decision 82), a deploy names what is there, and this node takes up its app's pointer on a thread
+//! of its own (S-VERIFY-02, S-EVOLVE-03, [`temper_host::pointers`]). `--app` starts it holding one bundle already.
 //! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`. It says what it was built from (C-13) as it starts,
 //! and `temper-serve --built-from` says only that.
 
@@ -18,16 +20,18 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use temper_api::http::{Framing, frame, framed};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, Turn};
+use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, Turn};
 use temper_egress::client::Client;
 use temper_egress::vault::Vault;
-use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
+use temper_host::pointers::{Asked as AskedOfActor, NodeFacts, NodeWork, OpenWork, Pointers, Standing};
+use temper_host::{BundleStore, Given, Hosted};
 use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{bundle_hash, sha256};
+use temper_ir::kinds::App;
 use temper_ir::limits::{BOOT_ASK_AGAIN, Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
@@ -41,17 +45,21 @@ use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{
     CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, changes_in_commit, commit_ask,
 };
-use temper_kernel::scope::{RunningScope, mint_running};
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
-use temperd_runtime::node::{Asked, Confirmed, Latest, Node, NodeSettings, run_here};
+use temperd_runtime::node::{
+    Asked, Confirmed, Latest, Node, NodeSettings, Standing as NodeStanding, file_under, run_here,
+};
 use temperd_s3::PlainSettings;
 
 /// A region's name, which a bucket that is not a cloud's takes as given.
 const REGION: &str = "us-east-1";
 /// The curve an issuer's key is on.
 const CURVE: &str = "P-256";
+/// How long this node waits between its turns at its apps' pointers.
+const POINTERS_EVERY_MS: u64 = 50;
 
 /// Why this program did not serve.
 enum WillNotServe {
@@ -118,6 +126,8 @@ struct Settings {
     data: String,
     root_key: String,
     platform_issuer: String,
+    /// Where admission keeps each app's store, by the app's key prefix.
+    stores: Option<String>,
     /// The operator's store that holds the key table and the vault's sealed values. A node told of none keeps neither,
     /// and a write of a vault key reads as no answer.
     vault_store: Option<String>,
@@ -139,6 +149,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--data" => settings.data = next("--data takes a directory")?,
             "--root-key" => settings.root_key = next("--root-key takes a file")?,
             "--platform-issuer" => settings.platform_issuer = next("--platform-issuer takes a file")?,
+            "--stores" => settings.stores = Some(next("--stores takes a directory")?),
             "--vault-store" => settings.vault_store = Some(next("--vault-store takes a URL")?),
             "--app" => settings.apps.push(NamedApp {
                 prefix: next("--app takes the app's key prefix")?,
@@ -167,7 +178,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
     ];
     if told.iter().any(|setting| setting.is_empty()) {
         return Err(WillNotServe::Usage(
-            "every flag but --app, --vault-store and --overdue-fires is needed",
+            "every flag but --app, --stores, --vault-store and --overdue-fires is needed",
         ));
     }
     let names_an_app = |stated: &StatedFires| settings.apps.iter().any(|app| app.prefix == stated.prefix);
@@ -253,6 +264,38 @@ fn verdict_to_serve(app: &NamedApp) -> Result<Option<VerdictRecord>, WillNotServ
         ));
     }
     Ok(verdict)
+}
+
+/// Where admission journals its verdicts on this bundle of this app, under the directory of the stores (decision 82).
+fn verdicts_of(stores: &str, prefix: &str, bundle: &str) -> String {
+    file_under(stores, &[prefix, bundle])
+}
+
+/// The verdict that lets this node load this bundle of this app and holds what it serves, if one does (C-15, S-EVOLVE-08).
+fn verdict_in(stores: &str, prefix: &str, bundle: &str) -> Option<VerdictRecord> {
+    let records = verdicts_on(bundle, &verdicts_of(stores, prefix, bundle)).ok()?;
+    let Load::Serve { under, .. } = decide_load(bundle, &THIS_RELEASE, &records) else {
+        return None;
+    };
+    records
+        .into_iter()
+        .find(|record| record.key == under && record.stored.is_some())
+}
+
+/// What a node's bundle store reads, for a bundle this node was not started with.
+fn stored_in(stores: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>> {
+    verdict_in(stores, &app.app_key_prefix(), bundle)?.stored
+}
+
+/// Where the API finds the description of a bundle deployed since this program started.
+struct AdmissionStores(String);
+
+impl FindsBundles for AdmissionStores {
+    fn found(&self, actors: &str, bundle: &str) -> Option<(App, Option<VerdictRecord>)> {
+        let verdict = verdict_in(&self.0, actors, bundle)?;
+        let app = from_ir_bytes(verdict.stored.as_ref()?, DepthLeft::of(RECURSION)).ok()?;
+        Some((app, Some(verdict)))
+    }
 }
 
 /// What this life of the node has adopted of one app's grants, which its machines read (S-POLICY-04).
@@ -366,6 +409,8 @@ struct Shell {
     api: Api,
     node: Node<Hosted<PlatformMachine>>,
     apps: Vec<NamedApp>,
+    /// Where admission keeps each app's store, by the app's key prefix.
+    stores: Option<String>,
     vault: Option<Arc<Vault<RootKey>>>,
     /// What this node holds of each app's grants that a machine may be waiting on.
     followed: Vec<FollowedGrants>,
@@ -393,7 +438,13 @@ impl Shell {
     fn ask(&self, actor: &str, body: &[u8]) -> Asked {
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
         let listed = self.node.has_files(actor);
-        match at_the_door::<PlatformMachine>(self.node.given(), mint_running(actor), listed, body, now_ms) {
+        match at_the_door::<PlatformMachine>(
+            self.node.given(),
+            mint_running(actor),
+            (listed, |key: &[u8]| self.node.board_get(key)),
+            body,
+            now_ms,
+        ) {
             AtTheDoor::ToTheActor => self.node.ask(actor, body),
             AtTheDoor::Answered(reply) => Asked::Replied(reply),
             AtTheDoor::ListingFailed => {
@@ -423,6 +474,9 @@ impl Shell {
             match turn {
                 Turn::Done(answer) => return answer,
                 Turn::Ask(asking) => {
+                    if asking.wait_ms > 0 {
+                        Node::<Hosted<PlatformMachine>>::wait_ms(asking.wait_ms);
+                    }
                     let asked = self.ask(&asking.actor, &asking.body);
                     let ended = ended_of(&asked);
                     if is_of_a_move(&asking.body) {
@@ -472,9 +526,20 @@ impl Shell {
     /// What admission, a program of its own, wrote of this bundle in this app's store: the verdict that lets it load if
     /// there is one, and else the last. This writes none, so no record means none has run.
     fn verdict_for(&self, asked: &Admitting) -> Option<VerdictRecord> {
-        let app = self.apps.iter().find(|app| app.prefix == asked.store)?;
         let hash = bundle_hash(&asked.bundle);
-        let records = verdicts_on(&hash, &app.verdicts).ok()?;
+        let named = self.apps.iter().find(|app| app.prefix == asked.store);
+        let verdicts = match (named, &self.stores) {
+            (Some(app), _) => app.verdicts.clone(),
+            (None, Some(stores)) => verdicts_of(stores, &asked.store, &hash),
+            (None, None) => return None,
+        };
+        let records = verdicts_on(&hash, &verdicts).ok()?;
+        if records.is_empty() {
+            say(&format!(
+                "serve: no verdict lets this node load {hash}, so it serves {} nothing",
+                asked.store
+            ));
+        }
         match decide_load(&hash, &THIS_RELEASE, &records) {
             Load::Serve { under, .. } => records.into_iter().find(|record| record.key == under),
             Load::Refused => records.into_iter().last(),
@@ -538,6 +603,14 @@ fn tell_a_moves_end(actor: &str, ended: CallEnded<'_>) {
     }
 }
 
+/// What an actor's answer gives what reads no reply as nothing having come.
+fn reply_of(asked: Asked) -> Option<Vec<u8>> {
+    match asked {
+        Asked::Replied(reply) => Some(reply),
+        Asked::HandlerFailed | Asked::NeverRan | Asked::MayHaveRun => None,
+    }
+}
+
 /// How an ask of an actor ended, in the terms the kernel reads, which is what its caller hears (S-COMMIT-02).
 const fn ended_of(asked: &Asked) -> CallEnded<'_> {
     match asked {
@@ -546,6 +619,68 @@ const fn ended_of(asked: &Asked) -> CallEnded<'_> {
         Asked::NeverRan => CallEnded::NeverRan,
         Asked::MayHaveRun => CallEnded::MayHaveRun,
     }
+}
+
+/// What a node's turn at its apps' pointers reads of this node and its bucket.
+struct OnThisNode<'a>(&'a Node<Hosted<PlatformMachine>>);
+
+impl NodeFacts for OnThisNode<'_> {
+    fn now_ms(&self) -> u64 {
+        Node::<Hosted<PlatformMachine>>::now_ms()
+    }
+    fn open_work(&self, actor: &str) -> OpenWork {
+        let open = self.0.open_work(actor);
+        OpenWork {
+            messages: open.messages.into_iter().collect(),
+            no_caller: open.no_caller,
+        }
+    }
+    fn held_under(&self, prefix: &str) -> Vec<String> {
+        self.0.held_under(prefix)
+    }
+    fn stored_under(&self, prefix: &str) -> Vec<String> {
+        self.0.stored_under(prefix)
+    }
+    fn standing(&self, actor: &str) -> Standing {
+        match self.0.standing(actor) {
+            NodeStanding::Clean => Standing::Clean,
+            NodeStanding::Stored => Standing::Stored,
+            NodeStanding::Claimed => Standing::Claimed,
+            NodeStanding::Older => Standing::Older,
+        }
+    }
+}
+
+/// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs. A
+/// deploy reaches this node here, with no restart.
+fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNotServe> {
+    let mut pointers = Pointers::default();
+    let mut replies: Vec<(AskedOfActor, Option<Vec<u8>>)> = Vec::new();
+    node.keep_running(POINTERS_EVERY_MS, move |node| {
+        let board = node.board_rows();
+        if board.is_empty() && replies.is_empty() {
+            return;
+        }
+        let heard = core::mem::take(&mut replies);
+        let work = match pointers.turn(&board, heard, &OnThisNode(node)) {
+            Ok(work) => work,
+            Err(why) => {
+                say(&format!("serve: a turn at this node's pointers said {}", why.0));
+                return;
+            }
+        };
+        for one in work {
+            match one {
+                NodeWork::Put { key, value } => node.board_put(&key, &value),
+                NodeWork::Remove { key } => node.board_remove(&key),
+                NodeWork::Load { actor } => node.load(&actor),
+                NodeWork::Ask { asked, actor, body } => {
+                    replies.push((asked, reply_of(node.ask(&actor, &body))));
+                }
+            }
+        }
+    })
+    .map_err(|_| WillNotServe::Node)
 }
 
 /// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if
@@ -589,6 +724,14 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let issuer = configured_issuer_of(&read("the platform issuer", &settings.platform_issuer)?)?;
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
     let (bundles, followed) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api)?;
+    let mut given = Given::from(bundles);
+    if let Some(stores) = &settings.stores {
+        given = given.finding_others_in(BundleStore {
+            at: stores.clone(),
+            read: stored_in,
+        });
+        api.find_others_in(Box::new(AdmissionStores(stores.clone())));
+    }
     let node = Node::start(
         NodeSettings {
             node: node_number,
@@ -598,15 +741,17 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             bucket_keys,
             scan_ms: WAKE_SCAN_EVERY.value().0,
         },
-        bundles,
+        given,
     )
     .map_err(|_| WillNotServe::Node)?;
+    keep_the_pointers(&node)?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
     let vault = vault_of(&settings, seed, node_number, boot)?;
     let shell = Shell {
         api,
         node,
         apps: settings.apps,
+        stores: settings.stores,
         vault,
         followed,
         seed,
