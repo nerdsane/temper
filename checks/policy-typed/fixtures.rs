@@ -616,11 +616,16 @@ fn int(value: i128) -> Expr {
     literal(number(value))
 }
 
+fn time_at(moment: i128) -> Expr {
+    literal(Value::Time(Time(Int::from_i128(moment))))
+}
+
 fn set_of(items: Vec<Expr>) -> Expr {
     Expr::Many(ManyOp::MakeSet, items)
 }
 
-/// Each form a condition can take in Cedar, by a condition that holds only if the form means what the IR says.
+/// Each form a condition can take in Cedar, by a condition that holds only if the form means what the IR says, and by
+/// one that must not hold, so a form read as something near it does not pass by holding where its neighbour does.
 fn conditions(broken: &mut Vec<String>) {
     let this_field = |called: &str| Expr::Field {
         of: Box::new(Expr::This),
@@ -659,7 +664,7 @@ fn conditions(broken: &mut Vec<String>) {
         ("caller is", Expr::CallerIs(CallerKind::Person)),
         ("caused by", Expr::CausedBy(Cause::Request)),
         ("a status", equal(this_field("status"), live.clone())),
-        ("a payload", not(equal(carrying(int(1)), live))),
+        ("a payload", not(equal(carrying(int(1)), live.clone()))),
         ("if", if_then),
         ("and", Expr::Many(ManyOp::And, vec![truth(), truth()])),
         ("no and", Expr::Many(ManyOp::And, vec![])),
@@ -677,15 +682,68 @@ fn conditions(broken: &mut Vec<String>) {
         ("at least", binary(BinaryOp::GreaterOrEqual, int(2), int(2))),
         ("a time plus", equal(binary(BinaryOp::TimePlus, stamp(Stamp::Created), int(1)), int(1_001))),
         ("a time between", equal(binary(BinaryOp::TimeBetween, stamp(Stamp::Updated), stamp(Stamp::Created)), int(0))),
+        ("a time between, the later first", equal(binary(BinaryOp::TimeBetween, time_at(10), time_at(3)), int(7))),
+        ("a time between, the earlier first", equal(binary(BinaryOp::TimeBetween, time_at(3), time_at(10)), int(7))),
         ("holds", binary(BinaryOp::Contains, set_of(vec![int(1)]), int(1))),
         ("a subset", binary(BinaryOp::IsSubset, set_of(vec![int(1)]), set_of(vec![int(1), int(2)]))),
         ("a record", equal(record_of(int(1)), record_of(int(1)))),
-        ("a list's order", not(equal(list, backwards))),
+        ("a list's order", not(equal(list.clone(), backwards.clone()))),
     ];
     for (said, condition) in all {
         let answered = holds(condition, vec![]);
         if answered != PolicyAnswer::Permit {
             broken.push(format!("the form {said} does not hold: {answered:?}"));
+        }
+    }
+    let someone_else = || literal(Value::User(id("someone-else")));
+    let person_of_caller = || Expr::Unary(UnaryOp::PersonOf, Box::new(Expr::Context(Context::Principal)));
+    let if_otherwise = Expr::If {
+        condition: Box::new(truth()),
+        then: Box::new(falsity()),
+        otherwise: Box::new(truth()),
+    };
+    let must_not_hold = [
+        ("not", not(truth())),
+        ("negate", equal(Expr::Unary(UnaryOp::Negate, Box::new(int(2))), int(2))),
+        ("person of", equal(person_of_caller(), someone_else())),
+        ("acting for", equal(Expr::Context(Context::ActingFor), someone_else())),
+        ("now", equal(Expr::Context(Context::Now), time_at(1))),
+        ("caller is an agent", Expr::CallerIs(CallerKind::AgentForPerson)),
+        ("caller is an app", Expr::CallerIs(CallerKind::App)),
+        ("caller is the platform", Expr::CallerIs(CallerKind::Platform)),
+        ("caller is no one", Expr::CallerIs(CallerKind::Anonymous)),
+        ("caused by", Expr::CausedBy(Cause::TimerFire)),
+        ("a status", not(equal(this_field("status"), live.clone()))),
+        ("a payload", equal(carrying(int(1)), live)),
+        ("if", if_otherwise),
+        ("and, its last false", Expr::Many(ManyOp::And, vec![truth(), falsity()])),
+        ("and, its first false", Expr::Many(ManyOp::And, vec![falsity(), truth()])),
+        ("no and", not(Expr::Many(ManyOp::And, vec![]))),
+        ("or", Expr::Many(ManyOp::Or, vec![falsity(), falsity()])),
+        ("no or", Expr::Many(ManyOp::Or, vec![])),
+        ("implies", binary(BinaryOp::Implies, truth(), falsity())),
+        ("iff", binary(BinaryOp::Iff, truth(), falsity())),
+        ("not equal", binary(BinaryOp::NotEqual, int(1), int(1))),
+        ("add", equal(binary(BinaryOp::Add, int(1), int(2)), int(-1))),
+        ("subtract", equal(binary(BinaryOp::Subtract, int(1), int(2)), int(3))),
+        ("multiply", equal(binary(BinaryOp::Multiply, int(2), int(3)), int(5))),
+        ("less, at its edge", binary(BinaryOp::Less, int(2), int(2))),
+        ("less, past it", binary(BinaryOp::Less, int(2), int(1))),
+        ("at most", binary(BinaryOp::LessOrEqual, int(3), int(2))),
+        ("more, at its edge", binary(BinaryOp::Greater, int(2), int(2))),
+        ("more, past it", binary(BinaryOp::Greater, int(1), int(2))),
+        ("at least", binary(BinaryOp::GreaterOrEqual, int(1), int(2))),
+        ("a time plus", equal(binary(BinaryOp::TimePlus, time_at(3), int(1)), int(2))),
+        ("a time between", equal(binary(BinaryOp::TimeBetween, time_at(3), time_at(10)), int(-7))),
+        ("holds", binary(BinaryOp::Contains, set_of(vec![int(1)]), int(2))),
+        ("a subset", binary(BinaryOp::IsSubset, set_of(vec![int(1), int(2)]), set_of(vec![int(1)]))),
+        ("a record", equal(record_of(int(1)), record_of(int(2)))),
+        ("a list's order", equal(list, backwards)),
+    ];
+    for (said, condition) in must_not_hold {
+        let answered = holds(condition, vec![]);
+        if answered != PolicyAnswer::Refuse {
+            broken.push(format!("the form {said} must not hold, and answers {answered:?}"));
         }
     }
     values_as_read(broken);
