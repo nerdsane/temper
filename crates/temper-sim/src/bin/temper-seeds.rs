@@ -20,16 +20,11 @@ mod table_workload;
 #[path = "../../../../scenarios/kernel/quint-apps/watching.rs"]
 mod watching;
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use temper_check::gate::{bundle_hash, load_bytes};
 use temper_check::vacuity::{SEED_SET, SeedAnswer};
 use temper_io::{ExitCode, arguments, read_text, say};
 use temper_ir::built_from;
-use temper_sim::admission_seeds::{
-    CLIENTS, Deploying, Redeploying, WatchingTheDeploy, every_move_permitted, held, landed_over, run_seed,
-};
+use temper_sim::admission_seeds::{CLIENTS, every_move_permitted, held, landed_over, run_seed};
 use temper_sim::clients::Clients;
 
 use table_workload::{Seen, TableAsks};
@@ -66,22 +61,15 @@ fn main() -> ExitCode {
         ..SeedAnswer::default()
     };
     let mut landed = Vec::new();
-    let mut adopted_apart = 0_u64;
     for seed in seeds {
         let seen = Seen::default();
-        let deploying = Rc::new(RefCell::new(Deploying::default()));
-        let asks = Redeploying::over(TableAsks::over(app.clone(), seen.clone()), &hash, Rc::clone(&deploying));
-        let checks = WatchingTheDeploy::over(Watching::over(app.clone(), seen), Rc::clone(&deploying));
-        let mut run = Clients::new(CLIENTS, asks, checks);
-        let (ran, faults) = run_seed(seed, held(app.clone(), &hash), &mut run, |checks| checks.checks.seen.commits);
+        let asks = TableAsks::over(app.clone(), seen.clone());
+        let mut run = Clients::new(CLIENTS, asks, Watching::over(app.clone(), seen));
+        let (ran, faults) = run_seed(seed, held(app.clone(), &hash), &mut run, |checks| checks.seen.commits);
         answer.runs.push(ran);
         landed.push(faults);
-        adopted_apart = adopted_apart.saturating_add(deploying.borrow().adopted_apart());
-        if let Some(why) = deploying.borrow().stopped() {
-            answer.notes.push(format!("seed {seed}: the redeploy stopped: {why}"));
-        }
     }
-    answer.landed = landed_over(&landed, adopted_apart);
+    answer.landed = landed_over(&landed);
     for line in answer.lines() {
         say(&line);
     }

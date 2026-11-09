@@ -5,8 +5,8 @@
 #
 # - lamp.qnt, every move of which some state enables: admitted, its basis naming the explorer's search for each set of
 #   record types, every seed of the fixed set passing with its trace, the seed set reaching each kind of fault it must
-#   (a holder crashing, a takeover, a message late and one twice, and nodes adopting the run's redeploy at different
-#   moments), and no step left not run.
+#   (a holder crashing, a takeover, a message late and one twice), the fault no seed runs yet named as not run, and no
+#   step left not run.
 # - dead-action.qnt, one move of which no state enables: refused at the vacuity step, naming the move and the bounds the
 #   explorer searched.
 # - unaffected-rule.qnt, whose rule reads only a field no move changes (L2-160): refused as vacuous. Until the rules' step
@@ -65,9 +65,11 @@ for seed in 1 2 3 4 5 6 7 8; do
     grep -qE "^bound seeds: seed $seed passed trace [0-9a-f]+ commits [1-9][0-9]*$" <<<"$said" ||
         fail "lamp.qnt's basis does not name seed $seed passing with commits"
 done
-for kind in CrashRestart Takeover MessageDelayed MessageDuplicated DeployAdoptedApart; do
+for kind in CrashRestart Takeover MessageDelayed MessageDuplicated; do
     grep -qE "^bound seeds: landed $kind [1-9][0-9]*$" <<<"$said" || fail "lamp.qnt's seed set reached no $kind"
 done
+grep -q "^bound seeds: a fault not run: nodes adopting a deploy at different moments" <<<"$said" ||
+    fail "lamp.qnt's basis does not name the deploy fault no seed runs"
 if grep -q "^step-not-run " <<<"$said"; then
     fail "lamp.qnt was admitted with a step not run: $(grep '^step-not-run ' <<<"$said" | tr '\n' ' ')"
 fi

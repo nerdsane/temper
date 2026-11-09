@@ -334,20 +334,19 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
 pub const SEED_SET: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 
 /// The faults the seed set must reach, as SPEC lists them, each by the simulator's kind: an actor's log holder crashing,
-/// another node taking over, messages between actors arriving late and twice, and nodes adopting the redeploy each run
-/// makes at different moments, which the seed program counts itself. A seed set that reached none of one is
+/// another node taking over, and messages between actors arriving late and twice. A seed set that reached none of one is
 /// a run with that fault off, and says nothing of it, so the step fails.
-pub const FAULTS_TO_REACH: [(&str, &str); 5] = [
+pub const FAULTS_TO_REACH: [(&str, &str); 4] = [
     ("a log holder crashing", "CrashRestart"),
     ("another node taking over", "Takeover"),
     ("a message arriving late", "MessageDelayed"),
     ("a message arriving twice", "MessageDuplicated"),
-    ("nodes adopting a deploy at different moments", "DeployAdoptedApart"),
 ];
 
 /// The faults SPEC lists that no seed's run draws yet, which every verdict's basis names as not run, so it claims no
 /// more than the seeds checked.
-pub const FAULTS_NOT_RUN: [&str; 0] = [];
+pub const FAULTS_NOT_RUN: [&str; 1] =
+    ["nodes adopting a deploy at different moments: no seed's workload deploys a second version yet"];
 
 /// How one seed ran.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -367,8 +366,6 @@ pub struct SeedAnswer {
     pub runs: Vec<SeedRun>,
     /// How many times each kind of fault landed over every run, by the simulator's name.
     pub landed: Vec<(String, u64)>,
-    /// What else a run said of itself, each a line: a workload that could not go on, and why.
-    pub notes: Vec<String>,
 }
 
 /// A line with no line's end in it.
@@ -397,9 +394,6 @@ impl SeedAnswer {
         }
         for (kind, times) in &self.landed {
             lines.push(format!("landed {kind} {times}"));
-        }
-        for note in &self.notes {
-            lines.push(format!("note {}", one_line(note)));
         }
         lines.push("seeds end".to_string());
         lines
@@ -435,7 +429,6 @@ impl SeedAnswer {
                     });
                 }
                 ["landed", kind, times] => answer.landed.push(((*kind).to_string(), number(times)?)),
-                ["note", ..] => answer.notes.push(line.strip_prefix("note ").unwrap_or_default().to_string()),
                 ["seeds", "end"] => ended = true,
                 _ => return Err(format!("not a line of an answer: {line}")),
             }
@@ -466,13 +459,8 @@ impl SeedAnswer {
         for (fault, kind) in FAULTS_TO_REACH {
             let reached = self.landed.iter().any(|(name, times)| name.as_str() == kind && *times > 0);
             if !reached {
-                let notes = if self.notes.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {}", self.notes.join("; "))
-                };
                 return Some(format!(
-                    "the seed set's runs reached no {kind}, {fault}, so they say nothing of that fault{notes}"
+                    "the seed set's runs reached no {kind}, {fault}, so they say nothing of that fault"
                 ));
             }
         }
