@@ -1,0 +1,28 @@
+# Red
+
+S-WORK-07 and S-DOOR-12, on the one real machine through the simulator (`MachineFrom<PaymentsApp>`), with the real door's client over the simulator's outside world. Each scenario ran at the commit below, with the types it reads in `crates/temper-kernel/src/effects.rs`, `crates/temper-egress/src/effects.rs` and `Options::outside` in `crates/temper-sim/src/lib.rs`, and their bodies not yet doing the work: a commit stores no effect's key and journals no attempt, and no node runs any outside work. Each failed on its own assertion, on seeds 0, 1 and 2, past its script's moves, which commit on the real machine and, under `every_asked_effect_reaches_the_door`, through the seed's faults.
+
+scenario lines, by `temper-v2 dst <scenario> --seed 0`:
+
+scenario=effect_leaves_only_after_its_commit_is_confirmed seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: keyed's stand-in did not hear 1 requests for a move that committed
+scenario=effect_key_is_stored_and_kept_on_every_attempt seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: keyed's stand-in did not hear 1 requests for a move that committed
+scenario=new_holder_journals_a_start_with_no_end_unknown seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: keyed's stand-in did not hear 1 requests for a move that committed
+scenario=each_answer_takes_its_own_path seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 300000 ms: keyed's stand-in did not hear 11 requests for a move that committed
+scenario=at_most_once_is_never_sent_twice seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: the effect transient asked has journaled no outcome
+scenario=retries_end_inside_every_window seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: no dial went to an unreachable destination for a move that committed
+scenario=retry_wakes_by_a_seam_timer_through_a_restart seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: the first attempt's end was never journaled
+scenario=each_destination_holds_its_own_deadline seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: long's stand-in did not hear 1 requests for a move that committed
+scenario=one_effect_per_record_in_flight seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: the first effect of a record never went out
+scenario=final_outcome_is_never_performed_again seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: the effect p1 asked has journaled no outcome
+scenario=every_repeat_carries_its_label seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: bare's stand-in did not hear 1 requests for a move that committed
+scenario=status_query_settles_an_unknown_before_any_resend seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: queried's stand-in did not hear 2 requests for a move that committed
+scenario=a_query_that_does_not_settle_lets_the_resend_go seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: answered_otherwise: the effect and its query were never heard
+scenario=every_asked_effect_reaches_the_door seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: an effect a confirmed move asked for, with the faults over, did not reach its door
+
+What the scenarios pin for whoever builds this, since none of them can change between red and green:
+
+- Each node up runs its outside work, which takes a turn on every transition unless its node is stalled, dies with its node, and starts again when the node boots (`Options::outside`). A scenario gives no task of its own.
+- A request is a record of `method`, `path` and `body`, each text. Its path goes below the destination's prefix, as a descriptor's does. A status query is a GET of the declared path, below the prefix too, so `/status` under `/v1/` is `/v1/status`.
+- Every attempt and every query carries the stored key in `temper_egress::effects::KEY_HEADER`, whether or not the destination honours keys.
+- Any 2xx from a query says done. An `applied` path's move takes the keys of its input schema, decoded from the answer's JSON object, a query's done answer included. A `refused` path's move takes what `Refused::next_move` gives. A `failed` or an `unknown` path's move takes no input.
+- `CommitRecord::effects_asked` and `CommitRecord::effect_entries` are the only way any scenario reads an effect, and an outcome's entry sits in the commit of the move it feeds, with the cause `Cause::EffectAnswer`.
