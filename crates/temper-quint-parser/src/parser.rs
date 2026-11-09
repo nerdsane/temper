@@ -38,8 +38,9 @@ use temper_ir::errors::LimitReached;
 use temper_ir::limits::{Below, Count, DepthLeft, QUINT_TOKENS_READ_AGAIN, RECURSION};
 
 use crate::error::{ParseError, ParseErrorKind, Wanted};
-use crate::lexer::{Group, Letters, OfTheFile, Token, TokenKind, read_tokens};
-/*@ use crate::lexer::ends_with_its_end; @*/
+use crate::lexer::{Group, OfTheFile, Token, TokenKind, read_tokens};
+/*@ use crate::lexer::{ends_with_its_end, file_reads_as, letters_refuse}; @*/
+/*@ use crate::syntax::location_at; @*/
 use crate::syntax::{
     AnnotatedParameter, ArmPattern, ArmPayload, BinaryOperator, Binder, Declaration, DeclarationKind, Definition,
     Destructuring, DocLine, Export, Expr, ExprKind, IfBranch, Import, Instance, IntegerLiteral, MatchArm, Module, Name,
@@ -49,16 +50,17 @@ use crate::syntax::{
 
 /// Reads one Quint file into its tree, or refuses it at its first error.
 pub fn parse(text: &str) -> Result<Spec<'_>, ParseError> {
-    parse_with(&OfTheFile, text, DepthLeft::whole(RECURSION))
+    parse_with(&OfTheFile, text, text.as_bytes(), DepthLeft::whole(RECURSION))
 }
 
 /*@ verus! { @*/
 
-/// Why a reading can't stand, or stands refused, at a byte of the file. Its line and column take a walk over
-/// the file, so only the refusal the file gets has them, once at the end.
+/// Why a reading can't stand, or stands refused, at a token of the file. Where that token starts, and its line and
+/// column, take a walk over the file, so only the refusal the file gets has them, once at the end. Tokens start in
+/// the order they come, so which comes first in the file is which comes first here.
 #[derive(Clone, Copy)]
 struct Refusal {
-    offset: usize,
+    token: usize,
     kind: ParseErrorKind,
 }
 
@@ -109,7 +111,7 @@ pub(crate) enum TypeBinding {
 
 /// What the parser asks of Rust's strings, its orders and its limits, which a proof can't read. Nothing here
 /// promises anything, so no proof rests on it: this file ends and keeps to its depth whatever these answer.
-pub(crate) trait Spelling<'text>: Letters {
+pub(crate) trait Spelling<'text> {
     /// These bytes of the file.
     fn slice(&self, text: &'text str, start: usize, end: usize) -> &'text str;
     fn without_newline(&self, line: &'text str) -> &'text str;
@@ -125,8 +127,8 @@ pub(crate) trait Spelling<'text>: Letters {
     /// Whatever comes at or after this token is decided afresh.
     fn forget_taken_from(&self, taken: &mut BTreeMap<usize, usize>, from: usize);
     fn holds_two(&self, arguments: &[Type<'text>]) -> bool;
-    /// Where a type variable these parameters don't declare was named, if one was.
-    fn first_unbound(&self, parameters: &[Name<'text>], variables: &[Name<'text>]) -> Option<usize>;
+    /// The token of the first type variable these parameters don't declare, if one is.
+    fn first_unbound(&self, parameters: &[Name<'text>], variables: &[(Name<'text>, usize)]) -> Option<usize>;
     /// Whether so many tokens read, of a file of so many, is past the limit on reading again.
     fn past_reading_again(&self, reads: u64, tokens: usize) -> Option<LimitReached>;
     /// How many times a dead end may be read again.
@@ -376,8 +378,8 @@ struct Parser<'text, S> {
     faults: Vec<Refusal>,
     /// The dead end furthest into the file, which is the one to tell the author of.
     furthest: Option<Refusal>,
-    /// The type variables the current declaration's types have named.
-    type_variables: Vec<Name<'text>>,
+    /// The type variables the current declaration's types have named, each with its token.
+    type_variables: Vec<(Name<'text>, usize)>,
     /// All the levels nesting may spend from the top of a declaration.
     top: Below,
     /// How many more times a dead end may be read again: as many as tokens `QUINT_TOKENS_READ_AGAIN` lets it read
@@ -441,12 +443,32 @@ spec fn all_start_from(starts: Seq<Start>, position: usize) -> bool {
 }
 @*/
 
+/*@
+/// A file whose tokens its grammar refuses is refused at one of them: the refusal's line and column are where that token
+/// starts.
+spec fn grammar_refuses(bytes: Seq<u8>, refused: ParseError) -> bool {
+    exists|tokens: Seq<Token>, at: int| {
+        &&& file_reads_as(bytes, tokens)
+        &&& 0 <= at < tokens.len()
+        &&& #[trigger] location_at(bytes, tokens[at].start as int) == refused.location
+    }
+}
+@*/
+
+/// Reads the file with this text, whose bytes these are.
 fn parse_with<'text, S: Spelling<'text>>(
     spelling: &'text S,
     text: &'text str,
+    bytes: &[u8],
     top: Below,
-) -> Result<Spec<'text>, ParseError> {
-    let tokens = read_tokens(spelling, text, text.as_bytes())?;
+) -> Result<Spec<'text>, ParseError> /*@ named parsed @*/
+/*@
+    ensures
+        parsed matches Err(refused) ==> letters_refuse(bytes@, refused) || grammar_refuses(bytes@, refused),
+@*/
+{
+    let tokens = read_tokens(bytes)?;
+    /*@ let ghost read = tokens@; @*/
     let mut parser = Parser {
         spelling,
         text,
@@ -468,7 +490,16 @@ fn parse_with<'text, S: Spelling<'text>>(
         },
         Err(dead) => parser.reported(dead),
     };
-    Err(spelling.refusal(text, refused.offset, refused.kind))
+    let start = parser.start_of(refused.token);
+    let refusal = ParseError::at(bytes, start, refused.kind);
+    /*@
+    proof {
+        assert(parser.tokens@ == read);
+        let at = choose|at: int| 0 <= at < read.len() && start == read[at].start;
+        assert(location_at(bytes@, read[at].start as int) == refusal.location);
+    }
+    @*/
+    Err(refusal)
 }
 
 impl<'text, S: Spelling<'text>> Parser<'text, S> {
@@ -561,20 +592,47 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(token)
     }
 
-    fn fail_at(&self, offset: usize, kind: ParseErrorKind) -> Refusal {
-        Refusal { offset, kind }
+    /// A refusal at this token, or at the end of the file for one past it, which starts where the end does.
+    fn fail_at(&self, token: usize, kind: ParseErrorKind) -> Refusal {
+        let last = self.tokens.len().saturating_sub(1);
+        Refusal {
+            token: if token < last { token } else { last },
+            kind,
+        }
     }
 
-    fn fail(&self, kind: ParseErrorKind) -> Refusal
-/*@ requires self.well(), @*/ {
-        self.fail_at(self.token().start, kind)
+    fn fail(&self, kind: ParseErrorKind) -> Refusal {
+        self.fail_at(self.position, kind)
     }
 
-    /// What Quint complains of once it has read a form. The reading goes on.
-    fn fault(&mut self, offset: usize, kind: ParseErrorKind)
+    /// What Quint complains of once it has read a form, at this token. The reading goes on.
+    fn fault(&mut self, token: usize, kind: ParseErrorKind)
     /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/
     {
-        self.faults.push(self.fail_at(offset, kind));
+        self.faults.push(self.fail_at(token, kind));
+    }
+
+    /// Where this token starts.
+    fn start_of(&self, index: usize) -> usize /*@ named start @*/
+    /*@
+        requires
+            self.well(),
+        ensures
+            exists|at: int| 0 <= at < self.tokens@.len() && start == #[trigger] self.tokens@[at].start,
+    @*/ {
+        match self.tokens.get(index) {
+            Some(token) => {
+                /*@ proof { assert(self.tokens@[index as int].start == token.start); } @*/
+                token.start
+            }
+            None => match self.tokens.last() {
+                Some(last) => {
+                    /*@ proof { assert(self.tokens@[self.tokens@.len() - 1].start == last.start); } @*/
+                    last.start
+                }
+                None => self.text.len(),
+            },
+        }
     }
 
     fn unexpected(&self, wanted: Wanted) -> Refusal
@@ -644,11 +702,11 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             return dead;
         }
         let dead = match self.furthest {
-            Some(furthest) if furthest.offset > dead.offset => furthest,
+            Some(furthest) if furthest.token > dead.token => furthest,
             _ => dead,
         };
         match self.faults.first() {
-            Some(fault) if fault.offset < dead.offset => *fault,
+            Some(fault) if fault.token < dead.token => *fault,
             _ => dead,
         }
     }
@@ -733,7 +791,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             return Err(dead);
         }
         let further = match self.furthest {
-            Some(furthest) => furthest.offset < dead.offset,
+            Some(furthest) => furthest.token < dead.token,
             None => true,
         };
         if further {
@@ -745,8 +803,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         // Whatever comes after this token is decided afresh.
         self.spelling.forget_taken_from(&mut self.taken, after(at));
         if let Some(reached) = self.spelling.past_reading_again(self.reads, self.tokens.len()) {
-            let offset = self.reported(dead).offset;
-            return Err(self.fail_at(offset, ParseErrorKind::TooMuchReadingAgain(reached)));
+            let token = self.reported(dead).token;
+            return Err(self.fail_at(token, ParseErrorKind::TooMuchReadingAgain(reached)));
         }
         let Some(readings_left) = self.readings_left.checked_sub(1) else {
             return Err(dead);
@@ -837,7 +895,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
         let token = self.token();
         if is_reserved(token.kind) {
-            self.fault(token.start, ParseErrorKind::ReservedName(token.kind));
+            self.fault(self.position, ParseErrorKind::ReservedName(token.kind));
         } else if !is_name(token.kind) {
             return Err(self.unexpected(Wanted::Name));
         }
@@ -870,9 +928,10 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
     /// A name that can't take a qualifier: a field, a variant label.
     fn plain_name(&mut self) -> Result<Name<'text>, Refusal>
 /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
+        let first = self.position;
         let name = self.qualified_name()?;
         if name.as_plain().is_none() {
-            self.fault(name.first.span.start, ParseErrorKind::QualifiedWherePlain);
+            self.fault(first, ParseErrorKind::QualifiedWherePlain);
         }
         Ok(name.first)
     }
@@ -1250,13 +1309,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 
     // ---- type definitions ----
 
-    /// The rules Quint holds a type definition to while it builds its tree.
-    fn refuse_lower_case_type_name(&mut self, name: &QualifiedName<'text>)
+    /// The rules Quint holds a type definition to while it builds its tree. The name's last part is this token.
+    fn refuse_lower_case_type_name(&mut self, name: &QualifiedName<'text>, last_token: usize)
     /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/
     {
         let last = name.last();
         if self.spelling.starts_lower_case(last.text) {
-            self.fault(last.span.start, ParseErrorKind::LowerCaseTypeName);
+            self.fault(last_token, ParseErrorKind::LowerCaseTypeName);
         }
     }
 
@@ -1266,8 +1325,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         let unbound = self
             .spelling
             .first_unbound(head.parameters.as_slice(), self.type_variables.as_slice());
-        if let Some(offset) = unbound {
-            self.fault(offset, ParseErrorKind::UnboundTypeVariable);
+        if let Some(token) = unbound {
+            self.fault(token, ParseErrorKind::UnboundTypeVariable);
         }
     }
 
@@ -1281,8 +1340,9 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
      @*/ {
         self.require(TokenKind::Type)?;
         let name = self.qualified_name()?;
+        let name_last = self.position.saturating_sub(1);
         if !matches!(self.kind(), TokenKind::Equal | TokenKind::LeftBracket) {
-            self.refuse_lower_case_type_name(&name);
+            self.refuse_lower_case_type_name(&name, name_last);
             return Ok(DeclarationKind::AbstractType { name });
         }
         let mut parameters = Vec::new();
@@ -1347,7 +1407,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             return Ok(DeclarationKind::BareTypeName { head, target });
         }
         let aliased = self.type_expression(TypeBinding::Any, false, self.top.child())?;
-        self.refuse_lower_case_type_name(&head.name);
+        self.refuse_lower_case_type_name(&head.name, name_last);
         self.refuse_unbound_type_variables(&head);
         Ok(DeclarationKind::TypeAlias { head, aliased })
     }
@@ -1371,6 +1431,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             Err(reached) => return Err(self.too_deep(reached)),
         };
         let start = self.token().start;
+        let first_token = self.position;
         let token = self.token();
         let kind = if token.kind == TokenKind::IntType {
             self.advance();
@@ -1461,8 +1522,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 parser.type_expression(TypeBinding::Any, false, below.child())
             };
             if self.kind() == TokenKind::LeftParen && self.takes_arguments(open, false, tail) {
-                let at = self.token().start;
-                self.fault(at, ParseErrorKind::ParenthesesOnTypeApplication);
+                self.fault(self.position, ParseErrorKind::ParenthesesOnTypeApplication);
                 self.advance();
                 self.items_until(TokenKind::RightParen, false, any_type)?;
                 TypeKind::Named(name)
@@ -1478,7 +1538,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         None => false,
                     };
                     if is_map && self.spelling.holds_two(arguments.as_slice()) {
-                        self.fault(start, ParseErrorKind::MapTypeApplication);
+                        self.fault(first_token, ParseErrorKind::MapTypeApplication);
                     }
                     let element = if is_collection && arguments.len() == 1 {
                         arguments.pop()
@@ -1494,10 +1554,10 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         },
                     }
                 } else {
-                    self.name_as_type(token.kind, name)
+                    self.name_as_type(token.kind, name, first_token)
                 }
             } else {
-                self.name_as_type(token.kind, name)
+                self.name_as_type(token.kind, name, first_token)
             }
         } else {
             return Err(self.unexpected(Wanted::Type));
@@ -1564,7 +1624,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         !tail || (self.reading(open, 1) == 0) == arguments_first
     }
 
-    fn name_as_type(&mut self, written: TokenKind, name: QualifiedName<'text>) -> TypeKind<'text>
+    /// A name read as a type, whose first part is this token.
+    fn name_as_type(&mut self, written: TokenKind, name: QualifiedName<'text>, token: usize) -> TypeKind<'text>
 /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
         let variable = if written == TokenKind::LowerName {
             name.as_plain().copied()
@@ -1573,7 +1634,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         };
         match variable {
             Some(variable) => {
-                self.type_variables.push(variable);
+                self.type_variables.push((variable, token));
                 TypeKind::Variable(variable)
             }
             None => TypeKind::Named(name),
@@ -1582,8 +1643,9 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 
     fn row_variable(&mut self) -> Result<Name<'text>, Refusal>
 /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
+        let token = self.position;
         let variable = self.identifier()?;
-        self.type_variables.push(variable);
+        self.type_variables.push((variable, token));
         Ok(variable)
     }
 
@@ -1680,7 +1742,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         let binders = self.binders_until_close(false)?;
         if binders.len() == 1 {
             return Err(self.fail_at(
-                self.token_at(self.position.saturating_sub(1)).start,
+                self.position.saturating_sub(1),
                 ParseErrorKind::Unexpected {
                     found: TokenKind::RightParen,
                     wanted: Wanted::Token(TokenKind::Comma),
@@ -1976,8 +2038,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 if self.spelling.holds_less(Binding::SingleEqual, floor) {
                     break;
                 }
-                let equal_at = self.token().start;
-                self.fault(equal_at, ParseErrorKind::SingleEqualInExpression);
+                self.fault(self.position, ParseErrorKind::SingleEqualInExpression);
                 self.advance();
                 let right = self.expression(Binding::Comparison, follow, spine.child())?;
                 ExprKind::Binary {
@@ -2287,7 +2348,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     self.left(),
             @*/
             {
-                let at = self.token().start;
+                let at = self.position;
                 if self.accept(TokenKind::Spread) {
                     let value = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
                     if spread.is_some() {
@@ -2463,10 +2524,10 @@ impl<'text> Spelling<'text> for OfTheFile {
         matches!(arguments, [_, _])
     }
 
-    fn first_unbound(&self, parameters: &[Name<'text>], variables: &[Name<'text>]) -> Option<usize> {
+    fn first_unbound(&self, parameters: &[Name<'text>], variables: &[(Name<'text>, usize)]) -> Option<usize> {
         let declared: BTreeSet<&str> = parameters.iter().map(|name| name.text).collect();
-        let unbound = variables.iter().find(|name| !declared.contains(name.text))?;
-        Some(unbound.span.start)
+        let (_, token) = variables.iter().find(|(name, _)| !declared.contains(name.text))?;
+        Some(*token)
     }
 
     fn past_reading_again(&self, reads: u64, tokens: usize) -> Option<LimitReached> {
