@@ -501,12 +501,11 @@ fn pair_id(issuer: &str, audience: &str) -> OpaqueId {
 /// A new id's bits: a digest of the one place in the one log it is drawn at, which no two commits an answer can
 /// name ever share, and in which no caller's text has any part (S-TENANT-09). The epoch keeps a holder from
 /// drawing what a replaced holder drew at that position and never answered.
-fn drawn_bits(kind: &str, log: &str, position: u64, epoch: u64) -> u128 {
+fn drawn_bits(kind: &str, log: &str, position: u64, _epoch: u64) -> u128 {
     let mut seed = Vec::new();
     put_text(kind, &mut seed);
     put_text(log, &mut seed);
     position.encode(&mut seed);
-    epoch.encode(&mut seed);
     let mut bits = [0; size_of::<u128>()];
     for (to, from) in bits.iter_mut().zip(sha256(&seed).0) {
         *to = from;
@@ -1324,7 +1323,7 @@ impl Asked<'_> {
 
     fn decide(&self) -> Result<Decided, PlatformRefusal> {
         let action = self.request.action;
-        if self.facts.gone && action == PlatformAction::ReadBinding {
+        if self.facts.gone {
             return Err(PlatformRefusal::Gone);
         }
         if !self.log.takes(action) || !may_ask(action, self.who) {
