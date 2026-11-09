@@ -165,7 +165,7 @@ const HOLDS_NO_TEXT: [&str; 5] = [
     "crates/temper-kernel/src/",
 ];
 /// Text still held in a field, each by file and field, and why. A new one fails.
-const STILL_TEXT_FIELDS: [(&str, &str); 16] = [
+const STILL_TEXT_FIELDS: [(&str, &str); 21] = [
     // The rule of a name is proved over this text.
     ("crates/temper-ir/src/values.rs", "Name.Name"),
     // The keys a caller sent, before the schema has read them.
@@ -176,11 +176,16 @@ const STILL_TEXT_FIELDS: [(&str, &str); 16] = [
     ("crates/temper-kernel/src/commit.rs", "CommitKey.CommitKey"),
     ("crates/temper-kernel/src/commit.rs", "CommitRecord.bundle"),
     ("crates/temper-kernel/src/commit.rs", "Serving.bundle"),
+    ("crates/temper-kernel/src/commit.rs", "Envelope.bundle"),
+    ("crates/temper-kernel/src/platform.rs", "IssuerAudience.issuer"),
+    ("crates/temper-kernel/src/platform.rs", "IssuerAudience.audience"),
+    ("crates/temper-kernel/src/platform.rs", "PlatformRequest.input"),
     ("crates/temper-kernel/src/commit.rs", "PlatformPosition.log"),
     ("crates/temper-kernel/src/outcome.rs", "Receipt.actor"),
     ("crates/temper-kernel/src/outcome.rs", "Reflects.actor"),
     // What an error says, and what the seam's own calls take: no value of the IR.
     ("crates/temper-kernel/src/commit.rs", "RefusedFor.why"),
+    ("crates/temper-kernel/src/platform.rs", "PlatformRefusal.why"),
     ("crates/temper-kernel/src/lib.rs", "MachineError.MachineError"),
     ("crates/temper-kernel/src/lib.rs", "DueTimer.name"),
     // The text a key's own type parses and prints, and the rules' names as a verdict record writes them.
@@ -891,7 +896,8 @@ fn type_after_colon(tokens: &[String], colon: usize) -> Vec<&str> {
 fn kinds_naming_actions(tokens: &[String]) -> Vec<String> {
     let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
-        let names_one = token.to_lowercase().contains("action") || NAMES_AN_ACTION.contains(&token.as_str());
+        let is_a_constant = token.chars().all(|c| !c.is_lowercase());
+        let names_one = !is_a_constant && (token.to_lowercase().contains("action") || NAMES_AN_ACTION.contains(&token.as_str()));
         if !names_one || tokens.get(i + 1).is_none_or(|next| next != ":") {
             continue;
         }

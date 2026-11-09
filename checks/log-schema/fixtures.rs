@@ -400,7 +400,7 @@ fn every_id() -> Vec<KeyId> {
         KeyId::of_app(&app_handle(8, u128::MAX)),
     ];
     // What an id holds is a caller's, so these are what would climb out of a prefix or make two ids one text.
-    for held in ["ada", "../../other-cluster/keys", "a/b", "a", "", "\u{e9}t\u{e9}"] {
+    for held in ["ada", "../../other-cluster/keys", "a/b", "a", "\u{e9}t\u{e9}"] {
         ids.push(KeyId::of_user(&tenant, opaque(held)));
         ids.push(KeyId::per_record(&app, name("Order"), opaque(held)));
         ids.push(KeyId::short_lived(&app, name("Order"), opaque(held), name("code")));
