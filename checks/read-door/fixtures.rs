@@ -492,6 +492,7 @@ fn compile(target: &str, built: &str, source: &str) -> Result<(bool, String), St
         .arg(format!("temper_ir={target}/libtemper_ir.rlib"))
         .arg("--out-dir")
         .arg(built)
+        .arg(&file)
         .output()
         .map_err(|e| format!("rustc: {e}"))?;
     Ok((out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned()))
