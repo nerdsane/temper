@@ -43,6 +43,7 @@ use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
+use crate::control::{self, CONTROL_REQUEST, ControlRequest};
 use crate::log::{
     LOG_PREFIX, Reader, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
     read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
@@ -1079,6 +1080,10 @@ impl MoveMachine {
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
+    /// The table of the bundle under this hash, if this host holds it with its modules compiled (S-EVOLVE-03).
+    fn table_of(_bundle: &str) -> Option<TransitionTable> {
+        None
+    }
 }
 
 /// What a host makes the one real machine from, for the app `T` names. It is no machine itself: the machine it
@@ -1351,6 +1356,7 @@ impl ActorMachine for MoveMachine {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))
             }
+            Some(&CONTROL_REQUEST) => Ok(control::run(&ControlRequest::from_bytes(request)?, txn)?.to_bytes()),
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;
                 let (reply, decided_on) = self.commit_move(&asked, Cause::Request, None, txn)?;

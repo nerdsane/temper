@@ -13,6 +13,8 @@ mod host_conformance;
 mod kernel_commit_core;
 #[path = "../../../scenarios/kernel/confirmed-outcomes/mod.rs"]
 mod kernel_confirmed_outcomes;
+#[path = "../../../scenarios/kernel/deploy-one-node/mod.rs"]
+mod kernel_deploy_one_node;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
@@ -55,6 +57,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(door_declared_destinations::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
         .chain(kernel_confirmed_outcomes::SCENARIOS)
+        .chain(kernel_deploy_one_node::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
