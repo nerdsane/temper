@@ -226,7 +226,7 @@ pub fn value_of(json: &Json, ty: &Type) -> Option<Value> {
     Some(match ty {
         Type::Bool => Value::Bool(json.as_bool()?),
         Type::Int => Value::Int(Int::from_i128(number(json)?)),
-        Type::Text => Value::Text(json.as_str()?.to_owned()),
+        Type::Text => Value::Text(json.as_str()?.to_owned().into()),
         Type::Time => Value::Time(Time(Int::from_i128(number(json)?))),
         Type::Milliseconds => Value::Milliseconds(Int::from_i128(number(json)?)),
         Type::Record(fields) => {
@@ -234,7 +234,7 @@ pub fn value_of(json: &Json, ty: &Type) -> Option<Value> {
             for (field, field_type) in fields {
                 made.insert(field.clone(), value_of(json.get(field.as_str())?, field_type)?);
             }
-            Value::Record(made)
+            Value::Record(made.into())
         }
         Type::List(item) => {
             let items: Option<Vec<Value>> = json.as_array()?.iter().map(|one| value_of(one, item)).collect();
@@ -253,7 +253,7 @@ pub fn value_of(json: &Json, ty: &Type) -> Option<Value> {
                 };
                 made.insert(value_of(one, key)?, value_of(two, held)?);
             }
-            Value::Map(made)
+            Value::Map(made.into())
         }
         Type::Sum(variants) => {
             let (variant, payload) = tag(json)?;
@@ -345,8 +345,8 @@ fn rows_of_the_step(
         if let Some(Value::Map(held)) = actor.tables_for_group(app, record).get(record) {
             for (id, row) in held {
                 if let (Value::Id { id, .. }, Value::Record(fields)) = (id, row) {
-                    let mut fields = fields.clone();
-                    fields.retain(|field, _| compared.contains_key(field));
+                    let held_here = fields.iter().filter(|(field, _)| compared.contains_key(*field));
+                    let fields = held_here.map(|(field, value)| (field.clone(), value.clone())).collect();
                     rows.insert(id.clone(), fields);
                 }
             }
@@ -361,7 +361,7 @@ fn rows_in_quint(
     var: &str,
     compared: &BTreeMap<Name, Type>,
 ) -> Option<BTreeMap<OpaqueId, BTreeMap<Name, Value>>> {
-    let row_type = Type::Record(compared.clone());
+    let row_type = Type::Record(compared.clone().into());
     let mut rows = BTreeMap::new();
     for pair in state.get(var)?.get("#map")?.as_array()? {
         let [key, row] = pair.as_array()? else {
@@ -370,7 +370,7 @@ fn rows_in_quint(
         let Value::Record(fields) = value_of(row, &row_type)? else {
             return None;
         };
-        rows.insert(opaque_id(key)?, fields);
+        rows.insert(opaque_id(key)?, fields.into_entries().into_iter().collect());
     }
     Some(rows)
 }
