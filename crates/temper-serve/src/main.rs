@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use temper_api::http::{Framing, frame, framed};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, Turn};
 use temper_host::Hosted;
+use temper_host::door::{AtTheDoor, at_the_door};
 use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::encoding::from_ir_bytes;
@@ -259,6 +260,18 @@ impl Shell {
         Nonce(bytes)
     }
 
+    /// One ask of an actor, through this node's door: on an actor with no files, what leaves nothing gets its answer
+    /// with no claim, and a listing that failed is no answer, so nothing is said to be absent (S-CLUSTER-02).
+    fn ask(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
+        let listed = self.node.has_files(actor);
+        match at_the_door::<PlatformMachine>(self.node.given(), mint_running(actor), listed, body, now_ms) {
+            AtTheDoor::ToTheActor => reply_of(self.node.ask(actor, body)),
+            AtTheDoor::Answered(reply) => Some(reply),
+            AtTheDoor::ListingFailed | AtTheDoor::Unreadable(_) => None,
+        }
+    }
+
     /// What this request comes to.
     fn answer(&self, request: &ApiRequest) -> ApiAnswer {
         let mut turn = self
@@ -268,7 +281,7 @@ impl Shell {
             match turn {
                 Turn::Done(answer) => return answer,
                 Turn::Ask(asking) => {
-                    let reply = reply_of(self.node.ask(&asking.actor, &asking.body));
+                    let reply = self.ask(&asking.actor, &asking.body);
                     if is_of_a_move(&asking.body) {
                         tell_a_moves_end(&asking.actor, reply.as_deref());
                     }
@@ -332,7 +345,7 @@ fn first_start(shell: &Shell, config: &OperatorConfig) {
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
         if let Some(ask) = starts.next_ask(now_ms) {
             waited = false;
-            let reply = reply_of(shell.node.ask(CLUSTER_LOG, &ask));
+            let reply = shell.ask(CLUSTER_LOG, &ask);
             starts.heard(reply.as_deref(), Node::<Hosted<PlatformMachine>>::now_ms());
         } else if waited {
             break;
