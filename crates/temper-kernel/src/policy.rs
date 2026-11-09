@@ -177,7 +177,7 @@ impl PolicyRequest {
         Self {
             principal: authority.principal(&one.principal),
             acting_for: acting_for(&one.principal),
-            cause: Cause::Request,
+            cause: one.cause,
             now: one.now.clone(),
             action: ActionRef(one.action.clone()),
             resource: RequestResource {
