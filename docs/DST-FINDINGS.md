@@ -245,6 +245,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-api/src/lib.rs` and `crates/temper-kernel/src/commit.rs`.
 - **Fixed:** open. Which of the route and the machine reads it is more than a small change, so it's reported here and not fixed.
 
+## 47. A create-app's first answer and its repeat differed
+
+- **Scenario:** `one_request_delivered_twice_is_one_move` seeds 0, 1 and 2, with `marks_say_who_makes_an_app` and the rest of `scenarios/read/first-path` answering 503 on the same seeds.
+- **Found at:** 266147ac on the branch `work/grants-and-owners-red`, a commit that did not reach main. The seeds may have moved since.
+- **Wrong:** a repeat of a create-app read what it made from the commit, and had been told to say where the app's actors are. Its first delivery wrote its answer by hand and left that out, so the two answers differed, and the route that tells a new app's control actor its first owner had no name to send to.
+- **Where:** our code.
+- **Fixed:** c900235f, on that branch: the first answer says it too.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
