@@ -283,3 +283,148 @@ This table is kept by hand from the runs. No gate reads it.
 | bucket requests cross a cut | `temper-sim` | caught by `a_decision_names_the_positions_it_read` 6/6, `a_deleted_app_is_gone_for_good` 6/6 |  |
 | a full disk refuses nothing of plain files after boot | `temper-sim` | **passed**, 6 seeds | Only the count a scenario reads goes up, on a disk that really refused. Nothing the code does changes. |
 | plain files ignore a full disk | `temper-sim` | not tried before | closed, caught by `full_disk_stays_full_through_a_restart` 6/6, `platform_names_stay_out_of_tenant_reach` 6/6 |
+
+## Load
+
+Sesh, 9 November: an audit saw only 1 to 29 answered requests per run under faults in commit-core, with logs of 1 to 18 rows, and FoundationDB's simulator runs real workloads through faults.
+
+### Before
+
+What each group of scenarios asked of the system under faults, on main at b05400d8, with S-COMMIT-03 in. Counted inside `Sim` by a patch that never landed, on 8 seeds of every scenario, for every `Sim` under faults that took more than 200 scheduled steps. Each cell is median / most, per `Sim` run. CPU is per scenario and seed, at the gate's opt-level 3, on a busy machine. The whole suite cost 62.5 CPU-seconds per seed.
+
+"Answered" counts calls a caller heard a reply to. "Commits" counts runs whose transaction went in, and a repeat answered from its receipt is one. "Longest log" is the most rows one actor's log held on any view. "Killed in recovery" counts nodes that died in their own recovery, as the harness saw it. "Timers run" counts runs of a timer begun.
+
+| Group | Runs | Answered | Commits | Longest log | Killed in recovery | Timers run | Sim. seconds | Steps | CPU s per seed |
+|---|---|---|---|---|---|---|---|---|---|
+| door/declared-destinations | 48 | 19 / 32 | 25.5 / 43 | 2 / 2 | 2.5 / 22 | 0 / 0 | 153 / 626 | 1543 / 4954 | 0.12 / 0.30 |
+| host/conformance | 80 | 12 / 100 | 37.5 / 160 | 20 / 62 | 6 / 64 | 0 / 33 | 121 / 1319 | 1645 / 10671 | 0.06 / 0.70 |
+| kernel/app-input | 8 | 61 / 72 | 71.5 / 105 | 32.5 / 43 | 11.5 / 18 | 0 / 0 | 218 / 403 | 4271 / 4397 | 2.17 / 2.53 |
+| kernel/commit-core | 64 | 28 / 89 | 55 / 122 | 7 / 20 | 15 / 26 | 0 / 13 | 247 / 603 | 3456 / 3840 | 0.20 / 0.28 |
+| kernel/confirmed-outcomes | 96 | 96 / 181 | 138 / 188 | 7 / 22 | 5.5 / 17 | 0 / 0 | 103 / 768 | 2734 / 5473 | 0.14 / 1.43 |
+| kernel/idempotent-retries | 80 | 50.5 / 155 | 81 / 187 | 21 / 88 | 11.5 / 21 | 0 / 17 | 248 / 2678957 | 3547.5 / 5414 | 0.25 / 0.91 |
+| kernel/timers | 40 | 23 / 130 | 36 / 181 | 9.5 / 24 | 1 / 12 | 5 / 25 | 2050 / 3089 | 8694.5 / 23222 | 0.21 / 0.56 |
+| sim/foundation | 1355 | 23 / 234 | 51 / 235 | 16 / 106 | 3 / 31 | 0 / 15 | 58 / 545 | 1710 / 3630 | 1.26 / 15.54 |
+| sim/trace_check | 72 | 8 / 21 | 31 / 51 | 12 / 19 | 13 / 22 | 4 / 9 | 165 / 324 | 2747 / 2886 | 0.14 / 1.10 |
+| tenant/platform-logs-and-apps | 263 | 34 / 67 | 45 / 75 | 9 / 17 | 16 / 36 | 0 / 0 | 1489 / 3084 | 8421 / 8719 | 0.64 / 3.24 |
+
+Where the requests went, summed over the same runs. "Caller died" means the node the call came in by died first. "Never ran" and "Unknown" are what the runtime told the caller. "Steps with a node recovering" is the share of scheduled steps with any node on its way up or restoring an actor.
+
+| Group | Sent | Answered | Caller died | Never ran | Unknown | Handler failed | Still out | Steps per answer | Crashes per 1000 steps | Steps with a node recovering |
+|---|---|---|---|---|---|---|---|---|---|---|
+| door/declared-destinations | 1634 | 60% | 12% | 17% | 9% | 2% | 0% | 41 | 10.2 | 41% |
+| host/conformance | 15859 | 13% | 30% | 25% | 27% | 1% | 3% | 128 | 9.1 | 70% |
+| kernel/app-input | 2568 | 19% | 21% | 17% | 26% | 13% | 3% | 31 | 7.6 | 80% |
+| kernel/commit-core | 15094 | 13% | 30% | 28% | 26% | 0% | 3% | 100 | 11.0 | 79% |
+| kernel/confirmed-outcomes | 18666 | 45% | 21% | 15% | 19% | 0% | 0% | 94 | 7.0 | 53% |
+| kernel/idempotent-retries | 21442 | 20% | 25% | 22% | 30% | 1% | 2% | 82 | 8.7 | 74% |
+| kernel/timers | 2296 | 44% | 23% | 7% | 25% | 0% | 0% | 89 | 1.4 | 24% |
+| sim/foundation | 195857 | 28% | 19% | 22% | 22% | 2% | 8% | 133 | 7.5 | 69% |
+| sim/trace_check | 13930 | 5% | 33% | 27% | 28% | 3% | 5% | 127 | 11.1 | 83% |
+| tenant/platform-logs-and-apps | 22544 | 39% | 21% | 19% | 20% | 1% | 0% | 64 | 9.5 | 32% |
+
+### What stops the load
+
+Measured with one experiment, a scratch scenario of 16 clients over 16 of commit-core's orders, on 12 seeds, changing one thing at a time. Each number is the median answered per run. The patch is on the local branch `scratch/load-measure`, at 94236ab3 and so before S-COMMIT-03, and it never landed.
+
+| Tried | Answered per run | What it says |
+|---|---|---|
+| 3,000 steps as they are | 6.5 | |
+| Clients that give up when an attempt fails | 5.5 | Retries alone buy almost nothing |
+| 6,000, 12,000, 24,000 steps | 13, 26, 42.5 | Steps scale it, at about 1 answer per 500 steps |
+| No faults at all, 3,000 and 12,000 steps | 144.5, 646.5 | The faults' density costs a factor of 22 |
+| No faults, Request move at 400, 1,000, 2,500 of 10,000 (8 orders, 12,000 steps) | 678.5, 704, 708.5 | The Request move is no limit: an answer takes 17 transitions at best |
+| Advance move at 800, not 200, with one draw for a fault in 8 (8 orders, 12,000 steps) | 157.5, not 330.5 | More time per step hurts: leases expire under the queue |
+| 8, 16, 32 orders, one draw in 4 (8 clients, 12,000 steps) | 183.5, 140.5, 112.5 | More records hurts: more restores |
+| 8 or 32 clients over 16 orders, one draw in 4 (12,000 steps) | 140.5, 107 | More clients hurts: more is out when a node dies |
+
+Spacing the draws for a fault, at 6,000 steps, with one draw for each 1, 2, 4, 8 and 16 transitions:
+
+| Which draws are spaced | 1 in 1 | 1 in 2 | 1 in 4 | 1 in 8 | 1 in 16 |
+|---|---|---|---|---|---|
+| Only the usual draw | 13 | 20.5 | 20.5 | 28.5 | 25.5 |
+| Only the draw that goes for a recovering node | 13 | | | 36.5 | 48 |
+| Both | 13 | 30 | 58 | 98 | 168 |
+
+So the limit was none of too few steps, callers dying with their node, no retries, too few records or too few clients. Each of those matters only once a request can finish between two faults, and it could not:
+
+- A request needs at least 17 transitions and usually far more, and a node died about every 90.
+- A recovering node draws for a fault on top of the usual draw, at about 24 in 100 per transition (`FaultKind::weight_in_recovery`), written for a recovery that "takes few transitions". A node counts as recovering while any actor on it is restoring, so under load that is nearly always: 88% of steps in the first row, against 3% to 32% with no faults. So under load, faults drawn at recovery's rate apply nearly all the time. Spare the recovering node (`Plant::OwnRecoverySpared`) and the same heavy scenario answers 930 per run, and kills almost none in recovery.
+- A crash then takes every actor on the node, each needs a new claim and restore, and those keep the nodes recovering. The run stays in that loop.
+
+### What changed
+
+- **A workload driver**, `temper_sim::clients`: many clients over many records, each asking one thing at a time through the real path, on whichever node the seed picks, and asking again under the same key when an attempt fails, when its node dies, or when it has waited too long. It is generic over an app's moves (`Asks`).
+- **`Options::work_between_faults`**: how many ordinary moves come between two draws for a fault. Every fault kind and weight stays, recovery's draw included, with both draws spaced alike. It is 0 by default. All 99 scenarios on 3 seeds gave the same trace with it and without (297 of 297), so the default schedule did not change.
+- **`Sim::faults_end` and `Sim::clocks_agree`**: the draws stop, the clocks come back, and the schedule goes on, so a last look goes through the same path with nothing hurried.
+
+Spacing the draws does lower the rate per transition, and the heavy scenarios accept that, as Sesh allowed: more work between faults, never a kind turned off or a weight changed. A heavy run has about 2.5 times the harm of a commit-core run in a run about 7 times as long, so harm per 1,000 steps falls from about 42 to about 15, and nodes killed in recovery per 1,000 steps fall from about 4.3 to about 0.9. Each run's total is still higher than before, and the floors hold it there.
+
+### After
+
+The two heavy scenarios, `answers_hold_under_heavy_load` over commit-core's orders and `timers_fire_once_under_heavy_load` over the timers' tickets: 16 clients, every default fault, one draw for a fault in 8 transitions, 24,000 steps under faults, then a last look with the faults over. Rows per run are per `Sim`, from 200 seeds of each at 7dc108d5, with what a look showed printed by a patch that never landed. Commits, timers run, simulated seconds and steps come from the same patch as the table above, and cover the whole `Sim`, last look included. CPU is from 200 seeds with no patch, at 4f3e7e1e. Each cell is median, with the lowest and highest in brackets where they matter. The "before" columns are the groups' rows above.
+
+| Per run | commit-core before | `answers_hold_under_heavy_load` | timers before | `timers_fire_once_under_heavy_load` |
+|---|---|---|---|---|
+| Answered under faults | 28 (most 89) | 346 (198 to 750) | 23 (most 130) | 487 (298 to 869) |
+| Killed in recovery | 15 (most 26) | 22 (11 to 42) | 1 (most 12) | 21 (9 to 40) |
+| Harm from any fault | 144 (most 240) | 369 (173 to 658) | 21.5 (most 64) | 361 (164 to 562) |
+| Harm to a node in its own recovery |  | 271 (128 to 477) |  | 226 (109 to 448) |
+| Commits | 55 (most 122) | 755 (481 to 1,230) | 36 (most 181) | 1,268 (783 to 1,684) |
+| Rows in real logs |  | 304 (176 to 630) |  | 360 (216 to 674) |
+| Longest real log | 7 (most 20), of any view | 26 (8 to 55) | 9.5 (most 24), of any view | 19 (5 to 61) |
+| Timers run | 0 (most 13) | 0 | 5 (most 25) | 130 (75 to 189) |
+| Armings fired, in real logs |  | 0 |  | 70 (47 to 110) |
+| Armings given up on, in real logs |  | 0 |  | 5 (1 to 10) |
+| Armings ended with nothing asking, in real logs |  | 0 |  | 14 (5 to 38) |
+| Restores holding a receipt |  | 175 (117 to 224) |  | 284 (227 to 384) |
+| Repeats told their first receipt |  | 210 (148 to 302) |  | 136 (92 to 210) |
+| Simulated seconds | 247 | 720 | 2,050 | 1,846 |
+| Steps | 3,456 | 26,630 | 8,695 | 38,539 |
+| CPU-seconds per seed | 0.20 (most 0.28) | 3.38 (p90 4.31, most 8.99) | 0.21 (most 0.56) | 5.00 (p90 6.84, most 13.48) |
+
+A seed takes one run, and takes another only if that run is under a floor, so the most is what a second or third run costs: 11 of 200 seeds of the first took more than one, and 17 of 200 of the second. Together they add about 8 CPU-seconds per seed to the suite's 62.5. The timers' before spends its simulated time waiting with no asks, and its seconds include that.
+
+### What the scenarios read
+
+A view is a node's database as it stands, and it can hold a tail no one was told of, which is then lost with its node. So in both scenarios a view only ever breaks a rule that holds of any log: a key in it twice, a fire before its time or twice, a row out of place, a commit not naming its next due time, or a receipt its epoch owes that isn't there. A view never says that something happened.
+
+What a run did, and what must hold at its end, comes from each actor's real log: when the clients have stopped, each actor is asked by a move no app declares. It is refused and writes nothing, and its reply passes the same check as any other. What that move read, once a check that found its holder still the owner has let it go, is that actor's real log, and every receipt must be in it. The counts of fires and give-ups the floors stand on are read from those logs.
+
+When the faults end the clocks come back to agreeing. A skew is the machine's and no fault's end ends it, so a skew wider than a lease of 3 seconds went on stopping nodes through the last look.
+
+### The floor
+
+Each heavy scenario's `enough` runs seeds until they have shown what it looks for, at least one and at most three, and fails on an assertion if the count per run is under its floor. They sit a little under what the worst three seeds in a row reach, so a seed that falls short takes another, and a fall that lasts fails.
+
+| Per run | `answers_hold_under_heavy_load` | `timers_fire_once_under_heavy_load` |
+|---|---|---|
+| Answered under faults | 190 | 280 |
+| A caller told of a commit | 170 | 150 |
+| Killed in recovery | 11 | 9 |
+| Repeats told their first receipt | 145 | |
+| Restores holding a receipt | 115 | |
+| Armings fired, in the real logs | | 47 |
+| Armings given up on, in the real logs | | 1 |
+| Armings ended with nothing asking, in the real logs | | 4 |
+| Runs in which a host's chosen delivery ran | | 1 |
+
+### Wrong changes these scenarios must fail on
+
+`timers_fire_once_under_heavy_load` passed 12 seeds with a fire's checks, the give-up record and the wake's way out together, since it asked and read in ways that hid all three. A client's ask woke what the wake's way should have, no delivery was ever early or spent, and no ticket ever ran out of retries. So it now has doomed tickets whose every delivery fails, a host that chooses deliveries between rounds as `a_delivery_fires_only_a_live_due_arming` does, 20 minutes with nothing asking, and real logs in which nothing may be newer than the asking.
+
+Each row is one wrong change in a scratch tree. "Before" is the scenario as it first landed. "Now" is the scenario as it stands, on 12 seeds, for the first five rows. The rest ran on 8 seeds, against the scenarios as they first landed, whose checks of them have not changed. A number under 12 means the rest of those seeds passed, and a gate of 200 seeds is red on any one that fails.
+
+| Wrong change | Code | Before | Now |
+|---|---|---|---|
+| A fire's checks out: a delivery fires what it is given, live or not, due or not | `temper-kernel/commit.rs` | **passed**, 12 seeds | caught, 10/12: a fire before its arming's due time, or one naming no arming |
+| The give-up record out: a timer out of retries is dropped with nothing written | `vendor/temperd/crates/execution/src/run.rs` | **passed**, 12 seeds | caught, 12/12: its real log leaves the arming live |
+| The wake's way out: a wake for an actor another node owns goes nowhere | `vendor/temperd/crates/messaging/src/router.rs` | **passed**, 12 seeds | caught, 12/12: a fire that came only once a look asked |
+| Only the due check out | `temper-kernel/commit.rs` | **passed**, 8 seeds | caught, 7/12 |
+| Only the live check out | `temper-kernel/commit.rs` | **passed**, 8 seeds | caught, 10/12 |
+| A repeat runs again, with no dedup | `temper-kernel/commit.rs` | caught | caught by both, 8/8: a repeat refused against its own receipt |
+| A repeat is told it applied | `temper-kernel/commit.rs` | caught | caught by both, 8/8 |
+| A repeat is told another position | `temper-kernel/dedup.rs` | caught | caught by both, 8/8 |
+| A reply goes before its write is stored | `vendor/temperd/crates/ownership/src/actor.rs` | caught | caught by both, 8/8: the runtime's audit and the trace check |
+| No fault goes for a recovering node (`Plant::OwnRecoverySpared`) | scenario's options | caught | caught by both, 8/8: under the floor for nodes killed in recovery |
+| Faults off through recovery (`Plant::FaultsOffThroughRecovery`) | scenario's options | caught | caught by both, 8/8: the same floor |
+| Faults off once a node has died (`Plant::FaultsOffOnceANodeDied`) | scenario's options | caught | caught by both, 8/8: the simulator's watch |
