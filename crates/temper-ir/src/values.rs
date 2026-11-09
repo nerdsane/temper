@@ -282,11 +282,29 @@ fn name_string(bytes: &[u8]) -> String
 /// An id no code reads into: it can be stored, compared for equality and sent, and nothing else. It is one
 /// typed value, parsed once where it enters v2 (S-IR-05): `OpaqueId::parse` and the decoder share one rule,
 /// `crate::ids::id_text`, and a child's id is built only by `OpaqueId::child`. It gives out no text but its
-/// `Display`, so no code can take one apart.
+/// `Display`, so no code can take one apart. Beside its text it holds where its last child part stands, read once
+/// by `last_child_part` as it is made, which goes on no wire: all a request's id says of its parent is known by then.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct OpaqueId(Text);
+pub struct OpaqueId(Text, usize);
 
 /*~ } ~*/
+
+/// Where the last child part of an id's text stands: the `.` between a parent's id and a child's own part (S-COMMIT-04),
+/// read from the right, so a root's id may hold one and an own part may not. An id with none says its length, where no
+/// part can stand, and in no more room than that, since every value and expression can hold an id.
+fn last_child_part(text: &[u8]) -> usize {
+    let mut at = text.len();
+    while at > 0
+    //@ invariant at <= text@.len(),
+    //@ decreases at,
+    {
+        at = at.saturating_sub(1);
+        if matches!(text.get(at), Some(b'.')) {
+            return at;
+        }
+    }
+    text.len()
+}
 
 impl OpaqueId {
     //@ pub closed spec fn view(&self) -> Seq<u8> { self.0@ }
@@ -315,7 +333,7 @@ impl OpaqueId {
             done = done.saturating_add(1);
         }
         //@ assert(utf8@ =~= text@);
-        let found = Self(Text { utf8: Arc::new(utf8) });
+        let found = Self(Text { utf8: Arc::new(utf8) }, last_child_part(text));
         //@ assert(found@ == text@);
         Ok(found)
     }
@@ -341,7 +359,8 @@ impl Canonical for OpaqueId {
         if !id_text(bytes.as_slice()) {
             return Err(InputError::Malformed { reading: "an id" });
         }
-        let found = Self(Text { utf8: Arc::new(bytes) });
+        let part = last_child_part(bytes.as_slice());
+        let found = Self(Text { utf8: Arc::new(bytes) }, part);
         //@ assert(found@ == bytes@);
         Ok((found, next))
     }
@@ -579,20 +598,24 @@ impl OpaqueId {
         let mut text = String::from(parent.0.as_str());
         text.push(CHILD_PART);
         text.push_str(own);
-        Self(Text::from(text))
+        Self::new(text)
     }
 
     /// The id of the parent this child's id names, read from the right, so a root's id may hold what stands between
     /// the parts and an own part may not. An id with no parts names none.
     pub fn parent_of_child(&self) -> Option<Self> {
-        let at = self.0.as_str().rfind(CHILD_PART)?;
-        self.0.as_str().get(..at).map(|parent| Self(Text::from(parent)))
+        if self.1 >= self.0.utf8.len() {
+            return None;
+        }
+        let parent = self.0.as_str().get(..self.1)?;
+        Some(Self::new(String::from(parent)))
     }
 
     /// An id with no rule read, for a scenario's own fixed ids. `checks/48-typed-ids` refuses it in kernel code,
     /// where an id comes through `parse` or the decoder, and an invalid one built here gets no bytes.
     pub fn new(id: String) -> Self {
-        Self(Text::from(id))
+        let part = last_child_part(id.as_bytes());
+        Self(Text::from(id), part)
     }
 
     /// Its text, for what a scenario says about it. `checks/48-typed-ids` refuses it in kernel code.
@@ -615,9 +638,7 @@ impl OpaqueId {
                 reading: "a child's id",
             });
         }
-        Ok(Self(Text {
-            utf8: Arc::new(whole.into_bytes()),
-        }))
+        Ok(Self::new(whole))
     }
 
     /// How many bytes it holds, which is what copying it costs.
