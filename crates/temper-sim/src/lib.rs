@@ -61,7 +61,7 @@ pub use watch::{
 /// A frame held back waits at least this long.
 const DELAYED_MS: u64 = 200;
 /// How far a skew puts one wall clock from the others, either way.
-const WIDEST_SKEW_MS: u64 = 4_000;
+pub const WIDEST_SKEW_MS: u64 = 4_000;
 /// A scripted drive that takes more steps than this has wedged.
 const DRIVE_STEPS: usize = 20_000;
 /// A fault's weight counts against this, per transition.

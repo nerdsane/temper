@@ -23,3 +23,5 @@ S-WORK-02 The check holds the proof, the model and the real machine under a host
 S-WORK-03 armings_end_under_every_fault is left out: it reads a log from the longest view any node held, a lost branch included (scenarios/kernel/timers/RED.md). Until it is back no scenario holds timers through a version roll under every fault, and quarantine's exception has nothing to read until S-EVOLVE-15 lands.
 S-VERIFY-02 Only the control actor's half is on main. No node reads the pointer, so a deploy changes no move: what serves it is in docs/NOT-WIRED.md, with the scenarios that hold it.
 S-EVOLVE-03 Only the control actor's half is on main. No node adopts a deploy, so none is answered, and nothing converts a record: what does is in docs/NOT-WIRED.md, with the scenarios that hold it.
+S-WORK-02 The check holds the proof, the model and the real machine under a host's own deliveries, but a fire's follow-on messages going from the fold wait on S-WORK-05.
+S-WORK-03 Quarantine's exception has nothing to read until S-EVOLVE-15 lands.

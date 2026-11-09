@@ -4,7 +4,9 @@
 //!
 //! A timer fails every run until its retries run out. Once it has given up, a machine reading its own
 //! rows must be able to find that it did. The machine wrote nothing of its own here, so a row that names
-//! the timer, by its key or its value and under any prefix, is the record.
+//! the timer, by its key or its value and under any prefix, is the record. The request that sets the timer goes
+//! again if it is not answered: a node's read of the owner record can outlast its deadline with no fault at all,
+//! and a caller that asked for no wait then hears that no handler ran.
 use crate::Ending;
 use crate::sample::Sample;
 use crate::workload::{ending, run_seed};
@@ -34,6 +36,9 @@ impl Scenario for GiveUp {
     }
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         self.answered |= matches!(event, Event::Answered { .. });
+        if matches!(event, Event::NotAnswered { .. }) {
+            self.asked = false;
+        }
         Ok(())
     }
     fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
