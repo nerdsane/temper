@@ -55,16 +55,16 @@ const FIRST_RATE: u64 = 8;
 /// #122's canary, for actors in memory.
 const LOADED_P50_MS: u64 = 5_000;
 const LOADED_P90_MS: u64 = 9_000;
-/// Each of these is the first measurement, a little rounded up, on seed `SEED`.
+/// Each of these is set from a first measurement on seed `SEED`, a little rounded up.
 const LOADED_MOST_MS: u64 = 5_000;
 const UNLOADED_P50_MS: u64 = 20_000;
 const UNLOADED_P90_MS: u64 = 45_000;
 const UNLOADED_MOST_MS: u64 = 60_000;
-const BACKLOG_P50_MS: u64 = 36_000_000;
-const BACKLOG_P90_MS: u64 = 36_000_000;
-const BACKLOG_MOST_MS: u64 = 36_000_000;
-const MOVES_P99_MS: u64 = 3_600_000;
-const MOVES_MOST_MS: u64 = 3_600_000;
+const BACKLOG_P50_MS: u64 = 1_000_000;
+const BACKLOG_P90_MS: u64 = 1_500_000;
+const BACKLOG_MOST_MS: u64 = 2_000_000;
+const MOVES_P99_MS: u64 = 5_000;
+const MOVES_MOST_MS: u64 = 10_000;
 
 // ---- The fixture ----
 
