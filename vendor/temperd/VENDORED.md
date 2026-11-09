@@ -60,6 +60,18 @@ Bugs fixed that this tree lacked: S3's 409 and a due timer starved by a queue th
 
 `temper-host` calls `Ctx::send` with `.ok()`. A machine's `Txn::send` can't fail, and `StartTxn::send` keeps a start from ever coming there, so nothing is lost by it, and carrying the `Result` up would change the kernel's seam for a failure that can't happen.
 
+### What changed in upstream's own files here, for temperd's author
+
+Each is in the merges' commits or the ones right after them, and none changes what a test asserts:
+
+- `crates/temperd`, `crates/testing` and the runtime's new tests give an actor a `Given` of `()`, and `Ctx::handler` and `Ctx::hook` an epoch, which this tree's `Actor` and `Ctx` take.
+- `crates/messaging/src/core/tests.rs`: upstream's wake tests sent one frame twice and named an entry of no actor. Here a frame runs once and a wake's entry must name its actor, so each frame gets its own sequence and each entry names its actor, by `actor_segment`.
+- `NEVER_TAKEN`, an exact list in each storm: four probes are now taken, so they leave their lists. `crates/testing/tests/storm.rs`: "timers: a rollback deleted the entry it took". `crates/testing/tests/release_storm.rs`: "timers: a wake came before the node had a lease". `crates/dst/tests/wakes_storm.rs`: "messaging: pick chose this node" and "timers: a scanner lost its record".
+- `crates/runtime/tests/messaging.rs`: `a_wake_crosses_the_network_to_the_node_the_record_names` waits on `fired(9)`, what the test actor's one `on_timer` here counts. The merge left the actor with two `on_timer`s, and this tree's counts a fire apart from a handler's start.
+- `crates/dst/src/timers_audit.rs`: `local_value` and `local_timers` give a store's `Failure` as a `String`, as they did, now that this tree's store says its failure by a type.
+- `scripts/check_fast.py` builds `node_start` in the timed lane, as `scripts/run_tests.py` runs it.
+- `rustfmt.toml` here is this tree's, which the 3-way had taken for a file upstream deleted.
+
 ## Patches
 
 Each is one commit on this repo's history, small enough to offer back.
