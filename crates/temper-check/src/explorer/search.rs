@@ -1362,7 +1362,11 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 if let Some(next) = next {
                     self.generated = self.generated.saturating_add(1);
                     // Past the actions, so it marks none: a move refused and journaled enabled nothing.
-                    let action = if refused_action { usize::MAX } else { self.step.action_of(one_move) };
+                    let action = if refused_action {
+                        usize::MAX
+                    } else {
+                        self.step.action_of(one_move)
+                    };
                     if let Some(enabled) = self.enabled.get_mut(action) {
                         *enabled = true;
                     }
