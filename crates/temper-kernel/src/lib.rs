@@ -22,6 +22,7 @@ pub mod effects;
 pub mod journal;
 pub mod keys;
 pub mod log;
+pub mod module_call;
 pub mod outcome;
 pub mod outside;
 pub mod platform;
