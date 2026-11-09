@@ -57,7 +57,10 @@ FIRST_RUN_PORT=$((40000 + RANDOM % 20000)) tools/first-run/wasm.sh "$work/run" "
 ended=$?
 [ "$ended" = 0 ] || wrong "the run ended $ended"
 grep -q '^admission: admitted ' "$work/printed" || wrong "admission did not admit the sample module's bundle"
-grep -q "^review-answer doubles .*stand-in-reviewer-1.* pass$" "$work/printed" || wrong "the verdict does not name its stand-in reviewer"
+# A reviewer's version is its own text, so the verdict holds it in hex.
+reviewer=$(printf %s stand-in-reviewer-1 | od -An -tx1 | tr -d ' \n')
+grep -q "^review-answer doubles [0-9a-f]\{64\} $reviewer[0-9a-f]* pass$" "$work/printed" ||
+    wrong "the verdict does not name its stand-in reviewer"
 grep -q '^module doubles [0-9a-f]\{64\}$' "$work/printed" || wrong "the verdict names no artefact of the module"
 grep -q '^reached Answered: .*"answer":42' "$work/printed" || wrong "the module's answer was not its record's next move"
 
