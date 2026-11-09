@@ -1124,6 +1124,9 @@ fn real_path(source: &Source) -> Vec<String> {
             ));
         }
     }
+    if of_txn().count() != TXN_FNS.len() {
+        broken.push(format!("{TXN} has {} fns of its own, and {TXN_FNS:?} are the only ones", of_txn().count()));
+    }
     let of_seam: Vec<&Function> = functions.iter().filter(|function| function.header == SEAM_HEADER).collect();
     if of_seam.is_empty() {
         broken.push(format!("`impl {SEAM_HEADER}` is not here, so the seam can't be read"));
