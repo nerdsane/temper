@@ -108,3 +108,8 @@ These scenarios' own files changed for one reason: the IR's text and maps became
 
 scenario=a_configured_value_that_differs_is_reported_not_applied seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: recording the issuer was told Refused { reason: NoSuch, read: [] }
 scenario=no_later_start_adds_a_move seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=a drive was still going after 20000 steps
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=a_bad_row_fails_its_own_start seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 78: Open on t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row from node 1 was told Some(Refused { reason: NoKey, reflects: Reflects { actor: "t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row", position: None } })
+scenario=a_read_of_no_platform_log_claims_nothing seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 52: a first move on the cluster's log was told Refused { reason: NoSuch, read: [] }
