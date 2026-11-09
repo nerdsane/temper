@@ -509,6 +509,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-serve/src/main.rs`.
 - **Fixed:** in the push that adds this line. The nonce is a digest of `nonce`, the root key's file, the node's number, the boot's clock and a count, so it is also never the vault's draw from the same inputs. One node's clock set back to the same millisecond can still repeat one, as `docs/NOT-WIRED.md` says.
 
+## 86. A platform log took another body, or another caller, under a used key as a new move
+
+- **Scenario:** `a_platform_key_with_another_body_is_a_conflict` seed 0 and `a_platform_key_from_another_caller_is_a_conflict` seed 0, over the production API to a tenant's log. Its first user found it over real HTTP, `docs/used-as-a-user/units.md`.
+- **Found at:** 1afc3946, main with only those two scenarios added.
+- **Wrong:** on `POST /apps`, Ann's second body under her key `k-z` made a second app, and Cara's request under Ann's key `k-w` made one too, each answered 200, not `409 key_conflict`. The API keyed a platform log by the caller's key, path and body, so another body was another key. `PlatformMachine::handle` took a key found with another principal as new and committed a second row under it, and a platform commit kept no params digest, so nothing compared params. The log's fold keeps the last row of a key, so Ann's own repeat then found Cara's row and was refused `name_taken`.
+- **Where:** our code, `job_with` in `crates/temper-api/src/lib.rs` and `PlatformMachine::handle` in `crates/temper-kernel/src/platform.rs`.
+- **Fixed:** in the push that adds this line. The API keys a platform log by the caller's key alone, a platform commit keeps the digest of its input as its params digest, and a key found with another action, params digest or principal is `PlatformRefusal::KeyConflict`, `409 key_conflict`, and commits nothing. A caller the log would refuse as not allowed hears that instead, as under a key of its own, and a read is answered.
+
 # Part 2: bugs in the DST harness itself
 
 ## 73. The simulator's node asks its grants again only on a clock, where a real node asks on each control commit
