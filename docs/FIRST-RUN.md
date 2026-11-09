@@ -28,7 +28,7 @@ Each of these is real as far as it goes, and none is a stand-in. `docs/NOT-WIRED
 - **What a node finds as it runs.** It reads and decodes a bundle's verdicts from disk for each activation and each description, with nothing kept between them, and its turn at its apps' pointers runs on one thread on a clock of 50 ms, so a control actor that answers slowly holds up every app's turn on that node.
 - **Open files.** A node holds files open for each actor: under a shell's default of 1,024, `temper-v2-wt/temperd-tests`' run saw a real node's store fail at about 75 actors, and at the pin a message then went unanswered for 60 s, undiagnosed. No program of v2's may raise the limit, so `temper-serve` says at start what it has (`node: Max open files ...`), and `tools/first-run/run.sh` asks for all the shell allows. Nothing here ran near it: this run holds five actors.
 - **What an operator names.** Each app by its key prefix, bundle's hash and verdicts directory on the command line; the root key and the bucket's keys as files, with nothing rotating them. A request's nonce is a digest of the root key, the boot's clock and a count, not a random draw.
-- **The app.** No rule was proven. A bundle with a rule stops at the gate's rules step today.
+- **The app.** No rule was proven in this run. An app with rules and no modules is admitted now, with the vacuity and seed checks named as not run (decision 115): `docs/used-as-a-user/admit-with-rules.md` takes one to a real node by `tools/first-run/with-rules.sh`.
 
 ## A role on a real node
 
@@ -54,7 +54,7 @@ Run by `checks/44-serve-runs` on `workspace-temper-v2-5`, 9 November 2026, about
 | `checks/crates.txt` | `crate temper-serve kernel` becomes `crate temper-serve kernel runtime` | What runs a node depends on the pinned runtime |
 | `vendor/temperd/determinism/linter/src/structure.rs` | `("temper-serve", KERNEL)` becomes `("temper-serve", SERVE)`, a new row: `NoWorld(&[IO_FAILURE_KIND])`, `ListedReach(&[IO_CRATE, "temperd_runtime::node", "temperd_s3::PlainSettings"])` | `KERNEL` reaches neither the I/O crate, whose `arguments` `SERVE_MAY_NAME` already lets it name, nor the runtime. The row's world stays closed: threads, channels and the clock are in `temperd_runtime::node` |
 | `checks/admission-binary/structure.rs` | `SERVE_MAY_NAME` gains `"listen"` | Nothing it names takes a connection |
-| `checks/48-scope` | `door_uses` gains an arm for `crates/temper-serve/src/main.rs`: its import of `mint_running`, and a call of it | `NodeBundles::hold` takes a handle, the door is the only way to one, and a node's program has to hold a bundle before any actor runs. The name comes from the operator's command line, and no request or record picks it |
+| `checks/48-scope` | `door_uses` gains an arm for `crates/temper-serve/src/bin/temper-serve.rs`: its import of `mint_running`, and a call of it | `NodeBundles::hold` takes a handle, the door is the only way to one, and a node's program has to hold a bundle before any actor runs. The name comes from the operator's command line, and no request or record picks it |
 
 And one that is no line: `checks/44-serve-runs` runs the real program on a real bucket, and needs docker and the bucket's image, pinned by its digest, on whichever machine runs it. On the gate's `workspace-temper-v2`, docker 29.9.2-2 is there and that digest pulls, and `checks/61-no-unrun-code` runs it side by side with the rest. It exits 2 where it can't run.
 

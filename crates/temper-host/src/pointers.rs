@@ -31,12 +31,7 @@ use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, positi
 use temper_kernel::scope::RunningScope;
 use temper_kernel::{MachineError, NodeRow, Row};
 
-/// How long a node waits to ask for a pointer again, when asking failed.
-const ASK_AGAIN_MS: u64 = 1_000;
-/// How long a node waits for a reply to its asking before it asks again. A late reply still counts.
-const ASK_LASTS_MS: u64 = 30_000;
-/// How long a background pass waits after a deploy, so the deploy's own answer goes first.
-const PASS_AFTER_MS: u64 = 30_000;
+use temper_ir::limits::{CONVERSION_PASS_AFTER, POINTER_ASK_AGAIN, POINTER_ASK_LASTS};
 
 /// How a row of each kind starts its key.
 const fn kind_of(row: NodeRow) -> &'static str {
@@ -246,7 +241,7 @@ impl Pointers {
                         on.pass_of = Some(deploy);
                         on.pass = Some(Pass {
                             deploy,
-                            due_ms: facts.now_ms().saturating_add(PASS_AFTER_MS),
+                            due_ms: facts.now_ms().saturating_add(CONVERSION_PASS_AFTER.value().0),
                             left: None,
                             asking_since_ms: None,
                         });
@@ -277,7 +272,7 @@ impl Pointers {
                 on.asking_since_ms = None;
                 let read = reply.map(ControlReply::from_bytes).transpose()?;
                 let (Some(body), Some(ControlReply::Pointer { position, .. })) = (reply, read) else {
-                    on.ask_again_ms = facts.now_ms().saturating_add(ASK_AGAIN_MS);
+                    on.ask_again_ms = facts.now_ms().saturating_add(POINTER_ASK_AGAIN.value().0);
                     return Ok(());
                 };
                 on.adopt(&app, body, position, board, work);
@@ -362,7 +357,7 @@ impl OnNode {
         let behind = self.wants > self.adopted;
         let asked_lately = self
             .asking_since_ms
-            .is_some_and(|since| now_ms < since.saturating_add(ASK_LASTS_MS));
+            .is_some_and(|since| now_ms < since.saturating_add(POINTER_ASK_LASTS.value().0));
         if !behind || asked_lately || now_ms < self.ask_again_ms {
             return;
         }
@@ -412,7 +407,7 @@ impl OnNode {
         let now_ms = facts.now_ms();
         let asked_lately = pass
             .asking_since_ms
-            .is_some_and(|since| now_ms < since.saturating_add(ASK_LASTS_MS));
+            .is_some_and(|since| now_ms < since.saturating_add(POINTER_ASK_LASTS.value().0));
         if asked_lately || now_ms < pass.due_ms || self.adopted.is_none_or(|adopted| adopted < pass.deploy) {
             return Ok(());
         }
