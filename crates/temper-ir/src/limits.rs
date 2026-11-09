@@ -240,7 +240,7 @@ pub const MODULE_CALL_TABLE_CEILING: Limit<Count> = Limit::new(
 
 /// The most bytes one debug message may hold, checked before any byte is copied (S-MODULE-09).
 pub const MODULE_DEBUG_MESSAGE_BYTES: Limit<Bytes> = Limit::new(
-    "bytes of one debug message",
+    "bytes of a single message to the debug function",
     Bytes(4_096),
     Reason::Spec("S-MODULE-09: a per-message byte cap checked before any byte is copied"),
 );

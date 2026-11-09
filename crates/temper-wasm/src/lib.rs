@@ -75,8 +75,12 @@ impl DebugMessages {
         let length = u64::try_from(length).unwrap_or(u64::MAX);
         let count = u64::try_from(self.kept.len()).unwrap_or(u64::MAX);
         let fits = MODULE_DEBUG_MESSAGE_BYTES.within(Bytes(length)).is_ok()
-            && MODULE_DEBUG_BYTES_PER_CALL.within(Bytes(self.kept_bytes.saturating_add(length))).is_ok()
-            && MODULE_DEBUG_MESSAGES_PER_CALL.within(Count(count.saturating_add(1))).is_ok();
+            && MODULE_DEBUG_BYTES_PER_CALL
+                .within(Bytes(self.kept_bytes.saturating_add(length)))
+                .is_ok()
+            && MODULE_DEBUG_MESSAGES_PER_CALL
+                .within(Count(count.saturating_add(1)))
+                .is_ok();
         if !fits {
             self.refused = self.refused.saturating_add(1);
         }
@@ -113,34 +117,41 @@ pub struct CallReport {
 /// What one call may hold, summed over every memory and table of its component, so several small ones can't add up to
 /// more than its limit. Reaching it ends the call, where the engine's own limits only have `memory.grow` answer -1.
 struct Held {
-    memory_limit: u64,
-    memory: u64,
-    table_elements: u64,
+    memory_allowed: Bytes,
+    memory: Bytes,
+    table_elements: Count,
     over: bool,
 }
 
-impl Held {
-    fn grow(held: &mut u64, grown: usize, limit: u64, over: &mut bool) -> wasmtime::Result<bool> {
-        let after = held.saturating_add(u64::try_from(grown).unwrap_or(u64::MAX));
-        if after > limit {
-            *over = true;
-            return Err(wasmtime::Error::msg("this call's limit"));
-        }
-        *held = after;
-        Ok(true)
-    }
+/// What one growth comes to, in whatever its amount counts.
+fn after_growing(held: u64, current: usize, desired: usize) -> u64 {
+    let grown = desired.saturating_sub(current);
+    held.saturating_add(u64::try_from(grown).unwrap_or(u64::MAX))
+}
+
+/// An error that ends the call, for a limit it reached.
+fn past_its_limit(over: &mut bool) -> wasmtime::Result<bool> {
+    *over = true;
+    Err(wasmtime::Error::msg("this call's limit"))
 }
 
 impl ResourceLimiter for Held {
     fn memory_growing(&mut self, current: usize, desired: usize, _: Option<usize>) -> wasmtime::Result<bool> {
-        let grown = desired.saturating_sub(current);
-        Self::grow(&mut self.memory, grown, self.memory_limit, &mut self.over)
+        let after = Bytes(after_growing(self.memory.0, current, desired));
+        if after > self.memory_allowed {
+            return past_its_limit(&mut self.over);
+        }
+        self.memory = after;
+        Ok(true)
     }
 
     fn table_growing(&mut self, current: usize, desired: usize, _: Option<usize>) -> wasmtime::Result<bool> {
-        let grown = desired.saturating_sub(current);
-        let Count(limit) = MODULE_CALL_TABLE_CEILING.value();
-        Self::grow(&mut self.table_elements, grown, limit, &mut self.over)
+        let after = Count(after_growing(self.table_elements.0, current, desired));
+        if MODULE_CALL_TABLE_CEILING.within(after).is_err() {
+            return past_its_limit(&mut self.over);
+        }
+        self.table_elements = after;
+        Ok(true)
     }
 }
 
@@ -207,8 +218,8 @@ impl ModuleHost {
     /// Reads a component and holds it to what its contract's form may import. This is all admission needs of a
     /// module's imports, and nothing is run.
     pub fn read(&self, contract: &ModuleContract, component: &[u8]) -> Result<Component, LoadRefused> {
-        let read =
-            Component::new(&self.engine, component).map_err(|error| LoadRefused::NotAComponent(format!("{error:?}")))?;
+        let read = Component::new(&self.engine, component)
+            .map_err(|error| LoadRefused::NotAComponent(format!("{error:?}")))?;
         imports::allowed(&self.engine, &contract.form, &read).map_err(LoadRefused::Import)?;
         Ok(read)
     }
@@ -240,13 +251,12 @@ pub struct LoadedModule {
 impl LoadedModule {
     /// One call, in a new store and a new instance, both dropped when it ends.
     pub fn call(&self, inputs: &DeclaredInputs) -> CallReport {
-        let Bytes(memory_limit) = self.limits.memory;
         let Count(instructions) = self.limits.instructions;
         let state = CallState {
             held: Held {
-                memory_limit,
-                memory: 0,
-                table_elements: 0,
+                memory_allowed: self.limits.memory,
+                memory: Bytes(0),
+                table_elements: Count(0),
                 over: false,
             },
             debug: DebugMessages::default(),
@@ -269,8 +279,13 @@ impl LoadedModule {
     }
 
     fn run(&self, store: &mut Store<CallState>, inputs: &DeclaredInputs) -> Result<Option<Value>, FailedCall> {
-        let instance = self.pre.instantiate(&mut *store).map_err(|error| failure(store, &error))?;
-        let call = instance.get_func(&mut *store, THE_CALL).ok_or(FailedCall::CouldNotCall)?;
+        let instance = self
+            .pre
+            .instantiate(&mut *store)
+            .map_err(|error| failure(store, &error))?;
+        let call = instance
+            .get_func(&mut *store, THE_CALL)
+            .ok_or(FailedCall::CouldNotCall)?;
         let input = values::to_val(inputs.value(), DepthLeft::of(RECURSION)).map_err(|_| FailedCall::CouldNotCall)?;
         let mut answer = [Val::Bool(false)];
         call.call(&mut *store, &[input], &mut answer)

@@ -21,7 +21,8 @@ pub struct ImportRefused {
 /// Is this `func(message: list<u8>) -> bool`?
 fn is_debug_message(function: &ComponentFunc) -> bool {
     let mut parameters = function.params();
-    let takes_bytes = matches!(parameters.next(), Some((_, InterfaceType::List(list))) if list.ty() == InterfaceType::U8);
+    let takes_bytes =
+        matches!(parameters.next(), Some((_, InterfaceType::List(list))) if list.ty() == InterfaceType::U8);
     let mut results = function.results();
     takes_bytes
         && parameters.next().is_none()

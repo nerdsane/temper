@@ -12,4 +12,4 @@ workspace = true
 [dependencies]
 temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }
-wasmtime = { version = "=50.0.1", default-features = false, features = ["component-model", "cranelift", "runtime", "std", "wat"] }
+wasmtime = { version = "=48.0.8", default-features = false, features = ["component-model", "cranelift", "runtime", "std", "wat"] }

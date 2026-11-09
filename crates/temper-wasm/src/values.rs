@@ -49,11 +49,7 @@ pub fn label_of(name: &Name) -> String {
 
 /// The IR's integer as `s64`, if it fits.
 fn int_to_i64(int: &Int) -> Option<i64> {
-    let mut held = 0_i128;
-    for byte in int.magnitude() {
-        held = held.checked_mul(i128::from(u16::from(u8::MAX)).checked_add(1)?)?.checked_add(i128::from(*byte))?;
-    }
-    i64::try_from(if int.is_negative() { held.checked_neg()? } else { held }).ok()
+    int.to_decimal().parse().ok()
 }
 
 fn signed(int: &Int) -> Result<Val, DidNotCross> {
@@ -77,8 +73,14 @@ const fn word_of(kind: CallerKind) -> &'static str {
 
 fn principal_to_val(principal: &Principal) -> Val {
     Val::Record(vec![
-        ("acting-for".to_owned(), optional_text(principal.acting_for().map(OpaqueId::as_str))),
-        ("agent-kind".to_owned(), optional_text(principal.agent_kind().map(Name::as_str))),
+        (
+            "acting-for".to_owned(),
+            optional_text(principal.acting_for().map(OpaqueId::as_str)),
+        ),
+        (
+            "agent-kind".to_owned(),
+            optional_text(principal.agent_kind().map(Name::as_str)),
+        ),
         ("id".to_owned(), Val::String(principal.id().as_str().to_owned())),
         ("kind".to_owned(), Val::String(word_of(principal.kind()).to_owned())),
     ])
@@ -97,7 +99,10 @@ pub fn to_val(value: &Value, depth: DepthLeft) -> Result<Val, DidNotCross> {
         }
         Value::Text(text) => Val::String(text.clone()),
         Value::Blob(blob) => Val::Record(vec![
-            ("hash".to_owned(), Val::List(blob.hash.iter().copied().map(Val::U8).collect())),
+            (
+                "hash".to_owned(),
+                Val::List(blob.hash.iter().copied().map(Val::U8).collect()),
+            ),
             ("size".to_owned(), Val::U64(blob.size.0)),
         ]),
         Value::Record(fields) => {
@@ -124,7 +129,10 @@ pub fn to_val(value: &Value, depth: DepthLeft) -> Result<Val, DidNotCross> {
         Value::Map(entries) => {
             let mut crossing = Vec::with_capacity(entries.len());
             for (key, held) in entries {
-                crossing.push(Val::Tuple(vec![to_val(key, below.child())?, to_val(held, below.child())?]));
+                crossing.push(Val::Tuple(vec![
+                    to_val(key, below.child())?,
+                    to_val(held, below.child())?,
+                ]));
             }
             Val::List(crossing)
         }
@@ -154,11 +162,7 @@ fn items_of(val: &Val) -> Result<&[Val], DidNotCross> {
     Ok(items)
 }
 
-fn record_of(
-    val: &Val,
-    fields: &BTreeMap<Name, Type>,
-    depth: temper_ir::limits::Below,
-) -> Result<Value, DidNotCross> {
+fn record_of(val: &Val, fields: &BTreeMap<Name, Type>, depth: temper_ir::limits::Below) -> Result<Value, DidNotCross> {
     let Val::Record(crossing) = val else {
         return Err(DidNotCross::NotItsType);
     };
@@ -168,7 +172,10 @@ fn record_of(
     let mut made = BTreeMap::new();
     for (name, field_type) in fields {
         let label = label_of(name);
-        let held = crossing.iter().find(|(named, _)| *named == label).ok_or(DidNotCross::NotItsType)?;
+        let held = crossing
+            .iter()
+            .find(|(named, _)| *named == label)
+            .ok_or(DidNotCross::NotItsType)?;
         made.insert(name.clone(), from_val(&held.1, field_type, depth.child())?);
     }
     Ok(Value::Record(made))
@@ -252,7 +259,10 @@ pub fn from_val(val: &Val, expected: &Type, depth: DepthLeft) -> Result<Value, D
                 let [key_val, held] = pair.as_slice() else {
                     return Err(DidNotCross::NotItsType);
                 };
-                let inserted = made.insert(from_val(key_val, key, below.child())?, from_val(held, held_type, below.child())?);
+                let inserted = made.insert(
+                    from_val(key_val, key, below.child())?,
+                    from_val(held, held_type, below.child())?,
+                );
                 if inserted.is_some() {
                     return Err(DidNotCross::NotItsType);
                 }
