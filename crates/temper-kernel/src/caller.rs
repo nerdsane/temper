@@ -274,10 +274,12 @@ fn asking(log: &str, body: Option<Vec<u8>>, reading: Reading, stage: Stage) -> V
 /// Whether a served policy holds a permit for this kind of caller on this action. No kind holds one by being
 /// that kind, the platform included (S-AUTH-03), so a statement says so or nothing does. A statement by group,
 /// role or owner is read when the move is, from the grants of whoever this is. The platform holds no grant.
-fn holds_permit(served: &Policy, kind: CallerKind, action: &Name) -> bool {
+fn holds_permit(served: &Policy, caller: &Principal, action: &Name) -> bool {
+    let kind = caller.kind();
     served.statements.iter().any(|statement| {
         let covers_kind = match &statement.who {
             Who::Caller(named) => *named == kind,
+            Who::AgentOfKind(named) => caller.agent_kind() == Some(named),
             Who::ImportedApp(_) => kind == CallerKind::App,
             Who::Group(_) | Who::Role(_) | Who::Owners => !matches!(kind, CallerKind::Platform | CallerKind::App),
         };
@@ -532,14 +534,6 @@ impl CallerDoor {
         } else {
             Some(&presented.audience)
         });
-        let principal = match agent {
-            None => Principal::verified(CallerKind::Person, person.clone(), None),
-            Some(program) => Principal::verified(
-                CallerKind::AgentForPerson,
-                self.agent_id(bound.tenant, &presented.issuer, program),
-                Some(person.clone()),
-            ),
-        };
         let agent_kind = agent.and(presented.agent_kind.as_ref()).and_then(|claimed| {
             bound
                 .agent_kinds
@@ -547,6 +541,14 @@ impl CallerDoor {
                 .find(|listed| listed.as_str() == claimed.as_str())
                 .cloned()
         });
+        let principal = match agent {
+            None => Principal::verified(CallerKind::Person, person.clone(), None),
+            Some(program) => Principal::verified_agent(
+                self.agent_id(bound.tenant, &presented.issuer, program),
+                person.clone(),
+                agent_kind.clone(),
+            ),
+        };
         let first = self.person_id(bound.tenant, &presented, 0);
         let pair = IssuerAudience {
             issuer: presented.issuer.clone(),
@@ -653,7 +655,7 @@ impl CallerDoor {
         if TenantsNamed::of(arrival).name_another_than(caller.acts_in) {
             return Err(CallerRefusal::NamesAnotherTenant);
         }
-        if !holds_permit(served, caller.principal.kind(), &asked.action) {
+        if !holds_permit(served, &caller.principal, &asked.action) {
             return Err(CallerRefusal::NoPermitForKind);
         }
         Ok(MoveRequest {
