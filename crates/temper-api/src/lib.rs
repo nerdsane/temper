@@ -2399,7 +2399,7 @@ impl Api {
                         Status::Done,
                         &[
                             ("actor", quoted(&reflects.actor)),
-                            ("position", (position + 1).to_string()),
+                            ("position", position.to_string()),
                             ("chain_head", quoted(&head_text(ended))),
                             ("bundle", quoted(bundle)),
                             ("fields", form),
