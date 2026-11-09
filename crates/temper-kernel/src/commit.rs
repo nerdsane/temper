@@ -97,6 +97,7 @@ use crate::log::{
     put_text, read_follow_on, read_optional, read_position, read_value, write, write_follow_on, write_optional,
     write_value,
 };
+use crate::module_call::{AskedModule, ModuleEntry, put_modules, read_modules};
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::platform::{PlatformMachine, written};
@@ -109,7 +110,6 @@ use crate::read_models::{store_rows_of, tail_from};
 use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
-use crate::module_call::{AskedModule, ModuleEntry, put_modules, read_modules};
 use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use delivery::Pending;

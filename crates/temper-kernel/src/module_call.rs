@@ -233,11 +233,7 @@ impl ModuleEnded {
 }
 
 /// Writes what a commit row holds of its module calls.
-pub(crate) fn put_modules(
-    asked: &[AskedModule],
-    journal: &[ModuleEntry],
-    out: &mut Vec<u8>,
-) -> Result<(), InputError> {
+pub(crate) fn put_modules(asked: &[AskedModule], journal: &[ModuleEntry], out: &mut Vec<u8>) -> Result<(), InputError> {
     put_count(asked.len(), out);
     for one in asked {
         put_text(&one.key, out)?;
