@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use temper_api::http::{Framing, frame, framed};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, Turn};
 use temper_host::Hosted;
+use temper_host::door::{AtTheDoor, at_the_door};
 use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::encoding::from_ir_bytes;
@@ -307,7 +308,7 @@ impl Shell {
             match turn {
                 Turn::Done(answer) => return answer,
                 Turn::Ask(asking) => {
-                    let reply = reply_of(self.node.ask(&asking.actor, &asking.body));
+                    let reply = self.at_its_door(&asking.actor, &asking.body);
                     if is_of_a_move(&asking.body) {
                         tell_a_moves_end(&asking.actor, reply.as_deref());
                     }
@@ -322,6 +323,21 @@ impl Shell {
                         .admitted(asked, verdict.as_ref(), Node::<Hosted<PlatformMachine>>::now_ms());
                 }
             }
+        }
+    }
+
+    /// What a caller's ask of this actor comes to through this node's door (S-CLUSTER-02): one this node holds goes to it,
+    /// and for any other the door lists its files before anything claims it. A listing that failed has no reply.
+    fn at_its_door(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+        if self.node.holds(actor) {
+            return reply_of(self.node.ask(actor, body));
+        }
+        let has_files = self.node.has_files(actor);
+        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
+        match at_the_door::<PlatformMachine>(self.node.given(), mint_running(actor), has_files, body, now_ms) {
+            AtTheDoor::ToTheActor => reply_of(self.node.ask(actor, body)),
+            AtTheDoor::Answered(reply) => Some(reply),
+            AtTheDoor::ListingFailed | AtTheDoor::Unreadable(_) => None,
         }
     }
 

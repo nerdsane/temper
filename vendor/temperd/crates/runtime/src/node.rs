@@ -16,8 +16,10 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 use temperd_execution::actor::Actor;
 use temperd_execution::{Config, Message, Outcome, RefuseReason};
+use temperd_ownership::store::Response;
 use temperd_ownership::{Now, Process};
 use temperd_s3::{Bucket, PlainSettings};
+use temperd_storage::names::{Listed, Listing};
 
 use crate::{Event, Options, Runtime, Threads, spawn};
 
@@ -99,12 +101,20 @@ impl<A: Actor> Clone for Node<A> {
     }
 }
 
-#[derive(Debug)]
 struct Running<A: Actor> {
     runtime: Mutex<Runtime<A>>,
+    given: Arc<A::Given>,
     waiting: Waiting,
     telling: Telling,
     next: AtomicU64,
+}
+
+impl<A: Actor> std::fmt::Debug for Running<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Running")
+            .field("next", &self.next)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
@@ -187,7 +197,8 @@ impl<A: Actor> Node<A> {
             settings.bucket_name,
             Some(&settings.bucket_endpoint),
         );
-        let mut runtime = Runtime::start_with(options, bucket, Arc::new(given))?;
+        let given = Arc::new(given);
+        let mut runtime = Runtime::start_with(options, bucket, given.clone())?;
         let events = runtime
             .take_events()
             .ok_or_else(|| io::Error::other("a new node's events were taken"))?;
@@ -199,6 +210,7 @@ impl<A: Actor> Node<A> {
         })?;
         Ok(Self(Arc::new(Running {
             runtime: Mutex::new(runtime),
+            given,
             waiting,
             telling,
             next: AtomicU64::new(1),
@@ -252,6 +264,39 @@ impl<A: Actor> Node<A> {
                     Self::wait_ms(ASK_AGAIN_MS);
                 }
                 Err(()) => return Asked::MayHaveRun,
+            }
+        }
+    }
+
+    /// What this node's actors' code was started with.
+    #[must_use]
+    pub fn given(&self) -> &A::Given {
+        &self.0.given
+    }
+
+    /// Whether this node has a place for this actor now, so that a request for it needs no listing. A node that doesn't
+    /// say holds nothing it can answer from.
+    #[must_use]
+    pub fn holds(&self, actor: &str) -> bool {
+        let (tell, told) = mpsc::channel();
+        held(&self.0.runtime).holds(actor.to_owned(), tell);
+        told.recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
+            .unwrap_or(false)
+    }
+
+    /// Whether this actor has any files in the bucket, by this node's own listing of them: `None` if the listing failed,
+    /// which says nothing of what is there. A page no answer came of in its time failed, as one the bucket failed did.
+    #[must_use]
+    pub fn has_files(&self, actor: &str) -> Option<bool> {
+        let mut listing = Listing::of(actor);
+        loop {
+            let (tell, told) = mpsc::channel();
+            held(&self.0.runtime).of_the_bucket(listing.next_ask(), tell);
+            let answer = told
+                .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
+                .unwrap_or_else(|_| Response::Failed("no answer came from the bucket".to_owned()));
+            if let Listed::Ended(has_files) = listing.heard(answer) {
+                return has_files;
             }
         }
     }

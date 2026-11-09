@@ -38,6 +38,7 @@ use temperd_execution::{
 use temperd_messaging::core::Counts;
 use temperd_messaging::router::{Input as Routed, Output as RouterOutput, Router};
 use temperd_messaging::{NeverRan, SendError};
+use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{Activation, Now, Process};
 use temperd_s3::Bucket;
 use temperd_storage::db::LocalDisk;
@@ -162,6 +163,16 @@ enum Msg<A> {
         /// The instance that goes with this result, if the engine still wants it.
         instance: Option<(String, A)>,
     },
+    /// Does this node have a place for this actor now?
+    Holds {
+        actor: String,
+        tell: Sender<bool>,
+    },
+    /// A request of the bucket with no actor behind it, on the node's own connection to it.
+    OfTheBucket {
+        operation: Operation,
+        tell: Sender<Response>,
+    },
     Stop,
 }
 impl<A> std::fmt::Debug for Msg<A> {
@@ -171,6 +182,8 @@ impl<A> std::fmt::Debug for Msg<A> {
             Self::Call(input) => write!(f, "Call({input:?})"),
             Self::Net(report) => write!(f, "Net({report:?})"),
             Self::Done { done, .. } => write!(f, "Done({done:?})"),
+            Self::Holds { actor, .. } => write!(f, "Holds({actor})"),
+            Self::OfTheBucket { operation, .. } => write!(f, "OfTheBucket({operation:?})"),
             Self::Stop => write!(f, "Stop"),
         }
     }
@@ -397,6 +410,14 @@ impl<A: Actor> Runtime<A> {
         }
         let _ = self.to_core.send(Msg::Call(input));
     }
+    /// Whether this node has a place for this actor now, said on `tell`.
+    pub fn holds(&self, actor: String, tell: Sender<bool>) {
+        let _ = self.to_core.send(Msg::Holds { actor, tell });
+    }
+    /// This request of the bucket with no actor behind it, what comes of it said on `tell`.
+    pub fn of_the_bucket(&self, operation: Operation, tell: Sender<Response>) {
+        let _ = self.to_core.send(Msg::OfTheBucket { operation, tell });
+    }
     /// What Messaging has counted on this node, as of its last step.
     #[must_use]
     pub fn messaging_counts(&self) -> Option<Counts> {
@@ -545,6 +566,10 @@ fn core_thread<A: Actor>(
                 executor.about_to_report(brain.engine(), &done, instance);
                 step(&mut brain, &mut executor, Routed::Engine(Input::Done(done)));
             }
+            Msg::Holds { actor, tell } => {
+                let _ = tell.send(brain.engine().execution().view(&actor).is_some());
+            }
+            Msg::OfTheBucket { operation, tell } => executor.of_the_bucket(operation, tell),
             Msg::Stop => break,
         }
     }
@@ -750,13 +775,22 @@ impl<A: Actor> Executor<A> {
         }
     }
 
+    fn of_the_bucket(&self, operation: Operation, tell: Sender<Response>) {
+        let bucket = self.bucket.clone();
+        spawn::task(&self.control(), async move {
+            let _ = tell.send(bucket.execute(&operation).await);
+        });
+    }
+
     fn carry_out(&mut self, output: Output) {
         match output {
             Output::Send(id, operation) => {
                 let bucket = self.bucket.clone();
                 let to_core = self.to_core.clone();
                 let on = match id {
-                    IoId::Core(_) | IoId::Timers(_) | IoId::Messaging(_) => self.control(),
+                    IoId::Core(_) | IoId::Timers(_) | IoId::Messaging(_) | IoId::Door(_) => {
+                        self.control()
+                    }
                     IoId::Storage(_) => self.files(),
                 };
                 spawn::task(&on, async move {
