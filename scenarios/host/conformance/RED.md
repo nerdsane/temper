@@ -133,3 +133,7 @@ scenario=wake_burst_leaves_a_caller_room seed=0 commit=1be071986b63fd4de38412c42
 scenario=wake_past_a_peers_limit_goes_on_the_next_scan seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake left the scanner: nothing tested
 
 timer_runs_with_no_faults_at_all and timer_is_delivered_while_set failed because a timer never ran. The others failed because the wake they watch never left its scanner, so these lines show they cannot pass without a wake on the wire, and no more. Their later assertions were each seen failing on the commits named above, in the scenarios' older form, and again on the merged tree under the audit's mutants, each with the one line it is about taken out.
+
+timer_is_delivered_on_one_node's first lines said the fact was known failing on several nodes, and that edit needs a new red too. With a wake looped back it passes, as it should on one node, where the scanner is the owner. So the commit below has no wake reach anything, and it failed on all of seeds 0 to 3.
+
+scenario=timer_is_delivered_on_one_node seed=0 commit=e650d046fb74c7dedfa39a75629e69e4dae8e86b assertion=timers set and answered that never ran: ["t1", "t2", "t3"], in 30901077 ms
