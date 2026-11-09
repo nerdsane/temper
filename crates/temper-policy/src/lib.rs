@@ -479,7 +479,10 @@ fn reached(
         // Which statements decided it, as what that answer is made from says: its own set of them reads in hash order.
         Decision::Deny => {
             let core = authorizer.is_authorized_core(request, &compiled.set, entities);
-            let holds_a_permit = !core.satisfied_permits.is_empty();
+            // Read through Cedar's own iterator, so no hash map is walked here and no order of one is relied on.
+            let holds_a_permit = core
+                .definitely_satisfied()
+                .any(|statement| statement.effect() == cedar::Effect::Permit);
             let by_name: BTreeSet<String> = core
                 .must_be_determining()
                 .map(|statement| statement.id().to_string())
