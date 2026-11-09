@@ -357,6 +357,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `PROOF_CHECKER_VERSION` in `crates/temper-ir/src/limits.rs` and `PROOF_CHECKER_TABLE` in `crates/temper-ir/src/verdict_record.rs`.
 - **Fixed:** this push: the key names `small-checker-5` and its table, and `CHECKER_RELEASES` has the new row. The next rule added to the table stops admission again until its author moves the key with it.
 
+## 58. Admission refused every bundle again: two branches each named small-checker-5, with different tables
+
+- **Scenario:** none: this is the admission program itself, which the simulator doesn't run. Used as a user at 11c17197, `temper-admission --bundle <an invented app> --store <dir>` with its pinned tools, `docs/used-as-a-user/user-breaker.md`.
+- **Found at:** 11c17197.
+- **Wrong:** finding 57 again, on every bundle: `admission: will not run: the proof checker is not the one this release's key names`. 57's fix (c858e3447) moved the key to `small-checker-5` and the table's hash at its own base, while 7cf0dd7fb, on another line, also called its checker `small-checker-5` and added rows. The merge kept both version strings equal and one side's hash, so the table main builds hashes to `363e1314...` and the key names `fe9f90dd...`. Nothing a merge does can see that: the two numbers agree and the hash is in another crate.
+- **Where:** our code: `PROOF_CHECKER_VERSION` in `crates/temper-ir/src/limits.rs`, `PROOF_CHECKER_TABLE` in `crates/temper-ir/src/verdict_record.rs`, and `this_checker` in `crates/temper-check/src/checker/table.rs`.
+- **Fixed:** this push: the checker is `small-checker-6`, the key names it and the table's real hash, and `CHECKER_RELEASES` has the row. Two authors can still each take the next number; `checks/44-admission-no-modes` is what notices, on the merged tree.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
