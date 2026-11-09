@@ -125,13 +125,35 @@ pub enum FollowOn {
 /*~ verus! { ~*/
 
 /// The moves a follow-on's typed outcome goes on to, each naming an action of the sender's actor.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct OutcomePaths {
     /// It was applied, or answered.
     pub applied: Option<Name>,
     pub failed: Option<Name>,
     pub unknown: Option<Name>,
     pub refused: Option<Name>,
+}
+
+/// A copy of what may be a name.
+fn copy_of_name(name: &Option<Name>) -> Option<Name> /*~ named copy ~*/
+/*~ ensures copy == *name, ~*/
+{
+    match name {
+        Some(name) => Some(name.clone()),
+        None => None,
+    }
+}
+
+impl Clone for OutcomePaths {
+    fn clone(&self) -> Self /*~ named copy ~*/
+    /*~ ensures copy == *self, ~*/ {
+        Self {
+            applied: copy_of_name(&self.applied),
+            failed: copy_of_name(&self.failed),
+            unknown: copy_of_name(&self.unknown),
+            refused: copy_of_name(&self.refused),
+        }
+    }
 }
 
 /*~ } ~*/

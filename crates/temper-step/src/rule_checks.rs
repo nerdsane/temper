@@ -22,10 +22,10 @@ use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::limits::{Below, DepthLeft, RECURSION};
 use temper_ir::values::Name;
 
-use crate::interpret::{Evaluates, Frame, Refusal, Tables, Transition, table_of};
-use crate::value_side::Step;
-/*@ use crate::interpret::names_are_ordered; @*/
-/*@ use crate::value_side::{StepError, ValueSide}; @*/
+use crate::interpret::{Frame, Refusal, Tables, Transition, eval, table_of};
+use crate::value_side::{Step, ValueSide};
+/*@ use crate::interpret::{means, names_are_ordered}; @*/
+/*@ use crate::value_side::{Asked, StepError, copies_are_the_term}; @*/
 /*@ use temper_ir::kinds::record::Record; @*/
 /*@ use temper_ir::kinds::{first_record, gone_up, group_top}; @*/
 /*@ use vstd::std_specs::iter::IteratorSpec; @*/
@@ -684,14 +684,14 @@ impl GeneratedCheck {
 /*@ verus! { @*/
 
 /*@
-/// The step evaluated this expression in this frame, and its side said a run may go on past what came
-/// back: the rule held there. What an expression means is the step's, so this says what was asked, on
-/// exactly what, and what came back.
-pub open spec fn held_in<S: Evaluates>(holds: Expr, frame: Frame<'_, S::Term>) -> bool {
-    exists|made: S::Term, evaluating: &mut S, asking: &mut S| {
-        &&& #[trigger] call_ensures(S::evaluated, (evaluating, &holds, &frame), Ok::<S::Term, StepError>(made))
-        &&& #[trigger] call_ensures(S::may_go_on, (asking, &made), Ok::<bool, StepError>(true))
-    }
+/// This expression means something in this frame, and a run may go on past it: the rule held there.
+pub open spec fn held_in<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    holds: Expr,
+    frame: Frame<'_, S::Term>,
+    levels: nat,
+) -> bool {
+    means::<S>(answers, holds, frame, levels) matches Some(made) && S::goes_on(made)
 }
 
 /// A move of this action is one this check runs on: its records are in the check's entity group, and a
@@ -722,55 +722,69 @@ pub open spec fn reads_exactly<T>(
 }
 
 /// The rule held on what the move left of this record, read as the rule's own record.
-pub open spec fn held_on_record<S: Evaluates>(holds: Expr, app: App, next: Tables<S::Term>, id: S::Term) -> bool {
+pub open spec fn held_on_record<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    holds: Expr,
+    app: App,
+    next: Tables<S::Term>,
+    id: S::Term,
+    levels: nat,
+) -> bool {
     exists|row: S::Term, frame: Frame<'_, S::Term>| {
         &&& #[trigger] reads_exactly(frame, app, next, None, Some((row, id)))
-        &&& held_in::<S>(holds, frame)
+        &&& held_in::<S>(answers, holds, frame, levels)
     }
 }
 
 /// The rule held in a frame that reads these records.
-pub open spec fn held_on_tables<S: Evaluates>(
+pub open spec fn held_on_tables<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
     holds: Expr,
     app: App,
     tables: Tables<S::Term>,
     next: Option<Tables<S::Term>>,
+    levels: nat,
 ) -> bool {
     exists|frame: Frame<'_, S::Term>| {
         &&& #[trigger] reads_exactly(frame, app, tables, next, None)
-        &&& held_in::<S>(holds, frame)
+        &&& held_in::<S>(answers, holds, frame, levels)
     }
 }
 
 /// What a check that found nothing wrong has done: if it runs on this move, the rule held on each record
 /// of its type the move wrote, or on the records the move leaves, or on those and the records before them.
-pub closed spec fn passed<S: Evaluates>(
+pub closed spec fn passed<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
     check: GeneratedCheck,
     app: App,
     action: Action,
     before: Tables<S::Term>,
     next: Tables<S::Term>,
     written: Seq<(Name, S::Term)>,
+    levels: nat,
 ) -> bool {
     runs_on_it(check.over, app, action) ==> match check.over {
         CheckOver::EachRecordWritten { record } => forall|at: int|
             0 <= at < written.len() && (#[trigger] written[at]).0@ == record@
-            ==> held_on_record::<S>(check.holds, app, next, written[at].1),
-        CheckOver::NextTables { .. } => held_on_tables::<S>(check.holds, app, next, None),
-        CheckOver::BeforeAndAfter { .. } => held_on_tables::<S>(check.holds, app, before, Some(next)),
+            ==> held_on_record::<S>(answers, check.holds, app, next, written[at].1, levels),
+        CheckOver::NextTables { .. } => held_on_tables::<S>(answers, check.holds, app, next, None, levels),
+        CheckOver::BeforeAndAfter { .. } => held_on_tables::<S>(answers, check.holds, app, before, Some(next), levels),
     }
 }
 
 /// Every one of these checks found nothing wrong.
-pub open spec fn all_passed<S: Evaluates>(
+pub open spec fn all_passed<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
     checks: Seq<GeneratedCheck>,
     app: App,
     action: Action,
     before: Tables<S::Term>,
     next: Tables<S::Term>,
     written: Seq<(Name, S::Term)>,
+    levels: nat,
 ) -> bool {
-    forall|at: int| 0 <= at < checks.len() ==> passed::<S>(#[trigger] checks[at], app, action, before, next, written)
+    forall|at: int| 0 <= at < checks.len()
+        ==> passed::<S>(answers, #[trigger] checks[at], app, action, before, next, written, levels)
 }
 @*/
 
@@ -794,24 +808,27 @@ impl GeneratedCheck {
     }
 
     /// What is wrong with these next records, if anything.
-    pub fn run<S: Evaluates>(
+    pub(crate) fn run<S: ValueSide>(
         &self,
         side: &mut S,
         app: &App,
         action: &Action,
         before: &Tables<S::Term>,
         moved: &Transition<S::Term>,
+        depth: &Below,
     ) -> Option<Refusal> /*@ named wrong @*/
     /*@
         requires
             names_are_ordered(),
+            copies_are_the_term::<S::Term>(),
         ensures
-            wrong is None ==> passed::<S>(*self, *app, *action, *before, moved.next, moved.written@),
+            final(side).answers() == old(side).answers(),
+            wrong is None ==> passed::<S>(old(side).answers(), *self, *app, *action, *before, moved.next, moved.written@, depth.levels()),
     @*/ {
         if !self.runs_on(app, action) {
             return None;
         }
-        match self.run_on_it(side, app, before, moved) {
+        match self.run_on_it(side, app, before, moved, depth) {
             Ok(found) => found,
             Err(why) => Some(Refusal::RuleUnreadable {
                 rule: self.rule.clone(),
@@ -820,40 +837,47 @@ impl GeneratedCheck {
         }
     }
 
-    fn run_on_it<S: Evaluates>(
+    fn run_on_it<S: ValueSide>(
         &self,
         side: &mut S,
         app: &App,
         before: &Tables<S::Term>,
         moved: &Transition<S::Term>,
+        depth: &Below,
     ) -> Step<Option<Refusal>> /*@ named found @*/
     /*@
         requires
             names_are_ordered(),
+            copies_are_the_term::<S::Term>(),
         ensures
+            final(side).answers() == old(side).answers(),
             found matches Ok(None) ==> match self.over {
                 CheckOver::EachRecordWritten { record } => forall|at: int|
                     0 <= at < moved.written@.len() && (#[trigger] moved.written@[at]).0@ == record@
-                    ==> held_on_record::<S>(self.holds, *app, moved.next, moved.written@[at].1),
-                CheckOver::NextTables { .. } => held_on_tables::<S>(self.holds, *app, moved.next, None),
-                CheckOver::BeforeAndAfter { .. } => held_on_tables::<S>(self.holds, *app, *before, Some(moved.next)),
+                    ==> held_on_record::<S>(old(side).answers(), self.holds, *app, moved.next, moved.written@[at].1, depth.levels()),
+                CheckOver::NextTables { .. } => held_on_tables::<S>(old(side).answers(), self.holds, *app, moved.next, None, depth.levels()),
+                CheckOver::BeforeAndAfter { .. } => held_on_tables::<S>(old(side).answers(), self.holds, *app, *before, Some(moved.next), depth.levels()),
             },
     @*/ {
+        /*@ let ghost answers = side.answers(); @*/
         match &self.over {
             CheckOver::EachRecordWritten { record } => {
                 for entry in /*@ it: @*/ moved.written.iter()
                 /*@
                     invariant
                         names_are_ordered(),
+                        copies_are_the_term::<S::Term>(),
+                        (*side).answers() == answers,
+                        answers == old(side).answers(),
                         forall|at: int| 0 <= at < it.index@ && (#[trigger] moved.written@[at]).0@ == record@
-                            ==> held_on_record::<S>(self.holds, *app, moved.next, moved.written@[at].1),
+                            ==> held_on_record::<S>(answers, self.holds, *app, moved.next, moved.written@[at].1, depth.levels()),
                 @*/
                 {
                     if entry.0.same(record) {
                         let table = table_of(&moved.next, &entry.0)?;
                         let row = side.get(table, &entry.1)?;
                         let frame = Frame::over(app, &moved.next).reading_this(&row, &entry.1);
-                        if !self.holds_on(side, &frame)? {
+                        if !self.holds_on(side, &frame, depth)? {
                             return Ok(Some(self.broken()));
                         }
                         /*@
@@ -869,7 +893,7 @@ impl GeneratedCheck {
             CheckOver::NextTables { .. } => {
                 let frame = Frame::over(app, &moved.next);
                 /*@ proof { assert(reads_exactly(frame, *app, moved.next, None, None)); } @*/
-                if self.holds_on(side, &frame)? {
+                if self.holds_on(side, &frame, depth)? {
                     Ok(None)
                 } else {
                     Ok(Some(self.broken()))
@@ -878,7 +902,7 @@ impl GeneratedCheck {
             CheckOver::BeforeAndAfter { .. } => {
                 let frame = Frame::over(app, before).reading_next(&moved.next);
                 /*@ proof { assert(reads_exactly(frame, *app, *before, Some(moved.next), None)); } @*/
-                if self.holds_on(side, &frame)? {
+                if self.holds_on(side, &frame, depth)? {
                     Ok(None)
                 } else {
                     Ok(Some(self.broken()))
@@ -887,9 +911,16 @@ impl GeneratedCheck {
         }
     }
 
-    fn holds_on<S: Evaluates>(&self, side: &mut S, frame: &Frame<'_, S::Term>) -> Step<bool> /*@ named held @*/
-    /*@ ensures held == Ok::<bool, StepError>(true) ==> held_in::<S>(self.holds, *frame), @*/ {
-        let holds = side.evaluated(&self.holds, frame)?;
+    fn holds_on<S: ValueSide>(&self, side: &mut S, frame: &Frame<'_, S::Term>, depth: &Below) -> Step<bool> /*@ named held @*/
+    /*@
+        requires
+            names_are_ordered(),
+            copies_are_the_term::<S::Term>(),
+        ensures
+            final(side).answers() == old(side).answers(),
+            held == Ok::<bool, StepError>(true) ==> held_in::<S>(old(side).answers(), self.holds, *frame, depth.levels()),
+    @*/ {
+        let holds = eval(side, &self.holds, frame, depth.child())?;
         side.may_go_on(&holds)
     }
 }
