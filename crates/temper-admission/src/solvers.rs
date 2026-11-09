@@ -540,7 +540,7 @@ impl<'a> Translation<'a> {
             }
             [Sexp::Word("step"), Sexp::Word(name), rest @ ..] => {
                 let parts = step_parts(rest)?;
-                if self.tightened_through_a_real_number(name, &parts)? {
+                if self.tightened_through_a_real_number(name, &parts)? || self.too_many_truths(name, &parts)? {
                     return Ok(());
                 }
                 if self.rests_on_a_real_number(&parts)? {
@@ -603,6 +603,69 @@ impl<'a> Translation<'a> {
                 any
             }
         })
+    }
+
+    /// cvc5's `distinct-card-conflict` over Booleans, `(= (distinct a b c ..) false)`, by what the table's rows can say:
+    /// suppose they differ, and the first three take two values between them. Over anything else a row refuses it.
+    fn too_many_truths(&mut self, name: &'a str, parts: &StepParts<'_, 'a>) -> Result<bool, Why> {
+        let ("distinct-card-conflict", [], [claim]) = (parts.rule, parts.premises, parts.args) else {
+            return Ok(false);
+        };
+        let claim = self.written_out(claim);
+        let Some([Sexp::Word("="), distinct, Sexp::Word("false")]) = claim.list() else {
+            return Ok(false);
+        };
+        let written = self.written_out(distinct);
+        let Some([Sexp::Word("distinct"), items @ ..]) = written.list() else {
+            return Ok(false);
+        };
+        if items.len() < 3 {
+            return Ok(false);
+        }
+        let text = |sexp: &Sexp<'a>| -> Result<String, Why> {
+            let mut out = String::new();
+            write_sexp(sexp, &mut out, DepthLeft::of(RECURSION))?;
+            Ok(out)
+        };
+        let items = items.iter().map(text).collect::<Result<Vec<String>, Why>>()?;
+        let all = text(&written)?;
+        // Every pair, as `distinct-elim` writes them, and where the three pairs of the first three stand among them.
+        let mut pairs = Vec::new();
+        for (at, one) in items.iter().enumerate() {
+            for other in items.iter().skip(at.saturating_add(1)) {
+                pairs.push(format!("(not (= {one} {other}))"));
+            }
+        }
+        let [a, b, c, ..] = items.as_slice() else {
+            return Ok(false);
+        };
+        let (ab, ac, bc) = (0, 1, items.len().saturating_sub(1));
+        let pairs = pairs.join(" ");
+        self.out.push_str(&format!(
+            "(suppose {name}.differ {all})\n\
+             (step {name}.as_pairs distinct-elim () ((= {all} (and {pairs}))))\n\
+             (step {name}.pairs eq_resolve ({name}.differ {name}.as_pairs) ())\n\
+             (step {name}.ab and_elim ({name}.pairs) ({ab}))\n\
+             (step {name}.ac and_elim ({name}.pairs) ({ac}))\n\
+             (step {name}.bc and_elim ({name}.pairs) ({bc}))\n\
+             (step {name}.a_or_b not_equiv_elim1 ({name}.ab) () (or {a} {b}))\n\
+             (step {name}.neither_ab not_equiv_elim2 ({name}.ab) () (or (not {a}) (not {b})))\n\
+             (step {name}.a_or_c not_equiv_elim1 ({name}.ac) () (or {a} {c}))\n\
+             (step {name}.neither_ac not_equiv_elim2 ({name}.ac) () (or (not {a}) (not {c})))\n\
+             (step {name}.b_or_c not_equiv_elim1 ({name}.bc) () (or {b} {c}))\n\
+             (step {name}.neither_bc not_equiv_elim2 ({name}.bc) () (or (not {b}) (not {c})))\n\
+             (step {name}.b_or_not_c resolution ({name}.a_or_b {name}.neither_ac) (true {a}) (or {b} (not {c})))\n\
+             (step {name}.twice resolution ({name}.b_or_not_c {name}.neither_bc) (true {b}) (or (not {c}) (not {c})))\n\
+             (step {name}.not_c factoring ({name}.twice) () (not {c}))\n\
+             (step {name}.has_a resolution ({name}.a_or_c {name}.not_c) (true {c}) {a})\n\
+             (step {name}.has_b resolution ({name}.b_or_c {name}.not_c) (true {c}) {b})\n\
+             (step {name}.not_b resolution ({name}.neither_ab {name}.has_a) (false {a}) (not {b}))\n\
+             (step {name}.none contra ({name}.has_b {name}.not_b) () false)\n\
+             (discharge {name}.closed {name}.none)\n\
+             (step {name}.never process_scope ({name}.closed) (false))\n\
+             (step {name} false_intro ({name}.never) ())\n"
+        ));
+        Ok(true)
     }
 
     /// Whether this step says something of a real number, or takes a premise that did.
