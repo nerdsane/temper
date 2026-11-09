@@ -54,7 +54,12 @@ impl LoadRefusal {
     pub fn instead(&self) -> Option<&'static str> {
         match self {
             Self::Spec(refusal) => refusal.reason.instead(),
-            _ => None,
+            Self::NoSpec
+            | Self::SecondSpec { .. }
+            | Self::NotOfABundle { .. }
+            | Self::ModuleNotNamed { .. }
+            | Self::ModuleMissing { .. }
+            | Self::Checks(_) => None,
         }
     }
 }
