@@ -17,20 +17,17 @@ scenario=the_pointer_moves_from_its_head_under_faults seed=1 commit=b6fe40c7c803
 ## What the scenarios need of the machine
 
 - `ServedMachine` is one machine for every actor, the one a node's bundles are served by. It tells a control actor from the others by the name the runtime holds it under, `t<tenant>-a<app>-control`, as its start is told it.
-- `HeldBundle::also_compiled` says which other bundles a node has compiled. A hash it was not told of is a bundle whose modules are not compiled on this node.
+- `HeldBundle::also_holds` gives a node another bundle of the app, with its modules compiled, and a store found through `temper_host::BundleStore` gives it any others. A hash it can't find is a bundle whose modules are not compiled on this node.
 - Before any deploy an app serves the `Serving` of its `HeldBundle`. A proposal is a row of the control log, so no deploy is ever at position 0, and a move under control position 0 ran under that first hash.
 - A deploy's commit and its answer are two replies: `Committed`, then `Answered` to an `AnswerOf`.
 - Admission's outside work is not simulated. Its answer reaches the control actor as `EndAdmission`, with the text of a verdict record made beforehand (S-VERIFY-02's default).
 
 ## What these do not cover yet
 
-The rest of a deploy, on `work/deploy-swap` with the node's board and in `docs/NOT-WIRED.md`:
-
-- That a node reads the pointer: no actor but the control actor serves anything but the bundle its machine was made with, so a deploy changes no move, and `AnswerOf` says `Waiting` of every deploy.
-- The nine scenarios that hold that: `moves_run_under_the_hash_their_position_named`, `refused_admission_leaves_every_app_as_it_was`, `crashed_admission_ends_refused_and_unknown`, `the_old_hash_serves_through_admission_and_the_flip`, `a_deploy_survives_a_restart`, `a_deploy_is_one_small_move`, `a_second_proposal_on_one_base_is_a_conflict`, `a_deploy_answers_after_moves_already_sent` and `converted_records_move_by_their_own_commits`. The four here are what those hold of the control actor alone.
-- S-VERIFY-02, "a move that applies a message runs at or after the position its sender ran under", and its plant's variant. Nothing delivers a message yet (S-WORK-05).
-- S-EVOLVE-03's variant of a partitioned node, and the barrier beyond one node, which wait on Sesh's answer (S-CLUSTER-01).
+- S-VERIFY-02, "a move that applies a message runs at or after the position its sender ran under", and its plant's variant. Nothing delivers a message under a moved pointer here, and on one node every actor adopts at one swap, so a delayed adoption needs a second node.
+- S-EVOLVE-03's variant of a partitioned node, and the barrier beyond one node, which wait on `cluster-and-barrier` (S-CLUSTER-01).
 - S-EVOLVE-03, "taken only from the callers S-EVOLVE-01 lists". `a_deploy_on_an_old_base_is_a_conflict` holds only that an anonymous caller is refused.
+- That a bundle route's `nodes_confirmed` turns true: no scenario here goes through `temper_api`, and the scenarios that do run a machine with one bundle for good. `tools/first-run/run.sh` and `checks/44-serve-runs` hold it on a real node.
 
 ## Under the door
 
