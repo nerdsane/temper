@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  pure def mine(x) = x // here
+  pure def mine(x) = x // here 3 naming mine
 }
 
 module app {

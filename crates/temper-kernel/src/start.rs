@@ -12,6 +12,7 @@ use temper_ir::limits::{BOOT_ASK_AGAIN, BOOT_ASK_LASTS};
 use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::platform::{PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, field, key_named};
+use crate::status::{ActorReport, Placed};
 use crate::{MachineError, Row, Txn};
 
 /// What a cluster's first start's asks are told from any caller's by, which every node's shares, so that one move
@@ -87,8 +88,8 @@ impl StartFailure {
         }
     }
 
-    /// Why a hook that ended with this error failed. Any error but these words is a panic's own message, since all
-    /// a hook's other endings say one of them.
+    /// Why a hook that ended with this error failed: the word its machine said, or a panic, whose message the runtime
+    /// starts with that word. Anything else is its store's, or the hook being cancelled, which say nothing of the actor.
     pub fn of_hook(error: &str) -> Self {
         let every = [
             Self::CorruptRecord,
@@ -96,8 +97,25 @@ impl StartFailure {
             Self::StoreCannotWrite,
             Self::RecoveryFailed,
         ];
-        let said = every.into_iter().find(|why| why.word() == error);
-        said.unwrap_or(Self::Panicked)
+        if let Some(said) = every.into_iter().find(|why| why.word() == error) {
+            return said;
+        }
+        if error.starts_with(Self::Panicked.word()) {
+            return Self::Panicked;
+        }
+        Self::of_store(&[&MachineError(String::from(error))])
+    }
+
+    /// Why a start whose store gave up on it failed, as the runtime words that. Only a file that doesn't read as one
+    /// says anything of what the actor holds. A disk that failed doesn't.
+    fn of_stored_files(reason: &str) -> Self {
+        if reason.starts_with(STORED_FILE_UNREADABLE) {
+            Self::CorruptRecord
+        } else if store_is_out_of_room(reason) {
+            Self::StoreCannotWrite
+        } else {
+            Self::RecoveryFailed
+        }
     }
 }
 
@@ -149,7 +167,7 @@ pub enum StartReport {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartEnded {
     Ready { epoch: u64, read: ReadAnswer },
-    Failed { why: StartFailure },
+    Failed { epoch: u64, why: StartFailure },
 }
 
 /// How a node holds an actor right now.
@@ -174,7 +192,7 @@ pub const fn status_of(ended: Option<StartEnded>, holding: Holding) -> StartStat
         (Some(StartEnded::Ready { epoch, read }), Holding::Serving { epoch: serves }) if epoch == serves => {
             StartStatus::Ready { read }
         }
-        (Some(StartEnded::Failed { why }), Holding::NotHeld | Holding::OnItsWay | Holding::Serving { .. }) => {
+        (Some(StartEnded::Failed { why, .. }), Holding::NotHeld | Holding::OnItsWay | Holding::Serving { .. }) => {
             StartStatus::Failed { why }
         }
         _ => StartStatus::Starting,
@@ -219,6 +237,7 @@ impl NodeStarts {
         let ended = match ReadAnswer::of_said(said) {
             Some(read) => StartEnded::Ready { epoch, read },
             None => StartEnded::Failed {
+                epoch,
                 why: StartFailure::of_hook(core::str::from_utf8(said).unwrap_or_default()),
             },
         };
@@ -226,24 +245,51 @@ impl NodeStarts {
     }
 
     /// This actor's hook ended with this error, and there is no instance.
-    pub fn hook_failed(&mut self, actor: &str, error: &str) {
+    pub fn hook_failed(&mut self, actor: &str, epoch: u64, error: &str) {
         let why = StartFailure::of_hook(error);
-        self.ended.insert(String::from(actor), StartEnded::Failed { why });
+        self.ended
+            .insert(String::from(actor), StartEnded::Failed { epoch, why });
     }
 
-    /// This actor's store gave up on it here, for this reason as the runtime words it.
-    pub fn store_failed(&mut self, actor: &str, reason: &str) {
-        let why = if store_is_out_of_room(reason) {
-            StartFailure::StoreCannotWrite
-        } else {
-            StartFailure::CorruptRecord
-        };
-        self.ended.insert(String::from(actor), StartEnded::Failed { why });
+    /// This actor's store gave up on it here, under this epoch, for this reason as the runtime words it.
+    pub fn store_failed(&mut self, actor: &str, epoch: u64, reason: &str) {
+        let why = StartFailure::of_stored_files(reason);
+        self.ended
+            .insert(String::from(actor), StartEnded::Failed { epoch, why });
     }
 
     /// How this actor's start stands, given how this node holds it now.
     pub fn status(&self, actor: &str, holding: Holding) -> StartStatus {
         status_of(self.ended.get(actor).copied(), holding)
+    }
+
+    /// What this life says of each actor it has a place for, and of each other it has seen a start of end
+    /// (S-CLUSTER-07).
+    pub fn actor_reports(&self, placed: Vec<Placed>) -> Vec<ActorReport> {
+        let held = |ended: &StartEnded| match ended {
+            StartEnded::Ready { epoch, .. } | StartEnded::Failed { epoch, .. } => *epoch,
+        };
+        let gone = self
+            .ended
+            .iter()
+            .filter(|(actor, _)| !placed.iter().any(|one| one.actor == **actor));
+        let not_placed: Vec<ActorReport> = gone
+            .map(|(actor, ended)| ActorReport {
+                actor: actor.clone(),
+                holding: Holding::NotHeld,
+                start: status_of(Some(*ended), Holding::NotHeld),
+                epoch: Some(held(ended)),
+                next_due_ms: None,
+            })
+            .collect();
+        let placed = placed.into_iter().map(|one| ActorReport {
+            start: self.status(&one.actor, one.holding),
+            epoch: one.epoch.or_else(|| self.ended.get(&one.actor).map(held)),
+            actor: one.actor,
+            holding: one.holding,
+            next_due_ms: one.next_due_ms,
+        });
+        placed.chain(not_placed).collect()
     }
 
     /// What this life's starts have said of its configuration.
@@ -264,8 +310,10 @@ impl NodeStarts {
     }
 }
 
-/// Whether what a store said means it has no room, in the words a file system and SQLite use for that. A failure of
-/// any other kind is taken for what a restore can't read.
+/// How the runtime starts its reason when a restore met a stored file that doesn't read as one.
+const STORED_FILE_UNREADABLE: &str = "a stored file does not read";
+
+/// Whether what a store said means it has no room, in the words a file system and SQLite use for that.
 fn store_is_out_of_room(reason: &str) -> bool {
     let reason = reason.to_ascii_lowercase();
     ["no space", "disk is full", "disk i/o", "full"]
@@ -309,7 +357,10 @@ impl FirstStart {
         }
         let (action, input) = if self.to_record {
             let input = vec![
-                (String::from(field::ISSUER), Value::Text(configured.issuer.clone())),
+                (
+                    String::from(field::ISSUER),
+                    Value::Text(configured.issuer.clone().into()),
+                ),
                 (String::from(field::KEYS), configured.keys.clone()),
             ];
             (PlatformAction::RecordPlatformIssuer, input)
@@ -320,7 +371,7 @@ impl FirstStart {
             key: key_named(FIRST_START),
             action,
             input,
-            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+            principal: Principal::verified(CallerKind::Platform, OpaqueId::parse(PLATFORM).ok()?, None),
             verified_under: None,
         };
         let body = ask.to_bytes().ok()?;
@@ -374,7 +425,10 @@ impl FirstStart {
 fn stored_issuer(fact: &BTreeMap<Name, Value>) -> Option<ConfiguredIssuer> {
     let field_of = |called: &str| fact.get(&Name::parse(called).ok()?).cloned();
     match (field_of(field::ISSUER)?, field_of(field::KEYS)?) {
-        (Value::Text(issuer), keys) => Some(ConfiguredIssuer { issuer, keys }),
+        (Value::Text(issuer), keys) => Some(ConfiguredIssuer {
+            issuer: String::from(issuer.as_str()),
+            keys,
+        }),
         _ => None,
     }
 }

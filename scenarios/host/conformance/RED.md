@@ -63,6 +63,43 @@ scenario=timer_runs_with_no_faults_at_all seed=1 commit=da6dbc8f978a9ae0cebff839
 scenario=lost_ownership_is_signalled seed=1 commit=da6dbc8f978a9ae0cebff8391d26e61ee194c667 assertion=the new holder never answered: nothing tested
 scenario=start_hook_can_store_its_first_snapshot seed=1 commit=da6dbc8f978a9ae0cebff8391d26e61ee194c667 assertion=the request was never answered: nothing tested
 
+## A wake that crosses nodes
+
+These ran at the commit below, on the runtime as it came, where a wake loops back to the node whose scan found it. Each failed on its own assertion, on all of seeds 0 to 49.
+
+scenario=wake_to_a_node_that_just_died seed=0 commit=46e5ee41446598ef176633cb66b094459f739387 assertion=no wake left node 1 for its owner, node 2, which had just died: nothing tested
+scenario=wake_follows_an_owner_change seed=0 commit=46e5ee41446598ef176633cb66b094459f739387 assertion=no wake took the old route to node 1, only []: nothing tested
+scenario=wake_arrives_twice seed=0 commit=46e5ee41446598ef176633cb66b094459f739387 assertion=no wake's frame arrived twice, of []: nothing tested
+scenario=wake_lost_on_its_way_leaves_the_entry seed=0 commit=46e5ee41446598ef176633cb66b094459f739387 assertion=no wake's frame was lost, of []: nothing tested
+scenario=timer_is_delivered_through_network_faults seed=0 commit=46e5ee41446598ef176633cb66b094459f739387 assertion=timers set and answered that never ran: ["t1", "t2"], in 12277422 ms
+
+The first four failed because the wake they watch does not exist there, and their later assertions, that the timer still runs, are the ones the code they wait for has to meet. At the same commit timer_is_delivered_while_set failed on seeds 2, 31, 43 and 108 of 0 to 299, and passed on seeds 66 and 163, which the schedule had moved on from since they were recorded.
+
+timer_is_delivered_through_network_faults came to run two seeds and ask one wake of the pair, once a scanner whose clock had crept ahead was seen to take every actor over with no wake leaving it. That form ran again on the same runtime, with its seed 0 failing as above, and failed on all of seeds 0 to 49.
+
+## A wake on the tree merged with foundation-sim
+
+The merge changed what these scenarios share, so each needed a new red. These ran at the commit below, which puts back the one line of the runtime that sends a wake to its own node. Each failed on its own assertion on all of seeds 0 to 49, but timer_is_delivered_while_set, which failed on seeds 53, 61, 193 and 262 of 0 to 299.
+
+scenario=timer_runs_with_no_faults_at_all seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=timers set and answered that never ran: ["t1", "t2"], in 2700000 ms, with no fault at all
+scenario=timer_is_delivered_while_set seed=53 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=timers set and answered that never ran: ["t3"], in 11755942 ms
+scenario=timer_is_delivered_through_network_faults seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=timers set and answered that never ran: ["t1", "t2"], in 12242516 ms
+scenario=wake_to_a_node_that_just_died seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=no wake left node 1 for its owner, node 2, which had just died: nothing tested
+scenario=wake_follows_an_owner_change seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=no wake took the old route to node 1, only []: nothing tested
+scenario=wake_arrives_twice seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=no wake's frame arrived twice, of []: nothing tested
+scenario=wake_lost_on_its_way_leaves_the_entry seed=0 commit=1d1032a49703e841d7c39d872f918c7816194265 assertion=no wake's frame was lost, of []: nothing tested
+
+wake_arrives_twice failed there only because no wake left to be copied, since no copy has ever made a timer run twice on this runtime. So its count has been seen to fail only under a plant, the audit's: `Sample::on_timer` sets its timer again on its first run, so that a firing applies twice. With that in, on the commit below, it fails on all of seeds 0 to 19 with "node 2 holds 2 runs of timer t".
+
+These two ran with the wake going to its owner again, at the commit below, where it answers a wake with "delivered" whatever Execution will do with it, and lets wakes fill a peer's waiting limit. Each failed on its own assertion on all of seeds 0 to 49.
+
+scenario=wake_to_a_stopped_owner seed=0 commit=75794736573ab297e777b30b7eb5950c4b64c6be assertion=8 wakes went to the stopped owner, of 8, and in 3000000 ms nothing ran the timer of woken, on nodes [2]
+scenario=wake_burst_leaves_a_caller_room seed=0 commit=75794736573ab297e777b30b7eb5950c4b64c6be assertion=with 4 wakes' frames out and a limit of 4, the caller heard ["NotAnswered { call: 27, actor: \"caller\", body: [114, 101, 97, 100], may_have_run: false }"]
+
+This one ran at the commit below, where a wake that meets a peer's waiting limit takes the scan's whole backoff with it, and failed on its own assertion on 13 of seeds 0 to 49.
+
+scenario=wake_past_a_peers_limit_goes_on_the_next_scan seed=2 commit=979dc5cbd0bfe2570de89499d4f26a670c902e1a assertion=11 of 12 timers ran, 720000 ms after the scan, with 11 wakes' frames sent
+
 The first full run of 200 seeds. A run lost node 1 for good under the seed's faults, and the last look at the end still called from node 1, which is not there.
 
 scenario=answered_writes_are_in_every_later_restore seed=119 commit=257e97c6b5794c983a5c18ce390aaa609e7d01b0 assertion=transition 11072: node not booted
@@ -94,3 +131,27 @@ The same again at the commit below, past main's change to the scenarios crate, w
 
 scenario=timer_give_up_is_recorded seed=0 commit=485191b8242aec18c771ac05a6ef7a563e48af83 assertion=a timer gave up and its actor holds no record of it
 scenario=timer_give_up_is_recorded seed=373 commit=485191b8242aec18c771ac05a6ef7a563e48af83 assertion=a timer gave up and its actor holds no record of it
+
+## A wake on main's simulator, and on the real machine
+
+Merging main changed what these scenarios share, so each needed a new red, from main's `temper-v2 dst`. The wake scenarios and timer_is_delivered_through_network_faults also moved from `Sample` and a wrapper of their own to the real machine through `MachineFrom`, which edited their files. By then main had landed a fix of its own, so the commit below puts back both places that send a wake on: a scan's wake loops back to its own node, and a load's refusal sends nothing further. These ran on a build workspace, through `ws-run`, so the simulator's record of them is in that workspace's clone. Each failed on its own assertion on all of seeds 0 to 19, but timer_is_delivered_while_set, which failed on seeds 53, 58, 61 and 193 of 0 to 299.
+
+scenario=timer_runs_with_no_faults_at_all seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=timers set and answered that never ran: ["t1", "t2"], in 2700000 ms, with no fault at all
+scenario=timer_is_delivered_while_set seed=53 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=timers set and answered that never ran: ["t3"], in 11755942 ms
+scenario=timer_is_delivered_while_set seed=58 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=timers set and answered that never ran: ["t2", "t3"], in 19581379 ms
+scenario=timer_is_delivered_while_set seed=61 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=timers set and answered that never ran: ["t1", "t2", "t3"], in 11642367 ms
+scenario=timer_is_delivered_while_set seed=193 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=timers set and answered that never ran: ["t3"], in 19493546 ms
+scenario=timer_is_delivered_through_network_faults seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake crossed the network: nothing tested
+scenario=wake_to_a_node_that_just_died seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake left node 1 for its owner, node 2, which had just died: nothing tested
+scenario=wake_follows_an_owner_change seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake took the old route to node 1, only []: nothing tested
+scenario=wake_arrives_twice seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake's frame arrived twice, of []: nothing tested
+scenario=wake_lost_on_its_way_leaves_the_entry seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake's frame was lost, of []: nothing tested
+scenario=wake_to_a_stopped_owner seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake took the route to the stopped owner, of []: nothing tested
+scenario=wake_burst_leaves_a_caller_room seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake's frame was out when the caller asked, of 0 in all: nothing tested
+scenario=wake_past_a_peers_limit_goes_on_the_next_scan seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake left the scanner: nothing tested
+
+timer_runs_with_no_faults_at_all and timer_is_delivered_while_set failed because a timer never ran. The others failed because the wake they watch never left its scanner, so these lines show they cannot pass without a wake on the wire, and no more. Their later assertions were seen failing on the commits named above, in the scenarios' older form. Three have a line of their own, and with it out on the merged tree each failed alone: wake_to_a_stopped_owner on all of 30 seeds with a node that admits nothing no longer refusing a wake, wake_burst_leaves_a_caller_room on all of 30 with wakes taking a peer's whole limit, and wake_past_a_peers_limit_goes_on_the_next_scan on 7 of 30 with a wake that never left taking the scan's backoff. wake_arrives_twice's count failed on all of 30, with "node 2 holds 2 runs of timer t", with the real machine's fire committing twice. Those were scratch builds, so they have no lines here.
+
+timer_is_delivered_on_one_node's first lines said the fact was known failing on several nodes, and that edit needs a new red too. With a wake looped back it passes, as it should on one node, where the scanner is the owner. So the commit below has no wake reach anything, and it failed on all of seeds 0 to 3.
+
+scenario=timer_is_delivered_on_one_node seed=0 commit=e650d046fb74c7dedfa39a75629e69e4dae8e86b assertion=timers set and answered that never ran: ["t1", "t2", "t3"], in 30901077 ms

@@ -320,7 +320,7 @@ pub fn the_key() -> Vec<Line> {
                 panic!("a line of the key is too short: {line}");
             };
             let input = input.split_once('=').map_or_else(Vec::new, |(key, value)| {
-                let value = value.parse().map_or_else(|_| Value::Text(value.to_owned()), int);
+                let value = value.parse().map_or_else(|_| Value::Text(value.into()), int);
                 vec![(key.to_owned(), value)]
             });
             Line {

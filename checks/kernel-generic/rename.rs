@@ -371,7 +371,7 @@ fn sample(ty: &Type, walker: &mut Walker) -> Option<Value> {
     Some(match ty {
         Type::Bool => Value::Bool(walker.below(2) == 0),
         Type::Int => Value::Int(int(walker.below(3))),
-        Type::Text => Value::Text(format!("w{}", walker.below(3))),
+        Type::Text => Value::Text(format!("w{}", walker.below(3)).into()),
         Type::Time => Value::Time(Time(int(walker.below(1000)))),
         Type::Milliseconds => Value::Milliseconds(int(walker.below(1000))),
         Type::Blob | Type::Principal => return None,
@@ -380,7 +380,7 @@ fn sample(ty: &Type, walker: &mut Walker) -> Option<Value> {
             for (name, field) in fields {
                 sampled.insert(name.clone(), sample(field, walker)?);
             }
-            Value::Record(sampled)
+            Value::Record(sampled.into())
         }
         Type::List(item) => {
             let count = walker.below(3);
@@ -512,7 +512,7 @@ fn renamed_value(value: &Value, renaming: &Renaming) -> Result<Value, String> {
             for (name, field) in fields {
                 renamed.insert(renaming.name(name)?, each(field)?);
             }
-            Value::Record(renamed)
+            Value::Record(renamed.into())
         }
         Value::List(items) => Value::List(items.iter().map(each).collect::<Result<_, _>>()?),
         Value::Set(items) => Value::Set(items.iter().map(each).collect::<Result<_, _>>()?),
@@ -521,7 +521,7 @@ fn renamed_value(value: &Value, renaming: &Renaming) -> Result<Value, String> {
             for (key, entry) in entries {
                 renamed.insert(each(key)?, each(entry)?);
             }
-            Value::Map(renamed)
+            Value::Map(renamed.into())
         }
         Value::Sum { variant, payload } => Value::Sum {
             variant: renaming.name(variant)?,
@@ -693,6 +693,7 @@ fn show_value(value: &Value, turn: &dyn Fn(&str) -> String) -> String {
 fn show_refusal(reason: &RefusedFor, turn: &dyn Fn(&str) -> String) -> String {
     match reason {
         RefusedFor::UndeclaredAction => "undeclared action".to_string(),
+        RefusedFor::InvalidId => "invalid id".to_string(),
         RefusedFor::BadInput { why } => format!("bad input {}", quoted_words(why, turn)),
         RefusedFor::RecordExists => "record exists".to_string(),
         RefusedFor::NoSuchRecord => "no such record".to_string(),
@@ -709,6 +710,12 @@ fn show_refusal(reason: &RefusedFor, turn: &dyn Fn(&str) -> String) -> String {
         RefusedFor::NoKey => "no key".to_string(),
         RefusedFor::KeyConflict => "key conflict".to_string(),
         RefusedFor::RecordMoved => "record moved".to_string(),
+        RefusedFor::NeedsClaims { position, claims, .. } => {
+            let keys: Vec<String> = claims.iter().map(|one| turn(one.key.as_str())).collect();
+            format!("needs claims at {position} on {keys:?}")
+        }
+        RefusedFor::KeyHeld { key, .. } => format!("key {} held", turn(key.as_str())),
+        RefusedFor::DispatchTransient => "dispatch transient".to_string(),
     }
 }
 
@@ -721,7 +728,7 @@ fn show_commit(commit: &CommitRecord, turn: &dyn Fn(&str) -> String) -> String {
                 "{}#{} {}",
                 turn(one.record.as_str()),
                 one.id.as_str(),
-                show_value(&Value::Record(one.fields.clone()), turn),
+                show_value(&Value::Record(one.fields.clone().into()), turn),
             )
         })
         .collect();
@@ -794,6 +801,8 @@ fn armed_in_the_log(one: &MoveRequest, rows: &mut Rows<'_>) -> Result<MoveReques
         refused: None,
         fired: None,
         caused_by: None,
+        message_outcome: None,
+        claims: Vec::new(),
         asked_effects: Vec::new(),
         effect_journal: Vec::new(),
     };

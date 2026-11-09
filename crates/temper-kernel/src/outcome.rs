@@ -14,15 +14,16 @@ use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::MachineError;
 use crate::commit::{MoveReply, RefusedFor};
-use crate::log::{Reader, put_position, put_text, read_position, read_value, write_value};
+use crate::log::{Reader, put_position, read_position, read_value, write, write_value};
 use crate::read::{AuthorizedRead, Minted};
+use crate::refusal::{TypedRefusal, put_told, read_told};
 
 /// What failed, and all an answer says of it. What else is known of it goes only to telemetry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,12 +175,24 @@ pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
             Ok(HeardRead::Absent { position }) => ReadOutcome::Absent {
                 reflects: reflects(position),
             },
-            Ok(HeardRead::Refused) => failed(FailureCode::ReadRefused),
+            Ok(HeardRead::Refused { .. }) => failed(FailureCode::ReadRefused),
             Ok(HeardRead::Undecided) => failed(FailureCode::PolicyEngine),
             Err(_) => failed(FailureCode::Runtime),
         },
         CallEnded::HandlerFailed => failed(FailureCode::Store),
         CallEnded::NeverRan | CallEnded::MayHaveRun => failed(FailureCode::Runtime),
+    }
+}
+
+/// What a refused caller reads of this call (S-POLICY-06), if a move or a read was refused. A policy that could not
+/// decide refused nothing (S-AUTH-11), and neither did a call that did not end in a reply.
+pub fn heard_refusal(ended: CallEnded<'_>) -> Option<TypedRefusal> {
+    let CallEnded::Replied(reply) = ended else {
+        return None;
+    };
+    match HeardRead::from_bytes(reply) {
+        Ok(HeardRead::Refused { told }) => told,
+        _ => MoveReply::told_in(reply).ok().flatten(),
     }
 }
 
@@ -206,19 +219,23 @@ impl ReadReply {
         }
     }
 
-    pub(crate) fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+    /// Its form, with what a refused caller reads, if it was refused.
+    pub(crate) fn to_bytes(&self, told: Option<&TypedRefusal>) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
         match self {
             Self::Found(read) => {
                 out.push(b'f');
-                read.position().encode(&mut out);
-                write_value(&Value::Record(read.fields().clone()), &mut out)?;
+                write_u64(read.position(), &mut out);
+                write_value(&Value::Record(read.fields().clone().into()), &mut out)?;
             }
             Self::Absent { position } => {
                 out.push(b'n');
                 put_position(*position, &mut out);
             }
-            Self::Refused => out.push(b'x'),
+            Self::Refused => {
+                out.push(b'x');
+                put_told(told, &mut out)?;
+            }
             Self::Undecided => out.push(b'u'),
         }
         Ok(out)
@@ -234,7 +251,9 @@ enum HeardRead {
     Absent {
         position: Option<u64>,
     },
-    Refused,
+    Refused {
+        told: Option<TypedRefusal>,
+    },
     Undecided,
 }
 
@@ -248,12 +267,17 @@ impl HeardRead {
                 let Value::Record(fields) = read_value(&mut reader)? else {
                     return Err(malformed("a found record's fields"));
                 };
-                Self::Found { fields, position }
+                Self::Found {
+                    fields: fields.into_entries().into_iter().collect(),
+                    position,
+                }
             }
             b'n' => Self::Absent {
                 position: read_position(&mut reader)?,
             },
-            b'x' => Self::Refused,
+            b'x' => Self::Refused {
+                told: read_told(&mut reader)?,
+            },
             b'u' => Self::Undecided,
             _ => return Err(malformed("a read's reply")),
         };
@@ -274,9 +298,9 @@ pub struct ReadRequest {
 impl ReadRequest {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'r'];
-        put_text(self.record.as_str(), &mut out);
-        put_text(self.id.as_str(), &mut out);
-        write_value(&Value::Principal(self.principal.clone()), &mut out)?;
+        write(&self.record, &mut out)?;
+        write(&self.id, &mut out)?;
+        write(&self.principal, &mut out)?;
         Ok(out)
     }
 
@@ -288,9 +312,7 @@ impl ReadRequest {
         };
         let record = reader.name()?;
         let id = reader.id()?;
-        let Value::Principal(principal) = read_value(&mut reader)? else {
-            return Err(malformed("a read request's principal"));
-        };
+        let principal = reader.read()?;
         reader.finished()?;
         Ok(Self { record, id, principal })
     }

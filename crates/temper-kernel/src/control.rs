@@ -7,6 +7,9 @@
 //! bundle was admitted against, so its commit and its answer are two things: [`ControlReply::Committed`] says the
 //! move is in the log, and [`ControlRequest::AnswerOf`] asks whether the barrier has answered it.
 //!
+//! A caller's own ask files a pending decision here (S-POLICY-06), so that at most one waits per caller, action and
+//! record, by the one actor's log. A refusal files none, and no move answers one yet (`docs/NOT-WIRED.md`).
+//!
 //! [`ServedMachine`](crate::served::ServedMachine) runs this for the actor named [`CONTROL_ACTOR`], and runs every other
 //! actor of the app under what its node was started with. No node takes up a move of the pointer yet, for the reason
 //! `docs/NOT-WIRED.md` gives, so no node has adopted any deploy, and [`ControlRequest::AnswerOf`] says
@@ -17,7 +20,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
@@ -34,6 +37,7 @@ use crate::log::{
     Reader, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional, write_value,
 };
 use crate::policy::Authority;
+use crate::refusal::{Asked, may_ask};
 use crate::scope::RunningScope;
 use crate::start::{ReadAnswer, StartFailure};
 use crate::{MachineError, Txn};
@@ -65,7 +69,7 @@ impl GrantAsked {
 
     fn write(&self, out: &mut Vec<u8>) -> Result<(), MachineError> {
         write_value(&Value::User(self.holder.clone()), out)?;
-        write_grantable(&self.gives, out);
+        write_grantable(&self.gives, out)?;
         write_optional(self.scope.as_ref(), out)?;
         write_optional(self.expiry.as_ref(), out)?;
         write_optional(self.budget.as_ref(), out)?;
@@ -146,6 +150,12 @@ pub enum ControlRequest {
         principal: Principal,
         key: String,
     },
+    /// File a pending decision on this (S-POLICY-06), for this caller, unless one already waits.
+    AskDecision {
+        asked: Asked,
+        record: OpaqueId,
+        principal: Principal,
+    },
 }
 
 impl ControlRequest {
@@ -159,19 +169,19 @@ impl ControlRequest {
                 key,
             } => {
                 out.push(b'p');
-                put_text(bundle, &mut out);
-                put_text(parent, &mut out);
+                put_text(bundle, &mut out)?;
+                put_text(parent, &mut out)?;
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
             }
             Self::EndAdmission { proposal, verdict } => {
                 out.push(b'e');
-                proposal.encode(&mut out);
-                put_text(verdict, &mut out);
+                write_u64(*proposal, &mut out);
+                put_text(verdict, &mut out)?;
             }
             Self::AdmissionOf { proposal } => {
                 out.push(b'a');
-                proposal.encode(&mut out);
+                write_u64(*proposal, &mut out);
             }
             Self::Deploy {
                 proposal,
@@ -179,38 +189,38 @@ impl ControlRequest {
                 key,
             } => {
                 out.push(b'd');
-                proposal.encode(&mut out);
+                write_u64(*proposal, &mut out);
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
             }
             Self::AnswerOf { deploy } => {
                 out.push(b'w');
-                deploy.encode(&mut out);
+                write_u64(*deploy, &mut out);
             }
             Self::Pointer => out.push(b'n'),
             Self::RecordOwner { owner, principal, key } => {
                 out.push(b'o');
                 write_value(&Value::User(owner.clone()), &mut out)?;
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
             }
             Self::OwnerErased { person, principal, key } => {
                 out.push(b'x');
                 write_value(&Value::User(person.clone()), &mut out)?;
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
             }
             Self::Give { grant, principal, key } => {
                 out.push(b'g');
                 grant.write(&mut out)?;
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
             }
             Self::Take { grant, principal, key } => {
                 out.push(b't');
                 grant.write(&mut out)?;
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
             }
             Self::AcceptDiff {
                 proposal,
@@ -219,10 +229,20 @@ impl ControlRequest {
                 key,
             } => {
                 out.push(b'f');
-                proposal.encode(&mut out);
-                put_text(content, &mut out);
+                write_u64(*proposal, &mut out);
+                put_text(content, &mut out)?;
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
+            }
+            Self::AskDecision {
+                asked,
+                record,
+                principal,
+            } => {
+                out.push(b'k');
+                asked.put(&mut out)?;
+                put_text(record.as_str(), &mut out)?;
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
             }
         }
         Ok(out)
@@ -293,6 +313,11 @@ impl ControlRequest {
                 principal: principal(&mut reader)?,
                 key: reader.text()?,
             },
+            b'k' => Self::AskDecision {
+                asked: Asked::read(&mut reader)?,
+                record: reader.id()?,
+                principal: principal(&mut reader)?,
+            },
             _ => return Err(malformed("a control request's form")),
         };
         reader.finished()?;
@@ -330,6 +355,8 @@ pub enum ControlRefusal {
     LastOwner,
     /// The platform records an owner only for an app that has none (S-POLICY-09).
     HasOwners,
+    /// That key already names another move on this actor: of another kind, by another caller or of something else.
+    KeyConflict,
     /// The machine could not do this.
     CouldNotRun { why: String },
 }
@@ -352,12 +379,14 @@ pub enum ControlReply {
     Waiting { position: u64 },
     /// What the pointer names, and the position of this log that named it.
     Pointer { bundle: String, position: u64 },
+    /// A pending decision by this id waits on what was asked, filed by this ask or an earlier one.
+    DecisionWaits { decision: u64 },
     /// It did not happen.
     Refused { reason: ControlRefusal },
 }
 
 impl ControlRefusal {
-    fn write(&self, out: &mut Vec<u8>) {
+    fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Caller => out.push(b'c'),
             Self::NoSuchProposal => out.push(b'n'),
@@ -366,11 +395,13 @@ impl ControlRefusal {
             Self::NotAnOwner => out.push(b'o'),
             Self::LastOwner => out.push(b'l'),
             Self::HasOwners => out.push(b'h'),
+            Self::KeyConflict => out.push(b'k'),
             Self::CouldNotRun { why } => {
                 out.push(b'x');
-                put_text(why, out);
+                put_text(why, out)?;
             }
         }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -382,6 +413,7 @@ impl ControlRefusal {
             b'o' => Self::NotAnOwner,
             b'l' => Self::LastOwner,
             b'h' => Self::HasOwners,
+            b'k' => Self::KeyConflict,
             b'x' => Self::CouldNotRun { why: reader.text()? },
             _ => {
                 return Err(InputError::Malformed {
@@ -393,16 +425,17 @@ impl ControlRefusal {
 }
 
 impl AdmissionOutcome {
-    fn write(&self, out: &mut Vec<u8>) {
+    fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Running => out.push(b'r'),
             Self::Admitted => out.push(b'a'),
             Self::Refused { why } => {
                 out.push(b'x');
-                put_text(why, out);
+                put_text(why, out)?;
             }
             Self::Unknown => out.push(b'u'),
         }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -421,46 +454,50 @@ impl AdmissionOutcome {
 }
 
 impl ControlReply {
-    pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
         match self {
             Self::Proposed { position } => {
                 out.push(b'p');
-                position.encode(&mut out);
+                write_u64(*position, &mut out);
             }
             Self::Admission { outcome } => {
                 out.push(b'a');
-                outcome.write(&mut out);
+                outcome.write(&mut out)?;
             }
             Self::Committed { position } => {
                 out.push(b'c');
-                position.encode(&mut out);
+                write_u64(*position, &mut out);
             }
             Self::Conflict { head, parent } => {
                 out.push(b'x');
-                put_text(head, &mut out);
-                put_text(parent, &mut out);
+                put_text(head, &mut out)?;
+                put_text(parent, &mut out)?;
             }
             Self::Answered { position, bundle } => {
                 out.push(b'd');
-                position.encode(&mut out);
-                put_text(bundle, &mut out);
+                write_u64(*position, &mut out);
+                put_text(bundle, &mut out)?;
             }
             Self::Waiting { position } => {
                 out.push(b'w');
-                position.encode(&mut out);
+                write_u64(*position, &mut out);
             }
             Self::Pointer { bundle, position } => {
                 out.push(b'n');
-                put_text(bundle, &mut out);
-                position.encode(&mut out);
+                put_text(bundle, &mut out)?;
+                write_u64(*position, &mut out);
+            }
+            Self::DecisionWaits { decision } => {
+                out.push(b'k');
+                write_u64(*decision, &mut out);
             }
             Self::Refused { reason } => {
                 out.push(b'r');
-                reason.write(&mut out);
+                reason.write(&mut out)?;
             }
         }
-        out
+        Ok(out)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
@@ -489,6 +526,9 @@ impl ControlReply {
             b'n' => Self::Pointer {
                 bundle: reader.text()?,
                 position: reader.number()?,
+            },
+            b'k' => Self::DecisionWaits {
+                decision: reader.number()?,
             },
             b'r' => Self::Refused {
                 reason: ControlRefusal::read(&mut reader)?,
@@ -527,6 +567,12 @@ const PARENT: &str = "parent";
 const HOLDER_EPOCH: &str = "holder_epoch";
 const REFUSED_WHY: &str = "refused_why";
 const ADMITTED: &str = "admitted";
+/// What holds a pending decision in the log.
+const PENDING_DECISION: &str = "PendingDecision";
+const ASK_DECISION: &str = "AskDecision";
+const ASKED_MOVE: &str = "asked_move";
+const ASKED_READ: &str = "asked_read";
+const ASKED_OF: &str = "asked_of";
 
 fn name(text: &str) -> Result<Name, MachineError> {
     Ok(Name::parse(text)?)
@@ -534,7 +580,7 @@ fn name(text: &str) -> Result<Name, MachineError> {
 
 fn text_of(fields: &BTreeMap<Name, Value>, field: &str) -> Option<String> {
     match fields.get(&Name::parse(field).ok()?) {
-        Some(Value::Text(text)) => Some(text.clone()),
+        Some(Value::Text(text)) => Some(text.to_string()),
         _ => None,
     }
 }
@@ -590,6 +636,38 @@ pub const fn owner_news(_commit: &CommitRecord, _app: AppId) -> Option<ControlRe
     None
 }
 
+/// One pending decision as a control actor's log holds it (S-POLICY-06): a stored request for approval, which only its
+/// caller's own ask files, and which an approval names by its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingDecision {
+    /// The position of the control actor's log that filed it.
+    pub id: u64,
+    pub caller: Principal,
+    pub asked: Asked,
+    pub record: OpaqueId,
+}
+
+/// Each pending decision that waits in this control actor's log, in the log's order. No move answers one yet, so each
+/// one filed waits (`docs/NOT-WIRED.md`).
+pub fn pending_decisions(log: &[CommitRecord]) -> Vec<PendingDecision> {
+    let filed = log.iter().filter_map(|commit| {
+        let fields = &written_of(commit, PENDING_DECISION)?.fields;
+        let named = |field| name(&text_of(fields, field)?).ok();
+        let asked = match (named(ASKED_MOVE), named(ASKED_READ)) {
+            (Some(action), None) => Asked::Move { action },
+            (None, Some(record)) => Asked::Read { record },
+            _ => return None,
+        };
+        Some(PendingDecision {
+            id: commit.position,
+            caller: commit.principal.clone(),
+            asked,
+            record: OpaqueId::new(text_of(fields, ASKED_OF)?),
+        })
+    });
+    filed.collect()
+}
+
 /// A proposal, as the log holds it.
 struct Proposal {
     bundle: String,
@@ -625,7 +703,7 @@ impl ControlLog {
     /// that is gone if no row says so and this is another holder: a start with no end, which ends unknown.
     fn proposal(&self, at: u64, epoch: u64) -> Option<Proposal> {
         let id = at.to_string();
-        let of_it = |commit: &&CommitRecord| written_of(commit, PROPOSAL).is_some_and(|one| one.id.as_str() == id);
+        let of_it = |commit: &&CommitRecord| written_of(commit, PROPOSAL).is_some_and(|one| one.id.to_string() == id);
         let mut rows = self.commits.iter().filter(of_it);
         let fields = &written_of(rows.next()?, PROPOSAL)?.fields;
         let ended = rows.next().and_then(|commit| written_of(commit, PROPOSAL));
@@ -644,10 +722,31 @@ impl ControlLog {
         })
     }
 
-    /// The commit a caller's key already made, if one did.
-    fn made_by(&self, key: &str) -> Option<&CommitRecord> {
+    /// The position of what a caller's key already made, if it made this very move: this kind of move, by this caller,
+    /// writing these fields of this record. A key that made anything else is a conflict (S-COMMIT-03), and a repeat of it
+    /// must not hear of a commit that is not the one it asks for.
+    fn repeat_of(
+        &self,
+        key: &str,
+        (action, principal): (&str, &Principal),
+        (record, fields): (&str, &[(&str, &str)]),
+    ) -> Result<Option<u64>, ControlRefusal> {
         let key = CommitKey::Caller(String::from(key));
-        self.commits.iter().find(|commit| commit.key == key)
+        let Some(first) = self.commits.iter().find(|commit| commit.key == key) else {
+            return Ok(None);
+        };
+        let same_fields = |written: &WrittenRecord| {
+            let holds = |(field, value): &(&str, &str)| text_of(&written.fields, field).as_deref() == Some(*value);
+            fields.iter().all(holds)
+        };
+        let same = first.action.as_str() == action
+            && first.principal == *principal
+            && written_of(first, record).is_some_and(same_fields);
+        if same {
+            Ok(Some(first.position))
+        } else {
+            Err(ControlRefusal::KeyConflict)
+        }
     }
 }
 
@@ -715,7 +814,7 @@ impl Control<'_> {
     fn caller_request(action: Name, principal: &Principal, key: &str) -> Result<MoveRequest, MachineError> {
         Ok(MoveRequest {
             action,
-            record: OpaqueId::new(String::from(CONTROL_ACTOR)),
+            record: OpaqueId::parse(CONTROL_ACTOR)?,
             input: Vec::new(),
             principal: principal.clone(),
             key: String::from(key),
@@ -738,19 +837,23 @@ impl Control<'_> {
                 reason: ControlRefusal::Caller,
             });
         }
-        if let Some(made) = self.log.made_by(key) {
-            return Ok(ControlReply::Proposed {
-                position: made.position,
-            });
+        let this_move = (PROPOSAL, [(BUNDLE, bundle), (PARENT, parent)]);
+        match self
+            .log
+            .repeat_of(key, (PROPOSE, principal), (this_move.0, &this_move.1))
+        {
+            Ok(Some(position)) => return Ok(ControlReply::Proposed { position }),
+            Ok(None) => {}
+            Err(reason) => return Ok(ControlReply::Refused { reason }),
         }
         let fields = [
-            (name(BUNDLE)?, Value::Text(String::from(bundle))),
-            (name(PARENT)?, Value::Text(String::from(parent))),
+            (name(BUNDLE)?, Value::Text(String::from(bundle).into())),
+            (name(PARENT)?, Value::Text(String::from(parent).into())),
             (name(HOLDER_EPOCH)?, epoch_value(txn.epoch())),
         ];
         let written = WrittenRecord {
             record: name(PROPOSAL)?,
-            id: OpaqueId::new(position.to_string()),
+            id: OpaqueId::parse(&position.to_string())?,
             fields: fields.into_iter().collect(),
         };
         let request = Self::caller_request(name(PROPOSE)?, principal, key)?;
@@ -777,13 +880,13 @@ impl Control<'_> {
         let outcome = outcome_of_verdict(&asked.bundle, verdict);
         let mut fields = BTreeMap::new();
         if let AdmissionOutcome::Refused { why } = &outcome {
-            fields.insert(name(REFUSED_WHY)?, Value::Text(why.clone()));
+            fields.insert(name(REFUSED_WHY)?, Value::Text(why.clone().into()));
         } else {
             fields.insert(name(ADMITTED)?, Value::Bool(true));
         }
         let written = WrittenRecord {
             record: name(PROPOSAL)?,
-            id: OpaqueId::new(proposal.to_string()),
+            id: OpaqueId::parse(&proposal.to_string())?,
             fields,
         };
         let request = MoveRequest {
@@ -809,12 +912,17 @@ impl Control<'_> {
         if !may_change_the_app(principal) {
             return refused(ControlRefusal::Caller);
         }
-        if let Some(made) = self.log.made_by(key) {
-            return Ok(ControlReply::Committed {
-                position: made.position,
-            });
+        let asked = self.log.proposal(proposal, txn.epoch());
+        let bundle_asked = asked.as_ref().map_or("", |one| one.bundle.as_str());
+        match self
+            .log
+            .repeat_of(key, (DEPLOY, principal), (POINTER, &[(BUNDLE, bundle_asked)]))
+        {
+            Ok(Some(position)) => return Ok(ControlReply::Committed { position }),
+            Ok(None) => {}
+            Err(reason) => return refused(reason),
         }
-        let Some(asked) = self.log.proposal(proposal, txn.epoch()) else {
+        let Some(asked) = asked else {
             return refused(ControlRefusal::NoSuchProposal);
         };
         if asked.outcome != AdmissionOutcome::Admitted {
@@ -830,17 +938,55 @@ impl Control<'_> {
             });
         }
         let fields = [
-            (name(BUNDLE)?, Value::Text(asked.bundle)),
-            (name(PARENT)?, Value::Text(asked.parent)),
+            (name(BUNDLE)?, Value::Text(asked.bundle.into())),
+            (name(PARENT)?, Value::Text(asked.parent.into())),
         ];
         let written = WrittenRecord {
             record: name(POINTER)?,
-            id: OpaqueId::new(String::from(POINTER)),
+            id: OpaqueId::parse(POINTER)?,
             fields: fields.into_iter().collect(),
         };
         let request = Self::caller_request(name(DEPLOY)?, principal, key)?;
         self.append(position, &request, Cause::Request, written, txn)?;
         Ok(ControlReply::Committed { position })
+    }
+
+    /// A caller's own ask (S-POLICY-06): one pending decision on what it asks, unless one already waits, which it hears
+    /// of. So a retry needs no key of its own, and at most one waits per caller, action and record.
+    fn ask_decision(
+        &self,
+        position: u64,
+        asked: &Asked,
+        record: &OpaqueId,
+        caller: &Principal,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
+        if !may_ask(caller) {
+            return Ok(ControlReply::Refused {
+                reason: ControlRefusal::Caller,
+            });
+        }
+        let same_caller = |one: &PendingDecision| one.caller.kind() == caller.kind() && one.caller.id() == caller.id();
+        let filed = pending_decisions(&self.log.commits);
+        let waiting = filed
+            .iter()
+            .find(|one| same_caller(one) && one.asked == *asked && one.record == *record);
+        if let Some(waiting) = waiting {
+            return Ok(ControlReply::DecisionWaits { decision: waiting.id });
+        }
+        let what = match asked {
+            Asked::Move { action } => (name(ASKED_MOVE)?, Value::Text(action.as_str().into())),
+            Asked::Read { record } => (name(ASKED_READ)?, Value::Text(record.as_str().into())),
+        };
+        let fields = [what, (name(ASKED_OF)?, Value::Text(record.as_str().into()))];
+        let written = WrittenRecord {
+            record: name(PENDING_DECISION)?,
+            id: OpaqueId::new(position.to_string()),
+            fields: fields.into_iter().collect(),
+        };
+        let request = Self::caller_request(name(ASK_DECISION)?, caller, &format!("decision/{position}"))?;
+        self.append(position, &request, Cause::Request, written, txn)?;
+        Ok(ControlReply::DecisionWaits { decision: position })
     }
 
     /// Whether the barrier has answered this deploy. No node has adopted one yet, so none is answered.
@@ -892,6 +1038,11 @@ impl Control<'_> {
             | ControlRequest::AcceptDiff { .. } => Ok(ControlReply::Refused {
                 reason: ControlRefusal::Caller,
             }),
+            ControlRequest::AskDecision {
+                asked,
+                record,
+                principal,
+            } => self.ask_decision(position, asked, record, principal, txn),
         }
     }
 }
@@ -940,5 +1091,5 @@ pub(crate) fn run_control(holds: &NodeHolds, request: &[u8], txn: &mut impl Txn)
     let position = log.next_position;
     let head = log.head(&holds.first);
     let control = Control { log, head, holds };
-    Ok(control.run(position, &asked, txn)?.to_bytes())
+    control.run(position, &asked, txn)?.to_bytes()
 }

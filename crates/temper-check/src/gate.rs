@@ -1,0 +1,172 @@
+//! The install gate's steps, in order (S-VERIFY-01), and the bundle's hash. Until a step's unit lands, the gate
+//! admits nothing it can't check: a bundle naming modules is refused until module review lands, and a new version over
+//! stored records is refused at its proposal, since this reads no host state (S-VERIFY-07). A step that only adds
+//! refusals joins when it lands. Each step that lands takes its place here, and the verdict's basis names every step
+//! not run.
+
+//!
+//! What a gate decides of a bundle with no tool is here, in the core, and what takes tools is `temper-admission`'s,
+//! which hands this its rule step: so a run that names no solver reads as admission does, with nothing linked of it.
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use temper_ir::kinds::App;
+use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+use temper_ir::verdict_record::{Basis, PinnedTool, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord};
+
+use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
+use crate::loader::{Admitted, BundleFile, LoadRefusal, load};
+use crate::loader_checks::Ceilings;
+use crate::loader_checks::raising::a_move_that_raises;
+use crate::sheet::{OffPathFindings, SheetFacts, policy_sheet};
+
+pub const PARSE: &str = "parse and type-check into canonical IR";
+pub const RULE_VERDICTS: &str = "a verdict for every rule";
+pub const STORED_RECORDS: &str = "the evolution check against stored records";
+pub const MODULES: &str = "the modules the spec names, each proved and built from its own source";
+const REVIEW: &str = "module review";
+const VACUITY: &str = "the vacuity and seed checks";
+
+/// Every step, as S-VERIFY-01 lists them.
+pub const STEPS: &[&str] = &[PARSE, RULE_VERDICTS, STORED_RECORDS, MODULES, REVIEW, VACUITY];
+
+/// The refusal while no solver was found to ask, which counts as the step failing.
+const NO_SOLVER: &str = "a verdict for every rule: no solver was named to run, so this step can't run";
+/// The refusal of a bundle naming modules, while their proofs and review have not landed.
+const NO_MODULE_STEPS: &str = "the modules the spec names, each proved and built from its own source: this step has not landed, so a bundle naming modules is refused";
+/// A bundle whose spec is not text is refused by what reads it, whatever that comes to.
+const NOT_TEXT: &str = "parse and type-check into canonical IR: the spec is not UTF-8";
+/// What a bundle file is to the one loader: one spec, with no module source until module review lands.
+const THE_SPEC: &str = "spec.qnt";
+
+/// A bundle's content hash, in hex.
+pub fn bundle_hash(bundle: &[u8]) -> String {
+    temper_ir::hash::bundle_hash(bundle)
+}
+
+/// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate.
+fn load_bytes(bundle: &str) -> Result<Admitted, LoadRefusal> {
+    let files = [BundleFile {
+        path: THE_SPEC.to_string(),
+        text: bundle.to_string(),
+    }];
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    load(&files, &ceilings)
+}
+
+/// What the steps made of these bytes.
+pub struct Judged {
+    pub refused_at: Option<String>,
+    pub rules: Vec<RuleVerdict>,
+    pub bounds: Vec<String>,
+    pub steps_not_run: Vec<String>,
+    /// What the loader took, if it took these bytes, which its policy sheet is rendered from.
+    pub admitted: Option<Admitted>,
+}
+
+impl Judged {
+    /// Refused for this, at this step, which is the first of the steps not run.
+    pub fn stopped_at(step: &str, why: String) -> Self {
+        Judged {
+            refused_at: Some(why),
+            rules: Vec::new(),
+            bounds: Vec::new(),
+            steps_not_run: STEPS
+                .iter()
+                .skip_while(|listed| **listed != step)
+                .map(ToString::to_string)
+                .collect(),
+            admitted: None,
+        }
+    }
+
+    /// Past every step that can refuse it today: a first version with no rule and no module has nothing the rules'
+    /// verdicts, the modules' proofs or their review could say. What has not run is named: the evolution check, which
+    /// the proposal stands in for until it lands, and the vacuity and seed checks, which only add refusals.
+    fn admitted_with_nothing_to_ask() -> Self {
+        Judged {
+            refused_at: None,
+            rules: Vec::new(),
+            bounds: Vec::new(),
+            steps_not_run: [STORED_RECORDS, VACUITY].map(ToString::to_string).to_vec(),
+            admitted: None,
+        }
+    }
+}
+
+/// What comes after the first step, with what gives a bundle's rules their verdicts.
+fn judge_loaded(app: &App, rule_step: impl FnOnce(&App) -> Judged) -> Judged {
+    if let Some(raises) = a_move_that_raises(app) {
+        return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: the raising proof: {raises:?}"));
+    }
+    if !app.module_contracts.is_empty() {
+        return Judged::stopped_at(MODULES, NO_MODULE_STEPS.to_string());
+    }
+    if app.rules.is_empty() {
+        return Judged::admitted_with_nothing_to_ask();
+    }
+    rule_step(app)
+}
+
+/// What the gate makes of these bytes, given its rule step.
+pub fn judge(bundle: &[u8], rule_step: impl FnOnce(&App) -> Judged) -> Judged {
+    match core::str::from_utf8(bundle).map(load_bytes) {
+        Err(_) => Judged::stopped_at(PARSE, NOT_TEXT.to_string()),
+        Ok(Err(refusal)) => Judged::stopped_at(PARSE, format!("{PARSE}: {refusal:?}")),
+        Ok(Ok(admitted)) => {
+            let judged = judge_loaded(&admitted.ir, rule_step);
+            Judged {
+                admitted: Some(admitted),
+                ..judged
+            }
+        }
+    }
+}
+
+/// The verdict on a bundle from nothing but its bytes, with no solver named: past its first step a rule stops this, a
+/// step that can't run counting as failed.
+pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
+    let judged = judge(bundle, |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()));
+    verdict_record_of(bundle, judged, pinned_tools)
+}
+
+/// The record of what the gate made of a bundle, with the policy sheet of one the loader took (S-POLICY-08), which shows
+/// every verdict and what it rests on. No check off the admission path has run on a bundle still here. It reads no
+/// clock, variable or machine.
+pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
+    let list = |lines: &[&str]| lines.iter().map(ToString::to_string).collect();
+    let mut record = VerdictRecord {
+        key: VerdictKey {
+            bundle: bundle_hash(bundle),
+            versions: THIS_RELEASE,
+        },
+        refused_at: judged.refused_at,
+        rules: judged.rules,
+        log_positions: Vec::new(),
+        basis: Basis {
+            pinned_tools,
+            trusted_base: list(&TRUSTED_BASE),
+            not_yet_proven: list(&NOT_YET_PROVEN),
+            kernel_facts: Vec::new(),
+            bounds: judged.bounds,
+            steps_not_run: judged.steps_not_run,
+        },
+        sheet: Vec::new(),
+        published: Vec::new(),
+    };
+    if let Some(admitted) = &judged.admitted {
+        let sheet = policy_sheet(&SheetFacts {
+            app: &admitted.ir,
+            templates: &admitted.templates,
+            record: &record,
+            off_path: &OffPathFindings::default(),
+        });
+        record.sheet = sheet.lines();
+        record.published = sheet.published_lines();
+    }
+    record
+}

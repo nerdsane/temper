@@ -3,17 +3,21 @@
 //!
 //! Ready means recovered, per actor. v1's health check said 200 while every call got 401 (L2-182) and while the actor
 //! was stopped. Orders are held with a timer armed, and every node dies, some seeds past when the timers fall due. A
-//! read comes the moment the nodes are back, before anything has recovered, and then the seed's faults go on with a
-//! workload.
+//! read comes the moment the nodes are back, before anything has recovered, and the seed's faults and a workload run
+//! from there, through the recovery and past it, on nodes with the seam on.
 //!
 //! On every transition, a caller's request runs only on a holder its node reports ready, and an actor is reported
-//! ready only with its first snapshot stored and every arming its log leaves live loaded. A read that came early waits
-//! for the ready actor's answer and sees everything answered before the nodes died. A fire runs as the principal that
-//! armed it.
-use super::starting::{EXPIRY_MS, Heard, NODES, Orders, Run, commits_in, move_of, name, read_of, scripted, the_agent};
+//! ready only with its first snapshot stored, every arming its log leaves live loaded and a read through the read door
+//! that answered found, which is what these orders' logs hold. A start that fails says so as a fault can: a disk
+//! that fails is no corrupt record. A read that came early waits for the ready actor's answer or its typed failure, and
+//! sees everything answered before the nodes died. A fire runs as the principal that armed it.
+use super::starting::{
+    EXPIRY_MS, Heard, NODES, Orders, Run, commits_in, move_of, name, on_the_seam, read_of, scripted, the_agent,
+};
 use crate::Ending;
 use temper_kernel::outcome::ReadOutcome;
-use temper_sim::{Event, Failure, Options, Request, Schedule, Step};
+use temper_kernel::start::ReadAnswer;
+use temper_sim::{Event, Failure, Request, Schedule};
 
 type Script = Run<Orders>;
 
@@ -31,35 +35,16 @@ fn script(run: &mut Script) -> Result<(), Failure> {
         run.committed(from, order, "Hold")?;
         last_answered.push(run.committed(from, order, "Note")?);
     }
-    for node in NODES {
-        run.sim.apply(Step::Crash(node), &mut run.heard)?;
+    run.every_node_dies()?;
+    for (order, position) in HELD.into_iter().zip(&last_answered) {
+        run.heard.reads_as(order, ReadAnswer::Found);
+        run.heard.answered(order, *position);
     }
     let down = DOWN_MS[Schedule::stream(run.seed, "down").choose(DOWN_MS.len())];
-    run.sim.pass(down, &[], &mut run.heard)?;
-    for node in NODES {
-        run.sim.apply(Step::Boot(node), &mut run.heard)?;
-    }
-    for (order, position) in HELD.into_iter().zip(&last_answered) {
-        let outcome = run.read(NODES[0], order)?;
-        let reflects = match &outcome {
-            ReadOutcome::Found { reflects, .. } => reflects.position,
-            other => return run.fail(format!("{order} was read as the nodes came back and told {other:?}")),
-        };
-        if reflects < Some(*position) {
-            return run.fail(format!(
-                "{order} answered {position} before the nodes died, and a read as they came back reflects {reflects:?}"
-            ));
-        }
-    }
+    run.every_node_boots_after(down)?;
     for order in HELD {
-        if !run.is_ready(order) {
-            return run.fail(format!(
-                "{order} answered a read and no node reports it ready: {:?}",
-                run.statuses(order)
-            ));
-        }
+        run.send_now(NODES[0], order, &read_of(order))?;
     }
-
     for at in 0..WORKLOAD {
         let order = HELD[at % HELD.len()];
         run.heard.sends(Request {
@@ -67,8 +52,26 @@ fn script(run: &mut Script) -> Result<(), Failure> {
             body: move_of("Note", order, &format!("work-{at}")),
         });
     }
-    run.sim.run(&mut run.heard)?;
-    run.sim.quiet(&mut run.heard)?;
+    run.under_the_seeds_faults()?;
+
+    for (order, position) in HELD.into_iter().zip(&last_answered) {
+        let outcome = run.read(NODES[0], order)?;
+        let reflects = match &outcome {
+            ReadOutcome::Found { reflects, .. } => reflects.position,
+            other => return run.fail(format!("{order} was read once the faults ended and told {other:?}")),
+        };
+        if reflects < Some(*position) {
+            return run.fail(format!(
+                "{order} answered {position} before the nodes died, and a read since reflects {reflects:?}"
+            ));
+        }
+        if !run.is_ready_on(order, ReadAnswer::Found) {
+            return run.fail(format!(
+                "{order} answered a read and no node reports it ready on a read that found it: {:?}",
+                run.statuses(order)
+            ));
+        }
+    }
     if run.heard.ready_seen() < HELD.len() {
         return run.fail(format!(
             "{} starts were seen ready: nothing tested",
@@ -102,5 +105,5 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    scripted::<Orders>(seed, Options::default(), Heard::holding_ready_to_its_word(), script)
+    scripted::<Orders>(seed, on_the_seam(), Heard::holding_ready_to_its_word(), script)
 }

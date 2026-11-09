@@ -120,14 +120,28 @@ impl DeclaredInputs {
                 .map_err(|reached| refused(input, InputRefusedFor::OverInputLimit(reached)))?;
             Ok(value)
         };
-        let value = if let Type::Record(fields) = &contract.input {
-            let mut values = BTreeMap::new();
-            for (input, expected) in fields {
-                values.insert(input.clone(), one(input, expected)?);
+        let value = match &contract.input {
+            Type::Record(fields) => {
+                let mut values = BTreeMap::new();
+                for (input, expected) in fields {
+                    values.insert(input.clone(), one(input, expected)?);
+                }
+                Value::Record(values.into())
             }
-            Value::Record(values)
-        } else {
-            one(&contract.name, &contract.input)?
+            Type::Bool
+            | Type::Int
+            | Type::Text
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Blob
+            | Type::List(..)
+            | Type::Set(..)
+            | Type::Map(..)
+            | Type::Sum(..)
+            | Type::Id(..)
+            | Type::ForeignId(..)
+            | Type::User
+            | Type::Principal => one(&contract.name, &contract.input)?,
         };
         Ok(Self { value })
     }
