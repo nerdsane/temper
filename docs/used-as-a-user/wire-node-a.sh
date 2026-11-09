@@ -69,12 +69,18 @@ in_the_bucket() {
 }
 
 echo "---- admission, of a personal value by a door not declared to carry it"
-members() { # <file> <true|false>
-    sed "s/may_carry_personal_data: false/may_carry_personal_data: $2/" "$root/docs/used-as-a-user/wire-node-a.qnt" >"$1"
-}
+# An author's tool writes the marked part with the real generator before a bundle is proposed. The one on main is the
+# authoring pilot's, checks/authoring-pilot/fill.rs, built here against this checkout's own build.
+rustc --edition 2024 -o "$base/fill" -L "dependency=$built/deps" \
+    --extern "temper_check=$built/libtemper_check.rlib" --extern "temper_ir=$built/libtemper_ir.rlib" \
+    "$root/checks/authoring-pilot/fill.rs" || { echo "the author's tool did not build"; exit 1; }
 for declared in false true; do
-    members "$base/members-$declared.qnt" "$declared"
-    echo "\$ temper-admission --bundle members-$declared.qnt --store <a store of its own>  # may_carry_personal_data: $declared"
+    sed "s/may_carry_personal_data: false/may_carry_personal_data: $declared/" "$root/docs/used-as-a-user/wire-node-a.qnt" \
+        >"$base/members-$declared.authored.qnt"
+    echo "\$ fill members-$declared.authored.qnt members-$declared.qnt  # may_carry_personal_data: $declared"
+    "$base/fill" "$base/members-$declared.authored.qnt" "$base/members-$declared.qnt" "$base/members-$declared.read"
+    echo "exit $? $(cat "$base/members-$declared.read" 2>/dev/null)"
+    echo "\$ temper-admission --bundle members-$declared.qnt --store <a store of its own>"
     PATH=$tools "$built/temper-admission" --bundle "$base/members-$declared.qnt" --store "$base/stores/members-$declared"
     echo "exit $?"
 done
@@ -120,7 +126,21 @@ chmod u+w "$actors"
 call ann POST "$record/App.write" "$(body '{"says":"written once there was room"}')" same-key
 call ann GET "$record"
 
+echo "---- a move on a note whose files the node can't write, after a restart"
+record="/apps/$app/tdata/Note('refused-first')"
+held=$(find "$base/data" -type d -name "${prefix}Note-refused-first" | head -n 1)
+echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
+echo "\$ chmod -R a-w <the note's own directory>"
+chmod -R a-w "$held"
+start_node --app "$prefix" "$hash" "$store/$hash"
+wait_for_life 3
+call ann POST "$record/App.amend" "$(body '{"says":"amended on files it cannot write"}')" amend-key
+echo "\$ chmod -R u+w <the note's own directory>"
+chmod -R u+w "$held"
+call ann POST "$record/App.amend" "$(body '{"says":"amended on files it cannot write"}')" amend-key
+call ann GET "$record"
+
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 rm -f "$keys/curl.conf" "$keys/bucket.conf"
 echo "---- node log"
-cut -c1-220 "$base/out/node.log"
+uniq -c "$base/out/node.log" | cut -c1-260
