@@ -1685,7 +1685,8 @@ fn a_wake_routed_elsewhere_is_refused_and_the_actor_is_forgotten() {
         [
             Effect::WakeMoved {
                 actor: "a".into(),
-                node: 2
+                node: 2,
+                address: "b".into()
             },
             Effect::WakeRefused("a".into())
         ]

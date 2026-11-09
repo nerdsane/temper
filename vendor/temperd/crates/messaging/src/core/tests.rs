@@ -2776,6 +2776,7 @@ fn lease_at(address: &str) -> Response {
             holder: Process { node: 2, boot: 2 },
             revision: 1,
             expires_ms: LEASE_END_MS,
+            revoked: false,
             actor_types: vec![],
         })
         .unwrap(),
