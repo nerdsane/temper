@@ -429,6 +429,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `MoveMachine::serve_under` in `crates/temper-kernel/src/commit.rs`.
 - **Fixed:** dd406550. A machine that has taken another table no longer loads at its start what its host was started with.
 
+## 70. A role an owner gave did not let its first move through a node's door
+
+- **Scenario:** `a_role_given_lets_its_first_move_through` seeds 0 and 1, written after real use found it.
+- **Found at:** real use on main b57684eea, by the ports agent's app; reproduced in the simulator at a8f6680d.
+- **Wrong:** policy first (finding 56) has a node's door ask the policy before the step, and `ServedMachine::told_on_nothing` decided with `moves()`, under no grants, where `handle` decides under what the node has adopted (`moves_under_the_grants`). So a person given a role by `POST /apps/<id>/grants` was refused that role's first move on a record with no files, `403 not_allowed`, while moves on records that had files went to their actor and passed.
+- **Where:** our code, `crates/temper-kernel/src/served.rs`, since fb8c055f.
+- **Fixed:** in the push that adds this line. The door decides under the grants the node has adopted, and until it has adopted any it starts following them and sends the request to the actor, which says it hasn't heard them yet.
+
 # Part 2: bugs in the DST harness itself
 
 ## 66. The scenarios of unique keys and of the route never went through a node's door
@@ -438,6 +446,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `Run::call` in `accounts.rs` and the route's world in `real-app-inputs/world.rs` hand each ask to `Sim::send`, straight to the actor. A real node's route sends each through `at_the_door`, which the simulator has as `Sim::call`. So no scenario of a claim met the door, and finding 65 went through all of them.
 - **Where:** the scenarios.
 - **Fixed:** in part: `Run::through_the_door` and the scenario of finding 65. The others still send to the actor.
+
+## 71. No scenario put a node's door under the grants its node follows
+
+- **Scenario:** none caught finding 70.
+- **Found at:** real use on main b57684eea.
+- **Wrong:** the scenarios of a door on an actor with no files (`start-path`, `a_nodes_door_asks_policy_first`) serve apps whose policy reads no grant. Every scenario with grants gave its machine a constant `Authority` by `MoveTable::policy`, which a node never does. So the path that runs in production, a node following its app's control actor and its door deciding under that, was never run with a grant in it.
+- **Where:** the scenarios, not the simulator, which does follow an app's grants on a node.
+- **Fixed:** `a_role_given_lets_its_first_move_through` gives the role through the app's real control actor and moves at a node's door. That scenarios build their own door and grants at all is DST finding 3, which dst-fix-prod has.
 
 ## 61. The simulated disk takes a file name of any length
 
