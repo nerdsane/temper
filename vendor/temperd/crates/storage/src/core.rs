@@ -636,7 +636,7 @@ impl Storage {
             }
             (Sending::Upload, Response::Stored { .. }) => self.stored(now, &a),
             // An earlier attempt whose response was lost may have stored it. Look.
-            (Sending::Upload, Response::Conflict) => {
+            (Sending::Upload, Response::Conflict | Response::Contended) => {
                 self.hit(Probe::UploadConflict);
                 self.read_back(now, &a);
             }

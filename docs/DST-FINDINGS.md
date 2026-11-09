@@ -292,6 +292,13 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** 1365ff13, on this unit's checkout until it lands.
 
+## 55. A 409 on a timer's entry left an armed timer with nothing to wake it
+
+- **Scenario:** `a_409_on_a_timers_entry_loses_no_timer` seed 0.
+- **Found at:** 070b38d2. Upstream's real S3 work named this first (its 2145081d9a), and this scenario then failed on our copy, so DST reproduced it and did not find it.
+- **Wrong:** the bucket client read S3's 409 as a conflict, and the timers core reads a conflict on an entry as an earlier send having landed. The move's reply said Ok with no entry in the bucket, so once the actor left memory nothing would wake it for its timer.
+- **Where:** the pinned runtime.
+- **Fixed:** 2e49f198.
 ## 54. A stale ready hid a failed control actor
 
 - **Scenario:** `a_failed_control_actor_fails_its_app` seed 0.

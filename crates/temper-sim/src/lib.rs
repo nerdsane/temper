@@ -734,6 +734,7 @@ trait Peek {
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
     fn elapsed_ms(&self) -> u64;
     fn wall_ms(&self) -> u64;
+    fn entries_contended(&self) -> u64;
     fn bitten(&self) -> Bitten;
     fn disk_reads(&self, node: u64) -> u64;
     fn now_on(&self, node: u64) -> Option<Now>;
@@ -767,6 +768,9 @@ impl<A: Actor> Peek for Cluster<A> {
     }
     fn elapsed_ms(&self) -> u64 {
         Self::elapsed_ms(self)
+    }
+    fn entries_contended(&self) -> u64 {
+        Self::entries_contended(self)
     }
     fn wall_ms(&self) -> u64 {
         self.wall_now()
@@ -962,6 +966,11 @@ impl World<'_> {
                 .and_then(|starts| starts.ended_under(&runtime_name(&control)));
             (node.start_status(&control), ended)
         }))
+    }
+    /// How many timer entries have heard the store's 409, which a `Step::ContendEntries` makes them.
+    #[must_use]
+    pub fn entries_contended(&self) -> u64 {
+        self.cluster.entries_contended()
     }
     /// The change files the bucket holds for this actor, in key order.
     #[must_use]
