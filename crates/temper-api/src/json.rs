@@ -1,40 +1,30 @@
-//! The JSON a request's body holds and an answer says, read and written here, since no outside crate may do it in a
-//! kernel crate. Reading is bounded and fails closed (S-TENANT-06): a key twice, a fraction, a `null` or a level past
-//! the limit is no JSON this reads, so no request means two things to two readers.
+//! The text of the JSON a request's body holds and an answer says. `temper_ir::json` holds what it means, and this
+//! reads and writes its text. Reading is bounded and fails closed (S-TENANT-06): a key twice, a fraction, or a level
+//! past the limit is no JSON this reads, so no request means two things to two readers.
 
 use std::collections::BTreeMap;
 
+use temper_ir::json::Json;
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, Value};
 
-/// One JSON value of the kinds a request can mean anything by.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Json {
-    Bool(bool),
-    Number(Int),
-    Text(String),
-    List(Vec<Json>),
-    /// In the order it came, each key once.
-    Object(Vec<(String, Json)>),
-}
-
-impl Json {
-    /// This value as the kernel holds one. An object's keys are names, as a record's fields are.
-    pub fn into_value(self) -> Option<Value> {
-        Some(match self {
-            Self::Bool(value) => Value::Bool(value),
-            Self::Number(value) => Value::Int(value),
-            Self::Text(value) => Value::Text(value),
-            Self::List(values) => Value::List(values.into_iter().map(Self::into_value).collect::<Option<_>>()?),
-            Self::Object(fields) => {
-                let mut record = BTreeMap::new();
-                for (key, value) in fields {
-                    record.insert(Name::parse(&key).ok()?, value.into_value()?);
-                }
-                Value::Record(record)
+/// This JSON as the kernel holds a value, with no type to read it by, since a route holds no app's table: what its
+/// action's schema then refuses is refused. An object's keys are names, as a record's fields are.
+pub fn as_value(json: Json) -> Option<Value> {
+    Some(match json {
+        Json::Null => return None,
+        Json::Bool(value) => Value::Bool(value),
+        Json::Number(value) => Value::Int(value),
+        Json::Text(value) => Value::Text(value),
+        Json::Array(values) => Value::List(values.into_iter().map(as_value).collect::<Option<_>>()?),
+        Json::Object(fields) => {
+            let mut record = BTreeMap::new();
+            for (key, value) in fields {
+                record.insert(Name::parse(&key).ok()?, as_value(value)?);
             }
-        })
-    }
+            Value::Record(record)
+        }
+    })
 }
 
 /// The one JSON value these bytes are, if they are one.
@@ -88,6 +78,7 @@ impl Reader<'_> {
             b'"' => self.text().map(Json::Text),
             b't' => self.word(b"true").map(|()| Json::Bool(true)),
             b'f' => self.word(b"false").map(|()| Json::Bool(false)),
+            b'n' => self.word(b"null").map(|()| Json::Null),
             b'-' | b'0'..=b'9' => self.number(),
             _ => None,
         }
@@ -128,14 +119,14 @@ impl Reader<'_> {
         self.skip_space();
         if self.peek()? == b']' {
             self.advance();
-            return Some(Json::List(values));
+            return Some(Json::Array(values));
         }
         loop {
             values.push(self.value(below.child())?);
             self.skip_space();
             match self.next_byte()? {
                 b',' => {}
-                b']' => return Some(Json::List(values)),
+                b']' => return Some(Json::Array(values)),
                 _ => return None,
             }
         }

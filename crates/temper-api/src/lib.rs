@@ -20,6 +20,7 @@ mod route;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::hash::{bundle_hash, sha256};
+use temper_ir::json::Json;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
     ASKS_FOR_A_DEPLOYS_ANSWER, Bytes, Count, IDEMPOTENCY_KEY, Limit, PROPOSALS_OF_ONE_REQUEST, REQUEST_BODY,
@@ -37,7 +38,7 @@ use temper_kernel::platform::{
 };
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
 
-use crate::json::{Json, parse, quoted};
+use crate::json::{as_value, parse, quoted};
 use crate::refusal::{Status, answer, of_caller, of_move, of_platform, refused, refused_for, unavailable};
 use crate::route::{Route, route_of};
 
@@ -246,7 +247,7 @@ fn key_of(request: &ApiRequest) -> Option<String> {
 fn fields_of(body: &[u8]) -> Option<Vec<(String, Json)>> {
     match parse(body)? {
         Json::Object(fields) => Some(fields),
-        Json::Bool(_) | Json::Number(_) | Json::Text(_) | Json::List(_) => None,
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) | Json::Array(_) => None,
     }
 }
 
@@ -254,7 +255,7 @@ fn fields_of(body: &[u8]) -> Option<Vec<(String, Json)>> {
 fn some_text(value: Json) -> Option<String> {
     match value {
         Json::Text(text) if !text.trim().is_empty() => Some(text),
-        Json::Bool(_) | Json::Number(_) | Json::Text(_) | Json::List(_) | Json::Object(_) => None,
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) | Json::Array(_) | Json::Object(_) => None,
     }
 }
 
@@ -269,10 +270,10 @@ fn binding_of(body: &[u8]) -> Option<Binding> {
         match name.as_str() {
             field::ISSUER => issuer = Some(some_text(value)?),
             field::AUDIENCE => audience = Some(some_text(value)?),
-            field::KEYS => keys = Some(value.into_value()?),
+            field::KEYS => keys = Some(as_value(value)?),
             field::SIGNS_PEOPLE_IN | field::MANAGES_APPS => match value {
                 Json::Bool(set) => marks.push((name, Value::Bool(set))),
-                Json::Number(_) | Json::Text(_) | Json::List(_) | Json::Object(_) => return None,
+                Json::Null | Json::Number(_) | Json::Text(_) | Json::Array(_) | Json::Object(_) => return None,
             },
             _ => return None,
         }
@@ -304,7 +305,7 @@ fn readable_name_of(body: &[u8]) -> Option<String> {
 fn input_of(body: &[u8]) -> Option<Vec<(String, Value)>> {
     fields_of(body)?
         .into_iter()
-        .map(|(name, value)| Some((name, value.into_value()?)))
+        .map(|(name, value)| Some((name, as_value(value)?)))
         .collect()
 }
 

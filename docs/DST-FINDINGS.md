@@ -146,7 +146,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** not recorded. It showed on the platform machine's first run, written up in 028b845d.
 - **Wrong:** a platform request is not a move on its own actor, so 855f8714 doesn't cover it. An answer could come from another tenant's log, which gave a false "a deleted tenant's binding was read". A relay in `fault_list` hit the same thing, in 12a1b097.
 - **Where:** the simulator.
-- **Fixed:** open. 028b845d works around it: the workload reads an answer only from the log it asked.
+- **Fixed:** on `work/first-path`, not yet on main: a request that names its actor whole is never re-aimed. Before it, `two_tenants_race_for_one_pair` seeds 108 and 134 saw one tenant's binding request committed in another tenant's log. 028b845d worked around it: the workload reads an answer only from the log it asked.
 
 ## 16. A timer storm's third node had nobody looking after it
 
@@ -192,6 +192,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `a_restore_holds_every_answered_write` said `load-0 restored at epoch 4 without write commit/00000000000000000003, answered in epoch 2`, and no caller was told of that commit. On one holder, `FinishLine/c6-25` ran and was refused, and a repeat of it ran after the line existed and committed at position 3. The library kept what both runs made under one entry, so the check that let the first run's refusal go also let go position 3, which was not yet durable. The node died before it was, and losing it was legal.
 - **Where:** the simulator, in the assertion library.
 - **Fixed:** this commit. A holder's entry keeps each run's writes in the order its runs ended, and a check lets go only the run it releases. With one run to a body, which is every scenario before the driver, it says what it said before. `checks/45-assertion-backends` still breaks it on its planted runs.
+
+## 21. `quiet` left a node a roll was draining
+
+- **Scenario:** `two_tenants_race_for_one_pair` seeds 173, 234, 304, 316, 330 and 374 (seed 89 before the fix of 15), each ending `... answered and no node holds it`.
+- **Found at:** `work/first-path`, on the merge of deploy-one-node.
+- **Wrong:** `Sim::quiet` says every node ends up serving, but a roll's next move comes only from the schedule, which is over by then. A node a roll had told to drain stayed in shutdown for good, and refused every message with `ShuttingDown` while the owner record still named it, so no one could take its actors.
+- **Where:** the simulator.
+- **Fixed:** on `work/first-path`, not yet on main: `quiet` ends a roll's drain, and what it does for any other stopped node then brings that node back.
 
 # Not sorted
 
