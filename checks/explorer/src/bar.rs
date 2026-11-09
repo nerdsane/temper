@@ -587,11 +587,12 @@ pub fn app_rules(path: &str, most: u64) -> Result<(), String> {
             || !matches!(renamed.ending, Ending::Exhausted | Ending::Broken(_))
             || bad_of(&plain.ending) == bad_of(&renamed.ending);
         println!(
-            "{{\"app\":\"{app_id}\",\"rule\":{place},\"cross\":{is_cross},\"types\":{},\"slots\":{},\"plain\":\"{}\",\"renamed\":\"{}\",\
+            "{{\"app\":\"{app_id}\",\"rule\":{place},\"cross\":{is_cross},\"types\":{},\"slots\":{},\"at_least\":{},\"plain\":\"{}\",\"renamed\":\"{}\",\
              \"plain_states\":{},\"renamed_states\":{},\"plain_tried\":{},\"bad\":{},\"compared\":{compared},\"their_states\":{their_states},\
              \"their_bad\":{},\"same_states\":{same_states},\"same_answer\":{same_answer},\"renaming_agrees\":{renaming_agrees}}}",
             rule.mentions.len(),
             instance.slot_count(),
+            rule.at_least,
             ending_word(&plain.ending),
             ending_word(&renamed.ending),
             plain.states,

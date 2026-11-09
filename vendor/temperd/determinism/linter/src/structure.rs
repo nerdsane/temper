@@ -81,6 +81,19 @@ const POLICY: &[Rule] = &[
     NoSuppression,
     NoPanic,
 ];
+/// The one crate with one `unsafe` call (Sesh: one small crate may use `unsafe` to load precompiled modules), which reaches
+/// that call and what it takes and gives back. It has no `NoSuppression`, since its one call stands behind one `#[expect]`
+/// and every other crate's `forbid` can't be lowered. `checks/49-one-unsafe-call` holds its code token by token instead.
+const MODULE_LOAD: &[Rule] = &[
+    NoTests,
+    NoWorld(&[]),
+    ListedReach(&[
+        "anyhow::Error",
+        "wasmtime::runtime::component::component::Component",
+        "wasmtime::engine::Engine",
+    ]),
+    NoPanic,
+];
 /// The crate that decides, and alone touches the operating system or the network.
 const KERNEL_WITH_IO: &[Rule] = &[NoTests, ListedReach(&[]), NoSuppression, NoPanic];
 /// A crate that decides, and goes out only through that crate, whose failures say which
@@ -221,6 +234,7 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-host", HOST),
     ("temper-api", KERNEL),
     ("temper-wasm", MODULE_HOST),
+    ("temper-module-load", MODULE_LOAD),
     ("temper-policy", POLICY),
     ("temper-serve", SERVE),
     ("temper-admission", ADMISSION),

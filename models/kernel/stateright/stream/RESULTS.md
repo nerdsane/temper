@@ -1,14 +1,14 @@
 # Results of the stream model
 
-Run on a the upstream team workspace at commit `96acf22f`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
+Run on a workspace at commit `013c9cc71`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
 
 ## Searches
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
 | `--size=default` | 4,794 | 14,574 | 21 | 0.1 | 10 hold | `a_client_is_told_to_read_the_list_again`, `a_preview_stops_at_a_lost_holder`, `a_later_page_is_read_after_a_commit` |
-| `--size=reconnect` | 132 | 290 | 12 | 0.0 | 10 hold | `an_item_is_refused_at_delivery`, `two_actors_items_cross`, `a_wait_answers_after_its_revocation_with_nothing`, `a_preview_stops_at_a_lost_holder`, `a_later_page_is_read_after_a_commit` |
-| `--size=pages` | 772 | 1,624 | 15 | 0.0 | 10 hold | `two_actors_items_cross`, `a_client_is_told_to_read_the_list_again`, `a_preview_stops_at_a_lost_holder` |
+| `--size=reconnect` | 132 | 290 | 12 | 0.1 | 10 hold | `an_item_is_refused_at_delivery`, `two_actors_items_cross`, `a_wait_answers_after_its_revocation_with_nothing`, `a_preview_stops_at_a_lost_holder`, `a_later_page_is_read_after_a_commit` |
+| `--size=pages` | 772 | 1,624 | 15 | 0.1 | 10 hold | `two_actors_items_cross`, `a_client_is_told_to_read_the_list_again`, `a_preview_stops_at_a_lost_holder` |
 | `--size=preview` | 48 | 117 | 9 | 0.0 | 10 hold | `an_item_is_refused_at_delivery`, `two_actors_items_cross`, `a_client_is_told_to_read_the_list_again`, `a_wait_answers_after_its_revocation_with_nothing`, `a_later_page_is_read_after_a_commit` |
 
 ## Each rule taken out
