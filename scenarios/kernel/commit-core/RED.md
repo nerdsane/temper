@@ -40,3 +40,7 @@ The DST audit of this unit found no bug in the code on main, and found wrong cod
 A fire's commit holds none of its follow-ons:
 
 scenario=a_fire_commits_its_writes_and_follow_ons seed=1 commit=51ff0f19b8857ac1165352c6a9243ac71aebeaac assertion=transition 107: fired on node 1, Expired at position 2: its action leaves [ArmTimer { timer: Name("reminder"), at: Time(Time(Int { negative: false, magnitude: [33, 52] })), input: {} }, CancelTimer { timer: Name("deadline") }, Message { action: Name("Told"), to: Id { record: Name("Shipment"), id: OpaqueId("s1") }, input: {}, paths: OutcomePaths { applied: None, failed: None, unknown: None, refused: None } }, Intent { action: Name("Settled"), on: None, input: {} }], and its commit holds []
+
+A fire's commit holds none of its writes:
+
+scenario=a_fire_commits_its_writes_and_follow_ons seed=1 commit=0b2262653c382af25c96dfb268f2e6d920d220da assertion=transition 107: fired on node 1, Expired at position 2: its move wrote 2 records, and its commit holds []
