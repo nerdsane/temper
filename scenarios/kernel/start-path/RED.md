@@ -218,3 +218,10 @@ scenario=a_bad_row_fails_its_own_start seed=0 commit=d12ffc164c6d475281dfc4dd76a
 Again beside main as it stood before this landed, since the Rust these scenarios share moved under the reds above: at a commit that takes the behaviour out. The commit after next puts it back.
 
 scenario=a_bad_row_fails_its_own_start seed=0 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]
+
+## Its proposal names a hash
+
+`a_read_of_no_control_actor_claims_nothing` changed its input, since a control actor refuses a bundle that is no hash (41c584967, decision 102). So it is seen failing again on what it is about: c2c12bb48 takes out what keeps a read of a control actor with no files from claiming, and the next commit puts it back.
+
+scenario=a_read_of_no_control_actor_claims_nothing seed=0 commit=c2c12bb481a9d0a2a39beb3516a5231323adb8fe assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_read_of_no_control_actor_claims_nothing seed=1 commit=c2c12bb481a9d0a2a39beb3516a5231323adb8fe assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
