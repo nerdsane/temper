@@ -480,9 +480,9 @@ fn stored_issuer(fact: &BTreeMap<Name, Value>) -> Option<ConfiguredIssuer> {
 /// A transaction on an actor with no files, for what a door asks a machine before anything claims it. It holds no row
 /// and takes none, and says whether the machine tried to leave one, which only a real holder can.
 #[derive(Debug)]
-pub(crate) struct NothingStored {
-    pub(crate) now_ms: u64,
-    pub(crate) wrote: bool,
+pub struct NothingStored {
+    pub now_ms: u64,
+    pub wrote: bool,
 }
 
 impl Txn for NothingStored {

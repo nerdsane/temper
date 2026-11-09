@@ -99,11 +99,6 @@ impl Issued {
         verdict_of(&self.facts)
     }
 
-    /// All that decided it.
-    pub fn facts(&self) -> &Facts {
-        &self.facts
-    }
-
     /// What it rests on.
     pub fn basis(&self) -> &Basis {
         &self.basis

@@ -2932,18 +2932,6 @@ fn timer_due<S: ValueSide>(
 
 /*@ } @*/
 
-/// What an action's expressions are read with, for what names a step's side and not a function: `evaluate`, as a
-/// method of whatever a step runs over.
-pub trait Evaluates: ValueSide {
-    fn evaluated(&mut self, expr: &Expr, frame: &Frame<'_, Self::Term>, depth: DepthLeft) -> Step<Self::Term>;
-}
-
-impl<S: ValueSide> Evaluates for S {
-    fn evaluated(&mut self, expr: &Expr, frame: &Frame<'_, S::Term>, depth: DepthLeft) -> Step<S::Term> {
-        evaluate(self, expr, frame, depth)
-    }
-}
-
 // ---- what the loader reads of a condition ----
 
 /// The parts a condition is made of by a connective, each with whether its being true counts against the whole:
