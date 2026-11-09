@@ -60,6 +60,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Scenario:** `corrupted_disk_keeps_answered_writes` seed 35 at first, now seed 0 and every seed tried.
 - **Found at:** 5adc6e27.
 - **Wrong:** the next snapshot carries the bad byte to the bucket, which then holds what its owner never committed. Before the audit compared every row, a later restore lacked a write that was answered. A byte changed in the log file has no scenario of its own: the capture runs again and again with no time passing, so a reply waiting on it never leaves.
+- **Seen again:** `a_fire_is_decided_under_every_fault` with this fault on, 4 of 160 seeds (seed 2 first), each ending "a drive was still going after 20000 steps". On seed 2 each step was node 2's capture of `fire-forbidden` at txid 11, run again under a new job with no time passing. With every other fault on and a full disk among them, 120 of 120 seeds passed, and a full disk landed on 33 of 40 counted. So that scenario takes a full disk in and says in its name that it leaves this out.
 - **Seed 115:** this same failure. A timer branch pinned it there when seed 35 stopped showing the old message, and a merge replaced that with a pin on every seed.
 - **Where:** the pinned runtime.
 - **Fixed:** open.
@@ -354,6 +355,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** a machine with no door refuses every move, and `AuthorizedRead::mint` with no door let every field through to any caller. So a node whose machine lost its door, as finding 49's did, would have moved nothing and read everything. No scenario read through it, and nothing reached it on the paths that run today.
 - **Where:** our code.
 - **Fixed:** 59b2711dc: no door to ask ends a read as an engine error, as it ends a move.
+
+## 56. A create-app's first answer and its repeat differed
+
+- **Scenario:** `one_request_delivered_twice_is_one_move` seeds 0, 1 and 2, with `marks_say_who_makes_an_app` and the rest of `scenarios/read/first-path` answering 503 on the same seeds.
+- **Found at:** 266147ac on the branch `work/grants-and-owners-red`, a commit that did not reach main. The seeds may have moved since.
+- **Wrong:** a repeat of a create-app read what it made from the commit, and had been told to say where the app's actors are. Its first delivery wrote its answer by hand and left that out, so the two answers differed, and the route that tells a new app's control actor its first owner had no name to send to.
+- **Where:** our code.
+- **Fixed:** c900235f, on that branch: the first answer says it too.
 
 # Part 2: bugs in the DST harness itself
 

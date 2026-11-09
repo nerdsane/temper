@@ -1570,6 +1570,12 @@ pub enum Planned<T> {
         budget: Option<T>,
         paths: OutcomePaths,
     },
+    /// A value of a unique key this commit gave up, on its way to the actor that holds it (S-COMMIT-04). The kernel
+    /// makes this beside what the step left, and no action declares it, so no step plans one and it takes no path.
+    GiveUp {
+        to: T,
+        slot: Vec<u8>,
+    },
 }
 
 /// What one action did: the actor's next tables, which records it wrote, and what it left for later.

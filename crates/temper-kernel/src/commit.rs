@@ -62,6 +62,7 @@ use temper_ir::errors::InputError;
 use temper_ir::json::{field_keeping_text, key_as_its_type};
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::door::Destination;
+use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
@@ -1970,9 +1971,22 @@ fn move_of(
 }
 
 impl MoveMachine {
+    /// From its next move on its door decides under these grants (S-POLICY-04). A machine with no door has nothing to
+    /// read them.
+    pub(crate) fn decides_under(&mut self, authority: Authority) {
+        if let Some(under) = &mut self.door {
+            under.authority = authority;
+        }
+    }
+
     /// What this machine runs under.
     pub(crate) const fn serving(&self) -> &Serving {
         &self.serving
+    }
+
+    /// The policy of the bundle this machine serves.
+    pub(crate) fn policy(&self) -> &Policy {
+        &self.table.app().policy
     }
 
     /// Loads what this actor's app serves under, as this host holds it. An app whose bundle can't be loaded fails alone
@@ -2417,7 +2431,7 @@ impl MoveMachine {
         for given in &gives_up {
             let step = u64::try_from(stored.follow_ons.len()).unwrap_or(u64::MAX);
             let key = follow_on_key(request.record.as_str(), &stored.key, position, step);
-            stored.follow_ons.push(give_up_message(given)?);
+            stored.follow_ons.push(give_up_message(given));
             stored.follow_on_keys.push(key);
         }
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
