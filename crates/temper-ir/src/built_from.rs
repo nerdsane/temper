@@ -72,7 +72,10 @@ pub fn stamp_in(program: &[u8]) -> StampIn {
     let Some(mark_end) = own.iter().position(|byte| *byte == b':').map(|at| at.saturating_add(1)) else {
         return StampIn::NoStamp;
     };
-    let (mark, room) = (own.get(..mark_end).unwrap_or_default(), own.len().saturating_sub(mark_end));
+    let (mark, room) = (
+        own.get(..mark_end).unwrap_or_default(),
+        own.len().saturating_sub(mark_end),
+    );
     let Some(at) = program.windows(mark.len()).position(|window| window == mark) else {
         return StampIn::NoStamp;
     };

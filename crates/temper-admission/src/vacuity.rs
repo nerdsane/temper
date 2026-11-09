@@ -65,7 +65,11 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, String> {
 /// told nothing but the bundle, and a run that ends any way but passing or failing a seed is one that could not run.
 pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<String>, String> {
     let calls_out = |follow_on: &FollowOn| matches!(follow_on, FollowOn::OutsideCall { .. });
-    if let Some(action) = app.actions.iter().find(|action| action.follow_ons.iter().any(calls_out)) {
+    if let Some(action) = app
+        .actions
+        .iter()
+        .find(|action| action.follow_ons.iter().any(calls_out))
+    {
         return Err(format!(
             "the seed checks can't run it: action {} makes an outside call, and the seed set does not yet give its runs an \
              outside world, so no seed could show that call failing, timing out or coming back unknown",
@@ -78,21 +82,33 @@ pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<Strin
     let finished = run_with_input(&tools.seeds, &[], text)
         .map_err(|failure| format!("the seed program could not run: {} ({})", failure.doing, failure.kind))?;
     if !matches!(finished.code, Some(0 | 1)) {
-        let said = finished.output.lines().chain(finished.errors.lines()).last().unwrap_or_default();
+        let said = finished
+            .output
+            .lines()
+            .chain(finished.errors.lines())
+            .last()
+            .unwrap_or_default();
         return Err(format!(
             "the seed program could not run: it ended with {:?}: {said}",
             finished.code
         ));
     }
-    let answer =
-        SeedAnswer::read(&finished.output).map_err(|why| format!("the seed program gave no answer: {why}"))?;
+    let answer = SeedAnswer::read(&finished.output).map_err(|why| format!("the seed program gave no answer: {why}"))?;
     if let Some(why) = answer.refusal(&bundle_hash(bundle)) {
         return Err(why);
     }
     if finished.code != Some(0) {
         return Err("the seed program said a seed failed, and its answer names none".to_string());
     }
-    let mut lines: Vec<String> = answer.lines().into_iter().map(|line| format!("seeds: {line}")).collect();
-    lines.extend(FAULTS_NOT_RUN.iter().map(|fault| format!("seeds: a fault not run: {fault}")));
+    let mut lines: Vec<String> = answer
+        .lines()
+        .into_iter()
+        .map(|line| format!("seeds: {line}"))
+        .collect();
+    lines.extend(
+        FAULTS_NOT_RUN
+            .iter()
+            .map(|fault| format!("seeds: a fault not run: {fault}")),
+    );
     Ok(lines)
 }

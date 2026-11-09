@@ -61,7 +61,10 @@ impl Writes {
                         field,
                         value,
                     } => {
-                        written.entry((action.record.clone(), field.clone())).or_default().push(value);
+                        written
+                            .entry((action.record.clone(), field.clone()))
+                            .or_default()
+                            .push(value);
                         gives.insert(field.clone());
                     }
                     Effect::Set {
@@ -73,7 +76,10 @@ impl Writes {
                         for (field, value) in fields.iter() {
                             written.entry((record.clone(), field.clone())).or_default().push(value);
                         }
-                        creations.entry(record.clone()).or_default().push(fields.keys().cloned().collect());
+                        creations
+                            .entry(record.clone())
+                            .or_default()
+                            .push(fields.keys().cloned().collect());
                     }
                 }
             }
@@ -84,7 +90,8 @@ impl Writes {
         let mut fields = BTreeSet::new();
         for ((record, field), values) in &written {
             let first = values.first().copied();
-            let one_literal = matches!(first, Some(Expr::Literal(_))) && values.iter().all(|value| Some(*value) == first);
+            let one_literal =
+                matches!(first, Some(Expr::Literal(_))) && values.iter().all(|value| Some(*value) == first);
             let made = creations.get(record).map(Vec::as_slice).unwrap_or_default();
             let every_creation_gives_it = !made.is_empty() && made.iter().all(|gives| gives.contains(field));
             if !(one_literal && every_creation_gives_it) {
@@ -173,7 +180,10 @@ pub fn what_affects(reads: &RuleReads, writes: &Writes) -> Option<String> {
     if let Some(record) = reads.tables.iter().find(|record| writes.created.contains(*record)) {
         return Some(format!("a move creates a {}", record.as_str()));
     }
-    let whole = reads.whole.iter().chain(reads.bound_whole.then_some(&reads.tables).into_iter().flatten());
+    let whole = reads
+        .whole
+        .iter()
+        .chain(reads.bound_whole.then_some(&reads.tables).into_iter().flatten());
     for record in whole {
         if writes.writes_a_field_of(record) || writes.created.contains(record) {
             return Some(format!("it reads a {} whole, which a move changes", record.as_str()));
@@ -205,7 +215,12 @@ pub fn rules_nothing_affects(app: &App) -> Vec<NothingAffects> {
                 .iter()
                 .map(|(record, field)| format!("{}.{}", record.as_str(), field.as_str()))
                 .collect();
-            named.extend(reads.tables.iter().map(|record| format!("the table of {}", record.as_str())));
+            named.extend(
+                reads
+                    .tables
+                    .iter()
+                    .map(|record| format!("the table of {}", record.as_str())),
+            );
             named.extend(reads.whole.iter().map(|record| format!("a {} whole", record.as_str())));
             let reads = if named.is_empty() {
                 "no record".to_string()
@@ -262,7 +277,9 @@ fn sets_with_actions(record_types: usize, messages: &[(usize, usize)], moved: &[
     }
     let mut sets: Vec<Vec<usize>> = Vec::new();
     for leader in 0..record_types {
-        let members: Vec<usize> = (0..record_types).filter(|at| set_of.get(*at) == Some(&leader)).collect();
+        let members: Vec<usize> = (0..record_types)
+            .filter(|at| set_of.get(*at) == Some(&leader))
+            .collect();
         if members.iter().any(|member| moved.contains(member)) {
             sets.push(members);
         }
@@ -417,10 +434,23 @@ impl SeedAnswer {
                     commits: number(commits)?,
                     failed: None,
                 }),
-                ["seed", seed, "failed", "trace", trace, "commits", commits, "transition", at, ..] => {
+                [
+                    "seed",
+                    seed,
+                    "failed",
+                    "trace",
+                    trace,
+                    "commits",
+                    commits,
+                    "transition",
+                    at,
+                    ..,
+                ] => {
                     let at = at.strip_suffix(':').ok_or_else(|| format!("no reason: {line}"))?;
                     let head = format!("seed {seed} failed trace {trace} commits {commits} transition {at}: ");
-                    let why = line.strip_prefix(&head).ok_or_else(|| format!("not one failure: {line}"))?;
+                    let why = line
+                        .strip_prefix(&head)
+                        .ok_or_else(|| format!("not one failure: {line}"))?;
                     answer.runs.push(SeedRun {
                         seed: number(seed)?,
                         trace: (*trace).to_string(),
@@ -443,11 +473,16 @@ impl SeedAnswer {
     /// every seed of the set, in order, with each passing, and its runs must have reached each kind of fault listed.
     pub fn refusal(&self, bundle: &str) -> Option<String> {
         if self.bundle != bundle {
-            return Some(format!("the seed program answered of bundle {}, not this one", self.bundle));
+            return Some(format!(
+                "the seed program answered of bundle {}, not this one",
+                self.bundle
+            ));
         }
         let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
         if seeds != SEED_SET {
-            return Some(format!("the seed program ran seeds {seeds:?}, not the set {SEED_SET:?}"));
+            return Some(format!(
+                "the seed program ran seeds {seeds:?}, not the set {SEED_SET:?}"
+            ));
         }
         if let Some(run) = self.runs.iter().find(|run| run.failed.is_some()) {
             let (transition, why) = run.failed.clone().unwrap_or_default();
@@ -457,7 +492,10 @@ impl SeedAnswer {
             ));
         }
         for (fault, kind) in FAULTS_TO_REACH {
-            let reached = self.landed.iter().any(|(name, times)| name.as_str() == kind && *times > 0);
+            let reached = self
+                .landed
+                .iter()
+                .any(|(name, times)| name.as_str() == kind && *times > 0);
             if !reached {
                 return Some(format!(
                     "the seed set's runs reached no {kind}, {fault}, so they say nothing of that fault"

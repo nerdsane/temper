@@ -82,7 +82,10 @@ pub fn run_seed<A: Asks + Debug, C: Scenario>(
     let mut sim = match Sim::<ServedMachine>::start(seed, options, run) {
         Ok(sim) => sim,
         Err(failure) => {
-            let failed = Some((failure.transition as u64, format!("it never booted: {}", failure.message)));
+            let failed = Some((
+                failure.transition as u64,
+                format!("it never booted: {}", failure.message),
+            ));
             let run = SeedRun {
                 seed,
                 trace: failure.trace,
@@ -93,7 +96,11 @@ pub fn run_seed<A: Asks + Debug, C: Scenario>(
         }
     };
     let ended = sim.run(run).err();
-    let landed = sim.landed().into_iter().map(|(kind, landings)| (kind, landings.times)).collect();
+    let landed = sim
+        .landed()
+        .into_iter()
+        .map(|(kind, landings)| (kind, landings.times))
+        .collect();
     let (trace, failed) = match ended {
         Some(failure) => (failure.trace, Some((failure.transition as u64, failure.message))),
         None => (sim.trace_hash(), None),

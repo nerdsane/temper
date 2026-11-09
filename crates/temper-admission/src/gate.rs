@@ -119,7 +119,11 @@ fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>) -> LastStep {
 /// names the last step as not run. Nothing here reads a clock, a variable or the machine, so anyone holding those gets
 /// this record, byte for byte (S-VERIFY-07).
 pub fn verdict_with(bundle: &[u8], pinned_tools: Vec<PinnedTool>, tools: &Tools) -> VerdictRecord {
-    let judged = judge(bundle, |app| judge_every_rule(app, tools), |app| last_step(app, bundle, None));
+    let judged = judge(
+        bundle,
+        |app| judge_every_rule(app, tools),
+        |app| last_step(app, bundle, None),
+    );
     verdict_record_of(bundle, judged, pinned_tools)
 }
 
