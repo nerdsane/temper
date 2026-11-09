@@ -328,6 +328,7 @@ fn record(bundle: &str, versions: Versions, rules: &[(&str, RuleOutcome)]) -> Ve
         sheet: Vec::new(),
         published: Vec::new(),
         stored: None,
+        review: temper_ir::verdict_record::ModuleReviews::default(),
     }
 }
 

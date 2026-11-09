@@ -6,7 +6,8 @@
 //! and its last line says the rest: `admission: admitted`, `admission: refused` or `admission: will not run`. Told
 //! anything else, it says first what it was built from (C-13), which is the one way to ask a program with no modes.
 
-use temper_admission::gate::verdict_with;
+use temper_admission::gate::verdict_of_a_proposal;
+use temper_admission::modules::{ModuleBuilder, ModuleToolPaths, macros_beside};
 use temper_admission::solvers::Tools;
 use temper_admission::store::journal;
 use temper_admission::tool_lock::compare_with_path;
@@ -64,7 +65,15 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
         calculus: String::new(),
         scratch: String::new(),
     };
-    let record = verdict_with(&bundle, pinned, &solvers);
+    let mut module_tools = ModuleBuilder {
+        tools: ModuleToolPaths {
+            verus_macros: macros_beside(&path_of("verus")),
+            verus: path_of("verus"),
+            rustc: path_of("rustc"),
+        },
+        store: inputs.store.to_string(),
+    };
+    let record = verdict_of_a_proposal(&bundle, pinned, &solvers, &mut module_tools);
     let path = journal(inputs.store, &record).map_err(WillNotRun::Store)?;
     match &record.refused_at {
         Some(step) => say(&format!("admission: refused {}: {step}: {path}", record.key.bundle)),

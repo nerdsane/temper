@@ -2,7 +2,9 @@
 //! needs the solvers is here, and the verdict with them reads no clock, variable or machine state (S-VERIFY-07).
 
 pub use temper_check::gate::STEPS;
-use temper_check::gate::{Judged, RULE_VERDICTS, STORED_RECORDS, judge, verdict_record_of};
+use temper_check::gate::{
+    Judged, ModuleSteps, ModuleTools, RULE_VERDICTS, STORED_RECORDS, judge, judge_with_modules, verdict_record_of,
+};
 use temper_ir::kinds::App;
 use temper_ir::verdict_record::{PinnedTool, RuleOutcome, RuleVerdict, VerdictRecord};
 
@@ -80,6 +82,7 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
             .map(ToString::to_string)
             .collect(),
         admitted: None,
+        review: Default::default(),
     }
 }
 
@@ -87,4 +90,21 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
 /// a variable or the machine, so anyone holding those gets this record, byte for byte (S-VERIFY-07).
 pub fn verdict_with(bundle: &[u8], pinned_tools: Vec<PinnedTool>, tools: &Tools) -> VerdictRecord {
     verdict_record_of(bundle, judge(bundle, |app| judge_every_rule(app, tools)), pinned_tools)
+}
+
+/// The verdict on a bundle with what proves and builds its modules, as the admission program runs it. No reviewer is
+/// configured yet, so a bundle with modules that proves and builds is refused by that type (S-VERIFY-08).
+pub fn verdict_of_a_proposal(
+    bundle: &[u8],
+    pinned_tools: Vec<PinnedTool>,
+    tools: &Tools,
+    module_tools: &mut dyn ModuleTools,
+) -> VerdictRecord {
+    let steps = ModuleSteps {
+        tools: module_tools,
+        reviewer: None,
+        stored: &[],
+    };
+    let judged = judge_with_modules(bundle, |app| judge_every_rule(app, tools), steps);
+    verdict_record_of(bundle, judged, pinned_tools)
 }
