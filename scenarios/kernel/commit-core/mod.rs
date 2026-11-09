@@ -3,6 +3,7 @@ use crate::Entry;
 
 mod a_commit_holds_each_follow_on_as_declared;
 mod a_commit_stamps_each_record_it_writes_once;
+mod a_failure_says_its_own_sentence;
 mod a_fire_commits_its_writes_and_follow_ons;
 mod a_fire_is_checked_at_the_position_it_fills;
 mod a_fire_is_one_append_of_the_whole_move;
@@ -12,6 +13,7 @@ mod a_kernel_commit_holds_its_time_due_and_bundle;
 mod a_long_log_is_read_whole;
 mod a_move_is_refused_by_what_its_app_declares;
 mod a_read_finds_only_the_record_it_names;
+mod a_repeat_must_ask_what_its_first_asked;
 mod a_row_reads_back_as_it_was_written;
 mod a_row_stays_once_written;
 mod a_rule_refuses_what_would_break_it;
@@ -31,6 +33,14 @@ mod spawned_children_land_in_their_parents_commit;
 mod timer_lands_in_the_commit_that_arms_it;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_failure_says_its_own_sentence",
+        run: a_failure_says_its_own_sentence::run,
+    },
+    Entry {
+        name: "a_repeat_must_ask_what_its_first_asked",
+        run: a_repeat_must_ask_what_its_first_asked::run,
+    },
     Entry {
         name: "an_actor_in_no_scope_serves_nothing",
         run: an_actor_in_no_scope_serves_nothing::run,
