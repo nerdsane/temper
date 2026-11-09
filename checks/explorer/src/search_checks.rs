@@ -80,9 +80,8 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
         );
     }
     println!(
-        "not yet, so S-VERIFY-04 is not met in full: admission running this search and its proof engine, the proof \
-         cache by obligation hash, the corpus's apps through the one step, the corpus budgets calibrated on the \
-         reference machine, the known answers of the language trial, of v1's two checkers and of id inputs, written \
+        "not yet, so S-VERIFY-04 is not met in full: the corpus's apps through the one step here, since those are private \
+         and run on the laptop only, the corpus budgets calibrated on the reference machine, the known answers of the language trial, of v1's two checkers and of id inputs, written \
          in Quint, the Verus and Lean proofs of the search (C-12), and the shell that runs many searches. Apps through \
          the one step run one commit time and one principal, with no kernel-run actor, policy, Quarantine or move on \
          pending work. The one-order shortcut waits on corpus measurements, as S-VERIFY-04 says, so it is not built"
