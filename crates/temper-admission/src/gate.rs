@@ -2,7 +2,7 @@
 //! needs the solvers is here, and the verdict with them reads no clock, variable or machine state (S-VERIFY-07).
 
 pub use temper_check::gate::STEPS;
-use temper_check::gate::{Judged, RULE_VERDICTS, STORED_RECORDS, judge, record_of};
+use temper_check::gate::{Judged, RULE_VERDICTS, STORED_RECORDS, judge, verdict_record_of};
 use temper_ir::kinds::App;
 use temper_ir::verdict_record::{PinnedTool, RuleOutcome, RuleVerdict, VerdictRecord};
 
@@ -86,5 +86,5 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
 /// The verdict on a bundle, from nothing but its bytes and the pinned tools. Nothing here reads a clock,
 /// a variable or the machine, so anyone holding those gets this record, byte for byte (S-VERIFY-07).
 pub fn verdict_with(bundle: &[u8], pinned_tools: Vec<PinnedTool>, tools: &Tools) -> VerdictRecord {
-    record_of(bundle, judge(bundle, |app| judge_every_rule(app, tools)), pinned_tools)
+    verdict_record_of(bundle, judge(bundle, |app| judge_every_rule(app, tools)), pinned_tools)
 }

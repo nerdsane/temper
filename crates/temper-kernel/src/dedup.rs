@@ -16,12 +16,17 @@ use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::HISTORY_WINDOW;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_step::integers::add;
+use temper_step::integers::{add, subtract};
 
 use crate::MachineError;
 use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, RefusedFor};
 pub use crate::log::DEDUP_PREFIX;
 use crate::log::{put_bytes, put_count, put_text, write_value};
+
+/// The first time inside the one window dedup and history reads share (S-LOG-10), as of this time.
+pub(crate) fn window_opens(now: &Time) -> Result<Time, MachineError> {
+    Ok(first_inside(now, HISTORY_WINDOW.value().0)?)
+}
 
 /// What a record settled, which an entry keeps so a holder whose view starts past the record can answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +51,19 @@ pub struct DedupEntry {
 
 /*@ verus! { @*/
 
+/// The first time inside a window this long, as of this time.
+fn first_inside(now: &Time, window: u64) -> Result<Time, InputError> /*@ named opens @*/
+/*@
+    requires
+        now.0.is_well(),
+    ensures
+        opens matches Ok(opens) ==> opens.0.is_well() && opens.0.number() == now.0.number() - window as int + 1,
+@*/
+{
+    let back = subtract(&now.0, &Int::of_count(window))?;
+    Ok(Time(add(&back, &Int::of_count(1))?))
+}
+
 /// Whether a move at this time is before this long past a stored time: the commit's own time decides it, and no
 /// clock does.
 fn inside_the_window(stored: &Time, window: u64, now: &Time) -> Result<bool, InputError> /*@ named inside @*/
@@ -57,8 +75,8 @@ fn inside_the_window(stored: &Time, window: u64, now: &Time) -> Result<bool, Inp
         inside matches Ok(inside) ==> inside == (stored.0.number() + window as int > now.0.number()),
 @*/
 {
-    let ends = add(&stored.0, &Int::of_count(window))?;
-    Ok(matches!(ends.compared(&now.0), Ordering::Greater))
+    let opens = first_inside(now, window)?;
+    Ok(!matches!(stored.0.compared(&opens.0), Ordering::Less))
 }
 
 /*@ } @*/
