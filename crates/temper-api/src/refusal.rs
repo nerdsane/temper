@@ -7,6 +7,7 @@ use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::Name;
 use temper_kernel::caller::CallerRefusal;
 use temper_kernel::commit::RefusedFor;
+use temper_kernel::control::ControlRefusal;
 use temper_kernel::platform::PlatformRefusal;
 use temper_kernel::refusal::{Asked, HowToAsk, InputProblem, LetThrough, RefusedBy, TypedRefusal, WouldLetThrough};
 
@@ -184,6 +185,18 @@ pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
         None
     };
     telling(status, fields, told.or(held.as_ref()))
+}
+
+/// What a caller hears of a control actor's refusal.
+pub fn of_control(reason: &ControlRefusal) -> ApiAnswer {
+    match reason {
+        ControlRefusal::Caller => refused(Status::NotAllowed, "not_allowed"),
+        ControlRefusal::NoSuchProposal => refused(Status::NotFound, "no_such_proposal"),
+        ControlRefusal::NotAdmitted => refused(Status::Refused, "not_admitted"),
+        ControlRefusal::NotCompiled => refused(Status::Refused, "not_compiled"),
+        ControlRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
+        ControlRefusal::CouldNotRun { .. } => unavailable(),
+    }
 }
 
 /// An answer with these fields and what the machine says a refused caller may read.

@@ -4,8 +4,9 @@
 //! A repeat of a committed move's key gets its first receipt before anything reads the move or the bundle serving it,
 //! so a repeat is compared by what its caller sent and in no type (S-COMMIT-03). The same body in another order is the
 //! same move, another value under one key is a typed conflict, and a repeat is answered even once the bundle has moved
-//! on and calls that key another type. A new move under the later bundle is read by the later bundle's types, which
-//! shows a move's types are the bundle's its machine runs under, and no copy of them anywhere else.
+//! on and calls that key another type, or has given its action to another record. A new move under the later bundle is
+//! read by the later bundle's types and held to its records, which shows a move's types and its set are the bundle's its
+//! machine runs under, and no copy of them anywhere else.
 use super::world::{
     Claims, Issuer, LATER_SERVES, SIGNS_PEOPLE, Stop, VersionsNode, Work, World, actors_in, earlier_bundle, goes,
     move_path, number, ran_on_versions, refused, refused_on_key, said, shown, with_key,
@@ -52,6 +53,12 @@ fn script(world: &mut World<VersionsNode>, seed: u64) -> Result<(), Stop> {
     let position = number(&answer, "position").ok_or("a move's receipt names no position")?;
     let actors = actors_in(&answer, "Note-n1")?;
     let first_actor = format!("{actors}Note-n1");
+    // A move of an action this version gives this record, and a later one gives another.
+    let rewrite_path = move_path(&app, NOTE, "n1", "rewrite");
+    let rewrote = world.post(&rewrite_path, Some(&ann), SENT);
+    let answer = world.http(&rewrote)?;
+    goes(&answer, "a move this version's record declares")?;
+    let rewrote_at = number(&answer, "position").ok_or("a move's receipt names no position")?;
     let commits = world.log_of(&first_actor)?.len();
 
     // What it sent, in any order, is the same move.
@@ -127,6 +134,25 @@ fn script(world: &mut World<VersionsNode>, seed: u64) -> Result<(), Stop> {
     goes(
         &world.http_until_told(&says_number)?,
         "a number, where the later bundle says one",
+    )?;
+
+    // It has given `rewrite` to another record. What this record's set committed is still answered, and a new one is not
+    // made here, which is the machine's bundle holding the set and nothing that holds an older copy.
+    let answer = world.http_until_told(&rewrote)?;
+    goes(&answer, "a repeat of a move the later bundle gives another record")?;
+    if number(&answer, "position") != Some(rewrote_at) || said(&answer, "mark").as_deref() != Some("replayed") {
+        return Err(format!("a repeat of a move its record lost got {}", shown(&answer)).into());
+    }
+    let lost = world.post(&move_path(&app, NOTE, "n3", "rewrite"), Some(&ann), r#"{"says":5}"#);
+    refused(
+        &world.http_until_told(&lost)?,
+        "undeclared_action",
+        "a new move of an action its record lost",
+    )?;
+    let moved = world.post(&move_path(&app, "Entry", "e1", "rewrite"), Some(&ann), r#"{"says":5}"#);
+    goes(
+        &world.http_until_told(&moved)?,
+        "a move of the record the later bundle gives it to",
     )?;
     Ok(())
 }

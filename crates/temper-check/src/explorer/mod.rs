@@ -60,7 +60,7 @@ impl Budget {
 /*@ data { @*/
 
 /// One report per rule, in the app's order, one for each set of types that send and that no rule's search
-/// holds, and what no search ever reached.
+/// holds, and what no search reached among the states it expanded, which each report counts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppReport<M> {
     pub rules: Vec<Report<M>>,
@@ -281,7 +281,8 @@ fn states_in<M>(reports: &[Report<M>], total: u64) -> u64 /*@ named made @*/
     made
 }
 
-/// What a whole app's searches add up to: how many states they claim, and what none of them ever reached.
+/// What a whole app's searches add up to: how many states they claim, and what none of them reached among the states
+/// it expanded.
 fn app_report_of<M>(
     rules: Vec<Report<M>>,
     sends: Vec<Report<M>>,
