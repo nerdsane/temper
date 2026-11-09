@@ -29,6 +29,9 @@ pub struct Recording {
     /// Nodes whose disk has changed where it lay. A fault did that, and no commit, so what such a
     /// database shows says nothing about S-COMMIT-01.
     damaged: BTreeSet<u64>,
+    /// The streams a wake's frame came in on, which no node has answered yet. That answer says the wake
+    /// got here, comes from no run, and its sender tells no caller of it, so it is nobody's reply.
+    wakes_read: BTreeSet<u64>,
 }
 
 /// What shows only before a step runs: what is on its way, and the store as it stood.
@@ -38,6 +41,8 @@ pub struct Before {
     report: Option<Report>,
     /// A commit about to run: its hold, and what the database shows with the run still open.
     commit: Option<(Hold, u64)>,
+    /// The stream a wake's frame gets, if this step reads one.
+    wake_stream: Option<u64>,
 }
 
 /// A bucket request this step applies.
@@ -165,6 +170,14 @@ pub fn before_step<A: Actor>(step: &Step, cluster: &Cluster<A>) -> Before {
                 let rows = cluster.rows_digest(*node, &activation.actor)?;
                 Some((hold(activation), rows))
             });
+        }
+        Step::NetCarry(frame) | Step::NetPass(frame) => {
+            let is_wake = cluster
+                .net
+                .frames
+                .get(frame)
+                .is_some_and(|frame| frame.wake_entry().is_some());
+            before.wake_stream = is_wake.then(|| cluster.net.next_stream_id());
         }
         _ => {}
     }
@@ -301,6 +314,13 @@ impl Recording {
             }
             _ => {}
         }
+        // Only a step that read the frame gave it this stream.
+        if let Some(stream) = before
+            .wake_stream
+            .filter(|stream| cluster.net.next_stream_id() > *stream)
+        {
+            self.wakes_read.insert(stream);
+        }
         let ended = self.report(taken, before.report, said, &mut steps);
         if let (Some((hold, in_run)), Step::Work(node, work) | Step::TearDiskWork(node, work)) = (before.commit, taken)
             && cluster.commit_went_through(*node, *work)
@@ -311,6 +331,7 @@ impl Recording {
         for (node, output) in said {
             match output {
                 Output::Engine(output) => self.note(*node, output, ended.as_ref(), cluster, &mut steps),
+                Output::Respond { stream, .. } if self.wakes_read.remove(stream) => {}
                 Output::Respond { stream, answer } => {
                     let says = match &answer.kind {
                         Some(Kind::Ok(reply)) => Some(says_reply(reply)),
