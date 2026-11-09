@@ -1319,15 +1319,19 @@ pub open spec fn values_are_ordered() -> bool {
     &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Value>()
 }
 
+/// This place holds the first entry under this name, which is the one a lookup reads. What a map holds is sorted with
+/// each key once, and its view doesn't say so, so what's read is the first.
+pub open spec fn first_under<V>(entries: Seq<(Name, V)>, name: Name, place: int) -> bool {
+    &&& 0 <= place < entries.len()
+    &&& entries[place].0@ == name@
+    &&& forall|before: int| 0 <= before < place ==> (#[trigger] entries[before]).0@ != name@
+}
+
 /// These fields hold a value of this field's type under its name.
 pub open spec fn field_is_held(values: Seq<(Name, Value)>, field: (Name, Type), below: nat) -> bool
     decreases below + 1, 0nat,
 {
-    exists|place: int| {
-        &&& 0 <= place < values.len()
-        &&& (#[trigger] values[place]).0@ == field.0@
-        &&& has_type(values[place].1, field.1, below)
-    }
+    exists|place: int| #[trigger] first_under(values, field.0, place) && has_type(values[place].1, field.1, below)
 }
 
 /// This value is of this type, as `Value::conforms_to` reads it with this many levels.
@@ -1361,8 +1365,7 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
                     &&& has_type(entries@[at].1, *value_type, below)
                 },
             Type::Sum(variants) => value matches Value::Sum { variant, payload } && exists|place: int| {
-                &&& 0 <= place < variants@.len()
-                &&& (#[trigger] variants@[place]).0@ == variant@
+                &&& #[trigger] first_under(variants@, variant, place)
                 &&& match (variants@[place].1, payload) {
                     (None, None) => true,
                     (Some(payload_type), Some(held)) => has_type(*held, payload_type, below),
@@ -1374,26 +1377,142 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
 }
 ~*/
 
+/*~
+proof fn lemma_one_first_place<V>(entries: Seq<(Name, V)>, name: Name, one: int, other: int)
+    requires
+        first_under(entries, name, one),
+        first_under(entries, name, other),
+    ensures
+        one == other,
+{
+    if one < other {
+        assert(entries[one].0@ == name@);
+    } else if other < one {
+        assert(entries[other].0@ == name@);
+    }
+}
+
+proof fn lemma_a_record_holds_its_fields(value: Value, expected: Type, levels: nat, at: int)
+    requires
+        has_type(value, expected, levels),
+        value is Record,
+        expected is Record,
+        0 <= at < expected->Record_0@.len(),
+    ensures
+        field_is_held(value->Record_0@, expected->Record_0@[at], (levels - 1) as nat),
+{
+}
+
+proof fn lemma_a_list_holds_its_type(value: Value, expected: Type, levels: nat, at: int)
+    requires
+        has_type(value, expected, levels),
+        value is List,
+        expected is List,
+        0 <= at < value->List_0@.len(),
+    ensures
+        has_type(value->List_0@[at], *(expected->List_0), (levels - 1) as nat),
+{
+}
+
+proof fn lemma_a_set_holds_its_type(value: Value, expected: Type, levels: nat, at: int)
+    requires
+        has_type(value, expected, levels),
+        value is Set,
+        expected is Set,
+        0 <= at < value->Set_0@.len(),
+    ensures
+        has_type(value->Set_0@[at], *(expected->Set_0), (levels - 1) as nat),
+{
+}
+
+proof fn lemma_a_map_holds_its_type(value: Value, expected: Type, levels: nat, at: int)
+    requires
+        has_type(value, expected, levels),
+        value is Map,
+        expected is Map,
+        0 <= at < value->Map_0@.len(),
+    ensures
+        has_type(value->Map_0@[at].0, *(expected->Map_0), (levels - 1) as nat),
+        has_type(value->Map_0@[at].1, *(expected->Map_1), (levels - 1) as nat),
+{
+}
+
+/// A sum is of its type by what the one place of its variant says, and in no other way.
+proof fn lemma_a_variant_has_one_place(
+    variant: Name,
+    payload: Option<Box<Value>>,
+    variants: SortedMap<Name, Option<Type>>,
+    levels: nat,
+    place: int,
+)
+    requires
+        levels > 0,
+        first_under(variants@, variant, place),
+    ensures
+        has_type(Value::Sum { variant, payload }, Type::Sum(variants), levels) == match (variants@[place].1, payload) {
+            (None, None) => true,
+            (Some(payload_type), Some(held)) => has_type(*held, payload_type, (levels - 1) as nat),
+            _ => false,
+        },
+{
+    let below = (levels - 1) as nat;
+    let says = match (variants@[place].1, payload) {
+        (None, None) => true,
+        (Some(payload_type), Some(held)) => has_type(*held, payload_type, below),
+        _ => false,
+    };
+    if has_type(Value::Sum { variant, payload }, Type::Sum(variants), levels) {
+        let other = choose|other: int| {
+            &&& #[trigger] first_under(variants@, variant, other)
+            &&& match (variants@[other].1, payload) {
+                (None, None) => true,
+                (Some(payload_type), Some(held)) => has_type(*held, payload_type, below),
+                _ => false,
+            }
+        };
+        lemma_one_first_place(variants@, variant, other, place);
+        assert(says);
+    }
+    if says {
+        let value = Value::Sum { variant, payload };
+        let expected = Type::Sum(variants);
+        assert(first_under(expected->Sum_0@, value->variant, place));
+        assert(has_type(value, expected, levels));
+    }
+}
+~*/
+
 /// What this map holds at this name, if it holds anything there.
 fn named_in<'a, V>(map: &'a SortedMap<Name, V>, name: &Name) -> Option<&'a V> /*~ named found ~*/
 /*~
     ensures
-        found matches Some(value) ==> exists|place: int| {
-            &&& 0 <= place < map@.len()
-            &&& (#[trigger] map@[place]).0@ == name@
-            &&& map@[place].1 == *value
-        },
+        found matches Some(value) ==> exists|place: int| #[trigger] first_under(map@, *name, place) && map@[place].1 == *value,
+        found is None ==> forall|place: int| !#[trigger] first_under(map@, *name, place),
 ~*/
 {
     let entries = map.entries();
     for entry in /*~ it: ~*/ entries.iter()
-    /*~ invariant entries@ == map@, ~*/
+    /*~
+        invariant
+            entries@ == map@,
+            forall|before: int| 0 <= before < it.index@ ==> (#[trigger] map@[before]).0@ != name@,
+    ~*/
     {
         /*~ proof { assert(map@[it.index@ as int] == *entry); } ~*/
         if entry.0.same(name) {
+            /*~ proof { assert(first_under(map@, *name, it.index@ as int)); } ~*/
             return Some(&entry.1);
         }
     }
+    /*~
+    proof {
+        assert forall|place: int| !#[trigger] first_under(map@, *name, place) by {
+            if first_under(map@, *name, place) {
+                assert(map@[place].0@ == name@);
+            }
+        }
+    }
+    ~*/
     None
 }
 
@@ -1406,6 +1525,7 @@ impl Value {
             values_are_ordered(),
         ensures
             fits == Ok::<bool, LimitReached>(true) ==> has_type(*self, *expected, depth.levels()),
+            fits == Ok::<bool, LimitReached>(false) ==> !has_type(*self, *expected, depth.levels()),
         decreases
             depth.levels(),
     ~*/ {
@@ -1451,6 +1571,9 @@ impl Value {
                 for entry in /*~ it: ~*/ entries.iter()
                 /*~
                     invariant
+                        *self == Value::Record(*values),
+                        *expected == Type::Record(*fields),
+                        values@.len() == fields@.len(),
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
@@ -1460,19 +1583,44 @@ impl Value {
                 {
                     /*~ proof { assert(fields@[it.index@ as int] == *entry); } ~*/
                     let Some(value) = named_in(values, &entry.0) else {
+                        /*~
+                        proof {
+                            if has_type(*self, *expected, levels) {
+                                lemma_a_record_holds_its_fields(*self, *expected, levels, it.index@ as int);
+                                let place = choose|place: int| {
+                                    &&& #[trigger] first_under(values@, entry.0, place)
+                                    &&& has_type(values@[place].1, entry.1, (levels - 1) as nat)
+                                };
+                                assert(first_under(values@, entry.0, place));
+                            }
+                        }
+                        ~*/
                         return Ok(false);
                     };
+                    /*~
+                    let ghost place = choose|place: int| {
+                        &&& #[trigger] first_under(values@, entry.0, place)
+                        &&& values@[place].1 == *value
+                    };
+                    ~*/
                     if !value.conforms_to(&entry.1, below.child())? {
+                        /*~
+                        proof {
+                            if has_type(*self, *expected, levels) {
+                                lemma_a_record_holds_its_fields(*self, *expected, levels, it.index@ as int);
+                                let other = choose|other: int| {
+                                    &&& #[trigger] first_under(values@, entry.0, other)
+                                    &&& has_type(values@[other].1, entry.1, (levels - 1) as nat)
+                                };
+                                lemma_one_first_place(values@, entry.0, other, place);
+                            }
+                        }
+                        ~*/
                         return Ok(false);
                     }
                     /*~
                     proof {
-                        let place = choose|place: int| {
-                            &&& 0 <= place < values@.len()
-                            &&& (#[trigger] values@[place]).0@ == entry.0@
-                            &&& values@[place].1 == *value
-                        };
-                        assert(values@[place].0@ == fields@[it.index@ as int].0@);
+                        assert(first_under(values@, fields@[it.index@ as int].0, place));
                         assert(field_is_held(values@, fields@[it.index@ as int], below.levels()));
                     }
                     ~*/
@@ -1496,6 +1644,10 @@ impl Value {
                 for value in /*~ it: ~*/ values.iter()
                 /*~
                     invariant
+                        *self is List,
+                        self->List_0 == *values,
+                        *expected is List,
+                        expected->List_0 == *item,
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
@@ -1504,6 +1656,13 @@ impl Value {
                 {
                     /*~ proof { assert(values@[it.index@ as int] == *value); } ~*/
                     if !value.conforms_to(item, below.child())? {
+                        /*~
+                        proof {
+                            if has_type(*self, *expected, levels) {
+                                lemma_a_list_holds_its_type(*self, *expected, levels, it.index@ as int);
+                            }
+                        }
+                        ~*/
                         return Ok(false);
                     }
                 }
@@ -1518,6 +1677,10 @@ impl Value {
                 for value in /*~ it: ~*/ items.iter()
                 /*~
                     invariant
+                        *self is Set,
+                        self->Set_0 == *values,
+                        *expected is Set,
+                        expected->Set_0 == *item,
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
@@ -1527,6 +1690,13 @@ impl Value {
                 {
                     /*~ proof { assert(values@[it.index@ as int] == *value); } ~*/
                     if !value.conforms_to(item, below.child())? {
+                        /*~
+                        proof {
+                            if has_type(*self, *expected, levels) {
+                                lemma_a_set_holds_its_type(*self, *expected, levels, it.index@ as int);
+                            }
+                        }
+                        ~*/
                         return Ok(false);
                     }
                 }
@@ -1541,6 +1711,11 @@ impl Value {
                 for entry in /*~ it: ~*/ held.iter()
                 /*~
                     invariant
+                        *self is Map,
+                        self->Map_0 == *entries,
+                        *expected is Map,
+                        expected->Map_0 == *key_type,
+                        expected->Map_1 == *value_type,
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
@@ -1555,6 +1730,13 @@ impl Value {
                     if !entry.0.conforms_to(key_type, below.child())?
                         || !entry.1.conforms_to(value_type, below.child())?
                     {
+                        /*~
+                        proof {
+                            if has_type(*self, *expected, levels) {
+                                lemma_a_map_holds_its_type(*self, *expected, levels, it.index@ as int);
+                            }
+                        }
+                        ~*/
                         return Ok(false);
                     }
                 }
@@ -1569,23 +1751,24 @@ impl Value {
                 /*~
                 let ghost place = if let Some(held) = found {
                     choose|place: int| {
-                        &&& 0 <= place < variants@.len()
-                        &&& (#[trigger] variants@[place]).0@ == variant@
+                        &&& #[trigger] first_under(variants@, *variant, place)
                         &&& variants@[place].1 == *held
                     }
                 } else {
                     0int
                 };
+                proof {
+                    if found is Some {
+                        lemma_a_variant_has_one_place(*variant, *payload, *variants, levels, place);
+                    } else if has_type(*self, *expected, levels) {
+                        let other = choose|other: int| #[trigger] first_under(variants@, *variant, other);
+                        assert(first_under(variants@, *variant, other));
+                    }
+                }
                 ~*/
                 match (found, payload) {
-                    (Some(None), None) => {
-                        /*~ proof { assert(variants@[place].0@ == variant@); assert(has_type(*self, *expected, levels)); } ~*/
-                        Ok(true)
-                    }
-                    (Some(Some(payload_type)), Some(value)) => {
-                        /*~ proof { assert(variants@[place].0@ == variant@); } ~*/
-                        value.conforms_to(payload_type, below.child())
-                    }
+                    (Some(None), None) => Ok(true),
+                    (Some(Some(payload_type)), Some(value)) => value.conforms_to(payload_type, below.child()),
                     (None, _) | (Some(None), Some(_)) | (Some(Some(_)), None) => Ok(false),
                 }
             }
