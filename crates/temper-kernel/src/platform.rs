@@ -55,10 +55,10 @@ use crate::outside::{Journaled, OutsideChange};
 use crate::overdue::OverduePace;
 use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
-use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
-use crate::served::{HeldBundle, ServedMachine};
+use crate::scope::{ActorScope, RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
+use crate::served::{FindsTables, ServedMachine};
 use crate::start::{NotRecovered, NothingStored, ReadAnswer, StartFailure, StartRead};
-use crate::{ActorMachine, DueTimer, MachineError, Txn};
+use crate::{ActorMachine, DueTimer, MachineError, OnNode, Txn};
 
 /// The actor the cluster's platform log is the log of.
 pub const CLUSTER_LOG: &str = "cluster-platform";
@@ -1686,6 +1686,32 @@ impl PlatformMachine {
     }
 }
 
+/// What a node's start is told by a platform log with no files, with no claim, as the log's own reply to it
+/// (S-CLUSTER-02): what the one read a start asks finds on no rows, and `None` for any other ask, which goes to the log
+/// as ever. A door would run the log's whole decision on no rows, and that holds every move of the log, which a start
+/// must not even reach.
+pub fn a_start_told_on_nothing(
+    running: Result<RunningScope, InputError>,
+    body: &[u8],
+    now_ms: u64,
+) -> Result<Option<Vec<u8>>, MachineError> {
+    let asked = PlatformRequest::from_bytes(body)?;
+    if asked.action != PlatformAction::ReadPlatformIssuer {
+        return Ok(None);
+    }
+    let machine = PlatformMachine {
+        running: running.ok(),
+        ..PlatformMachine::default()
+    };
+    let mut nothing = NothingStored { now_ms, wrote: false };
+    let read = Facts::fold(&mut nothing)?.read_by_a_decision(machine.log()?);
+    let reply = match machine.what_a_read_finds(&asked, &mut nothing)? {
+        Ok(fact) => PlatformReply::Found { read, fact },
+        Err(reason) => PlatformReply::Refused { reason, read },
+    };
+    Ok(Some(reply.to_bytes()?))
+}
+
 /// The key of an ask no caller makes: the start of a digest of what it is, so no caller's key comes near it.
 pub(crate) fn key_named(what: &str) -> u64 {
     let digest = sha256(what.as_bytes());
@@ -1759,10 +1785,37 @@ impl ActorMachine for PlatformMachine {
         Ok((!nothing.wrote).then_some(reply))
     }
 
-    fn serves(&mut self, bundle: Option<&HeldBundle>) {
-        if let Some(app) = self.of_an_app() {
-            app.serves(bundle);
+    fn serves(&mut self, given: &impl FindsTables, actor: &ScopeHandle<ActorScope>) {
+        if let Some(machine) = self.of_an_app() {
+            machine.serves(given, actor);
         }
+    }
+
+    fn can_serve(&mut self, txn: &mut impl OnNode) -> bool {
+        self.of_an_app().is_none_or(|app| app.can_serve(txn))
+    }
+
+    fn follow_the_pointer(
+        &mut self,
+        row: Option<&[u8]>,
+        given: &impl FindsTables,
+        doors: &impl MakesDoors,
+        running: Option<&RunningScope>,
+    ) -> Result<(), MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.follow_the_pointer(row, given, doors, running),
+            None => Ok(()),
+        }
+    }
+
+    /// A control actor's request reads and tells its node, and nothing else of an app's or a log's does.
+    fn handle_on_node(
+        &mut self,
+        request: &[u8],
+        given: &impl FindsTables,
+        txn: &mut impl OnNode,
+    ) -> Option<Result<Vec<u8>, MachineError>> {
+        self.of_an_app()?.handle_on_node(request, given, txn)
     }
 
     fn keeps_overdue_to(&mut self, pace: OverduePace) {
