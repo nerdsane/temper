@@ -584,7 +584,11 @@ pub(crate) fn read_told(reader: &mut Reader<'_>) -> Result<Option<TypedRefusal>,
 /// Everyone a permit of what `covers` names lets through, each once, in the order the app's policy holds them.
 fn who_would_pass(app: &App, covers: impl Fn(&What) -> bool) -> Vec<Passes> {
     let mut who = Vec::new();
-    let permits = app.policy.statements.iter().filter(|one| one.decision == Decision::Permit);
+    let permits = app
+        .policy
+        .statements
+        .iter()
+        .filter(|one| one.decision == Decision::Permit);
     for statement in permits.filter(|one| covers(&one.what)) {
         let passes = Passes {
             who: statement.who.clone(),
@@ -608,8 +612,18 @@ fn permits_this_read(what: &What, record: &Name) -> bool {
 /// The refusal of a request no statement let through. A forbid is named, and no decision overrides one (S-POLICY-05).
 /// Otherwise there is no statement to name: it says who would pass, and to ask only where a grant could make this
 /// caller one of them and an answer could reach it.
-fn by_policy(said: Option<&DecidedBy>, who: Vec<Passes>, asked: Asked, record: &OpaqueId, caller: &Principal) -> TypedRefusal {
-    if let Some(DecidedBy::Forbid { statement, on_condition }) = said {
+fn by_policy(
+    said: Option<&DecidedBy>,
+    who: Vec<Passes>,
+    asked: Asked,
+    record: &OpaqueId,
+    caller: &Principal,
+) -> TypedRefusal {
+    if let Some(DecidedBy::Forbid {
+        statement,
+        on_condition,
+    }) = said
+    {
         return TypedRefusal {
             refused_by: RefusedBy::Statement {
                 name: statement.clone(),
@@ -732,12 +746,13 @@ pub(crate) fn of_move(
     let sources = || RefusedBy::Sources { action: action.clone() };
     Some(match reason {
         RefusedFor::EngineError { .. } => return None,
-        RefusedFor::PolicyRefused if said == Some(&DecidedBy::Permit) => on_policy(who_may_read_its_guard(app, declared)),
+        RefusedFor::PolicyRefused if said == Some(&DecidedBy::Permit) => {
+            on_policy(who_may_read_its_guard(app, declared))
+        }
         RefusedFor::PolicyRefused => on_policy(who_would_pass(app, |what| permits_this_move(what, action))),
-        RefusedFor::UndeclaredAction => by_a_declaration(
-            RefusedBy::Undeclared { action: action.clone() },
-            WouldPass::Nothing,
-        ),
+        RefusedFor::UndeclaredAction => {
+            by_a_declaration(RefusedBy::Undeclared { action: action.clone() }, WouldPass::Nothing)
+        }
         RefusedFor::BadInput { .. } => match input {
             Some(input) => of_input(action, input),
             None => by_a_declaration(RefusedBy::Request, WouldPass::InputItsSchemaTakes),
@@ -778,10 +793,9 @@ pub(crate) fn of_move(
                 WouldPass::Nothing,
             )
         }
-        RefusedFor::CouldNotRun { .. } => by_a_declaration(
-            RefusedBy::CouldNotRun { action: action.clone() },
-            WouldPass::Nothing,
-        ),
+        RefusedFor::CouldNotRun { .. } => {
+            by_a_declaration(RefusedBy::CouldNotRun { action: action.clone() }, WouldPass::Nothing)
+        }
         RefusedFor::NoKey => by_a_declaration(RefusedBy::Request, WouldPass::AKey),
         RefusedFor::KeyConflict => by_a_declaration(RefusedBy::Request, WouldPass::AnotherKey),
         RefusedFor::RecordMoved => by_a_declaration(RefusedBy::Request, WouldPass::TheRecordAsItStands),
@@ -789,7 +803,13 @@ pub(crate) fn of_move(
 }
 
 /// What the caller of this refused read reads. A refused read is no ask: filing a decision on it is the caller's to do.
-pub(crate) fn of_read(app: &App, record: &Name, id: &OpaqueId, caller: &Principal, said: Option<&DecidedBy>) -> TypedRefusal {
+pub(crate) fn of_read(
+    app: &App,
+    record: &Name,
+    id: &OpaqueId,
+    caller: &Principal,
+    said: Option<&DecidedBy>,
+) -> TypedRefusal {
     let who = who_would_pass(app, |what| permits_this_read(what, record));
     let read_of_it = Asked::Read { record: record.clone() };
     by_policy(said, who, read_of_it, id, caller)

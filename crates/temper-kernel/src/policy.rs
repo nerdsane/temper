@@ -226,7 +226,10 @@ pub enum PolicyAnswer {
 pub enum DecidedBy {
     Permit,
     /// A forbid refused it, by its stable name (S-POLICY-01). Where it has a condition, that can stop holding.
-    Forbid { statement: String, on_condition: bool },
+    Forbid {
+        statement: String,
+        on_condition: bool,
+    },
     /// No statement permits it, so there is none to name.
     NoStatement,
     /// The policy could not decide.

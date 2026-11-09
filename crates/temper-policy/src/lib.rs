@@ -120,10 +120,13 @@ impl Compiled {
         if reached.allowed {
             return DecidedBy::Permit;
         }
-        reached.forbids.first().map_or(DecidedBy::NoStatement, |statement| DecidedBy::Forbid {
-            statement: statement.clone(),
-            on_condition: self.on_condition.contains(statement),
-        })
+        reached
+            .forbids
+            .first()
+            .map_or(DecidedBy::NoStatement, |statement| DecidedBy::Forbid {
+                statement: statement.clone(),
+                on_condition: self.on_condition.contains(statement),
+            })
     }
 
     /// What evaluating this action on this many values may spend. One for each value and each statement, and
