@@ -7,6 +7,7 @@
 //! [`HistoryOutcome::Unavailable`], which a caller may retry, never an empty page. A page at the window's edge holds
 //! an [`EndOfWindow`], which retrying can't change, and the first page says how far back it reaches.
 
+use alloc::collections::BTreeMap;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
@@ -14,7 +15,6 @@ use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::HISTORY_PAGE_MOVES;
-use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
 use crate::commit::CommitRecord;
@@ -89,7 +89,7 @@ pub struct HistoryMove {
     /// The move's commit time.
     pub time: Time,
     /// The record as this move left it, as far as the page's read decision lets this caller read it.
-    pub fields: SortedMap<Name, Value>,
+    pub fields: BTreeMap<Name, Value>,
 }
 
 /// How far back a record's history reaches, as of a page's read decision.
@@ -186,7 +186,7 @@ impl HistoryReply {
                     write_u64(one.position, &mut out);
                     put_text(one.action.as_str(), &mut out)?;
                     write_value(&Value::Time(one.time.clone()), &mut out)?;
-                    write_value(&Value::Record(one.fields.clone()), &mut out)?;
+                    write_value(&Value::Record(one.fields.clone().into()), &mut out)?;
                 }
                 put_position(next.map(|cursor| cursor.after), &mut out);
                 match reach {
@@ -233,7 +233,7 @@ impl HistoryReply {
                         position,
                         action,
                         time: at,
-                        fields,
+                        fields: fields.into_entries().into_iter().collect(),
                     });
                 }
                 let next = read_position(&mut reader)?.map(|after| HistoryCursor { after });
