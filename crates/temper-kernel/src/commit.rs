@@ -1668,7 +1668,7 @@ impl CommitRecord {
 /*@ } @*/
 
 /// How many times the host tries a fire again before it gives up on it, as the seam counts them.
-fn fire_retries() -> u32 {
+pub(crate) fn fire_retries() -> u32 {
     u32::try_from(TIMER_DELIVERY_RETRIES.value().0).unwrap_or(u32::MAX)
 }
 
@@ -1885,6 +1885,14 @@ fn move_of(request: &MoveRequest, declared: &Action, cause: Cause, now: &Time) -
 }
 
 impl MoveMachine {
+    /// From its next move on its door decides under these grants (S-POLICY-04). A machine with no door has nothing to
+    /// read them.
+    pub(crate) fn decides_under(&mut self, authority: Authority) {
+        if let Some(under) = &mut self.door {
+            under.authority = authority;
+        }
+    }
+
     /// What this machine runs under.
     pub(crate) const fn serving(&self) -> &Serving {
         &self.serving

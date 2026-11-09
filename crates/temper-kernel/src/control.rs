@@ -37,7 +37,7 @@ use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::limits::IDEMPOTENCY_KEY;
 use temper_ir::scope::AppId;
-use temper_ir::values::{Int, Name, OpaqueId, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
 use crate::admitted::{Load, decide_load};
@@ -48,7 +48,8 @@ use crate::commit::{
 };
 use crate::dedup::{fingerprint, params_digest};
 use crate::log::{
-    Reader, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional, write_value,
+    Reader, put_count, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional,
+    write_value,
 };
 use crate::platform::{PlatformAction, a_position, app_value, field, field_in};
 use crate::policy::{Authority, HeldGrant};
@@ -132,6 +133,8 @@ pub enum ControlRequest {
     AnswerOf { deploy: u64 },
     /// What the pointer names now.
     Pointer,
+    /// Each grant this log holds, for a node to decide under (S-POLICY-04). No route builds this one, and it writes nothing.
+    Grants,
     /// The platform records this person as an owner of an app that has none (S-POLICY-09): the person a create-app
     /// commit names, or the one the tenant asks for once the last owner is erased.
     RecordOwner {
@@ -224,6 +227,7 @@ impl ControlRequest {
                 write_u64(*deploy, &mut out);
             }
             Self::Pointer => out.push(b'n'),
+            Self::Grants => out.push(b'h'),
             Self::RecordOwner { owner, principal, key } => {
                 out.push(b'o');
                 write_value(&Value::User(owner.clone()), &mut out)?;
@@ -313,6 +317,7 @@ impl ControlRequest {
                 deploy: reader.number()?,
             },
             b'n' => Self::Pointer,
+            b'h' => Self::Grants,
             b'o' => Self::RecordOwner {
                 owner: user(&mut reader)?,
                 principal: principal(&mut reader)?,
@@ -418,6 +423,8 @@ pub enum ControlReply {
     Pointer { bundle: String, position: u64 },
     /// A pending decision by this id waits on what was asked, filed by this ask or an earlier one.
     DecisionWaits { decision: u64 },
+    /// Each grant the log holds, from the first position it does not hold yet back.
+    Grants { position: u64, grants: Vec<Grant> },
     /// It did not happen.
     Refused { reason: ControlRefusal },
 }
@@ -539,6 +546,14 @@ impl ControlReply {
                 out.push(b'k');
                 write_u64(*decision, &mut out);
             }
+            Self::Grants { position, grants } => {
+                out.push(b'h');
+                write_u64(*position, &mut out);
+                put_count(grants.len(), &mut out);
+                for grant in grants {
+                    grant.write(&mut out)?;
+                }
+            }
             Self::Refused { reason } => {
                 out.push(b'r');
                 reason.write(&mut out)?;
@@ -577,6 +592,15 @@ impl ControlReply {
             b'k' => Self::DecisionWaits {
                 decision: reader.number()?,
             },
+            b'h' => {
+                let position = reader.number()?;
+                let many: u64 = reader.number()?;
+                let mut grants = Vec::new();
+                for _ in 0..many {
+                    grants.push(Grant::read(&mut reader)?);
+                }
+                Self::Grants { position, grants }
+            }
             b'r' => Self::Refused {
                 reason: ControlRefusal::read(&mut reader)?,
             },
@@ -698,6 +722,55 @@ pub struct Grant {
     pub budget: Option<Value>,
     pub given_by: Principal,
     pub given_at: u64,
+}
+
+impl Grant {
+    fn write(&self, out: &mut Vec<u8>) -> Result<(), MachineError> {
+        write_value(&Value::User(self.holder.clone()), out)?;
+        write_grantable(&self.gives, out)?;
+        write_optional(self.scope.as_ref(), out)?;
+        write_optional(self.expiry.as_ref(), out)?;
+        write_optional(self.budget.as_ref(), out)?;
+        write_value(&Value::Principal(self.given_by.clone()), out)?;
+        write_u64(self.given_at, out);
+        Ok(())
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<Self, MachineError> {
+        let asked = GrantAsked::read(reader)?;
+        let Value::Principal(given_by) = read_value(reader)? else {
+            return Err(InputError::Malformed {
+                reading: "who gave a grant",
+            }
+            .into());
+        };
+        Ok(Self {
+            holder: asked.holder,
+            gives: asked.gives,
+            scope: asked.scope,
+            expiry: asked.expiry,
+            budget: asked.budget,
+            given_by,
+            given_at: reader.number()?,
+        })
+    }
+
+    /// Does this grant reach the whole app, with nothing to count? Nothing yet reads a scope short of the app or claims a
+    /// use of a budget (S-POLICY-04), so a grant with either gives nothing here, and no one holds more than it says.
+    const fn reads_whole(&self) -> bool {
+        self.scope.is_none() && self.budget.is_none()
+    }
+
+    fn ended_at(&self, now: &Time) -> bool {
+        matches!(&self.expiry, Some(Value::Time(ends)) if *ends <= *now)
+    }
+
+    fn held(&self) -> HeldGrant {
+        HeldGrant {
+            holder: self.holder.clone(),
+            gives: self.gives.clone(),
+        }
+    }
 }
 
 /// Writes into a grant's row what it gives.
@@ -849,7 +922,7 @@ impl Held {
 pub fn grants_in(log: &[CommitRecord]) -> Vec<Grant> {
     let mut grants = Held::of(log).live();
     if let Some(last) = log.last() {
-        grants.retain(|one| !matches!(&one.expiry, Some(Value::Time(ends)) if *ends <= last.commit_time));
+        grants.retain(|one| !one.ended_at(&last.commit_time));
     }
     grants
 }
@@ -867,11 +940,15 @@ pub fn owners_in(log: &[CommitRecord]) -> Vec<OpaqueId> {
 /// What the grants at the end of this control actor's log give (S-POLICY-03, S-POLICY-04), which Cedar reads as each
 /// principal's parents.
 pub fn authority_in(log: &[CommitRecord]) -> Authority {
-    let held = grants_in(log).into_iter().map(|one| HeldGrant {
-        holder: one.holder,
-        gives: one.gives,
-    });
+    let grants = grants_in(log);
+    let held = grants.iter().filter(|one| one.reads_whole()).map(Grant::held);
     Authority::of(held.collect())
+}
+
+/// What these grants, as a control actor's log holds them, give a move decided at this time (S-POLICY-04).
+pub(crate) fn authority_at(grants: &[Grant], now: &Time) -> Authority {
+    let gives = |one: &&Grant| one.reads_whole() && !one.ended_at(now);
+    Authority::of(grants.iter().filter(gives).map(Grant::held).collect())
 }
 
 /// Each permission diff accepted in this control actor's log, in the log's order.
@@ -1683,6 +1760,10 @@ impl<'a> Control<'a> {
             } => self.deploy(position, *proposal, principal, key, txn),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy)),
             ControlRequest::Pointer => Ok(self.pointer()),
+            ControlRequest::Grants => Ok(ControlReply::Grants {
+                position: self.log.next_position,
+                grants: Held::of(&self.log.commits).live(),
+            }),
             ControlRequest::RecordOwner { owner, principal, key } => self.record_owner(owner, principal, key, txn),
             ControlRequest::OwnerErased { person, principal, key } => self.owner_erased(person, principal, key, txn),
             ControlRequest::Give { grant, principal, key } => self.give(grant, principal, key, txn),

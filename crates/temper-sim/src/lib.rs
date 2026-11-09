@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Write};
 use std::future::Future;
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 use protocol::{EpochRecord, Protocol, ProtocolStep, ReadId};
@@ -41,6 +41,7 @@ use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
 use temper_ir::limits::ACTOR_IDLE_PERIOD;
 use temper_kernel::commit::{MoveRequest, Serving};
+use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::history::{HistoryOutcome, history_outcome};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
 use temper_kernel::platform::CLUSTER_LOG;
@@ -126,6 +127,19 @@ fn runtime_name(actor: &str) -> String {
         actor.to_owned()
     } else {
         format!("{RUN_APP}{}", actor.replace('/', APP_MARK))
+    }
+}
+
+/// What one life of a node has adopted of one app's grants.
+#[derive(Debug, Default)]
+struct GrantsHere(Mutex<Option<Arc<AdoptedGrants>>>);
+
+impl HeldGrants for GrantsHere {
+    fn adopted(&self) -> Option<Arc<AdoptedGrants>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+    fn adopt(&self, grants: AdoptedGrants) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(grants));
     }
 }
 
@@ -1127,6 +1141,14 @@ pub struct Sim<M: MakesMachine> {
     news: Vec<Event>,
     /// What every node was started with, which its door reads too.
     bundles: Arc<NodeBundles>,
+    /// What every node serves, each by the name of an actor of its app, for each life that follows some of their grants.
+    served: Vec<(String, HeldBundle)>,
+    /// What each life of each node follows of its apps' grants. A boot starts its node's over.
+    followed: BTreeMap<u64, Vec<FollowedGrants>>,
+    /// The asks of a control actor out now, by call: the node, its life, and which it asked.
+    grant_calls: BTreeMap<u64, (u64, u64, String)>,
+    /// What came of those asks, for that life's next turn.
+    grant_replies: Vec<(u64, String, Option<Vec<u8>>)>,
     /// What each life of each node keeps of its starts. A boot starts its node's over.
     starts: BTreeMap<u64, NodeStarts>,
     /// The asks of the cluster's log out now, by call: the node, and its life, each was made on.
@@ -1243,6 +1265,10 @@ impl<M: MakesMachine> Sim<M> {
             confirmed_heard: vec![],
             taking_outside_turns: false,
             bundles: Arc::new(NodeBundles::default()),
+            served: vec![],
+            followed: BTreeMap::new(),
+            grant_calls: BTreeMap::new(),
+            grant_replies: vec![],
         };
         sim.cluster.record_outputs();
         // What every node is started with comes with no fault of its own: its program has it before it serves.
@@ -1252,6 +1278,7 @@ impl<M: MakesMachine> Sim<M> {
             .clone()
             .map(|bundle| (runtime_name("the-one-app"), bundle));
         let apps: Vec<(String, HeldBundle)> = one_app.into_iter().chain(sim.options.apps.clone()).collect();
+        sim.served.clone_from(&apps);
         let mut held = NodeBundles::default();
         let mut holds_any = false;
         for (named, bundle) in apps {
@@ -2333,6 +2360,7 @@ impl<M: MakesMachine> Sim<M> {
                 self.starts.insert(*n, NodeStarts::booted_on(&self.options.operator));
                 self.start_calls.retain(|_, (on, _)| on != n);
                 self.start_replies.retain(|(on, _)| on != n);
+                self.a_life_follows_its_grants(*n);
                 if self.cluster.boots(*n) > 0 {
                     self.note_restart(*n);
                 }
@@ -2596,6 +2624,72 @@ impl<M: MakesMachine> Sim<M> {
             };
             self.take(step, scenario)?;
         }
+        self.a_grants_turn_on_each_node(scenario)
+    }
+    /// A node is about to boot. What this life holds of each app whose policy reads a grant is its own, starts empty, and
+    /// fills as it follows that app's control actor. With no such app, a life starts as every other does.
+    fn a_life_follows_its_grants(&mut self, node: u64) {
+        self.grant_calls.retain(|_, (on, ..)| *on != node);
+        self.grant_replies.retain(|(on, ..)| *on != node);
+        if !self.served.iter().any(|(_, bundle)| bundle.reads_grants()) {
+            return;
+        }
+        let mut held = NodeBundles::default();
+        let mut followed = vec![];
+        for (named, bundle) in &self.served {
+            let Ok(RunningScope::Actor(actor)) = mint_running(named) else {
+                continue;
+            };
+            let app = actor.app();
+            let mut bundle = bundle.clone();
+            if bundle.reads_grants() {
+                let here: Arc<dyn HeldGrants> = Arc::new(GrantsHere::default());
+                let control = format!("{}{CONTROL_ACTOR}", app.app_key_prefix());
+                followed.push(FollowedGrants::of(control, Arc::clone(&here)));
+                bundle = bundle.deciding_under(here);
+            }
+            held.hold(&app, bundle);
+        }
+        for (named, stored, serving) in &self.options.stored_apps {
+            if let Ok(RunningScope::Actor(actor)) = mint_running(named) {
+                held.hold_stored(&actor.app(), stored, serving.clone());
+            }
+        }
+        self.followed.insert(node, followed);
+        self.cluster.start_node_with(node, Arc::new(held));
+    }
+    /// Each node's turn at following its apps' grants, by the same steps as a caller's.
+    fn a_grants_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        for (node, control, reply) in std::mem::take(&mut self.grant_replies) {
+            let followed = self.followed.get(&node).into_iter().flatten();
+            for one in followed.filter(|one| one.control() == control) {
+                one.heard(reply.as_deref());
+            }
+        }
+        let now_ms = self.cluster.elapsed_ms();
+        for node in self.admitting() {
+            if self.cluster.paused(node) {
+                continue;
+            }
+            let followed = self.followed.get_mut(&node).into_iter().flatten();
+            let due = followed.filter_map(|one| Some((one.control().to_owned(), one.next_ask(now_ms)?)));
+            for (control, body) in due.collect::<Vec<_>>() {
+                self.next_call += 1;
+                self.grant_calls
+                    .insert(self.next_call, (node, self.cluster.boots(node), control.clone()));
+                let step = Step::Send {
+                    node,
+                    actor: runtime_name(&control),
+                    id: self.next_call,
+                    program: vec![Op::Body(body)],
+                    limit_ms: None,
+                    wait_ms: None,
+                    has_caller: true,
+                    retry_ms: None,
+                };
+                self.take(step, scenario)?;
+            }
+        }
         Ok(())
     }
     /// The trace check (C-11): this step of the run, replayed through the copy of the protocol.
@@ -2715,6 +2809,12 @@ impl<M: MakesMachine> Sim<M> {
             Output::Finish { call, result } => {
                 self.outside_work
                     .answered(call, result.as_deref().map_err(|_| node_task::AskFailed));
+                if let Some((on, life, control)) = self.grant_calls.remove(&call) {
+                    if life == self.cluster.boots(on) {
+                        self.grant_replies.push((on, control, result.ok()));
+                    }
+                    return None;
+                }
                 if let Some((on, life)) = self.start_calls.remove(&call) {
                     if life == self.cluster.boots(on) {
                         self.start_replies.push((on, result.ok()));

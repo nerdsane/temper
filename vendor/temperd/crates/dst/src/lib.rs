@@ -527,6 +527,8 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     clocks: BTreeMap<u64, Arc<NodeClock>>,
     /// What every life of every node's program starts its actors' code with.
     given: Arc<A::Given>,
+    /// What this node's next life starts them with instead, for a run that gives each life its own.
+    given_to: BTreeMap<u64, Arc<A::Given>>,
     bucket: MemoryBucket,
     /// Each actor's owner record, as it read when the bucket had seen this many changes.
     owners_read: RefCell<BTreeMap<String, (u64, Option<Owner>)>>,
@@ -656,6 +658,7 @@ impl<A: Actor> Cluster<A> {
             disks: BTreeMap::new(),
             clocks: BTreeMap::new(),
             given: Arc::default(),
+            given_to: BTreeMap::new(),
             bucket: MemoryBucket::default(),
             owners_read: RefCell::default(),
             probes_noted: BTreeMap::new(),
@@ -746,6 +749,10 @@ impl<A: Actor> Cluster<A> {
     /// What every node booted from here on starts its actors' code with.
     pub fn start_nodes_with(&mut self, given: Arc<A::Given>) {
         self.given = given;
+    }
+    /// What this node's next life starts its actors' code with.
+    pub fn start_node_with(&mut self, node: u64, given: Arc<A::Given>) {
+        self.given_to.insert(node, given);
     }
     /// How many processes this node has had.
     #[must_use]
@@ -1805,7 +1812,11 @@ impl<A: Actor> Cluster<A> {
                 local: LocalActors::new(local, "data", self.config),
                 exec: exec::Exec::default(),
                 clock,
-                given: self.given.clone(),
+                given: self
+                    .given_to
+                    .get(&node)
+                    .cloned()
+                    .unwrap_or_else(|| self.given.clone()),
                 paused: false,
                 views: BTreeMap::new(),
                 running: BTreeMap::new(),

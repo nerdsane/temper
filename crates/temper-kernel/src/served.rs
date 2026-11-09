@@ -15,16 +15,19 @@
 //! files goes to the actor, which claims it (S-CLUSTER-02).
 
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::kinds::App;
-use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::limits::{DepthLeft, GRANTS_ASK_AGAIN, RECURSION};
+use temper_ir::values::{Int, Time};
 use temper_step::TransitionTable;
 
-use crate::commit::{MoveMachine, Serving};
+use crate::commit::{MoveMachine, Serving, fire_retries};
 use crate::control::{ControlRequest, NodeHolds, is_control_actor, read_of_its_log, run_control};
+use crate::grants::{HeldGrants, reads_grants};
 use crate::policy::MakesDoors;
 use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use crate::start::{BundleUnreadable, ReadAnswer, StartFailure};
@@ -37,6 +40,8 @@ pub struct HeldBundle {
     serving: Serving,
     /// The hashes of other bundles of this app whose modules are compiled on this node.
     also_compiled: Vec<String>,
+    /// What this life of the node has adopted of the app's grants, if its program follows them.
+    grants: Option<Arc<dyn HeldGrants>>,
 }
 
 impl Scoped for HeldBundle {
@@ -50,6 +55,7 @@ impl HeldBundle {
             table: Ok(TransitionTable::new(app)),
             serving,
             also_compiled: Vec::new(),
+            grants: None,
         }
     }
 
@@ -60,6 +66,7 @@ impl HeldBundle {
             table: read_stored(stored).map(TransitionTable::new),
             serving,
             also_compiled: Vec::new(),
+            grants: None,
         }
     }
 
@@ -68,6 +75,19 @@ impl HeldBundle {
     #[must_use]
     pub fn also_compiled(mut self, bundle: &str) -> Self {
         self.also_compiled.push(String::from(bundle));
+        self
+    }
+
+    /// Does what this bundle serves say anything by a grant? If so a node's program follows its app's grants, and hands
+    /// what it holds of them to [`HeldBundle::deciding_under`].
+    pub fn reads_grants(&self) -> bool {
+        self.table.as_ref().is_ok_and(|table| reads_grants(&table.app().policy))
+    }
+
+    /// The moves of this app's actors on this node are decided under what this holds (S-POLICY-04).
+    #[must_use]
+    pub fn deciding_under(mut self, grants: Arc<dyn HeldGrants>) -> Self {
+        self.grants = Some(grants);
         self
     }
 
@@ -135,6 +155,8 @@ pub struct ServedMachine {
     unreadable: Option<BundleUnreadable>,
     /// What this actor's start read of its log came to, if it is its app's control actor.
     control_read: Option<Result<ReadAnswer, StartFailure>>,
+    /// What its node has adopted of its app's grants, if its program follows them.
+    grants: Option<Arc<dyn HeldGrants>>,
 }
 
 impl ServedMachine {
@@ -145,6 +167,7 @@ impl ServedMachine {
             holds: None,
             unreadable: None,
             control_read: None,
+            grants: None,
         }
     }
 
@@ -164,7 +187,23 @@ impl ServedMachine {
             holds: Some(holds),
             unreadable: None,
             control_read: None,
+            grants: None,
         }
+    }
+
+    /// What decides next decides under what its node has adopted of its app's grants by now, at this time (S-POLICY-04).
+    /// Says whether it has adopted any, and it decides nothing until it has.
+    fn under_the_grants(&mut self, now_ms: u64) -> bool {
+        let Some(grants) = &self.grants else {
+            return true;
+        };
+        let Some(adopted) = grants.adopted() else {
+            return false;
+        };
+        if let Some(moves) = &mut self.moves {
+            moves.decides_under(adopted.authority_at(&Time(Int::from_i128(i128::from(now_ms)))));
+        }
+        true
     }
 
     fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {
@@ -186,6 +225,7 @@ impl ActorMachine for ServedMachine {
             let loaded = bundle.clone().machine();
             self.unreadable = loaded.as_ref().err().copied();
             self.moves = loaded.ok();
+            self.grants.clone_from(&bundle.grants);
         }
     }
 
@@ -237,14 +277,25 @@ impl ActorMachine for ServedMachine {
             let nothing = NodeHolds::nothing();
             return run_control(self.holds.as_ref().unwrap_or(&nothing), request, txn);
         }
+        if !self.under_the_grants(txn.now()) {
+            return Err(MachineError(String::from(
+                "this node has not yet heard what this app's control actor holds of its grants",
+            )));
+        }
         self.moves()?.handle(request, txn)
     }
 
+    /// A timer due on a node that has not yet heard of its app's grants comes back, as it was, when it may have.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        if !self.under_the_grants(txn.now()) {
+            let later = txn.now().saturating_add(GRANTS_ASK_AGAIN.value().0);
+            return txn.set_timer(&timer.name, later, &timer.payload, fire_retries());
+        }
         self.moves()?.on_timer(timer, txn)
     }
 
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
+        self.under_the_grants(txn.now());
         self.moves()?.on_give_up(timer, txn)
     }
 }
