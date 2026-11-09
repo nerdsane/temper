@@ -110,6 +110,11 @@ impl<M: MakesMachine> Sim<M> {
         let Some(roll) = self.roll.take() else {
             return vec![];
         };
+        // No one is to hold it to the nodes it would have moved.
+        let now_ms = self.cluster.elapsed_ms();
+        if let Some(seen) = self.watch.rolls.last_mut() {
+            seen.finished_ms.get_or_insert(now_ms);
+        }
         match roll.at {
             Some((node, Stage::Draining { .. })) if self.cluster.booted(node) => {
                 vec![Step::Crash(node), Step::Boot(node)]
