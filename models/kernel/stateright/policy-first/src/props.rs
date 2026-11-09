@@ -181,6 +181,13 @@ pub fn all() -> Vec<Property<PolicyFirst>> {
             s.log.iter().any(|row| row.key == 2 && row.act != Act::Close)
                 && matches!(m.door(s, &request(Caller::Member, Act::Close, Input::Plain)), Answer::KeyConflict { .. })
         }),
+        Property::sometimes("a_member_is_told_its_pin_is_stale", |m: &PolicyFirst, s: &State| {
+            !s.log.iter().any(|row| row.key == 3)
+                && matches!(
+                    m.door(s, &Request { caller: Caller::Member, act: Act::Close, input: Input::Plain, key: Some(3), if_match: Some(0) }),
+                    Answer::IfMatch { .. }
+                )
+        }),
         Property::sometimes("a_repeat_is_answered_after_its_callers_grant_went", |m: &PolicyFirst, s: &State| {
             !s.member_holds
                 && s.log.iter().any(|row| row.caller == Caller::Member && row.act != Act::Close && row.key == 2)

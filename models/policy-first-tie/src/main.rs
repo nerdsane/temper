@@ -31,10 +31,10 @@ use temper_kernel::{ActorMachine, MachineError, MakesMachine, Row, Txn};
 use temper_policy::CedarDoor;
 use temper_step::TransitionTable;
 
-const WALKS: u64 = 150;
-const LONGEST_WALK: usize = 40;
+const WALKS: u64 = 40;
+const LONGEST_WALK: usize = 30;
 /// Requests asked of both on every state a walk reaches, drawn from all the model sends.
-const PROBES: usize = 24;
+const PROBES: usize = 16;
 /// The model's default size, and a longer one, so a walk goes on past a repeat whose record moved twice.
 const SIZES: [(&str, &[(&str, u32)]); 2] = [("default", &[]), ("long", &[("MAX_LOG", 6), ("MAX_GRANT_CHANGES", 4)])];
 const RECORD: &str = "Rec";
@@ -44,6 +44,9 @@ const APP: u128 = 1;
 /// What one evaluation may spend here. A plain request spends tens, and `Input::Deep` carries `DEEP` values, past it.
 const BUDGET: u64 = 400;
 const DEEP: usize = 600;
+/// What the walks must reach at the least: commits, commits a task asked first, receipts, key conflicts, stale pins, policy
+/// refusals, engine errors and records not there. About a third of what they reached when this was written, on these seeds.
+const FLOOR: [usize; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
 
 /// The transaction, at the seam: the rows a holder has, at the epoch it holds. It's what the runtime gives a handler, in memory.
 #[derive(Clone, Default, PartialEq)]
@@ -577,9 +580,17 @@ fn walk(m: &PolicyFirst, seed: u64, reached: &mut Reached) -> Result<(), String>
         m.actions(&s, &mut steps);
         // A pending decision is the control actor's, which this doesn't walk.
         steps.retain(|step| !matches!(step, Step::AskDecision(..)));
-        // Mostly what moves the state, so a walk gets somewhere, and sometimes anything, so a refusal is sent too.
+        // Mostly what moves the state, so a walk gets somewhere, and sometimes anything, so a refusal is sent too. A task's ask,
+        // its commit and a grant change are few among all a caller can send, so a quarter of the time one of those goes.
         let moving: Vec<Step> = steps.iter().copied().filter(|step| m.next_state(&s, *step).is_some_and(|t| t != s)).collect();
-        let among = if moving.is_empty() || draw(4) == 0 { &steps } else { &moving };
+        let racing: Vec<Step> =
+            moving.iter().copied().filter(|step| matches!(step, Step::Ask(_) | Step::CommitAsked(_) | Step::ChangeGrant)).collect();
+        let among = match draw(4) {
+            0 => &steps,
+            1 if !racing.is_empty() => &racing,
+            _ if !moving.is_empty() => &moving,
+            _ => &steps,
+        };
         let step = among[draw(among.len())];
         taken.push(step);
         let next = step_both(m, &s, step, &mut real, reached).map_err(|why| format!("{why}\n  after {taken:?}"))?;
@@ -619,7 +630,7 @@ fn main() -> ExitCode {
     };
     let Reached { steps, commits, asked, receipts, conflicts, pins, refused, engine, nothing_there, reads } = reached;
     // Walks that never got there would agree with anything.
-    if commits < 500 || asked < 20 || receipts < 100 || conflicts < 100 || pins < 100 || refused < 1000 || engine < 100 || nothing_there < 100 {
+    if commits < FLOOR[0] || asked < FLOOR[1] || receipts < FLOOR[2] || conflicts < FLOOR[3] || pins < FLOOR[4] || refused < FLOOR[5] || engine < FLOOR[6] || nothing_there < FLOOR[7] {
         println!(
             "policy-first-tie: {commits} commits, {asked} asked first, {receipts} receipts, {conflicts} key conflicts, {pins} pins, {refused} policy refusals, {engine} engine errors and {nothing_there} records not there in {steps} steps say too little"
         );

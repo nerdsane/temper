@@ -389,7 +389,7 @@ pub fn requests() -> Vec<Request> {
             (Act::Undeclared, &[Input::Plain][..]),
         ] {
             for &input in inputs {
-                for key in [None, Some(1), Some(2)] {
+                for key in [None, Some(1), Some(2), Some(3)] {
                     for if_match in [None, Some(0)] {
                         all.push(Request { caller, act, input, key, if_match });
                     }
@@ -541,7 +541,7 @@ impl Small for PolicyFirst {
 
     fn describe(&self) -> String {
         format!(
-            "one record's actor, size {} (MAX_LOG {}, MAX_GRANT_CHANGES {}, MAX_ASKED {}, 4 callers, keys 1 and 2){}",
+            "one record's actor, size {} (MAX_LOG {}, MAX_GRANT_CHANGES {}, MAX_ASKED {}, 4 callers, keys 1 to 3){}",
             self.size.name,
             self.size.max_log,
             self.size.max_grant_changes,
