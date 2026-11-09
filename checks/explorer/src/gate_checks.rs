@@ -275,6 +275,10 @@ fn a_search_past_its_budget_says_so(tools: &Tools, log: &mut Log) -> Result<(), 
 fn a_rule_stopped_short_is_runtime_enforced(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let judged = judge(TALLIES, tools)?;
     log.check(
+        judged.defect.is_none(),
+        format!("a feeder's message, with a path for how it ends, is no defect: {:?}", judged.defect),
+    );
+    log.check(
         judged.rules.len() == 2
             && judged.rules.iter().all(|rule| {
                 rule.verdict.outcome == RuleOutcome::RuntimeEnforced

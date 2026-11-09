@@ -273,7 +273,8 @@ fn the_numbers_stand_for_under_six_seconds(log: &mut Log) -> Result<(), String> 
         second += row.share_ms;
     }
     // Under a second until decision 100: "if budget is BOUT HOW LONG CHECKER CAN RUN - YOU CAN relax it but checker
-    // still needs to be fast".
+    // still needs to be fast". Under three until decision 109, "all yes", which put proof's rows at 5 times. The six is
+    // arithmetic on these shares, and not his: he sets B-04's seconds from real apps once the speed work lands.
     log.check(
         second < 6000,
         format!("the shares of each unit come to {second} ms, so an app's budget stands for under six seconds"),

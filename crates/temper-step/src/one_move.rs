@@ -358,12 +358,6 @@ fn step_within(table: &TransitionTable, actor: &ActorRecords, one: &Move, depth:
         outcome matches StepOutcome::Applied(moved) ==> applied_as_declared(*table, *one, moved, depth.levels()),
 @*/
 {
-    // The machine put back, for a scenario's new red: a message runs no checks. The next commits take this out.
-    let unchecked = TransitionTable {
-        app: table.app.clone(),
-        checks: Vec::new(),
-    };
-    let table = if one.cause == Cause::Message { &unchecked } else { table };
     let app = table.app();
     let Some(action) = app.action(&one.action) else {
         return refused(one, Refusal::UndeclaredAction);
