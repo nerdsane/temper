@@ -704,6 +704,14 @@ pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-CLUSTER-02: a first start that met a node's own recovery still records its issuer"),
 );
 
+/// How much of a request one read of its connection takes. It bounds no request, which [`REQUEST_HEAD`] and
+/// [`REQUEST_BODY`] do, only what one read holds at once.
+pub const A_READ_OF_A_REQUEST: Limit<Bytes> = Limit::new(
+    "one read of a request's connection",
+    Bytes(4_096),
+    Reason::Spec("S-DOOR-06: a request arrives whole however it comes, and a read holds no more than this of it"),
+);
+
 /// How long a node waits for a reply to what it asked at boot before it asks again. A late reply still counts.
 pub const BOOT_ASK_LASTS: Limit<Milliseconds> = Limit::new(
     "a wait for a reply from the cluster's log at boot",
