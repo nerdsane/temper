@@ -1,10 +1,15 @@
 //! One move, one commit (S-COMMIT-01), on the real machine through the simulator.
 use crate::Entry;
 
+mod a_fire_commits_its_writes_and_follow_ons;
+mod a_fire_is_checked_at_the_position_it_fills;
 mod a_fire_is_one_append_of_the_whole_move;
+mod a_kernel_commit_holds_its_time_due_and_bundle;
+mod a_row_stays_once_written;
 mod commit_holds_the_whole_move;
 mod commit_time_never_goes_back;
 mod every_move_is_checked_at_the_position_it_fills;
+mod fires;
 mod kernel_commit_is_one_append_as_the_platform;
 #[allow(clippy::type_complexity)]
 mod orders;
@@ -39,5 +44,21 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_fire_is_one_append_of_the_whole_move",
         run: a_fire_is_one_append_of_the_whole_move::run,
+    },
+    Entry {
+        name: "a_fire_commits_its_writes_and_follow_ons",
+        run: a_fire_commits_its_writes_and_follow_ons::run,
+    },
+    Entry {
+        name: "a_kernel_commit_holds_its_time_due_and_bundle",
+        run: a_kernel_commit_holds_its_time_due_and_bundle::run,
+    },
+    Entry {
+        name: "a_row_stays_once_written",
+        run: a_row_stays_once_written::run,
+    },
+    Entry {
+        name: "a_fire_is_checked_at_the_position_it_fills",
+        run: a_fire_is_checked_at_the_position_it_fills::run,
     },
 ];
