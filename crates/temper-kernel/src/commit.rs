@@ -1063,6 +1063,8 @@ struct LogSoFar {
     wrote: BTreeMap<(Name, OpaqueId), u64>,
     /// Its intents and messages that have not ended, by their commit's position and their step, so in log order.
     pending: BTreeMap<(u64, u64), Pending>,
+    /// The first record it wrote, whose id names this actor (section 0): a group's parent comes before its children.
+    own_name: Option<OpaqueId>,
     /// The effects its commits asked that have no outcome yet (S-WORK-07).
     effects: EffectsSoFar,
     /// When the actor wakes behind those, if any waits.

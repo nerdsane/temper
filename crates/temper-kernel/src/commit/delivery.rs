@@ -222,6 +222,9 @@ impl LogSoFar {
     /// What one commit does to the work pending: an outcome ends a message, a move under an intent's key ends that
     /// intent, and what it leaves is pending from here.
     pub(super) fn follow_work(&mut self, commit: &CommitRecord) -> Result<(), MachineError> {
+        if self.own_name.is_none() {
+            self.own_name = commit.written.first().map(|own| own.id.clone());
+        }
         if let Some(outcome) = &commit.message_outcome {
             self.pending.remove(&(outcome.sent_at, outcome.step));
         }
@@ -259,8 +262,8 @@ impl LogSoFar {
 
     /// The pending work as `may_go_next` reads it: in log order, each actor it goes to a lane of its own, and an intent
     /// a message from this actor to itself. A message that names no actor is in no lane, and waits to end unknown.
-    fn rows(&self, me: Option<&str>) -> Vec<PendingRow<&Pending>> {
-        let mut lanes: BTreeMap<&str, u64> = me.map(|me| (me, 0)).into_iter().collect();
+    fn rows<'a>(&'a self, me: &'a str) -> Vec<PendingRow<&'a Pending>> {
+        let mut lanes: BTreeMap<&str, u64> = BTreeMap::from([(me, 0)]);
         let mut rows = Vec::new();
         for (place, one) in (0_u64..).zip(self.pending.values()) {
             let lane = if one.is_message() {
@@ -314,10 +317,11 @@ impl LogSoFar {
     }
 }
 
-/// This actor's bare name. An actor in no app has no one to send as.
-fn named(txn: &impl Txn) -> Result<String, MachineError> {
-    txn.bare_name()
-        .ok_or_else(|| MachineError(String::from("an actor in no app's scope has no one to send as")))
+/// The name another actor's send reaches this one by, which is what a message's answer comes back to. A log with work
+/// pending has written a record.
+fn named(log: &LogSoFar) -> Result<String, MachineError> {
+    let name = log.own_name.as_ref().map(|name| String::from(name.as_str()));
+    name.ok_or_else(|| MachineError(String::from("a log with no record has no one to send as")))
 }
 
 impl MoveMachine {
@@ -338,14 +342,13 @@ impl MoveMachine {
             self.end_message(log, &one, MessageEnded::Unknown, txn)?;
             return set_wake(left.then_some(now_ms), txn);
         }
+        let me = named(&log)?;
         let intent = {
-            let name = txn.bare_name();
-            let rows = log.rows(name.as_deref());
+            let rows = log.rows(&me);
             let allowed = may_go_next(&rows);
             let intent = allowed.iter().find(|row| !row.delivers.is_message());
             let intent = intent.map(|row| row.delivers.clone());
             if intent.is_none() && !allowed.is_empty() {
-                let me = named(txn)?;
                 for row in &allowed {
                     if let Some((to, body)) = row.delivers.copy_from(&me, now_ms)? {
                         txn.send(&to, row.delivers.position, body);
@@ -500,10 +503,10 @@ impl MoveMachine {
         let Some(message) = log.pending.remove(&place) else {
             return Ok(Vec::new());
         };
-        let me = named(txn)?;
+        let me = named(&log)?;
         let now_ms = ms_of(&log.commit_time(txn.now()))?;
         let next = {
-            let rows = log.rows(Some(&me));
+            let rows = log.rows(&me);
             let allowed = may_go_next(&rows);
             let next = allowed
                 .iter()
