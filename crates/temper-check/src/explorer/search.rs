@@ -9,7 +9,7 @@ use core::fmt::{Debug, Write};
 use temper_ir::limits::{Bytes, Count, Levels};
 use temper_ir::values::Name;
 use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Taken, offered_moves};
-/*@ use temper_step::explore::{offers, offers_all}; @*/
+/*@ use temper_step::explore::{PendingRow, may_go, offers, offers_all}; @*/
 /*@ use super::coverage::*; @*/
 
 use super::bounds::{Renamings, renamings};
@@ -112,6 +112,363 @@ impl Graph {
 /*@ verus! { @*/
 
 impl Graph {
+    /*@
+    /// Where the moves out of a state start, of those it has finished.
+    pub closed spec fn start_of(&self, index: int) -> int {
+        if index <= 0 { 0 } else { self.ends@[index - 1] as int }
+    }
+
+    /// It holds one more move than that one, which reaches this target.
+    pub closed spec fn noted_edge(&self, before: Graph, target: u32) -> bool {
+        &&& self.edges@.len() == before.edges@.len() + 1
+        &&& self.edges@.last().target == target
+        &&& self.ends@ == before.ends@
+    }
+
+    /// It has finished one more state than that one, where it had got to.
+    pub closed spec fn ended_state(&self, before: Graph) -> bool {
+        &&& self.ends@.len() == before.ends@.len() + 1
+        &&& forall|place: int| 0 <= place < before.ends@.len() ==> #[trigger] self.ends@[place] == before.ends@[place]
+        &&& self.ends@[before.ends@.len() as int] as int == before.edges@.len()
+    }
+
+    /// How many states it has finished the moves of.
+    pub closed spec fn finished(&self) -> nat {
+        self.ends@.len()
+    }
+
+    /// The moves out of each finished state are in order, and none is cut off.
+    pub closed spec fn well(&self) -> bool {
+        &&& forall|one: int, later: int| 0 <= one <= later < self.ends@.len() ==> self.ends@[one] <= self.ends@[later]
+        &&& forall|one: int| 0 <= one < self.ends@.len() ==> self.ends@[one] <= self.edges@.len()
+    }
+
+    /// A move out of this state, as it stored it, reaches the state stored with these bytes.
+    pub closed spec fn has_way(&self, store: StateStore, index: int, upto: int, bytes: Seq<u8>) -> bool {
+        exists|place: int| {
+            &&& self.start_of(index) <= place < upto
+            &&& 0 <= place < self.edges@.len()
+            &&& self.edges@[place].target < store.held()
+            &&& #[trigger] store.state_at(self.edges@[place].target as int) == bytes
+        }
+    }
+
+    /// Whatever this move gives from this state, a move out of the state stored here reaches it.
+    pub closed spec fn holds_move<S: ExploreStep>(
+        &self,
+        step: S,
+        renamings: Seq<Renaming>,
+        store: StateStore,
+        index: int,
+        upto: int,
+        state: S::State,
+        one_move: S::Move,
+    ) -> bool {
+        forall|next: S::State| #[trigger] step.gives(state, one_move, next)
+            ==> self.has_way(store, index, upto, canonical(step, renamings, next))
+    }
+
+    /// It holds every way on from this state.
+    pub closed spec fn holds_state<S: ExploreStep>(
+        &self,
+        step: S,
+        instance: Instance<S::Value>,
+        renamings: Seq<Renaming>,
+        store: StateStore,
+        index: int,
+        upto: int,
+        state: S::State,
+    ) -> bool {
+        &&& forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
+            ==> self.holds_move(step, renamings, store, index, upto, state, one_move)
+        &&& forall|row: PendingRow<S::Move>|
+            #[trigger] step.pending_at(instance, state).contains(row) && may_go(step.pending_at(instance, state), row)
+            ==> exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+                && self.holds_move(step, renamings, store, index, upto, state, one_move)
+    }
+
+    /// It holds every way on from each of the first states stored that it has finished.
+    pub closed spec fn holds_all_of<S: ExploreStep>(
+        &self,
+        step: S,
+        instance: Instance<S::Value>,
+        renamings: Seq<Renaming>,
+        store: StateStore,
+        upto: int,
+    ) -> bool {
+        &&& self.well()
+        &&& self.ends@.len() == upto
+        &&& forall|at: int| 0 <= at < upto ==> match step.decoded(#[trigger] store.state_at(at)) {
+            Some(state) => self.holds_state(step, instance, renamings, store, at, self.ends@[at] as int, state),
+            None => true,
+        }
+    }
+
+    /// A graph that holds all that one did, and goes on from there.
+    pub closed spec fn grows_from(&self, before: Graph) -> bool {
+        &&& self.ends@.len() >= before.ends@.len()
+        &&& forall|place: int| 0 <= place < before.ends@.len() ==> #[trigger] self.ends@[place] == before.ends@[place]
+        &&& self.edges@.len() >= before.edges@.len()
+        &&& forall|place: int| 0 <= place < before.edges@.len() ==> #[trigger] self.edges@[place] == before.edges@[place]
+    }
+
+    /// A way stays when more is stored and more of the graph is written.
+    proof fn way_stays(&self, later: Graph, store: StateStore, store_later: StateStore, index: int, upto: int, upto_later: int, bytes: Seq<u8>)
+        requires
+            self.has_way(store, index, upto, bytes),
+            later.grows_from(*self),
+            store_later.keeps(store),
+            upto <= upto_later,
+            index <= self.ends@.len(),
+        ensures
+            later.has_way(store_later, index, upto_later, bytes),
+    {
+        let place = choose|place: int| {
+            &&& self.start_of(index) <= place < upto
+            &&& 0 <= place < self.edges@.len()
+            &&& self.edges@[place].target < store.held()
+            &&& #[trigger] store.state_at(self.edges@[place].target as int) == bytes
+        };
+        assert(later.edges@[place] == self.edges@[place]);
+        assert(store_later.state_at(later.edges@[place].target as int) == store.state_at(self.edges@[place].target as int));
+        if index > 0 {
+            assert(later.ends@[index - 1] == self.ends@[index - 1]);
+        }
+        assert(later.start_of(index) == self.start_of(index));
+        assert(later.has_way(store_later, index, upto_later, bytes)) by {
+            assert(store_later.state_at(later.edges@[place].target as int) == bytes);
+        }
+    }
+
+    /// This one more move it noted reaches these bytes.
+    proof fn way_by_this_edge(&self, before: Graph, store: StateStore, index: int, target: u32, bytes: Seq<u8>)
+        requires
+            self.noted_edge(before, target),
+            self.grows_from(before),
+            before.well(),
+            before.ends@.len() == index,
+            0 <= index,
+            target < store.held(),
+            store.state_at(target as int) == bytes,
+        ensures
+            self.has_way(store, index, self.edges@.len() as int, bytes),
+    {
+        let place = before.edges@.len() as int;
+        assert(self.edges@[place] == self.edges@.last());
+        if index > 0 {
+            assert(self.ends@[index - 1] == before.ends@[index - 1]);
+            assert(before.ends@[index - 1] <= before.edges@.len());
+        }
+        assert(self.start_of(index) <= place);
+        assert(store.state_at(self.edges@[place].target as int) == bytes);
+    }
+
+    /// One more state, and what it held of the states before it.
+    proof fn one_more_state_held<S: ExploreStep>(
+        &self,
+        mid: Graph,
+        before: Graph,
+        step: S,
+        instance: Instance<S::Value>,
+        renamings: Seq<Renaming>,
+        store_before: StateStore,
+        store: StateStore,
+        index: int,
+        state: S::State,
+    )
+        requires
+            before.holds_all_of(step, instance, renamings, store_before, index),
+            mid.grows_from(before),
+            mid.well(),
+            mid.finished() == index,
+            store.keeps(store_before),
+            index <= store_before.held(),
+            self.ended_state(mid),
+            self.edges@ == mid.edges@,
+            self.well(),
+            0 <= index,
+            step.decoded(store.state_at(index)) == Some(state),
+            mid.holds_state(step, instance, renamings, store, index, mid.edges@.len() as int, state),
+        ensures
+            self.holds_all_of(step, instance, renamings, store, index + 1),
+    {
+        assert(self.grows_from(mid)) by {
+            assert forall|place: int| 0 <= place < mid.edges@.len() implies #[trigger] self.edges@[place] == mid.edges@[place] by {}
+        }
+        assert(self.grows_from(before)) by {
+            assert forall|place: int| 0 <= place < before.ends@.len() implies #[trigger] self.ends@[place] == before.ends@[place] by {
+                assert(self.ends@[place] == mid.ends@[place]);
+            }
+            assert forall|place: int| 0 <= place < before.edges@.len() implies #[trigger] self.edges@[place] == before.edges@[place] by {
+                assert(self.edges@[place] == mid.edges@[place]);
+            }
+        }
+        assert(self.ends@.len() == index + 1);
+        assert forall|at: int| 0 <= at < index + 1 implies match step.decoded(#[trigger] store.state_at(at)) {
+            Some(one) => self.holds_state(step, instance, renamings, store, at, self.ends@[at] as int, one),
+            None => true,
+        } by {
+            if at < index {
+                assert(store.state_at(at) == store_before.state_at(at));
+                if let Some(one) = step.decoded(store_before.state_at(at)) {
+                    assert(before.holds_state(step, instance, renamings, store_before, at, before.ends@[at] as int, one));
+                    before.state_stays(*self, step, instance, renamings, store_before, store, at, before.ends@[at] as int, one);
+                    assert(self.ends@[at] == before.ends@[at]);
+                }
+            } else {
+                assert(at == index);
+                assert(self.ends@[at] as int == mid.edges@.len());
+                mid.state_stays(*self, step, instance, renamings, store, store, at, mid.edges@.len() as int, state);
+            }
+        }
+    }
+
+    /// A graph that holds nothing yet holds all of none.
+    proof fn holds_none<S: ExploreStep>(&self, step: S, instance: Instance<S::Value>, renamings: Seq<Renaming>, store: StateStore)
+        requires
+            self.well(),
+            self.finished() == 0,
+        ensures
+            self.holds_all_of(step, instance, renamings, store, 0),
+    {
+    }
+
+    proof fn move_stays<S: ExploreStep>(
+        &self,
+        later: Graph,
+        step: S,
+        renamings: Seq<Renaming>,
+        store: StateStore,
+        store_later: StateStore,
+        index: int,
+        upto: int,
+        upto_later: int,
+        state: S::State,
+        one_move: S::Move,
+    )
+        requires
+            self.holds_move(step, renamings, store, index, upto, state, one_move),
+            later.grows_from(*self),
+            store_later.keeps(store),
+            upto <= upto_later,
+            index <= self.ends@.len(),
+        ensures
+            later.holds_move(step, renamings, store_later, index, upto_later, state, one_move),
+    {
+        assert forall|next: S::State| #[trigger] step.gives(state, one_move, next)
+            implies later.has_way(store_later, index, upto_later, canonical(step, renamings, next)) by {
+            assert(self.has_way(store, index, upto, canonical(step, renamings, next)));
+            self.way_stays(later, store, store_later, index, upto, upto_later, canonical(step, renamings, next));
+        }
+    }
+
+    proof fn state_stays<S: ExploreStep>(
+        &self,
+        later: Graph,
+        step: S,
+        instance: Instance<S::Value>,
+        renamings: Seq<Renaming>,
+        store: StateStore,
+        store_later: StateStore,
+        index: int,
+        upto: int,
+        state: S::State,
+    )
+        requires
+            self.holds_state(step, instance, renamings, store, index, upto, state),
+            later.grows_from(*self),
+            store_later.keeps(store),
+            index <= self.ends@.len(),
+        ensures
+            later.holds_state(step, instance, renamings, store_later, index, upto, state),
+    {
+        assert forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
+            implies later.holds_move(step, renamings, store_later, index, upto, state, one_move) by {
+            assert(self.holds_move(step, renamings, store, index, upto, state, one_move));
+            self.move_stays(later, step, renamings, store, store_later, index, upto, upto, state, one_move);
+        }
+        assert forall|row: PendingRow<S::Move>|
+            #[trigger] step.pending_at(instance, state).contains(row) && may_go(step.pending_at(instance, state), row)
+            implies exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+                && later.holds_move(step, renamings, store_later, index, upto, state, one_move) by {
+            let one_move = choose|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+                && self.holds_move(step, renamings, store, index, upto, state, one_move);
+            self.move_stays(later, step, renamings, store, store_later, index, upto, upto, state, one_move);
+        }
+    }
+
+    /// What it held of each move of this state's offered list, it holds of every way on from the state.
+    proof fn state_by_these_moves<S: ExploreStep>(
+        &self,
+        step: S,
+        instance: Instance<S::Value>,
+        renamings: Seq<Renaming>,
+        store: StateStore,
+        index: int,
+        upto: int,
+        state: S::State,
+        moves: Seq<S::Move>,
+    )
+        requires
+            offers_all(step, instance, state, moves),
+            forall|at: int| 0 <= at < moves.len() ==> self.holds_move(step, renamings, store, index, upto, state, #[trigger] moves[at]),
+        ensures
+            self.holds_state(step, instance, renamings, store, index, upto, state),
+    {
+        assert forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
+            implies self.holds_move(step, renamings, store, index, upto, state, one_move) by {
+            let at = choose|at: int| 0 <= at < moves.len() && moves[at] == one_move;
+            assert(self.holds_move(step, renamings, store, index, upto, state, moves[at]));
+        }
+        assert forall|row: PendingRow<S::Move>|
+            #[trigger] step.pending_at(instance, state).contains(row) && may_go(step.pending_at(instance, state), row)
+            implies exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+                && self.holds_move(step, renamings, store, index, upto, state, one_move) by {
+            let at = choose|at: int| 0 <= at < moves.len()
+                && #[trigger] call_ensures(S::Move::clone, (&row.delivers,), moves[at]);
+            assert(self.holds_move(step, renamings, store, index, upto, state, moves[at]));
+        }
+    }
+    @*/
+
+    /// A graph with nothing in it.
+    pub(super) fn empty() -> Self /*@ named graph @*/
+    /*@ ensures graph.well(), graph.finished() == 0, @*/ {
+        Self {
+            edges: Vec::new(),
+            ends: Vec::new(),
+        }
+    }
+
+    /// Notes one more move out of the state it is on.
+    fn note_edge(&mut self, target: u32, ordinal: u32)
+    /*@
+        ensures
+            final(self).grows_from(*old(self)),
+            old(self).well() ==> final(self).well(),
+            final(self).noted_edge(*old(self), target),
+    @*/ {
+        self.edges.push(Edge { target, ordinal });
+        /*@
+        proof {
+            assert forall|place: int| 0 <= place < old(self).edges@.len() implies #[trigger] self.edges@[place] == old(self).edges@[place] by {}
+        }
+        @*/
+    }
+
+    /// Ends the moves out of the state it is on.
+    fn end_state(&mut self)
+    /*@
+        requires
+            old(self).well(),
+        ensures
+            final(self).well(),
+            final(self).edges@ == old(self).edges@,
+            final(self).ended_state(*old(self)),
+    @*/ {
+        self.ends.push(self.edges.len());
+    }
+
     fn stored_bytes(&self) -> u64 {
         let edges = self.edges.len().saturating_mul(size_of::<Edge>());
         let ends = self.ends.len().saturating_mul(size_of::<usize>());
@@ -441,6 +798,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             walk.renamings == setting.renamings,
             walk.facts == setting.facts,
             walk.limits == *limits,
+            walk.graph == graph,
             walk.store.well(),
             walk.store.held() == 0,
             walk.level_start == 0,
@@ -918,6 +1276,14 @@ fn bytes_come_before(one: &[u8], other: &[u8]) -> bool /*@ named before @*/
 
 impl<'a, S: ExploreStep> Walk<'a, S> {
     /*@
+    /// Its graph, if it keeps one, holds every way on from the first of its states.
+    pub(super) open spec fn graph_holds_all_of(self, upto: int) -> bool {
+        match self.graph {
+            Some(graph) => graph.holds_all_of(*self.step, *self.instance, self.renamings.all@, self.store, upto),
+            None => true,
+        }
+    }
+
     /// Both go over the same thing, under the same limits.
     pub(super) open spec fn over_the_same(before: Self, after: Self) -> bool {
         &&& after.step == before.step
@@ -950,6 +1316,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         &&& after.store == before.store
         &&& after.enabled == before.enabled
         &&& after.taken == before.taken
+        &&& after.graph == before.graph
     }
 
     spec fn canonical_of(self, state: S::State) -> Seq<u8> {
@@ -1047,8 +1414,11 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             old(self).level_start == 0,
             old(self).level_end == 0,
             old(self).depth == 0,
+            old(self).graph matches Some(graph) ==> graph.well() && graph.finished() == 0,
         ensures
             Self::over_the_same(*old(self), *final(self)),
+            (final(self).graph is Some) == (old(self).graph is Some),
+            end is Exhausted ==> final(self).graph_holds_all_of(final(self).level_end as int),
             final(self).store.well(),
             enabled_says_all_of(*final(self).step, *final(self).instance, final(self).enabled@, final(self).store, final(self).level_start as int),
             marks_say_all_of(*final(self).step, *final(self).instance, final(self).taken, final(self).store, final(self).level_start as int),
@@ -1070,10 +1440,20 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
         let starts = self.step.start(self.instance);
         let mut ordinal = 0_usize;
-        /*@ proof { nothing_yet(*self.step, *self.instance, self.renamings.all@, self.store, starts@); } @*/
+        /*@
+        proof {
+            nothing_yet(*self.step, *self.instance, self.renamings.all@, self.store, starts@);
+            let ghost kept = self.graph;
+            if let Some(graph) = kept {
+                graph.holds_none(*self.step, *self.instance, self.renamings.all@, self.store);
+            }
+        }
+        @*/
         for state in /*@ it: @*/ starts.iter()
         /*@
             invariant
+                (self.graph is Some) == (old(self).graph is Some),
+                self.graph_holds_all_of(self.level_start as int),
                 Self::over_the_same(*old(self), *self),
                 self.store.well(),
                 self.store.held() <= u32::MAX,
@@ -1127,6 +1507,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         loop
         /*@
             invariant
+                (self.graph is Some) == (old(self).graph is Some),
+                self.graph_holds_all_of(self.level_start as int),
                 Self::over_the_same(*old(self), *self),
                 self.store.well(),
                 self.step == old(self).step,
@@ -1151,6 +1533,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 for index in self.level_start..self.level_end
                 /*@
                     invariant
+                        (self.graph is Some) == (old(self).graph is Some),
+                        self.graph_holds_all_of(self.level_start as int),
                         Self::over_the_same(*old(self), *self),
                         self.store.well(),
                         levels_hold(*self.step, *self.instance, self.renamings.all@, self.store, self.level_start, self.level_end),
@@ -1501,6 +1885,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         requires
             enabled_says_all_of(*old(self).step, *old(self).instance, old(self).enabled@, old(self).store, old(self).level_start as int),
             marks_say_all_of(*old(self).step, *old(self).instance, old(self).taken, old(self).store, old(self).level_start as int),
+            old(self).graph_holds_all_of(old(self).level_start as int),
             old(self).store.well(),
             old(self).level_start <= old(self).level_end,
             old(self).level_end == old(self).store.held(),
@@ -1517,6 +1902,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 ==> #[trigger] gone_on_from_index(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, at),
             keeps_said(*final(self).step, old(self).enabled@, final(self).enabled@),
             enabled_says_all_of(*final(self).step, *final(self).instance, final(self).enabled@, final(self).store, old(self).level_start as int),
+            (final(self).graph is Some) == (old(self).graph is Some),
+            stopped is None ==> final(self).graph_holds_all_of(old(self).level_end as int),
             keeps_marks(old(self).taken, final(self).taken),
             marks_say_all_of(*final(self).step, *final(self).instance, final(self).taken, final(self).store, old(self).level_start as int),
             stopped is None ==> marks_say_all_of(*final(self).step, *final(self).instance, final(self).taken, final(self).store, old(self).level_end as int),
@@ -1542,6 +1929,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, index as int),
                 keeps_marks(old(self).taken, self.taken),
                 marks_say_all_of(*self.step, *self.instance, self.taken, self.store, index as int),
+                (self.graph is Some) == (old(self).graph is Some),
+                self.graph_holds_all_of(index as int),
                 renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
                     ==> claims_only_runs(*self.step, *self.instance, self.renamings.all@, self.store, self.depth + 1, self.store.held() as int),
                 renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
@@ -1559,6 +1948,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             /*@ let ghost before_this_state = self.store; @*/
             /*@ let ghost said_before_this_state = self.enabled@; @*/
             /*@ let ghost marks_before_this_state = self.taken; @*/
+            /*@ let ghost graph_before_this_state = self.graph; @*/
             let mut ordinal = 0_usize;
             for one_move in /*@ it: @*/ offered.iter()
             /*@
@@ -1592,6 +1982,17 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                     marks_say_all_of(*self.step, *self.instance, self.taken, self.store, index as int),
                     forall|at: int| 0 <= at < it.index@
                         ==> marks_this_move(*self.step, self.taken, state, #[trigger] offered@[at]),
+                    (self.graph is Some) == (graph_before_this_state is Some),
+                    (graph_before_this_state is Some) == (old(self).graph is Some),
+                    graph_before_this_state matches Some(before) ==> before.holds_all_of(*self.step, *self.instance, self.renamings.all@, before_this_state, index as int),
+                    self.graph matches Some(graph) ==> {
+                        &&& graph.well()
+                        &&& graph_before_this_state matches Some(before) && graph.grows_from(before)
+                        &&& graph.finished() == index
+                        &&& forall|at: int| 0 <= at < it.index@ ==> graph.holds_move(
+                            *self.step, self.renamings.all@, self.store, index as int, graph.edges@.len() as int, state, #[trigger] offered@[at],
+                        )
+                    },
                     forall|at: int| 0 <= at < it.index@
                         ==> says_it_is_enabled(*self.step, self.enabled@, state, #[trigger] offered@[at]),
             @*/
@@ -1599,6 +2000,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 /*@ let ghost before_this_move = self.store; @*/
                 /*@ let ghost said_before_this_move = self.enabled@; @*/
                 /*@ let ghost marks_before_this_move = self.taken; @*/
+                /*@ let ghost graph_before_this_move = self.graph; @*/
                 if self.tried >= self.limits.max_states.0 {
                     return Some(LevelsEnd::RanOutOfBudget(self.limits.states_budget));
                 }
@@ -1673,16 +2075,19 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                         Inserted::Seen(target) => target,
                         Inserted::Full => return Some(LevelsEnd::Defect(Defect::StoreFull)),
                     };
+                    /*@ let ghost graph_before_this_edge = self.graph; @*/
                     if let Some(graph) = &mut self.graph {
-                        graph.edges.push(Edge {
-                            target,
-                            ordinal: ordinal_of(ordinal),
-                        });
+                        graph.note_edge(target, ordinal_of(ordinal));
                     }
                     /*@
                     proof {
                         assert(self.store.state_at(target as int) == held);
                         assert(is_stored(self.store, canonical(*self.step, self.renamings.all@, next)));
+                        let ghost kept = self.graph;
+                        if let (Some(before), Some(graph)) = (graph_before_this_move, kept) {
+                            graph.way_by_this_edge(before, self.store, index as int, target, canonical(*self.step, self.renamings.all@, next));
+                            assert(graph.holds_move(*self.step, self.renamings.all@, self.store, index as int, graph.edges@.len() as int, state, *one_move));
+                        }
                     }
                     @*/
                 }
@@ -1692,6 +2097,23 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                     assert(says_it_is_enabled(*self.step, self.enabled@, state, *one_move));
                     saying_stays_of_all(*self.step, *self.instance, said_before_this_move, self.enabled@, before_this_move, self.store, index as int);
                     marking_stays_of_all(*self.step, *self.instance, marks_before_this_move, self.taken, before_this_move, self.store, index as int);
+                    let ghost kept = self.graph;
+                    if let (Some(before), Some(graph)) = (graph_before_this_move, kept) {
+                        assert(graph.well());
+                        assert(graph.grows_from(before));
+                        assert(graph.finished() == index);
+                        assert(graph.holds_move(*self.step, self.renamings.all@, self.store, index as int, graph.edges@.len() as int, state, *one_move));
+                        assert forall|at: int| 0 <= at < it.index@ + 1 implies graph.holds_move(
+                            *self.step, self.renamings.all@, self.store, index as int, graph.edges@.len() as int, state, #[trigger] offered@[at],
+                        ) by {
+                            if at < it.index@ {
+                                assert(before.holds_move(*self.step, self.renamings.all@, before_this_move, index as int, before.edges@.len() as int, state, offered@[at]));
+                                before.move_stays(graph, *self.step, self.renamings.all@, before_this_move, self.store, index as int, before.edges@.len() as int, graph.edges@.len() as int, state, offered@[at]);
+                            } else {
+                                assert(offered@[at] == *one_move);
+                            }
+                        }
+                    }
                     assert forall|at: int| 0 <= at < it.index@ + 1
                         implies marks_this_move(*self.step, self.taken, state, #[trigger] offered@[at]) by {
                         if at < it.index@ {
@@ -1767,10 +2189,27 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 }
             }
             @*/
+            /*@ let ghost graph_at_its_end = self.graph; @*/
+            /*@
+            proof {
+                let ghost kept = self.graph;
+                if let (Some(graph), Some(before)) = (kept, graph_before_this_state) {
+                    graph.state_by_these_moves(*self.step, *self.instance, self.renamings.all@, self.store, index as int, graph.edges@.len() as int, state, offered@);
+                }
+            }
+            @*/
             self.offered = offered;
             if let Some(graph) = &mut self.graph {
-                graph.ends.push(graph.edges.len());
+                graph.end_state();
             }
+            /*@
+            proof {
+                let ghost kept = self.graph;
+                if let (Some(graph), Some(mid), Some(before)) = (kept, graph_at_its_end, graph_before_this_state) {
+                    graph.one_more_state_held(mid, before, *self.step, *self.instance, self.renamings.all@, before_this_state, self.store, index as int, state);
+                }
+            }
+            @*/
         }
         None
     }
