@@ -45,7 +45,7 @@ pub fn run(seed: u64) -> Ending {
             asked(DIRECT, "Settle", ALICE, &mut rng),
             asked(DIRECT, "Stamp", ALICE, &mut rng),
         ],
-        looks: look_at_note,
+        looks: [FIRED, STAMPED].map(|at| look_at_note(&actor_of(at))).to_vec(),
     };
     run_fires::<TwinApp>(seed, &plan)
 }

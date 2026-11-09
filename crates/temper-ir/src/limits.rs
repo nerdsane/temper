@@ -473,6 +473,27 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
     Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
 );
 
+/// How long a caller's idempotency key may be. A longer one is refused like a missing one (S-COMMIT-03).
+pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(
+    "a caller's idempotency key",
+    Bytes(255),
+    Reason::Attack("a key long enough to bloat every commit and dedup entry that keeps it"),
+);
+
+/// How long a key the kernel makes is, whatever went into it: a SHA-256 digest's length.
+pub const KERNEL_DIGEST: Limit<Bytes> = Limit::new(
+    "a key the kernel makes",
+    Bytes(32),
+    Reason::Spec("S-COMMIT-03: follow-on keys are fixed-size digests"),
+);
+
+/// The one window dedup and history reads share.
+pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
+    "the window a dedup entry and a history read last",
+    Milliseconds(2_592_000_000),
+    Reason::Spec("S-LOG-10: the one 30-day history window, which dedup shares"),
+);
+
 /// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's
 /// backoff, 2 s doubling to 2 minutes, that is about six minutes of failing.
 pub const TIMER_DELIVERY_RETRIES: Limit<Count> = Limit::new(

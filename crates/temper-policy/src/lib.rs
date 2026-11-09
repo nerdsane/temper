@@ -26,10 +26,9 @@ use temper_kernel::policy::{
     RequestPrincipal, RequestResource,
 };
 use temper_step::TransitionTable;
+use temper_step::interpret::cedar_form::{ACTING_FOR, CAUSE, INPUT, NOW, PERSON, RESOURCE};
 
-use statements::{
-    ACTING_FOR, CAUSE, INPUT, NOW, PERSON, RESOURCE, Types, Weight, attributes, policy_of, record_of, value_of,
-};
+use statements::{Types, Weight, attributes, policy_of, record_of, value_of};
 
 /// Why the app's policy reached no decision. Each is an answer of its own, never a permit, and holds no value of
 /// the request, since a caller may hear it (C-03).
@@ -166,6 +165,8 @@ impl Asked<'_> {
         Some((principal_uid, context, entities))
     }
 
+    /// The request's context. What a condition reads is here and not on the entities, which Cedar builds only from
+    /// what decides in hash order.
     fn context(&self, types: &Types) -> Option<cedar::Context> {
         let levels = DepthLeft::of(POLICY_REQUEST_DEPTH).deeper().ok()?;
         let acting_for = match self.acting_for {

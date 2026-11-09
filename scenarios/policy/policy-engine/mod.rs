@@ -2,6 +2,7 @@
 //! through the simulator.
 use crate::Entry;
 
+mod a_condition_with_no_form_is_never_dropped;
 mod cause_is_in_every_request;
 mod engine_error_on_a_fire_is_journaled;
 mod erroring_statement_is_never_skipped;
@@ -66,5 +67,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "engine_error_on_a_fire_is_journaled",
         run: engine_error_on_a_fire_is_journaled::run,
+    },
+    Entry {
+        name: "a_condition_with_no_form_is_never_dropped",
+        run: a_condition_with_no_form_is_never_dropped::run,
     },
 ];

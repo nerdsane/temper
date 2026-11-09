@@ -26,7 +26,7 @@ pub fn run(seed: u64) -> Ending {
             with_number(SPEND, POISONED, past_the_evaluator(&mut rng), Ends::EngineError),
         ],
         asked: vec![plain(PEEK, CLEAN, Ends::Applied)],
-        looks: look,
+        looks: [CLEAN, FORBIDDEN, POISONED].map(look).to_vec(),
     };
     run_fires::<LedgerApp>(seed, &plan)
 }

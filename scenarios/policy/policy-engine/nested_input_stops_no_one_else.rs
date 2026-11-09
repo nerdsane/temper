@@ -6,7 +6,7 @@
 //! Under the seed's faults both go on and are judged the same. A deep request that takes a process down ends the
 //! run there, whichever seed it is.
 use super::judge::{Ends, FromList, Judge, ask, shuffled};
-use super::ledger::{INGEST_DEEPEST, INGEST_OVER, Ledger, PEEK, SMALL, UNDER_THE_LINE, open, plain, with_nesting};
+use super::ledger::{INGEST_DEEPEST, INGEST_OVER, LedgerApp, PEEK, SMALL, UNDER_THE_LINE, open, plain, with_nesting};
 use crate::Ending;
 use crate::workload::ending;
 use temper_sim::{Failure, Options, Schedule, Sim};
@@ -25,11 +25,11 @@ pub fn run(seed: u64) -> Ending {
     let moves: Vec<_> = deep.iter().chain(&others).cloned().collect();
     let walk = shuffled(moves.clone(), &mut rng);
     let mut judge = Judge::new(FromList(moves));
-    let mut sim = match Sim::<Ledger>::start(seed, Options::default(), &mut judge) {
+    let mut sim = match Sim::<LedgerApp>::start(seed, Options::default(), &mut judge) {
         Ok(sim) => sim,
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };
-    let script = |sim: &mut Sim<Ledger>, judge: &mut Judge<FromList>| -> Result<(), Failure> {
+    let script = |sim: &mut Sim<LedgerApp>, judge: &mut Judge<FromList>| -> Result<(), Failure> {
         ask(sim, judge, seed, &open(SMALL, UNDER_THE_LINE))?;
         for other in OTHERS {
             ask(sim, judge, seed, &open(other, UNDER_THE_LINE))?;

@@ -1,17 +1,23 @@
-//! What the scenarios here share: how a move must end, the real machine as a host makes one, and a judge that
-//! holds every answer and every commit row to what was asked, on every transition, whatever the faults do.
+//! What the scenarios here share: how a move must end, and a judge that holds every answer and every commit row
+//! to what was asked, on every transition, whatever the faults do.
 //!
-//! A scenario states what each move must end as, and that is the whole of what it knows of policy. The
-//! decision comes from the real machine under its real door, through the simulator. A seed first walks its
-//! moves with no fault drawn, so every one is answered at least once, and then draws them again under faults.
+//! A scenario states what each move must end as, and that is the whole of what it knows of policy. The decision
+//! comes from the real machine under its real door, as a host makes one, through the simulator. A seed first walks
+//! its moves with no fault drawn, so every one is answered at least once, and then draws them again under faults.
+//! Each ask is a write of its own, under a key of its own (S-COMMIT-03), so a draw asks the door again.
+//!
+//! A fire is the real one: an app declares a move that arms a timer of its own, whose fire runs the move a scenario
+//! means, as the move that armed it and with its input. So the arming is an answered commit like any other.
 use std::collections::{BTreeMap, BTreeSet};
-use std::marker::PhantomData;
 
+use temper_ir::kinds::action::{Action, FollowOn};
+use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::Principal;
-use temper_ir::values::Name;
-use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor};
+use temper_ir::kinds::timer::{Timer, TimerWhen};
+use temper_ir::values::{Int, Name, Value};
+use temper_kernel::MakesMachine;
+use temper_kernel::commit::{CommitRecord, MoveReply, MoveRequest, RefusedFor};
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 
 use crate::Ending;
@@ -21,12 +27,10 @@ use crate::workload::ending;
 const PAST_ANY_LEASE_MS: u64 = 25_000;
 /// How long after its arming a scenario's fire comes due.
 const FIRE_AFTER_MS: u64 = 2_000;
-/// How many times a fire that could not run may run again.
-const FIRE_RETRIES: u32 = 8;
-/// What a scenario's request to arm a fire starts with. No move's form does.
-const ARM: &[u8] = b"arm/";
 /// How many fires a seed arms under faults, after its script's.
 const FIRES_UNDER_FAULTS: usize = 16;
+/// Which arming of an action a seed's script uses. Those under faults come after it.
+const SCRIPT_ARMING: usize = 0;
 /// How many more times a move is asked after the faults end, each once what stopped it has been replaced, before
 /// it counts as never answered.
 const TRIES_ONCE_SETTLED: usize = 4;
@@ -57,7 +61,7 @@ impl Ends {
 
     fn holds_for(self, reply: &MoveReply) -> bool {
         match reply {
-            MoveReply::Applied { .. } => self == Self::Applied,
+            MoveReply::Applied { .. } | MoveReply::Replayed { .. } => self == Self::Applied,
             MoveReply::Refused { reason } => self.holds_for_refusal(reason),
         }
     }
@@ -92,49 +96,56 @@ impl Asked {
     }
 }
 
-/// What makes an app's machine.
-pub trait Makes: Send + 'static {
-    fn machine() -> MoveMachine;
+/// The move that arms a fire of `fired`, the `at`-th of a seed's.
+fn arming_name(fired: &str, at: usize) -> String {
+    format!("{fired}Arm{at}")
 }
 
-/// The real machine as a host makes one, by `Default`. Beside the moves it takes one request of a scenario's
-/// own, to set a timer through the seam whose payload is a move. Its fire is the real one, and the machine runs
-/// it as it runs any.
-#[derive(Debug)]
-pub struct Served<F> {
-    machine: MoveMachine,
-    app: PhantomData<F>,
+/// Each way a seed can arm a fire of this action: a move of its own, with the same input, that arms a timer of its
+/// own, whose fire runs this action with that input. A later arming can't replace an earlier one, so each one fires.
+pub fn armings(fired: &Action) -> (Vec<Action>, Vec<Timer>) {
+    let mut actions = Vec::new();
+    let mut timers = Vec::new();
+    for at in SCRIPT_ARMING..=FIRES_UNDER_FAULTS {
+        let timer = named(&format!("{}Soon{at}", fired.name.as_str()));
+        let input = fired
+            .input
+            .keys
+            .iter()
+            .map(|key| (key.name.clone(), Expr::Input(key.name.clone())));
+        actions.push(Action {
+            name: named(&arming_name(fired.name.as_str(), at)),
+            record: fired.record.clone(),
+            sources: fired.sources.clone(),
+            input: fired.input.clone(),
+            guard: vec![],
+            effects: vec![],
+            follow_ons: vec![FollowOn::ArmTimer {
+                timer: timer.clone(),
+                input: input.collect(),
+            }],
+            published: false,
+            sentence: None,
+        });
+        timers.push(Timer {
+            name: timer,
+            record: fired.record.clone(),
+            when: TimerWhen::Wait {
+                after: Expr::Literal(Value::Milliseconds(Int::from_i128(i128::from(FIRE_AFTER_MS)))),
+            },
+            fires: fired.name.clone(),
+        });
+    }
+    (actions, timers)
 }
 
-impl<F: Makes> Default for Served<F> {
-    fn default() -> Self {
-        Self {
-            machine: F::machine(),
-            app: PhantomData,
-        }
-    }
+/// The names of the moves [`armings`] gives.
+pub fn names_of(actions: &[Action]) -> Vec<&str> {
+    actions.iter().map(|action| action.name.as_str()).collect()
 }
 
-impl<F: Makes> ActorMachine for Served<F> {
-    fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.machine.start(txn)
-    }
-    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        let Some(armed) = request.strip_prefix(ARM) else {
-            return self.machine.handle(request, txn);
-        };
-        let Some(end) = armed.iter().position(|byte| *byte == b'/') else {
-            return Err(MachineError("a fire has a name".to_owned()));
-        };
-        let (timer, payload) = armed.split_at(end);
-        let timer = std::str::from_utf8(timer).map_err(|_| MachineError("a fire's name is text".to_owned()))?;
-        let due = txn.now().saturating_add(FIRE_AFTER_MS);
-        txn.set_timer(timer, due, &payload[1..], FIRE_RETRIES)?;
-        Ok(Vec::new())
-    }
-    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.machine.on_timer(timer, txn)
-    }
+fn named(text: &str) -> Name {
+    Name::parse(text).expect("a name in this app is a name")
 }
 
 /// What a seed draws under faults.
@@ -142,11 +153,11 @@ pub trait Work {
     fn draw(&mut self, rng: &mut Schedule) -> Option<Drawn>;
 }
 
-/// One draw: a move, or a fire of one.
+/// One draw: a move, or the `at`-th fire of one.
 #[derive(Clone, Debug)]
 pub enum Drawn {
     Move(Asked),
-    Fire { timer: String, asked: Asked },
+    Fire { at: usize, asked: Asked },
 }
 
 /// Moves drawn from a list, each as likely as its place on the list.
@@ -164,6 +175,8 @@ impl Work for FromList {
 struct Registered {
     ends: Ends,
     said: String,
+    /// Does an answer to it mean a fire is owed?
+    arms: bool,
 }
 
 /// The rules every run here is held to.
@@ -182,6 +195,8 @@ pub struct Judge<W> {
     calls: usize,
     /// How many fires each actor's answered arming asked.
     fires_answered: BTreeMap<String, usize>,
+    /// How many asks have had a key.
+    keys: usize,
 }
 
 impl<W> Judge<W> {
@@ -195,12 +210,18 @@ impl<W> Judge<W> {
             not_answered: None,
             calls: 0,
             fires_answered: BTreeMap::new(),
+            keys: 0,
         }
     }
 
-    fn body_of(asked: &Asked) -> Result<Vec<u8>, String> {
-        asked
-            .request
+    /// The body of one ask of this move, under a key no other ask has.
+    fn body_of(&mut self, asked: &Asked) -> Result<Vec<u8>, String> {
+        self.keys += 1;
+        let keyed = MoveRequest {
+            key: format!("ask-{}", self.keys),
+            ..asked.request.clone()
+        };
+        keyed
             .to_bytes()
             .map_err(|why| format!("{} has no form: {why:?}", asked.said()))
     }
@@ -213,28 +234,39 @@ impl<W> Judge<W> {
         }
     }
 
-    /// Notes how this move must end, and gives the body that asks it.
-    fn register(&mut self, asked: &Asked) -> Result<Vec<u8>, String> {
-        let body = Self::body_of(asked)?;
+    fn asking(&mut self, asked: &Asked, arms: bool) -> Result<Vec<u8>, String> {
+        let body = self.body_of(asked)?;
         self.expect(asked);
         let registered = Registered {
             ends: asked.ends,
             said: asked.said(),
+            arms,
         };
         let bodies = self.asked.entry(asked.actor.clone()).or_default();
         bodies.insert(body.clone(), registered);
         Ok(body)
     }
 
-    /// The body that arms a fire of this move. A fire's ending is read from its commit row.
-    fn arm(&mut self, timer: &str, asked: &Asked) -> Result<Vec<u8>, String> {
-        let payload = Self::body_of(asked)?;
-        self.expect(asked);
-        let mut body = ARM.to_vec();
-        body.extend_from_slice(timer.as_bytes());
-        body.push(b'/');
-        body.extend_from_slice(&payload);
-        Ok(body)
+    /// Notes how this move must end, and gives the body that asks it.
+    fn register(&mut self, asked: &Asked) -> Result<Vec<u8>, String> {
+        self.asking(asked, false)
+    }
+
+    /// The body that arms the `at`-th fire of this move: a move by the same caller on the same record, with the same
+    /// input, which must apply. A fire's own ending is read from its commit row.
+    fn arm(&mut self, at: usize, fire: &Asked) -> Result<Vec<u8>, String> {
+        self.expect(fire);
+        let action = Name::parse(&arming_name(fire.request.action.as_str(), at))
+            .map_err(|why| format!("{} has no arming: {why:?}", fire.said()))?;
+        let arming = Asked {
+            actor: fire.actor.clone(),
+            request: MoveRequest {
+                action,
+                ..fire.request.clone()
+            },
+            ends: Ends::Applied,
+        };
+        self.asking(&arming, true)
     }
 }
 
@@ -243,7 +275,7 @@ impl<W: Work> Scenario for Judge<W> {
         let drawn = self.work.draw(rng)?;
         let (actor, body) = match &drawn {
             Drawn::Move(asked) => (&asked.actor, self.register(asked)),
-            Drawn::Fire { timer, asked } => (&asked.actor, self.arm(timer, asked)),
+            Drawn::Fire { at, asked } => (&asked.actor, self.arm(*at, asked)),
         };
         // A body with no form fails its scenario's script long before this, so a draw of one is no request.
         Some(Request {
@@ -256,16 +288,15 @@ impl<W: Work> Scenario for Judge<W> {
         match event {
             Event::Answered { actor, body, reply, .. } => {
                 self.reply = Some(reply.clone());
-                if body.starts_with(ARM) {
-                    *self.fires_answered.entry(actor.clone()).or_default() += 1;
-                    return Ok(());
-                }
                 let Some(asked) = self.asked.get(actor).and_then(|bodies| bodies.get(body)) else {
                     return Ok(());
                 };
                 let answered = MoveReply::from_bytes(reply).map_err(|why| format!("{}: {why:?}", asked.said))?;
                 if !asked.ends.holds_for(&answered) {
                     return Err(format!("{}, and it answered {answered:?}", asked.said));
+                }
+                if asked.arms {
+                    *self.fires_answered.entry(actor.clone()).or_default() += 1;
                 }
             }
             Event::NotAnswered { error, .. } => self.not_answered = Some(error.clone()),
@@ -307,7 +338,7 @@ impl<W: Work> Scenario for Judge<W> {
 }
 
 /// A run's script stopped on this.
-pub fn stopped<M: ActorMachine + Default + Send + 'static>(sim: &Sim<M>, seed: u64, message: String) -> Failure {
+pub fn stopped<M: MakesMachine>(sim: &Sim<M>, seed: u64, message: String) -> Failure {
     Failure {
         seed,
         transition: sim.world().transition(),
@@ -317,7 +348,7 @@ pub fn stopped<M: ActorMachine + Default + Send + 'static>(sim: &Sim<M>, seed: u
 }
 
 /// Sends one body and waits for its answer, with no fault drawn. The judge hears the answer on the way.
-fn answer_to<M: ActorMachine + Default + Send + 'static, W: Work>(
+fn answer_to<M: MakesMachine, W: Work>(
     sim: &mut Sim<M>,
     judge: &mut Judge<W>,
     seed: u64,
@@ -341,7 +372,7 @@ fn answer_to<M: ActorMachine + Default + Send + 'static, W: Work>(
 }
 
 /// Asks one move, with no fault drawn, and holds its answer to how it must end.
-pub fn ask<M: ActorMachine + Default + Send + 'static, W: Work>(
+pub fn ask<M: MakesMachine, W: Work>(
     sim: &mut Sim<M>,
     judge: &mut Judge<W>,
     seed: u64,
@@ -353,7 +384,7 @@ pub fn ask<M: ActorMachine + Default + Send + 'static, W: Work>(
 
 /// Asks one move once a run's faults have ended, with time for what they left behind to settle: a node on its way
 /// out tells its caller so, and that says nothing about the move. Its answer, when it comes, is judged.
-pub fn ask_once_settled<M: ActorMachine + Default + Send + 'static, W: Work>(
+pub fn ask_once_settled<M: MakesMachine, W: Work>(
     sim: &mut Sim<M>,
     judge: &mut Judge<W>,
     seed: u64,
@@ -373,24 +404,19 @@ pub fn ask_once_settled<M: ActorMachine + Default + Send + 'static, W: Work>(
 }
 
 /// Sets a fire of this move going, with no fault drawn.
-pub fn arm_fire<M: ActorMachine + Default + Send + 'static, W: Work>(
+pub fn arm_fire<M: MakesMachine, W: Work>(
     sim: &mut Sim<M>,
     judge: &mut Judge<W>,
     seed: u64,
-    timer: &str,
+    at: usize,
     asked: &Asked,
 ) -> Result<(), Failure> {
-    let body = judge.arm(timer, asked).map_err(|why| stopped(sim, seed, why))?;
+    let body = judge.arm(at, asked).map_err(|why| stopped(sim, seed, why))?;
     answer_to(sim, judge, seed, (&asked.actor, &body, &asked.said()))
 }
 
 /// This actor's log as this node has it now. A script reads it when no handler is open.
-pub fn log_on<M: ActorMachine + Default + Send + 'static>(
-    sim: &Sim<M>,
-    seed: u64,
-    node: u64,
-    actor: &str,
-) -> Result<Vec<CommitRecord>, Failure> {
+pub fn log_on<M: MakesMachine>(sim: &Sim<M>, seed: u64, node: u64, actor: &str) -> Result<Vec<CommitRecord>, Failure> {
     let world = sim.world();
     let nodes = world.nodes();
     let view = nodes.iter().find(|view| view.id() == node);
@@ -414,13 +440,19 @@ pub fn shuffled<T>(mut items: Vec<T>, rng: &mut Schedule) -> Vec<T> {
 /// A seed's run: these records made, each of these moves asked once with no fault drawn, in the seed's order,
 /// then this much of the seed's faults with these moves drawn again, each held to how it must end. So every
 /// answer and every commit row is judged, in calm and under faults.
-pub fn run_moves<F: Makes>(seed: u64, options: Options, opens: &[Asked], moves: Vec<Asked>, walk: &[Asked]) -> Ending {
+pub fn run_moves<F: MakesMachine>(
+    seed: u64,
+    options: Options,
+    opens: &[Asked],
+    moves: Vec<Asked>,
+    walk: &[Asked],
+) -> Ending {
     let mut judge = Judge::new(FromList(moves));
-    let mut sim = match Sim::<Served<F>>::start(seed, options, &mut judge) {
+    let mut sim = match Sim::<F>::start(seed, options, &mut judge) {
         Ok(sim) => sim,
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };
-    let script = |sim: &mut Sim<Served<F>>, judge: &mut Judge<FromList>| -> Result<(), Failure> {
+    let script = |sim: &mut Sim<F>, judge: &mut Judge<FromList>| -> Result<(), Failure> {
         for asked in opens.iter().chain(walk) {
             ask(sim, judge, seed, asked)?;
         }
@@ -437,8 +469,8 @@ pub struct Fires {
     pub fires: Vec<Asked>,
     /// Moves of the same app asked by a caller, each its own actor's, whose answers are judged as any.
     pub asked: Vec<Asked>,
-    /// A move nothing lets through, which writes nothing, and brings an actor back to be read.
-    pub looks: fn(&str) -> Asked,
+    /// For each fire, a move nothing lets through, which writes nothing, and brings its actor back to be read.
+    pub looks: Vec<Asked>,
 }
 
 /// A fire's seed's faults: those the runtime keeps its timer facts under, on one node, where it does.
@@ -457,7 +489,7 @@ pub fn fires_options() -> Options {
     }
 }
 
-/// Fires drawn under faults, each under a timer of its own, and moves between them.
+/// Fires drawn under faults, each armed by a move of its own, and moves between them.
 #[derive(Debug)]
 struct DrawnFires {
     fires: Vec<Asked>,
@@ -469,17 +501,14 @@ impl Work for DrawnFires {
         if self.armed < FIRES_UNDER_FAULTS && rng.choose(2) == 0 {
             let asked = self.fires.get(rng.choose(self.fires.len()))?.clone();
             self.armed += 1;
-            return Some(Drawn::Fire {
-                timer: format!("drawn-{}", self.armed),
-                asked,
-            });
+            return Some(Drawn::Fire { at: self.armed, asked });
         }
         self.asked.get(rng.choose(self.asked.len())).cloned().map(Drawn::Move)
     }
 }
 
 /// Every commit row of a fired move on this actor ends as the move must, and there are as many as were armed.
-fn fires_ended_as_they_must<M: ActorMachine + Default + Send + 'static>(
+fn fires_ended_as_they_must<M: MakesMachine>(
     sim: &Sim<M>,
     seed: u64,
     fire: &Asked,
@@ -506,31 +535,31 @@ fn fires_ended_as_they_must<M: ActorMachine + Default + Send + 'static>(
 
 /// A seed's run of fires: each armed with no fault drawn and run, then more under faults, and at the end every
 /// fire armed has become what it must, in its actor's log.
-pub fn run_fires<F: Makes>(seed: u64, plan: &Fires) -> Ending {
+pub fn run_fires<F: MakesMachine>(seed: u64, plan: &Fires) -> Ending {
     let work = DrawnFires {
         fires: plan.fires.clone(),
         asked: plan.asked.clone(),
         armed: 0,
     };
     let mut judge = Judge::new(work);
-    let mut sim = match Sim::<Served<F>>::start(seed, fires_options(), &mut judge) {
+    let mut sim = match Sim::<F>::start(seed, fires_options(), &mut judge) {
         Ok(sim) => sim,
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };
-    let look = |sim: &mut Sim<Served<F>>, judge: &mut Judge<DrawnFires>| -> Result<(), Failure> {
-        for fire in &plan.fires {
-            ask_once_settled(sim, judge, seed, &(plan.looks)(&fire.actor))?;
+    let look = |sim: &mut Sim<F>, judge: &mut Judge<DrawnFires>| -> Result<(), Failure> {
+        for (fire, look) in plan.fires.iter().zip(&plan.looks) {
+            ask_once_settled(sim, judge, seed, look)?;
             let armed = judge.fires_answered.get(&fire.actor).copied().unwrap_or(0);
             fires_ended_as_they_must(sim, seed, fire, armed)?;
         }
         Ok(())
     };
-    let script = |sim: &mut Sim<Served<F>>, judge: &mut Judge<DrawnFires>| -> Result<(), Failure> {
+    let script = |sim: &mut Sim<F>, judge: &mut Judge<DrawnFires>| -> Result<(), Failure> {
         for asked in plan.opens.iter().chain(&plan.asked) {
             ask(sim, judge, seed, asked)?;
         }
-        for (at, fire) in plan.fires.iter().enumerate() {
-            arm_fire(sim, judge, seed, &format!("first-{at}"), fire)?;
+        for fire in &plan.fires {
+            arm_fire(sim, judge, seed, SCRIPT_ARMING, fire)?;
         }
         sim.pass(2 * FIRE_AFTER_MS, &[1], judge)?;
         look(sim, judge)?;

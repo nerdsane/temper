@@ -12,13 +12,14 @@ use temper_ir::kinds::policy::{Decision, Policy, Statement, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{Count, POLICY_REQUEST_DEPTH, POLICY_WORK, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
+use temper_kernel::MakesMachine;
 use temper_kernel::commit::{MoveMachine, MoveRequest};
 use temper_kernel::policy::Authority;
 use temper_policy::machine_for;
 use temper_sim::Schedule;
 
-use super::judge::{Asked, Ends, Makes, Served};
-use super::twins::{a_move, caller_key, field, name, opening, record_type, statement};
+use super::judge::{Asked, Ends, armings, names_of};
+use super::twins::{a_move, caller_key, field, name, opening, record_type, request_of, statement};
 
 const ACCOUNT: &str = "Account";
 pub const OPEN: &str = "AccountOpen";
@@ -144,26 +145,32 @@ fn app() -> App {
             vec![caller_key(INPUT, Type::List(Box::new(Type::Text)))],
         )
     };
+    let (arming, timers) = armings(&with_number(SPEND));
+    let mut statements = statements();
+    let person = Who::Caller(CallerKind::Person);
+    statements.push(statement(Decision::Permit, person, ACCOUNT, &names_of(&arming), None));
+    let mut actions = arming;
+    actions.extend([
+        opening(OPEN, ACCOUNT, &amount),
+        with_number(SPEND),
+        with_number(BUMP),
+        with_number(DENY),
+        with_number(CLAIM),
+        a_move(PEEK, ACCOUNT, vec![]),
+        a_move(NOBODY, ACCOUNT, vec![]),
+        with_list(LOAD),
+        with_list(LOAD_BANNED),
+        with_payload(INGEST_SHALLOW, levels_shallow()),
+        with_payload(INGEST_OVER, levels_over()),
+        with_payload(INGEST_DEEPEST, levels_deepest()),
+        with_payload(BANNED_SHALLOW, levels_shallow()),
+        with_payload(BANNED_OVER, levels_over()),
+    ]);
     App {
         records: vec![record_type(ACCOUNT, [field("amount", Type::Int)])],
-        actions: vec![
-            opening(OPEN, ACCOUNT, &amount),
-            with_number(SPEND),
-            with_number(BUMP),
-            with_number(DENY),
-            with_number(CLAIM),
-            a_move(PEEK, ACCOUNT, vec![]),
-            a_move(NOBODY, ACCOUNT, vec![]),
-            with_list(LOAD),
-            with_list(LOAD_BANNED),
-            with_payload(INGEST_SHALLOW, levels_shallow()),
-            with_payload(INGEST_OVER, levels_over()),
-            with_payload(INGEST_DEEPEST, levels_deepest()),
-            with_payload(BANNED_SHALLOW, levels_shallow()),
-            with_payload(BANNED_OVER, levels_over()),
-        ],
+        actions,
         rules: vec![],
-        timers: vec![],
+        timers,
         imports: vec![],
         doors: vec![],
         module_contracts: vec![],
@@ -171,7 +178,7 @@ fn app() -> App {
         policy: Policy {
             groups: vec![],
             roles: vec![],
-            statements: statements(),
+            statements,
         },
         limits: vec![],
     }
@@ -180,12 +187,12 @@ fn app() -> App {
 /// The accounts' app, with what a host gives it at most for one evaluation.
 #[derive(Debug)]
 pub struct LedgerApp;
-impl Makes for LedgerApp {
+impl MakesMachine for LedgerApp {
+    type Machine = MoveMachine;
     fn machine() -> MoveMachine {
         machine_for(app(), Authority::default(), POLICY_WORK.value())
     }
 }
-pub type Ledger = Served<LedgerApp>;
 
 /// More than a small request costs under these statements, and less than a list of `ITEMS_PAST_TIGHT` does.
 const TIGHT: Count = Count(1_024);
@@ -195,7 +202,8 @@ pub const ITEMS_SMALL: usize = 4;
 /// The accounts' app, on a tight budget.
 #[derive(Debug)]
 pub struct TightApp;
-impl Makes for TightApp {
+impl MakesMachine for TightApp {
+    type Machine = MoveMachine;
     fn machine() -> MoveMachine {
         machine_for(app(), Authority::default(), TIGHT)
     }
@@ -207,7 +215,7 @@ pub fn alice() -> Principal {
 }
 
 fn request(action: &str, account: &str, input: Vec<(String, Value)>) -> MoveRequest {
-    MoveRequest::new(name(action), OpaqueId::new(account.to_owned()), input, alice())
+    request_of(account, action, &alice(), input)
 }
 
 /// The first move of an account with this amount.

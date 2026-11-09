@@ -114,7 +114,7 @@ pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
     };
     match ended {
         CallEnded::Replied(reply) => match MoveReply::reflecting(reply) {
-            Ok((MoveReply::Applied { position }, _)) => WriteOutcome::Committed {
+            Ok((MoveReply::Applied { position } | MoveReply::Replayed { position }, _)) => WriteOutcome::Committed {
                 receipt: Receipt {
                     actor: actor.to_string(),
                     position,

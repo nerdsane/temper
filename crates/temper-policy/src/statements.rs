@@ -1,37 +1,27 @@
 //! The IR's typed statements as Cedar's own policies, built from Cedar's syntax tree (S-POLICY-02).
 //!
-//! No policy here passes through text. A statement's actions, groups and roles become typed entity ids, and
-//! its condition becomes Cedar's expression node by node. What Cedar has no form for, a statement can still
-//! name: that part reads a key no request holds, so the statement errors when it is reached, and an error
-//! ends the move as an engine error rather than skipping the statement (S-AUTH-11).
+//! No policy here passes through text. A statement's actions, groups and roles become typed entity ids. What its
+//! condition means is `temper_step::interpret::cedar_form`'s, and this makes Cedar's node from each node of that, adding
+//! nothing. What Cedar has no form for, a statement can still name: that part reads a key no request holds, so the
+//! statement errors when it is reached, and an error ends the move as an engine error rather than skipping the
+//! statement (S-AUTH-11).
 use cedar_policy_core::ast as cedar;
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::expr::{BinaryOp, Context, Expr, ManyOp, UnaryOp};
+use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::policy::{AppPart, Decision, ReadFields, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
+use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Value};
+use temper_step::interpret::cedar_form::{CedarForm, CedarTwo, PAYLOAD, PERSON, VARIANT, form_of};
 
-/// The request's context keys. Record data sits only under `RESOURCE` and input only under `INPUT`, so neither can
-/// reach the others. They are here and not on the entities, which Cedar builds only from what decides in hash order.
-pub const ACTING_FOR: &str = "acting_for";
-pub const CAUSE: &str = "cause";
-pub const NOW: &str = "now";
-pub const INPUT: &str = "input";
-pub const RESOURCE: &str = "resource";
-/// The person the principal is, or acts for.
-pub const PERSON: &str = "person";
 /// A key no context holds. Reading it is an evaluation error, which is what a part of a statement Cedar has no
 /// form for must be.
 const NO_FORM_IN_CEDAR: &str = "no_form_in_cedar";
 
 /// The one id of the app's owners.
 const OWNERS: &str = "owners";
-/// What a sum's value holds.
-const VARIANT: &str = "variant";
-const PAYLOAD: &str = "payload";
 /// What a map's entry holds.
 const KEY: &str = "key";
 const VALUE: &str = "value";
@@ -283,141 +273,57 @@ fn no_form_in_cedar() -> cedar::Expr {
     in_context(NO_FORM_IN_CEDAR)
 }
 
-/// One condition's expression in Cedar.
-fn condition(types: &Types, expr: &Expr, depth: DepthLeft) -> cedar::Expr {
-    let Ok(below) = depth.deeper() else {
-        return no_form_in_cedar();
-    };
-    let say = |part: &Expr| condition(types, part, below.child());
-    match expr {
-        Expr::Literal(value) => value_of(types, value, below.child()).map_or_else(no_form_in_cedar, Into::into),
-        Expr::This => variable(cedar::Var::Resource),
-        Expr::Input(key) => {
-            let input = in_context(INPUT);
-            cedar::Expr::get_attr(input, key.as_str().into())
+/// Cedar's node for each node of what a condition says, and nothing more. A record that repeats a key, or an empty
+/// join, can't come from the step, and if one did it would end as what has no form, not as a value.
+fn expr_of(types: &Types, form: CedarForm<'_>) -> cedar::Expr {
+    let say = |part: Box<CedarForm<'_>>| expr_of(types, *part);
+    match form {
+        CedarForm::NoForm => no_form_in_cedar(),
+        CedarForm::Literal(value) => {
+            value_of(types, value, DepthLeft::of(RECURSION)).map_or_else(no_form_in_cedar, Into::into)
         }
-        Expr::Context(Context::Now) => in_context(NOW),
-        Expr::Context(Context::Principal) => variable(cedar::Var::Principal),
-        Expr::Context(Context::ActingFor) => in_context(ACTING_FOR),
-        Expr::CausedBy(cause) => cedar::Expr::is_eq(in_context(CAUSE), cedar::Expr::val(types.cause(*cause))),
-        Expr::CallerIs(kind) => {
-            cedar::Expr::is_entity_type(variable(cedar::Var::Principal), types.of_kind(*kind).clone())
-        }
-        Expr::Field { of, field, .. } => {
-            let holder = if matches!(**of, Expr::This) {
-                in_context(RESOURCE)
-            } else {
-                say(of)
-            };
-            cedar::Expr::get_attr(holder, field.as_str().into())
-        }
-        Expr::Stamp { of, which } => {
-            let [created, updated] = STAMP_NAMES;
-            let name = match which {
-                Stamp::Created => created,
-                Stamp::Updated => updated,
-            };
-            let holder = if matches!(**of, Expr::This) {
-                in_context(RESOURCE)
-            } else {
-                say(of)
-            };
-            cedar::Expr::get_attr(holder, name.into())
-        }
-        // Only the request's own principal has a person a request holds.
-        Expr::Unary(UnaryOp::PersonOf, one) if matches!(**one, Expr::Context(Context::Principal)) => in_context(PERSON),
-        Expr::Unary(op, one) => unary(*op, say(one)),
-        Expr::Binary(op, one, two) => binary(*op, say(one), say(two)),
-        Expr::Many(op, items) => many(*op, items.iter().map(say).collect()),
-        Expr::If {
-            condition,
-            then,
-            otherwise,
-        } => cedar::Expr::ite(say(condition), say(then), say(otherwise)),
-        Expr::MakeRecord(fields) => {
-            let pairs = fields.iter().map(|(key, field)| (key.as_str().into(), say(field)));
+        CedarForm::Text(text) => cedar::Expr::val(text),
+        CedarForm::Truth(truth) => cedar::Expr::val(truth),
+        CedarForm::Cause(cause) => cedar::Expr::val(types.cause(cause)),
+        CedarForm::Principal => variable(cedar::Var::Principal),
+        CedarForm::Resource => variable(cedar::Var::Resource),
+        CedarForm::Context => variable(cedar::Var::Context),
+        CedarForm::Attribute(of, key) => cedar::Expr::get_attr(say(of), key.into()),
+        CedarForm::IsCaller(who, kind) => cedar::Expr::is_entity_type(say(who), types.of_kind(kind).clone()),
+        CedarForm::Not(one) => cedar::Expr::not(say(one)),
+        CedarForm::Negate(one) => cedar::Expr::neg(say(one)),
+        CedarForm::Two(op, one, other) => two(op, say(one), say(other)),
+        CedarForm::If(condition, then, otherwise) => cedar::Expr::ite(say(condition), say(then), say(otherwise)),
+        CedarForm::And(items) => joined(types, items, cedar::Expr::and),
+        CedarForm::Or(items) => joined(types, items, cedar::Expr::or),
+        CedarForm::Set(items) => cedar::Expr::set(items.into_iter().map(|item| expr_of(types, item))),
+        CedarForm::Record(pairs) => {
+            let pairs = pairs.into_iter().map(|(key, part)| (key.into(), expr_of(types, part)));
             cedar::Expr::record(pairs).unwrap_or_else(|_| no_form_in_cedar())
-        }
-        Expr::Variant { name, payload } => {
-            let mut pairs = vec![(VARIANT.into(), cedar::Expr::val(name.as_str()))];
-            if let Some(payload) = payload {
-                pairs.push((PAYLOAD.into(), say(payload)));
-            }
-            cedar::Expr::record(pairs).unwrap_or_else(|_| no_form_in_cedar())
-        }
-        // Cedar has no binder, no table, no way to build a changed value, no text from values, no digest and no
-        // calendar.
-        Expr::Bound(_)
-        | Expr::Table(_)
-        | Expr::NextTable(_)
-        | Expr::With { .. }
-        | Expr::MakeMap(_)
-        | Expr::Put { .. }
-        | Expr::Match { .. }
-        | Expr::Bind { .. }
-        | Expr::Fold { .. }
-        | Expr::Format { .. }
-        | Expr::CronNext { .. }
-        | Expr::Digest(_)
-        | Expr::Calendar { .. } => no_form_in_cedar(),
-    }
-}
-
-fn unary(op: UnaryOp, one: cedar::Expr) -> cedar::Expr {
-    match op {
-        UnaryOp::Not => cedar::Expr::not(one),
-        UnaryOp::Negate => cedar::Expr::neg(one),
-        UnaryOp::PersonOf | UnaryOp::Size | UnaryOp::Length | UnaryOp::Head | UnaryOp::Tail | UnaryOp::Keys => {
-            no_form_in_cedar()
         }
     }
 }
 
-fn binary(op: BinaryOp, one: cedar::Expr, two: cedar::Expr) -> cedar::Expr {
+fn two(op: CedarTwo, one: cedar::Expr, other: cedar::Expr) -> cedar::Expr {
     match op {
-        BinaryOp::Implies => cedar::Expr::or(cedar::Expr::not(one), two),
-        BinaryOp::Iff | BinaryOp::Equal => cedar::Expr::is_eq(one, two),
-        BinaryOp::NotEqual => cedar::Expr::noteq(one, two),
-        BinaryOp::Add | BinaryOp::TimePlus => cedar::Expr::add(one, two),
-        BinaryOp::Subtract | BinaryOp::TimeBetween => cedar::Expr::sub(one, two),
-        BinaryOp::Multiply => cedar::Expr::mul(one, two),
-        BinaryOp::Less => cedar::Expr::less(one, two),
-        BinaryOp::LessOrEqual => cedar::Expr::lesseq(one, two),
-        BinaryOp::Greater => cedar::Expr::greater(one, two),
-        BinaryOp::GreaterOrEqual => cedar::Expr::greatereq(one, two),
-        BinaryOp::Contains => cedar::Expr::contains(one, two),
-        BinaryOp::IsSubset => cedar::Expr::contains_all(two, one),
-        BinaryOp::Divide
-        | BinaryOp::Remainder
-        | BinaryOp::Union
-        | BinaryOp::Intersection
-        | BinaryOp::Difference
-        | BinaryOp::Append
-        | BinaryOp::Concat
-        | BinaryOp::At
-        | BinaryOp::Get
-        | BinaryOp::ChildId => no_form_in_cedar(),
+        CedarTwo::Equal => cedar::Expr::is_eq(one, other),
+        CedarTwo::NotEqual => cedar::Expr::noteq(one, other),
+        CedarTwo::Add => cedar::Expr::add(one, other),
+        CedarTwo::Subtract => cedar::Expr::sub(one, other),
+        CedarTwo::Multiply => cedar::Expr::mul(one, other),
+        CedarTwo::Less => cedar::Expr::less(one, other),
+        CedarTwo::LessOrEqual => cedar::Expr::lesseq(one, other),
+        CedarTwo::Greater => cedar::Expr::greater(one, other),
+        CedarTwo::GreaterOrEqual => cedar::Expr::greatereq(one, other),
+        CedarTwo::Contains => cedar::Expr::contains(one, other),
+        CedarTwo::ContainsAll => cedar::Expr::contains_all(one, other),
     }
 }
 
-fn many(op: ManyOp, items: Vec<cedar::Expr>) -> cedar::Expr {
-    let folded = |start: bool, join: fn(cedar::Expr, cedar::Expr) -> cedar::Expr| {
-        let mut items = items.clone().into_iter();
-        let first = items.next().unwrap_or_else(|| cedar::Expr::val(start));
-        items.fold(first, join)
-    };
-    match op {
-        ManyOp::And => folded(true, cedar::Expr::and),
-        ManyOp::Or => folded(false, cedar::Expr::or),
-        ManyOp::MakeSet => cedar::Expr::set(items),
-        ManyOp::MakeList => {
-            let pairs = items
-                .into_iter()
-                .enumerate()
-                .map(|(at, item)| (at.to_string().into(), item));
-            cedar::Expr::record(pairs).unwrap_or_else(|_| no_form_in_cedar())
-        }
-    }
+fn joined(types: &Types, items: Vec<CedarForm<'_>>, join: fn(cedar::Expr, cedar::Expr) -> cedar::Expr) -> cedar::Expr {
+    let mut each = items.into_iter().map(|item| expr_of(types, item));
+    each.next()
+        .map_or_else(no_form_in_cedar, |first| each.fold(first, join))
 }
 
 /// How many actions of Cedar's a statement covers, and how many nodes its condition has.
@@ -475,7 +381,7 @@ pub fn policy_of(
     let mut says = statement
         .condition
         .as_ref()
-        .map(|one| condition(types, one, DepthLeft::of(RECURSION)));
+        .map(|one| expr_of(types, form_of(one, DepthLeft::of(RECURSION))));
     let principal = match &statement.who {
         Who::Caller(kind) => cedar::PrincipalConstraint::is_entity_type(types.of_kind(*kind).clone().into()),
         Who::Group(group) => cedar::PrincipalConstraint::is_in(types.group(&group.0).into()),

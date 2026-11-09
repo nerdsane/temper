@@ -157,8 +157,6 @@ crates/temper-kernel/src/scope.rs: fn tenant_key_prefix
 crates/temper-quint-parser/src/error.rs: fn fmt
 crates/temper-quint-parser/src/error.rs: fn fmt
 crates/temper-quint-parser/src/error.rs: fn fmt
-crates/temper-quint-parser/src/syntax.rs: fn location
-crates/temper-quint-parser/src/syntax.rs: fn span
 crates/temper-step/src/explore.rs: fn first
 crates/temper-step/src/explore.rs: fn id
 crates/temper-step/src/explore.rs: fn minus_one

@@ -469,7 +469,7 @@ fn walk_over(app: &App) -> Result<Vec<Step>, String> {
                 record: OpaqueId::new(format!("r{}", walker.below(3))),
                 input,
                 principal: principal(&mut walker),
-                key: "a walk's key".to_string(),
+                key: format!("a walk's key {}", steps.len()),
                 trace_context: Vec::new(),
                 platform_positions: Vec::new(),
             },
@@ -704,6 +704,9 @@ fn show_refusal(reason: &RefusedFor, turn: &dyn Fn(&str) -> String) -> String {
         RefusedFor::CouldNotRun { why } => format!("could not run: {}", quoted_words(why, turn)),
         RefusedFor::PolicyRefused => "policy refused".to_string(),
         RefusedFor::EngineError { why } => format!("engine error: {}", quoted_words(why, turn)),
+        RefusedFor::NoKey => "no key".to_string(),
+        RefusedFor::KeyConflict => "key conflict".to_string(),
+        RefusedFor::RecordMoved => "record moved".to_string(),
     }
 }
 
@@ -736,6 +739,7 @@ fn show_commit(commit: &CommitRecord, turn: &dyn Fn(&str) -> String) -> String {
 fn show_reply(reply: &MoveReply, turn: &dyn Fn(&str) -> String) -> String {
     match reply {
         MoveReply::Applied { position } => format!("applied at {position}"),
+        MoveReply::Replayed { position } => format!("replayed {position}"),
         MoveReply::Refused { reason } => format!("refused {}", show_refusal(reason, turn)),
     }
 }
