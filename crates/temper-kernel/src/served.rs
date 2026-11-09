@@ -78,6 +78,7 @@ impl HeldBundle {
             table: Err(BundleUnreadable::Malformed),
             serving,
             also_compiled: Vec::new(),
+            grants: None,
         }
     }
 
