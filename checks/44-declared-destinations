@@ -281,7 +281,7 @@ fn doors() -> Vec<Door> {
         ),
         Door::Route(Route {
             name: name("inbound"),
-            path: "/in".to_owned(),
+            path: "/in".into(),
             verifier: Verifier {
                 name: name("signed"),
                 key: name("secret"),
@@ -290,7 +290,7 @@ fn doors() -> Vec<Door> {
         }),
         Door::KeyHandle(KeyHandle {
             name: name("secret"),
-            place: KeyPlace::Header("x-key".to_owned()),
+            place: KeyPlace::Header("x-key".into()),
         }),
     ]
 }

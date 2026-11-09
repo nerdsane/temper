@@ -34,6 +34,7 @@ use temper_ir::hash::sha256;
 pub use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::scope::TenantScope;
 pub use temper_ir::scope::{AppId, TenantId};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::Time;
 pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
@@ -464,6 +465,11 @@ fn fields_of<const N: usize>(pairs: [(&str, Value); N]) -> Result<Fields, Platfo
 /// The field of this name, if it is there.
 pub(crate) fn field_in<'a>(fields: &'a Fields, word: &str) -> Option<&'a Value> {
     fields.get(&Name::parse(word).ok()?)
+}
+
+/// One part of a record value, by its word.
+pub(crate) fn part_in<'a>(parts: &'a SortedMap<Name, Value>, word: &str) -> Option<&'a Value> {
+    parts.get(&Name::parse(word).ok()?)
 }
 
 pub(crate) fn is_set(fields: &Fields, word: &str) -> bool {
