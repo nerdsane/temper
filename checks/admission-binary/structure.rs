@@ -90,6 +90,10 @@ const DECIDE_LOAD: &str = "temper_kernel::admitted::decide_load";
 const MACHINE: [&str; 6] = ["std::env", "std::fs", "std::net", "std::os", "std::thread", "std::time"];
 /// What the I/O functions admission reaches may name of those parts. Anything else there is a clock, a
 /// variable or machine state: `current_dir`, `temp_dir`, `metadata`, `available_parallelism`.
+/// What `temper_io::at_once` alone may name of the machine, and nothing else admission reaches: how many cores there
+/// are and a scope for threads on them. Sesh's yes was to let admission use more than one core, and these two are how
+/// `at_once` does it; its answer is the same whatever their number (decision 143, item 3).
+const AT_ONCE_MAY_NAME: [&str; 2] = ["std::thread::functions::available_parallelism", "std::thread::scoped::scope"];
 const MACHINE_ALLOWED: [&str; 13] = [
     "std::env",
     "std::env::Args",
@@ -611,7 +615,8 @@ fn what_io_reaches(root: &Path, built: &Path) -> Result<Vec<String>> {
             if !["std", "core", "alloc", "temper_ir"].contains(&krate) {
                 broken.push(format!("temper_io::{function} names {name}, a crate this can't read"));
             }
-            if is_machine(name) && !MACHINE_ALLOWED.contains(&name.as_str()) {
+            let at_once_may = function == "at_once" && AT_ONCE_MAY_NAME.contains(&name.as_str());
+            if is_machine(name) && !MACHINE_ALLOWED.contains(&name.as_str()) && !at_once_may {
                 broken.push(format!("temper_io::{function}, which admission reaches, names {name}"));
             }
             if name == "std::env::var_os" && function != READS_THE_PATH {
