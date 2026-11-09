@@ -44,10 +44,11 @@ const BUDGET_RELEASES: [(u64, &str); 2] = [
     (1, "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5"),
     (2, "17d5953eb6b1052a90899d1752cc8a29db31300a7399fa1eccdc5579204c46b1"),
 ];
-const LIBRARY_RELEASES: [(u64, &str); 3] = [
+const LIBRARY_RELEASES: [(u64, &str); 4] = [
     (1, "348ffe7917708aef8232bca2f45c7cdf87d71738c945b33f88cb23d8d0848dda"),
     (2, "678d1ea8de980c313b0aa0e307b9db077892f20b41b9a06ff2ee0fd4ba0e7623"),
     (3, "1c39fdf0ef6a551c3d0e0e6dc046a788a456843acff44b1a3df1e21c8592c8a6"),
+    (4, "8a3164f0f77ed8f746da28fa41c343ee2bff7cf3459104bb52254b49bc52670f"),
 ];
 
 /// An app the one loader takes, before the real generator writes its marked part.
