@@ -47,15 +47,7 @@ const NOT_DISMISSED: &str = "NotDismissed";
 const CROWNED: &str = "Crowned";
 const NOT_CROWNED: &str = "NotCrowned";
 const LOST: &str = "Lost";
-const PATHS: [&str; 7] = [
-    JOINED,
-    NOT_JOINED,
-    DISMISSED,
-    NOT_DISMISSED,
-    CROWNED,
-    NOT_CROWNED,
-    LOST,
-];
+const PATHS: [&str; 7] = [JOINED, NOT_JOINED, DISMISSED, NOT_DISMISSED, CROWNED, NOT_CROWNED, LOST];
 const STATUSES: [&str; 11] = [
     "Opened",
     "Inviting",
@@ -328,7 +320,9 @@ fn answered_at_its_commit(
     team: &str,
     (ann, bob): (&Principal, &Principal),
 ) -> Result<(u64, u64), Stop> {
-    let stalled = run.holder()?.ok_or("the control actor answered, and no node holds it")?;
+    let stalled = run
+        .holder()?
+        .ok_or("the control actor answered, and no node holds it")?;
     let Some(caller) = run.up().into_iter().find(|node| *node != stalled) else {
         return Err("no node but the control actor's holder is up".into());
     };
@@ -400,7 +394,10 @@ fn a_member(run: &mut Control, team: &str, (ann, bob): (&Principal, &Principal))
 
     let dismiss = move_of(run, DISMISS, Some(bob), ann)?;
     let sent_at = committed_at(run.answer_of(Some(caller), team, &dismiss)?, "taking the group")?;
-    let again = committed_at(run.answer_of(Some(caller), team, &dismiss)?, "taking the group, asked again")?;
+    let again = committed_at(
+        run.answer_of(Some(caller), team, &dismiss)?,
+        "taking the group, asked again",
+    )?;
     if again != sent_at {
         return Err(format!("a move asked again answered {again}, and it committed at {sent_at}").into());
     }
@@ -430,14 +427,20 @@ fn an_owner(
     (ann, bob, mallory): (&Principal, &Principal, &Principal),
 ) -> Result<(), Stop> {
     let crown = move_of(run, CROWN, Some(mallory), mallory)?;
-    let sent_at = committed_at(run.answer_of(None, team, &crown)?, "a non-owner's move that gives ownership")?;
+    let sent_at = committed_at(
+        run.answer_of(None, team, &crown)?,
+        "a non-owner's move that gives ownership",
+    )?;
     it_ends(run)?;
     run.owners_are(&[ann])?;
     let team_rows = team_log(run, team, ann)?;
     ended_on_its_path(&team_rows, sent_at, NOT_CROWNED, refused)?;
 
     let crown = move_of(run, CROWN, Some(bob), ann)?;
-    let sent_at = committed_at(run.answer_of(None, team, &crown)?, "an owner's move that gives ownership")?;
+    let sent_at = committed_at(
+        run.answer_of(None, team, &crown)?,
+        "an owner's move that gives ownership",
+    )?;
     it_ends(run)?;
     run.owners_are(&[ann, bob])?;
     let team_rows = team_log(run, team, ann)?;
