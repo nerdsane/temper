@@ -987,6 +987,40 @@ pub fn search_sends<S: ExploreStep>(
     sends_with(step, instance, Setting::of(step, instance, Shortcut::Renaming), limits)
 }
 
+/*@ data { @*/
+
+/// What the last run worked back went through, from a start state: each stored state, read, with what renames to it from
+/// the real state there, and the real moves between them. Neighbouring refused sends share most of their way, so the next
+/// reads what it shares from here. It only says what to try: `refused_run` still replays every move of every run.
+struct RunSoFar<S: ExploreStep> {
+    start_place: usize,
+    chain: Vec<u32>,
+    read: Vec<S::State>,
+    to_canonical: Vec<Renaming>,
+    moves: Vec<S::Move>,
+    /// What a run holds of that start state.
+    start_bytes: Option<Vec<u8>>,
+}
+
+/*@ } @*/
+
+/*@ verus! { @*/
+
+impl<S: ExploreStep> RunSoFar<S> {
+    fn none() -> Self {
+        RunSoFar {
+            start_place: 0,
+            chain: Vec::new(),
+            read: Vec::new(),
+            to_canonical: Vec::new(),
+            moves: Vec::new(),
+            start_bytes: None,
+        }
+    }
+}
+
+/*@ } @*/
+
 /*@ verus! { @*/
 
 /*@
@@ -1285,6 +1319,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         let mut ending = ending;
         let mut refused_sends: Vec<RefusedSend<S::Move>> = Vec::new();
         let mut claim_false: Option<BrokenRun<S::Move>> = None;
+        let mut so_far = RunSoFar::none();
         for refused in /*@ it: @*/ self.refused_sends.iter()
         /*@
             invariant
@@ -1299,7 +1334,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         @*/
         {
             /*@ let ghost kept = refused_sends@; @*/
-            match self.refused_run(refused.0, refused.1) {
+            match self.refused_run(refused.0, refused.1, &mut so_far) {
                 Ok(run) => {
                     if refused.2.is_none() && claim_false.is_none() {
                         let copied_moves = run.moves.clone();
@@ -1448,26 +1483,55 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
 
     /// The real run to a stored state. The search stepped through canonical states, each renamed from
     /// what the step gave. So this works back to the moves that run without any renaming, from a start
-    /// state as `start` gives it, and past the stored state to the move offered there as `then`, if any.
-    fn real_run(&self, index: u32, then: Option<u32>) -> Result<(usize, Vec<S::Move>), Defect> {
+    /// state as `start` gives it, and past the stored state to the move offered there as `then`, if any. What it shares
+    /// with the last run `so_far` went through, it reads from there. Nothing that calls this takes these moves for real:
+    /// each run goes through `replay` whole.
+    fn real_run(
+        &self,
+        index: u32,
+        then: Option<u32>,
+        so_far: &mut RunSoFar<S>,
+    ) -> Result<(usize, Vec<S::Move>), Defect> {
         let chain = self.chain_to(index)?;
-        let Some(root) = chain.first() else {
-            return Err(Defect::StateNotStored);
-        };
-        let Some((_, start_ordinal)) = self.store.came_from(*root) else {
-            return Err(Defect::StateNotStored);
-        };
-        let starts = self.step.start(self.instance);
-        let start_place = place_of(start_ordinal);
-        let Some(start) = starts.get(start_place) else {
-            return Err(Defect::StateNotStored);
-        };
-        let mut to_canonical = self.renaming_to(start, *root)?.clone();
-        let mut state = self.decode(*root)?;
-        let mut moves = Vec::new();
+        let mut shared = 0_usize;
+        while shared < chain.len()
+        /*@ decreases chain@.len() - shared, @*/
+        {
+            let (Some(here), Some(there)) = (chain.get(shared), so_far.chain.get(shared)) else {
+                break;
+            };
+            if *here != *there {
+                break;
+            }
+            shared = shared.wrapping_add(1);
+        }
+        so_far.chain.truncate(shared);
+        so_far.read.truncate(shared);
+        so_far.to_canonical.truncate(shared);
+        so_far.moves.truncate(shared.saturating_sub(1));
+        if shared == 0 {
+            let Some(root) = chain.first() else {
+                return Err(Defect::StateNotStored);
+            };
+            let Some((_, start_ordinal)) = self.store.came_from(*root) else {
+                return Err(Defect::StateNotStored);
+            };
+            let starts = self.step.start(self.instance);
+            let start_place = place_of(start_ordinal);
+            let Some(start) = starts.get(start_place) else {
+                return Err(Defect::StateNotStored);
+            };
+            let to_canonical = self.renaming_to(start, *root)?.clone();
+            let state = self.decode(*root)?;
+            so_far.start_place = start_place;
+            so_far.start_bytes = None;
+            so_far.chain.push(*root);
+            so_far.read.push(state);
+            so_far.to_canonical.push(to_canonical);
+        }
         let mut offered = Vec::new();
         let mut taken = Taken::none_of(self.facts.branches.len());
-        let mut place = 1_usize;
+        let mut place = so_far.chain.len();
         while place < chain.len()
         /*@ decreases chain@.len() - place, @*/
         {
@@ -1477,23 +1541,34 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             let Some((_, ordinal)) = self.store.came_from(*next) else {
                 return Err(Defect::StateNotStored);
             };
-            offered_moves(self.step, self.instance, &state, &mut offered);
+            let (Some(state), Some(to_canonical)) = (so_far.read.last(), so_far.to_canonical.last()) else {
+                return Err(Defect::StateNotStored);
+            };
+            offered_moves(self.step, self.instance, state, &mut offered);
             let does_not_replay = Defect::DoesNotReplay {
-                move_number: count_of(moves.len()),
+                move_number: count_of(so_far.moves.len()),
             };
             let Some(one_move) = offered.get(place_of(ordinal)) else {
                 return Err(does_not_replay);
             };
-            moves.push(self.step.rename_move(one_move, &to_canonical.inverse()));
-            let Some(after) = self.step.step(&state, one_move, &mut taken) else {
+            let real_move = self.step.rename_move(one_move, &to_canonical.inverse());
+            let Some(after) = self.step.step(state, one_move, &mut taken) else {
                 return Err(does_not_replay);
             };
-            to_canonical = to_canonical.then(self.renaming_to(&after, *next)?);
-            state = self.decode(*next)?;
+            let next_to_canonical = to_canonical.then(self.renaming_to(&after, *next)?);
+            let next_state = self.decode(*next)?;
+            so_far.moves.push(real_move);
+            so_far.chain.push(*next);
+            so_far.read.push(next_state);
+            so_far.to_canonical.push(next_to_canonical);
             place = place.wrapping_add(1);
         }
+        let mut moves = so_far.moves.clone();
         if let Some(ordinal) = then {
-            offered_moves(self.step, self.instance, &state, &mut offered);
+            let (Some(state), Some(to_canonical)) = (so_far.read.last(), so_far.to_canonical.last()) else {
+                return Err(Defect::StateNotStored);
+            };
+            offered_moves(self.step, self.instance, state, &mut offered);
             let Some(one_move) = offered.get(place_of(ordinal)) else {
                 return Err(Defect::DoesNotReplay {
                     move_number: count_of(moves.len()),
@@ -1501,7 +1576,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             };
             moves.push(self.step.rename_move(one_move, &to_canonical.inverse()));
         }
-        Ok((start_place, moves))
+        Ok((so_far.start_place, moves))
     }
 
     /// The renaming that gives the bytes stored at `index`.
@@ -1526,7 +1601,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         ensures
             run matches Ok(run) ==> breaks_it_from_some_start(*self.step, *self.instance, rule, run.moves@),
     @*/ {
-        let (start, moves) = self.real_run(index, None)?;
+        let (start, moves) = self.real_run(index, None, &mut RunSoFar::none())?;
         let mut taken = Taken::none_of(self.facts.branches.len());
         let start = run_that_breaks_the_rule(self.step, self.instance, rule, start, moves.as_slice(), &mut taken)?;
         let run = BrokenRun {
@@ -1543,12 +1618,12 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     }
 
     /// The real run that ends in a refused send, once it has replayed and shown that.
-    fn refused_run(&self, index: u32, ordinal: u32) -> Result<BrokenRun<S::Move>, Defect> /*@ named run @*/
+    fn refused_run(&self, index: u32, ordinal: u32, so_far: &mut RunSoFar<S>) -> Result<BrokenRun<S::Move>, Defect> /*@ named run @*/
     /*@
         ensures
             run matches Ok(run) ==> is_a_run_from_a_start(*self.step, *self.instance, run.moves@),
     @*/ {
-        let (start, mut moves) = self.real_run(index, Some(ordinal))?;
+        let (start, mut moves) = self.real_run(index, Some(ordinal), so_far)?;
         let starts = self.step.start(self.instance);
         /*@ let ghost start_place_of = start; @*/
         let Some(start) = starts.get(start) else {
@@ -1584,8 +1659,16 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             assert(is_real_run(*self.step, *self.instance, starts_at, moves@, states@ + later));
         }
         @*/
+        let start_bytes = match &so_far.start_bytes {
+            Some(bytes) => bytes.clone(),
+            None => {
+                let bytes = self.plain_bytes(start);
+                so_far.start_bytes = Some(bytes.clone());
+                bytes
+            }
+        };
         let run = BrokenRun {
-            start: self.plain_bytes(start),
+            start: start_bytes,
             moves,
         };
         /*@ proof { assert(is_a_run_from_a_start(*self.step, *self.instance, run.moves@)) by { assert(is_real_run(*self.step, *self.instance, starts_at, run.moves@, states@ + at_the_last->Ok_0@)); } } @*/
