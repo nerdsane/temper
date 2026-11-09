@@ -28,7 +28,7 @@ const REACHED: [&str; 19] = [
     "a node with an empty disk found the same",
 ];
 /// The probes these seeds never take. The list is exact, so a probe that starts or stops being taken fails the test.
-const NEVER_TAKEN: [&str; 38] = [
+const NEVER_TAKEN: [&str; 37] = [
     "execution: commit failed",
     "execution: handler returned OK past its limit",
     "execution: hook ran past its limit",
