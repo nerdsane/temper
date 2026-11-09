@@ -457,7 +457,7 @@ impl TextReader<'_> {
                     self.expect(b',')?;
                 }
             }
-            Some(_) | None => self.number(),
+            Some(_) | None => self.written_number(),
         }
     }
 
@@ -469,7 +469,7 @@ impl TextReader<'_> {
         self.at.saturating_sub(from)
     }
 
-    fn number(&mut self) -> Result<Json, JsonRefusal> {
+    fn written_number(&mut self) -> Result<Json, JsonRefusal> {
         let from = self.at;
         if self.next_byte() == Some(b'-') {
             self.step();

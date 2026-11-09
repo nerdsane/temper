@@ -539,7 +539,7 @@ pub const EFFECT_RETRY_SPAN: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-WORK-07: retries end inside the dedup window"),
 );
 
-const _: () = assert!(EFFECT_RETRY_SPAN.value().0 < HISTORY_WINDOW.value().0);
+const _: [(); 1] = [(); if EFFECT_RETRY_SPAN.value().0 < HISTORY_WINDOW.value().0 { 1 } else { 0 }];
 
 /// How long a holder gives its node's outside work to take the next step of a pending effect before its wake-up
 /// comes due, on top of the destination's deadline where one is running. It is what a lost node's pending effect waits.
