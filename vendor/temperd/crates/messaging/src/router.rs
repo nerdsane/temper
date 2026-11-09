@@ -316,14 +316,7 @@ impl Router {
                 address,
                 entries,
             } => {
-                for entry in entries {
-                    self.todo.push_back(Todo::Core(Event::WakeMoved {
-                        actor: actor.clone(),
-                        node: *node,
-                        address: address.clone(),
-                        entry: entry.clone(),
-                    }));
-                }
+                let _ = (actor, node, address, entries);
             }
             EngineOutput::Owner(OwnerEffect::Stopped(_)) => {
                 self.todo.push_back(Todo::Core(Event::Stop));
