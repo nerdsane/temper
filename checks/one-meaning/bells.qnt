@@ -9,7 +9,7 @@ module bell_record {
   type Row = { status: Status, rings: int, struck: int }
   type Msg = NoMsgs
   type Ask = NoAsks
-  type StrikeIn = { by: int }
+  type StrikeIn = { by: int, note: Opt[str] }
 
   pure val record: RecordDecl = { name: "Bell", status: "status" }
   pure val moves: List[MoveDecl[Status]] = [
