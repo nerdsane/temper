@@ -612,10 +612,10 @@ impl Control<'_> {
             id: OpaqueId::new(proposal.to_string()),
             fields,
         };
-        let key = format!("admission/{proposal}");
         let request = MoveRequest {
             action: name(END_ADMISSION)?,
-            ..kernel_request(key, Vec::new())?
+            key: format!("admission/{proposal}"),
+            ..kernel_request(Vec::new())?
         };
         self.append(&request, Cause::EffectAnswer, written, txn)?;
         Ok(ControlReply::Admission { outcome })
@@ -845,11 +845,6 @@ impl ActorMachine for AppMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         if let Serves::Control { app } = &self.serves {
             return self.run_control(app, request, txn);
-        }
-        if request.first() == Some(&b'c') {
-            let why = String::from("only an app's control actor takes this");
-            let reason = ControlRefusal::CouldNotRun { why };
-            return Ok(ControlReply::Refused { reason }.to_bytes());
         }
         self.follow_the_pointer(txn)?;
         self.moves.handle(request, txn)

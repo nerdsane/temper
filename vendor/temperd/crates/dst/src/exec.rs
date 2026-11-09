@@ -1856,7 +1856,17 @@ impl<A: Actor> Cluster<A> {
         let saved = slot.call(true, |txn| txn.timers())?;
         // A delivery the host chose to make, of a row that need not be due or still be there.
         let delivered = match &wanted {
-            Some((_, true)) => run_before,
+            // A lost branch can have handed its generation to another setting since, and a repeat of one
+            // setting is no firing of another.
+            Some((_, true)) => run_before.map(|row| {
+                let same = saved.iter().any(|one| {
+                    one.name == row.name
+                        && one.generation == row.generation
+                        && one.payload == row.payload
+                });
+                let generation = if same { row.generation } else { 0 };
+                temperd_storage::db::TimerRow { generation, ..row }
+            }),
             Some((timer, false)) => saved.iter().find(|row| row.name == *timer).cloned(),
             None => None,
         };
@@ -1953,6 +1963,8 @@ impl<A: Actor> Cluster<A> {
                     self.timer_started(node, &activation, &row, &saved, now_ms)?;
                     self.journal_start_timer(node, &activation.actor, &row);
                 } else {
+                    self.coverage
+                        .insert("a host delivered a timer of its own choosing");
                     self.timer_turn(node, &activation);
                 }
             }

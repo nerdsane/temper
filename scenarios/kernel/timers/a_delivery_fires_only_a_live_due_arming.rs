@@ -16,13 +16,15 @@ use crate::Ending;
 use std::collections::BTreeMap;
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::commit::{CommitKey, CommitRecord};
-use temper_sim::{Failure, Options, Sim, Step};
+use temper_sim::{Failure, FaultKind, Options, Sim, Step};
 use temper_step::Planned;
 
 const QUIET: &str = "quiet-ticket";
 const UNDER_FAULTS: &str = "faulted-ticket";
 const EXPIRY: &str = "expiry";
 const REMINDER: &str = "reminder";
+/// What the harness says once it has made such a delivery.
+const A_CHOSEN_DELIVERY: &str = "a host delivered a timer of its own choosing";
 const ROUNDS: usize = 8;
 const STEPS_PER_ROUND: usize = 250;
 const WORK_UNDER_FAULTS: [&str; 5] = ["Rehold", "Release", "Remind", "Quiet", "Note"];
@@ -155,6 +157,13 @@ fn with_no_faults(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> R
     deliver(sim, checks, QUIET, REMINDER, true)?;
     let log = time_passes_until(sim, checks, seed, (QUIET, "Expire", 1))?;
     each_arming_fired_once_when_due(&log).map_err(|why| stopped(sim, seed, why))?;
+    if !sim.reached(A_CHOSEN_DELIVERY) {
+        return Err(stopped(
+            sim,
+            seed,
+            "the host delivered nothing of its own choosing: nothing tested".to_owned(),
+        ));
+    }
     let reminded = fires_of(&log, "Reminded");
     if reminded != 2 {
         return Err(stopped(
@@ -199,8 +208,11 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
 }
 
 pub fn run(seed: u64) -> Ending {
+    // A request a frame delivers twice commits twice until a key dedups (S-COMMIT-03), and what is owed for one
+    // reply is then not what a check let go for it. That is no timer's, and it is held where it is built.
+    let once = |kind: &FaultKind| *kind != FaultKind::MessageDuplicated;
     let options = Options {
-        faults: faults_here(),
+        faults: faults_here().into_iter().filter(once).collect(),
         steps: STEPS_PER_ROUND,
         ..Options::default()
     };
