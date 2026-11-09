@@ -663,8 +663,9 @@ fn push_decimal(number: u128, out: &mut String)
     decreases number,
 @*/
 {
-    if number >= 10 {
-        push_decimal(number / 10, out);
+    let rest = number / 10;
+    if rest > 0 {
+        push_decimal(rest, out);
     }
     /*@ let ghost before = out@; @*/
     out.push(digit_character(number % 10));

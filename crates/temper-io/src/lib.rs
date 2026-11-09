@@ -9,7 +9,6 @@ use std::env;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::num::NonZero;
-use std::panic::resume_unwind;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -40,14 +39,15 @@ fn failed(doing: &'static str) -> impl Fn(io::Error) -> IoFailure {
 }
 
 /// `work` on each of these, on as many threads as this machine offers, each answer in its item's place. So what comes
-/// back says nothing of how many threads there were, as long as `work` is a function of its item.
-pub fn at_once<T: Sync, A: Send>(items: &[T], work: impl Fn(&T) -> A + Sync) -> Vec<A> {
+/// back says nothing of how many threads there were, as long as `work` is a function of its item. A thread that stopped
+/// part way took its answers with it, so then nothing comes back but that failure, and the caller works them out again.
+pub fn at_once<T: Sync, A: Send>(items: &[T], work: impl Fn(&T) -> A + Sync) -> Result<Vec<A>, IoFailure> {
     let threads = thread::available_parallelism().map_or(1, NonZero::get).min(items.len());
     if threads <= 1 {
-        return items.iter().map(work).collect();
+        return Ok(items.iter().map(work).collect());
     }
     let next = AtomicUsize::new(0);
-    let mut answers: Vec<(usize, A)> = thread::scope(|scope| {
+    let joined: Result<Vec<(usize, A)>, IoFailure> = thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| {
@@ -62,17 +62,20 @@ pub fn at_once<T: Sync, A: Send>(items: &[T], work: impl Fn(&T) -> A + Sync) -> 
                 })
             })
             .collect();
-        let mut all = Vec::with_capacity(items.len());
-        for worker in workers {
-            match worker.join() {
-                Ok(part) => all.extend(part),
-                Err(panic) => resume_unwind(panic),
-            }
+        // Every thread is joined before any failure is said, since the scope would take one left unjoined down with it.
+        let parts: Vec<_> = workers.into_iter().map(|worker| worker.join()).collect();
+        let mut all = Vec::new();
+        for part in parts {
+            all.extend(part.map_err(|_stopped| IoFailure {
+                doing: "working on a thread",
+                kind: ErrorKind::Other,
+            })?);
         }
-        all
+        Ok(all)
     });
+    let mut answers = joined?;
     answers.sort_unstable_by_key(|(at, _)| *at);
-    answers.into_iter().map(|(_, answer)| answer).collect()
+    Ok(answers.into_iter().map(|(_, answer)| answer).collect())
 }
 
 /// The program's arguments, after its own name.

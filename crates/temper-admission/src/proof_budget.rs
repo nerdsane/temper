@@ -298,7 +298,7 @@ fn recheck_stored(
         }
     }
     let most = Count(budget.steps_per_rule.0.min(budget.steps_per_app.0));
-    let said = at_once(&wanted, |one| {
+    let rechecked = at_once(&wanted, |one| {
         let mut trace = Trace::default();
         let said = check_by(checker, one.question, one.proof, &[], &mut trace, most);
         Rechecked {
@@ -306,6 +306,10 @@ fn recheck_stored(
             commands: trace.commands_run,
         }
     });
+    // A thread that stopped took its answers with it, so none is kept here, and the walk checks each stored proof itself.
+    let Ok(said) = rechecked else {
+        return BTreeMap::new();
+    };
     wanted
         .into_iter()
         .zip(said)
