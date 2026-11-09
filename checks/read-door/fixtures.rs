@@ -56,7 +56,7 @@ const ACTOR: &str = "order-1";
 const AN_ACTORS_NAME: &str = "t00000000000000000000000000000001-a00000000000000000000000000000001-order-1";
 /// The part that makes the line's id, and what the kernel's one way of making a child's id makes of it.
 const THE_LINE: &str = "a";
-const THE_LINES_ID: &str = "7:order-1a";
+const THE_LINES_ID: &str = "order-1.a";
 /// The input that names the line: a reference the caller sets.
 const WHICH_LINE: &str = "line";
 /// A guard's sentence, which says nothing of what it read.

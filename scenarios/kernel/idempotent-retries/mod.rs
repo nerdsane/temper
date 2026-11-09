@@ -3,6 +3,7 @@ use crate::Entry;
 
 mod a_caller_cannot_take_a_kernel_key;
 mod a_kernel_move_keeps_a_digest_of_its_cause;
+mod a_key_and_a_trace_stop_at_their_types;
 mod a_key_belongs_to_the_actor_it_reaches;
 mod a_repeat_comes_before_if_match_and_a_pin;
 mod a_repeat_gets_its_first_receipt;
@@ -14,6 +15,10 @@ mod past_the_window_a_repeat_is_new;
 mod same_key_another_write_is_a_typed_conflict;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_key_and_a_trace_stop_at_their_types",
+        run: a_key_and_a_trace_stop_at_their_types::run,
+    },
     Entry {
         name: "a_repeat_gets_its_first_receipt",
         run: a_repeat_gets_its_first_receipt::run,
