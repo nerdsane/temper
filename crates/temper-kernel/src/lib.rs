@@ -25,6 +25,7 @@ pub mod platform;
 pub mod read_models;
 pub mod scope;
 pub mod seal;
+pub mod start;
 
 use alloc::{string::String, vec::Vec};
 

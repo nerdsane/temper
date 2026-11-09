@@ -37,6 +37,7 @@ use temper_kernel::commit::MoveRequest;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, read_outcome, write_outcome};
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::mint_running;
+use temper_kernel::start::{AppStatus, OperatorConfig, StartReport, StartStatus};
 use temper_kernel::{MakesMachine, Row};
 pub use temperd_dst::exec::JobKind;
 use temperd_dst::exec::{ExecTuning, Op};
@@ -348,6 +349,10 @@ pub struct Options {
     pub plant_illegal_steps: Option<PlantedSteps>,
     /// Keep the run's steps as the lines a log would hold.
     pub keep_log: bool,
+    /// What the operator's configuration names, as each node reads it when it boots. Nothing reads it yet.
+    pub operator: OperatorConfig,
+    /// The bucket answers a door's listings with a failure. Nothing lists yet.
+    pub listings_fail: bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -369,6 +374,8 @@ impl Default for Options {
             scan_every: 0,
             plant_illegal_steps: None,
             keep_log: false,
+            operator: OperatorConfig::default(),
+            listings_fail: false,
         }
     }
 }
@@ -650,6 +657,16 @@ impl NodeView<'_> {
     pub fn timers(&self, actor: &str) -> Result<Option<Vec<String>>, String> {
         self.cluster.timers(self.id, actor)
     }
+    /// How this actor's start stands on this node (S-CLUSTER-03, S-TENANT-05). Nothing reports one yet.
+    #[must_use]
+    pub const fn start_status(&self, _actor: &str) -> StartStatus {
+        StartStatus::Starting
+    }
+    /// What this life of this node's starts have said of its configuration (S-CLUSTER-02). Nothing reports any yet.
+    #[must_use]
+    pub const fn start_reports(&self) -> Vec<StartReport> {
+        Vec::new()
+    }
 }
 
 /// Every node at one moment.
@@ -689,6 +706,11 @@ impl World<'_> {
     #[must_use]
     pub fn job_waiting(&self, node: u64, kind: JobKind) -> Option<u64> {
         self.cluster.job_waiting(node, kind)
+    }
+    /// How the app under this name's start stands, as its control actor does (S-CLUSTER-03). Nothing reports one yet.
+    #[must_use]
+    pub const fn app_status(&self, _app: &str) -> AppStatus {
+        AppStatus::Starting
     }
     /// The change files the bucket holds for this actor, in key order.
     #[must_use]
@@ -1067,6 +1089,22 @@ impl<M: MakesMachine> Sim<M> {
         };
         let step = self.send_step(from, self.next_call + 1, request);
         self.take(step, scenario)
+    }
+
+    /// A caller's request as a node's door takes it, which lists an unloaded actor's files first, and with none
+    /// answers absent and claims nothing (S-CLUSTER-02). Not yet: it goes straight to the actor.
+    pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
+        self.send(from, actor, body, scenario)
+    }
+
+    /// What the operator's configuration names from now on, for the nodes that boot after this.
+    pub fn configure_operator(&mut self, operator: OperatorConfig) {
+        self.options.operator = operator;
+    }
+
+    /// From now on the bucket fails a door's listings, or it stops failing them.
+    pub const fn fail_listings(&mut self, fail: bool) {
+        self.options.listings_fail = fail;
     }
 
     /// Take one step exactly as written, a bare actor's name in it as the runtime holds that actor.

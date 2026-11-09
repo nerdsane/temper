@@ -56,6 +56,8 @@ use crate::log::{
 };
 use crate::outcome::{ReadReply, ReadRequest};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
+use crate::scope::AppId;
+use crate::start::BundleUnreadable;
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
 /*@ data { @*/
@@ -1272,6 +1274,11 @@ impl MoveMachine {
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
+    /// What this host holds of the bundle this app is served under, as an actor's start path loads it. An app whose
+    /// bundle can't be loaded fails alone (S-TENANT-05). Nothing asks this yet.
+    fn bundle_of(_app: AppId) -> Result<TransitionTable, BundleUnreadable> {
+        Ok(Self::table())
+    }
 }
 
 /// What a host makes the one real machine from, for the app `T` names. It is no machine itself: the machine it
