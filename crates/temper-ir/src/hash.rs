@@ -84,6 +84,11 @@ impl Hash {
     pub fn hex(&self) -> String {
         hex_of(&self.0)
     }
+
+    /// The hash this lower-case hex is, and nothing for anything else.
+    pub fn of_hex(text: &str) -> Option<Self> {
+        bytes_of_hex(text)?.try_into().ok().map(Self)
+    }
 }
 
 /// A bundle's content hash, in hex. It is taken over the IR's canonical form, which starts with the encoding's

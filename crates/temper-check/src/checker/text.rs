@@ -39,6 +39,9 @@ use super::hash::{Hash, sha256};
 
 /*@ data { @*/
 
+/// The room a list gets at once, which is what its first item would get anyway.
+const LIST_ROOM: usize = 4;
+
 /// One S-expression.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sexp<'a> {
@@ -427,6 +430,10 @@ fn past_whitespace(bytes: &[u8], at: usize) -> Option<usize> /*@ named past @*/
             None => whitespace_width(bytes@, at as int) == 0,
         },
 @*/ {
+    // Nearly every byte is ASCII and no space, and such a byte says all there is to say.
+    if matches!(bytes.get(at), Some(b'!'..=b'\x7F')) {
+        return None;
+    }
     let second = at.saturating_add(1);
     let third = second.saturating_add(1);
     match (bytes.get(at), bytes.get(second), bytes.get(third)) {
@@ -810,7 +817,7 @@ fn read_one<'t, C: Cut>(
     if matches!(first, Some(b'(')) {
         /*@ let ghost left = depth.levels(); @*/
         let below = depth.deeper()?;
-        let mut items = Vec::new();
+        let mut items = Vec::with_capacity(LIST_ROOM);
         let mut rest = after_first;
         /*@
         proof {
@@ -3441,7 +3448,7 @@ pub fn read_question_by<C: Cut>(
     let mut sorts_said: BTreeSet<&str> = BTreeSet::new();
     let mut functions_said: BTreeSet<&str> = BTreeSet::new();
     let mut facts: Vec<TermId> = Vec::new();
-    let mut canonical = String::new();
+    let mut canonical = String::with_capacity(text.len());
     for command in /*@ one: @*/ commands.iter()
     /*@
         invariant

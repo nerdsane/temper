@@ -280,9 +280,17 @@ pub fn check_by(
         top: RECURSION,
     };
     let earned = run_proof(world, terms, steps, commands_run, question, proof, most_steps)?;
+    // `hash` is the hex of the hash `run_proof` asked for. Hex that reads as no hash can't come of it, and if it ever
+    // did, what it would cost is this proof.
+    let Some(obligation) = Hash::of_hex(earned.hash.as_str()) else {
+        return Err(Refusal {
+            command: 0,
+            why: Why::ObligationDiffers,
+        });
+    };
     Ok(Acceptance {
         token: earned.token,
-        obligation: sha256(earned.canonical.as_bytes()),
+        obligation,
         checker: checker.0,
     })
 }
@@ -477,14 +485,14 @@ struct World<'l, C, O> {
 /// What a run earned: the token, and what it proved.
 struct Earned {
     token: ProofAccepted,
-    /// The question as it was read, which its hash is of.
-    canonical: String,
+    // The question as it was read, which its hash is of.
+    /*@ canonical: Ghost<String>, @*/
     /*@ ledger: Ghost<Ledger>, @*/
     // The question's facts, in the arena as it stood when it had read them.
     /*@ facts: Ghost<Seq<TermId>>, @*/
     /*@ read_into: Ghost<Terms>, @*/
-    // The hash the world gave for the question as it was read, which the proof's first line must name.
-    /*@ hash: Ghost<String>, @*/
+    /// The hash the world gave for the question as it was read, which the proof's first line must name.
+    hash: String,
     // The arena the run ended with, whose signature Lean's `accepts` is held to, and what it knew of lemmas.
     /*@ ended_in: Ghost<Terms>, @*/
     /*@ known: Ghost<Map<String, Seq<Tm>>>, @*/
@@ -1366,7 +1374,7 @@ fn run_proof<'l, C: Cut, O: Outside>(
     ensures
         out matches Ok(earned) ==> {
             &&& is_a_question(question, world.top.levels())
-            &&& proves_this(all_at(proof.spec_bytes(), 0, world.top.levels())->0[0], earned.hash@@)
+            &&& proves_this(all_at(proof.spec_bytes(), 0, world.top.levels())->0[0], earned.hash@)
             &&& are_the_facts_of(earned.facts@, all_at(question.spec_bytes(), 0, world.top.levels())->0, &earned.read_into@)
             &&& forall|t: Tm| #[trigger] earned.ledger@.said.contains(t)
                 ==> exists|at: int| 0 <= at < earned.facts@.len() && earned.read_into@.tm(earned.facts@[at]) == t
@@ -1377,7 +1385,7 @@ fn run_proof<'l, C: Cut, O: Outside>(
             &&& each_rule_is_a_row(earned.ledger@.commands, world.rows@, world.top.levels())
             &&& earned.known@.dom().subset_of(earned.ledger@.told)
             &&& lemmas_count(world.outside, earned.ledger@.told)
-            &&& earned.hash@@ == world.outside.named_by(earned.canonical@)
+            &&& earned.hash@ == world.outside.named_by(earned.canonical@@)
         },
 @*/ {
     let World {
@@ -1546,11 +1554,11 @@ fn run_proof<'l, C: Cut, O: Outside>(
     @*/
     Ok(Earned {
         token,
-        canonical: read.canonical,
+        /*@ canonical: Ghost(read.canonical), @*/
         /*@ ledger: run.ledger, @*/
         /*@ facts: Ghost(facts), @*/
         /*@ read_into: Ghost(read_into), @*/
-        /*@ hash: Ghost(hash), @*/
+        hash,
         /*@ ended_in: Ghost(ended_in), @*/
         /*@ known: Ghost(known), @*/
     })
