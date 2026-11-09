@@ -1,7 +1,7 @@
 //! The program behind `checks/48-explorer-search`, `checks/48-explorer-follow-ons` and
 //! `checks/82-proof-budget`.
 //!
-//! `search <scratch>` holds S-VERIFY-04 and `follow-ons <scratch>` holds S-WORK-12, each on small step
+//! `search <scratch>` holds S-VERIFY-04 and `follow-ons <solvers> <scratch>` holds S-WORK-12, each on small step
 //! functions of its own and on small apps through the real step, checked against Stateright and TLC on the
 //! same instance. `proof-budget <solvers>
 //! <scratch>` holds B-04, and `calibrate <solvers> <scratch>` prints what B-04's numbers were worked out
@@ -44,15 +44,15 @@ fn main() -> ExitCode {
     };
     let outcome = match args[..] {
         ["search", scratch] => search_checks::run(&tools(scratch), &mut log),
-        ["follow-ons", scratch] => follow_ons::run(&tools(scratch), &mut log),
+        ["follow-ons", solvers, scratch] => follow_ons::run(&tools(scratch), solvers, scratch, &mut log),
         ["instructions", _] => budget::compare_instructions(&mut log),
         ["proof-budget", solvers, scratch] => b04::run(solvers, scratch, &mut log),
         ["calibrate", solvers, scratch] => b04::calibrate(solvers, scratch),
         ["lean-agreement", _] => lean_agreement::run(&mut log),
         ["gate-times", solvers, out, how, ref apps @ ..] => gate_times::run(solvers, out, how, apps),
         _ => Err(
-            "usage: explorer-check <search|follow-ons|instructions|lean-agreement> <scratch> | \
-             <proof-budget|calibrate> <solvers> <scratch> | gate-times <solvers> <out> <names|counts> <app>.."
+            "usage: explorer-check <search|instructions|lean-agreement> <scratch> | \
+             <follow-ons|proof-budget|calibrate> <solvers> <scratch> | gate-times <solvers> <out> <names|counts> <app>.."
                 .to_string(),
         ),
     };
