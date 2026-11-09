@@ -80,3 +80,9 @@ scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=bb684bd937d
 `an_admitting_verdict_holds_what_a_node_serves` now says its statements already permit its moves, which the sample's new field asks, and asserts what it did. Here no host hands a machine its door, on seed 1, through `ws-run`.
 
 scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=96fd03c18c56677eb6afbbbbb331ceb04d100b8d assertion=transition 90: note-1: write was refused for EngineError { why: "no host has handed this machine a policy door" } on the log at None, and the step says otherwise
+
+## A verifier no kernel ships
+
+A verifier is no name an app declares: the loader reads `hmac` into a closed type of the IR, and refuses any other word. The commit below holds the scenario and the skin's reason for that refusal, while the IR still holds a name and the loader's checks still refuse it, so a route's word never comes to that reason. This ran on a build workspace, through `ws-run`.
+
+scenario=a_verifier_no_kernel_ships_is_refused seed=0 commit=d905b9ab56e56b9d2450fbfa10c6c41ec59838dc assertion=a route whose verifier is no_such_verifier was not refused by the skin: Checks(LoaderRefusal { kind: Door, within: Name("paid_hook"), problem: VerifierNotShipped(Name("no_such_verifier")) })
