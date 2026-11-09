@@ -36,8 +36,8 @@ use temper_step::TransitionTable;
 use crate::Ending;
 
 /// The hash of the bundle a holder serves before the deploy, and the one it serves after.
-pub const BUNDLE_BEFORE: &str = "bundle-before-the-deploy";
-const BUNDLE_AFTER: &str = "bundle-after-the-deploy";
+pub const BUNDLE_BEFORE: &str = "5e4d3c2b1a09f8e7d6c5b4a3928170f65e4d3c2b1a09f8e7d6c5b4a3928170f6";
+const BUNDLE_AFTER: &str = "6f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a3928170";
 /// How long after the move that arms it `settle` comes due.
 const SETTLES_IN_MS: u64 = 2_000;
 /// How long after the move that arms it `tick` or `tock` comes due.

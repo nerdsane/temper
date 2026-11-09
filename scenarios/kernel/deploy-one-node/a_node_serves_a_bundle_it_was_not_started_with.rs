@@ -24,9 +24,9 @@ use temper_kernel::scope::{AppScope, ScopeHandle};
 use temper_sim::{BundleStore, Failure, Options, Request, Schedule, Step};
 
 /// A hash whose stored bytes read as no bundle.
-const MALFORMED: &str = "bundle-malformed";
+const MALFORMED: &str = "7a6f5e4d3c2b1a09f8e7d6c5b4a392817a6f5e4d3c2b1a09f8e7d6c5b4a39281";
 /// A hash the store holds nothing of.
-const NOT_THERE: &str = "bundle-not-in-the-store";
+const NOT_THERE: &str = "8b7a6f5e4d3c2b1a09f8e7d6c5b4a3928b7a6f5e4d3c2b1a09f8e7d6c5b4a392";
 const STEPS_UNDER_FAULTS: usize = 800;
 
 /// What the store holds of `FROM_THE_STORE`: an order's moves, and one only it declares.

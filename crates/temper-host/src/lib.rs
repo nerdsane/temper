@@ -19,14 +19,33 @@ use temperd_ownership::Now;
 use temper_kernel::overdue::{OverduePace, StatedOverdue};
 use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle};
 use temper_kernel::served::{FindsTables, HeldBundle, NodeBundles, table_of_stored};
-use temper_kernel::start::{BundleUnreadable, StartRead, said_at_start};
+use temper_kernel::start::{BundleUnreadable, StartFailure, StartRead, StoreSaid, said_at_start};
 use temper_step::TransitionTable;
+use temperd_execution::FailureKind;
 
 use crate::pointers::board_key;
 use crate::scope::{name_under, running_scope};
 
 pub mod node_task;
 pub mod pointers;
+
+/// What the kernel hears of what the runtime says a failure of a store came to.
+pub const fn store_said(kind: Option<FailureKind>) -> StoreSaid {
+    match kind {
+        Some(FailureKind::FileUnreadable) => StoreSaid::FileUnreadable,
+        Some(FailureKind::DiskRefused) => StoreSaid::DiskRefused,
+        Some(FailureKind::Other) | None => StoreSaid::Other,
+    }
+}
+
+/// What a start that could not go on says as its error: the word for what its store said, if that says anything, and
+/// otherwise why it stopped.
+fn start_error(why: MachineError, store: StoreSaid) -> String {
+    match store {
+        StoreSaid::Other => why.0,
+        StoreSaid::FileUnreadable | StoreSaid::DiskRefused => StartFailure::of_store(store).word().to_owned(),
+    }
+}
 
 /// A machine as the runtime sees it, made by what `M` says.
 pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);
@@ -129,6 +148,9 @@ impl Txn for HandlerTxn<'_> {
     fn epoch(&self) -> u64 {
         self.ctx.epoch()
     }
+    fn store_said(&self) -> StoreSaid {
+        store_said(self.ctx.store_failure())
+    }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
         self.ctx.get(key).map_err(MachineError)
     }
@@ -211,6 +233,9 @@ impl Txn for StartTxn<'_, '_> {
     fn epoch(&self) -> u64 {
         self.txn.epoch()
     }
+    fn store_said(&self) -> StoreSaid {
+        self.txn.store_said()
+    }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
         let row = self.txn.get(key)?;
         self.read.read_row(row.as_ref().map_or(0, Vec::len));
@@ -279,7 +304,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             txn: &mut txn,
             read: StartRead::default(),
         };
-        machine.start(&mut starting).map_err(|e| e.0)?;
+        machine
+            .start(&mut starting)
+            .map_err(|why| start_error(why, starting.store_said()))?;
         machine
             .recovered(running.as_ref(), &mut starting)
             .map_err(|why| why.word().to_owned())?;

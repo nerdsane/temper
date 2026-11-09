@@ -202,7 +202,7 @@ impl Actor for TestActor {
                 }
                 Op::PanicInCall => {
                     self.log.push(id);
-                    ctx.with(|_| -> Result<(), String> {
+                    ctx.with(|_| -> Result<(), temperd_execution::Failure> {
                         panic!("handler {id} panicked inside a call")
                     })?;
                 }
@@ -937,7 +937,7 @@ impl<A: Actor> Cluster<A> {
         if h.paused {
             return Err("node paused".into());
         }
-        let reason = "the disk failed".to_owned();
+        let reason = temperd_execution::Failure::from("the disk failed");
         let done = match h.exec.jobs.remove(&work) {
             Some(Job::Capture { activation, .. }) => Done::CaptureFailed {
                 work,
@@ -1072,7 +1072,10 @@ impl<A: Actor> Cluster<A> {
                     }
                     Done::RolledBack { work, seq }
                 }
-                Err(error) => Done::RollbackFailed { work, error },
+                Err(error) => Done::RollbackFailed {
+                    work,
+                    error: error.into(),
+                },
             },
             Job::Capture {
                 activation,
@@ -1194,7 +1197,7 @@ impl<A: Actor> Cluster<A> {
             }
             Job::Compact { activation, slot } => {
                 match slot
-                    .ok_or_else(|| "no database".to_owned())
+                    .ok_or_else(|| "no database".into())
                     .and_then(|s| s.compact())
                 {
                     Ok(ok) => {
@@ -1834,7 +1837,7 @@ impl<A: Actor> Cluster<A> {
                 work,
                 Done::Returned {
                     work,
-                    result: RunResult::Err(error),
+                    result: RunResult::Err(error.into()),
                     sends: vec![],
                     timers: TimerReport::default(),
                 },
@@ -2322,7 +2325,7 @@ fn finish_hook<A: Actor>(
                 Done::BuildFailed {
                     work,
                     activation,
-                    error,
+                    error: error.into(),
                 },
             );
             None
@@ -2333,7 +2336,7 @@ fn finish_hook<A: Actor>(
                 Done::BuildFailed {
                     work,
                     activation,
-                    error: run::hook_panicked(&error),
+                    error: run::hook_panicked(&error).into(),
                 },
             );
             None

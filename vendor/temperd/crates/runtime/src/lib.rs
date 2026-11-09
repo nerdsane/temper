@@ -34,7 +34,7 @@ use temperd_execution::core::View;
 use temperd_execution::engine::{Done, Engine, Input, Output, Work};
 use temperd_execution::run::{self, Panicked};
 use temperd_execution::{
-    Config, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult, TimerReport,
+    Config, Failure, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult, TimerReport,
 };
 use temperd_messaging::core::Counts;
 use temperd_messaging::router::{Input as Routed, Output as RouterOutput, Router};
@@ -119,12 +119,12 @@ pub enum Event {
     StartEnded {
         actor: String,
         epoch: u64,
-        ended: Result<Vec<u8>, String>,
+        ended: Result<Vec<u8>, Failure>,
     },
     /// Storage gave up on this actor here, for this reason.
     StoreFailed {
         actor: String,
-        reason: String,
+        reason: Failure,
     },
     /// A commit of this actor, which this node holds under this epoch, passed its ownership check with its files in
     /// the bucket. Told only with `Config::seam` or `Config::tell_commits`.
@@ -943,7 +943,7 @@ impl<A: Actor> Executor<A> {
                             &self.to_core,
                             Done::Returned {
                                 work,
-                                result: RunResult::Err(error),
+                                result: RunResult::Err(error.into()),
                                 sends: vec![],
                                 timers: TimerReport::default(),
                             },
@@ -1004,7 +1004,10 @@ impl<A: Actor> Executor<A> {
                 self.commit.run(move || {
                     let done = match slot.rollback() {
                         Ok(seq) => Done::RolledBack { work, seq },
-                        Err(error) => Done::RollbackFailed { work, error },
+                        Err(error) => Done::RollbackFailed {
+                            work,
+                            error: error.into(),
+                        },
                     };
                     Self::report(&to_core, done);
                 });
@@ -1111,9 +1114,10 @@ impl<A: Actor> Executor<A> {
                     let pace = instance.fire_pace();
                     (Ok((change, said, pace)), Some((actor, instance)))
                 }
-                Ok((_, Err(error)) | (Ok(Err(error)), _)) => (Err(error), None),
-                Ok((Err(Panicked(error)), _)) => (Err(run::hook_panicked(&error)), None),
-                Err(_) => (Err("the activation hook was cancelled".to_owned()), None),
+                Ok((_, Err(error))) => (Err(error), None),
+                Ok((Ok(Err(error)), _)) => (Err(error.into()), None),
+                Ok((Err(Panicked(error)), _)) => (Err(run::hook_panicked(&error).into()), None),
+                Err(_) => (Err("the activation hook was cancelled".into()), None),
             };
             let done = match result {
                 Ok((change, said, pace)) => Done::Built {
@@ -1150,7 +1154,7 @@ impl<A: Actor> Executor<A> {
         let slot = match self.local.slot(&actor) {
             Ok(slot) => slot,
             Err(error) => {
-                failed(error, &self.to_core);
+                failed(error.into(), &self.to_core);
                 return;
             }
         };
@@ -1165,7 +1169,8 @@ impl<A: Actor> Executor<A> {
         let given = self.given.clone();
         // Taking the lock for `begin` may wait, so this happens on the handler's own thread.
         let handler = spawn::task(&self.handlers(), async move {
-            slot.begin().map_err(Stopped::CouldNotBegin)?;
+            slot.begin()
+                .map_err(|error| Stopped::CouldNotBegin(error.into()))?;
             run::start(
                 instance,
                 given,
@@ -1228,7 +1233,7 @@ impl<A: Actor> Executor<A> {
         let slot = match self.local.slot(actor) {
             Ok(slot) => slot,
             Err(error) => {
-                failed(error, &self.to_core);
+                failed(error.into(), &self.to_core);
                 return;
             }
         };
@@ -1317,7 +1322,7 @@ fn capture(
     activation: Activation,
     txid: u64,
     snapshot: bool,
-    slot: Result<Arc<Slot>, String>,
+    slot: Result<Arc<Slot>, Failure>,
 ) -> Done {
     let result = slot.and_then(|held| {
         held.release()?;

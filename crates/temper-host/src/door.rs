@@ -53,7 +53,7 @@ pub fn at_the_door<M: MakesMachine>(
             let told = machine.runs_in(running.clone()).and_then(|()| {
                 told_what_it_serves(&mut machine, given, &running);
                 machine.follow_the_pointer(pointer.as_deref(), given, &temper_policy::CedarDoors, held)?;
-                machine.told_on_nothing(request, now_ms)
+                machine.told_on_nothing(held, request, now_ms)
             });
             match told {
                 Ok(Some(reply)) => AtTheDoor::Answered(reply),

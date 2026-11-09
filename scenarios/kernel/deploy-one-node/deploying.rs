@@ -30,17 +30,17 @@ use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario
 use crate::Ending;
 
 /// What an app serves before anything is deployed.
-pub const FIRST: &str = "bundle-first";
-pub const SECOND: &str = "bundle-second";
-pub const THIRD: &str = "bundle-third";
-/// A bundle whose verdicts here refuse it. A node holds it, so a defect can reach it.
-pub const NEVER: &str = "bundle-never-admitted";
-/// `SECOND`'s moves, with a converter from `FIRST` for what every order holds.
-pub const CONVERTING: &str = "bundle-converting";
+pub const FIRST: &str = "e38146216231136647cbf1da85df830a3d89a8af4165054ff5b6e82e0826404f";
+pub const SECOND: &str = "cc4c87747cbd4a3f1ac366c7937cbd35f8fbce09f871bec25141a4653b01a921";
+pub const THIRD: &str = "8f03d30573f750b112f9a12688af03e2d93c4db89a8488b716fb3d7b38f761d6";
+/// A bundle whose verdicts here refuse it. A node has its modules compiled, so a defect can reach it.
+pub const NEVER: &str = "22abdd7eee757c23c99e8ca25989fe0f352a9125409bd9a40a6ae695fe40c7c2";
 /// A bundle a node here holds no compiled form of.
-pub const UNCOMPILED: &str = "bundle-uncompiled";
+pub const UNCOMPILED: &str = "3a567805406446dc37520874950ef1512e587c82874f72622675e0a8ed152581";
+/// `SECOND`'s moves, with a converter from `FIRST` for what every order holds.
+pub const CONVERTING: &str = "5d0f4a3c2b1e6f7a8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d";
 /// A bundle no node here was started with, which only a store holds.
-pub const FROM_THE_STORE: &str = "bundle-from-the-store";
+pub const FROM_THE_STORE: &str = "9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f30211203f4e5d6c7b8a9";
 
 /// The one node these scenarios run.
 pub const NODE: u64 = 1;

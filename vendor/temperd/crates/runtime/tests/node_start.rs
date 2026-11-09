@@ -161,7 +161,10 @@ impl Node {
                 self.finished
                     .insert(call, result.map_err(|e| format!("{e:?}")));
             }
-            Event::StartEnded { actor, ended, .. } => self.starts.push(StartEnded { actor, ended }),
+            Event::StartEnded { actor, ended, .. } => self.starts.push(StartEnded {
+                actor,
+                ended: ended.map_err(String::from),
+            }),
             Event::StoreFailed { actor, reason } => {
                 panic!("the store gave up on {actor}: {reason}")
             }

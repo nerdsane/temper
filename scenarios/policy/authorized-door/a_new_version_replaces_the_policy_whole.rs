@@ -29,8 +29,8 @@ use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule,
 const TENANT: u128 = 11;
 const APP: u128 = 1;
 const OTHER_APP: u128 = 2;
-const FIRST: &str = "bundle-forbids-a-pin";
-const SECOND: &str = "bundle-forbids-a-touch";
+const FIRST: &str = "1f0e1d2c3b4a59687786950a4b3c2d1e1f0e1d2c3b4a59687786950a4b3c2d1e";
+const SECOND: &str = "2e1d0c3b4a5968778695a4b3c2d1e0f12e1d0c3b4a5968778695a4b3c2d1e0f1";
 /// The one node here, and all a script asks from.
 const NODE: u64 = 1;
 const ACTIONS: [&str; 4] = ["NoteOpen", "NoteTouch", "NotePin", "NoteSeal"];

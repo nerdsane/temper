@@ -16,9 +16,9 @@ use temper_kernel::served::HeldBundle;
 use temper_step::TransitionTable;
 
 /// The hash of the bundle an actor serves until it is deployed to the second.
-pub const FIRST_BUNDLE: &str = "shipping-first";
+pub const FIRST_BUNDLE: &str = "3c2b1a09f8e7d6c5b4a3928170f6e5d43c2b1a09f8e7d6c5b4a3928170f6e5d4";
 /// The hash of the second.
-pub const SECOND_BUNDLE: &str = "shipping-second";
+pub const SECOND_BUNDLE: &str = "4d3c2b1a09f8e7d6c5b4a3928170f6e54d3c2b1a09f8e7d6c5b4a3928170f6e5";
 /// What an order starts with in its `total`.
 pub const TOTAL: i128 = 10;
 /// What the second bundle declares an order's `priority` starts as.

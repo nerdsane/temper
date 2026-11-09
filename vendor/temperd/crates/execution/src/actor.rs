@@ -10,6 +10,7 @@ use std::{
 };
 use temperd_storage::{
     db::{Page, Txn},
+    failure::{Failure, FailureKind},
     local::Slot,
 };
 
@@ -160,6 +161,8 @@ pub struct Ctx {
     /// An activation's hook has yet to read, so what its connection holds cached is what a restore's check or anyone
     /// else read, and what the disk holds now is what this start is to say of.
     forgets_first: bool,
+    /// What the last failure of its store came to.
+    store_failure: Option<FailureKind>,
 }
 
 impl Ctx {
@@ -180,6 +183,7 @@ impl Ctx {
             read_only: false,
             change: None,
             forgets_first: false,
+            store_failure: None,
         }
     }
     /// For an activation hook, which may read and nothing else.
@@ -194,6 +198,7 @@ impl Ctx {
             read_only: true,
             change: None,
             forgets_first: true,
+            store_failure: None,
         }
     }
     #[must_use]
@@ -209,12 +214,27 @@ impl Ctx {
     pub fn board(&self) -> &NodeBoard {
         &self.board
     }
+    /// What the last failure of its store came to, if one has failed this handler or hook.
+    #[must_use]
+    pub const fn store_failure(&self) -> Option<FailureKind> {
+        self.store_failure
+    }
     /// Run one call against the database, with the lock held for the call alone.
-    pub fn with<T>(&mut self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> Result<T> {
-        if std::mem::take(&mut self.forgets_first) {
-            self.slot.forget_cached_pages()?;
-        }
-        self.slot.call(self.read_only, f)
+    pub fn with<T>(
+        &mut self,
+        f: impl FnOnce(&mut Txn<'_>) -> std::result::Result<T, Failure>,
+    ) -> Result<T> {
+        let forgotten = if std::mem::take(&mut self.forgets_first) {
+            self.slot.forget_cached_pages()
+        } else {
+            Ok(())
+        };
+        forgotten
+            .and_then(|()| self.slot.call(self.read_only, f))
+            .map_err(|failure| {
+                self.store_failure = Some(failure.kind);
+                failure.said
+            })
     }
     pub fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>> {
         self.with(|txn| txn.get(key))

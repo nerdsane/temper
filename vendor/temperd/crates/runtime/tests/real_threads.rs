@@ -509,17 +509,16 @@ fn storage_failures(recording: &[Recorded]) -> Vec<String> {
     recording
         .iter()
         .filter_map(|r| match &r.input {
+            Input::Done(Done::CommitFailed { error, .. } | Done::RollbackFailed { error, .. }) => {
+                Some(error.clone())
+            }
             Input::Done(
-                Done::CommitFailed { error, .. }
-                | Done::RollbackFailed { error, .. }
-                | Done::BuildFailed { error, .. },
-            ) => Some(error.clone()),
-            Input::Done(
-                Done::InstallFailed { reason, .. }
+                Done::BuildFailed { error: reason, .. }
+                | Done::InstallFailed { reason, .. }
                 | Done::CaptureFailed { reason, .. }
                 | Done::CheckpointFailed { reason, .. }
                 | Done::CompactFailed { reason, .. },
-            ) => Some(reason.clone()),
+            ) => Some(reason.said.clone()),
             _ => None,
         })
         .collect()
