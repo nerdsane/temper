@@ -51,6 +51,8 @@ pub struct Besides<M: MakesMachine, A, R> {
     pub between_rounds: BetweenRounds<M, A, R>,
     /// How long time passes with nothing asking, once the faults are over and the clients have settled.
     pub watch_ms: u64,
+    /// A look runs at most this many seeds, for as long as it has not seen enough.
+    pub most_seeds: u64,
 }
 
 /// What a scenario does between two rounds, drawing from a stream of its own.
@@ -62,6 +64,7 @@ impl<M: MakesMachine, A, R> Besides<M, A, R> {
             rounds: 1,
             between_rounds: |_, _, _| Ok(()),
             watch_ms: 0,
+            most_seeds: MOST_SEEDS,
         }
     }
 }
@@ -751,7 +754,7 @@ where
 {
     let mut shown = Shown::default();
     let mut hashes = vec![];
-    for one in seed..seed.saturating_add(MOST_SEEDS) {
+    for one in seed..seed.saturating_add(besides.most_seeds) {
         match one_seed::<M, A, R>(one, run(), besides, last_look, &mut shown) {
             Ok(hash) => hashes.push(hash),
             Err(mut failed) => {

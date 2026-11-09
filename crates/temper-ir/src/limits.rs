@@ -619,9 +619,11 @@ pub const CVC5_WORK: Limit<Count> = Limit::new(
     Reason::Attack("a question built to keep a solver working forever, which would hold the install gate"),
 );
 
-// B-04's budgets, calibrated once on the reference machine so that an app's stands for under a second.
-// `proofs/budget/calibration.txt` holds what they were worked out from, and `checks/82-proof-budget` holds
-// them to it. Raising one needs Sesh's approval.
+// B-04's budgets, calibrated once on the reference machine so that an app's stands for under three seconds, of which
+// proof's stand for under one. `proofs/budget/calibration.txt` holds what they were worked out from, and
+// `checks/82-proof-budget` holds them to it. Raising one needs Sesh's approval, which he gave for those that only limit
+// how long the search and the checker run: "if budget is BOUT HOW LONG CHECKER CAN RUN - YOU CAN relax it but checker
+// still needs to be fast" (decision 100).
 
 /// What one rule's proofs may cost in cvc5's own resource count.
 pub const CVC5_UNITS_PER_RULE: Limit<Count> = Limit::new(
@@ -686,10 +688,11 @@ pub const EXPLORED_STATES_PER_RULE: Limit<Count> = Limit::new(
     Reason::Spec("B-04: explored states, per rule"),
 );
 
-/// How many states all of an app's searches may explore.
+/// How many states all of an app's searches may explore: a whole rule's budget for each of 48 rules, as the largest
+/// real app holds 47, so that no rule of one loses its search to the rules before it.
 pub const EXPLORED_STATES_WHOLE_APP: Limit<Count> = Limit::new(
     "explored states over a whole app",
-    Count(60_000),
+    Count(720_000),
     Reason::Spec("B-04: explored states, per app"),
 );
 
@@ -697,7 +700,7 @@ pub const EXPLORED_STATES_WHOLE_APP: Limit<Count> = Limit::new(
 /// since the numbers it names are, and it moves with them.
 pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
     "calibration version of these budgets",
-    Count(2),
+    Count(3),
     Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
 );
 
