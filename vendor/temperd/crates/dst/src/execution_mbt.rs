@@ -438,6 +438,7 @@ impl Cluster {
                     wake_limit: None,
                     seam: false,
                     start_after_snapshot: false,
+                    waits_for_its_lease: false,
                     mailbox_limit: MAILBOX_LIMIT,
                     loaded_limit: LOADED_LIMIT,
                     loading_limit: LOADING_LIMIT,
