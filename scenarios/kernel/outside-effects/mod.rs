@@ -7,6 +7,7 @@ mod at_most_once_is_never_sent_twice;
 mod each_answer_takes_its_own_path;
 mod each_destination_holds_its_own_deadline;
 mod effect_key_is_stored_and_kept_on_every_attempt;
+mod effect_leaves_only_after_its_commit_is_confirmed;
 mod every_asked_effect_reaches_the_door;
 mod every_repeat_carries_its_label;
 mod final_outcome_is_never_performed_again;
@@ -20,6 +21,10 @@ mod status_query_settles_an_unknown_before_any_resend;
 mod world;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "effect_leaves_only_after_its_commit_is_confirmed",
+        run: effect_leaves_only_after_its_commit_is_confirmed::run,
+    },
     Entry {
         name: "effect_key_is_stored_and_kept_on_every_attempt",
         run: effect_key_is_stored_and_kept_on_every_attempt::run,

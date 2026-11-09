@@ -21,3 +21,8 @@ A person as the real door finds them, whose commit holds no one they act for, re
 scenario=acting_for_is_the_person_behind_the_move seed=1 commit=44f5abb500d0eeb4dc5ea8320373038078ac3f3c assertion=transition 94: c0 on node 1: NotBanned by 509fb34c9908adb8b768821b84d1d6a28a7a73e89fdd245ac6c6cc00ccd527c6 is in its log at 1, and nothing that policy lets through asked it
 scenario=acting_for_is_the_person_behind_the_move seed=2 commit=44f5abb500d0eeb4dc5ea8320373038078ac3f3c assertion=transition 151: c0 on node 1: NotBanned by 4f15bb6f1828aa2bc6e0c76b5302bfba2a9d4f99ba1abfe302a7f54cfffdbeb0 is in its log at 3, and nothing that policy lets through asked it
 scenario=acting_for_is_the_person_behind_the_move seed=3 commit=44f5abb500d0eeb4dc5ea8320373038078ac3f3c assertion=transition 136: 6f4de0308cc8be74d2c2f407dda625be29b944bc012c1c2b782be378dce96c93 moving Mine on c0 must end as Applied, and it answered Refused { reason: PolicyRefused }
+
+A time between two times read as a subtraction in Cedar, so below zero when the earlier came first, where the step reads the count between them. No behaviour was taken out here: this is what main did.
+
+scenario=a_condition_decides_what_it_says seed=1 commit=bcd9c2d23c315722f2c67a49f00608dce1ec1ad1 assertion=transition 538: alice moving SinceMade on d0 must end as Applied, and it answered Refused { reason: PolicyRefused }
+scenario=a_condition_decides_what_it_says seed=2 commit=bcd9c2d23c315722f2c67a49f00608dce1ec1ad1 assertion=transition 560: alice moving SinceMade on d0 must end as Applied, and it answered Refused { reason: PolicyRefused }

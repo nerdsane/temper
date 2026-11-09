@@ -17,7 +17,6 @@ crates/temper-check/src/checker/table.rs: fn rewrite
 crates/temper-check/src/checker/table.rs: fn schema
 crates/temper-egress/src/client.rs: fn chunk_size
 crates/temper-egress/src/client.rs: fn chunks
-crates/temper-egress/src/client.rs: fn from
 crates/temper-egress/src/client.rs: fn malformed
 crates/temper-egress/src/client.rs: fn on_this_host
 crates/temper-egress/src/client.rs: fn until_closed
@@ -40,11 +39,7 @@ crates/temper-io/src/net.rs: fn send_all
 crates/temper-ir/src/encoding.rs: fn encode
 crates/temper-ir/src/limits.rs: fn new
 crates/temper-kernel/src/scope.rs: fn actor_key_prefix
-crates/temper-kernel/src/scope.rs: fn default
-crates/temper-kernel/src/scope.rs: fn get
 crates/temper-kernel/src/scope.rs: fn get_mut
-crates/temper-kernel/src/scope.rs: fn insert
-crates/temper-kernel/src/scope.rs: fn new
 crates/temper-kernel/src/scope.rs: fn remove
 crates/temper-kernel/src/scope.rs: fn runtime_name
 crates/temper-quint-parser/src/error.rs: fn fmt
@@ -52,4 +47,3 @@ crates/temper-quint-parser/src/error.rs: fn fmt
 crates/temper-quint-parser/src/error.rs: fn fmt
 crates/temper-step/src/on_values.rs: fn from_input_error
 crates/temper-step/src/on_values.rs: fn wrong_type
-crates/temper-step/src/rule_checks.rs: fn over

@@ -141,6 +141,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** in the commit that adds this entry. It reads `Principal::person()`, as the step does.
 
+## 33. How long ago something was read below zero in a policy statement
+
+- **Scenario:** `a_condition_decides_what_it_says` seeds 1 and 2. An audit of the policy engine found the same bug by a scratch scenario.
+- **Found at:** bcd9c2d2, in the second round of wrong changes in `docs/DST-STRENGTH.md`.
+- **Wrong:** `crates/temper-step/src/interpret/cedar_form.rs` gave a time between two times Cedar's subtraction. The step and the library read the count between them whichever comes first, so `between(this.created, now)` was the time since in a guard and that time below zero in a statement. A permit on it never held. A forbid on it never fired, which lets a caller past policy.
+- **Shown:** on seed 1, `alice moving SinceMade on d0 must end as Applied, and it answered Refused { reason: PolicyRefused }`. The audit's scratch scenario showed the forbid: a move it should have stopped in its log.
+- **Why nothing caught it:** `checks/49-policy-typed`'s one case of it compares two equal times, so the answer is zero either way.
+- **Where:** our code.
+- **Fixed:** in the commit that adds this entry. Cedar reads the later less the earlier.
 ## 32. A copy that outlasted the boots a node keeps ran as a frame never read
 
 - **Scenario:** `a_copy_outlasts_the_boots_a_node_remembers`, every seed tried, at 46c4f525.
