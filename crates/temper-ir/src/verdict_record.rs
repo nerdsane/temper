@@ -248,7 +248,8 @@ impl VerdictRecord {
             }
         }
         let basis = &record.basis;
-        let has_basis = !basis.pinned_tools.is_empty() && !basis.trusted_base.is_empty() && !basis.not_yet_proven.is_empty();
+        let has_basis =
+            !basis.pinned_tools.is_empty() && !basis.trusted_base.is_empty() && !basis.not_yet_proven.is_empty();
         (whole && has_basis).then_some(record)
     }
 }
