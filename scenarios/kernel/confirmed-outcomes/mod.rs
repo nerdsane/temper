@@ -4,6 +4,7 @@
 use crate::Entry;
 
 mod a_copied_frame_changes_no_answer;
+mod a_copy_outlasts_the_boots_a_node_remembers;
 mod answers_name_their_actor_and_position;
 mod armed_work_takes_what_its_commit_stored;
 mod blocked_reply_is_unknown_never_failed;
@@ -28,6 +29,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_copied_frame_changes_no_answer",
         run: a_copied_frame_changes_no_answer::run,
+    },
+    Entry {
+        name: "a_copy_outlasts_the_boots_a_node_remembers",
+        run: a_copy_outlasts_the_boots_a_node_remembers::run,
     },
     Entry {
         name: "failed_read_is_never_absent_or_a_create",
