@@ -11,7 +11,7 @@ built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
 said="$(tools/module-compile/pinned.sh "${CARGO_TARGET_DIR:-$PWD/target}/module-compile-pinned" 2>&1)" || { echo "module-compile-pinned: no pinned build: $said"; exit 2; }
 binary="${said% *}" made="${said##* }"
-pinned="$(awk '/"module_compile",/ { getline; getline; gsub(/[ ",]/, ""); print; exit }' crates/temper-admission/src/tool_lock.rs)"
+pinned="$(grep -A3 '"module_compile",' crates/temper-admission/src/tool_lock.rs | grep -o '[0-9a-f]\{64\}' | head -1)"
 broken=0
 if [ "${#pinned}" != 64 ]; then
     echo "module-compile-pinned: the lock pins no sha256 for module_compile"
