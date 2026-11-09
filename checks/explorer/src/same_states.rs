@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use temper_admission::explore_app::AppMove;
+use temper_admission::explore_app::{AppMove, Pick};
 use temper_check::explorer::bounds::{instance_for, renamings};
 use temper_check::explorer::report::Ending;
 use temper_check::explorer::search::{Shortcut, search};
@@ -191,7 +191,98 @@ fn shop_is_as_many_as_tlc(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     Ok(())
 }
 
+/// An app whose rules each compare a count of records with a number. TLC at what the rule's bound holds finds the first
+/// bad run the search does, on the same states, and TLC at one fewer finds none, which is what the bound is there for.
+#[derive(Clone, Copy)]
+struct Counted;
+
+impl SmallApp for Counted {
+    const MODULE: &'static str = "counted";
+
+    fn app(self) -> App {
+        apps::counted()
+    }
+
+    fn constants(self, instance: &Instance<Pick>) -> Vec<String> {
+        vec![
+            format!("LampCount = {}", instance.slots_of(0).len()),
+            format!("BinCount = {}", instance.slots_of(1).len()),
+        ]
+    }
+}
+
+fn counts_are_broken_at_the_bound(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
+    let on = on_step(Counted);
+    let facts = on.facts();
+    // What each rule takes to break, worked out here from what it says and not by the search's own code.
+    for (rule, lamps, bins, moves, too_few) in [
+        ("at_most_two_lit", 3, 0, 3, (2, 0)),
+        ("at_most_three_lit", 4, 0, 4, (3, 0)),
+        ("at_most_two_lit_or_full", 3, 3, 3, (1, 1)),
+        ("weight_at_most_three", 4, 0, 4, (3, 0)),
+        ("no_four_lit", 4, 0, 4, (3, 0)),
+        ("at_most_four_lit", 5, 0, 5, (4, 0)),
+    ] {
+        let Some(at) = facts.rules.iter().position(|one| one.name == rule) else {
+            log.check(false, format!("{rule}: no such rule"));
+            continue;
+        };
+        let instance = instance_for(&facts, &facts.rules[at]);
+        log.check(
+            instance.slots_of(0).len() >= lamps && instance.slots_of(1).len() >= bins,
+            format!(
+                "{rule}: the search holds {} lamps and {} bins, and it takes {lamps} and {bins} to break",
+                instance.slots_of(0).len(),
+                instance.slots_of(1).len()
+            ),
+        );
+        let mine = search(&on, &instance, Some(at), Shortcut::None, &no_limits()).report;
+        let found = match &mine.ending {
+            Ending::Broken(run) => Some(run.moves.len()),
+            _ => None,
+        };
+        let by_tlc = tlc.safety("counted", rule, &on.constants(&instance), &[rule])?;
+        let theirs = by_tlc.violations.get(rule).map(|run| run.len().saturating_sub(1));
+        log.check(
+            found == Some(moves) && theirs == found,
+            format!("{rule}: the first bad run is {found:?} moves, and {theirs:?} by TLC at that size, and it takes {moves}"),
+        );
+        let reaches_all = search(&on, &instance, None, Shortcut::None, &no_limits()).report;
+        log.check(
+            reaches_all.states == by_tlc.states.len() as u64,
+            format!(
+                "{rule}: the search reaches {} states at that size and TLC {}",
+                reaches_all.states,
+                by_tlc.states.len()
+            ),
+        );
+        // Too few to break it, and it holds for TLC, which is what the bound is there for.
+        let fewer = [format!("LampCount = {}", too_few.0), format!("BinCount = {}", too_few.1)];
+        let under = tlc.safety("counted", &format!("{rule}-fewer"), &fewer, &[rule])?;
+        log.check(
+            !under.violations.contains_key(rule),
+            format!(
+                "{rule}: TLC at {} lamps and {} bins finds nothing, so that many would miss it",
+                too_few.0, too_few.1
+            ),
+        );
+    }
+    // A number no search could reach asks for no such instance.
+    if let Some(rule) = facts.rules.iter().find(|one| one.name == "at_most_a_million_lit") {
+        let instance = instance_for(&facts, rule);
+        log.check(
+            instance.slots_of(0).len() == 2,
+            format!(
+                "a rule's number past what a search could reach keeps the {} records it names",
+                instance.slots_of(0).len()
+            ),
+        );
+    }
+    Ok(())
+}
+
 pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
+    counts_are_broken_at_the_bound(tlc, log)?;
     let mut tally = (0, 0, 0);
     one_app(Shop, "shop", log, &mut tally);
     one_app(Timers, "timers", log, &mut tally);

@@ -1,13 +1,13 @@
 # Results of the permitted-follow-ons model
 
-Run on a the upstream team workspace at commit `96acf22f`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
+Run on a workspace at commit `013c9cc71`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
 
 ## Searches
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
 | `--size=default` | 16 | 17 | 3 | 0.0 | 4 hold | `a_revoked_member_takes_the_declared_path` |
-| `--size=revocation` | 35 | 45 | 4 | 0.1 | 4 hold | none |
+| `--size=revocation` | 35 | 45 | 4 | 0.0 | 4 hold | none |
 
 ## Each rule taken out
 
