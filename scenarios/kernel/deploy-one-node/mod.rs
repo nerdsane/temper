@@ -2,6 +2,7 @@
 //! What a node does with a pointer is on `work/deploy-swap`, with the scenarios that need it (`docs/NOT-WIRED.md`).
 use crate::Entry;
 
+mod a_control_key_stops_at_its_type;
 mod a_deploy_on_an_old_base_is_a_conflict;
 mod a_key_on_the_control_actor_answers_only_its_move;
 mod a_move_names_a_record_of_its_actor;
@@ -14,6 +15,10 @@ mod deploying;
 mod the_pointer_moves_from_its_head_under_faults;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_control_key_stops_at_its_type",
+        run: a_control_key_stops_at_its_type::run,
+    },
     Entry {
         name: "a_proposal_holds_only_bundle_hashes",
         run: a_proposal_holds_only_bundle_hashes::run,

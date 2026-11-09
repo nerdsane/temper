@@ -1057,7 +1057,7 @@ pub fn asked_move(action: &str, note: &str, key: &str, input: Vec<(String, Value
         record: OpaqueId::new(note.to_owned()),
         input,
         key: key.to_owned(),
-        trace_context: format!("trace of {key}").into_bytes(),
+        trace_context: trace_of(key),
     }
 }
 
@@ -1153,4 +1153,10 @@ pub fn acts_in_tenant(caller: &VerifiedCaller, tenant: &Tenant) -> Result<(), St
         )
         .into())
     }
+}
+
+/// A W3C trace context for this key: a request's is one of these, or none.
+fn trace_of(key: &str) -> Vec<u8> {
+    let digest = temper_ir::hash::sha256(key.as_bytes()).hex();
+    format!("00-{}-{}-01", &digest[..32], &digest[32..48]).into_bytes()
 }

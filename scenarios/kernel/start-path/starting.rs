@@ -35,7 +35,7 @@ pub const PAST_ANY_LEASE_MS: u64 = 25_000;
 /// How long after the move that arms it an order's `expiry` comes due: past an idle order's unload.
 pub const EXPIRY_MS: i128 = 60_000;
 /// The hash of the bundle these actors run under.
-pub const BUNDLE: &str = "bundle-of-orders";
+pub const BUNDLE: &str = "822d14d1a8fc7cd0e5ba89cdac8b9c4a9578a5dc0d1748b509d222df3276f092";
 /// The position of the control actor's log these actors run under.
 pub const CONTROL_POSITION: u64 = 1;
 /// How many times, with time passing, one ask is sent before what it last heard stands.

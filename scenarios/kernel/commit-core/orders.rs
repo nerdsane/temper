@@ -367,7 +367,7 @@ pub fn move_of(called: &str, order: &str, key: &str) -> MoveRequest {
         input: vec![],
         principal: the_agent(),
         key: key.to_owned(),
-        trace_context: format!("trace of {key}").into_bytes(),
+        trace_context: trace_of(key),
         platform_positions: vec![PlatformPosition {
             log: "tenant-platform-log".to_owned(),
             position: 5,
@@ -635,4 +635,10 @@ pub fn script_then_faults<R: LogRule>(
     };
     let went = script(&mut sim, &mut checks, seed).and_then(|()| sim.run(&mut checks));
     ended(&sim, went.err())
+}
+
+/// A W3C trace context for this key: a request's is one of these, or none.
+fn trace_of(key: &str) -> Vec<u8> {
+    let digest = temper_ir::hash::sha256(key.as_bytes()).hex();
+    format!("00-{}-{}-01", &digest[..32], &digest[32..48]).into_bytes()
 }
