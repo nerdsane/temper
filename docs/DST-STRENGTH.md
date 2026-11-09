@@ -818,9 +818,9 @@ Three real bugs, each fixed and in Part 1 of `docs/DST-FINDINGS.md`:
 - 33: a time between two times read below zero in a condition, so a forbid on how long ago something was never fired. The audit found this one too.
 - 35: a deploy under another move's key on the control actor was told it committed, though no pointer moved.
 
-Found and not fixed, since each is more than a small change:
+Found, and more than a small change to fix here:
 
-- Finding 46: a real caller's path can make a second record of one id. `POST /apps/<id>/tdata/Elsewhere('n1')/App.write`, with `Note('n1')` already made, answers `recorded` at `...-Elsewhere-n1`. S-COMMIT-04 says a record commits in the actor its id names. The route doesn't read its set against the action's record, and the machine doesn't read a move's record against its actor. The two scenarios that show it can only fail, so they are not on main: `a_path_names_the_record_it_moves` and `a_move_names_a_record_of_its_actor`, on the local branch `dev/dst-strength-held`. Both still failed at seed 1 with main merged in at c8c61c76.
+- Finding 46: a real caller's path can make a second record of one id. `POST /apps/<id>/tdata/Elsewhere('n1')/App.write`, with `Note('n1')` already made, answers `recorded` at `...-Elsewhere-n1`. S-COMMIT-04 says a record commits in the actor its id names. The route doesn't read its set against the action's record, and the machine doesn't read a move's record against its actor. Both halves were fixed after this round, as finding 46 says, and `a_path_names_the_record_it_moves` and `a_move_names_a_record_of_its_actor` now hold them.
 - `ServedMachine` runs its moves under no policy door. `work/authorized-door` wires one, and these wrong changes owe it a run when it lands.
 
 The new scenarios: `acting_for_is_the_person_behind_the_move`, `a_condition_decides_what_it_says`, `a_grant_gives_only_what_it_names`, `a_request_is_weighed_before_it_is_read`, `a_fire_is_decided_under_every_fault`, `a_read_is_decided_for_who_asks`, `a_guard_means_what_it_says`, `a_credential_is_read_one_way`, `a_binding_keeps_what_it_was_bound_with`, `a_node_with_no_bundle_serves_only_the_control_actor`, `a_key_on_the_control_actor_answers_only_its_move`, `an_admission_ends_once_by_its_verdict` and `a_quint_app_does_what_its_text_says`. `checks/policy-typed` also asks each form of a condition on the side it must not hold.
@@ -833,7 +833,7 @@ Plants owed, since the same hand wrote these checks: S-AUTH-05 (a statement read
 
 **A Quint app reaching the step.** 19 passed all 11 scenarios of `scenarios/kernel/quint-apps/`, and every other scenario too: a move that keeps its first status, an opening that is no opening, a timer that waits a tenth as long, the one loader taking what its checks refuse, and the operators `and`, `or`, `iadd`, `isub`, `imul`, `eq`, `ilt`, `ilte`, `igt`, `igte`, `<`, `>`, `*`, `==` and infix `and` each reading as another. `a_quint_app_does_what_its_text_says` now catches all 19, from answers worked out by hand from a Quint text of its own. Ten more passed all 11 and failed elsewhere, each named in its row. One still passes and can't fail as the code stands: a machine's start error being ignored.
 
-**A move carrying a record id that isn't its actor's.** It is not refused, and a real caller can reach it, as finding 46 says.
+**A move carrying a record id that isn't its actor's.** It wasn't refused, and a real caller could reach it. Now it is refused, as finding 46 says.
 
 ### What this round did not cover
 

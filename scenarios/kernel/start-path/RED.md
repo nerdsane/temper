@@ -202,3 +202,10 @@ scenario=a_read_of_no_platform_log_claims_nothing seed=0 commit=401efc9e46664ede
 `docs/DST-STRENGTH.md`, "The door round": at the commit below a start's read asks no door, and a machine with no door reads what it is asked (finding 62), so a start says it found what no statement lets it read. The commit after this line puts the code back. Through `ws-run`, on seed 1.
 
 scenario=a_start_reads_through_its_door seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
+`a_bad_row_fails_its_own_start`'s own file changed to name a record by its id, at a commit that takes its behaviour out: a bad row reads as a failed store. The commit after next puts it back.
+
+scenario=a_bad_row_fails_its_own_start seed=0 commit=d12ffc164c6d475281dfc4dd76ae8f2ffd2773ea assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]
+
+Again beside main as it stood before this landed, since the Rust these scenarios share moved under the reds above: at a commit that takes the behaviour out. The commit after next puts it back.
+
+scenario=a_bad_row_fails_its_own_start seed=0 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]

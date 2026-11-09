@@ -564,6 +564,17 @@ pub const RECORDS_A_RULE_COMPARES: Limit<Count> = Limit::new(
     Reason::Spec("S-VERIFY-04: 3 when the rule compares records of one type"),
 );
 
+/// The most records of a type a number in a rule asks one search for. A rule that compares a count with a number takes
+/// one more record than that number to break, and past this no search could reach it inside a rule's budget, so the rule
+/// keeps the records it names and goes to its proof.
+pub const RECORDS_A_COUNT_TAKES: Limit<Count> = Limit::new(
+    "records of a type a number in a rule asks one search for",
+    Count(8),
+    Reason::Attack(
+        "a rule comparing a count with a number no search can reach, to make admission build that many records",
+    ),
+);
+
 /// How many records of a type one search holds, when only messages connect it to what the rule names.
 pub const RECORDS_MESSAGES_CONNECT: Limit<Count> = Limit::new(
     "records of a type connected by messages to what a rule names, in one search",
@@ -576,6 +587,22 @@ pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
     "bytes per explored state",
     Bytes(12_700),
     Reason::Spec("B-04: bytes per explored state below v1's 12.7 KB"),
+);
+
+/// How many things of one kind a search keeps of its own working before it forgets them and starts again: what it read,
+/// and what a rule or the step said. Forgetting one costs only the time to work it out again, so this is only what a
+/// search may hold of the machine it runs on.
+pub const WORKING_A_SEARCH_KEEPS: Limit<Count> = Limit::new(
+    "things of one kind a search keeps of its own working",
+    Count(1_048_576),
+    Reason::Resource("memory on the machine a search runs on, at some hundred bytes each"),
+);
+
+/// How many tables a search splits what the step said into, so that its threads rarely wait for each other.
+pub const WORKING_SHARDS: Limit<Count> = Limit::new(
+    "tables holding a search's working",
+    Count(32),
+    Reason::Resource("threads on the machine a search runs on, of which this is about as many"),
 );
 
 /// How many decimal digits a position of a log is written in, in its row's key: as many as a `u64` can have, so that
