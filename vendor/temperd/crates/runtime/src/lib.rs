@@ -235,22 +235,25 @@ impl Brain {
     }
 }
 
-impl<A: Actor> Runtime<A> {
+impl<A: Actor<Given = ()>> Runtime<A> {
+    /// A node of an actor that starts with nothing. An actor that is given something says what with
+    /// `start_with`, so that no node starts it on a default by leaving it out.
     pub fn start(options: Options, bucket: Bucket) -> io::Result<Self> {
-        let engine = Engine::new(
-            options.process,
-            options.address.clone(),
-            options.execution,
-            options.storage,
-        );
-        Self::run(
-            &options,
-            bucket,
-            Brain::Engine(Box::new(engine)),
-            None,
-            Arc::default(),
-        )
+        Self::start_with(options, bucket, Arc::default())
     }
+    /// A node that takes part in Messaging, of an actor that starts with nothing. Its code sends with
+    /// `call`, wherever the actor is. It records nothing, because `Recorded` is a run of the engine
+    /// alone.
+    pub fn start_with_messaging(
+        options: Options,
+        bucket: Bucket,
+        messaging: MessagingOptions,
+    ) -> io::Result<Self> {
+        Self::start_with_given_and_messaging(options, bucket, Arc::default(), messaging)
+    }
+}
+
+impl<A: Actor> Runtime<A> {
     /// A node whose actors' code starts with this, for every activation of it here.
     pub fn start_with(options: Options, bucket: Bucket, given: Arc<A::Given>) -> io::Result<Self> {
         let engine = Engine::new(
@@ -267,11 +270,13 @@ impl<A: Actor> Runtime<A> {
             given,
         )
     }
-    /// A node that takes part in Messaging. Its code sends with `call`, wherever the actor is. It
-    /// records nothing, because `Recorded` is a run of the engine alone.
-    pub fn start_with_messaging(
+    /// A node that takes part in Messaging, whose actors' code starts with this, for every activation
+    /// of it here. Its code sends with `call`, wherever the actor is. It records nothing, because
+    /// `Recorded` is a run of the engine alone.
+    pub fn start_with_given_and_messaging(
         options: Options,
         bucket: Bucket,
+        given: Arc<A::Given>,
         messaging: MessagingOptions,
     ) -> io::Result<Self> {
         let router = Router::new(
@@ -286,7 +291,7 @@ impl<A: Actor> Runtime<A> {
             bucket,
             Brain::Router(Box::new(router)),
             Some(messaging),
-            Arc::default(),
+            given,
         )
     }
     fn run(

@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CRATES = """temperd-probe temperd-ownership temperd-storage temperd-simdisk temperd-timers temperd-execution temperd-dst
 temperd-s3 temperd-loopback temperd-runtime temperd-messaging""".split()
 # Test files whose tests use real threads and real time.
-TIMED = {"real_threads", "messaging", "tonic_behaviour"}
+TIMED = {"real_threads", "messaging", "tonic_behaviour", "node_start"}
 TIMED_CRATE = "temperd-runtime"
 TIMED_BUILD = ["-p", TIMED_CRATE, *(flag for target in sorted(TIMED) for flag in ("--test", target)), "--profile", "timed"]
 
