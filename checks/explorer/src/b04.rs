@@ -211,7 +211,7 @@ fn read_calibration() -> Result<(u64, Vec<Row>), String> {
 /// What the app's budget stands for is arithmetic on what the one calibration measured, so a number that
 /// moves past it fails here, whatever this machine is. Budgets only tighten: a row may be under what its
 /// measure allows, never over.
-fn the_numbers_stand_for_under_three_seconds(log: &mut Log) -> Result<(), String> {
+fn the_numbers_stand_for_under_six_seconds(log: &mut Log) -> Result<(), String> {
     let (version, rows) = read_calibration()?;
     log.check(
         version == THIS_RELEASE.calibration,
@@ -274,11 +274,12 @@ fn the_numbers_stand_for_under_three_seconds(log: &mut Log) -> Result<(), String
         second += row.share_ms;
     }
     // Under a second until decision 100: "if budget is BOUT HOW LONG CHECKER CAN RUN - YOU CAN relax it but checker
-    // still needs to be fast". This is arithmetic on the calibration's rates, which are a fixture's. What a real app's
+    // still needs to be fast", and under three until decision 109, "all yes", which put proof's rows at 5 times. This is
+    // arithmetic on the calibration's rates, which are a fixture's. What a real app's
     // second step takes can only be measured, which `explorer-check gate-times` does on the laptop, where those apps are,
     // and B-04's limit in seconds is set from that (decision 109).
     log.check(
-        second < 3000,
+        second < 6000,
         format!(
             "the shares of each unit come to {second} ms at the calibration's rates, which are a fixture's. A real app is \
              not held to that here: it is measured on the laptop, where every one has stayed under B-04's {} s",
@@ -637,7 +638,7 @@ fn a_rule_needing_three_times_is_refused(tools: &Tools, log: &mut Log) -> Result
 fn a_solver_stops_at_what_is_left(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let calibrated = ProofBudget::CALIBRATED;
     let rules: Vec<RuleQuestions> = (0..6)
-        .map(|at| rule_of(&format!("pigeons_{at}"), vec![pigeons(&format!("p{at}"), 8)]))
+        .map(|at| rule_of(&format!("pigeons_{at}"), vec![pigeons(&format!("p{at}"), 10)]))
         .collect();
     let began = Instant::now();
     let refused = prove(tools, &rules, &calibrated, &mut ProofStore::default())?;
@@ -898,7 +899,7 @@ fn exploring_past_a_budget_is_refused(log: &mut Log) {
 
 pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     let tools = tools_at(solvers, scratch)?;
-    the_numbers_stand_for_under_three_seconds(log)?;
+    the_numbers_stand_for_under_six_seconds(log)?;
     the_apps_fit(&tools, log)?;
     a_change_reproves_only_what_it_changed(&tools, log)?;
     a_stored_proof_changes_no_answer(&tools, log)?;
@@ -923,8 +924,8 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     } else {
         println!(
             "judged elsewhere: B-04's instructions per generated state beside Stateright's. This machine has no \
-             hardware counter, so the laptop judges them hourly, by `checks/48-explorer-search instructions`, and \
-             its result is in run/corpus-latest"
+             hardware counter, so `checks/48-explorer-search` judges them by valgrind, where it is installed, and the \
+             laptop hourly, by `checks/48-explorer-search instructions`, whose result is in run/corpus-latest"
         );
     }
     println!(

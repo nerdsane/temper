@@ -8,6 +8,7 @@ mod a_fire_no_statement_permits_changes_nothing;
 mod a_guard_at_a_nodes_door_says_nothing_to_a_stranger;
 mod a_machine_no_one_handed_a_door_reads_nothing;
 mod a_repeated_statement_still_weighs;
+mod a_new_version_replaces_the_policy_whole;
 mod an_app_with_no_statements_moves_nothing;
 mod an_ask_at_a_nodes_door_is_its_statements_to_answer;
 mod another_apps_statements_decide_nothing;
@@ -28,6 +29,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_fire_no_statement_permits_changes_nothing",
         run: a_fire_no_statement_permits_changes_nothing::run,
+    },
+    Entry {
+        name: "a_new_version_replaces_the_policy_whole",
+        run: a_new_version_replaces_the_policy_whole::run,
     },
     Entry {
         name: "another_apps_statements_decide_nothing",
