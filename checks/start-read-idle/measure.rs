@@ -13,7 +13,9 @@
 //! Memory: what a machine keeps from one move to the next, read from the allocator at the moment it is dropped, which
 //! must not grow with the records it touched, and what a node holds of an app with no actor loaded.
 //!
-//! Times are what section 16's profiles charge for the counted work, and only those counters decide.
+//! Times are what section 16's profiles charge for the counted work, and only those counters decide. B-06's cold budget
+//! is measured at the largest actors here, 400 commits on one and 80 records on another, which is what its default asks
+//! it to name.
 //!
 //! Exit 1 means a budget is broken, and exit 2 means this could not run.
 use std::alloc::{GlobalAlloc, Layout, System};

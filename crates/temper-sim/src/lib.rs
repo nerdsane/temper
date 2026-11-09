@@ -50,6 +50,7 @@ use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{
     AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, app_status_of,
 };
+use temper_kernel::status::{ActorReport, Placed};
 use temper_kernel::{ActorMachine, MakesMachine, Row};
 pub use temperd_dst::exec::JobKind;
 use temperd_dst::exec::{ExecTuning, Op};
@@ -643,6 +644,10 @@ pub enum Event {
     Stopped { node: u64, reason: String },
     /// This node unloaded an idle actor.
     Unloaded { node: u64, actor: String },
+    /// This actor's start ended on this node, as the release runtime tells whoever runs a node.
+    StartEnded { node: u64, actor: String },
+    /// Storage gave up on this actor on this node, as the release runtime tells whoever runs a node.
+    StoreFailed { node: u64, actor: String },
     /// This node's machine is gone, disk and all. If `returns`, a blank one takes its number.
     NodeLost {
         node: u64,
@@ -823,18 +828,25 @@ impl NodeView<'_> {
     pub fn read_by_start(&self, actor: &str) -> Option<StartRead> {
         self.starts?.read_by_start(&runtime_name(actor))
     }
-    /// How this actor's start stands on this node (S-CLUSTER-03, S-TENANT-05).
-    #[must_use]
-    pub fn start_status(&self, actor: &str) -> StartStatus {
+    /// How this node holds this actor now, and the epoch of its activation here if it has one.
+    fn holding(&self, actor: &str) -> (Holding, Option<u64>) {
         let view = self
             .cluster
             .engine(self.id)
             .and_then(|e| e.execution().view(&runtime_name(actor)));
-        let holding = view.map_or(Holding::NotHeld, |view| match view.epoch() {
-            Some(epoch) if view.serving() => Holding::Serving { epoch },
-            _ if view.in_its_hook() => Holding::InItsHook,
-            _ => Holding::OnItsWay,
-        });
+        view.map_or((Holding::NotHeld, None), |view| {
+            let holding = match view.epoch() {
+                Some(epoch) if view.serving() => Holding::Serving { epoch },
+                _ if view.in_its_hook() => Holding::InItsHook,
+                _ => Holding::OnItsWay,
+            };
+            (holding, view.epoch())
+        })
+    }
+    /// How this actor's start stands on this node (S-CLUSTER-03, S-TENANT-05).
+    #[must_use]
+    pub fn start_status(&self, actor: &str) -> StartStatus {
+        let (holding, _) = self.holding(actor);
         let starts = self.starts;
         starts.map_or(StartStatus::Starting, |starts| {
             starts.status(&runtime_name(actor), holding)
@@ -846,6 +858,22 @@ impl NodeView<'_> {
         let engine = self.cluster.engine(self.id);
         let view = engine.and_then(|e| e.execution().view(&runtime_name(actor)));
         view.is_some_and(|view| view.in_its_hook())
+    }
+    /// What this node says of each actor it has a place for and each start of this life, as a status reads it
+    /// (S-CLUSTER-07).
+    #[must_use]
+    pub fn actor_reports(&self) -> Vec<ActorReport> {
+        let placed = self.actors().into_iter().map(|actor| {
+            let (holding, epoch) = self.holding(&actor);
+            Placed {
+                next_due_ms: self.earliest_timer_ms(&actor),
+                actor: runtime_name(&actor),
+                holding,
+                epoch,
+            }
+        });
+        self.starts
+            .map_or_else(Vec::new, |starts| starts.actor_reports(placed.collect()))
     }
     /// What this life of this node's starts have said of its configuration (S-CLUSTER-02).
     #[must_use]
@@ -2722,16 +2750,22 @@ impl<M: MakesMachine> Sim<M> {
                 if let Some(starts) = self.starts.get_mut(&node) {
                     match &ended {
                         Ok(said) => starts.hook_said(&activation.actor, activation.epoch, said),
-                        Err(error) => starts.hook_failed(&activation.actor, error),
+                        Err(error) => starts.hook_failed(&activation.actor, activation.epoch, error),
                     }
                 }
-                None
+                Some(Event::StartEnded {
+                    node,
+                    actor: scenario_name(&activation.actor),
+                })
             }
             Output::Engine(EngineOutput::Notice(Notice::Failed { activation, reason })) => {
                 if let Some(starts) = self.starts.get_mut(&node) {
-                    starts.store_failed(&activation.actor, &reason);
+                    starts.store_failed(&activation.actor, activation.epoch, &reason);
                 }
-                None
+                Some(Event::StoreFailed {
+                    node,
+                    actor: scenario_name(&activation.actor),
+                })
             }
             Output::Engine(EngineOutput::Work(Work::Start {
                 activation, message, ..

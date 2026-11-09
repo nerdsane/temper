@@ -16,6 +16,10 @@ const APPS: &str = "apps";
 const BUNDLES: &str = "bundles";
 const RECORDS: &str = "tdata";
 const DECISIONS: &str = "decisions";
+/// What the platform's read of the cluster is called, and what asks it for a change from a version it has seen.
+const STATUS: &str = "status";
+const STATUS_PATH: &str = "/status";
+const AFTER: &str = "after=";
 /// What a bound action's name starts with, on a path whose namespace is the app's.
 const NAMESPACE: &str = "App.";
 
@@ -51,6 +55,11 @@ pub enum Route {
         /// What its actor is called under its app.
         actor: ActorId,
     },
+    /// What the platform reads of the cluster, or of this app, or a wait for that to be other than this version.
+    Status {
+        app: Option<AppId>,
+        after: Option<String>,
+    },
 }
 
 impl Route {
@@ -61,6 +70,7 @@ impl Route {
             | Self::AskDecision { app }
             | Self::Move { app, .. }
             | Self::Read { app, .. } => Some(*app),
+            Self::Status { app, .. } => *app,
             Self::MakeTenant | Self::BindIssuer { .. } | Self::MakeApp => None,
         }
     }
@@ -132,8 +142,33 @@ fn read_route(id_of_app: &str, record_segment: &str) -> Option<Route> {
     })
 }
 
+/// A status's route. A version is what an answer wrote, in hex, and a request that names one no answer wrote is
+/// answered at once, as a status that has moved from it.
+fn status_route(path: &str) -> Option<Route> {
+    let (path, after) = match path.split_once('?') {
+        Some((path, query)) => (path, Some(query.strip_prefix(AFTER)?)),
+        None => (path, None),
+    };
+    if after.is_some_and(|text| text.is_empty() || !text.bytes().all(|digit| digit.is_ascii_hexdigit())) {
+        return None;
+    }
+    let segments: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
+    let app = match segments.as_slice() {
+        [STATUS] => None,
+        [STATUS, id] => Some(app_named(id)?),
+        _ => return None,
+    };
+    Some(Route::Status {
+        app,
+        after: after.map(str::to_owned),
+    })
+}
+
 /// The route of this method and path, if it is one.
 pub fn route_of(method: &str, path: &str) -> Option<Route> {
+    if method == GET && path.starts_with(STATUS_PATH) {
+        return status_route(path);
+    }
     let segments: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
     if method == GET {
         return match segments.as_slice() {
