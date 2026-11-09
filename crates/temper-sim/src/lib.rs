@@ -389,6 +389,9 @@ pub struct Options {
     /// The runtime runs with what the actor machine's seam asks of a node turned on, and the run goes as
     /// S-LOG-06's kit needs. Off, a run is the pinned runtime's as it stands, lapsed leases ending it.
     pub seam: bool,
+    /// A node with no lease yet holds what comes in until it has one, as a node's program is configured. The seam does
+    /// this as well.
+    pub waits_for_its_lease: bool,
     /// Keep count of what the bucket is asked, by the key it is asked of ([`Sim::bucket_work`]), for a run that measures
     /// a budget.
     pub count_bucket: bool,
@@ -438,8 +441,22 @@ impl Default for Options {
             operator: OperatorConfig::default(),
             listings_fail: false,
             seam: false,
+            waits_for_its_lease: false,
             count_bucket: false,
             work_between_faults: 0,
+        }
+    }
+}
+
+impl Options {
+    /// A run as a node's program is configured, whatever that is now: DST holds what a node runs.
+    #[must_use]
+    pub fn as_a_node_runs() -> Self {
+        let node = temperd_execution::Config::of_a_node();
+        Self {
+            seam: node.seam,
+            waits_for_its_lease: node.waits_for_its_lease,
+            ..Self::default()
         }
     }
 }
@@ -717,6 +734,7 @@ trait Peek {
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
     fn elapsed_ms(&self) -> u64;
     fn wall_ms(&self) -> u64;
+    fn entries_contended(&self) -> u64;
     fn bitten(&self) -> Bitten;
     fn disk_reads(&self, node: u64) -> u64;
     fn now_on(&self, node: u64) -> Option<Now>;
@@ -750,6 +768,9 @@ impl<A: SimActor> Peek for Cluster<A> {
     }
     fn elapsed_ms(&self) -> u64 {
         Self::elapsed_ms(self)
+    }
+    fn entries_contended(&self) -> u64 {
+        Self::entries_contended(self)
     }
     fn wall_ms(&self) -> u64 {
         self.wall_now()
@@ -939,7 +960,17 @@ impl World<'_> {
     pub fn app_status(&self, app: &str) -> AppStatus {
         let control = format!("{app}{CONTROL_ACTOR}");
         let nodes = self.nodes();
-        app_status_of(nodes.iter().map(|node| node.start_status(&control)))
+        app_status_of(nodes.iter().map(|node| {
+            let ended = node
+                .starts
+                .and_then(|starts| starts.ended_under(&runtime_name(&control)));
+            (node.start_status(&control), ended)
+        }))
+    }
+    /// How many timer entries have heard the store's 409, which a `Step::ContendEntries` makes them.
+    #[must_use]
+    pub fn entries_contended(&self) -> u64 {
+        self.cluster.entries_contended()
     }
     /// The change files the bucket holds for this actor, in key order.
     #[must_use]
@@ -1293,6 +1324,7 @@ impl<M: MakesMachine> Sim<M> {
             // A real node's machine starts on its first snapshot. S-LOG-06's kit holds the host with a sample machine
             // that doesn't, and stages a holder with its first snapshot on its way and a handler's file behind it.
             start_after_snapshot: !sim.options.seam || <M::Machine as ActorMachine>::STARTS_ON_ITS_FIRST_SNAPSHOT,
+            waits_for_its_lease: sim.options.waits_for_its_lease,
             idle_ms: sim.options.idle_ms,
             log_limit_frames: sim.options.log_limit_frames,
             ..ExecTuning::default()
@@ -1396,14 +1428,15 @@ impl<M: MakesMachine> Sim<M> {
     }
 
     /// A caller's request as a node's door takes it, which lists an unloaded actor's files first, and with none
-    /// answers absent and claims nothing (S-CLUSTER-02). The listing reads the bucket at this moment.
+    /// answers absent and claims nothing (S-CLUSTER-02). The listing reads the bucket, so behind a cut it sits where it
+    /// is, as any request of the bucket does, and the seed's schedule goes on until it can end.
     pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
         let name = runtime_name(actor);
-        let held_here = self
-            .cluster
-            .engine(from)
-            .is_some_and(|engine| engine.execution().view(&name).is_some());
-        if held_here {
+        if self.holds(from, &name) {
+            return self.send(from, actor, body, scenario);
+        }
+        let from = self.where_a_listing_can_end(from, scenario)?;
+        if self.holds(from, &name) {
             return self.send(from, actor, body, scenario);
         }
         let keys = self.cluster.stored_keys(&name);
@@ -1438,6 +1471,32 @@ impl<M: MakesMachine> Sim<M> {
         self.trace.absorb(&event);
         let said = scenario.heard(&event, &self.world());
         said.map_err(|message| self.failure(message))
+    }
+
+    /// This node has a place for this actor, so a caller's request needs no listing.
+    fn holds(&self, node: u64, actor: &str) -> bool {
+        let engine = self.cluster.engine(node);
+        engine.is_some_and(|engine| engine.execution().view(actor).is_some())
+    }
+
+    /// The node whose listing ends now: this one, once it is up and no cut keeps it from the bucket. A node that dies
+    /// with its listing out asks again when it is back. One that won't be back has no callers left, so once no cut names
+    /// it they ask from the first node up.
+    fn where_a_listing_can_end(&mut self, from: u64, scenario: &mut impl Scenario) -> Result<u64, Failure> {
+        for _ in 0..DRIVE_STEPS {
+            if !self.cut_off_from_the_bucket().contains(&from) {
+                if self.cluster.booted(from) {
+                    return Ok(from);
+                }
+                if (self.gone.contains(&from) || self.options.stay_dead.contains(&from))
+                    && let Some(up) = self.up().first().copied()
+                {
+                    return Ok(up);
+                }
+            }
+            self.scheduled_step(scenario)?;
+        }
+        Err(self.failure(format!("a listing was still out after {DRIVE_STEPS} steps")))
     }
 
     /// The bucket's copy of this actor's files rots where it lies, so no restore of it can read them, and its owner

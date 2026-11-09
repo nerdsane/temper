@@ -29,6 +29,7 @@ pub(super) fn exec_tuning_for(seed: u64) -> ExecTuning {
         wake_limit: None,
         seam: false,
         start_after_snapshot: false,
+        waits_for_its_lease: false,
     }
 }
 

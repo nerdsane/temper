@@ -198,10 +198,10 @@ echo "trusted base: every part C-12 names has its reason in $base"
 # What C-12 names that no Verus proof here holds yet. A line leaves when the proof that holds it lands, and
 # promises/held.txt holds the row until none is left.
 cat <<'NOT_YET'
-not yet: the step past what one action decides and what each check reads, in terms of its operations: what each operation gives, in on_values.rs, on_terms.rs and sorted_terms.rs, past integers.rs's arithmetic
+not yet: the step past what one action decides and what each check reads, in terms of its operations: on_values.rs's impl of the trait, around the functions it calls; what builds a set, a map or a record, runs a body over a collection, or gives a format, a child's id, a digest or a calendar part there; and what each operation gives in on_terms.rs and sorted_terms.rs
 not yet: the commit path past the step, the record and the seam's timers: commit_move around them, how a row spells a record, and the fold that reads the log back
 not yet: of the checker's reader, that a text its grammar takes it takes too: what a question's words name and a term's sorts are refused by the arena
-not yet: of the explorer past its reported runs, what it covers, what its reports say and what a liveness search that finds no run has missed: what bounds.rs works out for a rule, and what explore_app leaves each search of its budget
+not yet: of the explorer past its reported runs, what it covers, what its reports hold, what one search runs over, what each is left of the app's budget and that it renames only by renamings: how a report prints what it holds, in report.rs, and Setting::of and OnThisApp, which call what is proved in a line or two each
 not yet: the translation past which moves each question asks about and what it asks: that sorted_terms.rs writes each operation's meaning as its text, and the Lean half is held by checks/49-lean-translation
 not yet: the skin's parser past its termination, its depth bound and what the letters of a file read as: which word is which keyword and which spelling which punctuation, then its grammar
 not yet: the rest of the core crates: temper-ir's encoding, temper-kernel past a commit's time, its dedup window, its timer rows and the order of a log's keys, temper-quint
