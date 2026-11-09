@@ -741,7 +741,7 @@ impl CommitRecord {
         }
         put_count(self.follow_on_keys.len(), &mut out);
         for key in &self.follow_on_keys {
-            key.put(&mut out);
+            key.put(&mut out)?;
         }
         write_optional(self.next_due.clone().map(Value::Time).as_ref(), &mut out)?;
         put_bytes(&self.trace_context, &mut out)?;

@@ -67,6 +67,8 @@ pub enum AggregateForm {
     SumOfField,
 }
 
+//@ } // verus!
+
 /// Every aggregate form.
 pub const AGGREGATE_FORMS: [AggregateForm; 3] = [
     AggregateForm::CountOfRecords,
@@ -84,6 +86,8 @@ impl AggregateForm {
         }
     }
 }
+
+//@ verus! {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HelperFact {

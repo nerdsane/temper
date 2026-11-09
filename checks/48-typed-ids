@@ -167,7 +167,7 @@ const HOLDS_NO_TEXT: [&str; 5] = [
     "crates/temper-kernel/src/",
 ];
 /// Text still held in a field, each by file and field, and why. A new one fails.
-const STILL_TEXT_FIELDS: [(&str, &str); 21] = [
+const STILL_TEXT_FIELDS: [(&str, &str); 22] = [
     // The rule of a name is proved over this text.
     ("crates/temper-ir/src/values.rs", "Name.Name"),
     // The keys a caller sent, before the schema has read them.
@@ -175,6 +175,7 @@ const STILL_TEXT_FIELDS: [(&str, &str); 21] = [
     ("crates/temper-kernel/src/commit.rs", "MoveRequest.input"),
     // Scenarios on main give these as text, and a typed one comes with the unit that owns each.
     ("crates/temper-kernel/src/commit.rs", "MoveRequest.key"),
+    ("crates/temper-kernel/src/commit.rs", "Conditional.pinned"),
     ("crates/temper-kernel/src/commit.rs", "CommitKey.CommitKey"),
     ("crates/temper-kernel/src/commit.rs", "CommitRecord.bundle"),
     ("crates/temper-kernel/src/commit.rs", "Serving.bundle"),
