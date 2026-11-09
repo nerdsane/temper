@@ -280,6 +280,8 @@ struct Running {
     message: Option<MessageId>,
     /// The group whose overdue run this is.
     paced: Option<String>,
+    /// A message that went ahead of a due timer, because the timer's pace turned it away.
+    let_by_pace: bool,
     deadline_ms: Option<u64>,
     /// The handler has returned, and the commit waits for the bucket to confirm its entry.
     holding_entry: bool,
@@ -458,6 +460,8 @@ pub struct View {
     pub woken: bool,
     /// Some run holds the handler slot, whatever kind it is.
     pub run_open: bool,
+    /// The message running now went ahead of a due timer, because the timer's pace turned it away.
+    pub let_by_pace: bool,
 }
 
 impl View {
@@ -623,6 +627,7 @@ impl Execution {
             running_timer: s.run.as_ref().is_some_and(|r| r.kind == RunKind::Timer),
             woken: s.woken,
             run_open: s.run.is_some(),
+            let_by_pace: s.run.as_ref().is_some_and(|r| r.let_by_pace),
         })
     }
     /// This actor is held back by its log, with no handler running to hold the log open.
@@ -1222,6 +1227,7 @@ impl Execution {
         // due again until the next look at the timers, so it can unload as an idle actor does.
         let mut kind = kind;
         let mut paced = None;
+        let mut let_by_pace = false;
         if kind == RunKind::Timer
             && let Some(pace) = &s.pace
         {
@@ -1238,6 +1244,7 @@ impl Execution {
                 pace::Turn::Wait => {
                     s.timer_due = false;
                     kind = RunKind::Message;
+                    let_by_pace = true;
                 }
             }
         }
@@ -1267,6 +1274,7 @@ impl Execution {
             turn_before,
             message: message.as_ref().map(|m| m.id),
             paced,
+            let_by_pace,
             deadline_ms: message
                 .as_ref()
                 .and_then(|m| m.limit_ms)
