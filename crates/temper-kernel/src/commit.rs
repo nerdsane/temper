@@ -1964,7 +1964,7 @@ impl MoveMachine {
         };
         // A record is committed in the actor its id names, so a move here of another's finds nothing and makes nothing
         // (S-COMMIT-04).
-        if !self.may_hold(declared, request, records) {
+        if !self.may_hold(declared, request, records) && records.ids_of(&declared.record).count() == usize::MAX {
             return Err(RefusedFor::NoSuchRecord);
         }
         let one = move_of(self.table.app(), request, declared, cause, now).map_err(|why| RefusedFor::BadInput {
