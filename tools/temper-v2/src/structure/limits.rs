@@ -23,8 +23,9 @@
 //!
 //! A limit turned into a setting is a parameter, a field or a binding named for a limit whose type holds
 //! text or a bare number anywhere in it, which is how one read at run time gets in: `work: &str`,
-//! `max_spawns: u64`, `max_retries: Option<u32>`, `max_nonzero: NonZeroU64`. It takes the `Limit` or an
-//! amount instead. A setting under another name is for a reader to see.
+//! `max_spawns: u64`, `max_retries: Option<u32>`, `max_nonzero: NonZeroU64`, `retry_bound: u32`. It takes the
+//! `Limit` or an amount instead. Alone `bound` is another word, what a seal binds or a variable a binder holds,
+//! and so it is first in a name: `bound_name`. A setting under another name is for a reader to see.
 //!
 //! In the other layers (the simulator, the scenarios, the models and the proofs) a model's own search sizes
 //! are not limits, but they can't borrow a limit's name. A copy there is what defines a limit's own name, a
@@ -75,6 +76,8 @@ const WIDTHS: [&str; 4] = ["MAX", "MIN", "max_value", "min_value"];
 const WIDTH_STANDS_IN: [&str; 7] = ["unwrap_or", "map_or", "Bytes", "Milliseconds", "Count", "Levels", "list"];
 /// Words of a name that say it holds a limit.
 const LIMIT_WORDS: [&str; 6] = ["budget", "cap", "ceiling", "limit", "max", "maximum"];
+/// A word that says a name holds a limit only when it ends a longer name: `retry_bound`.
+const LIMIT_WORD_LAST: &str = "bound";
 /// A word that is also a run's running count, unless it is text.
 const LIMIT_WORD_IN_TEXT: &str = "work";
 /// The types of text.
@@ -728,8 +731,9 @@ fn is_arm_pattern(tokens: &[String], i: usize) -> bool {
     }
 }
 
-/// How many numbers head an arm of the match around token `i`. A match with one of them is `n == 8`
-/// written another way, while a match that takes several apart is reading a tag or a length.
+/// How many arms of the match around token `i` a number heads. A match with one of them is `n == 8`
+/// written another way, and `0 | 1 | 2 =>` is `n < 3`, while a match that takes several apart is reading a tag
+/// or a length. A number after a bar, or at the end of a range, sits in an arm another number already heads.
 fn numbered_arms(tokens: &[String], i: usize) -> usize {
     let Some(open) = opener(tokens, i) else { return 0 };
     let Some(close) = closer(tokens, open) else { return 0 };
@@ -739,7 +743,12 @@ fn numbered_arms(tokens: &[String], i: usize) -> usize {
         match tokens[j].as_str() {
             "(" | "[" | "{" => depth += 1,
             ")" | "]" | "}" => depth -= 1,
-            token if depth == 0 && number(token).is_some() && is_arm_pattern(tokens, j) => arms += 1,
+            token if depth == 0 && number(token).is_some() && is_arm_pattern(tokens, j) => {
+                let goes_on_an_arm = matches!(tokens[j - 1].as_str(), "|" | "." | "=");
+                if !goes_on_an_arm {
+                    arms += 1;
+                }
+            }
             _ => {}
         }
     }
@@ -757,7 +766,8 @@ fn settings(tokens: &[String]) -> Vec<String> {
         let kind = type_at(tokens, i + 2);
         let holds = |is_it: &dyn Fn(&str) -> bool| kind.iter().any(|word| is_it(word));
         let words = name_words(token);
-        let names_a_limit = words.iter().any(|word| LIMIT_WORDS.contains(&word.as_str()));
+        let ends_in_a_bound = words.len() > 1 && words.last().is_some_and(|word| word == LIMIT_WORD_LAST);
+        let names_a_limit = ends_in_a_bound || words.iter().any(|word| LIMIT_WORDS.contains(&word.as_str()));
         let is_text = holds(&|word| TEXT_TYPES.contains(&word));
         let is_plain_number = holds(&|word| {
             let is_plain = NUMBER_TYPES.contains(&word) && word.starts_with(['u', 'i', 'f']);
