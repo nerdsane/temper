@@ -914,12 +914,12 @@ impl CommitRecord {
         };
         let fired = if reader.present()? { Some(reader.name()?) } else { None };
         let caused_by = read_position(&mut reader)?;
+        let (asked_effects, effect_journal) = read_effects(&mut reader)?;
         let message_outcome = if reader.present()? {
             Some(MessageOutcome::read(&mut reader)?)
         } else {
             None
         };
-        let (asked_effects, effect_journal) = read_effects(&mut reader)?;
         reader.finished()?;
         Ok(Self {
             position,

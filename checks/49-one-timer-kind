@@ -9,8 +9,8 @@
 # arms on entry, so a move back to the same status leaves the timer alone; a child's timer is in the commit that
 # makes it; a refused move touches nothing; a machine keeps nothing of a timer between runs, so a new one does
 # exactly what an old one would; and a delivery of a name no commit armed is no fire. The machine's own wake-up behind
-# pending work is the one line more that sets a seam timer: set in the commit that leaves the work, by no name a
-# declaration can have, and gone once the work has ended.
+# pending work is set in the commit that leaves the work, by no name a declaration can have, and gone once the work has
+# ended.
 #
 # Not yet: that wake-up counts in the actor's next due time, which S-WORK-01 asks and every commit's next due time here
 # leaves out, since the scenarios that read it hold it to the soonest arming (docs/NOT-WIRED.md).
