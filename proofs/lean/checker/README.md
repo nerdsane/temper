@@ -177,12 +177,12 @@ earns no token. Not proved yet: `Run::command`, which reads a command's text and
 | `dt-cons-eq` | `dtConsEq` | `apply::dt_cons_eq` | yes |
 | `dt-cons-eq-clash` | `dtConsEqClash` | `apply::dt_cons_eq_clash` | yes |
 | `lemma` | `.lemma` in `checkCommand` | `apply::lemma` | yes |
-| `evaluate` | `evaluate` | `arith::evaluate` | not yet |
-| `arith_sum_ub` | `arithSumUb` | `arith::arith_sum_ub` | not yet |
-| `arith_mult_pos`, `arith_mult_neg` | `arithMultPos`, `arithMultNeg` | `arith::arith_multiply` | not yet |
+| `evaluate` | `evaluate` | `arith::evaluate` | yes |
+| `arith_sum_ub` | `arithSumUb` | `arith::arith_sum_ub` | yes |
+| `arith_mult_pos`, `arith_mult_neg` | `arithMultPos`, `arithMultNeg` | `arith::arith_multiply` | yes |
 | `arith_poly_norm` | `arithPolyNorm` | `arith::arith_poly_norm` | not yet |
-| `arith_poly_norm_rel` | `arithPolyNormRel` | `arith::arith_poly_norm_rel` | not yet |
-| `int_tight_ub`, `int_tight_lb` | `intTightUb`, `intTightLb` | `arith::int_tighten` | not yet |
+| `arith_poly_norm_rel` | `arithPolyNormRel` | `arith::arith_poly_norm_rel` | yes |
+| `int_tight_ub`, `int_tight_lb` | `intTightUb`, `intTightLb` | `arith::int_tighten` | yes |
 | the four rows whose variable spreads into a list | `Checker/Rules/Lists.lean` | `schema::apply_schema` | not yet |
 
 **The rows that are data.** Not proved yet: the 104 rows `schema::apply_schema` applies, against `Row.apply`.

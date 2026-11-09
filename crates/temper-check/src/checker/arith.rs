@@ -10,7 +10,10 @@ use temper_step::terms::{FALSE, INT, NameId, Node, Op, Symbol, TRUE, TermId, Ter
 use super::{Arg, Why};
 
 /*@ use super::lean; @*/
-/*@ use temper_step::terms::{Head, Tm}; @*/
+/*@ use super::lean::{arg_trees, args_held, gives, may_run}; @*/
+/*@ use temper_step::terms::{Head, Tm, sort_of}; @*/
+
+/*@ verus! { @*/
 
 /// A value `evaluate` can reach.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,22 +22,283 @@ enum Value {
     Int(i128),
 }
 
-fn truth(value: Value) -> Result<bool, Why> {
+/*@
+impl vstd::std_specs::cmp::PartialEqSpecImpl for Value {
+    open spec fn obeys_eq_spec() -> bool { true }
+    open spec fn eq_spec(&self, other: &Value) -> bool { *self == *other }
+}
+
+/// What Lean's `Literal` this is.
+spec fn literal(value: Value) -> lean::Literal {
+    match value {
+        Value::Bool(b) => lean::Literal::Bool(b),
+        Value::Int(n) => lean::Literal::Int(n as int),
+    }
+}
+
+/// What Lean's `Literal`s these are.
+spec fn literals_of_values(values: Seq<Value>) -> Seq<lean::Literal> {
+    values.map_values(|value: Value| literal(value))
+}
+
+proof fn lemma_worked_out_list(ts: Seq<Tm>, ls: Seq<lean::Literal>)
+    requires
+        ts.len() == ls.len(),
+        forall|i: int| 0 <= i < ts.len() ==> lean::worked_out(#[trigger] ts[i]) == Some(ls[i]),
+    ensures
+        lean::worked_out_list(ts) == Some(ls),
+    decreases ts.len(),
+{
+    if ts.len() > 0 {
+        let (t, l) = (ts.drop_first(), ls.drop_first());
+        assert forall|i: int| 0 <= i < t.len() implies lean::worked_out(#[trigger] t[i]) == Some(l[i]) by {
+            assert(t[i] == ts[i + 1]);
+            assert(l[i] == ls[i + 1]);
+        }
+        lemma_worked_out_list(t, l);
+        assert(lean::worked_out(ts[0]) == Some(ls[0]));
+        assert(seq![ls[0]] + l =~= ls);
+    }
+}
+
+/// `all_true` one further along.
+proof fn lemma_all_true_take(ls: Seq<lean::Literal>, n: int)
+    requires
+        0 <= n < ls.len(),
+        lean::all_true(ls.take(n)) is Some,
+        ls[n] is Bool,
+    ensures
+        lean::all_true(ls.take(n + 1)) == Some(lean::all_true(ls.take(n))->0 && ls[n]->Bool_0),
+    decreases n,
+{
+    assert(ls.take(n + 1)[0] == ls[0] || n < 0);
+    if n > 0 {
+        let rest = ls.drop_first();
+        assert(rest.take(n - 1) =~= ls.take(n).drop_first());
+        assert(rest.take(n) =~= ls.take(n + 1).drop_first());
+        assert(rest[n - 1] == ls[n]);
+        assert(ls.take(n)[0] == ls[0]);
+        lemma_all_true_take(rest, n - 1);
+    } else {
+        assert(ls.take(0) =~= Seq::<lean::Literal>::empty());
+        assert(ls.take(1).drop_first() =~= Seq::<lean::Literal>::empty());
+    }
+}
+
+/// `any_true` one further along.
+proof fn lemma_any_true_take(ls: Seq<lean::Literal>, n: int)
+    requires
+        0 <= n < ls.len(),
+        lean::any_true(ls.take(n)) is Some,
+        ls[n] is Bool,
+    ensures
+        lean::any_true(ls.take(n + 1)) == Some(lean::any_true(ls.take(n))->0 || ls[n]->Bool_0),
+    decreases n,
+{
+    assert(ls.take(n + 1)[0] == ls[0] || n < 0);
+    if n > 0 {
+        let rest = ls.drop_first();
+        assert(rest.take(n - 1) =~= ls.take(n).drop_first());
+        assert(rest.take(n) =~= ls.take(n + 1).drop_first());
+        assert(rest[n - 1] == ls[n]);
+        assert(ls.take(n)[0] == ls[0]);
+        lemma_any_true_take(rest, n - 1);
+    } else {
+        assert(ls.take(0) =~= Seq::<lean::Literal>::empty());
+        assert(ls.take(1).drop_first() =~= Seq::<lean::Literal>::empty());
+    }
+}
+
+/// `sum_of` one further along.
+proof fn lemma_sum_take(ls: Seq<lean::Literal>, n: int)
+    requires
+        0 <= n < ls.len(),
+        lean::sum_of(ls.take(n)) is Some,
+        ls[n] is Int,
+    ensures
+        lean::sum_of(ls.take(n + 1)) == Some(lean::sum_of(ls.take(n))->0 + ls[n]->Int_0),
+    decreases n,
+{
+    assert(ls.take(n + 1)[0] == ls[0] || n < 0);
+    if n > 0 {
+        let rest = ls.drop_first();
+        assert(rest.take(n - 1) =~= ls.take(n).drop_first());
+        assert(rest.take(n) =~= ls.take(n + 1).drop_first());
+        assert(rest[n - 1] == ls[n]);
+        assert(ls.take(n)[0] == ls[0]);
+        lemma_sum_take(rest, n - 1);
+    } else {
+        assert(ls.take(0) =~= Seq::<lean::Literal>::empty());
+        assert(ls.take(1).drop_first() =~= Seq::<lean::Literal>::empty());
+    }
+}
+
+/// `product_of` one further along.
+proof fn lemma_product_take(ls: Seq<lean::Literal>, n: int)
+    requires
+        0 <= n < ls.len(),
+        lean::product_of(ls.take(n)) is Some,
+        ls[n] is Int,
+    ensures
+        lean::product_of(ls.take(n + 1)) == Some(lean::product_of(ls.take(n))->0 * ls[n]->Int_0),
+    decreases n,
+{
+    assert(ls.take(n + 1)[0] == ls[0] || n < 0);
+    if n > 0 {
+        let rest = ls.drop_first();
+        assert(rest.take(n - 1) =~= ls.take(n).drop_first());
+        assert(rest.take(n) =~= ls.take(n + 1).drop_first());
+        assert(rest[n - 1] == ls[n]);
+        assert(ls.take(n)[0] == ls[0]);
+        lemma_product_take(rest, n - 1);
+        let (a, b, c) = (ls[0]->Int_0, lean::product_of(rest.take(n - 1))->0, ls[n]->Int_0);
+        assert(a * (b * c) == (a * b) * c) by (nonlinear_arith);
+    } else {
+        assert(ls.take(0) =~= Seq::<lean::Literal>::empty());
+        assert(ls.take(1).drop_first() =~= Seq::<lean::Literal>::empty());
+        assert(ls[0]->Int_0 * 1 == 1 * ls[0]->Int_0) by (nonlinear_arith);
+    }
+}
+@*/
+
+fn truth(value: Value) -> Result<bool, Why> /*@ named read @*/
+/*@ ensures read matches Ok(b) ==> value == Value::Bool(b), @*/ {
     match value {
         Value::Bool(truth) => Ok(truth),
         Value::Int(_) => Err(Why::SideConditionFails),
     }
 }
 
-fn number(value: Value) -> Result<i128, Why> {
+fn number(value: Value) -> Result<i128, Why> /*@ named read @*/
+/*@ ensures read matches Ok(n) ==> value == Value::Int(n), @*/ {
     match value {
         Value::Int(number) => Ok(number),
         Value::Bool(_) => Err(Why::SideConditionFails),
     }
 }
 
+/// Every one of these values is true, and each is a truth value.
+fn all_true(values: &[Value]) -> Result<bool, Why> /*@ named read @*/
+/*@
+    ensures
+        read matches Ok(b) ==> lean::all_true(literals_of_values(values@)) == Some(b),
+@*/ {
+    /*@ let ghost ls = literals_of_values(values@); proof { assert(ls.take(0) =~= Seq::<lean::Literal>::empty()); } @*/
+    let mut all = true;
+    let mut at: usize = 0;
+    while at < values.len()
+    /*@
+        invariant
+            ls == literals_of_values(values@),
+            0 <= at <= values@.len(),
+            lean::all_true(ls.take(at as int)) == Some(all),
+        decreases values@.len() - at,
+    @*/
+    {
+        let value = truth(values[at])?;
+        /*@ proof { assert(ls[at as int] == literal(values@[at as int])); lemma_all_true_take(ls, at as int); } @*/
+        all = all && value;
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(ls.take(at as int) =~= ls); } @*/
+    Ok(all)
+}
+
+/// One of these values is true, and each is a truth value.
+fn any_true(values: &[Value]) -> Result<bool, Why> /*@ named read @*/
+/*@
+    ensures
+        read matches Ok(b) ==> lean::any_true(literals_of_values(values@)) == Some(b),
+@*/ {
+    /*@ let ghost ls = literals_of_values(values@); proof { assert(ls.take(0) =~= Seq::<lean::Literal>::empty()); } @*/
+    let mut any = false;
+    let mut at: usize = 0;
+    while at < values.len()
+    /*@
+        invariant
+            ls == literals_of_values(values@),
+            0 <= at <= values@.len(),
+            lean::any_true(ls.take(at as int)) == Some(any),
+        decreases values@.len() - at,
+    @*/
+    {
+        let value = truth(values[at])?;
+        /*@ proof { assert(ls[at as int] == literal(values@[at as int])); lemma_any_true_take(ls, at as int); } @*/
+        any = any || value;
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(ls.take(at as int) =~= ls); } @*/
+    Ok(any)
+}
+
+fn sum(values: &[Value]) -> Result<i128, Why> /*@ named read @*/
+/*@
+    ensures
+        read matches Ok(n) ==> lean::sum_of(literals_of_values(values@)) == Some(n as int),
+@*/ {
+    /*@ let ghost ls = literals_of_values(values@); proof { assert(ls.take(0) =~= Seq::<lean::Literal>::empty()); } @*/
+    let mut total: i128 = 0;
+    let mut at: usize = 0;
+    while at < values.len()
+    /*@
+        invariant
+            ls == literals_of_values(values@),
+            0 <= at <= values@.len(),
+            lean::sum_of(ls.take(at as int)) == Some(total as int),
+        decreases values@.len() - at,
+    @*/
+    {
+        let value = number(values[at])?;
+        /*@ proof { assert(ls[at as int] == literal(values@[at as int])); lemma_sum_take(ls, at as int); } @*/
+        let Some(next) = total.checked_add(value) else {
+            return Err(Why::NumberTooLarge);
+        };
+        total = next;
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(ls.take(at as int) =~= ls); } @*/
+    Ok(total)
+}
+
+fn product(values: &[Value]) -> Result<i128, Why> /*@ named read @*/
+/*@
+    ensures
+        read matches Ok(n) ==> lean::product_of(literals_of_values(values@)) == Some(n as int),
+@*/ {
+    /*@ let ghost ls = literals_of_values(values@); proof { assert(ls.take(0) =~= Seq::<lean::Literal>::empty()); } @*/
+    let mut total: i128 = 1;
+    let mut at: usize = 0;
+    while at < values.len()
+    /*@
+        invariant
+            ls == literals_of_values(values@),
+            0 <= at <= values@.len(),
+            lean::product_of(ls.take(at as int)) == Some(total as int),
+        decreases values@.len() - at,
+    @*/
+    {
+        let value = number(values[at])?;
+        /*@ proof { assert(ls[at as int] == literal(values@[at as int])); lemma_product_take(ls, at as int); } @*/
+        let Some(next) = total.checked_mul(value) else {
+            return Err(Why::NumberTooLarge);
+        };
+        total = next;
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(ls.take(at as int) =~= ls); } @*/
+    Ok(total)
+}
+
 /// The value of a term that holds only literals. Anything else fails the rule.
-fn evaluate_term(terms: &Terms, term: TermId, depth: DepthLeft) -> Result<Value, Why> {
+fn evaluate_term(terms: &Terms, term: TermId, depth: DepthLeft) -> Result<Value, Why> /*@ named worked @*/
+/*@
+    requires
+        terms.well(),
+    ensures
+        worked matches Ok(value) ==> terms.holds(term) && lean::worked_out(terms.tm(term)) == Some(literal(value)),
+    decreases
+        depth.levels(),
+@*/ {
     let (op, args) = match terms.node(term)? {
         Node::Bool(value) => return Ok(Value::Bool(*value)),
         Node::Int(value) => return Ok(Value::Int(*value)),
@@ -47,78 +311,177 @@ fn evaluate_term(terms: &Terms, term: TermId, depth: DepthLeft) -> Result<Value,
         | Node::Witness { .. } => return Err(Why::SideConditionFails),
     };
     let below = depth.deeper()?;
-    let mut values = Vec::new();
+    /*@ let ghost ts = terms.tms(args@); @*/
     // `ite` takes only the branch its condition names, as the rule's meaning does.
-    if op != Op::Ite {
-        for arg in args {
-            values.push(evaluate_term(terms, *arg, below.child())?);
+    if op == Op::Ite {
+        let [condition, then, otherwise] = args.as_slice() else {
+            return Err(Why::SideConditionFails);
+        };
+        /*@
+        proof {
+            assert(ts[0] == terms.tm(*condition));
+            assert(ts[1] == terms.tm(*then));
+            assert(ts[2] == terms.tm(*otherwise));
         }
+        @*/
+        let chosen = if truth(evaluate_term(terms, *condition, below.child())?)? {
+            then
+        } else {
+            otherwise
+        };
+        return evaluate_term(terms, *chosen, below.child());
     }
-    let overflow = Why::NumberTooLarge;
-    let sum = |values: &[Value]| -> Result<i128, Why> {
-        let mut total: i128 = 0;
-        for value in values {
-            total = total.checked_add(number(*value)?).ok_or(overflow)?;
+    let mut values: Vec<Value> = Vec::new();
+    let mut at: usize = 0;
+    while at < args.len()
+    /*@
+        invariant
+            terms.well(),
+            terms.all_held(args@),
+            ts == terms.tms(args@),
+            below.levels() < depth.levels(),
+            0 <= at <= args@.len(),
+            values@.len() == at,
+            forall|k: int| 0 <= k < at ==> lean::worked_out(ts[k]) == Some(literal(#[trigger] values@[k])),
+        decreases args@.len() - at,
+    @*/
+    {
+        /*@ proof { assert(ts[at as int] == terms.tm(args@[at as int])); } @*/
+        let value = evaluate_term(terms, args[at], below.child())?;
+        values.push(value);
+        at = at.saturating_add(1);
+    }
+    /*@
+    let ghost ls = literals_of_values(values@);
+    proof {
+        assert forall|i: int| 0 <= i < ts.len() implies lean::worked_out(#[trigger] ts[i]) == Some(ls[i]) by {
+            assert(ls[i] == literal(values@[i]));
         }
-        Ok(total)
-    };
-    let product = |values: &[Value]| -> Result<i128, Why> {
-        let mut total: i128 = 1;
-        for value in values {
-            total = total.checked_mul(number(*value)?).ok_or(overflow)?;
-        }
-        Ok(total)
-    };
-    Ok(match (op, args.as_slice(), values.as_slice()) {
-        (Op::Not, _, [value]) => Value::Bool(!truth(*value)?),
-        (Op::And, _, values) => {
-            let mut all = true;
-            for value in values {
-                all &= truth(*value)?;
-            }
-            Value::Bool(all)
-        }
-        (Op::Or, _, values) => {
-            let mut any = false;
-            for value in values {
-                any |= truth(*value)?;
-            }
-            Value::Bool(any)
-        }
-        (Op::Implies, _, [left, right]) => Value::Bool(!truth(*left)? || truth(*right)?),
-        (Op::Xor, _, [left, right]) => Value::Bool(truth(*left)? != truth(*right)?),
-        (Op::Eq, _, [left, right]) => Value::Bool(left == right),
-        (Op::Ite, [condition, then, otherwise], _) => {
-            let chosen = if truth(evaluate_term(terms, *condition, below.child())?)? {
-                then
-            } else {
-                otherwise
+        lemma_worked_out_list(ts, ls);
+        assert(terms.tm(term) == Tm::App(Head::Op(op), ts));
+    }
+    @*/
+    let result = match op {
+        Op::Not => {
+            let [value] = values.as_slice() else {
+                return Err(Why::SideConditionFails);
             };
-            evaluate_term(terms, *chosen, below.child())?
+            /*@ proof { assert(ls[0] == literal(*value)); } @*/
+            Value::Bool(!truth(*value)?)
         }
-        (Op::Add, _, values) => Value::Int(sum(values)?),
-        (Op::Mul, _, values) => Value::Int(product(values)?),
-        (Op::Neg, _, [value]) => Value::Int(number(*value)?.checked_neg().ok_or(overflow)?),
-        (Op::Sub, _, [left, right]) => Value::Int(number(*left)?.checked_sub(number(*right)?).ok_or(overflow)?),
-        (Op::Lt, _, [left, right]) => Value::Bool(number(*left)? < number(*right)?),
-        (Op::Le, _, [left, right]) => Value::Bool(number(*left)? <= number(*right)?),
-        (Op::Gt, _, [left, right]) => Value::Bool(number(*left)? > number(*right)?),
-        (Op::Ge, _, [left, right]) => Value::Bool(number(*left)? >= number(*right)?),
-        _ => return Err(Why::SideConditionFails),
-    })
+        Op::And => Value::Bool(all_true(values.as_slice())?),
+        Op::Or => Value::Bool(any_true(values.as_slice())?),
+        Op::Implies => {
+            let [left, right] = values.as_slice() else {
+                return Err(Why::SideConditionFails);
+            };
+            /*@ proof { assert(ls[0] == literal(*left)); assert(ls[1] == literal(*right)); } @*/
+            let left = truth(*left)?;
+            let right = truth(*right)?;
+            Value::Bool(!left || right)
+        }
+        Op::Xor => {
+            let [left, right] = values.as_slice() else {
+                return Err(Why::SideConditionFails);
+            };
+            /*@ proof { assert(ls[0] == literal(*left)); assert(ls[1] == literal(*right)); } @*/
+            Value::Bool(truth(*left)? != truth(*right)?)
+        }
+        Op::Eq => {
+            let [left, right] = values.as_slice() else {
+                return Err(Why::SideConditionFails);
+            };
+            /*@ proof { assert(ls[0] == literal(*left)); assert(ls[1] == literal(*right)); } @*/
+            Value::Bool(*left == *right)
+        }
+        Op::Add => Value::Int(sum(values.as_slice())?),
+        Op::Mul => Value::Int(product(values.as_slice())?),
+        Op::Neg => {
+            let [value] = values.as_slice() else {
+                return Err(Why::SideConditionFails);
+            };
+            /*@ proof { assert(ls[0] == literal(*value)); } @*/
+            let Some(negative) = 0_i128.checked_sub(number(*value)?) else {
+                return Err(Why::NumberTooLarge);
+            };
+            Value::Int(negative)
+        }
+        Op::Sub => {
+            let [left, right] = values.as_slice() else {
+                return Err(Why::SideConditionFails);
+            };
+            /*@ proof { assert(ls[0] == literal(*left)); assert(ls[1] == literal(*right)); } @*/
+            let Some(difference) = number(*left)?.checked_sub(number(*right)?) else {
+                return Err(Why::NumberTooLarge);
+            };
+            Value::Int(difference)
+        }
+        Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+            let [left, right] = values.as_slice() else {
+                return Err(Why::SideConditionFails);
+            };
+            /*@ proof { assert(ls[0] == literal(*left)); assert(ls[1] == literal(*right)); } @*/
+            let left = number(*left)?;
+            let right = number(*right)?;
+            Value::Bool(match op {
+                Op::Lt => left < right,
+                Op::Le => left <= right,
+                Op::Gt => left > right,
+                Op::Ge => left >= right,
+                Op::Not
+                | Op::And
+                | Op::Or
+                | Op::Implies
+                | Op::Xor
+                | Op::Eq
+                | Op::Distinct
+                | Op::Ite
+                | Op::Add
+                | Op::Sub
+                | Op::Neg
+                | Op::Mul
+                | Op::Select
+                | Op::Store => return Err(Why::SideConditionFails),
+            })
+        }
+        Op::Distinct | Op::Ite | Op::Select | Op::Store => return Err(Why::SideConditionFails),
+    };
+    /*@
+    proof {
+        assert(lean::literals_applied(Head::Op(op), ls) == Some(literal(result)));
+        assert(lean::worked_out(terms.tm(term)) == lean::literals_applied(Head::Op(op), ls));
+    }
+    @*/
+    Ok(result)
 }
 
 /// `evaluate`: (= t v), where t evaluates to the literal v.
-pub fn evaluate(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> {
+pub fn evaluate(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        args_held(*old(terms), args@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::evaluate(arg_trees(*old(terms), args@))),
+@*/ {
     let [Arg::Term(term)] = args else {
         return Err(Why::ArgumentsDoNotFit);
     };
-    let value = match evaluate_term(terms, *term, DepthLeft::of(RECURSION))? {
+    /*@
+    proof {
+        assert(args@[0] == Arg::Term(*term));
+        assert(arg_trees(*terms, args@)[0] == terms.tm(*term));
+        assert(terms.holds(*term));
+    }
+    @*/
+    let value = match evaluate_term(terms, *term, terms.depth())? {
         Value::Bool(value) => terms.truth(value),
         Value::Int(value) => terms.int(value),
     };
     Ok(terms.equals(*term, value)?)
 }
+
+/*@ } @*/
 
 /// A sum of monomials: each is its atoms, sorted, with a coefficient that is not zero.
 type Polynomial = BTreeMap<Vec<TermId>, i128>;
@@ -231,35 +594,380 @@ pub fn arith_poly_norm(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> {
     Ok(*equality)
 }
 
+/*@ verus! { @*/
+
+/*@
+/// A bound that stands where one more of a chain of bounds stands.
+proof fn lemma_bounds_unfold(ps: Seq<Tm>, n: int)
+    requires
+        0 <= n < ps.len(),
+    ensures
+        ps.skip(n)[0] == ps[n],
+        ps.skip(n).drop_first() == ps.skip(n + 1),
+{
+    assert(ps.skip(n).drop_first() =~= ps.skip(n + 1));
+}
+@*/
+
+/// `arith_sum_ub`: premises added side by side.
+pub fn arith_sum_ub(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        old(terms).all_held(premises@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::arith_sum_ub(old(terms).tms(premises@))),
+@*/ {
+    /*@
+    let ghost before = *terms;
+    let ghost ps = before.tms(premises@);
+    proof { assert(ps.skip(0) =~= ps); }
+    @*/
+    let mut lefts: Vec<TermId> = Vec::new();
+    let mut rights: Vec<TermId> = Vec::new();
+    let mut strict = false;
+    let mut at: usize = 0;
+    while at < premises.len()
+    /*@
+        invariant
+            terms.well(),
+            *terms == before,
+            before == *old(terms),
+            before.all_held(premises@),
+            ps == before.tms(premises@),
+            0 <= at <= premises@.len(),
+            before.all_held(lefts@),
+            before.all_held(rights@),
+            match lean::sum_of_bounds(ps.skip(at as int)) {
+                Some((s, ls, rs)) => lean::sum_of_bounds(ps) == Some((strict || s, before.tms(lefts@) + ls, before.tms(rights@) + rs)),
+                None => lean::sum_of_bounds(ps) is None,
+            },
+        decreases premises@.len() - at,
+    @*/
+    {
+        /*@ let ghost n = at as int; proof { assert(ps[n] == before.tm(premises@[n])); lemma_bounds_unfold(ps, n); } @*/
+        let Node::Op { op, args } = terms.node(premises[at])? else {
+            return Err(Why::PremisesDoNotFit);
+        };
+        let [left, right] = args.as_slice() else {
+            return Err(Why::PremisesDoNotFit);
+        };
+        /*@
+        let ghost (was_lefts, was_rights, was_strict) = (lefts@, rights@, strict);
+        proof {
+            assert(before.tms(args@)[0] == before.tm(*left));
+            assert(before.tms(args@)[1] == before.tm(*right));
+            assert(args@[0] == *left);
+            assert(args@[1] == *right);
+        }
+        @*/
+        if *op == Op::Lt {
+            strict = true;
+        } else if !(*op == Op::Le || *op == Op::Eq) {
+            return Err(Why::PremisesDoNotFit);
+        }
+        if terms.sort_of(*left)? != INT {
+            return Err(Why::PremisesDoNotFit);
+        }
+        lefts.push(*left);
+        rights.push(*right);
+        at = at.saturating_add(1);
+        /*@
+        proof {
+            let (a, b) = (before.tm(*left), before.tm(*right));
+            assert(ps[n]->App_1 == before.tms(args@));
+            assert(before.tms(lefts@) =~= before.tms(was_lefts).push(a));
+            assert(before.tms(rights@) =~= before.tms(was_rights).push(b));
+            assert forall|i: int| 0 <= i < lefts@.len() implies before.holds(#[trigger] lefts@[i]) by {
+                if i < was_lefts.len() {
+                    assert(lefts@[i] == was_lefts[i]);
+                }
+            }
+            assert forall|i: int| 0 <= i < rights@.len() implies before.holds(#[trigger] rights@[i]) by {
+                if i < was_rights.len() {
+                    assert(rights@[i] == was_rights[i]);
+                }
+            }
+            if lean::sum_of_bounds(ps.skip(n + 1)) is Some {
+                let (s, ls, rs) = lean::sum_of_bounds(ps.skip(n + 1))->0;
+                assert(before.tms(was_lefts) + (seq![a] + ls) =~= before.tms(lefts@) + ls);
+                assert(before.tms(was_rights) + (seq![b] + rs) =~= before.tms(rights@) + rs);
+            }
+        }
+        @*/
+    }
+    /*@
+    proof {
+        assert(ps.skip(at as int) =~= Seq::<Tm>::empty());
+        assert(before.tms(lefts@) + Seq::<Tm>::empty() =~= before.tms(lefts@));
+        assert(before.tms(rights@) + Seq::<Tm>::empty() =~= before.tms(rights@));
+    }
+    @*/
+    /*@ let ghost (left_list, right_list) = (lefts@, rights@); @*/
+    let left = terms.op(Op::Add, lefts)?;
+    /*@ let ghost after_left = *terms; proof { before.lemma_tms_kept(&after_left, right_list); } @*/
+    let right = terms.op(Op::Add, rights)?;
+    let relation = if strict { Op::Lt } else { Op::Le };
+    let parts = Terms::list_of(&[left, right]);
+    /*@
+    proof {
+        assert(terms.tms(parts@) =~= seq![terms.tm(left), terms.tm(right)]);
+        assert(parts@[0] == left);
+        assert(parts@[1] == right);
+        assert(terms.tm(left) == after_left.tm(left));
+        assert(terms.tm(left) == lean::tm_add(before.tms(left_list)));
+        assert(terms.tm(right) == lean::tm_add(before.tms(right_list)));
+    }
+    @*/
+    Ok(terms.op(relation, parts)?)
+}
+
+/// `arith_mult_pos` and `arith_mult_neg`: an integer relation, both sides multiplied by `m`.
+pub fn arith_multiply(terms: &mut Terms, args: &[Arg], positive: bool) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        args_held(*old(terms), args@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::arith_mult(positive, arg_trees(*old(terms), args@))),
+@*/ {
+    let [Arg::Term(scale), Arg::Term(relation)] = args else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    let ghost before = *terms;
+    proof {
+        assert(args@[0] == Arg::Term(*scale));
+        assert(args@[1] == Arg::Term(*relation));
+        assert(arg_trees(before, args@)[0] == before.tm(*scale));
+        assert(arg_trees(before, args@)[1] == before.tm(*relation));
+        assert(before.holds(*scale));
+    }
+    @*/
+    let Node::Op { op, args: sides } = terms.node(*relation)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let op = *op;
+    let [left, right] = sides.as_slice() else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let (left, right) = (*left, *right);
+    /*@
+    proof {
+        assert(before.tms(sides@)[0] == before.tm(left));
+        assert(before.tms(sides@)[1] == before.tm(right));
+        assert(sides@[0] == left);
+        assert(sides@[1] == right);
+    }
+    @*/
+    let turned = match op {
+        Op::Eq => Op::Eq,
+        Op::Lt => {
+            if positive {
+                Op::Lt
+            } else {
+                Op::Gt
+            }
+        }
+        Op::Le => {
+            if positive {
+                Op::Le
+            } else {
+                Op::Ge
+            }
+        }
+        Op::Gt => {
+            if positive {
+                Op::Gt
+            } else {
+                Op::Lt
+            }
+        }
+        Op::Ge => {
+            if positive {
+                Op::Ge
+            } else {
+                Op::Le
+            }
+        }
+        Op::Not
+        | Op::And
+        | Op::Or
+        | Op::Implies
+        | Op::Xor
+        | Op::Distinct
+        | Op::Ite
+        | Op::Add
+        | Op::Sub
+        | Op::Neg
+        | Op::Mul
+        | Op::Select
+        | Op::Store => return Err(Why::ArgumentsDoNotFit),
+    };
+    if terms.sort_of(left)? != INT {
+        return Err(Why::ArgumentsDoNotFit);
+    }
+    let zero = terms.int(0);
+    let sign = if positive { Op::Gt } else { Op::Lt };
+    let sign_parts = Terms::list_of(&[*scale, zero]);
+    /*@ proof { assert(terms.tms(sign_parts@) =~= seq![before.tm(*scale), Tm::Int(0)]); assert(sign_parts@[0] == *scale); assert(sign_parts@[1] == zero); } @*/
+    let sign = terms.op(sign, sign_parts)?;
+    let condition_parts = Terms::list_of(&[sign, *relation]);
+    /*@ proof { assert(terms.tms(condition_parts@) =~= seq![terms.tm(sign), before.tm(*relation)]); assert(condition_parts@[0] == sign); assert(condition_parts@[1] == *relation); } @*/
+    let condition = terms.op(Op::And, condition_parts)?;
+    let left_parts = Terms::list_of(&[*scale, left]);
+    /*@ proof { assert(terms.tms(left_parts@) =~= seq![before.tm(*scale), before.tm(left)]); assert(left_parts@[0] == *scale); assert(left_parts@[1] == left); } @*/
+    let left = terms.op(Op::Mul, left_parts)?;
+    let right_parts = Terms::list_of(&[*scale, right]);
+    /*@ proof { assert(terms.tms(right_parts@) =~= seq![before.tm(*scale), before.tm(right)]); assert(right_parts@[0] == *scale); assert(right_parts@[1] == right); } @*/
+    let right = terms.op(Op::Mul, right_parts)?;
+    let result_parts = Terms::list_of(&[left, right]);
+    /*@ proof { assert(terms.tms(result_parts@) =~= seq![terms.tm(left), terms.tm(right)]); assert(result_parts@[0] == left); assert(result_parts@[1] == right); } @*/
+    let result = terms.op(turned, result_parts)?;
+    let whole = Terms::list_of(&[condition, result]);
+    /*@ proof { assert(terms.tms(whole@) =~= seq![terms.tm(condition), terms.tm(result)]); assert(whole@[0] == condition); assert(whole@[1] == result); } @*/
+    Ok(terms.op(Op::Implies, whole)?)
+}
+
+/// `int_tight_ub` and `int_tight_lb`: over integers, `(< s c)` is `(<= s (c - 1))`, and `(> s c)` is
+/// `(>= s (c + 1))`.
+pub fn int_tighten(terms: &mut Terms, premises: &[TermId], upper: bool) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        old(terms).all_held(premises@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::int_tight(upper, old(terms).tms(premises@))),
+@*/ {
+    let [premise] = premises else {
+        return Err(Why::PremisesDoNotFit);
+    };
+    /*@
+    let ghost before = *terms;
+    proof {
+        assert(before.holds(premises@[0]));
+        assert(before.tms(premises@)[0] == before.tm(*premise));
+    }
+    @*/
+    let from = if upper { Op::Lt } else { Op::Gt };
+    let Some(sides) = terms.op_args(*premise, from)? else {
+        return Err(Why::PremisesDoNotFit);
+    };
+    let [left, right] = sides else {
+        return Err(Why::PremisesDoNotFit);
+    };
+    let (left, right) = (*left, *right);
+    /*@
+    proof {
+        assert(before.tms(sides@)[0] == before.tm(left));
+        assert(before.tms(sides@)[1] == before.tm(right));
+        assert(sides@[0] == left);
+        assert(sides@[1] == right);
+    }
+    @*/
+    let Node::Int(bound) = terms.node(right)? else {
+        return Err(Why::PremisesDoNotFit);
+    };
+    let tightened = if upper {
+        bound.checked_sub(1)
+    } else {
+        bound.checked_add(1)
+    };
+    let Some(tightened) = tightened else {
+        return Err(Why::NumberTooLarge);
+    };
+    let bound = terms.int(tightened);
+    let relation = if upper { Op::Le } else { Op::Ge };
+    let parts = Terms::list_of(&[left, bound]);
+    /*@ proof { assert(terms.tms(parts@) =~= seq![before.tm(left), Tm::Int(tightened as int)]); assert(parts@[0] == left); assert(parts@[1] == bound); } @*/
+    Ok(terms.op(relation, parts)?)
+}
+
 /// A non-zero literal, and the difference it scales, read from `(* c (- x y))`.
-fn scaled_difference(terms: &Terms, term: TermId) -> Result<(i128, TermId, TermId), Why> {
-    let args = terms.op_args(term, Op::Mul)?.ok_or(Why::PremisesDoNotFit)?;
+fn scaled_difference(terms: &Terms, term: TermId) -> Result<(i128, TermId, TermId), Why> /*@ named read @*/
+/*@
+    requires
+        terms.well(),
+    ensures
+        read matches Ok((scale, left, right)) ==> {
+            &&& terms.holds(term)
+            &&& terms.holds(left)
+            &&& terms.holds(right)
+            &&& lean::scaled_difference(terms.tm(term)) == Some((scale as int, terms.tm(left), terms.tm(right)))
+            &&& exists|difference: TermId| #[trigger] terms.holds(difference) && terms.tm(difference) == Tm::App(Head::Op(Op::Sub), seq![terms.tm(left), terms.tm(right)])
+        },
+@*/ {
+    let Some(args) = terms.op_args(term, Op::Mul)? else {
+        return Err(Why::PremisesDoNotFit);
+    };
+    /*@ let ghost ts = terms.tms(args@); @*/
     let (scale, difference) = match args {
-        [scale, difference] => (*scale, *difference),
-        [scale, difference, one] if matches!(terms.node(*one)?, Node::Int(1)) => (*scale, *difference),
+        [scale, difference] => {
+            /*@ proof { assert(args@[0] == *scale); assert(args@[1] == *difference); } @*/
+            (*scale, *difference)
+        }
+        [scale, difference, one] => {
+            /*@ proof { assert(args@[0] == *scale); assert(args@[1] == *difference); assert(args@[2] == *one); assert(ts[2] == terms.tm(*one)); assert(terms.holds(*one)); } @*/
+            if !matches!(terms.node(*one)?, Node::Int(1)) {
+                return Err(Why::PremisesDoNotFit);
+            }
+            (*scale, *difference)
+        }
         _ => return Err(Why::PremisesDoNotFit),
     };
+    /*@ proof { assert(ts[0] == terms.tm(scale)); assert(ts[1] == terms.tm(difference)); assert(terms.holds(scale)); assert(terms.holds(difference)); } @*/
     let Node::Int(scale) = terms.node(scale)? else {
         return Err(Why::PremisesDoNotFit);
     };
     if *scale == 0 {
         return Err(Why::SideConditionFails);
     }
-    match terms.op_args(difference, Op::Sub)? {
-        Some([left, right]) => Ok((*scale, *left, *right)),
-        _ => Err(Why::PremisesDoNotFit),
+    let Some(sides) = terms.op_args(difference, Op::Sub)? else {
+        return Err(Why::PremisesDoNotFit);
+    };
+    let [left, right] = sides else {
+        return Err(Why::PremisesDoNotFit);
+    };
+    /*@
+    proof {
+        assert(sides@[0] == *left);
+        assert(sides@[1] == *right);
+        assert(terms.tms(sides@) =~= seq![terms.tm(*left), terms.tm(*right)]);
+        assert(terms.holds(*left));
+        assert(terms.holds(*right));
     }
+    @*/
+    Ok((*scale, *left, *right))
 }
 
 /// `arith_poly_norm_rel`: a relation between two differences, one a scale of the other.
-pub fn arith_poly_norm_rel(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result<TermId, Why> {
+pub fn arith_poly_norm_rel(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        may_run(*old(terms), premises@, args@),
+    ensures
+        gives(*old(terms), *final(terms), made,
+            lean::arith_poly_norm_rel(old(terms).sig(), old(terms).tms(premises@), arg_trees(*old(terms), args@))),
+@*/ {
     let ([premise], [Arg::Term(equality)]) = (premises, args) else {
         return Err(Why::PremisesDoNotFit);
     };
-    let (scaled_left, scaled_right) = terms.eq_sides(*premise)?.ok_or(Why::PremisesDoNotFit)?;
+    /*@
+    proof {
+        assert(terms.holds(premises@[0]));
+        assert(terms.tms(premises@)[0] == terms.tm(*premise));
+        assert(args@[0] == Arg::Term(*equality));
+        assert(arg_trees(*terms, args@)[0] == terms.tm(*equality));
+    }
+    @*/
+    let Some((scaled_left, scaled_right)) = terms.eq_sides(*premise)? else {
+        return Err(Why::PremisesDoNotFit);
+    };
     let (left_scale, x1, x2) = scaled_difference(terms, scaled_left)?;
     let (right_scale, y1, y2) = scaled_difference(terms, scaled_right)?;
-    let (left, right) = terms.eq_sides(*equality)?.ok_or(Why::ArgumentsDoNotFit)?;
+    let Some((left, right)) = terms.eq_sides(*equality)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
     let (
         Node::Op { op, args: left_args },
         Node::Op {
@@ -274,100 +982,54 @@ pub fn arith_poly_norm_rel(terms: &mut Terms, premises: &[TermId], args: &[Arg])
     if !needs_one_sign && *op != Op::Eq {
         return Err(Why::ArgumentsDoNotFit);
     }
-    if op != same || (needs_one_sign && left_scale.signum() != right_scale.signum()) {
+    if op != same || (needs_one_sign && (left_scale > 0) != (right_scale > 0)) {
         return Err(Why::SideConditionFails);
     }
-    if left_args.as_slice() != [x1, x2] || right_args.as_slice() != [y1, y2] {
+    let ([x1_read, x2_read], [y1_read, y2_read]) = (left_args.as_slice(), right_args.as_slice()) else {
+        return Err(Why::SideConditionFails);
+    };
+    if *x1_read != x1 || *x2_read != x2 || *y1_read != y1 || *y2_read != y2 {
         return Err(Why::SideConditionFails);
     }
+    /*@
+    proof {
+        assert(left_args@[0] == x1);
+        assert(left_args@[1] == x2);
+        assert(right_args@[0] == y1);
+        assert(right_args@[1] == y2);
+        assert(terms.tms(left_args@) =~= seq![terms.tm(x1), terms.tm(x2)]);
+        assert(terms.tms(right_args@) =~= seq![terms.tm(y1), terms.tm(y2)]);
+        lemma_difference_of_ints(*terms, x1, x2);
+        lemma_difference_of_ints(*terms, y1, y2);
+    }
+    @*/
     Ok(*equality)
 }
 
-/// `arith_sum_ub`: premises added side by side.
-pub fn arith_sum_ub(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Why> {
-    let mut lefts = Vec::new();
-    let mut rights = Vec::new();
-    let mut strict = false;
-    for premise in premises {
-        let Node::Op { op, args } = terms.node(*premise)? else {
-            return Err(Why::PremisesDoNotFit);
-        };
-        let [left, right] = args.as_slice() else {
-            return Err(Why::PremisesDoNotFit);
-        };
-        if *op == Op::Lt {
-            strict = true;
-        } else if !matches!(op, Op::Le | Op::Eq) {
-            return Err(Why::PremisesDoNotFit);
-        }
-        if terms.sort_of(*left)? != INT {
-            return Err(Why::PremisesDoNotFit);
-        }
-        lefts.push(*left);
-        rights.push(*right);
-    }
-    let left = terms.op(Op::Add, lefts)?;
-    let right = terms.op(Op::Add, rights)?;
-    let relation = if strict { Op::Lt } else { Op::Le };
-    Ok(terms.op(relation, alloc::vec![left, right])?)
+/*@
+/// The sides of a held difference are integers.
+proof fn lemma_difference_of_ints(terms: Terms, left: TermId, right: TermId)
+    requires
+        terms.well(),
+        exists|difference: TermId| #[trigger] terms.holds(difference) && terms.tm(difference) == Tm::App(Head::Op(Op::Sub), seq![terms.tm(left), terms.tm(right)]),
+    ensures
+        sort_of(terms.sig(), terms.tm(left)) == Some(temper_step::terms::INT),
+        sort_of(terms.sig(), terms.tm(right)) == Some(temper_step::terms::INT),
+{
+    let difference = choose|difference: TermId| #[trigger] terms.holds(difference) && terms.tm(difference) == Tm::App(Head::Op(Op::Sub), seq![terms.tm(left), terms.tm(right)]);
+    terms.lemma_held_sorted(difference);
+    let ts = seq![terms.tm(left), terms.tm(right)];
+    temper_step::terms::lemma_parts_sorted(terms.sig(), Head::Op(Op::Sub), ts);
+    assert(ts[0] == terms.tm(left));
+    assert(ts[1] == terms.tm(right));
+    let tys = temper_step::terms::sorts_of(terms.sig(), ts)->0;
+    assert(tys =~= seq![temper_step::terms::INT, temper_step::terms::INT]);
+    assert(tys[0] == temper_step::terms::INT);
+    assert(tys[1] == temper_step::terms::INT);
 }
+@*/
 
-/// `arith_mult_pos` and `arith_mult_neg`: an integer relation, both sides multiplied by `m`.
-pub fn arith_multiply(terms: &mut Terms, args: &[Arg], positive: bool) -> Result<TermId, Why> {
-    let [Arg::Term(scale), Arg::Term(relation)] = args else {
-        return Err(Why::ArgumentsDoNotFit);
-    };
-    let Node::Op { op, args: sides } = terms.node(*relation)?.clone() else {
-        return Err(Why::ArgumentsDoNotFit);
-    };
-    let [left, right] = sides.as_slice() else {
-        return Err(Why::ArgumentsDoNotFit);
-    };
-    let turned = match (op, positive) {
-        (Op::Eq | Op::Lt | Op::Le | Op::Gt | Op::Ge, true) => op,
-        (Op::Eq, false) => Op::Eq,
-        (Op::Lt, false) => Op::Gt,
-        (Op::Le, false) => Op::Ge,
-        (Op::Gt, false) => Op::Lt,
-        (Op::Ge, false) => Op::Le,
-        _ => return Err(Why::ArgumentsDoNotFit),
-    };
-    if terms.sort_of(*left)? != INT {
-        return Err(Why::ArgumentsDoNotFit);
-    }
-    let zero = terms.int(0);
-    let sign = if positive { Op::Gt } else { Op::Lt };
-    let sign = terms.op(sign, alloc::vec![*scale, zero])?;
-    let condition = terms.op(Op::And, alloc::vec![sign, *relation])?;
-    let left = terms.op(Op::Mul, alloc::vec![*scale, *left])?;
-    let right = terms.op(Op::Mul, alloc::vec![*scale, *right])?;
-    let result = terms.op(turned, alloc::vec![left, right])?;
-    Ok(terms.op(Op::Implies, alloc::vec![condition, result])?)
-}
-
-/// `int_tight_ub` and `int_tight_lb`: over integers, `(< s c)` is `(<= s (c - 1))`, and `(> s c)` is
-/// `(>= s (c + 1))`.
-pub fn int_tighten(terms: &mut Terms, premises: &[TermId], upper: bool) -> Result<TermId, Why> {
-    let [premise] = premises else {
-        return Err(Why::PremisesDoNotFit);
-    };
-    let from = if upper { Op::Lt } else { Op::Gt };
-    let Some([left, right]) = terms.op_args(*premise, from)? else {
-        return Err(Why::PremisesDoNotFit);
-    };
-    let (left, right) = (*left, *right);
-    let Node::Int(bound) = terms.node(right)? else {
-        return Err(Why::PremisesDoNotFit);
-    };
-    let tightened = if upper {
-        bound.checked_sub(1)
-    } else {
-        bound.checked_add(1)
-    };
-    let bound = terms.int(tightened.ok_or(Why::NumberTooLarge)?);
-    let relation = if upper { Op::Le } else { Op::Ge };
-    Ok(terms.op(relation, alloc::vec![left, bound])?)
-}
+/*@ } @*/
 
 /*@ verus! { @*/
 

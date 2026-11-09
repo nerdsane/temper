@@ -1106,6 +1106,330 @@ pub open spec fn dt_cons_eq_clash(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
 pub open spec fn lemma_conclusion(refuted: Seq<Tm>) -> Tm {
     tm_not(and_of(refuted))
 }
+
+// ---- Checker/Rules/Evaluate.lean: `evaluate` ----
+
+/// Lean's `Literal`.
+pub ghost enum Literal {
+    Bool(bool),
+    Int(int),
+}
+
+/// Lean's `Literal.toTerm`.
+pub open spec fn literal_term(l: Literal) -> Tm {
+    match l {
+        Literal::Bool(b) => Tm::Bool(b),
+        Literal::Int(n) => Tm::Int(n),
+    }
+}
+
+/// Lean's `ls.mapM Literal.asBool?`, and then `bs.all id`.
+pub open spec fn all_true(ls: Seq<Literal>) -> Option<bool>
+    decreases ls.len(),
+{
+    if ls.len() == 0 {
+        Some(true)
+    } else {
+        match (ls[0], all_true(ls.drop_first())) {
+            (Literal::Bool(b), Some(rest)) => Some(b && rest),
+            _ => None,
+        }
+    }
+}
+
+/// Lean's `ls.mapM Literal.asBool?`, and then `bs.any id`.
+pub open spec fn any_true(ls: Seq<Literal>) -> Option<bool>
+    decreases ls.len(),
+{
+    if ls.len() == 0 {
+        Some(false)
+    } else {
+        match (ls[0], any_true(ls.drop_first())) {
+            (Literal::Bool(b), Some(rest)) => Some(b || rest),
+            _ => None,
+        }
+    }
+}
+
+/// Lean's `ls.mapM Literal.asInt?`, and then `ns.foldr (· + ·) 0`.
+pub open spec fn sum_of(ls: Seq<Literal>) -> Option<int>
+    decreases ls.len(),
+{
+    if ls.len() == 0 {
+        Some(0)
+    } else {
+        match (ls[0], sum_of(ls.drop_first())) {
+            (Literal::Int(n), Some(rest)) => Some(n + rest),
+            _ => None,
+        }
+    }
+}
+
+/// Lean's `ls.mapM Literal.asInt?`, and then `ns.foldr (· * ·) 1`.
+pub open spec fn product_of(ls: Seq<Literal>) -> Option<int>
+    decreases ls.len(),
+{
+    if ls.len() == 0 {
+        Some(1)
+    } else {
+        match (ls[0], product_of(ls.drop_first())) {
+            (Literal::Int(n), Some(rest)) => Some(n * rest),
+            _ => None,
+        }
+    }
+}
+
+/// Lean's `literalsApplied`.
+pub open spec fn literals_applied(head: Head, ls: Seq<Literal>) -> Option<Literal> {
+    match head {
+        Head::Op(op) => match op {
+            Op::Not => if ls.len() == 1 && ls[0] is Bool { Some(Literal::Bool(!ls[0]->Bool_0)) } else { None },
+            Op::And => match all_true(ls) { Some(b) => Some(Literal::Bool(b)), None => None },
+            Op::Or => match any_true(ls) { Some(b) => Some(Literal::Bool(b)), None => None },
+            Op::Implies => if ls.len() == 2 && ls[0] is Bool && ls[1] is Bool {
+                Some(Literal::Bool(!ls[0]->Bool_0 || ls[1]->Bool_0))
+            } else {
+                None
+            },
+            Op::Xor => if ls.len() == 2 && ls[0] is Bool && ls[1] is Bool {
+                Some(Literal::Bool(ls[0]->Bool_0 != ls[1]->Bool_0))
+            } else {
+                None
+            },
+            Op::Eq => if ls.len() == 2 { Some(Literal::Bool(ls[0] == ls[1])) } else { None },
+            Op::Add => match sum_of(ls) { Some(n) => Some(Literal::Int(n)), None => None },
+            Op::Mul => match product_of(ls) { Some(n) => Some(Literal::Int(n)), None => None },
+            Op::Neg => if ls.len() == 1 && ls[0] is Int { Some(Literal::Int(-ls[0]->Int_0)) } else { None },
+            Op::Sub => if ls.len() == 2 && ls[0] is Int && ls[1] is Int {
+                Some(Literal::Int(ls[0]->Int_0 - ls[1]->Int_0))
+            } else {
+                None
+            },
+            Op::Lt => if ls.len() == 2 && ls[0] is Int && ls[1] is Int {
+                Some(Literal::Bool(ls[0]->Int_0 < ls[1]->Int_0))
+            } else {
+                None
+            },
+            Op::Le => if ls.len() == 2 && ls[0] is Int && ls[1] is Int {
+                Some(Literal::Bool(ls[0]->Int_0 <= ls[1]->Int_0))
+            } else {
+                None
+            },
+            Op::Gt => if ls.len() == 2 && ls[0] is Int && ls[1] is Int {
+                Some(Literal::Bool(ls[0]->Int_0 > ls[1]->Int_0))
+            } else {
+                None
+            },
+            Op::Ge => if ls.len() == 2 && ls[0] is Int && ls[1] is Int {
+                Some(Literal::Bool(ls[0]->Int_0 >= ls[1]->Int_0))
+            } else {
+                None
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Lean's `workedOut`, with `workedOutIte` and `workedOutBranch`.
+pub open spec fn worked_out(t: Tm) -> Option<Literal>
+    decreases t,
+{
+    match t {
+        Tm::Bool(b) => Some(Literal::Bool(b)),
+        Tm::Int(n) => Some(Literal::Int(n)),
+        Tm::App(Head::Op(Op::Ite), args) => {
+            if args.len() == 3 {
+                match worked_out(args[0]) {
+                    Some(Literal::Bool(pick)) => if pick { worked_out(args[1]) } else { worked_out(args[2]) },
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        }
+        Tm::App(head, args) => match worked_out_list(args) {
+            Some(ls) => literals_applied(head, ls),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+/// Lean's `workedOutList`.
+pub open spec fn worked_out_list(ts: Seq<Tm>) -> Option<Seq<Literal>>
+    decreases ts,
+{
+    if ts.len() == 0 {
+        Some(seq![])
+    } else {
+        match (worked_out(ts[0]), worked_out_list(ts.drop_first())) {
+            (Some(l), Some(ls)) => Some(seq![l] + ls),
+            _ => None,
+        }
+    }
+}
+
+/// Lean's `evaluate`.
+pub open spec fn evaluate(args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 {
+        match worked_out(args[0]) {
+            Some(l) => Some(tm_eq(args[0], literal_term(l))),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+// ---- Checker/Rules/Arithmetic.lean: what is not a normal form ----
+
+/// `t` is an application of this operator to two terms.
+pub open spec fn is_binary(t: Tm, op: Op) -> bool {
+    is_op(t, op) && t->App_1.len() == 2
+}
+
+/// Lean's `sumOfBounds`.
+pub open spec fn sum_of_bounds(ps: Seq<Tm>) -> Option<(bool, Seq<Tm>, Seq<Tm>)>
+    decreases ps.len(),
+{
+    if ps.len() == 0 {
+        Some((false, seq![], seq![]))
+    } else {
+        match sum_of_bounds(ps.drop_first()) {
+            Some((strict, lefts, rights)) => {
+                let (a, b) = (ps[0]->App_1[0], ps[0]->App_1[1]);
+                if is_binary(ps[0], Op::Lt) {
+                    Some((true, seq![a] + lefts, seq![b] + rights))
+                } else if is_binary(ps[0], Op::Le) || is_binary(ps[0], Op::Eq) {
+                    Some((strict, seq![a] + lefts, seq![b] + rights))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    }
+}
+
+/// `(+ ts)`.
+pub open spec fn tm_add(ts: Seq<Tm>) -> Tm {
+    Tm::App(Head::Op(Op::Add), ts)
+}
+
+/// `(* ts)`.
+pub open spec fn tm_mul(ts: Seq<Tm>) -> Tm {
+    Tm::App(Head::Op(Op::Mul), ts)
+}
+
+/// Lean's `arithSumUb`.
+pub open spec fn arith_sum_ub(ps: Seq<Tm>) -> Option<Tm> {
+    match sum_of_bounds(ps) {
+        Some((strict, lefts, rights)) => Some(Tm::App(
+            Head::Op(if strict { Op::Lt } else { Op::Le }),
+            seq![tm_add(lefts), tm_add(rights)],
+        )),
+        None => None,
+    }
+}
+
+/// Which relation `op` becomes when both sides are multiplied by a number of this sign.
+pub open spec fn turned(op: Op, pos: bool) -> Option<Op> {
+    match op {
+        Op::Eq => Some(Op::Eq),
+        Op::Lt => Some(if pos { Op::Lt } else { Op::Gt }),
+        Op::Le => Some(if pos { Op::Le } else { Op::Ge }),
+        Op::Gt => Some(if pos { Op::Gt } else { Op::Lt }),
+        Op::Ge => Some(if pos { Op::Ge } else { Op::Le }),
+        _ => None,
+    }
+}
+
+/// Lean's `scaledRelation`.
+pub open spec fn scaled_relation(pos: bool, k: Tm, t: Tm) -> Option<Tm> {
+    if t is App && t->App_0 is Op && t->App_1.len() == 2 {
+        match turned(t->App_0->Op_0, pos) {
+            Some(op) => Some(Tm::App(Head::Op(op), seq![tm_mul(seq![k, t->App_1[0]]), tm_mul(seq![k, t->App_1[1]])])),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `arithMultPos` and `arithMultNeg`.
+pub open spec fn arith_mult(pos: bool, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 2 {
+        match scaled_relation(pos, args[0], args[1]) {
+            Some(g) => Some(tm_implies(
+                tm_and(seq![Tm::App(Head::Op(if pos { Op::Gt } else { Op::Lt }), seq![args[0], Tm::Int(0)]), args[1]]),
+                g,
+            )),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `intTightUb` and `intTightLb`.
+pub open spec fn int_tight(upper: bool, ps: Seq<Tm>) -> Option<Tm> {
+    if ps.len() == 1 && is_binary(ps[0], if upper { Op::Lt } else { Op::Gt }) && ps[0]->App_1[1] is Int {
+        let t = ps[0]->App_1[1]->Int_0;
+        if upper {
+            Some(Tm::App(Head::Op(Op::Le), seq![ps[0]->App_1[0], Tm::Int(t - 1)]))
+        } else {
+            Some(Tm::App(Head::Op(Op::Ge), seq![ps[0]->App_1[0], Tm::Int(t + 1)]))
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `scaledDifference`.
+pub open spec fn scaled_difference(t: Tm) -> Option<(int, Tm, Tm)> {
+    if is_op(t, Op::Mul) && t->App_1.len() >= 1 && t->App_1[0] is Int && t->App_1[0]->Int_0 != 0
+        && (t->App_1.len() == 2 || (t->App_1.len() == 3 && t->App_1[2] == Tm::Int(1)))
+        && is_binary(t->App_1[1], Op::Sub) {
+        let difference = t->App_1[1];
+        Some((t->App_1[0]->Int_0, difference->App_1[0], difference->App_1[1]))
+    } else {
+        None
+    }
+}
+
+/// Lean's `relationKeptBy`.
+pub open spec fn relation_kept_by(op: Op, cx: int, cy: int) -> bool {
+    match op {
+        Op::Lt | Op::Le | Op::Gt | Op::Ge => (cx > 0 && cy > 0) || (cx < 0 && cy < 0),
+        Op::Eq => cx != 0 && cy != 0,
+        _ => false,
+    }
+}
+
+/// Lean's `arithPolyNormRel`.
+pub open spec fn arith_poly_norm_rel(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
+    if ps.len() == 1 && args.len() == 1 && is_eq(ps[0]) && is_eq(args[0]) {
+        let left = eq_left(args[0]);
+        let right = eq_right(args[0]);
+        match (scaled_difference(eq_left(ps[0])), scaled_difference(eq_right(ps[0]))) {
+            (Some((cx, x1, x2)), Some((cy, y1, y2))) => {
+                if left is App && right is App && left->App_0 is Op && left->App_0 == right->App_0
+                    && left->App_1 == seq![x1, x2] && right->App_1 == seq![y1, y2]
+                    && relation_kept_by(left->App_0->Op_0, cx, cy)
+                    && sort_of(sig, x1) == Some(INT) && sort_of(sig, x2) == Some(INT)
+                    && sort_of(sig, y1) == Some(INT) && sort_of(sig, y2) == Some(INT) {
+                    Some(args[0])
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
 @*/
 
 /*@ } @*/

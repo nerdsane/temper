@@ -1420,14 +1420,14 @@ proof fn lemma_right_sides(lefts: Seq<Tm>, eqs: Seq<Tm>, rights: Seq<Tm>)
     requires
         lefts.len() == eqs.len(),
         rights.len() == eqs.len(),
-        forall|i: int| 0 <= i < eqs.len() ==> #[trigger] lean::is_eq(eqs[i]) && lean::eq_left(eqs[i]) == lefts[i] && lean::eq_right(eqs[i]) == rights[i],
+        forall|i: int| 0 <= i < eqs.len() ==> lean::is_eq(#[trigger] eqs[i]) && lean::eq_left(eqs[i]) == lefts[i] && lean::eq_right(eqs[i]) == rights[i],
     ensures
         lean::right_sides(lefts, eqs) == Some(rights),
     decreases lefts.len(),
 {
     if lefts.len() > 0 {
         let (l, e, r) = (lefts.drop_first(), eqs.drop_first(), rights.drop_first());
-        assert forall|i: int| 0 <= i < e.len() implies #[trigger] lean::is_eq(e[i]) && lean::eq_left(e[i]) == l[i] && lean::eq_right(e[i]) == r[i] by {
+        assert forall|i: int| 0 <= i < e.len() implies lean::is_eq(#[trigger] e[i]) && lean::eq_left(e[i]) == l[i] && lean::eq_right(e[i]) == r[i] by {
             assert(e[i] == eqs[i + 1]);
             assert(l[i] == lefts[i + 1]);
             assert(r[i] == rights[i + 1]);
@@ -1499,7 +1499,7 @@ fn with_last_replaced(terms: &Terms, children: &[TermId], premises: &[TermId]) -
             forall|i: int| 0 <= i < kept ==> #[trigger] replaced@[i] == children@[i],
             rights.len() == step,
             forall|i: int| 0 <= i < step ==> terms.holds(#[trigger] replaced@[kept + i]) && terms.tm(replaced@[kept + i]) == rights[i],
-            forall|i: int| 0 <= i < step ==> #[trigger] lean::is_eq(es[i]) && lean::eq_left(es[i]) == cs[kept + i] && lean::eq_right(es[i]) == rights[i],
+            forall|i: int| 0 <= i < step ==> lean::is_eq(#[trigger] es[i]) && lean::eq_left(es[i]) == cs[kept + i] && lean::eq_right(es[i]) == rights[i],
             forall|a: TermId, b: TermId| terms.holds(a) && terms.holds(b) && #[trigger] terms.tm(a) == #[trigger] terms.tm(b) ==> a == b,
         decreases premises@.len() - step,
     @*/
@@ -1515,10 +1515,18 @@ fn with_last_replaced(terms: &Terms, children: &[TermId], premises: &[TermId]) -
         replaced.push(right);
         /*@
         proof {
+            let rights_before = rights;
             rights = rights.push(terms.tm(right));
-            assert forall|i: int| 0 <= i < n + 1 implies #[trigger] lean::is_eq(es[i]) && lean::eq_left(es[i]) == cs[kept + i] && lean::eq_right(es[i]) == rights[i] by {
+            assert forall|i: int| 0 <= i < n + 1 implies lean::is_eq(#[trigger] es[i]) && lean::eq_left(es[i]) == cs[kept + i] && lean::eq_right(es[i]) == rights[i] by {
                 if i < n {
                     assert(lean::is_eq(es[i]));
+                    assert(rights[i] == rights_before[i]);
+                } else {
+                    assert(es[n] == tm_eq(terms.tm(left), terms.tm(right)));
+                    assert(lean::eq_left(es[n]) == terms.tm(left));
+                    assert(lean::eq_right(es[n]) == terms.tm(right));
+                    assert(rights[n] == terms.tm(right));
+                    assert(left == children@[kept + n]);
                 }
             }
             assert forall|i: int| 0 <= i < n + 1 implies terms.holds(#[trigger] replaced@[kept + i]) && terms.tm(replaced@[kept + i]) == rights[i] by {
@@ -1536,7 +1544,7 @@ fn with_last_replaced(terms: &Terms, children: &[TermId], premises: &[TermId]) -
     /*@
     proof {
         let k = kept as int;
-        assert forall|i: int| 0 <= i < es.len() implies #[trigger] lean::is_eq(es[i]) && lean::eq_left(es[i]) == cs.skip(k)[i] && lean::eq_right(es[i]) == rights[i] by {
+        assert forall|i: int| 0 <= i < es.len() implies lean::is_eq(#[trigger] es[i]) && lean::eq_left(es[i]) == cs.skip(k)[i] && lean::eq_right(es[i]) == rights[i] by {
             assert(lean::is_eq(es[i]));
             assert(cs.skip(k)[i] == cs[k + i]);
         }
@@ -2558,7 +2566,7 @@ fn instantiate(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result<T
     }
     @*/
     let depth = terms.depth();
-    Ok(terms.substitute(body, &map, depth /*@ , Ghost(sigma) @*/)?)
+    Ok(terms.substitute(body, &map, /*@ Ghost(sigma), @*/ depth)?)
 }
 
 fn skolemize(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Why> /*@ named made @*/
@@ -2657,7 +2665,7 @@ fn skolemize(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Why> /*@ 
     }
     @*/
     let depth = terms.depth();
-    Ok(terms.substitute(negated, &map, depth /*@ , Ghost(sigma) @*/)?)
+    Ok(terms.substitute(negated, &map, /*@ Ghost(sigma), @*/ depth)?)
 }
 
 fn skolem_intro(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
@@ -2760,8 +2768,8 @@ fn renamed(
     term: TermId,
     map: &BTreeMap<TermId, TermId>,
     targets: &BTreeSet<TermId>,
-    depth: DepthLeft,
     /*@ Ghost(rho): Ghost<Map<V, V>>, @*/
+    depth: DepthLeft,
 ) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -2805,20 +2813,20 @@ fn renamed(
             }
         }
         Node::Op { op, args } => {
-            let changed = renamed_all(terms, args.as_slice(), map, targets, &below /*@ , Ghost(rho) @*/)?;
+            let changed = renamed_all(terms, args.as_slice(), map, targets, /*@ Ghost(rho), @*/ &below)?;
             terms.op(op, changed)?
         }
         Node::Call { symbol, args } => {
-            let changed = renamed_all(terms, args.as_slice(), map, targets, &below /*@ , Ghost(rho) @*/)?;
+            let changed = renamed_all(terms, args.as_slice(), map, targets, /*@ Ghost(rho), @*/ &below)?;
             terms.call(symbol, changed)?
         }
         Node::Is { constructor, of } => {
-            let changed = renamed(terms, of, map, targets, below.child() /*@ , Ghost(rho) @*/)?;
+            let changed = renamed(terms, of, map, targets, /*@ Ghost(rho), @*/ below.child())?;
             /*@ proof { lemma_renamed_list(rho, seq![start.tm(of)], seq![terms.tm(changed)]); } @*/
             terms.is_built_by(constructor, changed)?
         }
         Node::Purified { of } => {
-            let changed = renamed(terms, of, map, targets, below.child() /*@ , Ghost(rho) @*/)?;
+            let changed = renamed(terms, of, map, targets, /*@ Ghost(rho), @*/ below.child())?;
             /*@ proof { lemma_renamed_list(rho, seq![start.tm(of)], seq![terms.tm(changed)]); } @*/
             terms.purified(changed)?
         }
@@ -2902,7 +2910,7 @@ fn renamed(
                 }
             }
             @*/
-            let changed = renamed(terms, body, map, targets, below.child() /*@ , Ghost(rho) @*/)?;
+            let changed = renamed(terms, body, map, targets, /*@ Ghost(rho), @*/ below.child())?;
             /*@
             let ghost mid = *terms;
             let ghost new_list = new_vars@;
@@ -2927,8 +2935,8 @@ fn renamed_all(
     args: &[TermId],
     map: &BTreeMap<TermId, TermId>,
     targets: &BTreeSet<TermId>,
-    below: &Below,
     /*@ Ghost(rho): Ghost<Map<V, V>>, @*/
+    below: &Below,
 ) -> Result<Vec<TermId>, Why> /*@ named made @*/
 /*@
     requires
@@ -2963,7 +2971,7 @@ fn renamed_all(
     @*/
     {
         /*@ let ghost mid = *terms; let ghost was = changed@; proof { assert(start.holds(args@[at as int])); assert(ts[at as int] == start.tm(args@[at as int])); } @*/
-        let one = renamed(terms, args[at], map, targets, below.child() /*@ , Ghost(rho) @*/)?;
+        let one = renamed(terms, args[at], map, targets, /*@ Ghost(rho), @*/ below.child())?;
         changed.push(one);
         at = at.saturating_add(1);
         /*@
@@ -3245,7 +3253,7 @@ fn alpha_equiv(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named
     }
     @*/
     let depth = terms.depth();
-    let other = renamed(terms, *term, &map, &targets, depth /*@ , Ghost(rho) @*/)?;
+    let other = renamed(terms, *term, &map, &targets, /*@ Ghost(rho), @*/ depth)?;
     Ok(terms.equals(*term, other)?)
 }
 
@@ -3416,7 +3424,7 @@ fn quant_var_elim_eq(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@
     }
     @*/
     let depth = terms.depth();
-    let substituted = terms.substitute(remaining, &map, depth /*@ , Ghost(sigma) @*/)?;
+    let substituted = terms.substitute(remaining, &map, /*@ Ghost(sigma), @*/ depth)?;
     if substituted != right {
         return Err(Why::SideConditionFails);
     }

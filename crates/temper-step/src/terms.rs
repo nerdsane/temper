@@ -3239,8 +3239,8 @@ impl Terms {
         &mut self,
         term: TermId,
         map: &BTreeMap<TermId, TermId>,
-        depth: DepthLeft,
         /*@ Ghost(sigma): Ghost<Map<V, Tm>>, @*/
+        depth: DepthLeft,
     ) -> Result<TermId, TermError> /*@ named made @*/
     /*@
         requires
@@ -3253,7 +3253,7 @@ impl Terms {
             made matches Ok(id) ==> final(self).holds(id) && subst(sigma, old(self).tm(term)) == Some(final(self).tm(id)),
     @*/ {
         let mut seen = BTreeMap::new();
-        self.substitute_in(term, map, &mut seen, depth /*@ , Ghost(sigma) @*/)
+        self.substitute_in(term, map, &mut seen, /*@ Ghost(sigma), @*/ depth)
     }
 
     fn substitute_in(
@@ -3261,8 +3261,8 @@ impl Terms {
         term: TermId,
         map: &BTreeMap<TermId, TermId>,
         seen: &mut BTreeMap<TermId, TermId>,
-        depth: DepthLeft,
         /*@ Ghost(sigma): Ghost<Map<V, Tm>>, @*/
+        depth: DepthLeft,
     ) -> Result<TermId, TermError> /*@ named made @*/
     /*@
         requires
@@ -3350,21 +3350,21 @@ impl Terms {
                 }
             }
             Node::Op { op, args } => {
-                let changed = self.substitute_all(args.as_slice(), map, seen, &below /*@ , Ghost(sigma) @*/)?;
+                let changed = self.substitute_all(args.as_slice(), map, seen, /*@ Ghost(sigma), @*/ &below)?;
                 /*@ let ghost mid = *self; @*/
                 let rebuilt = self.op(op, changed)?;
                 /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
                 rebuilt
             }
             Node::Call { symbol, args } => {
-                let changed = self.substitute_all(args.as_slice(), map, seen, &below /*@ , Ghost(sigma) @*/)?;
+                let changed = self.substitute_all(args.as_slice(), map, seen, /*@ Ghost(sigma), @*/ &below)?;
                 /*@ let ghost mid = *self; @*/
                 let rebuilt = self.call(symbol, changed)?;
                 /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
                 rebuilt
             }
             Node::Is { constructor, of } => {
-                let of_changed = self.substitute_in(of, map, seen, below.child() /*@ , Ghost(sigma) @*/)?;
+                let of_changed = self.substitute_in(of, map, seen, /*@ Ghost(sigma), @*/ below.child())?;
                 /*@ let ghost mid = *self; proof { lemma_subst_one(sigma, start.tm(of), self.tm(of_changed)); } @*/
                 let rebuilt = self.is_built_by(constructor, of_changed)?;
                 /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
@@ -3445,8 +3445,8 @@ impl Terms {
                 {
                     if let Some(replacement) = inner.get(&held[at_held]) {
                         /*@ proof { assert(inner@.contains_key(held@[at_held as int])); assert(start.holds(*replacement)); } @*/
-                        let mut at_bound: usize = 0;
-                        while at_bound < vars.len()
+                        let mut at_binder: usize = 0;
+                        while at_binder < vars.len()
                         /*@
                             invariant
                                 *self == start,
@@ -3455,16 +3455,16 @@ impl Terms {
                                 all_vars(start.tms(vars@)),
                                 vs == vars_of(start.tms(vars@)),
                                 start.holds(*replacement),
-                                0 <= at_bound <= vars@.len(),
-                                forall|v: int| 0 <= v < at_bound ==> !has_free(#[trigger] vs[v], start.tm(*replacement)),
-                            decreases vars@.len() - at_bound,
+                                0 <= at_binder <= vars@.len(),
+                                forall|v: int| 0 <= v < at_binder ==> !has_free(#[trigger] vs[v], start.tm(*replacement)),
+                            decreases vars@.len() - at_binder,
                         @*/
                         {
-                            /*@ proof { let n = at_bound as int; assert(start.holds(vars@[n])); assert(start.tms(vars@)[n] == start.tm(vars@[n])); assert(start.tm(vars@[n]) is Var); assert(vs[n] == start.tm(vars@[n])->Var_0); } @*/
-                            if self.is_free_in(vars[at_bound], *replacement)? {
+                            /*@ proof { let n = at_binder as int; assert(start.holds(vars@[n])); assert(start.tms(vars@)[n] == start.tm(vars@[n])); assert(start.tm(vars@[n]) is Var); assert(vs[n] == start.tm(vars@[n])->Var_0); } @*/
+                            if self.is_free_in(vars[at_binder], *replacement)? {
                                 return Err(TermError::WouldCapture);
                             }
-                            at_bound = at_bound.saturating_add(1);
+                            at_binder = at_binder.saturating_add(1);
                         }
                     }
                     at_held = at_held.saturating_add(1);
@@ -3493,7 +3493,7 @@ impl Terms {
                     body,
                     &inner,
                     &mut inner_seen,
-                    below.child(), /*@ , Ghost(inner_sigma) @*/
+                    /*@ Ghost(inner_sigma), @*/ below.child(),
                 )?;
                 /*@ let ghost vars_said = vars@; let ghost mid = *self; @*/
                 let rebuilt = self.quantified(quantifier, vars, body_changed)?;
@@ -3509,7 +3509,7 @@ impl Terms {
                 rebuilt
             }
             Node::Purified { of } => {
-                let of_changed = self.substitute_in(of, map, seen, below.child() /*@ , Ghost(sigma) @*/)?;
+                let of_changed = self.substitute_in(of, map, seen, /*@ Ghost(sigma), @*/ below.child())?;
                 /*@ let ghost mid = *self; proof { lemma_subst_one(sigma, start.tm(of), self.tm(of_changed)); } @*/
                 let rebuilt = self.purified(of_changed)?;
                 /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
@@ -3550,8 +3550,8 @@ impl Terms {
         args: &[TermId],
         map: &BTreeMap<TermId, TermId>,
         seen: &mut BTreeMap<TermId, TermId>,
-        below: &Below,
         /*@ Ghost(sigma): Ghost<Map<V, Tm>>, @*/
+        below: &Below,
     ) -> Result<Vec<TermId>, TermError> /*@ named made @*/
     /*@
         requires
@@ -3589,7 +3589,7 @@ impl Terms {
         @*/
         {
             /*@ let ghost mid = *self; let ghost was = changed@; let ghost memo = seen@; proof { assert(start.holds(args@[at as int])); assert(ts[at as int] == start.tm(args@[at as int])); } @*/
-            let one = self.substitute_in(args[at], map, seen, below.child() /*@ , Ghost(sigma) @*/)?;
+            let one = self.substitute_in(args[at], map, seen, /*@ Ghost(sigma), @*/ below.child())?;
             changed.push(one);
             at = at.saturating_add(1);
             /*@
