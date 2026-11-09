@@ -350,21 +350,31 @@ fn the_gate_writes_each_verdict(tools: &Tools, log: &mut Log) -> Result<(), Stri
         first.rules.iter().all(|rule| rule.outcome == RuleOutcome::Proven) && !first.rules.is_empty(),
         format!("every rule of it is proven: {:?}", first.rules),
     );
+    // The evolution check runs on a first version and names what it compared, and the vacuity and seed checks have not
+    // landed: Sesh lets a first version with rules and no modules be admitted with that step named as not run (decision
+    // 115), and no other.
     log.check(
-        !first.is_admitting(),
-        "and it is not admitted while a step after it has not landed",
+        first.is_admitting() && first.refused_at.is_none(),
+        format!("and it is admitted, a first version with no module: {:?}", first.refused_at),
     );
-    let after_the_rules: Vec<String> = STEPS
+    let not_landed: Vec<String> = STEPS
         .iter()
-        .skip_while(|step| **step != "the evolution check against stored records")
+        .skip_while(|step| **step != "the vacuity and seed checks")
         .map(ToString::to_string)
         .collect();
     log.check(
-        first.basis.steps_not_run == after_the_rules && !after_the_rules.is_empty(),
+        first.basis.steps_not_run == not_landed && not_landed.len() == 1,
         format!(
-            "its basis names each step after this one as not run: {:?}",
+            "its basis names the vacuity and seed checks as not run, and no other step: {:?}",
             first.basis.steps_not_run
         ),
+    );
+    log.check(
+        first.basis.bounds.iter().any(|bound| {
+            bound.starts_with("the evolution check against stored records: a first version")
+                && bound.contains("read at no log position")
+        }),
+        format!("its basis says what the evolution check compared: {:?}", first.basis.bounds),
     );
     let lamps = spec_of(LAMPS)?;
     let record = verdict_with(lamps.as_bytes(), Vec::new(), tools);

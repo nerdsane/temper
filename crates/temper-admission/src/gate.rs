@@ -10,10 +10,6 @@ use crate::proof_budget::ProofStore;
 use crate::rules::{RuleJudgement, judge_rules};
 use crate::solvers::Tools;
 
-/// A bundle with a rule stops here for now, whose every rule is admitted: `checks/44-admission-no-modes` holds that no
-/// run admits one while its record names a step not run.
-const NEXT_STEP_MISSING: &str = "the evolution check against stored records: it has not landed, so this step can't run";
-
 /// A bundle's content hash, in hex.
 pub fn bundle_hash(bundle: &[u8]) -> String {
     temper_check::gate::bundle_hash(bundle)
@@ -80,7 +76,8 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
     } else if !rejected.is_empty() {
         format!("{RULE_VERDICTS}: rejected {}", rejected.join("; "))
     } else {
-        NEXT_STEP_MISSING.to_string()
+        // Every rule is admitted, so the steps after this one run on it, as far as they have landed.
+        return Judged::past_the_rules(rules, bounds);
     };
     Judged {
         refused_at: Some(refused_at),

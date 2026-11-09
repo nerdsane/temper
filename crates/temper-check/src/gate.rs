@@ -1,6 +1,7 @@
 //! The install gate's steps, in order (S-VERIFY-01), and the bundle's hash. Until a step's unit lands, the gate
 //! admits nothing it can't check: a bundle naming modules is refused until module review lands, and a new version over
-//! stored records is refused at its proposal, since this reads no host state (S-VERIFY-07). A step that only adds
+//! stored records is refused at its proposal, since this reads no host state (S-VERIFY-07), so the evolution check here
+//! is the one for a first version, which compares nothing and says so. A step that only adds
 //! refusals joins when it lands. Each step that lands takes its place here, and the verdict's basis names every step
 //! not run.
 
@@ -43,6 +44,12 @@ const NOT_TEXT: &str = "parse and type-check into canonical IR: the spec is not 
 const THE_SPEC: &str = "spec.qnt";
 /// Why a bundle the loader took is refused all the same: nothing could serve it.
 const NO_STORED_FORM: &str = "its IR has no canonical bytes for a node to serve";
+/// What the evolution check compared for a first version, which is every bundle that reaches this gate today: a proposal
+/// over a deployed pointer is refused at its route, `new_version_not_checked_yet`, before it gets here; no move commits
+/// while the pointer names no bundle; and a deploy commits only from the parent its proposal named. So no record, timer
+/// or intent of the app is stored, nothing is compared and no log position is read (S-EVOLVE-02, S-VERIFY-07). A version
+/// over stored records keeps stopping at its route until the comparison lands.
+pub const FIRST_VERSION_COMPARED: &str = "the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer and a proposal over one is refused at its route, so no record, timer or intent is stored; read at no log position";
 
 /// A bundle's content hash, in hex.
 pub fn bundle_hash(bundle: &[u8]) -> String {
@@ -88,14 +95,28 @@ impl Judged {
     }
 
     /// Past every step that can refuse it today: a first version with no rule and no module has nothing the rules'
-    /// verdicts, the modules' proofs or their review could say. What has not run is named: the evolution check, which
-    /// the proposal stands in for until it lands, and the vacuity and seed checks, which only add refusals.
+    /// verdicts, the modules' proofs or their review could say, and its evolution check compared it with no earlier
+    /// version. What has not run is named: the vacuity and seed checks, which only add refusals.
     fn admitted_with_nothing_to_ask() -> Self {
         Judged {
             refused_at: None,
             rules: Vec::new(),
-            bounds: Vec::new(),
-            steps_not_run: [STORED_RECORDS, VACUITY].map(ToString::to_string).to_vec(),
+            bounds: [FIRST_VERSION_COMPARED].map(ToString::to_string).to_vec(),
+            steps_not_run: [VACUITY].map(ToString::to_string).to_vec(),
+            admitted: None,
+        }
+    }
+
+    /// Past the rules' step with every rule admitted, and past the evolution check after it, for a first version, with
+    /// what that compared. What has not run is named: the vacuity and seed checks, which Sesh lets a first version with
+    /// rules and no modules be admitted without while they have not landed (decision 115).
+    pub fn past_the_rules(rules: Vec<RuleVerdict>, mut bounds: Vec<String>) -> Self {
+        bounds.push(FIRST_VERSION_COMPARED.to_string());
+        Judged {
+            refused_at: None,
+            rules,
+            bounds,
+            steps_not_run: [VACUITY].map(ToString::to_string).to_vec(),
             admitted: None,
         }
     }
@@ -115,20 +136,17 @@ fn judge_loaded(app: &App, rule_step: impl FnOnce(&App) -> Judged) -> Judged {
     rule_step(app)
 }
 
-/// What the first step says of what the loader refused: its typed reason, and what to do instead where that has one thing
-/// to suggest (S-VERIFY-03), which the author hears from the program and through the route alike.
-fn said_of_a_refused_spec(refusal: &LoadRefusal) -> String {
-    match refusal.suggestion() {
-        Some(instead) => format!("{PARSE}: {refusal:?}: instead, {instead}"),
-        None => format!("{PARSE}: {refusal:?}"),
-    }
-}
-
 /// What the gate makes of these bytes, given its rule step.
 pub fn judge(bundle: &[u8], rule_step: impl FnOnce(&App) -> Judged) -> Judged {
     match core::str::from_utf8(bundle).map(load_bytes) {
         Err(_) => Judged::stopped_at(PARSE, NOT_TEXT.to_string()),
-        Ok(Err(refusal)) => Judged::stopped_at(PARSE, said_of_a_refused_spec(&refusal)),
+        Ok(Err(refusal)) => {
+            let instead = refusal
+                .instead()
+                .map(|instead| format!(": instead, {instead}"))
+                .unwrap_or_default();
+            Judged::stopped_at(PARSE, format!("{PARSE}: {refusal:?}{instead}"))
+        }
         Ok(Ok(admitted)) => {
             let judged = judge_loaded(&admitted.ir, rule_step);
             Judged {

@@ -50,16 +50,13 @@ pub enum LoadRefusal {
 }
 
 impl LoadRefusal {
-    /// What to do instead, where what refused this has one thing to suggest (S-VERIFY-03).
-    pub const fn suggestion(&self) -> Option<&'static str> {
+    /// What its author writes instead, where the skin says (`temper_quint::Reason::instead`) or the loader's checks
+    /// have one thing to suggest (`Problem::suggestion`, S-VERIFY-03).
+    pub fn instead(&self) -> Option<&'static str> {
         match self {
+            Self::Spec(refusal) => refusal.reason.instead(),
             Self::Checks(refused) => refused.problem.suggestion(),
-            Self::NoSpec
-            | Self::SecondSpec { .. }
-            | Self::NotOfABundle { .. }
-            | Self::ModuleNotNamed { .. }
-            | Self::ModuleMissing { .. }
-            | Self::Spec(_) => None,
+            _ => None,
         }
     }
 }
