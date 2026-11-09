@@ -151,7 +151,7 @@ fn a_second_meaning_is_seen(as_written: &TransitionTable, broken: &mut Vec<Strin
     let a_guard = |action: &mut Action| {
         action.guard = vec![temper_ir::kinds::action::Require {
             condition: Expr::Literal(Value::Bool(false)),
-            sentence: temper_ir::kinds::Sentence("no".to_owned()),
+            sentence: temper_ir::kinds::Sentence("no".to_owned().into()),
         }];
     };
     let other_follow_on = |action: &mut Action| {

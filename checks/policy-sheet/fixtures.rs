@@ -404,7 +404,7 @@ fn what_an_author_writes_stays_where_it_goes(found: &mut Findings) -> Result<(),
     };
     *request = Expr::This;
     let rule = admitted.ir.rules.first_mut().ok_or("the fixture has no rule")?;
-    rule.sentence.0 = "one | two\nthree\rfour".to_owned();
+    rule.sentence.0 = "one | two\nthree\rfour".to_owned().into();
     let said = rule.name.as_str().to_owned();
     let record = record_giving(&admitted.ir, RuleOutcome::RejectedNotYetProven);
     let sheet = sheet_of(&admitted, &record, &OffPathFindings::default());
