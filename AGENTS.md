@@ -47,9 +47,17 @@ Sesh has had to ask about these again and again: "i wanna make sure we dont slip
 - **A fabricated fault.** An error made up in the harness instead of coming from the simulated disk, network or clock.
 - **The world leaking in.** A clock, thread or random source outside the seam. `47-determinism` and the determinism linter (`vendor/temperd/determinism`) refuse these. A lint you'd have to quiet is telling you something.
 - **A check made easier.** Widening an allow list, renaming to get past a word, or matching a check's text by luck. Calling it a correction doesn't change that: leave it red and say what line it needs, for Sesh.
+- **A wait that spins.** A loop that checks again with no pause, such as `until grep -q done log; do read -t 3 < /dev/zero || true; done`, uses a whole core for nothing: `read` from `/dev/zero` returns at once. To wait for a process, use `timeout 590 tail --pid=<pid> -f /dev/null`. To wait for a line in a log, use the `Monitor` tool, or a background command that exits when the line comes. A loop that polls must `sleep` 30 seconds or more between tries.
+- **A build on the laptop.** Builds, checks, scenarios, proofs and model checks run on a workspace through `ws-run`, never on the laptop, unless the lead says so for that run, as for real UniKon apps. If `ws-run` says no workspace answered, wait until one does: don't fall back to the laptop.
 
 Correct first, then fast. A speedup never changes a verdict.
 
+
+## Built isn't done
+
+Sesh, 9 November: "formal model then to deterministic simulator it gets like run there then agents use it as users you need to do all three how is it gonna work if it's not wired".
+
+A piece is done when it has all three: a small model of it passes, it runs in the simulator on its real path, and an agent has used it from outside as a person or agent would, with what they saw in `docs/used-as-a-user/`. Until then it's in `docs/NOT-WIRED.md`, and that row names who owes the rest. A caller added only so that something is called doesn't count.
 ## What counts
 
 `temper-v2 status` computes one row per SPEC ID from git and the results at main's last green gate; `status --json` is the same as data. No report moves it. A row is met only under the rule in `docs/VERIFICATION.md`. `promises/ids.txt` and `promises/routes.txt` are generated from SPEC with `temper-v2 ids` and `temper-v2 ids --routes`, `promises/must-have.txt` lists the must-have IDs, `promises/extra.txt` lists rows SPEC does not hold yet, and `promises/held.txt` lists rows that can't count yet and why.

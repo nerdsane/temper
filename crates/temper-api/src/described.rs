@@ -31,7 +31,11 @@ pub const MIN_POSITION_HEADER: &str = "x-temper-min-position";
 /// The header a write's key comes in (S-COMMIT-03).
 pub const IDEMPOTENCY_HEADER: &str = "idempotency-key";
 /// The header that says how long a proposal's caller will wait for its gate.
-pub const WAIT_HEADER: &str = "x-temper-budget-ms";
+pub const BUDGET_HEADER: &str = "x-temper-budget-ms";
+/// The version a write of a vault key compares against: 0 if its writer read none (S-DOOR-03).
+pub const VAULT_EXPECTED_HEADER: &str = "x-temper-vault-version";
+/// The one user a vault key is scoped to, if it is scoped to one.
+pub const VAULT_USER_HEADER: &str = "x-temper-vault-user";
 
 const OPENAPI_VERSION: &str = "3.0.3";
 /// The version of the kernel's own API, whose routes change only by adding.
@@ -354,7 +358,7 @@ fn list_parameters() -> Vec<Json> {
             } else {
                 string_schema()
             };
-            parameter(&query::option_named(option), "query", false, schema)
+            parameter(option, "query", false, schema)
         })
         .collect();
     parameters.push(pin_parameter());
@@ -382,7 +386,7 @@ fn paths_of_set(app: &App, record: &Record) -> Option<Vec<(String, Json)>> {
         vec![
             id_parameter(),
             pin_parameter(),
-            parameter(&query::option_named(query::SELECT), "query", false, string_schema()),
+            parameter(query::SELECT, "query", false, string_schema()),
             parameter(MIN_POSITION_HEADER, "header", false, integer_schema()),
         ],
         None,

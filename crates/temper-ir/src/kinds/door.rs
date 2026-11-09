@@ -44,9 +44,17 @@ pub enum DoorMark {
 /*~ } ~*/
 //@ } // verus!
 
-/// The verifiers the kernel ships. A route that names any other would be declared and then run by nothing
-/// (S-IR-02).
-pub const SHIPPED_VERIFIERS: [&str; 1] = ["hmac"];
+impl VerifierKind {
+    /// Every verifier the kernel ships.
+    pub const SHIPPED: [Self; 1] = [Self::RequestSignature];
+
+    /// What a spec and the sheet call this one.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::RequestSignature => "hmac",
+        }
+    }
+}
 
 impl Door {
     /// What a route, a key handle or a destination is called. A mark is none of them, and has no name.
@@ -56,6 +64,33 @@ impl Door {
             Door::KeyHandle(handle) => Some(&handle.name),
             Door::Destination(destination) => Some(&destination.name),
             Door::Mark(_) => None,
+        }
+    }
+}
+
+impl KeyHandle {
+    /// A key that goes only to this destination, in this header behind this fixed prefix (S-DOOR-10).
+    pub fn in_header(name: Name, destination: Name, header: &str, prefix: &str) -> Self {
+        Self {
+            name,
+            place: KeyPlace::HeaderOf {
+                destination,
+                header: header.into(),
+                prefix: prefix.into(),
+            },
+        }
+    }
+}
+
+impl KeyPlace {
+    /// The one destination a key in this place goes to. A place that names none takes it to no call at all.
+    pub fn destination(&self) -> Option<&Name> {
+        match self {
+            Self::Header(_) | Self::QueryParameter(_) => None,
+            Self::HeaderOf { destination, .. }
+            | Self::BasicPasswordOf { destination, .. }
+            | Self::JsonFieldOf { destination, .. }
+            | Self::FormFieldOf { destination, .. } => Some(destination),
         }
     }
 }
@@ -73,12 +108,19 @@ pub struct Route {
     pub action: Name,
 }
 
-/// What checks a route's caller: a verifier the kernel ships, by name, and the key handle it checks
-/// with. The loader refuses any name [`SHIPPED_VERIFIERS`] does not list.
+/// What checks a route's caller: a verifier the kernel ships, and the key handle it checks with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verifier {
-    pub name: Name,
+    pub kind: VerifierKind,
     pub key: Name,
+}
+
+/// The closed set of verifiers the kernel ships. No app declares one, and a route can say no other, since it would be
+/// declared and then run by nothing (S-IR-02).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerifierKind {
+    /// A signature of the request, under the route's key handle, which a spec calls `hmac`.
+    RequestSignature,
 }
 
 /// A secret by its handle, and where it goes.
@@ -88,11 +130,34 @@ pub struct KeyHandle {
     pub place: KeyPlace,
 }
 
-/// Where a key goes in a call.
+/// Where a key sits. The four places that name a destination are the closed set a key leaves the kernel by, and none
+/// of them is in an address (S-DOOR-10). The two that name none are what an inbound route's verifier reads, and the
+/// door attaches a key held in either to no call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyPlace {
     Header(Text),
     QueryParameter(Text),
+    /// A header of a call to this destination, behind this fixed prefix.
+    HeaderOf {
+        destination: Name,
+        header: Text,
+        prefix: Text,
+    },
+    /// The password of basic auth on a call to this destination, under this fixed user.
+    BasicPasswordOf {
+        destination: Name,
+        user: Text,
+    },
+    /// One named field of the JSON body of a call to this destination.
+    JsonFieldOf {
+        destination: Name,
+        field: Text,
+    },
+    /// One named field of the form body of a call to this destination.
+    FormFieldOf {
+        destination: Name,
+        field: Text,
+    },
 }
 
 /// A declared way out, with what the app declares of its target. Every destination states these marks,

@@ -26,6 +26,8 @@ mod kernel_confirmed_outcomes;
 mod kernel_deploy_one_node;
 #[path = "../../../scenarios/kernel/idempotent-retries/mod.rs"]
 mod kernel_idempotent_retries;
+#[path = "../../../scenarios/kernel/log-chain/mod.rs"]
+mod kernel_log_chain;
 #[path = "../../../scenarios/kernel/messages-between-actors/mod.rs"]
 mod kernel_messages_between_actors;
 #[path = "../../../scenarios/kernel/module-node/mod.rs"]
@@ -46,6 +48,8 @@ mod kernel_unique_key_claims;
 mod policy_authorized_door;
 #[path = "../../../scenarios/policy/policy-engine/mod.rs"]
 mod policy_policy_engine;
+#[path = "../../../scenarios/policy/policy-first/mod.rs"]
+mod policy_policy_first;
 #[path = "../../../scenarios/policy/typed-refusals/mod.rs"]
 mod policy_typed_refusals;
 #[path = "../../../scenarios/read/api-and-install/mod.rs"]
@@ -103,6 +107,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(door_declared_destinations::SCENARIOS)
         .chain(policy_policy_engine::SCENARIOS)
         .chain(policy_typed_refusals::SCENARIOS)
+        .chain(policy_policy_first::SCENARIOS)
         .chain(read_read_door::SCENARIOS)
         .chain(read_history_reads::SCENARIOS)
         .chain(kernel_app_input::SCENARIOS)
@@ -117,6 +122,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_timers::SCENARIOS)
         .chain(policy_authorized_door::SCENARIOS)
         .chain(kernel_messages_between_actors::SCENARIOS)
+        .chain(kernel_log_chain::SCENARIOS)
         .chain(kernel_unique_key_claims::SCENARIOS)
         .chain(kernel_typed_status::SCENARIOS)
         .chain(read_first_path::SCENARIOS)

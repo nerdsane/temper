@@ -25,6 +25,7 @@ pub const READ_POINTER: &[u8] = b"temperd:read-pointer";
 pub const POINTER_KEY: &[u8] = b"pointer";
 
 pub use temperd_storage::db::{GAVE_UP_PREFIX, GiveUp as GiveUpRecord};
+pub use temperd_storage::failure::{Failure, FailureKind};
 pub use temperd_timers::TimerChange;
 pub use temperd_timers::names::parse_entry_key;
 
@@ -33,6 +34,20 @@ pub use temperd_timers::names::parse_entry_key;
 pub struct Firing {
     pub name: String,
     pub generation: u64,
+}
+
+/// How a node keeps an actor's overdue timers to a pace, as the actor's instance says when it starts. Actors
+/// that say the same group share one pace on a node, which asks nothing of any other node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirePace {
+    pub group: String,
+    /// A timer this long past its deadline is overdue. One sooner is on time, and takes no turn.
+    pub overdue_after_ms: u64,
+    /// The most overdue runs this group starts in any one span.
+    pub most_in_a_span: u64,
+    pub span_ms: u64,
+    /// The most overdue runs of this group started and not yet confirmed or ended.
+    pub at_once: u64,
 }
 
 /// A run on the handler slot with no author code.

@@ -16,7 +16,7 @@ use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Value};
 use temper_step::interpret::cedar_form::{
-    CedarForm, CedarTwo, PAYLOAD, PERSON, VARIANT, forbidden_as_of_kind, form_of,
+    CedarForm, CedarTwo, PAYLOAD, PERSON, RESOURCE, VARIANT, forbidden_as_of_kind, form_of,
 };
 
 /// A key no context holds. Reading it is an evaluation error, which is what a part of a statement Cedar has no
@@ -361,6 +361,49 @@ fn joined(
     let mut each = items.into_iter().map(|item| expr_of(types, item, below.child()));
     each.next()
         .map_or_else(no_form_in_cedar, |first| each.fold(first, join))
+}
+
+/// What a condition says of the record a request is about, as its form has it: a condition's form names the request's
+/// `resource` in the context only to read what a record holds, and an id is the request's own, so naming that says
+/// nothing of the record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OfTheRecord {
+    pub reads_it: bool,
+    /// A part of it has no form, which is never dropped.
+    pub has_no_form: bool,
+}
+
+pub fn of_the_record(condition: &Expr) -> OfTheRecord {
+    let mut said = OfTheRecord {
+        reads_it: false,
+        has_no_form: false,
+    };
+    let form = form_of(condition, DepthLeft::of(RECURSION));
+    let mut pending = vec![&form];
+    while let Some(current) = pending.pop() {
+        match current {
+            CedarForm::NoForm => said.has_no_form = true,
+            CedarForm::Attribute(of, key) => {
+                said.reads_it |= *key == RESOURCE && matches!(**of, CedarForm::Context);
+                pending.push(of);
+            }
+            CedarForm::IsCaller(one, _) | CedarForm::Not(one) | CedarForm::Negate(one) => pending.push(one),
+            CedarForm::Two(_, one, other) => pending.extend([&**one, &**other]),
+            CedarForm::If(condition, then, otherwise) => pending.extend([&**condition, &**then, &**otherwise]),
+            CedarForm::And(items) | CedarForm::Or(items) | CedarForm::Set(items) => pending.extend(items),
+            CedarForm::Record(pairs) => pending.extend(pairs.iter().map(|(_, part)| part)),
+            CedarForm::Literal(_)
+            | CedarForm::Text(_)
+            | CedarForm::Truth(_)
+            | CedarForm::Cause(_)
+            | CedarForm::Principal
+            | CedarForm::Resource
+            | CedarForm::Context
+            | CedarForm::AgentOfKind(_)
+            | CedarForm::AgentOfNoKnownKind => {}
+        }
+    }
+    said
 }
 
 /// How many actions of Cedar's a statement covers, and how many nodes its condition has.

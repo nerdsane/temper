@@ -52,3 +52,16 @@ What a refused caller reads, on the routes (S-POLICY-06). At the commit below a 
 
 scenario=a_route_says_what_a_refusal_says seed=1 commit=35a9a2182798cfc4b90adffb58a5ee7268d64f3b assertion=a move from a status its action does not start from should say "refused_by": and says {"code":"wrong_status"}
 scenario=history_route_walks_a_records_pages seed=0 commit=0fbc72c5a9bbe8ce094ab56a005a85fab2126bee assertion=a history of a record no move made should have been refused as no_such_record, and got 503 {"code":"not_served_yet","names":"a record's history"}
+
+Sesh, decision 99: policy decides first. `a_caller_the_policy_refuses_hears_only_that` came after the code it holds, so its red is at the commit below, with the machine's asking of the policy taken out for that one commit and restored byte for byte at the next, as the lead asked (decision 106).
+
+scenario=a_caller_the_policy_refuses_hears_only_that seed=0 commit=e85902ed31ddf72930cf43b1796766db64ef378b assertion=with no permit, a read answered no_such_record: {"code":"no_such_record"}
+scenario=a_caller_the_policy_refuses_hears_only_that seed=1 commit=e85902ed31ddf72930cf43b1796766db64ef378b assertion=with no permit, a read answered no_such_record: {"code":"no_such_record"}
+
+A path whose set isn't its action's record (S-COMMIT-04), at a commit that takes its behaviour out: the route's set isn't read. The commit after next puts it back.
+
+scenario=a_path_names_the_record_it_moves seed=1 commit=d12ffc164c6d475281dfc4dd76ae8f2ffd2773ea assertion=a path naming a set no app declares made a second note n1, at Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1") beside Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Note-n1"): {"actor":"teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1","position":0,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","mark":"recorded"}
+
+Again beside main as it stood before this landed, since the Rust these scenarios share moved under the reds above: at a commit that takes the behaviour out. The commit after next puts it back.
+
+scenario=a_path_names_the_record_it_moves seed=1 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=a path naming a set no app declares made a second note n1, at Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1") beside Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Note-n1"): {"actor":"teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1","position":0,"chain_head":"","bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","mark":"recorded"}

@@ -29,6 +29,7 @@ use super::hash::{Hash, sha256};
 pub enum Computed {
     Resolution,
     ChainMResolution,
+    ChainResolution,
     Factoring,
     Reordering,
     AndElim,
@@ -47,14 +48,18 @@ pub enum Computed {
     DistinctElim,
     DistinctValues,
     AciNorm,
+    Absorb,
     Evaluate,
     ArithSumUb,
     ArithMultPos,
     ArithMultNeg,
     ArithPolyNorm,
     ArithPolyNormRel,
+    ArithTrichotomy,
     IntTightUb,
     IntTightLb,
+    IntGeqScaled,
+    IntEqScaled,
     Instantiate,
     Skolemize,
     SkolemIntro,
@@ -63,6 +68,7 @@ pub enum Computed {
     QuantVarElimEq,
     QuantMiniscopeAnd,
     QuantUnusedVars,
+    QuantMergePrenex,
     DtSplit,
     DtInst,
     DtCollapseSelector,
@@ -159,7 +165,7 @@ const fn from_premise(name: &'static str, vars: &'static str, premise: &'static 
 }
 
 /// Every rule there is.
-pub const RULES: [Row; 151] = [
+pub const RULES: [Row; 160] = [
     // ---- logic: one premise's shape gives a clause or a fact ----
     rewrite("split", "(F Bool)", "F", "(or F (not F))"),
     schema("eq_resolve", "(F Bool) (G Bool)", "F (= F G)", "", "G"),
@@ -307,6 +313,13 @@ pub const RULES: [Row; 151] = [
     // ---- equality ----
     rewrite("refl", "(t Any)", "t", "(= t t)"),
     from_premise("true_intro", "(F Bool)", "F", "(= F true)"),
+    schema(
+        "ite-neg-branch",
+        "(c Bool) (x Bool) (y Bool)",
+        "(= (not y) x)",
+        "c x y",
+        "(= (ite c x y) (= c x))",
+    ),
     from_premise("true_elim", "(F Bool)", "(= F true)", "F"),
     from_premise("false_intro", "(F Bool)", "(not F)", "(= F false)"),
     from_premise("false_elim", "(F Bool)", "(= F false)", "(not F)"),
@@ -368,6 +381,18 @@ pub const RULES: [Row; 151] = [
         "(y Bool) (w Bool) (ys List) (z Bool)",
         "y w ys z",
         "(= (=> (or y w ys) z) (and (=> y z) (=> (singleton_elim (or w ys)) z)))",
+    ),
+    rewrite(
+        "bool-or-taut",
+        "(xs List) (w Bool) (ys List) (zs List)",
+        "xs w ys zs",
+        "(= (or xs w ys (not w) zs) true)",
+    ),
+    rewrite(
+        "bool-or-taut2",
+        "(xs List) (w Bool) (ys List) (zs List)",
+        "xs w ys zs",
+        "(= (or xs (not w) ys w zs) true)",
     ),
     rewrite("bool-xor-refl", "(x Bool)", "x", "(= (xor x x) false)"),
     rewrite("bool-xor-nrefl", "(x Bool)", "x", "(= (xor x (not x)) true)"),
@@ -610,6 +635,16 @@ pub const RULES: [Row; 151] = [
          of which the given clause holds, so the given clause follows",
     ),
     computed(
+        "chain_resolution",
+        Computed::ChainResolution,
+        "from clauses C1 to Cn and n-1 polarities and pivots, n at least 2, where a pivot L's taken side is L if its \
+         polarity is true and not L if false, and its other side is the other: resolving as cvc5 does, from Cn back. \
+         A clause after C1 that is its pivot's other side leaves nothing. Any other, which must be an or or false, \
+         gives up that other side and the taken side of each later pivot, once each. C1 likewise, if it is the first \
+         pivot's taken side, and otherwise it gives up the taken side of every pivot. What is left, C1's first, is \
+         the clause",
+    ),
+    computed(
         "factoring",
         Computed::Factoring,
         "from a clause: the same clause with each literal kept at its first place",
@@ -693,7 +728,14 @@ pub const RULES: [Row; 151] = [
     computed(
         "aci_norm",
         Computed::AciNorm,
-        "(= a b) where a and b, flattened through one of and or or and dropping its identity, hold the same items",
+        "(= a b) where a or b is an and and the two, flattened through and and dropping true, hold the same items, or \
+         a or b is an or and the two, flattened through or and dropping false, do",
+    ),
+    computed(
+        "absorb",
+        Computed::Absorb,
+        "(= t false) where t is an and holding false, or (= t true) where t is an or holding true, through its own \
+         nesting",
     ),
     computed(
         "evaluate",
@@ -728,6 +770,12 @@ pub const RULES: [Row; 151] = [
          for r other than = the literals have one sign",
     ),
     computed(
+        "arith_trichotomy",
+        Computed::ArithTrichotomy,
+        "from two literals over a and b denying two of =, < and >, in that order: the third. (not (r a b)) denies r, \
+         (>= a b) denies < and (<= a b) denies >",
+    ),
+    computed(
         "int_tight_ub",
         Computed::IntTightUb,
         "from (< s c), c a literal: (<= s (c - 1))",
@@ -736,6 +784,18 @@ pub const RULES: [Row; 151] = [
         "int_tight_lb",
         Computed::IntTightLb,
         "from (> s c), c a literal: (>= s (c + 1))",
+    ),
+    computed(
+        "int_geq_scaled",
+        Computed::IntGeqScaled,
+        "(= (>= (* c x) k) (>= x n)) over integers, where c is a literal and n the least number whose multiple by c \
+         reaches k: (* c n) is at least k and (* c (- n 1)) is less",
+    ),
+    computed(
+        "int_eq_scaled",
+        Computed::IntEqScaled,
+        "for (= (= (* c x) k) false) and n, over integers: it holds, where c is a literal and k lies strictly between \
+         (* c n) and (* c (+ n 1)), so no integer's multiple by c is k",
     ),
     // ---- quantifiers ----
     computed(
@@ -780,6 +840,11 @@ pub const RULES: [Row; 151] = [
         "quant-unused-vars",
         Computed::QuantUnusedVars,
         "(= (Q xs F) (Q ys F)) with ys the xs that F has free, or (= (Q xs F) F) when it has none free",
+    ),
+    computed(
+        "quant-merge-prenex",
+        Computed::QuantMergePrenex,
+        "(= (Q xs (Q ys .. F)) (Q (xs ys ..) F)) through all of Q's own nesting in the body, no variable bound twice",
     ),
     // ---- datatypes ----
     computed(
@@ -872,7 +937,7 @@ pub struct CheckerId {
 /// This checker. Its version moves whenever what the code accepts changes without the table changing.
 pub fn this_checker() -> CheckerId {
     CheckerId {
-        version: "small-checker-3",
+        version: "small-checker-5",
         table: sha256(table_text().as_bytes()),
     }
 }

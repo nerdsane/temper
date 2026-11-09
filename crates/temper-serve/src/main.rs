@@ -2,37 +2,50 @@
 //!
 //! ```text
 //! temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name> --bucket-keys <file> --data <directory>
-//!     --root-key <file> --platform-issuer <file> [--app <app's key prefix> <bundle's hash> <verdicts directory>]...
+//!     --root-key <file> --platform-issuer <file> [--vault-store <url>]
+//!     [--app <app's key prefix> <bundle's hash> <verdicts directory>]...
 //! ```
 //!
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
 //! only admission wrote says what this node loads and holds it (C-15), as the IR's canonical bytes, so nothing here reads
 //! a skin (S-EVOLVE-08). It names each app it serves, since a node serves what it was started with, one bundle per app.
-//! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`.
+//! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`. It says what it was built from (C-13) as it starts,
+//! and `temper-serve --built-from` says only that.
 
 use core::sync::atomic::{AtomicU64, Ordering};
+use core::task::Context;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use temper_api::http::{Framing, frame, framed};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, Turn};
+use temper_egress::client::Client;
+use temper_egress::vault::Vault;
 use temper_host::Hosted;
+use temper_host::door::{AtTheDoor, at_the_door};
 use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
+use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{bundle_hash, sha256};
-use temper_ir::limits::{BOOT_ASK_AGAIN, DepthLeft, RECURSION};
+use temper_ir::limits::{BOOT_ASK_AGAIN, Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
 use temper_kernel::commit::{MoveReply, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
+use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
+use temper_kernel::keys::{KeyTable, RootKey};
 use temper_kernel::outcome::ReadRequest;
-use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine, PlatformRequest};
+use temper_kernel::overdue::StatedOverdue;
+use temper_kernel::platform::{
+    CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, changes_in_commit, commit_ask,
+};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
-use temper_kernel::served::NodeBundles;
+use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
-use temperd_runtime::node::{Asked, Node, NodeSettings};
+use temperd_runtime::node::{Asked, Confirmed, Latest, Node, NodeSettings, run_here};
 use temperd_s3::PlainSettings;
 
 /// A region's name, which a bucket that is not a cloud's takes as given.
@@ -73,6 +86,27 @@ struct NamedApp {
     verdicts: String,
 }
 
+/// What the operator states for one app's overdue timers, each number with its reason (B-10).
+#[derive(Clone, Debug)]
+struct StatedFires {
+    prefix: String,
+    a_second: String,
+    why_that_rate: String,
+    at_once: String,
+    why_that_many: String,
+}
+
+impl StatedFires {
+    /// These as the kernel holds them. A number of none or with no reason is none an operator can state.
+    fn stated(&self) -> Result<StatedOverdue, WillNotServe> {
+        let malformed = || WillNotServe::Malformed("--overdue-fires takes two numbers, each with its reason");
+        let count = |text: &str| text.parse().map(Count).map_err(|_| malformed());
+        let rate = (count(&self.a_second)?, self.why_that_rate.as_str());
+        let many = (count(&self.at_once)?, self.why_that_many.as_str());
+        StatedOverdue::new(rate, many).ok_or_else(malformed)
+    }
+}
+
 /// What this program is told.
 #[derive(Debug, Default)]
 struct Settings {
@@ -84,7 +118,11 @@ struct Settings {
     data: String,
     root_key: String,
     platform_issuer: String,
+    /// The operator's store that holds the key table and the vault's sealed values. A node told of none keeps neither,
+    /// and a write of a vault key reads as no answer.
+    vault_store: Option<String>,
     apps: Vec<NamedApp>,
+    overdue_fires: Vec<StatedFires>,
 }
 
 fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
@@ -101,10 +139,18 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--data" => settings.data = next("--data takes a directory")?,
             "--root-key" => settings.root_key = next("--root-key takes a file")?,
             "--platform-issuer" => settings.platform_issuer = next("--platform-issuer takes a file")?,
+            "--vault-store" => settings.vault_store = Some(next("--vault-store takes a URL")?),
             "--app" => settings.apps.push(NamedApp {
                 prefix: next("--app takes the app's key prefix")?,
                 bundle: next("--app takes a bundle's hash")?,
                 verdicts: next("--app takes a directory of verdicts")?,
+            }),
+            "--overdue-fires" => settings.overdue_fires.push(StatedFires {
+                prefix: next("--overdue-fires takes the app's key prefix")?,
+                a_second: next("--overdue-fires takes how many start in a second")?,
+                why_that_rate: next("--overdue-fires takes why that rate")?,
+                at_once: next("--overdue-fires takes how many are out at once")?,
+                why_that_many: next("--overdue-fires takes why that many")?,
             }),
             _ => return Err(WillNotServe::Usage("no such flag")),
         }
@@ -120,7 +166,13 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
         &settings.platform_issuer,
     ];
     if told.iter().any(|setting| setting.is_empty()) {
-        return Err(WillNotServe::Usage("every flag but --app is needed"));
+        return Err(WillNotServe::Usage(
+            "every flag but --app, --vault-store and --overdue-fires is needed",
+        ));
+    }
+    let names_an_app = |stated: &StatedFires| settings.apps.iter().any(|app| app.prefix == stated.prefix);
+    if !settings.overdue_fires.iter().all(names_an_app) {
+        return Err(WillNotServe::Usage("--overdue-fires names an app no --app names"));
     }
     Ok(settings)
 }
@@ -203,16 +255,49 @@ fn verdict_to_serve(app: &NamedApp) -> Result<Option<VerdictRecord>, WillNotServ
     Ok(verdict)
 }
 
+/// What this life of the node has adopted of one app's grants, which its machines read (S-POLICY-04).
+#[derive(Clone, Debug, Default)]
+struct GrantsHere {
+    adopted: Latest<AdoptedGrants>,
+    needed: Latest<bool>,
+}
+
+impl HeldGrants for GrantsHere {
+    fn again(&self) -> Box<dyn HeldGrants> {
+        Box::new(self.clone())
+    }
+    fn adopted(&self) -> Option<AdoptedGrants> {
+        self.adopted.read()
+    }
+    fn adopt(&self, grants: AdoptedGrants) {
+        self.adopted.write(grants);
+    }
+    fn need(&self) {
+        self.needed.write(true);
+    }
+    fn needed(&self) -> bool {
+        self.needed.read().unwrap_or(false)
+    }
+}
+
 /// The bundles this node starts with. An app is named by the operator's command line, and no request or record picks
 /// its scope: what the runtime would call its control actor is what the one door mints from.
-fn bundles_of(apps: &[NamedApp], api: &mut Api) -> Result<NodeBundles, WillNotServe> {
+fn bundles_of(
+    apps: &[NamedApp],
+    overdue_fires: &[StatedFires],
+    api: &mut Api,
+) -> Result<(NodeBundles, Vec<FollowedGrants>), WillNotServe> {
     let mut bundles = NodeBundles::default();
+    let mut followed = Vec::new();
     for app in apps {
         let RunningScope::Actor(control) = mint_running(&format!("{}{CONTROL_ACTOR}", app.prefix))
             .map_err(|_| WillNotServe::Malformed("--app names no app's key prefix"))?
         else {
             return Err(WillNotServe::Malformed("--app names a platform log"));
         };
+        for stated in overdue_fires.iter().filter(|stated| stated.prefix == app.prefix) {
+            bundles.state_overdue(&control.app(), stated.stated()?);
+        }
         let Some(verdict) = verdict_to_serve(app)? else {
             continue;
         };
@@ -221,7 +306,16 @@ fn bundles_of(apps: &[NamedApp], api: &mut Api) -> Result<NodeBundles, WillNotSe
             bundle: app.bundle.clone(),
             control_position: 0,
         };
-        bundles.hold_stored(&control.app(), &stored, serving);
+        let mut held = HeldBundle::of_stored(&stored, serving);
+        if held.reads_grants() {
+            let here = GrantsHere::default();
+            followed.push(FollowedGrants::of(
+                format!("{}{CONTROL_ACTOR}", app.prefix),
+                here.again(),
+            ));
+            held = held.deciding_under(Box::new(here));
+        }
+        bundles.hold(&control.app(), held);
         // Its generated API comes from the same bytes through the same decoder. Bytes that don't read fail the app's
         // actors alone, by the line above, and describe nothing.
         if let Ok(decoded) = from_ir_bytes(&stored, DepthLeft::of(RECURSION)) {
@@ -232,7 +326,39 @@ fn bundles_of(apps: &[NamedApp], api: &mut Api) -> Result<NodeBundles, WillNotSe
             app.prefix, app.bundle
         ));
     }
-    Ok(bundles)
+    Ok((bundles, followed))
+}
+
+/// Asks a control actor what its log holds of its app's grants, and adopts the answer.
+fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, one: &FollowedGrants, body: &[u8]) {
+    one.heard(reply_of(node.ask(one.control(), body)).as_deref());
+}
+
+/// A node decides under what each app's control actor's log holds (S-POLICY-03, S-POLICY-04), so it hears it before it
+/// takes a request, and again each time that log confirms a commit, which on one node is every commit it has. What a
+/// request finds still unread is the shell's to ask, as `Shell::answer` does.
+fn follow_grants(
+    node: &Node<Hosted<PlatformMachine>>,
+    followed: &[FollowedGrants],
+    told: Vec<FollowedGrants>,
+) -> Result<(), WillNotServe> {
+    for one in followed {
+        if let Some(body) = one.ask() {
+            adopt_grants(node, one, &body);
+        }
+    }
+    let on_this_node = node.clone();
+    let hear_commits = move |commit: Option<Confirmed>, _: &mut Context<'_>| {
+        let Some(commit) = commit else {
+            return;
+        };
+        for one in told.iter().filter(|one| one.control() == commit.actor) {
+            if let Some(body) = one.ask() {
+                adopt_grants(&on_this_node, one, &body);
+            }
+        }
+    };
+    node.run_off_handlers(hear_commits).map_err(|_| WillNotServe::Node)
 }
 
 /// The node, the API and what its answers are made with: everything a connection needs.
@@ -240,6 +366,9 @@ struct Shell {
     api: Api,
     node: Node<Hosted<PlatformMachine>>,
     apps: Vec<NamedApp>,
+    vault: Option<Arc<Vault<RootKey>>>,
+    /// What this node holds of each app's grants that a machine may be waiting on.
+    followed: Vec<FollowedGrants>,
     /// What makes each request's nonce its own: a digest of the root key's file, this boot, and how many came before it.
     seed: KeyBytes,
     boot: u64,
@@ -259,8 +388,34 @@ impl Shell {
         Nonce(bytes)
     }
 
-    /// What this request comes to.
+    /// One ask of an actor, through this node's door: on an actor with no files, what leaves nothing gets its answer
+    /// with no claim, and a listing that failed is no answer, so nothing is said to be absent (S-CLUSTER-02).
+    fn ask(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
+        let listed = self.node.has_files(actor);
+        match at_the_door::<PlatformMachine>(self.node.given(), mint_running(actor), listed, body, now_ms) {
+            AtTheDoor::ToTheActor => reply_of(self.node.ask(actor, body)),
+            AtTheDoor::Answered(reply) => Some(reply),
+            AtTheDoor::ListingFailed => {
+                say(&format!("serve: a listing of {actor} failed"));
+                None
+            }
+            AtTheDoor::Unreadable(why) => {
+                say(&format!(
+                    "serve: the door of {actor} could not read what it was asked: {why:?}"
+                ));
+                None
+            }
+        }
+    }
+
+    /// What this request comes to, after any ask of a control actor a machine here has needed an answer to.
     fn answer(&self, request: &ApiRequest) -> ApiAnswer {
+        for one in &self.followed {
+            if let Some(body) = one.next_ask(Node::<Hosted<PlatformMachine>>::now_ms()) {
+                adopt_grants(&self.node, one, &body);
+            }
+        }
         let mut turn = self
             .api
             .begin(request, Node::<Hosted<PlatformMachine>>::now_ms(), &self.nonce());
@@ -268,10 +423,14 @@ impl Shell {
             match turn {
                 Turn::Done(answer) => return answer,
                 Turn::Ask(asking) => {
-                    let reply = reply_of(self.node.ask(&asking.actor, &asking.body));
+                    let reply = self.ask(&asking.actor, &asking.body);
                     if is_of_a_move(&asking.body) {
                         tell_a_moves_end(&asking.actor, reply.as_deref());
                     }
+                    let carried = reply
+                        .as_deref()
+                        .is_none_or(|reply| self.carried_out(&asking.actor, &asking.body, reply, &request.body));
+                    let reply = reply.filter(|_| carried);
                     turn = self
                         .api
                         .heard(asking, reply.as_deref(), Node::<Hosted<PlatformMachine>>::now_ms());
@@ -286,6 +445,34 @@ impl Shell {
         }
     }
 
+    /// What a platform move just committed changed outside every actor, carried out before it is answered: the key
+    /// table's keys, and the value its request holds if it wrote a vault key (S-DOOR-03, S-LOG-04). What goes wrong
+    /// reads as no answer, and the same request again finds the same commit and carries it out again.
+    fn carried_out(&self, log: &str, asked: &[u8], reply: &[u8], value: &[u8]) -> bool {
+        if PlatformRequest::from_bytes(asked).is_err() {
+            return true;
+        }
+        let Ok(PlatformReply::Applied { position, .. }) = PlatformReply::from_bytes(reply) else {
+            return true;
+        };
+        let Some(vault) = &self.vault else {
+            return !may_seal(asked);
+        };
+        let Ok(ask) = commit_ask(position) else {
+            return false;
+        };
+        let Some(changes) = reply_of(self.node.ask(log, &ask))
+            .as_deref()
+            .and_then(changes_in_commit)
+        else {
+            return false;
+        };
+        changes.into_iter().all(|change| {
+            let (vault, value) = (Arc::clone(vault), value.to_vec());
+            run_here(Box::pin(async move { vault.carry_out(&change, &value).await })).is_ok()
+        })
+    }
+
     /// What admission, a program of its own, wrote of this bundle in this app's store: the verdict that lets it load if
     /// there is one, and else the last. This writes none, so no record means none has run.
     fn verdict_for(&self, asked: &Admitting) -> Option<VerdictRecord> {
@@ -297,6 +484,47 @@ impl Shell {
             Load::Refused => records.into_iter().last(),
         }
     }
+}
+
+/// Whether this ask writes a vault key, whose value a node with no store has nowhere to put.
+fn may_seal(asked: &[u8]) -> bool {
+    PlatformRequest::from_bytes(asked).is_ok_and(|request| request.action == PlatformAction::WriteVaultKey)
+}
+
+/// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name.
+/// Its randomness is a digest of the root key's file, this node, this boot and how many came before it, since a program
+/// of ours reads no other source, and only who holds the root can work it out.
+fn vault_of(
+    settings: &Settings,
+    seed: KeyBytes,
+    node: u64,
+    boot: u64,
+) -> Result<Option<Arc<Vault<RootKey>>>, WillNotServe> {
+    let Some(store) = &settings.vault_store else {
+        return Ok(None);
+    };
+    let table = KeyTable::new(
+        &settings.bucket,
+        RootKey::from_configuration(KeyMaterial::from_bytes(seed)),
+    )
+    .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
+    let mut count = 0_u64;
+    let draw = Box::new(move || {
+        count = count.saturating_add(1);
+        let mut framed = b"vault".to_vec();
+        framed.extend_from_slice(&seed);
+        framed.extend_from_slice(&node.to_be_bytes());
+        framed.extend_from_slice(&boot.to_be_bytes());
+        framed.extend_from_slice(&count.to_be_bytes());
+        let mut drawn = [0; size_of::<u64>()];
+        for (to, from) in drawn.iter_mut().zip(sha256(&framed).0) {
+            *to = from;
+        }
+        u64::from_be_bytes(drawn)
+    });
+    let vault = Vault::new(Client::on_this_host(), store, table, draw)
+        .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
+    Ok(Some(Arc::new(vault)))
 }
 
 /// Whether this ask is of a move's: none of what else an actor is asked, by the forms those are in.
@@ -332,7 +560,7 @@ fn first_start(shell: &Shell, config: &OperatorConfig) {
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
         if let Some(ask) = starts.next_ask(now_ms) {
             waited = false;
-            let reply = reply_of(shell.node.ask(CLUSTER_LOG, &ask));
+            let reply = shell.ask(CLUSTER_LOG, &ask);
             starts.heard(reply.as_deref(), Node::<Hosted<PlatformMachine>>::now_ms());
         } else if waited {
             break;
@@ -352,16 +580,17 @@ fn first_start(shell: &Shell, config: &OperatorConfig) {
 }
 
 fn run(settings: Settings) -> Result<(), WillNotServe> {
+    say(&format!("serve: {}", built_from::said()));
     let read = |what, path: &str| read_text(path).map_err(|failure| WillNotServe::File(what, failure));
     let seed: KeyBytes = sha256(read("the root key", &settings.root_key)?.as_bytes()).0;
-    let node_number = settings
+    let node_number: u64 = settings
         .node
         .parse()
         .map_err(|_| WillNotServe::Usage("--node takes a number"))?;
     let bucket_keys = bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?;
     let issuer = configured_issuer_of(&read("the platform issuer", &settings.platform_issuer)?)?;
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
-    let bundles = bundles_of(&settings.apps, &mut api)?;
+    let (bundles, followed) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api)?;
     let node = Node::start(
         NodeSettings {
             node: node_number,
@@ -369,15 +598,19 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             bucket_endpoint: settings.bucket_endpoint.clone(),
             bucket_name: settings.bucket.clone(),
             bucket_keys,
+            scan_ms: WAKE_SCAN_EVERY.value().0,
         },
         bundles,
     )
     .map_err(|_| WillNotServe::Node)?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
+    let vault = vault_of(&settings, seed, node_number, boot)?;
     let shell = Shell {
         api,
         node,
         apps: settings.apps,
+        vault,
+        followed,
         seed,
         boot,
         requests: AtomicU64::new(0),
@@ -388,6 +621,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             platform_issuer: Some(issuer),
         },
     );
+    let told = shell.followed.iter().map(FollowedGrants::again).collect();
+    follow_grants(&shell.node, &shell.followed, told)?;
     say(&format!("serve: listening on {}", settings.listen));
     let reading = |held: &[u8]| match frame(held) {
         Framing::More => Reading::More,
@@ -403,7 +638,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
 }
 
 fn main() -> ExitCode {
-    let went = settings_of(&arguments()).and_then(run);
+    let args = arguments();
+    if matches!(args.as_slice(), [only] if only == "--built-from") {
+        say(&format!("serve: {}", built_from::said()));
+        return ExitCode::SUCCESS;
+    }
+    let went = settings_of(&args).and_then(run);
     match went {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {

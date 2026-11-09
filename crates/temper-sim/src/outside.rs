@@ -133,6 +133,10 @@ struct State {
     /// Simulated time, as the run tells it.
     now_ms: u64,
     diverted: BTreeMap<IpAddr, IpAddr>,
+    /// Addresses that are object stores: a PUT keeps a target's bytes, a GET gives them and a DELETE drops them.
+    object_stores: BTreeSet<IpAddr>,
+    /// What those stores hold, by target. They are off every node, so no node's loss touches them.
+    objects: BTreeMap<String, Vec<u8>>,
     dials: Vec<Dial>,
     heard: Vec<Heard>,
     faults: u64,
@@ -157,6 +161,8 @@ impl Outside {
             seeded_faults: true,
             now_ms: 0,
             diverted: BTreeMap::new(),
+            object_stores: BTreeSet::new(),
+            objects: BTreeMap::new(),
             dials: vec![],
             heard: vec![],
             faults: 0,
@@ -231,6 +237,23 @@ impl Outside {
         self.state().faults
     }
 
+    /// This address is an operator's object store, off every node, as the store that holds blob bytes is
+    /// (S-DOOR-01). It takes the seed's faults like any peer.
+    pub fn keeps_objects(&self, address: IpAddr) {
+        self.state().object_stores.insert(address);
+    }
+
+    /// Every object the stores hold, by target.
+    #[must_use]
+    pub fn objects(&self) -> BTreeMap<String, Vec<u8>> {
+        self.state().objects.clone()
+    }
+
+    /// Someone with access to the store puts these bytes at this target, past the kernel: a row moved or changed.
+    pub fn place_object(&self, target: &str, bytes: Vec<u8>) {
+        self.state().objects.insert(target.to_owned(), bytes);
+    }
+
     /// The hash of everything this world did, which a run's own trace does not hold.
     #[must_use]
     pub fn trace(&self) -> String {
@@ -270,6 +293,25 @@ impl State {
     fn answer_to(&self, reached: SocketAddr, target: &str) -> Answer {
         let found = self.answers.get(&(reached.ip(), target.to_owned()));
         found.cloned().unwrap_or_else(|| Answer::plain(200, "ok"))
+    }
+
+    /// What an object store does with the request it just read, and what it answers.
+    fn store_takes(&mut self, request: &Heard) -> Vec<u8> {
+        match request.method.as_str() {
+            "PUT" => {
+                self.objects.insert(request.target.clone(), request.body.clone());
+                store_reply(200, &[])
+            }
+            "GET" => self
+                .objects
+                .get(&request.target)
+                .map_or_else(|| store_reply(404, &[]), |bytes| store_reply(200, bytes)),
+            "DELETE" => {
+                self.objects.remove(&request.target);
+                store_reply(204, &[])
+            }
+            _ => store_reply(405, &[]),
+        }
     }
 
     /// What this target does with the request it just read.
@@ -433,13 +475,17 @@ impl Connection {
             return;
         };
         self.inbound.clear();
-        match state.turn_of(self.reached, &request.target) {
-            Turn::Answer(answer) => self.outbound = reply_bytes(&answer),
-            Turn::AnswerAfter(after_ms, answer) => {
-                self.outbound = reply_bytes(&answer);
-                self.answers_at = Some(state.now_ms.saturating_add(after_ms));
+        if state.object_stores.contains(&self.reached.ip()) {
+            self.outbound = state.store_takes(&request);
+        } else {
+            match state.turn_of(self.reached, &request.target) {
+                Turn::Answer(answer) => self.outbound = reply_bytes(&answer),
+                Turn::AnswerAfter(after_ms, answer) => {
+                    self.outbound = reply_bytes(&answer);
+                    self.answers_at = Some(state.now_ms.saturating_add(after_ms));
+                }
+                Turn::Break => self.broken = true,
             }
-            Turn::Break => self.broken = true,
         }
         state.trace.absorb(&request);
         state.heard.push(request);
@@ -528,6 +574,13 @@ fn whole_request(bytes: &[u8], reached: SocketAddr, tls_name: Option<&str>) -> O
         headers,
         body: body.to_vec(),
     })
+}
+
+/// An object store's answer, whose body is bytes and not text.
+fn store_reply(status: u16, body: &[u8]) -> Vec<u8> {
+    let mut bytes = format!("HTTP/1.1 {status} Answer\r\ncontent-length: {}\r\n\r\n", body.len()).into_bytes();
+    bytes.extend_from_slice(body);
+    bytes
 }
 
 fn reply_bytes(answer: &Answer) -> Vec<u8> {
