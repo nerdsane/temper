@@ -934,6 +934,20 @@ pub fn compare_magnitudes(one: &[u8], two: &[u8]) -> Ordering /*~ named order ~*
     Ordering::Equal
 }
 
+/*~
+/// What the first bytes of a magnitude hold, one byte further on: what they held, a byte's worth up, and that byte.
+proof fn lemma_magnitude_reads_one_more(bytes: Seq<u8>, at: int)
+    requires
+        0 <= at < bytes.len(),
+    ensures
+        magnitude_of(bytes.subrange(0, at + 1)) == magnitude_of(bytes.subrange(0, at)) * 256 + bytes[at],
+{
+    let longer = bytes.subrange(0, at + 1);
+    assert(longer.drop_last() =~= bytes.subrange(0, at));
+    assert(longer.last() == bytes[at]);
+}
+~*/
+
 impl Int {
     /*~
     /// Is this below zero?
@@ -1102,6 +1116,36 @@ impl Int {
     pub fn magnitude(&self) -> &[u8] /*~ named bytes ~*/
     /*~ ensures bytes@ == self.magnitude_is(), ~*/ {
         self.magnitude.as_slice()
+    }
+
+    /// The number, if an `i128` holds it and it isn't zero below zero: what a question writes as one word, or one
+    /// under a minus.
+    pub fn small(&self) -> Option<i128> /*~ named small ~*/
+    /*~ ensures small matches Some(number) ==> number as int == self.number(), ~*/ {
+        let mut magnitude: i128 = 0;
+        let mut at: usize = 0;
+        while at < self.magnitude.len()
+        /*~
+            invariant
+                at <= self.magnitude@.len(),
+                0 <= magnitude,
+                magnitude as int == magnitude_of(self.magnitude@.subrange(0, at as int)) as int,
+            decreases self.magnitude@.len() - at,
+        ~*/
+        {
+            let byte = *self.magnitude.get(at)?;
+            /*~ proof { lemma_magnitude_reads_one_more(self.magnitude@, at as int); } ~*/
+            magnitude = magnitude.checked_mul(256)?.checked_add(i128::from(byte))?;
+            at = at.checked_add(1)?;
+        }
+        /*~ proof { assert(self.magnitude@.subrange(0, at as int) =~= self.magnitude@); } ~*/
+        if !self.negative {
+            return Some(magnitude);
+        }
+        if magnitude == 0 {
+            return None;
+        }
+        0_i128.checked_sub(magnitude)
     }
 }
 

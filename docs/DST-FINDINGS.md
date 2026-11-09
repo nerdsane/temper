@@ -475,7 +475,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** S-IR-05's default says a record id is opaque, and `café 日本語`, `customer:one/two` and `a'b` stay valid. A first move of `Tag('a%27b')`, `Tag('caf%C3%A9%20%E6%97%A5%E6%9C%AC%E8%AA%9E')`, `Tag('customer%3Aone%2Ftwo')` and `Tag('asha%40shop.invalid')` each answered 404 `undeclared_route`, while `Tag('plain')` answered 200. The route names a record's actor `<Set>-<id>` (`name_at_the_door`) and `ActorId::new` takes only letters, digits, `-` and `_`, so `actor_of` gives nothing and the route reads as no route. An app whose ids are emails, or hold a space, a colon or a quote, can make no record.
 - **Also shown, the same run:** an id of 1,024 bytes, `RECORD_ID`'s bound, answered 503 `unknown`, as finding 59's open part says: its actor's keys pass S3's 1,024 bytes, which the simulated bucket now refuses as S3 does.
 - **Where:** our code: `crates/temper-api/src/route.rs` (`actor_of`), `crates/temper-kernel/src/claims.rs` (`name_at_the_door`), `crates/temper-ir/src/scope.rs` (`ActorId::new`).
-- **Fixed:** in wire-reads' push, the same one as finding 85: `name_at_the_door` names an actor by an id that can't stand in a name, or one past 800 bytes (`ID_IN_AN_ACTORS_NAME`), by its digest, and the door, a conflict and a send all name it there, so `any_id_names_one_actor` moves and reads `café 日本語`, `customer:one/two`, `a'b`, `dot.in.it`, 200 bytes and 1,024 bytes through the route. Still the lead's: a rule for an actor already named by an id that now goes by its digest, one starting with `_`, since no other id that goes by its digest could name an actor before. None is known to exist.
+- **Fixed:** in wire-reads' push, the same one as finding 86: `name_at_the_door` names an actor by an id that can't stand in a name, or one past 800 bytes (`ID_IN_AN_ACTORS_NAME`), by its digest, and the door, a conflict and a send all name it there, so `any_id_names_one_actor` moves and reads `café 日本語`, `customer:one/two`, `a'b`, `dot.in.it`, 200 bytes and 1,024 bytes through the route. Still the lead's: a rule for an actor already named by an id that now goes by its digest, one starting with `_`, since no other id that goes by its digest could name an actor before. None is known to exist.
 
 ## 79. 1,024 connections that send nothing shut every other caller out for 30 s, with no answer
 
@@ -501,7 +501,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, or how a log's commits are read across commits: not looked into further. Whether a development build owes a bucket an earlier one wrote is for the lead; a node that loops on a log it can't read, with no exit, is wrong either way.
 - **Fixed:** open.
 
-## 85. A child a move made could be reached by no request, and a conflict over its value named no one
+## 85. Two nodes could seal under one key with the same nonce
+
+- **Scenario:** none yet. Found by reading, in the DST audit of 9 November, because `temper-serve`'s shell runs in no scenario (that audit's finding 1). A scenario is owed with the shell library: two nodes that boot in the same simulated millisecond, red on the old derivation.
+- **Found at:** reading main 7bd8c3ea, `Shell::nonce` in `crates/temper-serve/src/main.rs`.
+- **Wrong:** a request's nonce was a digest of the root key's file, the boot's clock and a count, and left out which node made it. Every node of a cluster seals under the same root key, so two nodes that booted in the same millisecond drew the same nonces in the same order, and the same caller's sealed subject (`identity_ask`) sealed on each could use one nonce twice under one key, which `temper_kernel::seal` says gives both values away.
+- **Where:** our code, `crates/temper-serve/src/main.rs`.
+- **Fixed:** in the push that adds this line. The nonce is a digest of `nonce`, the root key's file, the node's number, the boot's clock and a count, so it is also never the vault's draw from the same inputs. One node's clock set back to the same millisecond can still repeat one, as `docs/NOT-WIRED.md` says.
+
+## 86. A child a move made could be reached by no request, and a conflict over its value named no one
 
 - **Scenario:** `a_child_is_reached_by_its_id`, `any_id_names_one_actor`, `a_conflict_names_the_child_that_holds_a_value` and `a_message_reaches_a_child_of_another_group`, seed 1 each, with `a_repeat_must_ask_what_its_first_asked`, `a_read_finds_only_the_record_it_names`, `a_commit_holds_each_follow_on_as_declared` and `a_read_is_decided_for_who_asks` once their ids said SPEC's form. Their lines are in the `RED.md` beside each.
 - **Found at:** 0dfb80024 and 740f69ba1, on the branch `work/wire-reads`.

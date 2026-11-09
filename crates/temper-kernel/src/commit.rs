@@ -113,7 +113,7 @@ use crate::read_models::{store_rows_of, tail_from};
 use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
-use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
+use crate::start::{BundleUnreadable, NotRecovered, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use delivery::Pending;
 
@@ -3602,14 +3602,20 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
     Ok(())
 }
 
-/// What a start's read that ended in this comes to. A log with a row that does not read fails what needs it, and the
-/// holder stays, so that its damage goes nowhere. Anything else in the way means it has nothing to serve with.
-pub(crate) fn read_that_did_not_answer(txn: &mut impl Txn) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
-    let rows = commit_rows(txn).map_err(|_| StartFailure::of_store(txn.store_said()))?;
+/// Whether a start's read that ended in this failure ended for a row of its log that does not read. If so that row fails
+/// what needs it, as `CorruptRecord`, which its caller keeps, and the holder stays, so that its damage goes nowhere.
+/// Anything else in the way means it has nothing to serve with, and the failure goes up: what the store says of it by
+/// type, or the failure itself. If the log can't even be listed, that listing's failure is the last its store said
+/// anything of, so it is the one that goes up. What its caller keeps never comes out of the failure.
+pub(crate) fn blamed_on_a_row(why: MachineError, txn: &mut impl Txn) -> Result<(), NotRecovered> {
+    let rows = match commit_rows(txn) {
+        Ok(rows) => rows,
+        Err(listing) => return Err(NotRecovered::of_store(listing, txn.store_said())),
+    };
     if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
-        return Ok(Err(StartFailure::CorruptRecord));
+        return Ok(());
     }
-    Err(StartFailure::of_store(txn.store_said()))
+    Err(NotRecovered::of_store(why, txn.store_said()))
 }
 
 /// The commits at the end of this actor's log, from where its read model says a read of them starts, as the transaction
@@ -3703,7 +3709,7 @@ impl ActorMachine for MoveMachine {
     /// Loads the app's bundle, and reads through the read door, as the platform: the record the end of its log wrote
     /// last, or if that wrote none, this actor's own. So a start reads the end of the log, and no more of it or of any
     /// other record unless no commit there wrote one (S-CLUSTER-06), and any answer shows the door works (S-CLUSTER-03).
-    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), NotRecovered> {
         self.load_bundle(running)?;
         let actor = match running {
             Some(RunningScope::Actor(actor)) => Some(actor.scope()),
@@ -3715,8 +3721,9 @@ impl ActorMachine for MoveMachine {
         };
         let tail = match commits_of_the_tail(txn) {
             Ok(tail) => tail,
-            Err(_) => {
-                self.read_at_start = read_that_did_not_answer(txn)?;
+            Err(why) => {
+                blamed_on_a_row(why, txn)?;
+                self.read_at_start = Err(StartFailure::CorruptRecord);
                 return Ok(());
             }
         };
@@ -3737,7 +3744,10 @@ impl ActorMachine for MoveMachine {
             }
         };
         self.read_at_start = match read {
-            Err(_) => read_that_did_not_answer(txn)?,
+            Err(why) => {
+                blamed_on_a_row(why, txn)?;
+                Err(StartFailure::CorruptRecord)
+            }
             Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
                 ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),
                 ReadOutcome::Absent { .. } => Ok(ReadAnswer::Absent),
@@ -3746,7 +3756,7 @@ impl ActorMachine for MoveMachine {
                     code: FailureCode::ReadRefused | FailureCode::PolicyEngine,
                     ..
                 } => Ok(ReadAnswer::Refused),
-                ReadOutcome::Failed { .. } => return Err(StartFailure::RecoveryFailed),
+                ReadOutcome::Failed { .. } => return Err(StartFailure::RecoveryFailed.into()),
             },
         };
         Ok(())
