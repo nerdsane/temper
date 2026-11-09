@@ -355,6 +355,11 @@ impl AppState {
         self.timers.values()
     }
 
+    /// The calls waiting for their answers, in their order.
+    pub fn answers(&self) -> &[AnswerRow] {
+        &self.answers
+    }
+
     fn renamed(&self, renaming: &Renaming) -> Self {
         let renamed_actor = |actor: &Actor| Actor {
             record: actor.record.clone(),
