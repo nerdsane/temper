@@ -164,7 +164,7 @@ fn latest_of<'a>(actors: &str, nodes: &'a [NodeReport]) -> BTreeMap<&'a str, &'a
 
 fn state_of(latest: &BTreeMap<&str, &ActorReport>) -> AppState {
     let control = latest.get(CONTROL_ACTOR);
-    if let AppStatus::Failed { why } = app_status_of(control.map(|one| one.start)) {
+    if let AppStatus::Failed { why } = app_status_of(control.map(|one| (one.start, one.epoch))) {
         return AppState::Failed { why };
     }
     if control.is_some_and(|one| one.is_loaded()) {

@@ -7,6 +7,7 @@ use temperd_loopback::{client, with_server};
 use temperd_ownership::store::{Condition, Operation, Response};
 use temperd_ownership::{Effect, Event, Now, Ownership, Process, Request, owner_key};
 use temperd_s3::Bucket;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 #[tokio::test]
@@ -261,4 +262,45 @@ async fn an_unreachable_endpoint_is_an_unknown_outcome() {
     assert!(matches!(response, Response::Failed(_)), "{response:?}");
     let response = s3.execute(&Operation::delete("k")).await;
     assert!(matches!(response, Response::Failed(_)), "{response:?}");
+}
+
+/// What the adapter makes of a PUT that hears this status from a server that answers nothing else.
+/// The loopback server and the simulated bucket never answer 409.
+async fn a_put_that_hears(status: &str, code: &str) -> Response {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let s3 = client(&format!("http://{}", listener.local_addr().unwrap()));
+    let serve = async {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = vec![];
+        // The headers, then the one byte of the body.
+        while !request
+            .windows(5)
+            .any(|w| w.starts_with(b"\r\n\r\n") && w[4] == b'1')
+        {
+            assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+        }
+        let body = format!("<Error><Code>{code}</Code><Message>from the test</Message></Error>");
+        let length = body.len();
+        let answer = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/xml\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}"
+        );
+        stream.write_all(answer.as_bytes()).await.unwrap();
+    };
+    let op = Operation::put("k", Condition::Absent, b"1".to_vec());
+    let (answer, ()) = tokio::join!(s3.execute(&op), serve);
+    answer
+}
+
+#[tokio::test]
+async fn a_409_is_contended_and_a_412_is_a_conflict() {
+    assert_eq!(
+        a_put_that_hears("409 Conflict", "ConditionalRequestConflict").await,
+        Response::Contended
+    );
+    assert_eq!(
+        a_put_that_hears("412 Precondition Failed", "PreconditionFailed").await,
+        Response::Conflict
+    );
+    let other = a_put_that_hears("503 Slow Down", "SlowDown").await;
+    assert!(matches!(other, Response::Failed(_)), "{other:?}");
 }

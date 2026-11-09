@@ -296,8 +296,10 @@ fn tuning(seed: u64) -> ExecTuning {
         log_limit_frames: pick(&mut rng, &[32, 128, 4_096]),
         scanner: true,
         wake_limit: Some(limit(pick(&mut rng, &[1, 2, 1_000]))),
+        scan_ms: None,
         seam: false,
         start_after_snapshot: false,
+        waits_for_its_lease: false,
     }
 }
 
