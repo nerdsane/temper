@@ -897,6 +897,24 @@ impl<N: MakesMachine> World<N> {
         }
     }
 
+    /// A GET, under this credential if it presents one.
+    pub fn get(&self, path: &str, credential: Option<&str>) -> ApiRequest {
+        let headers = credential.map(|credential| ("Authorization".to_owned(), format!("Bearer {credential}")));
+        ApiRequest {
+            method: "GET".to_owned(),
+            path: path.to_owned(),
+            headers: headers.into_iter().collect(),
+            body: Vec::new(),
+        }
+    }
+
+    /// From here on the API holds what this bundle lowers to, as a node's program holds what the verdict it serves holds.
+    pub fn api_holds(&mut self, bundle: &str) {
+        self.shell
+            .api
+            .hold(&bundle_hash(bundle.as_bytes()), loaded(bundle), None);
+    }
+
     /// Asks one actor one thing, sent again as it was if time has to pass, and `None` if nothing ever answered.
     fn ask_now(&mut self, actor: &str, body: &[u8]) -> Result<Option<Vec<u8>>, Stop> {
         self.shell.raw.remove(body);

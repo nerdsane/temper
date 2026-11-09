@@ -7,7 +7,10 @@ use crate::Entry;
 mod a_binding_lists_its_agents_kinds;
 mod a_kind_comes_from_its_credential_alone;
 mod a_move_reads_what_its_app_declares;
+mod a_create_with_no_id_gets_one_by_its_key;
 mod a_path_names_its_actions_record;
+mod a_read_gives_what_a_move_takes;
+mod a_refused_page_says_why;
 mod a_repeat_is_read_as_it_was_sent;
 mod a_value_is_claimed_through_the_route;
 mod a_wrong_value_moves_nothing;
@@ -38,6 +41,18 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "an_input_option_takes_what_it_holds",
         run: an_input_option_takes_what_it_holds::run,
+    },
+    Entry {
+        name: "a_read_gives_what_a_move_takes",
+        run: a_read_gives_what_a_move_takes::run,
+    },
+    Entry {
+        name: "a_refused_page_says_why",
+        run: a_refused_page_says_why::run,
+    },
+    Entry {
+        name: "a_create_with_no_id_gets_one_by_its_key",
+        run: a_create_with_no_id_gets_one_by_its_key::run,
     },
     Entry {
         name: "a_binding_lists_its_agents_kinds",
