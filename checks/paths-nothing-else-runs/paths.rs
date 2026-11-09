@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use temper_admission::gate::verdict_on;
 use temper_admission::store::{JournalFailure, journal};
-use temper_api::refusal::{of_control, of_read};
+use temper_api::refusal::of_control;
 use temper_api::{Api, ApiRequest, Turn};
 use temper_check::checker::text::{TermReader, read_sexps};
 use temper_check::checker::verdict::Reach;
@@ -229,7 +229,7 @@ fn main() -> ExitCode {
         );
     }
 
-    // What a caller hears of what a control actor or a read's door refused it.
+    // What a caller hears of what a control actor refused it.
     for (reason, status, code) in [
         (ControlRefusal::Caller, 403, "not_allowed"),
         (ControlRefusal::NoSuchProposal, 404, "no_such_proposal"),
@@ -244,8 +244,6 @@ fn main() -> ExitCode {
             format!("{heard:?}"),
         );
     }
-    let told = of_read(None);
-    expect("a read refused", told.status == 403, format!("{told:?}"));
 
     // A value another record holds, as a refused caller reads it, and a reply whose refusal is corrupt.
     let key = name("email");

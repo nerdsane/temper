@@ -446,7 +446,7 @@ fn parse_with<'text, S: Spelling<'text>>(
     text: &'text str,
     top: Below,
 ) -> Result<Spec<'text>, ParseError> {
-    let tokens = read_tokens(spelling, text)?;
+    let tokens = read_tokens(spelling, text, text.as_bytes())?;
     let mut parser = Parser {
         spelling,
         text,

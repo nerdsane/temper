@@ -12,6 +12,7 @@ use temper_ir::limits::{BOOT_ASK_AGAIN, BOOT_ASK_LASTS};
 use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::platform::{PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, field, key_named};
+use crate::status::{ActorReport, Placed};
 use crate::{MachineError, Row, Txn};
 
 /// What a cluster's first start's asks are told from any caller's by, which every node's shares, so that one move
@@ -166,7 +167,7 @@ pub enum StartReport {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartEnded {
     Ready { epoch: u64, read: ReadAnswer },
-    Failed { why: StartFailure },
+    Failed { epoch: u64, why: StartFailure },
 }
 
 /// How a node holds an actor right now.
@@ -191,7 +192,7 @@ pub const fn status_of(ended: Option<StartEnded>, holding: Holding) -> StartStat
         (Some(StartEnded::Ready { epoch, read }), Holding::Serving { epoch: serves }) if epoch == serves => {
             StartStatus::Ready { read }
         }
-        (Some(StartEnded::Failed { why }), Holding::NotHeld | Holding::OnItsWay | Holding::Serving { .. }) => {
+        (Some(StartEnded::Failed { why, .. }), Holding::NotHeld | Holding::OnItsWay | Holding::Serving { .. }) => {
             StartStatus::Failed { why }
         }
         _ => StartStatus::Starting,
@@ -236,6 +237,7 @@ impl NodeStarts {
         let ended = match ReadAnswer::of_said(said) {
             Some(read) => StartEnded::Ready { epoch, read },
             None => StartEnded::Failed {
+                epoch,
                 why: StartFailure::of_hook(core::str::from_utf8(said).unwrap_or_default()),
             },
         };
@@ -243,20 +245,51 @@ impl NodeStarts {
     }
 
     /// This actor's hook ended with this error, and there is no instance.
-    pub fn hook_failed(&mut self, actor: &str, error: &str) {
+    pub fn hook_failed(&mut self, actor: &str, epoch: u64, error: &str) {
         let why = StartFailure::of_hook(error);
-        self.ended.insert(String::from(actor), StartEnded::Failed { why });
+        self.ended
+            .insert(String::from(actor), StartEnded::Failed { epoch, why });
     }
 
-    /// This actor's store gave up on it here, for this reason as the runtime words it.
-    pub fn store_failed(&mut self, actor: &str, reason: &str) {
+    /// This actor's store gave up on it here, under this epoch, for this reason as the runtime words it.
+    pub fn store_failed(&mut self, actor: &str, epoch: u64, reason: &str) {
         let why = StartFailure::of_stored_files(reason);
-        self.ended.insert(String::from(actor), StartEnded::Failed { why });
+        self.ended
+            .insert(String::from(actor), StartEnded::Failed { epoch, why });
     }
 
     /// How this actor's start stands, given how this node holds it now.
     pub fn status(&self, actor: &str, holding: Holding) -> StartStatus {
         status_of(self.ended.get(actor).copied(), holding)
+    }
+
+    /// What this life says of each actor it has a place for, and of each other it has seen a start of end
+    /// (S-CLUSTER-07).
+    pub fn actor_reports(&self, placed: Vec<Placed>) -> Vec<ActorReport> {
+        let held = |ended: &StartEnded| match ended {
+            StartEnded::Ready { epoch, .. } | StartEnded::Failed { epoch, .. } => *epoch,
+        };
+        let gone = self
+            .ended
+            .iter()
+            .filter(|(actor, _)| !placed.iter().any(|one| one.actor == **actor));
+        let not_placed: Vec<ActorReport> = gone
+            .map(|(actor, ended)| ActorReport {
+                actor: actor.clone(),
+                holding: Holding::NotHeld,
+                start: status_of(Some(*ended), Holding::NotHeld),
+                epoch: Some(held(ended)),
+                next_due_ms: None,
+            })
+            .collect();
+        let placed = placed.into_iter().map(|one| ActorReport {
+            start: self.status(&one.actor, one.holding),
+            epoch: one.epoch.or_else(|| self.ended.get(&one.actor).map(held)),
+            actor: one.actor,
+            holding: one.holding,
+            next_due_ms: one.next_due_ms,
+        });
+        placed.chain(not_placed).collect()
     }
 
     /// What this life's starts have said of its configuration.
