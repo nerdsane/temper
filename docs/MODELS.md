@@ -46,7 +46,7 @@ Each new model has a `README.md` saying what it leaves out and how the code is t
 | **Permitted follow-ons** (new) | `permitted-follow-ons` | What S-AUTH-06's proof has to say, over a family of bundles. One reading for Sesh | `79` | 4 rules out |
 | **Module review** (new) | `module-review` | S-VERIFY-08's review step: a pass on each module, a rejection final, no reviewer a typed refusal, each answer stored through replay, re-admission and a new reviewer. Two readings for Sesh | `79` | 9 rules out |
 
-`79` is `checks/79-models-of-the-rest`. `checks/48-explorer-search`, `49-lean-*` and `49-core-proofs` hold the explorer and the core's code: those are proofs under `proofs/` and not models here, and they answer other rows.
+`79` is `checks/79-models-of-the-rest`. It keeps a pass under the hash of what it reads at HEAD (`models/`, `scenarios/`, `crates/`, `vendor/`, its lists, the locks and the toolchain), so a commit that changes none of them runs nothing again (decision 116); one that does runs it all, about 11 minutes on a quiet workspace and 25 at a load of 100 to 170. `checks/48-explorer-search`, `49-lean-*` and `49-core-proofs` hold the explorer and the core's code: those are proofs under `proofs/` and not models here, and they answer other rows.
 
 `85` is `checks/85-quint-models-on-tlc`. It runs the Quint models under TLC on every gate run: each at its default size to a complete pass with every property, each rule taken out, 10 of the log model's and 11 of the timers', and caught by the property its `RESULTS.md` names, each witness reached, and the two ports at Stateright's `small`, all pinned in `checks/quint-models/results.txt`. TLC reads compiled modules checked in under `kernel/quint/tla`, since `quint compile` needs Apalache, which Quint fetches from GitHub and the gate's machines don't have: hashes tie them to the Quint text, and where Quint and Apalache are both on the machine the check compiles again and compares. `COMPARISON.md` is still what the models are for, and C-11's default keeps them as they are. `barrier` and the older folders of `messages`, `claims` and `calls` run under `on-host` and `BASELINE.md` only.
 
@@ -106,7 +106,7 @@ Every row with route `proven` is here, and every row whose promise is about orde
 | S-READ-02 | dst | `index-chain` R-5 | A list holds what single reads return | Offered moves |
 | S-READ-03 | qa | `policy-first` | If-Match after a repeat | The rest is QA's |
 | S-READ-04 | budget | `index-chain` F-1, F-2, R-4 | Feeds only from changes and unknowns, at rest the index matches | The numbers are the budget's |
-| S-READ-05 | dst | `stream` | A page stops at its decision, each next one decided again | The window's edge |
+| S-READ-05 | dst | `stream` | A page stops at its decision, each next one decided again, both walked against the real pages by `stream-tie` | The window's edge |
 | S-READ-06 | dst | `stream` | No item after an answered revocation, log order per actor, a reconnect with no position told so | More than one client or delivering node |
 | S-READ-08 | dst | `upload` | Bytes count once a commit names them, swept only past the window, read before and after their move | **Finding F-1** in `upload`: a committed upload's bytes can be swept |
 | S-MODULE-06 | dst | `module-run`, `calls` D29-4 | The spec's table picks the move, a late outcome moves nothing unless a guard holds, and is journaled | One candidate here |
