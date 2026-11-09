@@ -195,7 +195,7 @@ pub fn what_affects(reads: &RuleReads, writes: &Writes) -> Option<String> {
         return Some("it reads a created or updated time, or a record this can't tie to its fields".to_string());
     }
     if let Some((record, field)) = reads.fields.iter().find(|read| writes.fields.contains(*read)) {
-        return Some(format!("a move changes {}.{}", record.as_str(), field.as_str()));
+        return Some(format!("a move changes the field {} of a {}", field.as_str(), record.as_str()));
     }
     if let Some(record) = reads.tables.iter().find(|record| writes.created.contains(*record)) {
         return Some(format!("a move creates a {}", record.as_str()));
@@ -233,7 +233,7 @@ pub fn rules_nothing_affects(app: &App) -> Vec<NothingAffects> {
             let mut named: Vec<String> = reads
                 .fields
                 .iter()
-                .map(|(record, field)| format!("{}.{}", record.as_str(), field.as_str()))
+                .map(|(record, field)| format!("the field {} of a {}", field.as_str(), record.as_str()))
                 .collect();
             named.extend(
                 reads
@@ -261,7 +261,8 @@ pub fn rules_nothing_affects(app: &App) -> Vec<NothingAffects> {
 /// An action no state the explorer expanded enables, with the search that says so.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NeverEnabled {
-    pub action: String,
+    /// Which action, by its place among the facts' actions, which are the app's in its order.
+    pub at: usize,
     /// How that search ended and its printed bounds, each a line with no line's end in it.
     pub search: Vec<String>,
 }
@@ -353,10 +354,10 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
             .map(|line| line.trim().to_string())
             .collect();
         enabling.searched.push(lines.join("; "));
-        for (action, record_type) in facts.actions.iter().zip(moves) {
+        for (at, (action, record_type)) in facts.actions.iter().zip(moves).enumerate() {
             if set.contains(record_type) && report.never_enabled.contains(action) {
                 enabling.never_enabled.push(NeverEnabled {
-                    action: action.clone(),
+                    at,
                     search: lines.clone(),
                 });
             }

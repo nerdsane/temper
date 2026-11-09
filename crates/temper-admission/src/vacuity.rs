@@ -46,9 +46,9 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, String> {
     let step = AppOnTheStep::new(app.clone());
     let enabling = actions_never_enabled(&step, &Budget::CALIBRATED, &moves);
     if let Some(never) = enabling.never_enabled.first() {
+        let action = app.actions.get(never.at).map_or("", |action| action.name.as_str());
         return Err(format!(
-            "action {} has no enabling state within the explorer's bounds, and no witness was given: {}",
-            never.action,
+            "action {action} has no enabling state within the explorer's bounds, and no witness was given: {}",
             never.search.join("; ")
         ));
     }

@@ -86,7 +86,7 @@ esac
 said="$(admit unaffected-rule.qnt)" || exit 2
 first="${said%%$'\n'*}"
 case "$first" in
-    *"refused "*": the vacuity and seed checks: rule maker_stays_blank is vacuous: "*"Lamp.maker"*)
+    *"refused "*": the vacuity and seed checks: rule maker_stays_blank is vacuous: "*"the field maker of a Lamp"*)
         echo "vacuity-and-seeds: unaffected-rule.qnt: refused as vacuous" ;;
     *) fail "unaffected-rule.qnt was not refused as vacuous: $first" ;;
 esac
