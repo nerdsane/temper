@@ -13,12 +13,13 @@ use temper_check::gate::ModuleTools;
 use temper_io::{make_directories, run_with_input, write_text};
 use temper_ir::kinds::expr::{BinaryOp, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
+use temper_ir::limits::{Count, MODULE_FLAT_PARAMETERS, MODULE_TOOL_SAID_CHARACTERS};
 use temper_ir::values::{Name, Type, Value};
 
 /// What an author's source may not name, whatever else it does: each is a way to have Verus trust what it did not prove,
 /// or to reach past the module's one import. The door's function and the trusted list's specs sit in generated text. So
 /// is any name that starts `assume_` or `external_`, as `checks/42-no-escapes` holds kernel code.
-const TRUST_ESCAPES: [&str; 17] = [
+const TRUST_ESCAPES: &[&str] = &[
     "assume",
     "admit",
     "axiom",
@@ -56,11 +57,11 @@ fn words_of(source: &str) -> Result<BTreeSet<String>, String> {
         } else if byte == b'\'' {
             end_of_char_or_lifetime(rest)
         } else if is_word_byte(byte) {
-            let (raw, name) = rest.strip_prefix(b"r#").map_or((0, rest), |name| (2, name));
+            let name = rest.strip_prefix(b"r#").unwrap_or(rest);
             let length = name.iter().take_while(|one| is_word_byte(**one)).count();
             let word = name.get(..length).unwrap_or_default();
             words.insert(String::from_utf8_lossy(word).into_owned());
-            length.saturating_add(raw)
+            rest.len().saturating_sub(name.len()).saturating_add(length)
         } else if byte == b'#' {
             return Err("it holds an attribute, and generated text alone may".to_string());
         } else {
@@ -90,35 +91,35 @@ const fn is_word_byte(byte: u8) -> bool {
 /// A block comment's length. They nest.
 fn end_of_block_comment(rest: &[u8]) -> Result<usize, String> {
     let mut opened: u64 = 0;
-    let mut at: usize = 0;
-    while let Some(pair) = rest.get(at..at.saturating_add(2)) {
-        if pair == b"/*" {
+    let mut left = rest;
+    loop {
+        if let Some(after) = left.strip_prefix(b"/*") {
             opened = opened.saturating_add(1);
-            at = at.saturating_add(2);
-        } else if pair == b"*/" {
+            left = after;
+        } else if let Some(after) = left.strip_prefix(b"*/") {
             opened = opened.saturating_sub(1);
-            at = at.saturating_add(2);
+            left = after;
             if opened == 0 {
-                return Ok(at);
+                return Ok(rest.len().saturating_sub(left.len()));
             }
         } else {
-            at = at.saturating_add(1);
+            left = left.get(1..).ok_or("a comment does not end")?;
         }
     }
-    Err("a comment does not end".to_string())
 }
 
 /// A string's length, from its opening quote.
 fn end_of_string(rest: &[u8]) -> Result<usize, String> {
-    let mut at: usize = 1;
-    while let Some(byte) = rest.get(at) {
-        match byte {
-            b'\\' => at = at.saturating_add(2),
-            b'"' => return Ok(at.saturating_add(1)),
-            _ => at = at.saturating_add(1),
+    let mut left = rest.get(1..).unwrap_or_default();
+    loop {
+        if let Some(after) = left.strip_prefix(b"\\") {
+            left = after.get(1..).unwrap_or_default();
+        } else if let Some(after) = left.strip_prefix(b"\"") {
+            return Ok(rest.len().saturating_sub(after.len()));
+        } else {
+            left = left.get(1..).ok_or("a string does not end")?;
         }
     }
-    Err("a string does not end".to_string())
 }
 
 /// A raw string's length, if one starts here, as `r"`, `r#"`, `br"` or `cr"` and so on.
@@ -145,18 +146,20 @@ fn raw_string_length(rest: &[u8]) -> Option<Result<usize, String>> {
 /// How far to skip for a char literal, or just its quote for a lifetime, whose name is then read as a word.
 fn end_of_char_or_lifetime(rest: &[u8]) -> usize {
     let after = rest.get(1..).unwrap_or_default();
-    if after.first() == Some(&b'\\') {
-        // Past the backslash and what it escapes, which may be a quote, to the quote that ends the literal.
-        let tail = after.get(2..).unwrap_or_default();
-        let closing = tail.iter().position(|one| *one == b'\'');
-        return closing.map_or(rest.len(), |at| at.saturating_add(4));
+    if let Some(escaped) = after.strip_prefix(b"\\") {
+        // Past what it escapes, which may be a quote, to the quote that ends the literal.
+        let tail = escaped.get(1..).unwrap_or_default();
+        let closing = tail.iter().position(|one| *one == b'\'').unwrap_or(tail.len());
+        let left = tail.get(closing..).unwrap_or_default();
+        return rest.len().saturating_sub(left.len()).saturating_add(1);
     }
     let text = core::str::from_utf8(after).unwrap_or_default();
     let closed = text
         .chars()
         .next()
         .filter(|one| text.get(one.len_utf8()..).is_some_and(|tail| tail.starts_with('\'')));
-    closed.map_or(1, |one| one.len_utf8().saturating_add(2))
+    let closing = closed.and_then(|one| text.get(one.len_utf8()..));
+    closing.map_or(1, |tail| rest.len().saturating_sub(tail.len()).saturating_add(1))
 }
 
 /// Why this source is refused before anything runs over it, if it is: no assume, admit, external_body or other trust
@@ -353,7 +356,7 @@ fn rust_of(shape: &Shape) -> String {
 
 /// Rust's own words, which a field or a case may be named too. Verus reads a raw name on a field and not on a case, so
 /// only what must be raw is.
-const RUST_WORDS: [&str; 48] = [
+const RUST_WORDS: &[&str] = &[
     "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "do", "dyn", "else", "enum",
     "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match", "mod", "move",
     "mut", "override", "priv", "pub", "ref", "return", "static", "struct", "trait", "true", "try", "type", "typeof",
@@ -494,7 +497,9 @@ impl Interface {
     fn export(&self) -> String {
         let input = rust_of(&self.input);
         let flat = flat_types(&self.input, &self.declared);
-        let (parameters, read) = if flat.len() > MOST_FLAT_PARAMETERS {
+        let too_many =
+            u64::try_from(flat.len()).map_or(true, |count| MODULE_FLAT_PARAMETERS.within(Count(count)).is_err());
+        let (parameters, read) = if too_many {
             ("at: *const u8".to_string(), format!("<{input} as Crosses>::load(at)"))
         } else {
             let parameters: Vec<String> = flat
@@ -530,9 +535,6 @@ pub unsafe extern "C" fn the_call({parameters}) -> *mut u8 {{
         )
     }
 }
-
-/// What the canonical ABI passes as flat values before it passes a pointer.
-const MOST_FLAT_PARAMETERS: usize = 16;
 
 fn flat_types(shape: &Shape, declared: &[Declared]) -> Vec<&'static str> {
     match shape {
@@ -991,19 +993,14 @@ pub fn macros_beside(verus: &str) -> String {
 }
 
 /// What a tool's run said, with where it ran taken out, so a verdict says the same at any store (S-VERIFY-07). A
-/// proposer reads this to fix its module, and it is cut at the size a verdict's line should hold.
+/// proposer reads this to fix its module, and it is cut at what a verdict's line should hold.
 fn what_it_said(output: &str, errors: &str, directory: &str) -> String {
     let said = format!("{errors} {output}").replace(directory, "module");
     let lines: Vec<&str> = said.split_whitespace().collect();
-    let mut joined = lines.join(" ");
-    if let Some((end, _)) = joined.char_indices().nth(MOST_A_TOOL_SAYS) {
-        joined.truncate(end);
-    }
-    joined
+    let Count(most) = MODULE_TOOL_SAID_CHARACTERS.value();
+    let most = usize::try_from(most).unwrap_or(usize::MAX);
+    lines.join(" ").chars().take(most).collect()
 }
-
-/// How much of a tool's output goes back to a proposer.
-const MOST_A_TOOL_SAYS: usize = 2_000;
 
 /// The line Verus ends on when it proved all it was given.
 fn verus_proved_all(output: &str) -> bool {
