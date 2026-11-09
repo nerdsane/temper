@@ -98,7 +98,7 @@ const LIST_NOT_SERVED: &str = "list_not_served";
 const CONFIRMED: &str = "true";
 const NOT_YET_CONFIRMED: &str = "false";
 /// A change of one grant, as its route asks it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct GrantChanging {
     gives: bool,
     grant: GrantAsked,
