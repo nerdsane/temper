@@ -6,10 +6,13 @@ pub mod door;
 pub mod node;
 pub mod scope;
 
+use temper_ir::limits::{OVERDUE_FROM, OVERDUE_RATE_SPAN};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
+use temperd_execution::FirePace;
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
+use temper_kernel::overdue::OverduePace;
 use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::served::NodeBundles;
 use temper_kernel::start::{StartRead, said_at_start};
@@ -132,7 +135,9 @@ pub(crate) fn told_what_it_serves(
     running: &Result<RunningScope, InputError>,
 ) {
     if let Ok(RunningScope::Actor(actor)) = running {
-        machine.serves(given.held(&actor.app()));
+        let app = actor.app();
+        machine.serves(given.held(&app));
+        machine.keeps_overdue_to(OverduePace::of(&app, given.overdue_of(&app)));
     }
 }
 
@@ -160,6 +165,17 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         let read = starting.read;
         machine.started_on(read);
         Ok(Self(machine))
+    }
+    /// What the operator states for its app, counted for the whole app on this node (B-10). A platform log is in no app,
+    /// and takes its turn as it comes.
+    fn fire_pace(&self) -> Option<FirePace> {
+        self.0.overdue_pace().map(|pace| FirePace {
+            group: pace.group().to_owned(),
+            overdue_after_ms: OVERDUE_FROM.value().0,
+            most_in_a_span: pace.stated().fires_a_second().0,
+            span_ms: OVERDUE_RATE_SPAN.value().0,
+            at_once: pace.stated().at_once().0,
+        })
     }
     /// What this start's read through the read door came to, which is what its node reports it by.
     fn said_at_start(&self) -> Vec<u8> {

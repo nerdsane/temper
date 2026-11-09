@@ -17,7 +17,7 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | Checking | Loader checks, explorer, obligation builder, the small proof checker, the verdict, the policy sheet | `temper-check` |
 | Actor machine | Decide and fold for one actor: commits with keys and receipts, dedup, timers, messages, claims, the calls journal, grants; the kernel-run actors (control, registry, index). Pure over a small transaction interface. The log's one schema, sealing and the key table's decisions live here too; a shell moves the table's bytes | `temper-kernel` |
 | Host | Runs the actor machine on the runtime: maps its transaction interface onto the runtime's handler context; apps, pointers, node start | `temper-host` |
-| Runtime | Ownership, leases, takeover, one handler at a time, SQLite per actor, change files on a bucket, reply gate, messaging, timers, its simulated bucket, disk and network. A pinned copy in `vendor/` | `vendor/temperd` |
+| Runtime | Ownership, leases, takeover, one handler at a time, SQLite per actor, change files on a bucket, reply gate, messaging, timers and the pace each app's overdue ones keep on a node, its simulated bucket, disk and network. A pinned copy in `vendor/` | `vendor/temperd` |
 | API | Pure request handling: routes, OData subset, tokens, policy request, offered moves, typed refusals. HTTP framing lives in the shell | `temper-api` |
 | Door | The one way out: destinations, redirects, secrets, keys | `temper-egress` |
 | Modules | The WASM host | `temper-wasm` |
