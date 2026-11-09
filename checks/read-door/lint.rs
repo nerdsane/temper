@@ -51,7 +51,7 @@ const READ_THE_FOLD: [(&str, &[&str]); 2] = [
             // What the door is handed.
             "commit::stored",
             // What a commit stores of what its move left.
-            "commit::written_records",
+            "written_records",
             // What the policy is asked about.
             "policy::for_move",
             "policy::for_move::{closure#0}",

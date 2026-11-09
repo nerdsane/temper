@@ -150,7 +150,7 @@ fn the_lines_price_is_cheap() -> Require {
     };
     Require {
         condition: Expr::Binary(BinaryOp::Equal, Box::new(price), Box::new(text("cheap"))),
-        sentence: Sentence::new(CHEAP_ONLY).expect("a sentence in this fixture is a sentence"),
+        sentence: Sentence(CHEAP_ONLY.to_owned()),
     }
 }
 
