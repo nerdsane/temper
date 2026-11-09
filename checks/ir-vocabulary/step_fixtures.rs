@@ -1316,7 +1316,10 @@ fn integers_past_128_bits(broken: &mut Vec<String>) -> Result<(), String> {
     let mut rows = Rows::default();
     let steps = [("Start", BIG, BIG), ("Add", BIG, TWICE_BIG), ("Add", BIG, THRICE_BIG)];
     for (position, (action_name, by, wanted)) in (0_u64..).zip(steps) {
-        match handled(&mut machine, &mut rows, &request(action_name, &[("by", big(by))]))? {
+        // Two moves that add the same number are two moves, so each has a key of its own (S-COMMIT-03).
+        let mut asked = request(action_name, &[("by", big(by))]);
+        asked.key = format!("{position} {}", asked.key);
+        match handled(&mut machine, &mut rows, &asked)? {
             MoveReply::Applied { position: at } if at == position => {}
             other => broken.push(format!("{action_name} of {by} must commit at position {position}, and got {other:?}")),
         }
