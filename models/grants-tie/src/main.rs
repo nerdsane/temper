@@ -25,9 +25,9 @@ use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, GrantA
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::refusal;
-use temper_kernel::scope::mint_running;
-use temper_kernel::served::{HeldBundle, ServedMachine};
-use temper_kernel::{ActorMachine, MachineError, Row, Txn};
+use temper_kernel::scope::{RunningScope, mint_running};
+use temper_kernel::served::{HeldBundle, NodeBundles, ServedMachine};
+use temper_kernel::{ActorMachine, MachineError, NodeRow, OnNode, Row, Txn};
 
 /// Each size's door or nodes, and how many walks of it. A door's walk ends once its log is full, after a few steps, so it takes
 /// many to try each caller's refusals; a node's goes on reading and hearing.
@@ -45,6 +45,18 @@ const WALKS_TXT: &str = include_str!("../../../checks/models-of-the-rest/walks.t
 struct Rows {
     rows: BTreeMap<Vec<u8>, Vec<u8>>,
     epoch: u64,
+    running: Option<RunningScope>,
+}
+
+/// No node's board stands under these rows: the app has one bundle, so its control actor tells its node nothing of a pointer.
+impl OnNode for Rows {
+    fn running(&self) -> Option<&RunningScope> {
+        self.running.as_ref()
+    }
+    fn on_node(&self, _row: NodeRow) -> Option<Vec<u8>> {
+        None
+    }
+    fn tell_node(&mut self, _row: NodeRow, _value: &[u8]) {}
 }
 
 impl Txn for Rows {
@@ -203,6 +215,8 @@ struct Node {
 /// The real control actor on one holder, what the model's steps have done with its rows, and the nodes that follow it.
 struct Real {
     machine: ServedMachine,
+    /// What the node holds, which a control request reads through.
+    given: NodeBundles,
     /// What has landed, which a handler runs on.
     rows: Rows,
     /// A handler's write, not landed.
@@ -219,15 +233,21 @@ impl Real {
         if !held().reads_grants() {
             return Err("the app reads no grant, so no node would follow them".into());
         }
-        let rows = Rows { rows: BTreeMap::new(), epoch: 1 };
-        let machine = Self::started(&rows).map_err(|why| format!("{why:?}"))?;
+        let running = mint_running(&control_name()).map_err(|why| format!("{why:?}"))?;
+        let RunningScope::Actor(actor) = &running else {
+            return Err("a control actor's name is no actor's".into());
+        };
+        let mut given = NodeBundles::default();
+        given.hold(&actor.app(), held());
+        let rows = Rows { rows: BTreeMap::new(), epoch: 1, running: Some(running) };
+        let machine = Self::started(&rows, &given).map_err(|why| format!("{why:?}"))?;
         let nodes = (0..nodes)
             .map(|_| {
                 let here = GrantsHere::default();
                 Node { following: FollowedGrants::of(control_name(), here.again()), here, reads: [None, None] }
             })
             .collect();
-        let mut real = Self { machine, rows, tail: None, nodes, key: 0 };
+        let mut real = Self { machine, given, rows, tail: None, nodes, key: 0 };
         let first = ControlRequest::first_owner(0, id(Who::FirstOwner)).map_err(|why| format!("{why:?}"))?;
         let (reply, wrote) = real.ask(&first).map_err(|why| format!("{why:?}"))?;
         if !wrote {
@@ -238,19 +258,25 @@ impl Real {
     }
 
     /// A holder's machine, as a host makes one and starts it: on what its restore holds.
-    fn started(rows: &Rows) -> Result<ServedMachine, MachineError> {
+    fn started(rows: &Rows, given: &NodeBundles) -> Result<ServedMachine, MachineError> {
         let mut machine = ServedMachine::default();
-        machine.runs_in(mint_running(&control_name()))?;
-        machine.serves(Some(&held()));
-        let running = mint_running(&control_name()).ok();
-        machine.recovered(running.as_ref(), &mut rows.clone()).map_err(|why| MachineError(format!("{why:?}")))?;
+        if let Some(RunningScope::Actor(actor)) = &rows.running {
+            machine.serves(given, actor);
+        }
+        machine.recovered(rows.running.as_ref(), &mut rows.clone()).map_err(|why| MachineError(format!("{why:?}")))?;
         Ok(machine)
+    }
+
+    /// What the control actor answers this, as a handler has it answered on these rows.
+    fn handled(&mut self, asked: &[u8], on: &mut Rows) -> Result<Vec<u8>, MachineError> {
+        let answered = self.machine.handle_on_node(asked, &self.given, on);
+        answered.ok_or_else(|| MachineError(String::from("the control actor did not take this")))?
     }
 
     /// Asks the actor as a handler would. `Ok` says whether it wrote, and keeps what it wrote as a tail.
     fn ask(&mut self, request: &ControlRequest) -> Result<(ControlReply, bool), MachineError> {
         let mut after = self.rows.clone();
-        let reply = ControlReply::from_bytes(&self.machine.handle(&request.to_bytes()?, &mut after)?)?;
+        let reply = ControlReply::from_bytes(&self.handled(&request.to_bytes()?, &mut after)?)?;
         let wrote = after.rows != self.rows.rows;
         if wrote {
             self.tail = Some(after);
@@ -261,7 +287,7 @@ impl Real {
     /// What a node's ask gets back, with nothing left behind: it reads what has landed.
     fn answer(&mut self, asked: &[u8]) -> Result<Vec<u8>, MachineError> {
         let mut seen = self.rows.clone();
-        let reply = self.machine.handle(asked, &mut seen)?;
+        let reply = self.handled(asked, &mut seen)?;
         if seen.rows != self.rows.rows {
             return Err(MachineError("a read of the grants wrote a row".into()));
         }
@@ -343,7 +369,7 @@ fn step_both(m: &Grants, s: &State, step: Step, real: &mut Real) -> Result<Optio
             if next.is_some() {
                 real.tail.take().ok_or("LoseTheTail: the model has a tail and the machine none")?;
                 real.rows.epoch += 1;
-                real.machine = Real::started(&real.rows).map_err(failed)?;
+                real.machine = Real::started(&real.rows, &real.given).map_err(failed)?;
             }
             Ok(next)
         }
