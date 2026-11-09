@@ -98,7 +98,8 @@ impl Compiled {
             }
             let unbuilt = |_| Undecided::StatementUnbuilt { name: name.clone() };
             let (policy, weight) = policy_of(&types, app, &name, statement).map_err(unbuilt)?;
-            set.add_static(policy).map_err(|_| Undecided::StatementUnbuilt { name: name.clone() })?;
+            set.add_static(policy)
+                .map_err(|_| Undecided::StatementUnbuilt { name: name.clone() })?;
             weights.push(weight);
         }
         Ok(Self { types, set, weights })
