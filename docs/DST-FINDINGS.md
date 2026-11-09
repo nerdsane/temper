@@ -1,0 +1,197 @@
+# Bugs found by DST
+
+Sesh, 8 November: "all bugs found by proper DST setup need to be recorded".
+
+A failure counts here when a scenario fails on code that already exists. A red before the code exists doesn't count. A mistake in the scenario itself doesn't count unless it hid a real bug.
+
+- **Scenario:** with the seed on record. Seeds move when a schedule changes.
+- **Found at:** the earliest commit on record. "First listed" means the commit that first wrote it in `scenarios/host/conformance/KNOWN-FAILING.md`.
+- **Where:** our code, the pinned runtime (`vendor/temperd`), or the simulator (`crates/temper-sim`, and the harness and simulated disk under `vendor/temperd/crates/dst` and `simdisk`).
+- **Fixed:** the commit, or "open". A fix on a branch is named as one, because it is not on main until it lands.
+
+Part 1 is what we want from DST: bugs it found in the implementation. Part 2 is the opposite: bugs in DST's own harness. A harness bug can hide real bugs or report false ones, so it's recorded, but never counted as DST finding a bug.
+
+This record starts from what was written down by 9 November, so some details are missing, and it says so where they are.
+
+# Part 1: bugs DST found in the implementation
+
+## 1. A timer on an unloaded actor another node owns never ran
+
+- **Scenario:** `timer_runs_with_no_faults_at_all` seed 0, `timer_fires_on_an_unloaded_actor` seed 0, `timer_is_delivered_while_set`.
+- **Found at:** 5adc6e27, first listed. 14aa0dec has the plainest case, with no fault.
+- **Wrong:** a wake went back to the scanner's node and was refused, so a timer ran only if the scanner's node held the actor. This happened with no fault at all.
+- **Where:** the pinned runtime.
+- **Fixed:** 5df16549.
+
+## 2. A timer out of retries left no record
+
+- **Scenario:** `timer_give_up_is_recorded`, every seed from 0 to 199. `timer_out_of_retries_ends_in_a_journaled_give_up` seed 0.
+- **Found at:** fd857a42, first listed.
+- **Wrong:** the timer's row was deleted and nothing else was written, so neither the actor nor anyone else could read that it gave up.
+- **Where:** the pinned runtime.
+- **Fixed:** 5df16549.
+
+## 3. Nothing tells a barrier that a node can no longer reply
+
+- **Scenario:** `barrier_can_tell_a_node_can_no_longer_reply` seed 0, every seed tried.
+- **Found at:** 3d5a9abc, first listed.
+- **Wrong:** a node whose lease has run out can still answer if it runs a message before it next looks at its timers, and no signal says when that window has passed.
+- **Where:** the pinned runtime.
+- **Fixed:** open.
+
+## 4. A holder replaced while idle hears nothing
+
+- **Scenario:** `lost_ownership_is_signalled` seed 0, every seed tried.
+- **Found at:** 5adc6e27, first listed.
+- **Wrong:** the runtime tells whoever runs a node only of handed-off actors, stops and failed replies. A holder with a run in hand hears through that run's reply, and an idle one hears nothing.
+- **Where:** the pinned runtime.
+- **Fixed:** open.
+
+## 5. The start hook can't store the first snapshot
+
+- **Scenario:** `start_hook_can_store_its_first_snapshot` seed 0, every seed tried.
+- **Found at:** 5adc6e27, first listed.
+- **Wrong:** the only hook is activation, and its context refuses writes and can't reach ownership or another actor.
+- **Where:** the pinned runtime.
+- **Fixed:** open.
+
+## 6. A changed byte on a node's disk goes unnoticed
+
+- **Scenario:** `corrupted_disk_keeps_answered_writes` seed 35 at first, now seed 0 and every seed tried.
+- **Found at:** 5adc6e27.
+- **Wrong:** the next snapshot carries the bad byte to the bucket, which then holds what its owner never committed. Before the audit compared every row, a later restore lacked a write that was answered. A byte changed in the log file has no scenario of its own: the capture runs again and again with no time passing, so a reply waiting on it never leaves.
+- **Seed 115:** this same failure. A timer branch pinned it there when seed 35 stopped showing the old message, and a merge replaced that with a pin on every seed.
+- **Where:** the pinned runtime.
+- **Fixed:** open.
+
+## 7. A timer's fire was not one whole move
+
+- **Scenario:** `a_fire_is_one_append_of_the_whole_move` seed 0, five seeds of five.
+- **Found at:** 7cc9daae.
+- **Wrong:** a fire kept the key `Caller("")`, which a caller could send and every fire shared. Its arming was never consumed, so the fire's commit and every later one still named that timer as next due.
+- **Where:** our code, `crates/temper-kernel`.
+- **Fixed:** c93b3625.
+
+## 8. A stopped owner swallowed its wakes
+
+- **Scenario:** `wake_to_a_stopped_owner` seed 0, on the timer branch.
+- **Found at:** f2d01c76, by an audit. The scenario's red is at 75794736.
+- **Wrong:** a stopped owner with its process up answered every wake before Execution looked at it. The scanner kept its route, so every later scan went to the same node and the timer never ran.
+- **Where:** the pinned runtime, in our own patch to it.
+- **Fixed:** open on main. e8a84f44 fixes it on branch `unit/timer-wake-land`. Main's own wake (5df16549) has no scenario for a stopped owner.
+
+## 9. A wake past a peer's limit starved a timer
+
+- **Scenario:** `wake_past_a_peers_limit_goes_on_the_next_scan` seed 2, on the timer branch, after a soak of 5,000 storm seeds.
+- **Found at:** 979dc5cb.
+- **Wrong:** a wake that never left still took a backoff. With one slot and a poison actor first in key order, the timer behind it never ran.
+- **Where:** the pinned runtime, in our own patch to it.
+- **Fixed:** 11000f90, on branch `unit/timer-wake-land`. Main's wake has no such limit, so neither the bug nor the fix is on main.
+
+## 10. Wakes could fill a peer's limit and turn callers away
+
+- **Scenario:** `wake_burst_leaves_a_caller_room` seed 0, on the timer branch.
+- **Found at:** f2d01c76, by an audit. The scenario's red is at 75794736.
+- **Wrong:** wakes shared a peer's waiting limit with callers, so a backlog of wakes left a caller hearing `TooManyWaiting`. Seen only with the limit scaled down to 4, against a default of 10,000.
+- **Where:** the pinned runtime, in our own patch to it.
+- **Fixed:** 8c85b255, on branch `unit/timer-wake-land`. Main's wake has no such limit, so neither the bug nor the fix is on main.
+
+## 20. A frame delivered twice can commit a move its caller is told was refused
+
+- **Scenario:** `a_commit_holds_each_follow_on_as_declared` seed 131, at f12e7d63 on branch `dev/dst-strength-seed-131`, under the seed's faults with a duplicated frame among them. The scenario on main leaves duplicated frames out because of this and of finding 19, and `truth.rs`, which holds what callers are told, has always left them out.
+- **Found at:** f12e7d63.
+- **Wrong:** a request's first delivery runs on a log with no such record and is refused `NoSuchRecord`, which writes nothing. Its second delivery runs after a move has made the record, and commits at position 1. The first run's reply goes out, and the caller hears refused while a log holds its move. So a write is told refused with its move committed, which S-COMMIT-02 says never happens. Nothing dedups a refused request: S-COMMIT-03's index holds only what committed.
+- **Shown:** the event trace of that seed: `Note/work-32` refused at transition 832 to 847, its duplicate committing `commit/...01` at 864, and `answered call32 Note/work-32 Ok(Refused { reason: NoSuchRecord })` at 880.
+- **Not shown:** whether a real network can deliver a frame twice to the machine. The simulator's `MessageDuplicated` fault does.
+- **Where:** our code, `crates/temper-kernel`.
+- **Fixed:** open. No scenario on main holds it, since one would fail.
+
+# Part 2: bugs in the DST harness itself
+
+## 11. The simulator's wake hid finding 1
+
+- **Scenario:** `timer_is_delivered_while_set` seeds 53 and 95, once an audit made the wake go where release sends it.
+- **Found at:** ca704542.
+- **Wrong:** the simulator routed a wake to the holder, a route the release runtime doesn't have, so the timer scenarios passed.
+- **Where:** the simulator.
+- **Fixed:** f8431cc9.
+
+## 12. The audit judged a send by the wrong run's reply
+
+- **Scenario:** `a_log_replays_as_the_run_did` seeds 187, 192 and 194. Later `faults_stay_on_through_an_install_and_a_roll` seed 53 and `rare_steps_are_judged` seeds 1 and 2.
+- **Found at:** 801f9157, the first gate on main.
+- **Wrong:** a frame that arrives twice runs a relay twice, and each run sends its own copy. The audit kept only the last run to send each message, so it failed a released send because the second run's reply was still waiting. The runtime did nothing wrong.
+- **Where:** the simulator, in the harness's audit.
+- **Fixed:** a0cf4622.
+
+## 13. A script's lost node could be gone for good
+
+- **Scenario:** `machine_faults_outlast_a_restart` seed 4, 66 of 200 seeds.
+- **Found at:** 257e97c6.
+- **Wrong:** a node a script lost for its own purposes drew "gone for good" from the seed, so the script's boot of it was refused.
+- **Where:** the simulator.
+- **Fixed:** c6ceb303.
+
+## 14. The Takeover fault sent a move to the wrong actor
+
+- **Scenario:** not recorded. About 0.2% of seeds failed.
+- **Found at:** not recorded. 8331edb2 is the commit before the fix.
+- **Wrong:** the fault sent the workload's next request to whichever actor was restoring. A move on one record landed in another actor's log, and the next move on that record found no such record.
+- **Where:** the simulator.
+- **Fixed:** 855f8714.
+
+## 15. The Takeover fault still re-aims every other request
+
+- **Scenario:** the workload in `scenarios/tenant/platform-logs-and-apps`, seed not recorded.
+- **Found at:** not recorded. It showed on the platform machine's first run, written up in 028b845d.
+- **Wrong:** a platform request is not a move on its own actor, so 855f8714 doesn't cover it. An answer could come from another tenant's log, which gave a false "a deleted tenant's binding was read". A relay in `fault_list` hit the same thing, in 12a1b097.
+- **Where:** the simulator.
+- **Fixed:** open. 028b845d works around it: the workload reads an answer only from the log it asked.
+
+## 16. A timer storm's third node had nobody looking after it
+
+- **Scenario:** the timer storm over Messaging, 4 of 5,000 seeds, on the timer branch. Seeds not recorded.
+- **Found at:** not recorded. 11000f90 is the commit before the fix.
+- **Wrong:** a storm on two nodes booted a third that nothing looked after, so one left shutting down kept the scanner's record and its actors for good.
+- **Where:** the simulator, in the harness's storm.
+- **Fixed:** e3fd89f4, on branch `unit/timer-wake-land`. This storm is not on main.
+
+## 17. A simulated disk kept shared memory after its directory was removed
+
+- **Scenario:** `answers_name_their_actor_and_position` seed 90.
+- **Found at:** 855f8714, which moved that seed's schedule onto it.
+- **Wrong:** a connection that couldn't finish closing on a full disk left its `-shm` behind, keyed by path. Every database later restored under that name on that node read it and failed with a disk I/O error, so the actor could not load there again. A real disk removes `-shm` with the directory.
+- **Where:** the simulator, in the simulated disk.
+- **Fixed:** ec833cf7. Its regression scenario is `holder_serves_again_once_its_disk_has_room`, which fails on any seed at e681db7e, before the fix.
+
+## 18. The assertion library credited a repeat with a write that a lost tail had named
+
+- **Scenario:** a scratch run of 16 clients over 16 of commit-core's orders, seed 1, which retried under the same key, at 9a9b5fbd on `scratch/load-measure`. Not on main: it was the experiment that led to the driver. No scenario on main can reach it, since none sent one body twice until the driver.
+- **Found at:** 9a9b5fbd.
+- **Wrong:** `a_restore_holds_every_answered_write` said `o10 restored at epoch 30 without write commit/00000000000000000007, answered in epoch 26`, and no caller was told of that commit. A write is named by its position, and `made_for` kept what each request had ever made, across epochs. A lost tail had held `Hold/c6-126` at position 7, and in epoch 26 `AddLines/c2-124` filled that position with a commit no caller heard of. When a repeat of `Hold/c6-126` was refused and its reply was let go, the library credited it with position 7, as if that commit's receipt had gone out. The event trace shows the restore held every position really answered.
+- **Where:** the simulator, in the assertion library.
+- **Fixed:** b342050b. What the newest holder's restore holds is what is left of what requests made, so `made_for` forgets the rest. A write a caller was really told of stays owed: the property judges the restore before anything is forgotten, and `checks/45-assertion-backends` still breaks it on its planted runs.
+
+## 19. The assertion library credited one reply with another run's write of the same request
+
+- **Scenario:** at 5229417a, `commit_holds_the_whole_move` seed 165, `kernel_commit_is_one_append_as_the_platform` seed 64 and `a_delivery_fires_only_a_live_due_arming` seed 152.
+- **Found at:** 5229417a. Earlier gates may have met it too: a repeat that commits twice reaches this, and the seeds move.
+- **Wrong:** `a_restore_holds_every_answered_write` said a restore had lost a write no caller was told of: `h2 restored at epoch 2 without write commit/00000000000000000002, answered in epoch 1`, `k1 restored at epoch 3 without write commit/00000000000000000004, answered in epoch 1` and `faulted-ticket restored at epoch 3 without write commit/00000000000000000007, answered in epoch 2`. The library keeps what a reply lets go by actor and request body, in `ended` and `let_go`. A frame that arrives twice runs one body twice, each run commits at this commit, and the reply to one run is credited with both runs' writes. The other run's commit can still be unstored when a crash takes it.
+- **Where:** the simulator, in the assertion library.
+- **Shown:** with a print of `let_go` at each reply, h2's reply `Applied { position: 1 }` is credited with commits 1 and 2, k1's `Applied { position: 2 }` with commits 2 and 4, and faulted-ticket's `Applied { position: 6 }` with commits 6 and 7. In those three runs no caller was told positions 2, 4 or 7. With ec833cf7, finding 17's fix, added at 5229417a, all three fail with the same trace, so that disk bug isn't the cause. With the `made_for` changes of finding 18 (b342050b, 918c5666) added at 5229417a, all three still fail, because the property judges a restore before it forgets anything.
+- **Not shown:** why the three seeds pass at main's tip. S-COMMIT-03's dedup, which landed after 5229417a, should stop a repeat from committing again, and a move's second run then writes nothing, but the schedules moved too. No one has run these three seeds at 5229417a with dedup alone added.
+- **Fixed:** open. `ended` and `let_go` still pool by request body at main's tip, so from reading the code, a request whose runs commit more than once can still be credited this way, such as a repeat that commits again after a restore has lost its first commit. That hasn't been run, and no scenario on main is known to reach it now.
+- **Reached again:** `a_commit_holds_each_follow_on_as_declared` seed 131, at f12e7d63 on branch `dev/dst-strength-seed-131`: `f1 restored at epoch 4 without write commit/00000000000000000001, answered in epoch 3`. The reply credited there said `Refused`, and the commit is the duplicate run's. So a first run that writes nothing reaches this too, with no restore involved in making it, as finding 20 shows. Scenarios that came of `docs/DST-STRENGTH.md` leave duplicated frames out until this is settled, unless they ask for one themselves.
+
+# Not sorted
+
+## Not sure
+
+- **`one_handler_at_a_time`**, every seed from 0 to 199, first listed at fd857a42. A stalled node and its replacement each ran the same actor. No code changed: 3d5a9abc changed the promise to one handler per node. So the code or the promise may have been wrong, and the record doesn't say which.
+- **`replaced_holder_work_stays_invisible`**, every seed from 0 to 199, first listed at fd857a42. A replaced holder's write was visible after a restore. No code changed here either: 3d5a9abc changed the promise to allow it until the next owner's first snapshot. Same doubt.
+- **`answered_writes_are_in_every_later_restore`**, seeds 119, 163 and 170 at 257e97c6, "node not booted". Fixed in the simulator at c6ceb303. That commit calls it the simulator's mistake, and the report from the same work says the wrong assumption is in the scenario.
+- **`rows_stay_and_fires_are_checked_at_their_positions`**, seed 3 under faults, on its first run on real code, on a checkout not on main. Its author blamed the scenario's own rule, since a node that has just claimed an actor can show a blank database while it restores. The author inferred that from the code and did not trace it.
+- **`kit_point_in_time_read_and_actor_from_image`**, seeds 0 and 1 at 9b336fa on branch `unit/host-conformance-kit`, failing trace check G-RECHECK. Never diagnosed. The author guessed the trace check doesn't see a write to the bucket. It passed on 3 seeds at 1fa6436 with no record of why.
+- **`kit_failed_timer_run_commits_nothing`**, seed 0 at 9b336fa, failing trace check S-COMMIT-01. Seed 6 at c80210b failed the same check in `kit_late_write_is_in_the_first_snapshot`, `kit_timer_is_delivered_while_set`, `kit_membership_and_placement` and `kit_send_to_another_apps_actor`. Never diagnosed: the author said it could be the scenario, the trace check or the pinned copy.
+- **`audit_split_owner_stays`**, 20 of 20 seeds, an auditor's scratch scenario at f2d01c76, not committed. An elected scanner that reaches the bucket but not its peers keeps its record, so timers on the other nodes' unloaded actors don't run until the split ends. The auditor called it a limit and not a regression.
+- **`audit_stopped_drain`**, an auditor's scratch scenario at f2d01c76, seed not recorded, not committed. A drained node with its process up swallows wakes too, and this also fails with the wake looped back as the runtime came. The auditor didn't count it, because a real drain ends when the process exits, and the report still lists it as open.

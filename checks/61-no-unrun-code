@@ -71,8 +71,8 @@ fi
 SHIM
 chmod +x "$work/bin/rustc" || cannot_tell "no place to build"
 export PATH="$work/bin:$PATH" RUSTC="$work/bin/rustc" CARGO_TARGET_DIR="$work/target"
-# The scripts below build what they link once, between them, with coverage on.
-export TEMPER_V2_CHECK_LIBS="$work/target/checks"
+# The scripts below link what this build holds, with coverage on, and don't build it again.
+export TEMPER_V2_CHECK_LIBS="$work/target"
 export LLVM_PROFILE_FILE="$work/profiles/%p-%m.profraw"
 
 cargo build -q --locked --workspace || cannot_tell "the tree did not build with coverage on"

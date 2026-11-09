@@ -115,7 +115,7 @@ while [ "${#left[@]}" -gt 0 ]; do
             fi
             args+=(--extern "${outside//-/_}=$rlib")
         done
-        said="$(cd "$scratch" && timeout 900 "$verus" --no-cheating --num-threads 4 --crate-type=lib \
+        said="$(cd "$scratch" && timeout 900 "$verus" --no-cheating --rlimit 150 --num-threads 4 --crate-type=lib \
             --crate-name "$name" --edition=2024 --compile --out-dir built -L built -L "dependency=$deps" \
             --export "built/$name.vir" "${args[@]}" "crates/$crate/src/lib.rs" 2>&1)"
         code=$?
@@ -189,9 +189,10 @@ echo "trusted base: every part C-12 names has its reason in $base"
 cat <<'NOT_YET'
 not yet: the step past its transition, its checks and its evaluator's depth: what an expression means, and that generate_checks makes a check of every rule it should
 not yet: the commit path past the step, the record and the seam's timers: commit_move around them, how a row spells a record, and the fold that reads the log back
-not yet: that the checker's Rust applies exactly the rule table: apply.rs, arith.rs, schema.rs and table.rs
-not yet: of the explorer past its reported runs and its coverage: that each state it stores has a real run, that a report says what the levels hold, the never-enabled line, and the liveness search
+not yet: that the checker's Rust applies exactly the rule table: apply.rs, arith.rs, schema.rs and table.rs, then Run in mod.rs around what Judge proves
+not yet: of the arena of terms, substitute and what a question's reader calls to declare
+not yet: of the explorer past its reported runs and what it covers: that a report says what the levels hold, the never-enabled line, and the liveness search
 not yet: the translation from an app to its logic questions: no Rust builds them yet, and the Lean half is held by checks/49-lean-translation
-not yet: the skin's parser: its termination and depth bound, then its grammar
+not yet: the skin's parser past its termination and depth bound: how the letters of one token read, then its grammar
 not yet: the rest of the core crates: temper-ir's encoding and schema, temper-kernel, temper-quint
 NOT_YET

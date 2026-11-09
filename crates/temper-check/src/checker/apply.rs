@@ -77,61 +77,257 @@ pub fn apply_computed(
 
 // ---- clauses ----
 
+/*@ verus! { @*/
+
+/*@
+use super::lean;
+use super::lean::{args_held, arg_tree, arg_trees, gives, may_run};
+use temper_step::terms::{Head, Tm, V, free_vars, has_free, sort_of, tm_and, tm_eq, tm_list, tm_not, tm_or, tm_purify};
+@*/
+
 /// A formula's literals as a clause: `false` holds none, an `or` holds its items, and anything else is
 /// one literal.
-fn literals(terms: &Terms, clause: TermId) -> Result<Vec<TermId>, Why> {
+fn literals(terms: &Terms, clause: TermId) -> Result<Vec<TermId>, Why> /*@ named read @*/
+/*@
+    requires
+        terms.well(),
+        terms.holds(clause),
+    ensures
+        read matches Ok(items) ==> terms.all_held(items@) && terms.tms(items@) == lean::literals_of(terms.tm(clause)),
+@*/ {
+    /*@ proof { terms.lemma_truths(); } @*/
     if clause == FALSE {
         return Ok(Vec::new());
     }
-    Ok(match terms.op_args(clause, Op::Or)? {
-        Some(items) => items.to_vec(),
-        None => alloc::vec![clause],
-    })
+    /*@ proof { assert(terms.tm(clause) != Tm::Bool(false)); } @*/
+    match terms.op_args(clause, Op::Or)? {
+        Some(items) => Ok(Terms::list_of(items)),
+        None => {
+            let one = Terms::list_of(&[clause]);
+            /*@ proof { assert(terms.tms(one@) =~= seq![terms.tm(clause)]); assert(one@[0] == clause); } @*/
+            Ok(one)
+        }
+    }
 }
 
 /// A clause from its literals: none is `false`, one is itself, and more are an `or`.
-fn clause_of(terms: &mut Terms, mut literals: Vec<TermId>) -> Result<TermId, Why> {
-    match literals.as_slice() {
-        [] => Ok(FALSE),
-        [only] => Ok(*only),
-        _ => Ok(terms.op(Op::Or, core::mem::take(&mut literals))?),
+fn clause_of(terms: &mut Terms, literals: Vec<TermId>) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        old(terms).all_held(literals@),
+    ensures
+        gives(*old(terms), *final(terms), made, Some(lean::clause_of(old(terms).tms(literals@)))),
+@*/ {
+    /*@ proof { old(terms).lemma_truths(); } @*/
+    if literals.is_empty() {
+        Ok(FALSE)
+    } else if literals.len() == 1 {
+        Ok(literals[0])
+    } else {
+        Ok(terms.op(Op::Or, literals)?)
     }
 }
 
 /// The literal a clause on the polarity's side holds, and the one on the other side.
-fn pivot_sides(terms: &mut Terms, polarity_term: TermId, pivot: TermId) -> Result<(TermId, TermId), Why> {
+fn pivot_sides(terms: &mut Terms, polarity_term: TermId, pivot: TermId) -> Result<(TermId, TermId), Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        old(terms).holds(polarity_term),
+        old(terms).holds(pivot),
+    ensures
+        final(terms).well(),
+        old(terms).keeps(final(terms)),
+        made matches Ok((here, there)) ==> {
+            &&& final(terms).holds(here)
+            &&& final(terms).holds(there)
+            &&& old(terms).tm(polarity_term) is Bool
+            &&& sort_of(old(terms).sig(), old(terms).tm(pivot)) == Some(temper_step::terms::BOOL)
+            &&& lean::pivot_sides(old(terms).tm(polarity_term)->Bool_0, old(terms).tm(pivot))
+                == (final(terms).tm(here), final(terms).tm(there))
+        },
+@*/ {
     let negated = terms.not(pivot)?;
-    Ok(if polarity(polarity_term)? {
-        (pivot, negated)
-    } else {
-        (negated, pivot)
-    })
+    /*@
+    proof {
+        terms.lemma_held_sorted(negated);
+    }
+    @*/
+    let side = polarity(polarity_term)?;
+    /*@
+    proof {
+        old(terms).lemma_truths();
+        temper_step::terms::lemma_not_sorted(terms.sig(), old(terms).tm(pivot));
+    }
+    @*/
+    Ok(if side { (pivot, negated) } else { (negated, pivot) })
 }
 
+/*@
+proof fn lemma_erase_at(ls: Seq<Tm>, at: int, l: Tm)
+    requires
+        0 <= at < ls.len(),
+        ls[at] == l,
+        forall|j: int| 0 <= j < at ==> #[trigger] ls[j] != l,
+    ensures
+        lean::erase(ls, l) == ls.remove(at),
+    decreases at,
+{
+    if at == 0 {
+        assert(ls.remove(0) =~= ls.drop_first());
+    } else {
+        let rest = ls.drop_first();
+        assert(rest[at - 1] == l);
+        assert forall|j: int| 0 <= j < at - 1 implies #[trigger] rest[j] != l by {
+            assert(rest[j] == ls[j + 1]);
+        }
+        lemma_erase_at(rest, at - 1, l);
+        assert(seq![ls[0]] + rest.remove(at - 1) =~= ls.remove(at));
+    }
+}
+
+proof fn lemma_erase_none(ls: Seq<Tm>, l: Tm)
+    requires
+        forall|j: int| 0 <= j < ls.len() ==> #[trigger] ls[j] != l,
+    ensures
+        lean::erase(ls, l) == ls,
+    decreases ls.len(),
+{
+    if ls.len() > 0 {
+        let rest = ls.drop_first();
+        assert forall|j: int| 0 <= j < rest.len() implies #[trigger] rest[j] != l by {
+            assert(rest[j] == ls[j + 1]);
+        }
+        lemma_erase_none(rest, l);
+        assert(seq![ls[0]] + rest =~= ls);
+    }
+}
+@*/
+
 /// A clause without one literal. A clause that is that literal, an `or` included, is left with nothing.
-fn without(terms: &Terms, clause: TermId, literal: TermId) -> Result<Vec<TermId>, Why> {
+fn without(terms: &Terms, clause: TermId, literal: TermId) -> Result<Vec<TermId>, Why> /*@ named left @*/
+/*@
+    requires
+        terms.well(),
+        terms.holds(clause),
+        terms.holds(literal),
+    ensures
+        left matches Ok(items) ==> terms.all_held(items@)
+            && terms.tms(items@) == lean::without_literal(terms.tm(literal), terms.tm(clause)),
+@*/ {
+    /*@ proof { terms.lemma_trees_tell_ids(); } @*/
     if clause == literal {
         return Ok(Vec::new());
     }
     let mut items = literals(terms, clause)?;
-    if let Some(at) = items.iter().position(|item| *item == literal) {
-        items.remove(at);
+    /*@ let ghost held = items@; @*/
+    let mut at: usize = 0;
+    while at < items.len()
+    /*@
+        invariant
+            terms.well(),
+            terms.holds(literal),
+            0 <= at <= items@.len(),
+            items@ == held,
+            terms.all_held(held),
+            terms.tms(held) == lean::literals_of(terms.tm(clause)),
+            terms.tm(clause) != terms.tm(literal),
+            forall|a: TermId, b: TermId| terms.holds(a) && terms.holds(b) && #[trigger] terms.tm(a) == #[trigger] terms.tm(b) ==> a == b,
+            forall|j: int| 0 <= j < at ==> #[trigger] held[j] != literal,
+        decreases items@.len() - at,
+    @*/
+    {
+        if items[at] == literal {
+            /*@ let ghost before = items@; @*/
+            items.remove(at);
+            /*@
+            proof {
+                let ts = terms.tms(before);
+                assert forall|j: int| 0 <= j < at implies #[trigger] ts[j] != terms.tm(literal) by {
+                    assert(ts[j] == terms.tm(before[j]));
+                    assert(terms.holds(before[j]));
+                }
+                lemma_erase_at(ts, at as int, terms.tm(literal));
+                assert(terms.tms(items@) =~= ts.remove(at as int));
+                assert forall|i: int| 0 <= i < items@.len() implies terms.holds(#[trigger] items@[i]) by {
+                    if i < at {
+                        assert(items@[i] == before[i]);
+                    } else {
+                        assert(items@[i] == before[i + 1]);
+                    }
+                }
+            }
+            @*/
+            return Ok(items);
+        }
+        at = at.saturating_add(1);
     }
+    /*@
+    proof {
+        let ts = terms.tms(held);
+        assert forall|j: int| 0 <= j < ts.len() implies #[trigger] ts[j] != terms.tm(literal) by {
+            assert(ts[j] == terms.tm(held[j]));
+            assert(terms.holds(held[j]));
+        }
+        lemma_erase_none(ts, terms.tm(literal));
+    }
+    @*/
     Ok(items)
 }
 
-fn resolution(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result<TermId, Why> {
+fn resolution(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        may_run(*old(terms), premises@, args@),
+    ensures
+        gives(*old(terms), *final(terms), made,
+            lean::resolution(old(terms).sig(), old(terms).tms(premises@), arg_trees(*old(terms), args@))),
+@*/ {
     let [first, second] = premises else {
         return Err(Why::PremisesDoNotFit);
     };
     let [Arg::Term(polarity_term), Arg::Term(pivot)] = args else {
         return Err(Why::ArgumentsDoNotFit);
     };
+    /*@
+    let ghost before = *terms;
+    proof {
+        assert(before.holds(premises@[0]));
+        assert(before.holds(premises@[1]));
+        assert(args@[0] == Arg::Term(*polarity_term));
+        assert(args@[1] == Arg::Term(*pivot));
+    }
+    @*/
     let (here, there) = pivot_sides(terms, *polarity_term, *pivot)?;
     let mut result = without(terms, *first, here)?;
-    result.extend(without(terms, *second, there)?);
+    let mut rest = without(terms, *second, there)?;
+    /*@ let ghost (one, two) = (result@, rest@); @*/
+    result.append(&mut rest);
+    /*@
+    proof {
+        assert(result@ =~= one + two);
+        assert(terms.tms(result@) =~= terms.tms(one) + terms.tms(two));
+        assert forall|i: int| 0 <= i < result@.len() implies terms.holds(#[trigger] result@[i]) by {
+            if i < one.len() {
+                assert(result@[i] == one[i]);
+            } else {
+                assert(result@[i] == two[i - one.len()]);
+            }
+        }
+        assert(before.tm(*first) == terms.tm(*first));
+        assert(before.tm(*second) == terms.tm(*second));
+        assert(before.tm(*polarity_term) == terms.tm(*polarity_term)) ;
+        assert(arg_trees(before, args@)[0] == before.tm(*polarity_term));
+        assert(arg_trees(before, args@)[1] == before.tm(*pivot));
+        assert(before.tms(premises@)[0] == before.tm(*first));
+        assert(before.tms(premises@)[1] == before.tm(*second));
+    }
+    @*/
     clause_of(terms, result)
 }
+
+/*@ } @*/
 
 fn chain_m_resolution(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result<TermId, Why> {
     let [Arg::Term(concluded), Arg::List(polarities), Arg::List(pivots)] = args else {

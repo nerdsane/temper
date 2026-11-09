@@ -1,12 +1,23 @@
-//! Door: a route with its verifier, a key handle with its place, or a destination (S-IR-04).
+//! Door: a route with its verifier, a key handle with its place, a destination, or a mark on what crosses
+//! one (S-IR-04).
 //!
 //! A destination is a name the bundle declares, and no address reaches the door any other way
 //! (S-DOOR-07), so nothing here is built from a request or a record.
 
 use alloc::string::String;
 
+use crate::kinds::record::ShortLived;
 use crate::limits::Milliseconds;
 use crate::values::Name;
+
+/// What no bundle's route may start with, since these paths are the platform's (S-AUTH-03).
+pub const RESERVED_ROUTE_PREFIXES: [&str; 1] = ["/platform/"];
+
+/// The names of the platform's hooks, which no bundle may name (S-AUTH-03).
+pub const PLATFORM_HOOKS: [&str; 1] = ["GenerateCedarPolicy"];
+
+/// The names of the platform's types, which no bundle may declare (S-AUTH-03).
+pub const PLATFORM_TYPES: [&str; 1] = ["AgentCredential"];
 
 /*~ data { ~*/
 
@@ -15,16 +26,30 @@ pub enum Door {
     Route(Route),
     KeyHandle(KeyHandle),
     Destination(Destination),
+    Mark(DoorMark),
+}
+
+/// How a value crosses a door, kept beside what it marks and naming it. The loader refuses one that names
+/// nothing declared.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DoorMark {
+    /// A number field whose JSON form must stay text, in decimal digits, and not the table's number
+    /// (`crate::json`).
+    KeepsTextForm { record: Name, field: Name },
+    /// The replies of this destination, or the answers of this module, are short-lived.
+    ShortLivedReply { of: Name, mark: ShortLived },
 }
 
 /*~ } ~*/
 
 impl Door {
-    pub fn name(&self) -> &Name {
+    /// What a route, a key handle or a destination is called. A mark is none of them, and has no name.
+    pub fn name(&self) -> Option<&Name> {
         match self {
-            Door::Route(route) => &route.name,
-            Door::KeyHandle(handle) => &handle.name,
-            Door::Destination(destination) => &destination.name,
+            Door::Route(route) => Some(&route.name),
+            Door::KeyHandle(handle) => Some(&handle.name),
+            Door::Destination(destination) => Some(&destination.name),
+            Door::Mark(_) => None,
         }
     }
 }

@@ -24,15 +24,13 @@ pub enum Unit {
     Levels,
 }
 
-/*~ } ~*/
+/*~ verus! { ~*/
 
 /// An amount in one unit, which only a limit in that unit can be asked about.
 pub trait Amount: Copy + PartialOrd {
-    const UNIT: Unit;
+    fn unit() -> Unit;
     fn get(self) -> u64;
 }
-
-/*~ verus! { ~*/
 
 /// A number of bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,7 +53,9 @@ pub struct Levels(pub u64);
 macro_rules! amount {
     ($name:ident) => {
         impl Amount for $name {
-            const UNIT: Unit = Unit::$name;
+            fn unit() -> Unit {
+                Unit::$name
+            }
             fn get(self) -> u64 {
                 self.0
             }
@@ -67,8 +67,6 @@ amount!(Bytes);
 amount!(Milliseconds);
 amount!(Count);
 amount!(Levels);
-
-/*~ verus! { ~*/
 
 /// Why a limit is what it is. A number with none of these reasons is an invented limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +85,22 @@ pub struct Limit<A> {
     resource: &'static str,
     value: A,
     reason: Reason,
+}
+
+impl<A: Amount> Limit<A> {
+    /// The amount, if this limit allows it, or else the typed refusal to show.
+    pub fn within(&self, amount: A) -> Result<A, LimitReached> {
+        if amount > self.value {
+            return Err(LimitReached {
+                resource: self.resource,
+                unit: A::unit(),
+                limit: self.value.get(),
+                amount: amount.get(),
+                reason: self.reason,
+            });
+        }
+        Ok(amount)
+    }
 }
 
 /*~ } ~*/
@@ -112,20 +126,6 @@ impl<A: Amount> Limit<A> {
     pub const fn reason(&self) -> Reason {
         self.reason
     }
-
-    /// The amount, if this limit allows it, or else the typed refusal to show.
-    pub fn within(&self, amount: A) -> Result<A, LimitReached> {
-        if amount > self.value {
-            return Err(LimitReached {
-                resource: self.resource,
-                unit: A::UNIT,
-                limit: self.value.get(),
-                amount: amount.get(),
-                reason: self.reason,
-            });
-        }
-        Ok(amount)
-    }
 }
 
 /// How deep kernel code may recurse on what an app gave it. A deep input once overflowed the stack and
@@ -134,6 +134,13 @@ pub const RECURSION: Limit<Levels> = Limit::new(
     "recursion on app input",
     Levels(128),
     Reason::Resource("a thread's default 2 MiB stack, at up to 16 KiB a level"),
+);
+
+/// How many characters a number written as text may have. Reading one costs the square of its length.
+pub const DECIMAL_DIGITS: Limit<Count> = Limit::new(
+    "characters of one number written as text",
+    Count(4096),
+    Reason::Attack("a request whose number has so many digits that reading it holds the node"),
 );
 
 /// How much one move may evaluate over values, counted in the things it touches. A small spec can ask for
@@ -153,6 +160,22 @@ pub const QUINT_TOKENS_READ_AGAIN: Limit<Count> = Limit::new(
     "tokens the Quint parser reads again",
     Count(4_194_304),
     Reason::Attack("a Quint file built so that every reading of it dies at its end"),
+);
+
+/// How long what a request presents may be. It is read before its signature is checked, so what it costs to read
+/// is what anyone at all can make a node spend (S-AUTH-02).
+pub const PRESENTED_BYTES: Limit<Bytes> = Limit::new(
+    "what a request presents as its credential",
+    Bytes(16_384),
+    Reason::Attack("a credential made long so that reading it costs more than refusing it should"),
+);
+
+/// How many keys one issuer's set may hold: its current key and those on their way in or out (S-AUTH-02). Every
+/// verification looks in the set, and every fold of its log reads it.
+pub const ISSUER_KEYS: Limit<Count> = Limit::new(
+    "keys in one issuer's set",
+    Count(16),
+    Reason::Attack("a key set made long so that every verification, and every fold of its log, costs more"),
 );
 
 /*~ verus! { ~*/
@@ -221,8 +244,6 @@ impl Below {
     }
 }
 
-/*~ } ~*/
-
 impl DepthLeft {
     /// All of a limit's levels, for the outermost call.
     pub const fn of(limit: Limit<Levels>) -> Self {
@@ -231,7 +252,14 @@ impl DepthLeft {
             left: limit.value.0,
         }
     }
+
+    /// All of a limit's levels, for as many outermost calls as there are.
+    pub const fn whole(limit: Limit<Levels>) -> Below {
+        Below(Self::of(limit))
+    }
 }
+
+/*~ } ~*/
 
 /// How many nodes the skin may write while it lowers one spec, helpers inlined. A helper that uses its
 /// argument twice doubles what it is given, so a short file could ask for more than the admission's memory
@@ -420,7 +448,7 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(2),
+    Count(4),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
@@ -436,6 +464,27 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
     "resource units of a question that asks to run out",
     Count(5),
     Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
+);
+
+/// How long a caller's idempotency key may be. A longer one is refused like a missing one (S-COMMIT-03).
+pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(
+    "a caller's idempotency key",
+    Bytes(255),
+    Reason::Attack("a key long enough to bloat every commit and dedup entry that keeps it"),
+);
+
+/// How long a key the kernel makes is, whatever went into it: a SHA-256 digest's length.
+pub const KERNEL_DIGEST: Limit<Bytes> = Limit::new(
+    "a key the kernel makes",
+    Bytes(32),
+    Reason::Spec("S-COMMIT-03: follow-on keys are fixed-size digests"),
+);
+
+/// The one window dedup and history reads share.
+pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
+    "the window a dedup entry and a history read last",
+    Milliseconds(2_592_000_000),
+    Reason::Spec("S-LOG-10: the one 30-day history window, which dedup shares"),
 );
 
 /// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's

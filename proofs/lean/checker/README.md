@@ -11,8 +11,9 @@ true is `Holds`, in `Checker/Meaning.lean`. What links it to the translation's p
 
 Lean's kernel checked all of this, with no `sorry`. `axioms.out` holds `#print axioms` for each main
 theorem: each rests on no more than Lean's three standard axioms, `propext`, `Classical.choice` and
-`Quot.sound`. A theorem here is about Lean's checker. Nothing proves the Rust checker takes only what
-Lean's takes: the comparison below is what holds it there, as far as it reaches.
+`Quot.sound`. A theorem here is about Lean's checker. What holds the Rust checker to Lean's is in two parts:
+what Verus has proved so far, listed under "What Verus proves of the Rust", and past that, the comparison
+below, as far as it reaches.
 
 - **Every rule as Lean states it is sound.** Of the Rust table's 151 rows, 104 are data there and are
   generated into `Checker/Rules/Rows.lean` as that same data, each with a theorem `<row>_valid`.
@@ -36,7 +37,7 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   refused (`datatype_with_no_finite_value_has_no_model`, `datatype_with_no_finite_value_is_refused`). None of
   this is about the Rust checker: the next point is.
 - **The Rust reader takes no signature Lean can't say, as far as the cases reach.** This is shown and not
-  proven, by `both/signatures.txt`, where 288 sets of declarations go through both, and by the corpus. It
+  proven, by `both/signatures.txt`, where 293 sets of declarations go through both, and by the corpus. It
   refuses what cvc5 and Z3 refuse of a datatype: a constructor or selector said twice, and no finite value.
   It refuses a map keyed by a map or by a datatype holding one, which Lean's `Value` can't hold and no rule
   of an app needs, though Z3 reads most of them. `Signature` holds a field by its position, so it can't say
@@ -61,7 +62,7 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   gate's translator wrote cvc5's proofs into the one proof language, kept in `stored/`, and Lean's kernel
   runs Lean's checker on them, on the very text the Rust checker reads:
   - 17 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
-  - 131 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
+  - 132 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists. Of a question it can't read, Lean's side is the
     reader's refusal.
   - 3 proofs citing a real lemma the Rust checker must not hold, under declarations they can't share or as
@@ -92,6 +93,46 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   plants bugs in the Rust the same way (`plants_rust.out`): the first 102 are the independent check's, and
   the agent that wrote the cases wrote the rest. With `--gate` it holds them to what `checks/43-small-checker`
   runs, with no Lean (`plants_gate.out`), along with what only the gate reads, from an audit of it.
+
+## What Verus proves of the Rust
+
+`checks/49-core-proofs` proves each function named here, as the release build compiles it, against a Verus
+specification that says what Lean says. A Verus specification that mirrors Lean is compared by reading, line by
+line: nothing mechanical ties the two yet. `crates/temper-check/src/checker/lean.rs` holds the mirror of
+`Checker/Proof.lean` and `Checker/Rules/`, under the same names, and `crates/temper-step/src/terms.rs` holds the
+mirror of `Checker/Syntax.lean` and `Checker/Sorts.lean`. What a mirror says is pinned in
+`checks/core-proofs/promises.txt`, so changing one needs a new pin.
+
+Every promise runs one way: what the Rust accepts, Lean's checker accepts. A refusal promises nothing, so
+each limit "Where the two differ" lists is no gap in these proofs.
+
+**The arena, `terms.rs`.** Each `TermId` stands for a tree `Tm`, Lean's `Term`, and `Terms::well` holds of every
+arena these functions leave: the tree is what the node's parts make, its sort is what `sortOf` says, its free
+variables are what `freeVars` says, sorted, and two ids are one exactly when their trees are. Proved: `node`,
+`sort_of`, `free_vars`, `is_free_in`, `op_args`, `eq_sides`, `negated`, `symbol`, `constructors_of`, `sort_node`,
+`truth`, `int`, `op`, `not`, `equals`, `call`, `is_built_by`, `quantified`, `purified`, `witness`, and all they use.
+That rests on `keys_are_lawful`, which `docs/TRUSTED-BASE.md` lists under rustc.
+
+Not proved yet in `terms.rs`: `var`, `substitute`, and what declares: `name`, `sort`, `declare_sort`,
+`declare_function`, `declare_datatype`, `array_sort`, `datatype_sort`. Those last are what the reader calls. Until
+they are proved, that `well` holds of the arena a question was read into rests on reading them, so each promise
+below holds of an arena that is `well`.
+
+**A run, `Judge` in `mod.rs`.** Each of these does what `checkCommand` does in that case, on Lean's state, which a
+ghost field holds beside the run's (`Judge::mirrors`), each step's name standing for its number:
+
+| Rust | Lean | proved |
+|---|---|---|
+| `Judge::take_fact` | `.assume f`: only a fact | yes |
+| `Judge::suppose` | `.suppose f`: a Bool-sorted term, opening a frame with its one line | yes |
+| `Judge::discharge` | `.discharge premise`: the premise visible, the implication Bool-sorted, its frame gone | yes |
+| `Judge::conclude` | `State.conclude`, what ends `.step` and `.lemma` | yes |
+| `Judge::premise` | `State.visible` | yes |
+| `Judge::earned` | how `accepts` asks a run to end: no scope open, on `false` | yes |
+
+So a step's name can't be named once its scope closes, and a proof that doesn't end on `false` outside any scope
+earns no token. Not proved yet: `Run::command`, which reads a command's text and calls these, `Run::term`,
+`Run::rule_conclusion`, `Run::hold_lemma` and `check_within`, which need the reader's proof and the rows' below.
 
 ## What's assumed
 
@@ -156,10 +197,10 @@ Verus can say there are no others.
 
 ## What's not done
 
-- **No proof that the Rust applies these rules.** That is Verus's part of decision 49. Until then, a
-  by-hand row is held to the Rust only by the cases: `check.sh` fails if `trans`'s middle-term check is
-  deleted from `apply.rs`, because a refused proof and a case both reach it. A change no case reaches goes
-  unseen, and `plants/rust.py` only tells which of its plants those are.
+- **No proof yet that the Rust applies these rules.** That is Verus's part of decision 49, and "What Verus proves
+  of the Rust" says how far it has come. Past that, a by-hand row is held to the Rust only by the cases: `check.sh`
+  fails if `trans`'s middle-term check is deleted from `apply.rs`, because a refused proof and a case both reach
+  it. A change no case reaches goes unseen, and `plants/rust.py` only tells which of its plants those are.
 - **The gate runs these only where it has Lean.** `checks/49-lean-checker` runs `check.sh`, and a machine with
   no Lean can't pass it. So `checks/43-small-checker` also holds the Rust checker to every case here, with no
   Lean, though only `check.sh` holds the two to each other.
@@ -213,4 +254,5 @@ command for it. `translate/proof_to_lean.py` is untrusted, as every translator i
 | `Replay/` | what went through both, generated, plus `InPlainWords` and `Refused` |
 | `plants/run.py` | the planted bugs in Lean's rules and meanings |
 | `plants/rust.py` | the planted bugs in the Rust checker, each of which the comparison must see |
+| `crates/temper-check/src/checker/lean.rs` | Lean's checker as Verus specifications, which the Rust is proved to do |
 | `../link/` | from an accepted proof to the translation's `Question.Valid`, and on to a rule |

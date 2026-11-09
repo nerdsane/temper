@@ -16,11 +16,13 @@ use alloc::vec::Vec;
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Sources, Target};
 use temper_ir::kinds::converter::Converter;
-use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Route};
-use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::door::{
+    Destination, Door, DoorMark, Endpoint, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach, Route,
+};
+use temper_ir::kinds::expr::{BinaryOp, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
-use temper_ir::kinds::policy::{Grantable, ReadFields, Statement, What, Who};
+use temper_ir::kinds::policy::{Decision, Grantable, ReadFields, Statement, What, Who};
 use temper_ir::kinds::record::{
     Field, KERNEL_COMMIT_ACTION, OUTSIDE_BLOB_FIELD, OUTSIDE_CHANGE_FIELD, OUTSIDE_CHANGE_RECORD, Record, STAMP_NAMES,
 };
@@ -30,6 +32,8 @@ use temper_ir::kinds::{App, BundleLimit, KINDS, Kind};
 use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Name, Type};
+
+use crate::obligation::{aggregate_form, counts_records};
 
 /// What the host allows, handed in by whatever runs the loader, since each limit is read from one
 /// place and a loader that kept its own would be a second copy (C-04).
@@ -59,10 +63,18 @@ pub enum Problem {
     RecordTakesKernelName(Name),
     /// A declaration takes a name only the kernel writes or knows.
     DeclaresKernelName(Name),
+    /// A declaration names a hook or a type of the platform's (S-AUTH-03).
+    NamesPlatform(Name),
+    /// A route claims a prefix reserved for the platform (S-AUTH-03).
+    ClaimsReservedRoute(Name),
     /// A record's status mark names a field that is not a payload-free sum.
     StatusNotPayloadFree(Name),
     /// A personal field names an owner that is not a user field.
     PersonalOwnerNotAUser(Name),
+    /// A personal field's type does not include the library's erased value (S-LOG-08).
+    PersonalFieldCannotBeErased(Name),
+    /// A field that keeps a text form holds no number, the only values the JSON table gives one to.
+    TextFormOnNoNumber(Name),
     /// A statement about a part of the app holds a condition, and it has no record to read one against.
     ConditionOnAppPart,
     /// A list's element owners are not a list of users, or the field they own is no list.
@@ -95,11 +107,16 @@ pub enum Problem {
     NoRecordHere,
     /// What the kernel hands a move is read outside a move.
     ContextOutsideAMove,
+    /// A guard or a statement's condition reads this agent kind where its being true stops a move or could. It reads
+    /// false for a caller whose kind is unknown, so that caller would get past what stops one of this kind.
+    AgentKindReadStops(Name),
     /// No binder holds this name.
     Unbound(Name),
     /// A rule reads what one of the library's opaque functions built: format's text, a digest or a
     /// calendar part.
     RuleReadsFormatText,
+    /// A rule counts records outside the closed set of aggregate forms. See [`Problem::suggestion`].
+    CountOutsideTheAggregateForms,
     /// An action declared opening runs from the type's blank record, and this field has no initial value.
     OpeningWithNoBlankValue(Name),
     /// A follow-on gives a server-derived key of what it starts.
@@ -134,6 +151,16 @@ pub enum Problem {
     ActionOfAnotherRecord(Name),
     /// A declaration nests past the limit.
     Limit(LimitReached),
+}
+
+impl Problem {
+    /// What to do instead, where a refusal has one thing to suggest (S-VERIFY-03).
+    pub const fn suggestion(&self) -> Option<&'static str> {
+        if matches!(self, Problem::CountOutsideTheAggregateForms) {
+            return Some("keep a count by message, or read it from an index");
+        }
+        None
+    }
 }
 
 /// Reads every kind in its turn. A later kind's check may rest on an earlier one's: an action's on its
@@ -329,7 +356,7 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
             let declared = site.input.is_some_and(|schema| schema.key(key).is_some());
             must_declare(declared, site.kind, site.within, key)?;
         }
-        Expr::Context(_) | Expr::CausedBy(_) | Expr::CallerIs(_) => {
+        Expr::Context(_) | Expr::CausedBy(_) | Expr::CallerIs(_) | Expr::AgentKindIs(_) => {
             if !site.context {
                 return site.refuse(Problem::ContextOutsideAMove);
             }
@@ -503,6 +530,8 @@ fn rule_expressions(rule: &Rule) -> Vec<&Expr> {
             found.push(when);
             found.push(leads_to);
         }
+        // It says who may do what in the policy's own typed terms, and holds no expression.
+        RuleForm::Policy { .. } => {}
     }
     found.extend(rule.helper_facts.iter().map(|fact| &fact.holds));
     found.extend(rule.proof_steps.iter().map(|step| &step.claim));
@@ -512,9 +541,9 @@ fn rule_expressions(rule: &Rule) -> Vec<&Expr> {
 
 // ---- format's text ----
 
-/// Where text the library's format function built can reach, through effects and follow-on inputs:
-/// the fields that may hold it, by type and name, and the inputs, by action and key. This errs on the
-/// side of refusal: an expression that reads such text at all counts as holding it.
+/// Where text the library's format function built can reach, through effects, follow-on inputs and
+/// converters: the fields that may hold it, by type and name, and the inputs, by action and key. This
+/// errs on the side of refusal: an expression that reads such text at all counts as holding it.
 #[derive(Default)]
 struct FormatText<'a> {
     fields: BTreeSet<(&'a Name, &'a Name)>,
@@ -529,6 +558,9 @@ impl<'a> FormatText<'a> {
             let before = found.fields.len().saturating_add(found.inputs.len());
             for action in &app.actions {
                 found.follow(app, action);
+            }
+            for converter in &app.converters {
+                found.follow_converter(converter);
             }
             if found.fields.len().saturating_add(found.inputs.len()) == before {
                 return found;
@@ -571,6 +603,16 @@ impl<'a> FormatText<'a> {
                 if self.holds_text(&action.name, value) {
                     self.inputs.insert((target, key));
                 }
+            }
+        }
+    }
+
+    /// What a converter writes is a stored record's field like any other. It reads the old version's
+    /// fields, which go by name, so a name that held such text there counts here too, and it has no input.
+    fn follow_converter(&mut self, converter: &'a Converter) {
+        for (field, value) in &converter.fields {
+            if self.holds_text(&converter.record, value) {
+                self.fields.insert((&converter.record, field));
             }
         }
     }
@@ -668,6 +710,12 @@ fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), Lo
             kind,
             &record.name,
             Problem::PersonalOwnerNotAUser(owner.clone()),
+        )?;
+        refuse_if(
+            !field.ty.includes_erased_value(),
+            kind,
+            &record.name,
+            Problem::PersonalFieldCannotBeErased(field.name.clone()),
         )?;
     }
     if let Some(owners) = &field.elements_owned_by {
@@ -830,6 +878,7 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
         for require in &action.guard {
             must_have_sentence(require.sentence.is_blank(), kind, &action.name)?;
             site.check(&require.condition)?;
+            check_agent_kind_reads(&require.condition, Leaning::LetsThrough, kind, &action.name)?;
         }
         check_effects(app, action, record, &site)?;
         for follow_on in &action.follow_ons {
@@ -841,8 +890,9 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
 
 fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
-    let (Sources::Statuses(from) | Sources::Opening(from)) = &action.sources else {
-        return Ok(());
+    let from = match &action.sources {
+        Sources::Absent => return Ok(()),
+        Sources::Statuses(from) | Sources::Opening(from) => from,
     };
     refuse_if(from.is_empty(), kind, &action.name, Problem::NoSourceStatus)?;
     no_repeats(kind, from.iter())?;
@@ -1168,7 +1218,9 @@ fn check_destination_named(app: &App, kind: Kind, within: &Name, name: &Name) ->
     match app.door(name) {
         None => refuse(kind, within, Problem::Undeclared(name.clone())),
         Some(Door::Destination(_)) => Ok(()),
-        Some(Door::Route(_) | Door::KeyHandle(_)) => refuse(kind, within, Problem::WrongKindOfDoor(name.clone())),
+        Some(Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_)) => {
+            refuse(kind, within, Problem::WrongKindOfDoor(name.clone()))
+        }
     }
 }
 
@@ -1204,6 +1256,10 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
                     ..plain
                 }
             }
+            RuleForm::Policy { who, what, .. } => {
+                check_policy_names(app, kind, who, what)?;
+                plain
+            }
         };
         refuse_if(
             !rule.leads_to_outline.is_empty() && !matches!(rule.form, RuleForm::Liveness { .. }),
@@ -1213,6 +1269,7 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
         )?;
         for expr in rule_expressions(rule) {
             site.check(expr)?;
+            check_counts(expr, &rule.name)?;
         }
         no_repeats(kind, rule.helper_facts.iter().map(|fact| &fact.name))?;
         for step in &rule.proof_steps {
@@ -1222,6 +1279,22 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
                 must_declare(declared, kind, &rule.name, cited)?;
             }
         }
+    }
+    Ok(())
+}
+
+/// A rule counts records only through the closed aggregate forms (S-IR-04, S-VERIFY-03). Inside a form, a
+/// condition's own reads are held to the same.
+fn check_counts(expr: &Expr, rule: &Name) -> Result<(), LoaderRefusal> {
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        refuse_if(
+            counts_records(current) && aggregate_form(current).is_none(),
+            Kind::Rule,
+            rule,
+            Problem::CountOutsideTheAggregateForms,
+        )?;
+        pending.extend(current.parts());
     }
     Ok(())
 }
@@ -1317,24 +1390,93 @@ fn check_app_message(app: &App, action: &Action, message: &AppMessage) -> Result
 // ---- Door ----
 
 fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
-    no_repeats(Kind::Door, app.doors.iter().map(Door::name))?;
+    no_repeats(Kind::Door, app.doors.iter().filter_map(Door::name))?;
+    no_repeats(Kind::Door, app.doors.iter().filter_map(reply_mark_of))?;
     for door in &app.doors {
         match door {
             Door::Route(route) => check_route(app, route)?,
             Door::KeyHandle(_) => {}
             Door::Destination(destination) => check_destination(destination, ceilings)?,
+            Door::Mark(mark) => check_door_mark(app, mark)?,
         }
     }
     Ok(())
 }
 
+/// Whether a route's path, read as a path is, falls under a prefix reserved for the platform (S-AUTH-03).
+fn claims_reserved_prefix(path: &str) -> bool {
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in path.split('/').filter(|segment| !segment.is_empty() && *segment != ".") {
+        if segment == ".." {
+            segments.pop();
+        } else {
+            segments.push(segment);
+        }
+    }
+    RESERVED_ROUTE_PREFIXES.iter().any(|prefix| {
+        let mut reserved = prefix.split('/').filter(|segment| !segment.is_empty());
+        let mut held = segments.iter();
+        reserved.all(|wanted| held.next().is_some_and(|segment| segment.eq_ignore_ascii_case(wanted)))
+    })
+}
+
+/// What a short-lived reply's mark names, if this door is one.
+fn reply_mark_of(door: &Door) -> Option<&Name> {
+    match door {
+        Door::Mark(DoorMark::ShortLivedReply { of, .. }) => Some(of),
+        Door::Mark(DoorMark::KeepsTextForm { .. }) | Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) => None,
+    }
+}
+
+/// A mark names something declared: a text form, a number field; a short-lived reply, a destination or a
+/// module, whose key has something that destroys it, as a short-lived field's has.
+fn check_door_mark(app: &App, mark: &DoorMark) -> Result<(), LoaderRefusal> {
+    let kind = Kind::Door;
+    match mark {
+        DoorMark::KeepsTextForm { record, field } => {
+            let Some(declared) = app.record(record) else {
+                return refuse(kind, record, Problem::Undeclared(record.clone()));
+            };
+            let Some(declared) = declared.field(field) else {
+                return refuse(kind, record, Problem::Undeclared(field.clone()));
+            };
+            refuse_if(
+                !matches!(declared.ty, Type::Int | Type::Time | Type::Milliseconds),
+                kind,
+                record,
+                Problem::TextFormOnNoNumber(field.clone()),
+            )
+        }
+        DoorMark::ShortLivedReply { of, mark } => {
+            let is_destination = matches!(app.door(of), Some(Door::Destination(_)));
+            let is_module = app.module_contracts.iter().any(|contract| contract.name == *of);
+            must_declare(is_destination || is_module, kind, of, of)?;
+            if let Some(action) = &mark.destroyed_by {
+                must_declare(app.action(action).is_some(), kind, of, action)?;
+            }
+            refuse_if(
+                mark.destroyed_by.is_none() && mark.expires_after.is_none(),
+                kind,
+                of,
+                Problem::NothingDestroysItsKey(of.clone()),
+            )
+        }
+    }
+}
+
 fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
     let kind = Kind::Door;
+    refuse_if(
+        claims_reserved_prefix(&route.path),
+        kind,
+        &route.name,
+        Problem::ClaimsReservedRoute(route.name.clone()),
+    )?;
     must_declare(app.action(&route.action).is_some(), kind, &route.name, &route.action)?;
     match app.door(&route.verifier.key) {
         None => refuse(kind, &route.name, Problem::Undeclared(route.verifier.key.clone())),
         Some(Door::KeyHandle(_)) => Ok(()),
-        Some(Door::Route(_) | Door::Destination(_)) => {
+        Some(Door::Route(_) | Door::Destination(_) | Door::Mark(_)) => {
             refuse(kind, &route.name, Problem::WrongKindOfDoor(route.verifier.key.clone()))
         }
     }
@@ -1491,8 +1633,108 @@ fn check_policy(app: &App) -> Result<(), LoaderRefusal> {
 /// A statement that names anything the bundle does not declare is refused (S-POLICY-02).
 fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal> {
     let kind = Kind::Policy;
-    let part_named;
-    let record = match &statement.what {
+    if let What::ReadsOfApp(part) = &statement.what {
+        refuse_if(
+            statement.condition.is_some(),
+            kind,
+            &part.name(),
+            Problem::ConditionOnAppPart,
+        )?;
+    }
+    let record = check_policy_names(app, kind, &statement.who, &statement.what)?;
+    if let Some(condition) = &statement.condition {
+        check_statement_condition(app, statement, &record, condition)?;
+        let leaning = match statement.decision {
+            Decision::Permit => Leaning::LetsThrough,
+            Decision::Forbid => Leaning::Stops,
+        };
+        check_agent_kind_reads(condition, leaning, kind, &record)?;
+    }
+    Ok(())
+}
+
+/// What a condition's being true does to the moves it is about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaning {
+    LetsThrough,
+    Stops,
+    /// Its being true can do either, or something a condition reads in another way.
+    Either,
+}
+
+impl Leaning {
+    /// What the same condition does when it is what is denied.
+    const fn denied(self) -> Self {
+        match self {
+            Self::LetsThrough => Self::Stops,
+            Self::Stops => Self::LetsThrough,
+            Self::Either => Self::Either,
+        }
+    }
+}
+
+/// A caller whose kind is unknown reads false for every kind, so a read of a kind may stand only where its being
+/// true lets more through. Then such a caller gets no further than one of any kind (S-AUTH-08).
+fn check_agent_kind_reads(expr: &Expr, leaning: Leaning, kind: Kind, within: &Name) -> Result<(), LoaderRefusal> {
+    let mut pending = alloc::vec![(expr, leaning)];
+    while let Some((one, leaning)) = pending.pop() {
+        match one {
+            Expr::AgentKindIs(read) => refuse_if(
+                leaning != Leaning::LetsThrough,
+                kind,
+                within,
+                Problem::AgentKindReadStops(read.clone()),
+            )?,
+            Expr::Unary(UnaryOp::Not, inner) => pending.push((inner, leaning.denied())),
+            Expr::Binary(BinaryOp::Implies, given, then) => {
+                pending.push((given, leaning.denied()));
+                pending.push((then, leaning));
+            }
+            Expr::Many(ManyOp::And | ManyOp::Or, items) => pending.extend(items.iter().map(|item| (item, leaning))),
+            Expr::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                pending.push((condition, Leaning::Either));
+                pending.push((then, leaning));
+                pending.push((otherwise, leaning));
+            }
+            Expr::Literal(_)
+            | Expr::Bound(_)
+            | Expr::This
+            | Expr::Table(_)
+            | Expr::NextTable(_)
+            | Expr::Input(_)
+            | Expr::Context(_)
+            | Expr::CausedBy(_)
+            | Expr::CallerIs(_)
+            | Expr::Field { .. }
+            | Expr::Stamp { .. }
+            | Expr::Unary(..)
+            | Expr::Binary(..)
+            | Expr::Many(..)
+            | Expr::MakeRecord(_)
+            | Expr::With { .. }
+            | Expr::MakeMap(_)
+            | Expr::Put { .. }
+            | Expr::Variant { .. }
+            | Expr::Match { .. }
+            | Expr::Bind { .. }
+            | Expr::Fold { .. }
+            | Expr::Format { .. }
+            | Expr::CronNext { .. }
+            | Expr::Digest(_)
+            | Expr::Calendar { .. } => pending.extend(one.parts().into_iter().map(|part| (part, Leaning::Either))),
+        }
+    }
+    Ok(())
+}
+
+/// Everything a statement or a rule about the policy names is declared. Gives what it is about: a record type,
+/// or a part of the app.
+fn check_policy_names(app: &App, kind: Kind, who: &Who, what: &What) -> Result<Name, LoaderRefusal> {
+    let record = match what {
         What::Moves { record, actions } => {
             must_declare(app.record(&record.0).is_some(), kind, &record.0, &record.0)?;
             for action in actions {
@@ -1506,7 +1748,7 @@ fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal
                     Problem::ActionOfAnotherRecord(action.0.clone()),
                 )?;
             }
-            &record.0
+            record.0.clone()
         }
         What::Reads { record, fields } => {
             let Some(declared) = app.record(&record.0) else {
@@ -1520,29 +1762,17 @@ fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal
                     }
                 }
             }
-            &record.0
+            record.0.clone()
         }
-        What::ReadsOfApp(part) => {
-            part_named = part.name();
-            refuse_if(
-                statement.condition.is_some(),
-                kind,
-                &part_named,
-                Problem::ConditionOnAppPart,
-            )?;
-            &part_named
-        }
+        What::ReadsOfApp(part) => part.name(),
     };
-    match &statement.who {
-        Who::Caller(_) | Who::Owners => {}
-        Who::Group(group) => must_declare(app.policy.groups.contains(&group.0), kind, record, &group.0)?,
-        Who::Role(role) => must_declare(app.policy.roles.contains(&role.0), kind, record, &role.0)?,
-        Who::ImportedApp(alias) => must_declare(app.import(alias).is_some(), kind, record, alias)?,
+    match who {
+        Who::Caller(_) | Who::AgentOfKind(_) | Who::Owners => {}
+        Who::Group(group) => must_declare(app.policy.groups.contains(&group.0), kind, &record, &group.0)?,
+        Who::Role(role) => must_declare(app.policy.roles.contains(&role.0), kind, &record, &role.0)?,
+        Who::ImportedApp(alias) => must_declare(app.import(alias).is_some(), kind, &record, alias)?,
     }
-    if let Some(condition) = &statement.condition {
-        check_statement_condition(app, statement, record, condition)?;
-    }
-    Ok(())
+    Ok(record)
 }
 
 /// A statement's condition reads the record and the move, and the input of each action it covers, so a key it
@@ -1638,7 +1868,7 @@ fn declared_names(app: &App) -> Vec<(Kind, &Name)> {
     }
     found.extend(app.timers.iter().map(|timer| (Kind::Timer, &timer.name)));
     found.extend(app.imports.iter().map(|import| (Kind::Message, &import.alias)));
-    found.extend(app.doors.iter().map(|door| (Kind::Door, door.name())));
+    found.extend(app.doors.iter().filter_map(Door::name).map(|name| (Kind::Door, name)));
     found.extend(
         app.module_contracts
             .iter()
@@ -1657,6 +1887,15 @@ fn check_no_kernel_name(app: &App) -> Result<(), LoaderRefusal> {
             kind,
             name,
             Problem::DeclaresKernelName(name.clone()),
+        )?;
+        refuse_if(
+            PLATFORM_HOOKS
+                .iter()
+                .chain(PLATFORM_TYPES.iter())
+                .any(|word| name.as_str().eq_ignore_ascii_case(word)),
+            kind,
+            name,
+            Problem::NamesPlatform(name.clone()),
         )?;
     }
     Ok(())
