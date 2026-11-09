@@ -38,12 +38,12 @@ use protocol::{EpochRecord, Protocol, ProtocolStep, ReadId};
 use recording::Recording;
 use runs::Runs;
 pub use temper_host::BundleStore;
-use temper_host::Given;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
 use temper_host::pointers::{Asked, NodeFacts, NodeWork, OpenWork, Pointers, Standing, barrier_key, waiting_key};
 use temper_host::store_said;
+use temper_host::{FollowsGrants, Given};
 use temper_ir::limits::{ACTOR_IDLE_PERIOD, WAKE_SCAN_EVERY};
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
@@ -53,7 +53,7 @@ use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::refusal::TypedRefusal;
-use temper_kernel::scope::{RunningScope, ScopedMap, mint_running};
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{
     AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, StoreSaid, app_status_of,
@@ -73,8 +73,9 @@ use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};
-use temperd_ownership::store::Operation;
+use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{APP_MARK, Effect, Now, Process, Timing};
+use temperd_storage::names::list_prefix;
 use temperd_storage::node::Notice;
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
@@ -160,6 +161,30 @@ impl HeldGrants for GrantsHere {
     }
     fn needed(&self) -> bool {
         self.needed.load(Ordering::Relaxed)
+    }
+}
+
+/// What one life of a node follows of the grants of each app it finds in its store as it runs, by its control actor's
+/// name. A machine of that app asks for its place here when it follows the pointer, and the grants turn fills it.
+#[derive(Clone, Debug, Default)]
+struct LearnedGrants(Arc<Mutex<Vec<(GrantsHere, FollowedGrants)>>>);
+
+impl LearnedGrants {
+    fn held(&self) -> std::sync::MutexGuard<'_, Vec<(GrantsHere, FollowedGrants)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl FollowsGrants for LearnedGrants {
+    fn of_app(&self, app: &ScopeHandle<AppScope>) -> Option<Box<dyn HeldGrants>> {
+        let control = format!("{}{CONTROL_ACTOR}", app.app_key_prefix());
+        let mut all = self.held();
+        if let Some((here, _)) = all.iter().find(|(_, one)| one.control() == control) {
+            return Some(here.again());
+        }
+        let here = GrantsHere::default();
+        all.push((here.clone(), FollowedGrants::of(control, here.again())));
+        Some(Box::new(here))
     }
 }
 
@@ -1006,9 +1031,15 @@ pub struct World<'a> {
     starts: &'a BTreeMap<u64, NodeStarts>,
     fired: &'a BTreeMap<FaultKind, u64>,
     fired_in_recovery: u64,
+    disks_damaged: &'a BTreeSet<u64>,
     seam: bool,
 }
 impl World<'_> {
+    /// A fault has changed this node's own disk where it lay, since it was last lost with its disk.
+    #[must_use]
+    pub fn disk_damaged(&self, node: u64) -> bool {
+        self.disks_damaged.contains(&node)
+    }
     /// The nodes up now. Under the seam, a process that has stopped is not up, and those that can serve
     /// come first.
     #[must_use]
@@ -1258,6 +1289,10 @@ pub struct Sim<M: MakesMachine> {
     epoch_reads: BTreeMap<ReadId, Option<EpochRecord>>,
     /// How often each kind did harm, as far as `landed_seen` of the harness's records say.
     fired: BTreeMap<FaultKind, u64>,
+    /// Nodes whose own disk a fault has changed where it lay, since each was last lost with its disk. What such a
+    /// database shows says nothing of what a commit left, so the assertion library reads no rows from it, and judges
+    /// everything else.
+    disks_damaged: BTreeSet<u64>,
     landed_seen: usize,
     /// A node has died, whatever else has happened.
     deaths: u64,
@@ -1329,6 +1364,8 @@ pub struct Sim<M: MakesMachine> {
     served: Vec<(String, HeldBundle)>,
     /// What each life of each node follows of its apps' grants. A boot starts its node's over.
     followed: BTreeMap<u64, Vec<FollowedGrants>>,
+    /// What each life of each node follows of the grants of the apps it found in its store as it ran.
+    learned: BTreeMap<u64, LearnedGrants>,
     /// The asks of a control actor out now, by call: the node, its life, and which it asked.
     grant_calls: BTreeMap<u64, (u64, u64, String)>,
     /// What came of those asks, for that life's next turn.
@@ -1405,6 +1442,7 @@ impl<M: MakesMachine> Sim<M> {
             tickets: BTreeMap::new(),
             epoch_reads: BTreeMap::new(),
             fired: BTreeMap::new(),
+            disks_damaged: BTreeSet::new(),
             landed_seen: 0,
             deaths: 0,
             losing_syncs: BTreeSet::new(),
@@ -1459,6 +1497,7 @@ impl<M: MakesMachine> Sim<M> {
             between_a_turn: Schedule::stream(seed, "between-a-turn-and-its-work"),
             served: vec![],
             followed: BTreeMap::new(),
+            learned: BTreeMap::new(),
             grant_calls: BTreeMap::new(),
             grant_replies: vec![],
             modules: Arc::default(),
@@ -1664,17 +1703,17 @@ impl<M: MakesMachine> Sim<M> {
         if self.holds(from, &name) {
             return self.send(from, actor, body, scenario);
         }
-        let keys = self.cluster.stored_keys(&name);
-        let has_files = (!self.options.listings_fail).then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
+        // What a real node's door asks the bucket (`temperd_runtime::node::Node::has_files`): one page under the
+        // actor's own folder of files, and any key there is a file.
+        let has_files = match self.cluster.first_page(&list_prefix(&name)) {
+            Response::Listed { keys, .. } if !self.options.listings_fail => Some(!keys.is_empty()),
+            _ => None,
+        };
         let now_ms = self.cluster.elapsed_ms();
         let on_board = |key: &[u8]| self.cluster.board_get(from, key);
-        let told = match at_the_door::<M>(
-            self.bundles.as_ref(),
-            mint_running(&name),
-            (has_files, on_board),
-            body,
-            now_ms,
-        ) {
+        // The door is the node's, so what it decides under is what that life of the node was started with.
+        let given = self.cluster.given_of(from);
+        let told = match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
             AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario),
             AtTheDoor::Answered(reply) => Ok(reply),
             AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
@@ -2107,6 +2146,7 @@ impl<M: MakesMachine> Sim<M> {
             starts: &self.starts,
             fired: &self.fired,
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
+            disks_damaged: &self.disks_damaged,
             seam: self.options.seam,
         }
     }
@@ -2657,6 +2697,9 @@ impl<M: MakesMachine> Sim<M> {
         self.landed_seen = self.cluster.landed.len();
         for record in new {
             if let Some(kind) = FaultKind::of(record.harm) {
+                if kind == FaultKind::DiskCorrupted {
+                    self.disks_damaged.insert(record.node);
+                }
                 self.fire(kind);
             }
         }
@@ -2667,6 +2710,7 @@ impl<M: MakesMachine> Sim<M> {
         match step {
             Step::LoseNode(n) => {
                 self.losing_syncs.remove(n);
+                self.disks_damaged.remove(n);
                 self.skews.remove(n);
                 let its_own = |step: &Step| matches!(step, Step::LoseSyncs(on, _) | Step::ClockAhead(on, _) if on == n);
                 self.later.retain(|(_, step)| !its_own(step));
@@ -3080,7 +3124,7 @@ impl<M: MakesMachine> Sim<M> {
     fn a_life_follows_its_grants(&mut self, node: u64) {
         self.grant_calls.retain(|_, (on, ..)| *on != node);
         self.grant_replies.retain(|(on, ..)| *on != node);
-        if !self.served.iter().any(|(_, bundle)| bundle.reads_grants()) {
+        if !self.served.iter().any(|(_, bundle)| bundle.reads_grants()) && self.options.store.is_none() {
             return;
         }
         let mut held = NodeBundles::default();
@@ -3112,19 +3156,28 @@ impl<M: MakesMachine> Sim<M> {
         self.followed.insert(node, followed);
         let mut held = Given::from(held);
         if let Some(store) = self.options.store.clone() {
-            held = held.finding_others_in(store);
+            let learned = LearnedGrants::default();
+            held = held
+                .finding_others_in(store)
+                .following_grants_by(Box::new(learned.clone()));
+            self.learned.insert(node, learned);
         }
         self.cluster.start_node_with(node, Arc::new(held));
     }
     /// Each node's turn at following its apps' grants, by the same steps as a caller's.
     fn a_grants_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        if self.followed.is_empty() {
+        if self.followed.is_empty() && self.learned.is_empty() {
             return Ok(());
         }
         for (node, control, reply) in std::mem::take(&mut self.grant_replies) {
             let followed = self.followed.get(&node).into_iter().flatten();
             for one in followed.filter(|one| one.control() == control) {
                 one.heard(reply.as_deref());
+            }
+            if let Some(learned) = self.learned.get(&node) {
+                for (_, one) in learned.held().iter().filter(|(_, one)| one.control() == control) {
+                    one.heard(reply.as_deref());
+                }
             }
         }
         let now_ms = self.cluster.elapsed_ms();
@@ -3133,8 +3186,18 @@ impl<M: MakesMachine> Sim<M> {
                 continue;
             }
             let followed = self.followed.get(&node).into_iter().flatten();
-            let due = followed.filter_map(|one| Some((one.control().to_owned(), one.next_ask(now_ms)?)));
-            for (control, body) in due.collect::<Vec<_>>() {
+            let mut due: Vec<(String, Vec<u8>)> = followed
+                .filter_map(|one| Some((one.control().to_owned(), one.next_ask(now_ms)?)))
+                .collect();
+            if let Some(learned) = self.learned.get(&node) {
+                let asked = learned.held();
+                due.extend(
+                    asked
+                        .iter()
+                        .filter_map(|(_, one)| Some((one.control().to_owned(), one.next_ask(now_ms)?))),
+                );
+            }
+            for (control, body) in due {
                 self.next_call += 1;
                 self.grant_calls
                     .insert(self.next_call, (node, self.cluster.boots(node), control.clone()));
@@ -3207,25 +3270,21 @@ impl<M: MakesMachine> Sim<M> {
             starts: &self.starts,
             fired: &self.fired,
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
+            disks_damaged: &self.disks_damaged,
             seam: self.options.seam,
         };
-        // The pinned runtime does not keep its facts once a disk has been damaged, and the known-failing
-        // list holds how such a run fails.
-        let judged = !self.fired.contains_key(&FaultKind::DiskCorrupted);
+        // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
+        // whose disk was damaged, and the rest of what that node and every other does is held to every property.
         // The library decides first, and a scenario still hears what the library judged: a backend it
         // holds must hear the same run, and what the scenario says of it comes second.
         for event in events {
-            let verdict = if judged {
-                self.assertions.hear_event(event, &world)
-            } else {
-                Ok(())
-            };
+            let verdict = self.assertions.hear_event(event, &world);
             let said = scenario.heard(event, &world);
             verdict?;
             said?;
         }
         let looks = (self.transitions as u64).is_multiple_of(self.options.steps_between_whole_looks);
-        let verdict = if judged && looks {
+        let verdict = if looks {
             self.assertions.hear_world(&world)
         } else {
             Ok(())
