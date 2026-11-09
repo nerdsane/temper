@@ -3,9 +3,9 @@
 //!
 //! An app whose policy reads no grant has nothing to hold. For any other, one life of a node keeps one [`HeldGrants`], and
 //! its program runs one [`FollowedGrants`] off any handler (section 0's way for a node-local task to ask), which asks the
-//! control actor's holder what its log says and adopts the answer. Nothing here matters past that life: a new one holds
-//! nothing and asks again, and until it has heard of a log with something in it, it decides nothing under that app's
-//! policy, which is no refusal: its caller asks again.
+//! control actor's holder what its log says and adopts the answer, from when a machine on it first needs that. Nothing
+//! here matters past that life: a new one holds nothing, and until it has heard an answer it decides nothing of that app,
+//! which is no refusal: its caller asks again.
 //!
 //! This asks on a period, which is thin: what `docs/NOT-WIRED.md` says should bring a change instead is the barrier.
 
@@ -42,6 +42,10 @@ pub trait HeldGrants: Debug + Send + Sync {
     fn adopted(&self) -> Option<Arc<AdoptedGrants>>;
     /// From now on what this life decides, it decides under this.
     fn adopt(&self, grants: AdoptedGrants);
+    /// A machine here needs these, so this life follows them from now on.
+    fn need(&self);
+    /// Has a machine here needed these?
+    fn needed(&self) -> bool;
 }
 
 /// Does this policy say anything by a grant? One that does not decides the same whatever the log holds.
@@ -75,22 +79,22 @@ impl FollowedGrants {
 
     /// What to ask that control actor now, if it is time to.
     pub fn next_ask(&mut self, now_ms: u64) -> Option<Vec<u8>> {
-        if now_ms < self.next_ask_ms {
+        if now_ms < self.next_ask_ms || !self.held.needed() {
             return None;
         }
         self.next_ask_ms = now_ms.saturating_add(GRANTS_ASK_AGAIN.value().0);
         ControlRequest::Grants.to_bytes().ok()
     }
 
-    /// What came of an ask. A log with nothing in it has told this node nothing, and one later than what it holds is what
-    /// it decides under from here on. An ask that found no answer changes nothing, and the next one is on its way.
+    /// What came of an ask. What is no older than what it holds is what it decides under from here on, and an ask that
+    /// found no answer changes nothing, with the next one on its way.
     pub fn heard(&self, reply: Option<&[u8]>) {
         let told = reply.and_then(|reply| ControlReply::from_bytes(reply).ok());
         let Some(ControlReply::Grants { position, grants }) = told else {
             return;
         };
-        let older = |held: Arc<AdoptedGrants>| held.position > position;
-        if position > 0 && !self.held.adopted().is_some_and(older) {
+        let later = |held: Arc<AdoptedGrants>| held.position > position;
+        if !self.held.adopted().is_some_and(later) {
             self.held.adopt(AdoptedGrants { position, grants });
         }
     }

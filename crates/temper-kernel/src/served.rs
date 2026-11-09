@@ -198,6 +198,7 @@ impl ServedMachine {
             return true;
         };
         let Some(adopted) = grants.adopted() else {
+            grants.need();
             return false;
         };
         if let Some(moves) = &mut self.moves {

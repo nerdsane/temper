@@ -30,6 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Write};
 use std::future::Future;
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 
@@ -132,14 +133,23 @@ fn runtime_name(actor: &str) -> String {
 
 /// What one life of a node has adopted of one app's grants.
 #[derive(Debug, Default)]
-struct GrantsHere(Mutex<Option<Arc<AdoptedGrants>>>);
+struct GrantsHere {
+    adopted: Mutex<Option<Arc<AdoptedGrants>>>,
+    needed: AtomicBool,
+}
 
 impl HeldGrants for GrantsHere {
     fn adopted(&self) -> Option<Arc<AdoptedGrants>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.adopted.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
     fn adopt(&self, grants: AdoptedGrants) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(grants));
+        *self.adopted.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(grants));
+    }
+    fn need(&self) {
+        self.needed.store(true, Ordering::Relaxed);
+    }
+    fn needed(&self) -> bool {
+        self.needed.load(Ordering::Relaxed)
     }
 }
 
@@ -1142,6 +1152,7 @@ pub struct Sim<M: MakesMachine> {
     /// What every node was started with, which its door reads too.
     bundles: Arc<NodeBundles>,
     /// What every node serves, each by the name of an actor of its app, for each life that follows some of their grants.
+    /// The one app a run may host has no tenant's log to have made it and so no owner, and nothing to follow.
     served: Vec<(String, HeldBundle)>,
     /// What each life of each node follows of its apps' grants. A boot starts its node's over.
     followed: BTreeMap<u64, Vec<FollowedGrants>>,
@@ -1278,7 +1289,7 @@ impl<M: MakesMachine> Sim<M> {
             .clone()
             .map(|bundle| (runtime_name("the-one-app"), bundle));
         let apps: Vec<(String, HeldBundle)> = one_app.into_iter().chain(sim.options.apps.clone()).collect();
-        sim.served.clone_from(&apps);
+        sim.served.clone_from(&sim.options.apps);
         let mut held = NodeBundles::default();
         let mut holds_any = false;
         for (named, bundle) in apps {
@@ -2635,6 +2646,11 @@ impl<M: MakesMachine> Sim<M> {
             return;
         }
         let mut held = NodeBundles::default();
+        if let (Some(bundle), Ok(RunningScope::Actor(actor))) =
+            (&self.options.bundle, mint_running(&runtime_name("the-one-app")))
+        {
+            held.hold(&actor.app(), bundle.clone());
+        }
         let mut followed = vec![];
         for (named, bundle) in &self.served {
             let Ok(RunningScope::Actor(actor)) = mint_running(named) else {
