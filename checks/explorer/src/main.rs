@@ -9,7 +9,7 @@
 //! B-04's comparison alone, for a machine with a hardware counter to judge what `search` and `proof-budget`
 //! can't where there is none. `lean-agreement <scratch>` is what `search` asks of the explorer against Lean,
 //! alone. Each exits 1 when a promise fails and 2 when it can't tell, such as when TLC does not finish or
-//! there is no counter.
+//! there is no counter. `gate-times` measures the install gate's second step on real apps, and judges nothing.
 
 mod apps;
 mod b04;
@@ -17,6 +17,8 @@ mod budget;
 mod compare;
 mod fixtures;
 mod follow_ons;
+mod gate_checks;
+mod gate_times;
 mod lean_agreement;
 mod on_the_step;
 mod reference;
@@ -47,9 +49,10 @@ fn main() -> ExitCode {
         ["proof-budget", solvers, scratch] => b04::run(solvers, scratch, &mut log),
         ["calibrate", solvers, scratch] => b04::calibrate(solvers, scratch),
         ["lean-agreement", _] => lean_agreement::run(&mut log),
+        ["gate-times", solvers, out, how, ref apps @ ..] => gate_times::run(solvers, out, how, apps),
         _ => Err(
             "usage: explorer-check <search|follow-ons|instructions|lean-agreement> <scratch> | \
-             <proof-budget|calibrate> <solvers> <scratch>"
+             <proof-budget|calibrate> <solvers> <scratch> | gate-times <solvers> <out> <names|counts> <app>.."
                 .to_string(),
         ),
     };

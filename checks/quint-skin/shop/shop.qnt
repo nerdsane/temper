@@ -230,6 +230,7 @@ module order_record {
   pure def by_field_wait(t: Row): Millis = t.wait
   pure def is_live(v: View): bool = v.self.status == Open or v.self.status == Paid
   pure def owner_only(t: Row, c: Ctx): bool = person_of(c.principal) == t.owner
+  pure def helper_of_the_owner(t: Row, c: Ctx): bool = agent_kind_is(c, "helper") and person_of(c.principal) == t.owner
   pure def total_kept(t: Row): int = larger(t.total, MINIMUM)
   pure val settled_paths: Paths = {
     applied: Some("settled"), failed: Some("settled"), unknown: Some("settled"), refused: Some("settled"),
@@ -771,9 +772,13 @@ module shop {
   ]
   pure val groups: List[str] = ["staff"]
   pure val roles: List[str] = ["manager"]
+  pure val agent_kinds: List[str] = ["helper", "service"]
   pure val statements: List[Statement] = [
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Order", moves: ["open_order"] }), when: Always },
     { decide: Permit, who: CallerAgent, what: MovesOf({ record: "Order", moves: ["pay"] }), when: WhenHolds("owner_only") },
+    { decide: Permit, who: CallerAgent, what: MovesOf({ record: "Order", moves: ["close"] }), when: WhenHolds("helper_of_the_owner") },
+    { decide: Forbid, who: CallerAgentOfKind("service"), what: MovesOf({ record: "Order", moves: ["close"] }), when: Always },
+    { decide: Permit, who: CallerAgentOfKind("helper"), what: ReadsOf({ record: "Order", fields: OnlyFields(["total"]) }), when: Always },
     { decide: Permit, who: InGroup("staff"), what: ReadsOf({ record: "Order", fields: AllFields }), when: Always },
     { decide: Permit, who: HasRole("manager"), what: ReadsOf({ record: "Order", fields: OnlyFields(["total", "code"]) }), when: Always },
     { decide: Permit, who: ImportedApp("partner"), what: MovesOf({ record: "Customer", moves: ["greet"] }), when: Always },
@@ -846,7 +851,7 @@ module shop {
     cart_record::cart_record_init,
   }
   action step: bool = {
-    nondet principal = oneOf(wrapper_people)
+    nondet principal = oneOf(wrapper_people_of(Set("helper", "service")))
     val c: Ctx = { now: now, principal: principal, cause: ByRequest }
     all {
       now' = after(now, seconds(1)),

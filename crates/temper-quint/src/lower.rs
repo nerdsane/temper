@@ -21,8 +21,12 @@ use temper_quint_parser::{
     QualifiedName, Span,
 };
 
+use crate::forms::{texts_of, value_of};
 use crate::program::{Found, Program, TypeDeclared, parameter_names};
 use crate::refusal::{Reason, Refusal};
+
+/// What the app's module calls the agent kinds it may name.
+pub const AGENT_KINDS: &str = "agent_kinds";
 
 /// The IR's expression: this crate reads the file's expressions, and writes these.
 type Ir = temper_ir::kinds::expr::Expr;
@@ -1177,6 +1181,16 @@ impl<'p, 'a> Lowering<'p, 'a> {
         })
     }
 
+    /// An agent kind a spec names, which its app's `agent_kinds` must declare (S-POLICY-02).
+    pub fn agent_kind_named(&self, module: usize, kind: &str, span: Span) -> Result<Name, Refusal> {
+        let named = self.name_of(module, kind, span)?;
+        let declared = self.program.modules.last().and_then(|app| value_of(app, AGENT_KINDS));
+        if declared.and_then(texts_of).is_some_and(|kinds| kinds.contains(&kind)) {
+            return Ok(named);
+        }
+        self.refuse_named(module, span, Reason::MissingDeclaration, kind)
+    }
+
     /// The library's primitives: what the kernel computes, or says of the move, and Quint only stands in for.
     /// Anything else in the library is a helper with a body, inlined like an author's.
     fn lower_primitive(
@@ -1206,6 +1220,21 @@ impl<'p, 'a> Lowering<'p, 'a> {
             if !matches!(of, Held::Context) {
                 return self.refuse_named(module, span, Reason::WholeContextRead, named);
             }
+            return Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[])?)));
+        }
+        if named == "agent_kind_is" {
+            let [of, kind] = arguments else {
+                return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
+            };
+            let of = self.lower(module, of, env, below.child())?;
+            if !matches!(of, Held::Context) {
+                return self.refuse_named(module, span, Reason::WholeContextRead, named);
+            }
+            let Some(kind) = crate::forms::text_of(kind) else {
+                return self.refuse_named(module, span, Reason::NotLiteral, named);
+            };
+            let kind = self.agent_kind_named(module, kind, span)?;
+            let made = Ir::AgentKindIs(kind);
             return Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[])?)));
         }
         if matches!(named, "milliseconds" | "seconds" | "minutes" | "hours" | "whole_days") {
