@@ -9,7 +9,7 @@ use temper_admission::gate::{verdict_on, verdict_with};
 use temper_admission::solvers::Tools;
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
-use temper_check::loader_checks::raising::{Power, Raises, no_move_raises};
+use temper_check::loader_checks::raising::{Power, Raises, a_move_that_raises};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::FollowOn;
 use temper_ir::kinds::expr::Expr;
@@ -357,8 +357,8 @@ fn what_only_the_ir_says(broken: &mut Vec<String>) {
     for (what, statements, raises) in list {
         let mut app = base.clone();
         app.policy.statements = statements;
-        let said = no_move_raises(&app);
-        if said.is_err() != raises {
+        let said = a_move_that_raises(&app);
+        if said.is_some() != raises {
             broken.push(format!("{what}: the proof said {said:?}, and raising is {raises}"));
         }
     }
@@ -375,12 +375,12 @@ fn what_only_the_ir_says(broken: &mut Vec<String>) {
         }
     }
     app.policy.statements = vec![statement(Decision::Permit, group(LOW), of_moves(GIVE_HIGH), None)];
-    let refused = no_move_raises(&app);
-    if !matches!(&refused, Err(Raises { beyond: None, gives: true, .. })) {
+    let refused = a_move_that_raises(&app);
+    if !matches!(&refused, Some(Raises { beyond: None, gives: true, .. })) {
         broken.push(format!("a non-owner giving a key's use: the proof said {refused:?}"));
     }
     app.policy.statements = vec![statement(Decision::Permit, Who::Owners, of_moves(GIVE_HIGH), None)];
-    if no_move_raises(&app).is_err() {
+    if a_move_that_raises(&app).is_some() {
         broken.push("an owner giving a key's use must pass".to_owned());
     }
     for action in &mut app.actions {
@@ -391,7 +391,7 @@ fn what_only_the_ir_says(broken: &mut Vec<String>) {
         }
     }
     app.policy.statements = vec![statement(Decision::Permit, group(LOW), of_moves(GIVE_HIGH), None)];
-    if no_move_raises(&app).is_err() {
+    if a_move_that_raises(&app).is_some() {
         broken.push("a non-owner taking a key's use raises no one, and must pass".to_owned());
     }
     // Every field a statement of all fields reads.
@@ -405,12 +405,12 @@ fn what_only_the_ir_says(broken: &mut Vec<String>) {
         statement(Decision::Permit, group(LOW), reads(ReadFields::Only(vec![name("note")])), None),
         statement(Decision::Permit, group(HIGH), reads(ReadFields::All), None),
     ];
-    let refused = no_move_raises(&app);
-    if !matches!(&refused, Err(Raises { beyond: Some(Power::Read { .. }), .. })) {
+    let refused = a_move_that_raises(&app);
+    if !matches!(&refused, Some(Raises { beyond: Some(Power::Read { .. }), .. })) {
         broken.push(format!("reading all of a record where the giver reads one field: the proof said {refused:?}"));
     }
     app.policy.statements[1] = statement(Decision::Permit, group(LOW), reads(ReadFields::All), None);
-    if no_move_raises(&app).is_err() {
+    if a_move_that_raises(&app).is_some() {
         broken.push("a giver who reads all of a record gives a group that reads all of it, and must pass".to_owned());
     }
 }
@@ -500,21 +500,21 @@ fn every_small_policy(broken: &mut Vec<String>) {
         app.policy.statements = statements;
         let door = CedarDoor::new(&app, POLICY_WORK.value());
         let raises = a_move_raises(&door);
-        let said = no_move_raises(&app);
-        if raises && said.is_ok() {
+        let said = a_move_that_raises(&app);
+        if raises && said.is_none() {
             broken.push(format!("a move raises on the door, and the proof passed: {:?}", app.policy.statements));
         }
         // With no person's permit and no forbid, the statements are all a principal holds: the proof refuses no more
         // than the door shows.
-        if chosen >> plain == 0 && !raises && said.is_err() {
+        if chosen >> plain == 0 && !raises && said.is_some() {
             broken.push(format!("nothing raises on the door, and the proof said {said:?}: {:?}", app.policy.statements));
         }
-        if said.is_err() {
+        if said.is_some() {
             refused += 1;
         } else {
             passed += 1;
         }
-        if !raises && said.is_err() {
+        if !raises && said.is_some() {
             undecided_kept += 1;
         }
     }

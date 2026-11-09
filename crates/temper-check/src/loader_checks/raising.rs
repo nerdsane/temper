@@ -134,13 +134,13 @@ fn makers_of<'a>(app: &'a App, action: &'a Action) -> impl Iterator<Item = &'a W
     app.policy.statements.iter().filter(names_it).map(|one| &one.who)
 }
 
-/// Holds of an app only if no move of it raises anyone, and otherwise comes back with the first move that does.
-pub fn no_move_raises(app: &App) -> Result<(), Raises> {
+/// The first move of this app that raises anyone, if one does. An app with none is what admission asks for.
+pub fn a_move_that_raises(app: &App) -> Option<Raises> {
     for action in &app.actions {
         for change in grants_of(action) {
             for who in makers_of(app, action) {
                 if let Some(beyond) = lacks(app, who, change) {
-                    return Err(Raises {
+                    return Some(Raises {
                         action: action.name.clone(),
                         who: who.clone(),
                         gives: change.gives,
@@ -151,5 +151,5 @@ pub fn no_move_raises(app: &App) -> Result<(), Raises> {
             }
         }
     }
-    Ok(())
+    None
 }
