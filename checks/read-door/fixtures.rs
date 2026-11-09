@@ -333,6 +333,15 @@ impl World {
         self.machine.handle(&asked.to_bytes()?, &mut self.rows)
     }
 
+    /// A move this fixture needs made, so one that isn't stops the run rather than failing something later.
+    fn made(&mut self, action: &str, who: &str, input: Vec<(String, Value)>) -> Result<(), MachineError> {
+        let reply = self.do_move(action, who, input)?;
+        match MoveReply::from_bytes(&reply)? {
+            MoveReply::Applied { .. } => Ok(()),
+            refused @ MoveReply::Refused { .. } => Err(MachineError(format!("{action} by {who}: {refused:?}"))),
+        }
+    }
+
     fn read(&mut self, of: &str, record_id: &str, who: &str) -> Result<ReadOutcome, MachineError> {
         let asked = ReadRequest {
             record: name(of),
@@ -364,7 +373,7 @@ fn fields_of(outcome: &ReadOutcome) -> Option<Vec<String>> {
 /// move that changes the owner changes who reads next, which a kept decision could not do.
 fn run_reads(broken: &mut Vec<String>) -> Result<(), MachineError> {
     let mut world = World::new(app());
-    world.do_move(OPEN, "ann", owner_input("ann"))?;
+    world.made(OPEN, "ann", owner_input("ann"))?;
     let every: Vec<String> = [OWNER, SECRET, STATUS, TITLE].iter().map(|one| (*one).to_owned()).collect();
     let owners = world.read(ORDER, ACTOR, "ann")?;
     if fields_of(&owners) != Some(every.clone()) {
@@ -385,7 +394,7 @@ fn run_reads(broken: &mut Vec<String>) -> Result<(), MachineError> {
     if !matches!(absent, ReadOutcome::Absent { .. }) {
         broken.push(format!("a read of no record heard {absent:?}"));
     }
-    world.do_move(GIVE, "ann", owner_input("stranger"))?;
+    world.made(GIVE, "ann", owner_input("stranger"))?;
     let now_owner = world.read(ORDER, ACTOR, "stranger")?;
     if fields_of(&now_owner) != Some(every) {
         broken.push(format!("the new owner, on what the log now holds, heard {now_owner:?}"));
@@ -408,7 +417,7 @@ fn run_engine_error(broken: &mut Vec<String>) -> Result<(), MachineError> {
         condition: Some(reads_no_input),
     });
     let mut world = World::new(erring);
-    world.do_move(OPEN, "ann", owner_input("ann"))?;
+    world.made(OPEN, "ann", owner_input("ann"))?;
     let heard = world.read(ORDER, ACTOR, "ann")?;
     let engine = matches!(heard, ReadOutcome::Failed { code: FailureCode::PolicyEngine, .. });
     if !engine {
@@ -421,7 +430,7 @@ fn run_engine_error(broken: &mut Vec<String>) -> Result<(), MachineError> {
 /// refused for the policy, before the guard could say anything of it, and nothing of it is in the reply.
 fn run_guard(broken: &mut Vec<String>) -> Result<(), MachineError> {
     let mut world = World::new(app());
-    world.do_move(OPEN, "ann", owner_input("ann"))?;
+    world.made(OPEN, "ann", owner_input("ann"))?;
     let reply = world.do_move(PEEK, "ann", vec![])?;
     let heard = MoveReply::from_bytes(&reply)?;
     if !matches!(heard, MoveReply::Refused { reason: RefusedFor::PolicyRefused }) {
