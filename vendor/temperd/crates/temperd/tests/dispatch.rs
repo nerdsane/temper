@@ -198,7 +198,8 @@ fn a_context_that_was_left_as_the_stand_in_would_have_no_sends_and_this_one_has(
     let bed = Bed::new("start");
     let instance = bed.instance();
     let ctx = bed.begun();
-    let Ok((_, mut ctx, _)) = now(run::start(instance, deposit(1), ctx)).unwrap() else {
+    let Ok((_, mut ctx, _)) = now(run::start(instance, Arc::default(), deposit(1), ctx)).unwrap()
+    else {
         panic!("the handler succeeded");
     };
     assert_eq!(ctx.take_sends().len(), 2);
@@ -323,7 +324,7 @@ fn a_timer_reaches_its_handler_and_its_row_goes() {
     let instance = bed.instance();
     let mut ctx = bed.begun();
     let row = timer_row(&bed, &mut ctx, "t:bank.RetryCredit");
-    let Ok((_, mut ctx, _)) = now(run::fire(instance, row, ctx)).unwrap() else {
+    let Ok((_, mut ctx, _)) = now(run::fire(instance, Arc::default(), row, ctx)).unwrap() else {
         panic!("the firing succeeded");
     };
     let saved = ctx.get(b"fired").unwrap().unwrap();
@@ -343,7 +344,7 @@ fn a_timer_this_build_cannot_name_is_set_again_with_its_retries() {
     let mut ctx = bed.begun();
     let row = timer_row(&bed, &mut ctx, "t:bank.Newer");
     let payload = row.payload.clone();
-    let Ok((..)) = now(run::fire(instance, row, ctx)).unwrap() else {
+    let Ok((..)) = now(run::fire(instance, Arc::default(), row, ctx)).unwrap() else {
         panic!("a postponed timer is not a failure");
     };
     let row = bed
