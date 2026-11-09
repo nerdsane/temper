@@ -28,10 +28,14 @@
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
+//! An outside effect (S-WORK-07) is stored in the commit that asks it, with its key and its label, and the actor's
+//! one wake-up behind pending work is set in that same transaction (S-WORK-01). What happens to it after that is what
+//! a node-local task asks of this machine, in [`EffectAsk`](crate::effects::EffectAsk), and each step of it is a commit
+//! here, the outcome's being the declared move it feeds, so a replay folds them and never performs the call again.
+//!
 //! What other units build on this: a read asks no policy yet (S-READ-01), a commit holds no claim yet
-//! (S-COMMIT-04), nothing delivers a follow-on yet (S-WORK-05), of the follow-ons only a timer's fire reaches
-//! the machine from the host, and a refused kernel move takes no declared path, is charged no budget and keeps
-//! no count (S-WORK-09).
+//! (S-COMMIT-04), nothing delivers an intent or a message yet (S-WORK-05), and a refused kernel move takes no declared
+//! path, is charged no budget and keeps no count (S-WORK-09).
 
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -1469,7 +1473,7 @@ impl MoveMachine {
         fired: Option<&Name>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
-        self.commit_journaling(position, log, (request, cause), fired, Vec::new(), txn)
+        self.commit_journaling(position, log, (request, cause, None), fired, Vec::new(), txn)
     }
 
     /// The same, and this commit also journals these of outside effects, whatever becomes of its move. Whatever
@@ -1479,14 +1483,14 @@ impl MoveMachine {
         &mut self,
         position: u64,
         mut log: LogSoFar,
-        (request, cause): (&MoveRequest, Cause),
+        (request, cause, answers): (&MoveRequest, Cause, Option<u64>),
         fired: Option<&Name>,
         journal: Vec<EffectEntry>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
         let decided_on = log.last_position();
         let armed = log.spend_arming(fired);
-        let caused_by = armed.as_ref().map(|armed| armed.armed_at);
+        let caused_by = armed.as_ref().map(|armed| armed.armed_at).or(answers);
         let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| armed.key);
         let commit_time = log.commit_time(txn.now());
         let time_ms = seam_ms(&commit_time).unwrap_or(0);
@@ -1769,6 +1773,7 @@ impl MoveMachine {
         let key = CommitKey::Kernel(effect_step_key(&effect.asked.key, step, attempt));
         let mut stored = Stored::at(key, commit_time, log.next_due());
         stored.effect_journal = journal;
+        stored.caused_by = Some(effect.position);
         let cause = CommitCause::Kernel(KernelCause::Move {
             position: effect.position,
         });
@@ -1811,8 +1816,8 @@ impl MoveMachine {
             trace_context: effect.trace_context.clone(),
             platform_positions: Vec::new(),
         };
-        let position = log.next_position;
-        self.commit_journaling(position, log, (&request, Cause::EffectAnswer), None, journal, txn)?;
+        let (position, asked_by) = (log.next_position, Some(effect.position));
+        self.commit_journaling(position, log, (&request, Cause::EffectAnswer, asked_by), None, journal, txn)?;
         Ok(())
     }
 
@@ -1825,7 +1830,8 @@ impl MoveMachine {
             return Ok(());
         }
         let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
-        set_wake(Some(now.saturating_add(EFFECT_WAKE_AFTER.value().0)), txn)
+        let again = now.saturating_add(EFFECT_WAKE_AFTER.value().0);
+        set_wake(Some(log.wake_due.filter(|due| *due > now).unwrap_or(again)), txn)
     }
 
     /// One read, of the log as this transaction sees it, which it leaves as it found it. Absent comes only from

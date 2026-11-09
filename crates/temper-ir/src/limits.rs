@@ -475,7 +475,7 @@ pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
 /// [`EFFECT_RETRY_SPAN`], so a log holds a bounded number of them, as the kernel's model counts them (`CALL_TRIES`).
 pub const EFFECT_ATTEMPTS: Limit<Count> = Limit::new(
     "attempts of one outside effect",
-    Count(64),
+    Count(24),
     Reason::Spec("S-WORK-07: a retried effect stops at a stated bound, and then ends unknown"),
 );
 
