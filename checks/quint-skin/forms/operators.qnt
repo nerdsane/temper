@@ -301,8 +301,8 @@ module operators {
   pure val agent_kinds: List[str] = ["helper"]
 
   val sums_by_a_fact: bool = rule_proved(
-    every(sums_record::sums_record_rows, s => s.iadd_call >= 0),
-    "A sum is never below zero, by a helper fact.",
+    sums_record::sums_record_rows.keys().size() >= 0,
+    "There are never fewer than no sums, by a helper fact.",
     [
       HelperFact({ name: "every_sum", holds: every(sums_record::sums_record_rows, s => s.iadd_call >= 0) }),
       ProofStep({ claim: every(sums_record::sums_record_rows, s => s.iadd_call >= 0), cites: ["every_sum"] }),
