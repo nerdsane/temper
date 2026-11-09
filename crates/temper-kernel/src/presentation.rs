@@ -130,7 +130,7 @@ pub(crate) fn presented_in(authorization: &str) -> Option<Presented> {
         subject: text_in(&mut claims, word::SUB)
             .filter(|text| !text.trim().is_empty())?
             .into_bytes(),
-        client_id: text_in(&mut claims, word::CLIENT_ID),
+        client_id: text_or_absent(&mut claims, word::CLIENT_ID)?,
         agent_kind: text_in(&mut claims, word::AGENT_KIND),
     })
 }
@@ -139,6 +139,17 @@ fn text_in(object: &mut BTreeMap<String, Json>, wanted: &str) -> Option<String> 
     match object.remove(wanted)? {
         Json::Text(text) => Some(text),
         Json::Number(_) | Json::Other => None,
+    }
+}
+
+/// A claim that is text, or that isn't there at all. One there that is no text makes no presentation: a program's id
+/// written as a number, null or a list is still a program's, and reading it as no id would make it the person its
+/// subject names (S-AUTH-02: no person is the default).
+fn text_or_absent(object: &mut BTreeMap<String, Json>, wanted: &str) -> Option<Option<String>> {
+    match object.remove(wanted) {
+        None => Some(None),
+        Some(Json::Text(text)) => Some(Some(text)),
+        Some(Json::Number(_) | Json::Other) => None,
     }
 }
 
