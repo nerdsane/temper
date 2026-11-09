@@ -99,7 +99,7 @@ expect() { [ "$code" = "$1" ] || wrong "$2 answered $code, and should answer $1:
 call platform /tenants "$(body '{}')"
 expect 200 "a new tenant"
 tenant=$(said tenant)
-call platform "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"records\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true,\"manages_apps\":true,\"agent_kinds\":[\"first-run-agent\"]}")"
+call platform "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"records\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true,\"manages_apps\":true}")"
 expect 200 "a binding"
 call ann /apps "$(body '{"readable_name":"notes"}')"
 expect 200 "a new app"
