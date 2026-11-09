@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """B-15's scripted sessions: fresh agents write the three pilot apps from their plain descriptions, one skin at a time.
 
-    sessions.py run --out <dir> --v1 <v1's source> --temper <v1's binary> [--sessions 3] [--model sonnet] [--apps a,b] [--skins quint,toml]
-    sessions.py sum --out <dir> --commit <sha> --model <id> > checks/authoring-pilot/runs/<name>.txt
+    sessions.py run --out <dir> --v1 <v1's source> --temper <v1's binary> --admit <command> [--rules] [--sessions 3] [--model sonnet]
+    sessions.py sum --out <dir> --commit <sha> --model <id> [--rules] > checks/authoring-pilot/runs/<name>.txt
     sessions.py report
 
 Each session is one `claude -p` with no tools, no settings and no files, from an empty directory, so all it knows is what it
@@ -10,11 +10,13 @@ is told here: the reference a skin's authors get, one small app, and the descrip
 a Quint file goes through the real generator and `temper-admission`, on a machine with the pinned tools, by way of `admit`, and
 a v1 directory through v1's real `temper verify`. What they say goes back word for word until one passes or the tries run out.
 
-A try passes when admission says it admitted the bundle, or stops it only at the step that hasn't landed yet, which is as far
-as a bundle with a rule can get today. `checks/83-authoring-pilot` holds the same words.
+Two sets. The plain one is the description alone, and a try passes when admission says `admitted`, which is what a bundle with
+no rule and no module can come to today. With `--rules` the description also says what must always hold: the rules get real
+verdicts from real solvers, and a try passes when admission stops it only at the step that hasn't landed, which is as far as a
+bundle with a rule can get. Its rows are named `<app>+rules`.
 
 This never runs on the gate: sessions cost money and differ from run to run. `report` is what the gate runs, on the rows they
-left, and it is never red (B-15's default).
+left, and it is never red over a number (B-15's default).
 """
 
 import argparse
@@ -43,8 +45,8 @@ MOST_TURNS = 16
 RATCHET = HERE / "ratchet.txt"
 RUNS = HERE / "runs"
 
-# The words of the step that hasn't landed, as `temper-admission` says them. When that step lands they stop being said, and a
-# bundle has to be admitted or refused for a reason of its own.
+# The words of the step that hasn't landed, as `temper-admission` says them, which is all a session with rules can come to. When
+# that step lands they stop being said, and a bundle has to be admitted or refused for a reason of its own.
 NOT_LANDED = "the evolution check against stored records: it has not landed, so this step can't run"
 ADMITTED = "admission: admitted "
 
@@ -65,10 +67,14 @@ Write the app described below as one file called spec.qnt, and reply with it in 
 
 Leave each module's two marker lines with nothing between them, as the small app does: v2's generator writes that part before
 the install gate reads the file. If the gate refuses it you are shown exactly what it said. Then reply with the whole file again.
-You are done when the gate passes it. The rules you declare get real verdicts from real solvers.
+{done}
 
 --- the description ---
 {description}"""
+
+DONE_PLAIN = """You are done when the gate admits the file. The gate can admit an app with no rule and no module today, so write no
+rule and no module."""
+DONE_WITH_RULES = "You are done when the gate passes it. The rules you declare get real verdicts from real solvers."
 
 TOML_OPENING = """Temper runs apps. An app is a directory of specs: `model.csdl.xml`, one `<entity>.ioa.toml` per entity and one
 `policies/<entity>.cedar` per entity. These are all the words an author gets: the guide agents get, the predicates' reference,
@@ -106,10 +112,12 @@ def library_text():
     return re.search(r'TEXT: &str = r#"(.*?)"#;', source, re.DOTALL).group(1)
 
 
-def quint_example():
-    """A small real app, from its first module on, so that nothing of the repository comes with it."""
+def quint_example(rules):
+    """A small real app, from its first module on, so that nothing of the repository comes with it, and with no rule when
+    the session is told to write none."""
     text = (ROOT / "checks/explorer/gate_apps/all_proven.qnt").read_text()
-    return text[text.index("module "):]
+    text = text[text.index("module "):]
+    return text if rules else re.sub(r"^  val .*\n\n?", "", text, flags=re.MULTILINE)
 
 
 def toml_example(v1):
@@ -127,9 +135,13 @@ class Quint:
     def __init__(self, options):
         self.admit = shlex.split(options.admit)
         self.lock = threading.Lock()
+        self.rules = options.rules
 
     def opening(self, description):
-        return QUINT_OPENING.format(library=library_text(), example=quint_example(), description=description)
+        done = DONE_WITH_RULES if self.rules else DONE_PLAIN
+        return QUINT_OPENING.format(
+            library=library_text(), example=quint_example(self.rules), done=done, description=description
+        )
 
     def try_it(self, files, directory):
         spec = files.get("spec.qnt")
@@ -153,7 +165,7 @@ class Quint:
             counted = dict(part.split("=") for part in read.split())
             moves, with_modules = int(counted["moves"]), int(counted["moves_with_modules"])
             share = (moves - with_modules) / moves if moves else None
-        passed = first.startswith(ADMITTED) or NOT_LANDED in first
+        passed = first.startswith(ADMITTED) or (self.rules and NOT_LANDED in first)
         return dict(passed=passed, classes=[] if passed else quint_classes(words), said=words, share=share)
 
 
@@ -167,7 +179,9 @@ def quint_classes(words):
         return [f"loader:{checks.group(2)}"]
     if "a verdict for every rule: rejected" in words:
         verdicts = re.findall(r"^rule \S+ (\S+)$", words, re.MULTILINE)
-        return sorted({f"rule:{verdict}" for verdict in verdicts if verdict.startswith("rejected")}) or ["rule:rejected"]
+        found = {f"rule:{verdict}" for verdict in verdicts if verdict.startswith("rejected")}
+        found |= {f"rule:ran_out_of_{kind.replace(' ', '_')}" for kind in re.findall(r"ran out of (.+)$", words, re.MULTILINE)}
+        return sorted(found - {"rule:ran_out_of_nothing"}) or ["rule:rejected"]
     if "a verdict for every rule" in words:
         return ["rule:defect"]
     if "the modules the spec names" in words:
@@ -279,6 +293,8 @@ def one_session(skin, app, number, options):
         return json.loads((place / "session.json").read_text())
     place.mkdir(parents=True, exist_ok=True)
     description = (HERE / "apps" / app / "description.txt").read_text()
+    if options.rules:
+        description += "\n" + (HERE / "apps" / app / "must-hold.txt").read_text()
     session, first = str(uuid.uuid4()), True
     prompt, tries, cost, models = skin.opening(description), [], 0.0, set()
     with tempfile.TemporaryDirectory(prefix="pilot-session-") as empty:
@@ -354,7 +370,7 @@ def classes_said(session, place):
 
 
 def sum_up(options):
-    print(f"# commit={options.commit} model={options.model} most_tries={MOST_TRIES}")
+    print(f"# commit={options.commit} model={options.model} most_tries={MOST_TRIES} rules={options.rules}")
     found = []
     for path in Path(options.out).glob("*/*/*/session.json"):
         session = json.loads(path.read_text())
@@ -365,7 +381,7 @@ def sum_up(options):
         for skin in SKINS:
             sessions = [s for s in found if s["app"] == app and s["skin"] == skin]
             if sessions:
-                print(row_line(app, skin, row(sessions)))
+                print(row_line(f"{app}+rules" if options.rules else app, skin, row(sessions)))
     return 0
 
 
@@ -384,7 +400,8 @@ def read_rows(path):
 
 
 def report(_options):
-    """What the gate prints beside its result. A rise past the margin goes to Sesh, and nothing here is red but a missing row."""
+    """What the gate prints beside its result. A rise past the margin goes to Sesh, and a number is never red: only a row that
+    is gone is."""
     if not RATCHET.exists():
         print(f"authoring-pilot: {RATCHET.name} is not there, so nothing has been measured")
         return 1
@@ -393,23 +410,26 @@ def report(_options):
     if missing:
         print("authoring-pilot: the ratchet has no row for " + ", ".join(missing))
         return 1
-    runs = sorted(RUNS.glob("*.txt"))
-    latest = read_rows(runs[-1])[0] if runs else {}
+    # A run's name starts with its date, so the last holds the latest of each row it measured.
+    latest = {}
+    for path in sorted(RUNS.glob("*.txt")):
+        rows = read_rows(path)[0]
+        latest.update({key: (numbers, path.name) for key, numbers in rows.items()})
     margin = settings.get("margin", 0)
-    for app in APPS:
+    for app in sorted({app for app, _ in ratchet}, key=lambda name: (name.endswith("+rules"), name)):
         kept, baseline = ratchet[(app, "quint")], ratchet[(app, "toml")]
         print(
             f"authoring-pilot: {app}: Quint {kept['tries']} tries ({kept['passed']}/{kept['sessions']} sessions passed), "
             f"{kept['classes']} refusal classes, {kept['no_module_percent']}% with no module; "
             f"v1 TOML {baseline['tries']} tries ({baseline['passed']}/{baseline['sessions']}), {baseline['classes']} classes"
         )
-        now = latest.get((app, "quint"))
+        now, where = latest.get((app, "quint"), (None, None))
         if now and float(now["tries"]) > float(kept["tries"]) + margin:
             print(
-                f"authoring-pilot: for Sesh: {app} now takes {now['tries']} tries in {runs[-1].name}, "
+                f"authoring-pilot: for Sesh: {app} now takes {now['tries']} tries in {where}, "
                 f"past the ratchet's {kept['tries']} by more than {margin:g}"
             )
-    print("authoring-pilot: this measure is reported beside the gate and is never red (B-15's default)")
+    print("authoring-pilot: these numbers are reported beside the gate, and none of them is red (B-15's default)")
     return 0
 
 
@@ -422,6 +442,7 @@ def main():
     running.add_argument("--temper", required=True)
     running.add_argument("--temper-libraries", default="")
     running.add_argument("--admit", required=True, help="the command that runs `admit` where the pinned tools are")
+    running.add_argument("--rules", action="store_true")
     running.add_argument("--sessions", type=int, default=3)
     running.add_argument("--model", default="sonnet")
     running.add_argument("--apps", default=",".join(APPS))
@@ -432,6 +453,7 @@ def main():
     summing.add_argument("--out", required=True)
     summing.add_argument("--commit", required=True)
     summing.add_argument("--model", required=True)
+    summing.add_argument("--rules", action="store_true")
     summing.set_defaults(act=sum_up)
     reporting = commands.add_parser("report")
     reporting.set_defaults(act=report)

@@ -7,5 +7,3 @@ A signed-in person asks for leave by naming their allowance, the number of days,
 Someone in the "managers" group approves or rejects a pending request; agents can't. Approving takes the days off the allowance the request names, which that allowance does by itself when it hears of the approval, since the two are separate records. If the allowance doesn't have that many days left it refuses, and the request ends up declined for lack of days, while otherwise it ends up approved. So a request waits in between, once a manager has said yes, until it hears back. Approved, rejected, withdrawn, lapsed and declined requests are finished.
 
 Someone who isn't signed in can do nothing here.
-
-These must always hold: an allowance's days left are never below 0, and a request's days are at least 1.
