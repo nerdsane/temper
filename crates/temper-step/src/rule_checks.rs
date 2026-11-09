@@ -43,7 +43,7 @@ pub struct Reads {
 /*@ } @*/
 
 impl Reads {
-    fn of(holds: &Expr) -> Self {
+    pub fn of(holds: &Expr) -> Self {
         let mut reads = Self::default();
         let mut pending = vec![holds];
         while let Some(current) = pending.pop() {
@@ -88,7 +88,7 @@ impl Reads {
     }
 
     /// Every record type these reads touch.
-    fn record_types(&self) -> impl Iterator<Item = &Name> {
+    pub fn record_types(&self) -> impl Iterator<Item = &Name> {
         let fields = self.fields.iter().map(|(record, _)| record);
         fields.chain(&self.tables).chain(&self.next_tables)
     }
