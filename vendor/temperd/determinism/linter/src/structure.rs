@@ -40,7 +40,8 @@ const KERNEL: &[Rule] = &[
     NoSuppression,
     NoPanic,
 ];
-/// The same, for the crate that seals, and what RustCrypto's AEAD names in the types it hands back.
+/// The same, for the crate that seals and checks signatures, and what RustCrypto's AEAD and ES256 name in the types
+/// they hand back.
 const KERNEL_THAT_SEALS: &[Rule] = &[
     NoTests,
     NoWorld(&[]),
@@ -50,8 +51,13 @@ const KERNEL_THAT_SEALS: &[Rule] = &[
         "chacha20poly1305",
         "cipher",
         "crypto_common",
+        "ecdsa",
+        "elliptic_curve",
         "hybrid_array",
         "inout",
+        "p256",
+        "sec1",
+        "signature",
         "typenum",
     ]),
     NoSuppression,
