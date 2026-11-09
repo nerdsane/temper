@@ -54,12 +54,8 @@ fn every_move(table: &TransitionTable) -> Vec<Move> {
         moves.push(a_move(named, STORED_ID, nobody(), Cause::Message, schema));
         moves.push(a_move(named, "absent", someone(), Cause::Request, schema));
     }
-    let no_input = temper_ir::schema::InputSchema { keys: vec![] };
-    moves.push(a_move("no_such_action", STORED_ID, someone(), Cause::Request, &{
-        let mut schema = no_input;
-        schema.keys = table.app().actions[0].input.keys.clone();
-        schema
-    }));
+    let schema = &table.app().actions[0].input;
+    moves.push(a_move("no_such_action", STORED_ID, someone(), Cause::Request, schema));
     moves
 }
 

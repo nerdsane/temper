@@ -275,17 +275,14 @@ pub fn question_of(
         _ => value_text(&expected)?,
     };
     let mut text = String::from("(push 1)\n");
-    for (var, value) in assigned {
+    for var in terms.free_vars(term).ok()? {
         let name = term_text(terms, definitions, *var)?;
+        let value = assigned.get(var)?;
+        let is_truth = matches!(terms.sort_of(*var), Ok(sort) if sort == temper_step::terms::BOOL);
         let (sort, value) = match value {
-            Value::Bool(holds) if matches!(terms.sort_of(*var), Ok(sort) if sort == temper_step::terms::BOOL) => {
-                ("Bool", holds.to_string())
-            }
-            other => match value_text(other) {
-                Some(value) => ("Held", value),
-                // A value the solver's language can't hold is fine as long as the term does not read it.
-                None => continue,
-            },
+            Value::Bool(holds) if is_truth => ("Bool", holds.to_string()),
+            // A value the solver's language can't hold leaves the term out of the sample.
+            other => ("Held", value_text(other)?),
         };
         text.push_str(&format!("(define-fun {name} () {sort} {value})\n"));
     }
