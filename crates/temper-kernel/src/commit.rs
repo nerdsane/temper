@@ -239,9 +239,9 @@ pub struct SentMove {
 impl SentMove {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'j'];
-        write(&self.set, &mut out)?;
         write(&self.action, &mut out)?;
         write(&self.record, &mut out)?;
+        write(&self.set, &mut out)?;
         put_count(self.input.len(), &mut out);
         for (key, json) in &self.input {
             put_text(key, &mut out)?;
@@ -262,9 +262,9 @@ impl SentMove {
             }
             .into());
         };
-        let set = reader.name()?;
         let action = reader.name()?;
         let record = reader.id()?;
+        let set = reader.name()?;
         let mut input = Vec::new();
         for _ in 0..reader.number()? {
             let key = reader.text()?;
@@ -1773,6 +1773,12 @@ impl MoveMachine {
     }
 }
 
+/// Why a bundle did not read a sent write, as a refusal says it, and what its schema said if that refused it.
+struct Unread {
+    reason: RefusedFor,
+    input: Option<InputRefusal>,
+}
+
 /// What a commit carries from the one that left its work: the key that commit stored for it (S-COMMIT-03), and how the
 /// message it journals ended, if it journals that.
 struct Carried {
@@ -1980,6 +1986,135 @@ impl MoveMachine {
             }
         }
         self.commit_move(position, log, request, Cause::Request, None, txn)
+    }
+
+    /// The actor a move's record names (S-COMMIT-04).
+    fn actor_of_move(&self, request: &MoveRequest) -> OpaqueId {
+        let record = self
+            .table
+            .app()
+            .action(&request.action)
+            .map(|declared| &declared.record);
+        record.map_or_else(
+            || request.record.clone(),
+            |record| actor_of_record(self.table.app(), record, &request.record),
+        )
+    }
+
+    /// What names another actor could not have been meant for this one: a caller's routing never sends it here. It
+    /// runs nothing, and its caller hears that. A transaction with no host behind it has no name to compare.
+    fn is_for_me(&self, named: &str, what: &str) -> Result<(), MachineError> {
+        match &self.own_name {
+            Some(me) if me != named => Err(MachineError(format!("{what} for {named} reached {me}"))),
+            Some(_) | None => Ok(()),
+        }
+    }
+
+    /// The same of a move, whose record's actor has its id's name or the one the door gives it.
+    fn move_is_for_me(&self, request: &MoveRequest, what: &str) -> Result<(), MachineError> {
+        let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.action)) else {
+            return Ok(());
+        };
+        if is_actor_of(me, self.table.app(), &declared.record, &request.record) {
+            return Ok(());
+        }
+        let named = request.record.as_str();
+        Err(MachineError(format!("{what} for {named} reached {me}")))
+    }
+
+    /// The claims a move that gives these values needs at this epoch and position, each named by what its id is a
+    /// digest of, so a task holding them can commit only as this very move at this very place (S-COMMIT-04).
+    fn claims_needed(&self, request: &MoveRequest, keys: &KeyChanges, epoch: u64, position: u64) -> Vec<NeededClaim> {
+        let named = self.actor_of_move(request);
+        let claiming = self.own_name.as_deref().unwrap_or_else(|| named.as_str());
+        keys.gives
+            .iter()
+            .map(|given| NeededClaim {
+                claim: claim_id(ClaimParts {
+                    claiming,
+                    key: &request.key,
+                    holder: &given.holder,
+                    slot: &given.slot,
+                    epoch,
+                    position,
+                }),
+                holder: given.holder.clone(),
+                record: given.record.clone(),
+                key: given.key.clone(),
+                slot: given.slot.clone(),
+            })
+            .collect()
+    }
+
+    /// What this bundle reads a sent move's body as, if its path names the record its action moves and each key is of
+    /// the type its action declares (S-IR-06). A set no action of this name moves makes no move, whatever its path says,
+    /// so an action under another set's name is one that set does not declare (S-COMMIT-04).
+    fn read_sent(&self, sent: &SentMove) -> Result<Vec<(String, Value)>, Unread> {
+        let app = self.table.app();
+        let declared = app.action(&sent.action).filter(|action| action.record == sent.set);
+        let declared = declared.ok_or(Unread {
+            reason: RefusedFor::UndeclaredAction,
+            input: None,
+        })?;
+        input_from_json(app, declared, &sent.input).map_err(|why| Unread {
+            reason: RefusedFor::BadInput {
+                why: format!("{why:?}"),
+            },
+            input: Some(why),
+        })
+    }
+
+    /// What a caller hears of a sent write its bundle did not read. No move was read, so no policy was asked, as of a
+    /// request its schema refused.
+    fn told_unread(
+        &self,
+        unread: &MoveRequest,
+        why: &Unread,
+        decided_on: Option<u64>,
+    ) -> Result<Vec<u8>, MachineError> {
+        let told = refusal::of_move(self.table.app(), unread, &why.reason, None, why.input.as_ref());
+        MoveReply::Refused {
+            reason: why.reason.clone(),
+        }
+        .telling(decided_on, told.as_ref())
+    }
+
+    /// A caller's write as its route heard it: what its key says, compared by what the caller sent, and only then is its
+    /// body read, by the bundle this machine runs under, and the write runs as any does. Comes back with what its caller
+    /// hears.
+    fn run_sent_write(&mut self, log: LogSoFar, sent: &SentMove, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let decided_on = log.last_position();
+        let unread = sent.holding(Vec::new());
+        let now = log.commit_time(txn.now());
+        let digest = sent_params_digest(&sent.record, &sent.input)?;
+        if let Some(reply) = Self::answered_by_its_key(&log, &unread, &now, || Ok(digest.clone()))? {
+            let MoveReply::Refused { reason } = &reply else {
+                return reply.to_bytes(decided_on);
+            };
+            return match self.read_sent(sent) {
+                Ok(input) => self.replying(&sent.holding(input), (reply, decided_on), txn),
+                Err(_) => {
+                    let why = Unread {
+                        reason: reason.clone(),
+                        input: None,
+                    };
+                    self.told_unread(&unread, &why, decided_on)
+                }
+            };
+        }
+        let input = match self.read_sent(sent) {
+            Ok(input) => input,
+            Err(why) => return self.told_unread(&unread, &why, decided_on),
+        };
+        let request = sent.holding(input);
+        let carried = Carried {
+            key: request.commit_key(CommitCause::Move(Cause::Request)),
+            message_outcome: None,
+            sent_digest: Some(digest),
+        };
+        let asked = (&request, Cause::Request, None, Some(carried));
+        let reply = self.commit_journaling(log.next_position, log, asked, None, Vec::new(), txn)?;
+        self.replying(&request, reply, txn)
     }
 
     /// The actor a move's record names (S-COMMIT-04).
@@ -3016,8 +3151,7 @@ impl ActorMachine for MoveMachine {
                 self.move_is_for_me(&asked.sent.holding(Vec::new()), "a granted move")?;
                 let mut log = LogSoFar::read(self.table.app(), txn)?;
                 log.grants = asked.grants;
-                let (reply, decided_on) = self.run_sent_write(log, &asked.sent, txn)?;
-                reply.to_bytes(decided_on)
+                self.run_sent_write(log, &asked.sent, txn)
             }
             Some(b'q') => {
                 self.rule_on_claim(&ClaimCheck::from_bytes(request)?, txn)?;
@@ -3041,8 +3175,7 @@ impl ActorMachine for MoveMachine {
             Some(b'j') => {
                 let asked = SentMove::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
-                let (reply, decided_on) = self.run_sent_write(log, &asked, txn)?;
-                reply.to_bytes(decided_on)
+                self.run_sent_write(log, &asked, txn)
             }
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;
