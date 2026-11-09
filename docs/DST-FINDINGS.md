@@ -359,11 +359,11 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 58. An empty record id read as an outage
 
-- **Scenario:** none on main. Used as a user, `docs/used-as-a-user/user-first-time.md`: `POST /apps/<id>/tdata/Loan('')/App.lend` and `GET /apps/<id>/tdata/Loan('')` on a real `temper-serve`, 503 each. `an_id_is_held_at_its_route`, on the local branch `work/uft-red` (d52597c8), asks the same through the production API, and its red is not taken yet.
+- **Scenario:** `what_is_no_id_is_no_outage` seed 0, through the production API. Used as a user first, `docs/used-as-a-user/user-first-time.md`: `POST /apps/<id>/tdata/Loan('')/App.lend` and `GET /apps/<id>/tdata/Loan('')` on a real `temper-serve`, 503 each, at d638a821 and again at 18c715b1.
 - **Found at:** d638a821.
-- **Wrong:** S-IR-05's default says a read on an invalid id is absent with its code before any store is asked, so it never reads as an outage, and a first move naming one is refused with a typed reason. An empty id was told to come back later. The route keeps a record's id as text (`record_of` in `crates/temper-api/src/route.rs`) and names an actor by it, and the kernel's `names_an_invalid_id` answers only a read that reaches a machine. Where the 503 came from was not looked into.
+- **Wrong:** S-IR-05's default says a read on an invalid id is absent with its code before any store is asked, so it never reads as an outage, and a first move naming one is refused with a typed reason. An empty id was told to come back later. The route kept a record's id as text (`record_of` in `crates/temper-api/src/route.rs`), and the API made it an `OpaqueId` by `new`, which gives an invalid one no bytes, so the request the kernel got did not read.
 - **Where:** our code.
-- **Fixed:** open.
+- **Fixed:** this push: the route parses the id with `OpaqueId::parse`, so what is no id is an undeclared route, and no store is asked. `an_id_is_held_at_its_route`, on the local branch `work/uft-red`, also asks that a read of an id at `RECORD_ID`'s limit answers `no_such_record`, and it answers 503 in the simulator too, red at 1406620b: that waits on finding 59.
 
 ## 59. A record id within its limit can't be stored on a real disk, and the store retries it without end
 
@@ -437,7 +437,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/served.rs`, since fb8c055f.
 - **Fixed:** in the push that adds this line. The door decides under the grants the node has adopted, and until it has adopted any it starts following them and sends the request to the actor, which says it hasn't heard them yet.
 
-## 74. A program's id that is no text made a person
+## 74. A move's answer names no chain head
+
+- **Scenario:** `a_receipt_names_its_head` seed 0, red at 1406620b, on the local branch `work/uft-red`: `a move's answer names no chain head: {"actor":"...-Note-n1","position":0,"chain_head":"", ...}`. Used as a user on a real `temper-serve` at 18c715b1: every `"mark":"recorded"` and `"mark":"replayed"` answer said `"chain_head":""`, while each read named a head.
+- **Found at:** 1406620b.
+- **Wrong:** S-LOG-07 says every receipt names the chain head at the position it reflects, so an owner's tool has something to keep. A move's answer goes out through `naming_its_head` (`crates/temper-kernel/src/commit.rs`), which asks `head_at` for the commit's row, and the API's `head_text` reads none. Where the head is lost was not found.
+- **Where:** our code.
+- **Fixed:** open.
+
+## 75. A node served a version its app's owner was refused, and named the old one
+
+- **Scenario:** none. Used as a user on a real `temper-serve` at 18c715b1.
+- **Found at:** 18c715b1.
+- **Wrong:** `POST /apps/<id>/bundles` with a second admitted version of an app with records answered 422 `new_version_not_checked_yet`. A node then started with `--app <prefix> <that hash> <its verdicts>` served it: a `renew` the first version's guard refuses went through at position 3, and the next was refused with the second version's sentence. Each answer said `"bundle":"445b391d..."`, the first version's hash. So what a node runs is what its command line names, whatever the app's log says was deployed, and a receipt names a bundle that didn't decide it.
+- **Where:** our code: `temper-serve`'s `--app`, and what a node loads beside the app's pointer.
+
+## 76. A program's id that is no text made a person
 
 - **Scenario:** `a_program_id_that_is_no_text_is_no_person` seed 0, in `scenarios/read/real-app-inputs/RED.md`. Used as a user, `docs/used-as-a-user/user-team.md`.
 - **Found at:** 63b8ed80, as a user, and again at a2a55cb3 (main's 60f66b38), where the scenario went red.
@@ -445,7 +460,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** in the push that adds this line: a `client_id` that is there and is no text makes no presentation, so the caller hears `401 malformed`.
 
-## 75. A pending decision was taken for what the app doesn't declare
+## 77. A pending decision was taken for what the app doesn't declare
 
 - **Scenario:** none. Used as a user, `docs/used-as-a-user/user-team.md`.
 - **Found at:** 63b8ed80, and again at a2a55cb3.

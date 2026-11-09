@@ -139,7 +139,7 @@ scenario=an_input_option_takes_what_it_holds seed=3 commit=7d92da68fd6a14caad157
 
 ## Red, for a program's id that is no text
 
-`a_program_id_that_is_no_text_is_no_person` is new: found by using Temper as a team, `docs/used-as-a-user/user-team.md`, and finding 74 in `docs/DST-FINDINGS.md`. At the commit below, main with the scenario and nothing else, a credential of a binding that signs people in, with `"client_id":7`, amended the note as the person it names:
+`a_program_id_that_is_no_text_is_no_person` is new: found by using Temper as a team, `docs/used-as-a-user/user-team.md`, and finding 76 in `docs/DST-FINDINGS.md`. At the commit below, main with the scenario and nothing else, a credential of a binding that signs people in, with `"client_id":7`, amended the note as the person it names:
 
 scenario=a_program_id_that_is_no_text_is_no_person seed=0 commit=a2a55cb30eab3fc14c12b5fce8cb7eb2ea52d5bf assertion=an amend under a client_id of 7 should have been refused as malformed, and got 200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-n1","position":1,"chain_head":"","bundle":"ce8262ffc4809e7c5b42dac6b2eb0ca774cc94dc51efa98c647ed375a6fcc78c","mark":"recorded"}
 

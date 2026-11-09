@@ -18,8 +18,8 @@ The file is the authored form. Its marked part was written by the generator in `
 | A1 | `25d874f9`: main at about 16:40 with the checker's key moved, as main later did (finding 57) | 16:55 to 17:03 | Credentials, tenants, routes, the team's moves and reads, an agent for a person, reach, keys: about 160 requests |
 | A | `63b8ed80`, main at 17:13 | 17:20 to 17:40 | A fresh bucket and node: reach, grants, owners, decisions, issuers and kinds, credentials, the generated client, `/api/authorize`, ids: 301 requests, then the session was cut off |
 | B | `fc05daf4`, main at 17:59 | 18:24 | A fresh bucket and node. Admission refused the app: `admission: will not run: the proof checker is not the one this release's key names`, so every move and read after answered `422 {"code":"no_bundle"}`. That is finding 64, found and fixed meanwhile by `user-big-app` |
-| C | `a2a55cb3`: main's `60f66b38` with the scenario of finding 74 and nothing else | 18:29 to 18:33 | A fresh bucket and node, the same steps again where A1 and A found something: reach, an agent for a person, credentials, owners, decisions, a group, a new life: 63 requests. Admitted `3a55ea9a...`, `1-1-6-0-3.verdict` |
-| D | `36e71869`: main with the fix of finding 74 | 18:45 to 18:48 | A fresh bucket and node: the credentials again, a group given and taken across a new life, and tenant B: 24 requests |
+| C | `a2a55cb3`: main's `60f66b38` with the scenario of finding 76 and nothing else | 18:29 to 18:33 | A fresh bucket and node, the same steps again where A1 and A found something: reach, an agent for a person, credentials, owners, decisions, a group, a new life: 63 requests. Admitted `3a55ea9a...`, `1-1-6-0-3.verdict` |
+| D | `36e71869`: main with the fix of finding 76 | 18:45 to 18:48 | A fresh bucket and node: the credentials again, a group given and taken across a new life, and tenant B: 24 requests |
 
 In A1, A and C the node started once to make the tenants, issuers and apps, admission wrote each app's verdict to its own store (at `63b8ed80`: `admission: admitted ba87c958...`, `1-1-5-0-3.verdict`), and the node started again told of both apps, as `tools/first-run/run.sh` does. Each owner then proposed the same text: `200 {"bundle":"ba87c958...","position":3,"nodes_confirmed":false}`.
 
@@ -119,10 +119,10 @@ Each signed by an issuer outside v2, on `GET /apps/<ann's app>/$metadata`.
 
 | Tried | Answer | Commit | What |
 |---|---|---|---|
-| A credential of ann's site, her subject, with `"client_id":7`, `null`, or `["a"]` | each read every field of ann's loan, as only a person may; with `7`, `give_back` of her loan as its borrower `200`. With `""` it read as a program, `tool` and `status`. At `a2a55cb3` the same, and `{"id":...}` too, and `take_out`, the borrower's in person, `200` | `63b8ed80` | Finding 74: a program's id that is no text makes a person. Fixed at `716526bb`, run D |
+| A credential of ann's site, her subject, with `"client_id":7`, `null`, or `["a"]` | each read every field of ann's loan, as only a person may; with `7`, `give_back` of her loan as its borrower `200`. With `""` it read as a program, `tool` and `status`. At `a2a55cb3` the same, and `{"id":...}` too, and `take_out`, the borrower's in person, `200` | `63b8ed80` | Finding 76: a program's id that is no text makes a person. Fixed at `716526bb`, run D |
 | carol, owner by grant: `POST /apps/<id>/bundles`; `GET $sheet` | `403 not_allowed`; `{"lines":["None."]}`. The same at `a2a55cb3` | `63b8ed80` | Not wired: `docs/NOT-WIRED.md` says who may propose is the installing owner, and `sheet_answer` reads the owner as "who its log says installed it". So a new owner can't deploy |
 | ann, once carol took her ownership: the same two | `200 {"bundle":"ba87c958...","position":3}`; the whole sheet. The same at `a2a55cb3` | `63b8ed80` | The same row, the other way: an owner whose ownership was taken still deploys and reads all of the sheet, while the policy and the grants route already refuse her |
-| bob files decisions on a move `nonesuch`, a set `Nonesuch`, `lend` of a loan not there, and `ask`, which he may already make | `200 {"decision":32}`, `35`, `33`, `36`: each taken. The same one twice: the same number | `63b8ed80` | Finding 75 |
+| bob files decisions on a move `nonesuch`, a set `Nonesuch`, `lend` of a loan not there, and `ask`, which he may already make | `200 {"decision":32}`, `35`, `33`, `36`: each taken. The same one twice: the same number | `63b8ed80` | Finding 77 |
 | a refused caller, on a record there and one not: bob reads `Cabinet('there')`; bob's program lends `Loan('there')`, places `Cabinet('there')`; bob writes off | `403 not_allowed` there, and `404 no_such_record` or `409 record_exists` the other way: whether a record is there showed | `63b8ed80` | Finding 56, policy first, which landed on main after this build. Run again below |
 | `Loan('')` | `503 unavailable` | `63b8ed80` | Finding 58 |
 | an id of 185 bytes | move `503 {"code":"unknown"}`, read `404` | `63b8ed80` | Finding 59 |
@@ -142,12 +142,12 @@ Each signed by an issuer outside v2, on `GET /apps/<ann's app>/$metadata`.
 | ann's program takes it out; ann does | `403`; `200` |
 | bob's program, bob, give it back; ann's program | `403` each; `200` |
 | ann's program writes it off | `403`, by the forbid |
-| credentials with `client_id` `7`, `null`, `["a-program"]`, `{"id":"a-program"}` read `Loan('cid')` | every field, each. `""`: `tool` and `status`. Finding 74 |
-| the one with `7` takes out ann's loan | `200`. Finding 74 |
+| credentials with `client_id` `7`, `null`, `["a-program"]`, `{"id":"a-program"}` read `Loan('cid')` | every field, each. `""`: `tool` and `status`. Finding 76 |
+| the one with `7` takes out ann's loan | `200`. Finding 76 |
 | ann makes carol an owner before carol made anything; after | `422 bad_grant`; `200` |
 | carol reads the cabinet; proposes the bundle; reads the sheet | `200`; `403 not_allowed`; `{"lines":["None."]}` |
 | carol takes ann's ownership; ann reads the cabinet, grants, proposes, reads the sheet | `200`; `403`; `403 not_an_owner`; `200 {"bundle":"3a55ea9a...","position":3}`; the whole sheet |
-| bob files a decision on `lend` of `there`, twice; on `nonesuch`; on a set `Nonesuch`; on `ask` of `not-there` | `200 {"decision":7}` twice, then `8`, `9`, `10`. Finding 75 |
+| bob files a decision on `lend` of `there`, twice; on `nonesuch`; on a set `Nonesuch`; on `ask` of `not-there` | `200 {"decision":7}` twice, then `8`, `9`, `10`. Finding 77 |
 | bob lends `g1` before and after ann gives him `keepers`; bob's program lends `g2`; tenant B's `subject-ann` lends `g2` | `403`, `200`; `403`; `404 no_such` |
 | `kill -9`, and the node started again on the same disk and bucket | it stopped each of 6 tries, `node: stopped: S3 startup conditional-write probe failed: Create was told Failed("deadline elapsed")` or `Duplicate(...)`, on a host at load 95. Finding 62. So the steps after a new life, and tenant B's own moves, did not run in C: at `63b8ed80` a new life came up and grants held |
 
