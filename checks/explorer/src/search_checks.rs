@@ -1,6 +1,6 @@
-//! S-VERIFY-04, as far as it goes before admission exists: the search, its renaming shortcut, its bounds,
-//! its report, its replay, its fairness and its budgets, on small step functions of its own and, through
-//! `on_the_step`, on small apps through the real step.
+//! S-VERIFY-04, as far as this check reads it: the search, its renaming shortcut, its bounds, its report, its replay,
+//! its fairness and its budgets, on small step functions of its own and, through `on_the_step`, on small apps through
+//! the real step. Admission's second step runs this same search first on every rule, and `gate_checks` holds that.
 
 use temper_check::explorer::bounds::{input_candidates, instance_for, renamings};
 use temper_check::explorer::liveness::search_liveness;
@@ -83,8 +83,11 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     println!(
         "not yet, so S-VERIFY-04 is not met in full: the corpus's apps through the one step here, since those are private \
          and run on the laptop only, the corpus budgets calibrated on the reference machine, the known answers of the language trial, of v1's two checkers and of id inputs, written \
-         in Quint, the Verus and Lean proofs of the search (C-12), and the shell that runs many searches. Apps through \
-         the one step run one commit time and one principal, with no kernel-run actor, policy, Quarantine or move on \
+         in Quint, what C-12 has left to prove of the search (checks/49-lean-explorer holds its Lean proof for any step \
+         function, and checks/49-core-proofs prints how far the proof of its Rust has come), the small checker reading \
+         the one fairness predicate, since only the explorer calls run_is_fair and a liveness rule has no question yet, \
+         Jev's search off the admission path with its replayable seed, a counterexample to a proven rule kept as a \
+         regression scenario, and the shell that runs many searches. Apps through the one step run one commit time and one principal, with no kernel-run actor, policy, Quarantine or move on \
          pending work. The one-order shortcut waits on corpus measurements, as S-VERIFY-04 says, so it is not built"
     );
     Ok(())

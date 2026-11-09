@@ -41,9 +41,9 @@ pub fn run(tlc: &Tlc, solvers: &str, scratch: &str, log: &mut Log) -> Result<(),
     a_stale_follow_on_has_no_proof(&tools_at(solvers, scratch)?, log)?;
     println!(
         "not yet, so S-WORK-12 is not met in full: small apps go through the one step here, and the corpus's do not \
-         yet; the proofs over solver terms wait on the obligation builder; the control app's stale-Bring spec and a v1 \
-         drop_ok porting to journal-only wait on the corpus and on the IR's mark for it; and the policy sheet showing a \
-         journal-only refusal waits on the sheet"
+         yet; the proofs over solver terms are held here on the door's rule alone, so no corpus rule has been through \
+         them; the control app's stale-Bring spec and a v1 drop_ok porting to journal-only wait on the corpus and on the IR's mark for it; and \
+         the policy sheet showing a journal-only refusal waits on the sheet"
     );
     Ok(())
 }
