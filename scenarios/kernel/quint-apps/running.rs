@@ -5,6 +5,8 @@ use temper_check::loader_checks::Ceilings;
 use temper_ir::encoding::{from_ir_bytes, value_to_ir_bytes};
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
+use temper_ir::kinds::policy::{ActionRef, Decision, RecordRef, Statement, What, Who};
+use temper_ir::kinds::principal::CallerKind;
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_kernel::commit::MoveReply;
 use temper_kernel::commit::Serving;
@@ -44,6 +46,9 @@ pub struct Sample {
     pub modules: &'static [(&'static str, &'static str)],
     /// Its file leaves its marked part for the authoring tool, which writes it before it proposes the bundle.
     pub leaves_its_marked_part: bool,
+    /// Its statements show each form of statement and permit little, so for the moves a run needs, this run's bundle
+    /// also permits every action to a person and an agent. Its forbids still win.
+    pub permits_every_move: bool,
 }
 
 impl Sample {
@@ -68,7 +73,23 @@ impl Sample {
         };
         let admitted =
             load(&files, &ceilings).map_err(|why| format!("the one loader refused {}: {why:?}", self.path))?;
-        Ok(admitted.ir)
+        let mut app = admitted.ir;
+        if self.permits_every_move {
+            let every = app.actions.iter().flat_map(|action| {
+                [CallerKind::Person, CallerKind::AgentForPerson].map(|who| Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(who),
+                    what: What::Moves {
+                        record: RecordRef(action.record.clone()),
+                        actions: vec![ActionRef(action.name.clone())],
+                    },
+                    condition: None,
+                })
+            });
+            let every: Vec<Statement> = every.collect();
+            app.policy.statements.extend(every);
+        }
+        Ok(app)
     }
 
     /// The hash this app is served under, of its text until the kernel computes one (S-EVOLVE-08).

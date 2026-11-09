@@ -145,6 +145,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
         told_what_it_serves(&mut machine, given, &txn.scope);
+        if let Ok(running) = &txn.scope {
+            machine.answers_through(&temper_policy::CedarDoors, running);
+        }
         let running = txn.scope.clone().ok();
         let mut starting = StartTxn {
             txn: &mut txn,

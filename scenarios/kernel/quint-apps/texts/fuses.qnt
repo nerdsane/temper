@@ -92,7 +92,7 @@ module fuses {
   import fuse_record as fuse_record
 
   pure val statements: List[Statement] = [
-    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Fuse", moves: ["light"] }), when: Always },
+    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Fuse", moves: ["light", "burn", "go_off"] }), when: Always },
   ]
   // temper:generated begin
   var now: Time

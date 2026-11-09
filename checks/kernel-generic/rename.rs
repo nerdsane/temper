@@ -21,6 +21,10 @@
 //! The script builds this file against the real crates and runs it. Exit 1 is a broken rule and exit 2 means this
 //! could not run.
 
+#[path = "../one-door/under_the_door.rs"]
+mod under_the_door;
+
+use under_the_door::under_the_door;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -816,7 +820,7 @@ fn armed_in_the_log(one: &MoveRequest, rows: &mut Rows<'_>) -> Result<MoveReques
 
 /// One walk on the real machine. `turn` says a name the way the trace to compare with does.
 fn run_walk(app: &App, steps: &[Step], turn: &dyn Fn(&str) -> String) -> Result<Trace, String> {
-    let mut machine = MoveMachine::new(TransitionTable::new(app.clone()), serving());
+    let mut machine = under_the_door(TransitionTable::new(app.clone()), serving());
     let shown = |commit: &CommitRecord| show_commit(commit, turn);
     let mut rows = Rows {
         rows: BTreeMap::new(),
@@ -1028,7 +1032,7 @@ fn reads(bundles: &[String]) -> Result<Vec<String>, String> {
 
 /// What the machine reads when what it was handed is no move: where a reader of an old layout would look.
 fn bad_bytes(app: &App, same: &dyn Fn(&str) -> String) -> BTreeSet<Vec<u8>> {
-    let mut machine = MoveMachine::new(TransitionTable::new(app.clone()), serving());
+    let mut machine = under_the_door(TransitionTable::new(app.clone()), serving());
     let shown = |commit: &CommitRecord| show_commit(commit, same);
     let mut rows = Rows {
         rows: BTreeMap::new(),
