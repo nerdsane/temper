@@ -31,7 +31,7 @@ pub const MIN_POSITION_HEADER: &str = "x-temper-min-position";
 /// The header a write's key comes in (S-COMMIT-03).
 pub const IDEMPOTENCY_HEADER: &str = "idempotency-key";
 /// The header that says how long a proposal's caller will wait for its gate.
-pub const BUDGET_HEADER: &str = "x-temper-budget-ms";
+pub const WAIT_HEADER: &str = "x-temper-budget-ms";
 /// The version a write of a vault key compares against: 0 if its writer read none (S-DOOR-03).
 pub const VAULT_EXPECTED_HEADER: &str = "x-temper-vault-version";
 /// The one user a vault key is scoped to, if it is scoped to one.

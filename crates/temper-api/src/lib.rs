@@ -75,7 +75,7 @@ use temper_kernel::status::NodeReport;
 
 use crate::clients::client_from;
 use crate::described::{
-    BUDGET_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, is_internal,
+    BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, WAIT_HEADER, is_internal,
     kernel_openapi, metadata, openapi, text_of as document_text,
 };
 use crate::json::{as_value, object, parse, quoted, written};
@@ -677,11 +677,11 @@ fn pin_of(request: &ApiRequest) -> Result<Option<String>, ApiAnswer> {
 }
 
 /// How long a proposal's caller will wait.
-fn budget_of(request: &ApiRequest) -> Result<Option<u64>, ApiAnswer> {
-    match one_header(request, BUDGET_HEADER)? {
+fn wait_of(request: &ApiRequest) -> Result<Option<u64>, ApiAnswer> {
+    match one_header(request, WAIT_HEADER)? {
         Some(text) => match text.parse() {
             Ok(wait) => Ok(Some(wait)),
-            Err(_) => Err(refused_naming(Status::Malformed, "malformed_budget", BUDGET_HEADER)),
+            Err(_) => Err(refused_naming(Status::Malformed, "malformed_budget", WAIT_HEADER)),
         },
         None => Ok(None),
     }
@@ -1100,7 +1100,7 @@ impl Api {
         };
         match route {
             Route::ProposeBundle { app } => {
-                let wait_ms = budget_of(request)?;
+                let wait_ms = wait_of(request)?;
                 if !options.yes_or_no_alone(CHECK_ONLY)? {
                     return Ok(Read::Write(Route::ProposeBundle { app }));
                 }
@@ -1247,7 +1247,7 @@ impl Api {
     /// What a request asks for, if what it holds is what its route takes.
     fn job_of(route: Route, key: String, request: &ApiRequest, nonce: &Nonce) -> Result<Job, ApiAnswer> {
         let conditions = conditions_of(request)?;
-        let wait_ms = budget_of(request)?;
+        let wait_ms = wait_of(request)?;
         Self::job_with(route, key, request, nonce, conditions, wait_ms)
             .ok_or_else(|| refused(Status::Malformed, "malformed_body"))
     }

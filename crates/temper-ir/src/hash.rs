@@ -48,6 +48,9 @@ pub struct Hash(pub [u8; START.len() * size_of::<u32>()]);
 
 /*~ } ~*/
 
+/// What a hash holds, as a caller that names one by its bytes writes its type.
+pub type HashBytes = [u8; START.len() * size_of::<u32>()];
+
 /// These bytes in lower-case hex.
 pub(crate) fn hex_of(bytes: &[u8]) -> String {
     let mut text = String::new();
@@ -129,7 +132,15 @@ pub fn sha256(bytes: &[u8]) -> Hash {
 }
 
 /// The words of a block, and of the schedule at each turn of it.
-type Words = [u32; PADDING.len() / size_of::<u32>()];
+type Words = [u32; words_of_a_block()];
+
+/// How many words a block holds.
+const fn words_of_a_block() -> usize {
+    match PADDING.len().checked_div(size_of::<u32>()) {
+        Some(words) => words,
+        None => 0,
+    }
+}
 
 /// The schedule's next words, from its last: each is made from the words 16, 15, 7 and 2 places back.
 fn next_words(words: Words) -> Words {
@@ -178,7 +189,7 @@ fn one_block(state: [u32; START.len()], block: &[u8; PADDING.len()]) -> [u32; ST
         *place = u32::from_be_bytes(*word);
     }
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-    for constants in ROUNDS.as_chunks::<{ PADDING.len() / size_of::<u32>() }>().0 {
+    for constants in ROUNDS.as_chunks::<{ words_of_a_block() }>().0 {
         let [k0, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15] = *constants;
         let [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] = words;
         round((a, b, c), &mut d, (e, f, g), &mut h, k0.wrapping_add(w0));

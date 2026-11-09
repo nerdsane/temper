@@ -622,9 +622,10 @@ impl<'a> Translation<'a> {
         let Some([Sexp::Word("distinct"), items @ ..]) = written.list() else {
             return Ok(false);
         };
-        if items.len() < 3 {
+        // Three at least: the rule says the first three take two values between them.
+        let [_, _, _, ..] = items else {
             return Ok(false);
-        }
+        };
         let text = |sexp: &Sexp<'a>| -> Result<String, Why> {
             let mut out = String::new();
             write_sexp(sexp, &mut out, DepthLeft::of(RECURSION))?;
