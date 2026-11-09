@@ -5,9 +5,10 @@ accurate existing ones, and faster than fastest existing", and "needs to win acr
 multi core. And obviously they need to be correct first and then fast". He named the tools to beat: Bend for the proof
 checker, and Stateright and TLC, "the typescript version" (`tla-ts`), for the explorer.
 
-**Where it stands: not met.** On accuracy nothing here found a wrong answer from ours. On speed ours wins some rows on one
-core and loses others. At 8 threads, with `explorer-speed`'s many-core search, which is not on main yet, ours wins `registry:8`
-and loses `shop` and `calls` to Stateright and tpp.
+**Where it stands: not met.** On accuracy nothing here found a wrong answer from ours. On one core, against Stateright on the
+same step, main's search wins `registry:8`, `shop:3:3` and `shop:4:2` and loses `calls:3:3` by 8%; tpp is faster than both on
+`shop` and `calls`. At 8 threads, with `explorer-speed`'s many-core search, which is not on main yet, ours wins `registry:8` and loses
+`shop` and `calls` to Stateright. On the real apps, admission at 8 threads is no faster than at 1.
 
 This file holds public results only. The private ports were measured on the laptop, by app id and counts, and those stay
 under `work/`. Every number here is from a run on the laptop, under `nice -n 5`, on a machine other agents were loading, so
@@ -49,18 +50,31 @@ at 69 MB against Stateright's 42 MB, TLC's 381 MB and tpp's 23 MB, and ours on `
 512 MB.
 
 Many cores, `explorer-speed`'s search at d3dd7393b, which is that branch's and not yet main's, beside Stateright on the same step, at
-one and at 8 threads, in the same minutes on the laptop at a load of about 5 rising to 30: the least of 3 runs, every one reaching the
-states above.
+one and at 8 threads. Built on a workspace and run on the laptop, 16 threads, at 19:07 to 19:13 UTC on 9 November with its 1-minute
+load at 3.2 to 4.7: the least of 3 runs, ours and Stateright's in the same window, every run reaching the states above.
 
-| Shape | Ours, 1 | Ours, 8 | Stateright, 1 | Stateright, 8 | At 8 |
-|---|---|---|---|---|---|
-| `registry:8` | 0.23 s | 0.07 s | 0.32 s | 0.19 s | ours wins, 2.5 times |
-| `shop:3:3` | 1.32 s | 0.43 s | 1.34 s | 0.34 s | ours loses by 26% |
-| `shop:4:2` | 7.06 s | 2.28 s | 5.99 s | 1.79 s | ours loses by 27% |
-| `calls:3:3` | 8.07 s | 1.84 s | 2.83 s | 1.05 s | ours loses, 1.75 times |
+Main's own search on one core, at fa20fdce8 with the shared refused runs, beside Stateright, built on a workspace and run on the laptop at
+19:26 UTC with its 1-minute load at 2.4 to 2.8 on 16 threads, the least of 3: `registry:8` 0.150 s against 0.219, `shop:3:3` 0.849 against
+0.899, `shop:4:2` 4.73 against 4.80, `calls:3:3` 2.69 against 2.49. So on one core ours wins three of the four, by 31%, 6% and 1.5%, and
+loses `calls` by 8%.
 
-tpp at 8 workers, from the table above and so another hour, is faster still on every `shop` and `calls` row. The workspaces have no
-hardware counter and `bar` reads one, so these ran on the laptop.
+| Shape | Ours, 1 | Ours, 8 | Stateright, 1 | Stateright, 8 | At 1 | At 8 |
+|---|---|---|---|---|---|---|
+| `registry:8` | 0.16 s | 0.066 s | 0.24 s | 0.17 s | ours wins | ours wins, 2.5 times |
+| `shop:3:3` | 0.84 s | 0.40 s | 0.86 s | 0.35 s | ours by 3% | ours loses by 17% |
+| `shop:4:2` | 4.52 s | 1.97 s | 4.52 s | 1.56 s | a tie | ours loses by 26% |
+| `calls:3:3` | 4.38 s | 1.51 s | 2.51 s | 0.96 s | ours loses | ours loses, 1.6 times |
+
+That branch has neither the shared refused runs nor the run each shares with the last, so its `calls` is 13,955 instructions per
+generated state where main's is now 7,186. On one core ours and Stateright scale alike; at 8 ours goes 2.2 to 2.9 times faster and
+Stateright 1.4 to 2.9. Where ours waits on one thread, measured on `shop:4:2` at 8: of 2.32 s, the workers' share 1.72 s, putting what
+they made into the store in level order (`take_made`) 0.47 s, and on `calls:3:3` building the refused runs 1.00 s of 2.22 s. Those two
+are what is left to share out.
+
+On the 113 private ports through admission's real path (`judge_rules_on`, wired over that branch), one port at a time on the laptop at
+load 3 to 11: all 342 rules' verdicts and searches the same at 1, 2, 4, 8 and 16 threads, run one search after another or side by side,
+and no faster: all ports' admission 11.0 s at 1 thread one after another, 11.3 to 14.2 s side by side at 1 to 16. Proofs are 6 to 8 s of
+it and run one after another, and a search on more threads got slower, which points at what the searches of one app share.
 
 Ours with the renaming shortcut, which is what admission runs, reaches fewer states: 3,486 of `shop:3:3`, 9,400 of `shop:4:2`
 and 49,970 of `calls:3:3`. On `registry:8` it can't rename 8 records within its limit, so it reaches them all. No other tool here
