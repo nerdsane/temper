@@ -99,9 +99,7 @@ impl Compiled {
             let name = statement_name(serving_in, statement);
             let unbuilt = |_| Undecided::StatementUnbuilt { name: name.clone() };
             let (policy, weight) = policy_of(&types, app, &name, statement).map_err(unbuilt)?;
-            if !named.contains(&name) {
-                weights.push(weight);
-            }
+            weights.push(weight);
             if named.insert(name.clone()) {
                 set.add_static(policy)
                     .map_err(|_| Undecided::StatementUnbuilt { name: name.clone() })?;
@@ -496,8 +494,7 @@ pub struct CedarDoors;
 impl MakesDoors for CedarDoors {
     type Door = CedarDoor;
     fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> CedarDoor {
-        let _ = serving_in;
-        CedarDoor::new(app, POLICY_WORK.value())
+        CedarDoor::serving(app, POLICY_WORK.value(), serving_in)
     }
 }
 

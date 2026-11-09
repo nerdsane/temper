@@ -79,29 +79,32 @@ impl AuthorizedRead {
         at: ReadAt<'_>,
         under: Option<&UnderPolicy>,
     ) -> Minted {
+        let Some(under) = under else {
+            return Minted::Undecided {
+                why: String::from("no host has handed this machine a policy door"),
+            };
+        };
         let StoredRecord {
             record,
             id,
             position,
-            mut fields,
+            fields,
         } = stored;
-        if let Some(under) = under {
-            let resource = RequestResource {
-                record: record.clone(),
-                id: id.clone(),
-                fields,
-            };
-            let asked = ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority);
-            let readable = match under.door.readable(&asked) {
-                ReadAnswer::Fields(readable) => readable,
-                ReadAnswer::EngineError { why } => return Minted::Undecided { why },
-            };
-            if readable.is_empty() {
-                return Minted::Refused;
-            }
-            fields = asked.resource.fields;
-            fields.retain(|field, _| readable.contains(field));
+        let resource = RequestResource {
+            record: record.clone(),
+            id: id.clone(),
+            fields,
+        };
+        let asked = ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority);
+        let readable = match under.door.readable(&asked) {
+            ReadAnswer::Fields(readable) => readable,
+            ReadAnswer::EngineError { why } => return Minted::Undecided { why },
+        };
+        if readable.is_empty() {
+            return Minted::Refused;
         }
+        let mut fields = asked.resource.fields;
+        fields.retain(|field, _| readable.contains(field));
         Minted::Read(Self {
             caller: caller.clone(),
             record,
