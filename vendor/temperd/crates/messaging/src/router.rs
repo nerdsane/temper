@@ -341,7 +341,8 @@ impl Router {
     fn engine_output(&mut self, output: EngineOutput) {
         // A wake's way from here is this layer's, so no executor hears of it.
         if let EngineOutput::Wake { actor, entry } = output {
-            self.todo.push_back(Todo::Wake { actor, entry });
+            self.todo
+                .push_back(Todo::Engine(EngineInput::Wake { actor, entry }));
             return;
         }
         match &output {
@@ -372,21 +373,6 @@ impl Router {
                     actor: message.to.clone(),
                     body: message.body.clone(),
                 });
-            }
-            EngineOutput::WakeMoved {
-                actor,
-                node,
-                address,
-                entries,
-            } => {
-                for entry in entries {
-                    self.todo.push_back(Todo::Core(Event::WakeMoved {
-                        actor: actor.clone(),
-                        node: *node,
-                        address: address.clone(),
-                        entry: entry.clone(),
-                    }));
-                }
             }
             EngineOutput::Owner(OwnerEffect::Stopped(_)) => {
                 self.todo.push_back(Todo::Core(Event::Stop));
