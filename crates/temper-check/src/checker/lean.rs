@@ -216,6 +216,30 @@ pub open spec fn run_commands<'r>(sig: Sig, known: Map<String, Seq<Tm>>, facts: 
     }
 }
 
+/// Lean's `Term.isPlainFact.noSkolem`.
+pub open spec fn no_skolem(t: Tm) -> bool
+    decreases t,
+{
+    match t {
+        Tm::Var(_) | Tm::Bool(_) | Tm::Int(_) => true,
+        Tm::Witness(..) => false,
+        Tm::App(head, args) => !(head is Purify) && !(head is List) && no_skolem_list(args),
+        Tm::Quant(_, _, body) => no_skolem(*body),
+    }
+}
+
+/// Lean's `Term.isPlainFact.noSkolemList`.
+pub open spec fn no_skolem_list(ts: Seq<Tm>) -> bool
+    decreases ts,
+{
+    ts.len() == 0 || (no_skolem(ts[0]) && no_skolem_list(ts.drop_first()))
+}
+
+/// Lean's `Term.isPlainFact`.
+pub open spec fn is_plain_fact(t: Tm) -> bool {
+    free_vars(t).len() == 0 && no_skolem(t)
+}
+
 /// What Lean's `accepts` asks of how a run ends: no scope open, and it ended on `false`.
 pub open spec fn ends_as_a_proof_must(s: State) -> bool {
     s.frames.len() == 0 && s.last_at_top == Some(Tm::Bool(false))
@@ -880,7 +904,7 @@ pub open spec fn fits_vars(sig: Sig, vs: Seq<V>, ts: Seq<Tm>) -> bool {
 /// Lean's `instantiate`.
 pub open spec fn instantiate(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
     if ps.len() == 1 && args.len() == 1 && is_forall(ps[0]) && is_list(args[0])
-        && fits_vars(sig, ps[0]->Quant_1, args[0]->App_1) {
+        && fits_vars(sig, ps[0]->Quant_1, args[0]->App_1) && distinct_vars(ps[0]->Quant_1) {
         subst(zip_subst(ps[0]->Quant_1, args[0]->App_1), *ps[0]->Quant_2)
     } else {
         None

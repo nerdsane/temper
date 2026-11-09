@@ -1291,7 +1291,7 @@ pub open spec fn number_is_negative(b: Seq<u8>) -> bool {
 }
 
 /// The first `upto` shapes are as many as that, each the shape of its item.
-proof fn shapes_hold_each(items: Seq<Sexp>, upto: int)
+pub proof fn shapes_hold_each(items: Seq<Sexp>, upto: int)
     requires
         0 <= upto <= items.len(),
     ensures
@@ -2609,7 +2609,7 @@ pub open spec fn are_the_facts_of(facts: Seq<TermId>, reads: Seq<Read>, terms: &
 
 /*@
 /// A list reads as what its items read as.
-proof fn a_list_reads_as_its_items(sexp: Sexp)
+pub proof fn a_list_reads_as_its_items(sexp: Sexp)
     requires
         sexp is List,
     ensures
@@ -2621,7 +2621,7 @@ proof fn a_list_reads_as_its_items(sexp: Sexp)
 }
 
 /// A word reads as its own text.
-proof fn a_word_reads_as_itself(word: &str)
+pub proof fn a_word_reads_as_itself(word: &str)
     ensures
         text_of_word(Read::Word(word.spec_bytes())) == word@,
 {
@@ -4864,9 +4864,11 @@ pub fn read_proof_term(
     requires
         old(terms).ready(),
         reading_is_ordered(),
+        lets_are_held(lets@, old(terms)),
     ensures
         final(terms).ready(),
         final(terms).read_more_of(old(terms)),
+        read matches Ok(id) ==> final(terms).holds(id),
 @*/ {
     let reading = Reading {
         lets,

@@ -4,7 +4,7 @@
 # ---- Syntax.lean, Sorts.lean, Substitution.lean: what terms are ----
 28162de8dedfc93137b10a36f799f20777f82689e9607a88efe238fc03124079 Syntax.lean:Name,Ty,Var <= t:V
 0b89548e5dfe11ed5d4bb35edfec9bdf727aed67dab46e7669cb3fb9a5d180ab Syntax.lean:Head,Quantifier <= t:Head
-88869a7e66af190285d4b1a0419746ea5847f6aa2b3e5fb4e4feef49fded8b9d Syntax.lean:Term <= t:Tm,t:tm_not,t:tm_and,t:tm_or,t:tm_implies,t:tm_eq,t:tm_list,t:tm_purify,is_list,is_not_of,under_not,each_not,is_op,is_eq,eq_left,eq_right,is_forall,each_forall,is_ctor,ctor_datatype,selectors_of,is_tester,is_ctor_call,is_binary,tm_add,tm_mul
+b8f70b1ddded3d052a89966dea27341be7527188756c0606813f04d8636f7095 Syntax.lean:Term <= t:Tm,t:vars_of,t:all_vars,t:op_named,t:tm_not,t:tm_and,t:tm_or,t:tm_implies,t:tm_eq,t:tm_list,t:tm_purify,is_list,is_not_of,under_not,each_not,is_op,is_eq,eq_left,eq_right,is_forall,each_forall,is_ctor,ctor_datatype,selectors_of,is_tester,is_ctor_call,is_binary,tm_add,tm_mul
 f615b668a4ecc8b155271de240cadc3641e9b23905c6c9c2494eb9f2294aee1d Syntax.lean:freeVars,freeVarsList,hasFree <= t:free_vars,t:free_vars_list,t:has_free
 8c1e7bf6aadb89039ca479c1485082f6014a1ebea3dd42ba54df0c545c4b5663 Syntax.lean:Signature,symbolOf,fieldsOf,ctorsOf <= t:Sig,t:fields_of,t:ctors_of,t:sort_node_of
 5554d29dfb0842c0820f6d48d54bdd5a4c3f509bf1fc2dc1a5c8d92a1b02c5ad Syntax.lean:noMapGiven,stillNoMap,keySearch,keyDatatypes,isKey,declared <= t:no_map_given,t:still_no_map,t:key_search,t:key_datatypes,t:is_key,t:declared
@@ -12,7 +12,7 @@ e4dbd2e10282734b8a15aaa559257a2c6d5b6902cc3205606e8099af0e485427 Sorts.lean:resu
 50fd1fb65268491af300d125f8bcbac8c458ffccb97fbcea6c448c7e276cd60e Substitution.lean:Subst,subst,substList <= t:inner_of,t:captures,t:subst,t:subst_list,t:zip_subst
 none Syntax.lean:beq what deciding equality is: a Verus type has its own
 none Syntax.lean:beqList what deciding equality is: a Verus type has its own
-none Syntax.lean:isPlainFact what the reader asks of a fact, which the reader's proof holds
+79e894f1af62038053e30ffef9fe78a8f3e26ffda6fc563718c3440154a1bd6b Syntax.lean:isPlainFact <= no_skolem,no_skolem_list,is_plain_fact
 none Syntax.lean:hasValueGiven what a signature must give for a model, which the reader's proof holds
 none Syntax.lean:valuesGrow what a signature must give for a model, which the reader's proof holds
 none Syntax.lean:datatypesWithValues what a signature must give for a model, which the reader's proof holds
@@ -59,7 +59,7 @@ none Rules/Arithmetic.lean:polynomialValue what a polynomial means, for Lean's s
 39a3969fb59fd00489c0e606f540a3cd9da6bc9678885aa1059315bdc3814204 Rules/Arithmetic.lean:relationKeptBy,scaledDifference,arithPolyNormRel <= relation_kept_by,scaled_difference,arith_poly_norm_rel
 35b9d7d7194c12e8a692cf60a647c7bbd3439ab96ad25fcb4a02606e7173e990 Rules/Arithmetic.lean:sumOfBounds,arithSumUb <= sum_of_bounds,arith_sum_ub
 306a810945069e05fdbe6ade826424ee0ade82cd59af59a70311b959dadc2316 Rules/Arithmetic.lean:scaledRelation,arithMultPos,arithMultNeg,intTightUb,intTightLb <= turned,scaled_relation,arith_mult,int_tight
-960c7080140141e068ce2c4a2104a1e7d03e15ba9065ceb037d5b39f85020fd5 Rules/Quantifiers.lean:fitsVars,instantiate,witnessesOf,skolemize,skolemIntro <= fits_vars,instantiate,witnesses_of,skolemize,skolem_intro
+239fd4ff2a7bf229c73e34b7c4f162c91c3342985bf71d967ffcf29490b25507 Rules/Quantifiers.lean:fitsVars,instantiate,witnessesOf,skolemize,skolemIntro <= fits_vars,instantiate,witnesses_of,skolemize,skolem_intro
 bef78617f53a78fcb0e5fcd1866bdfd7364ea7b575dc46625a3708bd33b63f92 Rules/Quantifiers.lean:existsElim,quantMiniscopeAnd,firstLiteral,quantVarElimEq <= exists_elim,quant_miniscope_and,first_literal,quant_var_elim_eq
 171d40c9c8300963c5c3c48323246669f6a8ad5a21b673569f35e48a523092a4 Rules/Quantifiers.lean:renameVar,renamed,renamedList,varsOf,renames,alphaEquiv <= rename_var,renamed,renamed_list,zip_vars,renames,alpha_equiv
 eb53234857009753ef663e4f49f98e8293b5673ed431ecb64d6459f760d959c6 Rules/Quantifiers.lean:withoutUnused,quantUnusedVars <= free_in,without_unused,quant_unused_vars

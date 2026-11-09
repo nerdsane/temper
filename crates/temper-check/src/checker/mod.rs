@@ -31,6 +31,7 @@ mod coefficients;
 mod grows;
 mod judge;
 mod ledger;
+mod plain;
 pub use temper_ir::hash;
 mod lean;
 pub mod schema;
@@ -291,9 +292,10 @@ impl Outside for GivenLemmas<'_, '_> {
 /*@ use grows::*; @*/
 /*@ use lean::*; @*/
 /*@ use ledger::*; @*/
+/*@ use plain::*; @*/
 /*@ use steps::names_are_ordered; @*/
 /*@ use temper_step::terms::*; @*/
-/*@ use text::{all_at, are_the_facts_of, is_a_question, reading_is_ordered}; @*/
+/*@ use text::{Read, a_list_reads_as_its_items, a_word_reads_as_itself, all_at, are_the_facts_of, is_a_question, lets_are_held, reading_is_ordered, says, shapes_hold_each}; @*/
 /*@ use vstd::string::*; @*/
 
 /*@ verus! { @*/
@@ -326,7 +328,10 @@ struct Earned {
     // The question's facts, in the arena as it stood when it had read them.
     /*@ facts: Ghost<Seq<TermId>>, @*/
     /*@ read_into: Ghost<Terms>, @*/
-    /*@ sig: Ghost<Sig>, @*/
+    // The hash the world gave for the question as it was read, which the proof's first line must name.
+    /*@ hash: Ghost<String>, @*/
+    // The arena the run ended with, whose signature Lean's `accepts` is held to, and what it knew of lemmas.
+    /*@ ended_in: Ghost<Terms>, @*/
     /*@ known: Ghost<Map<String, Seq<Tm>>>, @*/
 }
 
@@ -347,6 +352,14 @@ struct Run<'t, 'l, C, O> {
 }
 
 /*@
+/// This is the line a proof starts with, and it names this hash.
+spec fn proves_this(read: Read, hash: Seq<char>) -> bool {
+    &&& read is List
+    &&& read->List_0.len() == 2
+    &&& says(read->List_0[0], "proves"@)
+    &&& says(read->List_0[1], hash)
+}
+
 /// Each argument of a step is something Lean's `argumentExists` takes.
 proof fn lemma_args_exist(terms: Terms, given: Seq<Arg>)
     requires
@@ -460,6 +473,7 @@ impl<'t, 'l, C, O> Run<'t, 'l, C, O> {
         &&& self.judge.terms.ready()
         &&& reading_is_ordered()
         &&& lemmas_held(*self.judge.terms, self.lemma_facts@)
+        &&& lets_are_held(self.names@, self.judge.terms)
         &&& self.lemma_facts@.dom().subset_of(self.ledger@.told)
         &&& self.ledger@.said == self.judge.facts_said()
         &&& self.started@.ready()
@@ -479,6 +493,7 @@ impl<'t, 'l, C, O> Run<'t, 'l, C, O> {
             self.judge.state == before.judge.state,
             self.judge.numbers == before.judge.numbers,
             self.lemma_facts == before.lemma_facts,
+            self.names == before.names,
             self.rows == before.rows,
             self.top == before.top,
             self.ledger == before.ledger,
@@ -492,6 +507,9 @@ impl<'t, 'l, C, O> Run<'t, 'l, C, O> {
         before.judge.terms.ready_holds();
         self.judge.lemma_terms_grew(before.judge);
         lemma_lemmas_stay(*before.judge.terms, *self.judge.terms, self.lemma_facts@);
+        assert forall|key: String| #[trigger] self.names@.contains_key(key) implies self.judge.terms.holds(self.names@[key]) by {
+            assert(before.judge.terms.holds(self.names@[key]));
+        }
         self.judge.terms.sig_grew_from(before.judge.terms);
         self.judge.terms.extends_on(before.judge.terms, &self.started@);
         let (lemmas, was, now) = (self.lemma_facts@, *before.judge.terms, *self.judge.terms);
@@ -551,10 +569,7 @@ impl<'t, 'l, C: Cut, O: Outside> Run<'t, 'l, C, O> {
         /*@ let ghost before = *self; @*/
         let depth = self.judge.terms.depth();
         let read = read_proof_term(self.judge.terms, &self.names, sexp, depth)?;
-        /*@ proof { self.judge.terms.ready_holds(); self.judge.terms.a_read_extends(before.judge.terms); } @*/
-        // What the reader gives is the arena's. Its proof doesn't say so of what a `let` named, and this does.
-        self.judge.terms.sort_of(read)?;
-        /*@ proof { self.lemma_arena_grew(before); } @*/
+        /*@ proof { self.judge.terms.ready_holds(); self.judge.terms.a_read_extends(before.judge.terms); self.lemma_arena_grew(before); } @*/
         Ok(read)
     }
 
@@ -944,6 +959,9 @@ impl<'t, 'l, C: Cut, O: Outside> Run<'t, 'l, C, O> {
                 self.judge.terms.a_read_extends(before.judge.terms);
                 self.judge.terms.extends_on(before.judge.terms, &self.started@);
                 lemma_lemmas_stay(*before.judge.terms, *self.judge.terms, self.lemma_facts@);
+                assert forall|key: String| #[trigger] self.names@.contains_key(key) implies self.judge.terms.holds(self.names@[key]) by {
+                    assert(before.judge.terms.holds(self.names@[key]));
+                }
                 let (lemmas, was, now) = (self.lemma_facts@, *before.judge.terms, *self.judge.terms);
                 assert(self.known() =~= before.known()) by {
                     assert forall|hash: String| #[trigger] lemmas.contains_key(hash) implies self.known()[hash] == before.known()[hash] by {
@@ -970,9 +988,19 @@ impl<'t, 'l, C: Cut, O: Outside> Run<'t, 'l, C, O> {
         if head == "let" {
             let term = self.term(third)?;
             let key = name.to_string();
+            /*@ let ghost names = self.names@; @*/
             if self.names.insert(key, term).is_some() {
                 return Err(Why::RepeatedName);
             }
+            /*@
+            proof {
+                assert forall|other: String| #[trigger] self.names@.contains_key(other) implies self.judge.terms.holds(self.names@[other]) by {
+                    if other != key {
+                        assert(names.contains_key(other));
+                    }
+                }
+            }
+            @*/
             Ok(())
         } else if head == "assume" {
             let fact = self.term(third)?;
@@ -1164,12 +1192,14 @@ fn run_proof<'l, C: Cut, O: Outside>(
     ensures
         out matches Ok(earned) ==> {
             &&& is_a_question(question, world.top.levels())
+            &&& proves_this(all_at(proof.spec_bytes(), 0, world.top.levels())->0[0], earned.hash@@)
             &&& are_the_facts_of(earned.facts@, all_at(question.spec_bytes(), 0, world.top.levels())->0, &earned.read_into@)
             &&& forall|t: Tm| #[trigger] earned.ledger@.said.contains(t)
                 ==> exists|at: int| 0 <= at < earned.facts@.len() && earned.read_into@.tm(earned.facts@[at]) == t
-            &&& accepts(earned.sig@, earned.known@, earned.ledger@.said, earned.ledger@.commands)
-            &&& earned.read_into@.says_only_what_lean_can()
-            &&& forall|t: Tm| #[trigger] earned.ledger@.said.contains(t) ==> sort_of(earned.sig@, t) == Some(BOOL)
+            &&& forall|at: int| 0 <= at < earned.facts@.len() ==> is_plain_fact(earned.read_into@.tm(#[trigger] earned.facts@[at]))
+            &&& accepts(earned.ended_in@.sig(), earned.known@, earned.ledger@.said, earned.ledger@.commands)
+            &&& earned.ended_in@.says_only_what_lean_can()
+            &&& forall|t: Tm| #[trigger] earned.ledger@.said.contains(t) ==> sort_of(earned.ended_in@.sig(), t) == Some(BOOL)
             &&& each_rule_is_a_row(earned.ledger@.commands, world.rows@, world.top.levels())
             &&& earned.known@.dom().subset_of(earned.ledger@.told)
         },
@@ -1231,6 +1261,7 @@ fn run_proof<'l, C: Cut, O: Outside>(
         assert(run.lemma_facts@.dom().subset_of(ledger.told));
         assert(run.judge.terms.ready());
         assert(run.known() =~= Map::<String, Seq<Tm>>::empty());
+        assert(run.names@ =~= Map::<String, TermId>::empty());
         read_into.extends_itself();
     }
     @*/
@@ -1259,10 +1290,22 @@ fn run_proof<'l, C: Cut, O: Outside>(
             why: Why::ObligationDiffers,
         });
     }
+    /*@
+    proof {
+        let items = first->List_0@;
+        shapes_hold_each(commands@, commands@.len() as int);
+        a_list_reads_as_its_items(*first);
+        assert(items[0] == Sexp::Word(*head));
+        assert(items[1] == Sexp::Word(*named));
+        a_word_reads_as_itself(*head);
+        a_word_reads_as_itself(*named);
+    }
+    @*/
     let mut at: usize = 1;
     while at < commands.len()
     /*@
         invariant
+            proves_this(all_at(proof.spec_bytes(), 0, top.levels())->0[0], hash@),
             run.ran_well(),
             run.rows == rows,
             run.top == top,
@@ -1301,12 +1344,15 @@ fn run_proof<'l, C: Cut, O: Outside>(
         });
     };
     /*@
-    let ghost sig = run.judge.terms.sig();
+    let ghost ended_in = *run.judge.terms;
+    let ghost sig = ended_in.sig();
     let ghost known = run.known();
     proof {
         lemma_ledger_accepts(run.ledger@, sig, known, rows@, top.levels(), run.judge.state@);
         run.judge.terms.ready_holds();
+        run.judge.terms.says_it_as_lean_can();
         run.judge.terms.sig_grew_from(&read_into);
+        facts_are_plain(facts, all_at(question.spec_bytes(), 0, top.levels())->0, &read_into);
         assert forall|t: Tm| #[trigger] run.ledger@.said.contains(t) implies sort_of(sig, t) == Some(BOOL) by {
             let at = choose|at: int| 0 <= at < facts.len() && read_into.tm(facts[at]) == t;
             assert(read_into.is_a_formula(facts[at]));
@@ -1325,7 +1371,8 @@ fn run_proof<'l, C: Cut, O: Outside>(
         /*@ ledger: run.ledger, @*/
         /*@ facts: Ghost(facts), @*/
         /*@ read_into: Ghost(read_into), @*/
-        /*@ sig: Ghost(sig), @*/
+        /*@ hash: Ghost(hash), @*/
+        /*@ ended_in: Ghost(ended_in), @*/
         /*@ known: Ghost(known), @*/
     })
 }

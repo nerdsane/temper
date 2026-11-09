@@ -173,11 +173,17 @@ So a step's name can't be named once its scope closes, and a proof that doesn't 
 earns no token.
 
 **A whole proof, `Run` and `run_proof` in `mod.rs`.** `Run` reads each command and calls those, and `ledger.rs` keeps
-what has run as Lean's `runCommands` has it. `run_proof` promises, of a proof it takes: the question's text is in the
-reader's grammar, its facts are the terms that text says (`are_the_facts_of`) and are Bool-sorted, the signature it read
-them into is one Lean takes (`says_only_what_lean_can`), `lean::accepts` holds of the signature and lemmas the run ended
-with and the commands it ran, every step is a row of the table it was given as that row's text reads
-(`each_rule_is_a_row`), and every lemma known is one it was told counts. `check_within` calls it with `RULES`.
+what has run as Lean's `runCommands` has it. `run_proof` promises, of a proof it takes:
+
+- the question's text is in the reader's grammar, and the proof's first line names the hash the world gave for it;
+- its facts are the terms that text says (`are_the_facts_of`), and each is plain as `isPlainFact` asks (`plain.rs`);
+- `lean::accepts` holds of the signature and lemmas the run ended with, its facts and the commands it ran, as Lean's
+  `accepts` has them, and that signature is one Lean takes and its facts are Bool-sorted under it, which with the last
+  is what `isQuestion` asks;
+- every step is a row of the table it was given, as that row's text reads (`each_rule_is_a_row`), and every lemma known
+  is one it was told counts.
+
+`check_within` calls it with `RULES`.
 
 | Rust | Lean | proved |
 |---|---|---|
@@ -189,7 +195,7 @@ with and the commands it ran, every step is a row of the table it was given as t
 | `Run::fact_command`, `Run::suppose_command`, `Run::discharge_command` | `.assume`, `.suppose`, `.discharge` | yes |
 | `Run::three_words`, `Run::command` | reading one command, which Lean is handed already read | yes |
 | `row_among` | the row of a name, which is one of the rows given | yes |
-| `run_proof` | `accepts` on what was read | yes |
+| `run_proof` | `accepts` and `isQuestion` on what was read | yes |
 | `check_within`, `check_traced`, `check` | none: one call each, and they make the `Acceptance` | no: Verus reads no `Hash` |
 | `GivenLemmas`, as `Outside` | none: what a stored lemma is | no: Verus reads no `Hash`, as below |
 | `row_named` | none: one call of `row_among` over `RULES`, for what isn't a run | no: `RULES` is built by calls Verus can't read in a `const` |
@@ -207,6 +213,14 @@ command that checks under a signature checks the same under one grown from it, r
 `terms.rs` shows a key stays a key. So what `accepts` holds of is the signature the run ended with, as Lean has it.
 Lean's `.lemma` is a step of the row `lemma` here, cited by hash where Lean has a place in `known`, and a `let` is no
 command in `lean::Command` because a number is the proof's own: both are compared by reading.
+
+**What a planted bug shows of all this.** `plants/verus.py` hands each plant of `plants/rust.py` in the code Verus
+reads to Verus instead of to the cases. `plants_verus.out` is what it found: of 97, 91 fail their proof, and
+`stated-ignored` no longer builds under Verus since its proof names what it took out. Five pass, each for a reason
+a proof of one direction has: three edit a row's text in the table, which a run takes as given and `check.sh` holds to
+Lean through `Rows.lean`; `list-spread-keeps-identity` only refuses more; and `lemma-any-checker` is in `GivenLemmas`,
+which Verus doesn't read. `no-hash-check` passed too until `run_proof` promised what the first line names. The reader's
+plants are the reader's, and aren't among these.
 
 **The rows written by hand.** Each function promises that if it gives a conclusion, the rule of the same name in
 `lean.rs` gives the same term, and `lean.rs` says what the Lean of that name says:
