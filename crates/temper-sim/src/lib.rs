@@ -694,6 +694,18 @@ impl Event {
             _ => None,
         }
     }
+    /// Its caller was told there was no connection: a door's listing failed, or the node it asked died with it out.
+    #[must_use]
+    pub const fn found_no_connection(&self) -> bool {
+        matches!(
+            self,
+            Self::NotAnswered {
+                told: SendError::NeverRan(NeverRan::NoConnection),
+                ..
+            }
+        )
+    }
+
     /// What a caller hears of this call if it was a write (S-COMMIT-02).
     #[must_use]
     pub fn write_outcome(&self) -> Option<WriteOutcome> {
@@ -1506,6 +1518,12 @@ impl<M: MakesMachine> Sim<M> {
     /// From now on the bucket fails a door's listings, or it stops failing them.
     pub const fn fail_listings(&mut self, fail: bool) {
         self.options.listings_fail = fail;
+    }
+
+    /// A scenario has said a door's listings fail.
+    #[must_use]
+    pub const fn listings_fail(&self) -> bool {
+        self.options.listings_fail
     }
 
     /// Take one step exactly as written, a bare actor's name in it as the runtime holds that actor.
