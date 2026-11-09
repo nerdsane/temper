@@ -132,18 +132,21 @@ fn runtime_name(actor: &str) -> String {
 }
 
 /// What one life of a node has adopted of one app's grants.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct GrantsHere {
-    adopted: Mutex<Option<Arc<AdoptedGrants>>>,
-    needed: AtomicBool,
+    adopted: Arc<Mutex<Option<AdoptedGrants>>>,
+    needed: Arc<AtomicBool>,
 }
 
 impl HeldGrants for GrantsHere {
-    fn adopted(&self) -> Option<Arc<AdoptedGrants>> {
+    fn again(&self) -> Box<dyn HeldGrants> {
+        Box::new(self.clone())
+    }
+    fn adopted(&self) -> Option<AdoptedGrants> {
         self.adopted.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
     fn adopt(&self, grants: AdoptedGrants) {
-        *self.adopted.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(grants));
+        *self.adopted.lock().unwrap_or_else(PoisonError::into_inner) = Some(grants);
     }
     fn need(&self) {
         self.needed.store(true, Ordering::Relaxed);
@@ -2659,10 +2662,10 @@ impl<M: MakesMachine> Sim<M> {
             let app = actor.app();
             let mut bundle = bundle.clone();
             if bundle.reads_grants() {
-                let here: Arc<dyn HeldGrants> = Arc::new(GrantsHere::default());
+                let here = GrantsHere::default();
                 let control = format!("{}{CONTROL_ACTOR}", app.app_key_prefix());
-                followed.push(FollowedGrants::of(control, Arc::clone(&here)));
-                bundle = bundle.deciding_under(here);
+                followed.push(FollowedGrants::of(control, here.again()));
+                bundle = bundle.deciding_under(Box::new(here));
             }
             held.hold(&app, bundle);
         }
@@ -2676,6 +2679,9 @@ impl<M: MakesMachine> Sim<M> {
     }
     /// Each node's turn at following its apps' grants, by the same steps as a caller's.
     fn a_grants_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        if self.followed.is_empty() {
+            return Ok(());
+        }
         for (node, control, reply) in std::mem::take(&mut self.grant_replies) {
             let followed = self.followed.get(&node).into_iter().flatten();
             for one in followed.filter(|one| one.control() == control) {

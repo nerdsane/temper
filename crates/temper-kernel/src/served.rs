@@ -14,8 +14,8 @@
 //! holds of it, read through the IR's one decoder (S-EVOLVE-08), and a door has no bundle to answer from, so a request for an actor with no
 //! files goes to the actor, which claims it (S-CLUSTER-02).
 
+use alloc::boxed::Box;
 use alloc::string::String;
-use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -41,7 +41,7 @@ pub struct HeldBundle {
     /// The hashes of other bundles of this app whose modules are compiled on this node.
     also_compiled: Vec<String>,
     /// What this life of the node has adopted of the app's grants, if its program follows them.
-    grants: Option<Arc<dyn HeldGrants>>,
+    grants: Option<Box<dyn HeldGrants>>,
 }
 
 impl Scoped for HeldBundle {
@@ -86,7 +86,7 @@ impl HeldBundle {
 
     /// The moves of this app's actors on this node are decided under what this holds (S-POLICY-04).
     #[must_use]
-    pub fn deciding_under(mut self, grants: Arc<dyn HeldGrants>) -> Self {
+    pub fn deciding_under(mut self, grants: Box<dyn HeldGrants>) -> Self {
         self.grants = Some(grants);
         self
     }
@@ -156,7 +156,7 @@ pub struct ServedMachine {
     /// What this actor's start read of its log came to, if it is its app's control actor.
     control_read: Option<Result<ReadAnswer, StartFailure>>,
     /// What its node has adopted of its app's grants, if its program follows them.
-    grants: Option<Arc<dyn HeldGrants>>,
+    grants: Option<Box<dyn HeldGrants>>,
 }
 
 impl ServedMachine {
@@ -194,17 +194,24 @@ impl ServedMachine {
     /// Its moves, deciding under what its node has adopted of its app's grants by now, at this time (S-POLICY-04). Until it
     /// has adopted any they decide nothing: that fails, so nothing commits and a caller or a timer's retry comes again.
     fn moves_under_the_grants(&mut self, now_ms: u64) -> Result<&mut MoveMachine, MachineError> {
-        if let Some(grants) = self.grants.clone() {
-            let Some(adopted) = grants.adopted() else {
+        let adopted = self.grants.as_ref().map(|grants| {
+            let adopted = grants.adopted();
+            if adopted.is_none() {
                 grants.need();
-                return Err(MachineError(String::from(
-                    "this node has not yet heard what this app's control actor holds of its grants",
-                )));
-            };
-            let moves = self.moves()?;
-            moves.decides_under(adopted.authority_at(&Time(Int::from_i128(i128::from(now_ms)))));
-        }
-        self.moves()
+            }
+            adopted
+        });
+        let Some(adopted) = adopted else {
+            return self.moves();
+        };
+        let Some(adopted) = adopted else {
+            return Err(MachineError(String::from(
+                "this node has not yet heard what this app's control actor holds of its grants",
+            )));
+        };
+        let moves = self.moves()?;
+        moves.decides_under(adopted.authority_at(&Time(Int::from_i128(i128::from(now_ms)))));
+        Ok(moves)
     }
 
     fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {

@@ -9,8 +9,8 @@
 //!
 //! This asks on a period, which is thin: what `docs/NOT-WIRED.md` says should bring a change instead is the barrier.
 
+use alloc::boxed::Box;
 use alloc::string::String;
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt::Debug;
 
@@ -36,16 +36,25 @@ impl AdoptedGrants {
 }
 
 /// Where one life of a node keeps what it has adopted of one app's grants, which each machine of that app's actors on it
-/// reads before it decides. A node's program says how it is kept, since a core crate holds no lock.
+/// reads before it decides. A node's program says how it is kept, since a core crate holds no lock, and it reaches a
+/// machine only as what its node holds of that app, under that app's handle.
 pub trait HeldGrants: Debug + Send + Sync {
+    /// The same place, for another machine of that app on this life of the node.
+    fn again(&self) -> Box<dyn HeldGrants>;
     /// What this life has adopted, if it has adopted anything.
-    fn adopted(&self) -> Option<Arc<AdoptedGrants>>;
+    fn adopted(&self) -> Option<AdoptedGrants>;
     /// From now on what this life decides, it decides under this.
     fn adopt(&self, grants: AdoptedGrants);
     /// A machine here needs these, so this life follows them from now on.
     fn need(&self);
     /// Has a machine here needed these?
     fn needed(&self) -> bool;
+}
+
+impl Clone for Box<dyn HeldGrants> {
+    fn clone(&self) -> Self {
+        self.again()
+    }
 }
 
 /// Does this policy say anything by a grant? One that does not decides the same whatever the log holds.
@@ -58,13 +67,13 @@ pub fn reads_grants(policy: &Policy) -> bool {
 #[derive(Debug)]
 pub struct FollowedGrants {
     control: String,
-    held: Arc<dyn HeldGrants>,
+    held: Box<dyn HeldGrants>,
     next_ask_ms: u64,
 }
 
 impl FollowedGrants {
     /// A life of a node that follows the control actor under this name, into this, and has asked nothing yet.
-    pub fn of(control: String, held: Arc<dyn HeldGrants>) -> Self {
+    pub fn of(control: String, held: Box<dyn HeldGrants>) -> Self {
         Self {
             control,
             held,
@@ -93,7 +102,7 @@ impl FollowedGrants {
         let Some(ControlReply::Grants { position, grants }) = told else {
             return;
         };
-        let later = |held: Arc<AdoptedGrants>| held.position > position;
+        let later = |held: AdoptedGrants| held.position > position;
         if !self.held.adopted().is_some_and(later) {
             self.held.adopt(AdoptedGrants { position, grants });
         }
