@@ -9,7 +9,7 @@
 //!
 //! The records are what scenarios ask about, so a look over a few seeds can ask of one partition, one
 //! boot or one roll, where a sum over the seeds would let one held step anywhere stand for all of them.
-use super::{Event, FaultKind, IoId, Sim, Step, Window};
+use super::{Event, FaultKind, IoId, Sim, Step, Window, scenario_name};
 use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::MakesMachine;
 use temperd_dst::{Harm, ProbeBits};
@@ -837,7 +837,7 @@ impl<M: MakesMachine> Sim<M> {
     /// A machine went, with whatever it held. Called with its process still there to ask.
     pub(super) fn watch_loss(&mut self, node: u64, returns: bool) -> Vec<String> {
         let holding: Vec<String> = self.cluster.engine(node).map_or_else(Vec::new, |engine| {
-            engine.execution().actors().map(str::to_owned).collect()
+            engine.execution().actors().map(scenario_name).collect()
         });
         self.watch.losses.push(LossSeen {
             node,

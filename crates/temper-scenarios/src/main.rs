@@ -15,6 +15,8 @@ mod kernel_commit_core;
 mod kernel_confirmed_outcomes;
 #[path = "../../../scenarios/kernel/idempotent-retries/mod.rs"]
 mod kernel_idempotent_retries;
+#[path = "../../../scenarios/kernel/timers/mod.rs"]
+mod kernel_timers;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
@@ -58,6 +60,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_commit_core::SCENARIOS)
         .chain(kernel_confirmed_outcomes::SCENARIOS)
         .chain(kernel_idempotent_retries::SCENARIOS)
+        .chain(kernel_timers::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

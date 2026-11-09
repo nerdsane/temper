@@ -19,7 +19,10 @@
 //! row, so the seam's timer is never without its commit. Its intents and messages are only in the row, and
 //! whoever delivers them reads them there. A timer's fire is a move too: one row, under the identity and the
 //! key its arming stored, and that row says the arming is spent, so neither it nor any later row names that
-//! timer as next due. A machine is made with the app's transition table, and a host makes one through
+//! timer as next due. A delivery only wakes the machine: it fires only an arming the log holds live and only
+//! once commit time has reached its due time, in the transaction of the fire's own commit, so a repeat finds
+//! nothing to fire (S-WORK-02). A timer the host gave up on ends in one `GiveUp` commit, valid like a fire
+//! (S-WORK-03). A machine is made with the app's transition table, and a host makes one through
 //! [`MachineFrom`], which a [`MoveTable`] tells which table and bundle to serve.
 //!
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
@@ -30,7 +33,7 @@
 //! the machine from the host, and a refused kernel move takes no declared path, is charged no budget and keeps
 //! no count (S-WORK-09).
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -41,12 +44,12 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::IDEMPOTENCY_KEY;
+use temper_ir::limits::{IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
-use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, kernel_move_key, params_digest};
+use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::log::{
     LOG_PREFIX, Reader, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
     read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
@@ -97,8 +100,8 @@ pub struct MoveRequest {
     pub input: Vec<(String, Value)>,
     /// Who it runs as, from the credential the door verified.
     pub principal: Principal,
-    /// The caller's idempotency key, which the commit keeps (S-COMMIT-03). A timer's fire carries none: it
-    /// commits under the key its arming stored, and reads it there.
+    /// The caller's idempotency key, which the commit keeps (S-COMMIT-03). A timer's fire carries which arming it
+    /// is, and commits under the key that arming stored, which it reads there.
     pub key: String,
     /// The request's trace context as it came in, which the commit keeps.
     pub trace_context: Vec<u8>,
@@ -239,6 +242,9 @@ pub enum KernelCause {
     Move { position: u64 },
     /// A bookkeeping commit about this period.
     Period { period: u64 },
+    /// A `GiveUp` commit: the host gave up on the timer armed at this position of this actor's log, and this
+    /// consumes that arming (S-WORK-03).
+    GiveUp { arming: u64 },
 }
 
 /*@ } @*/
@@ -254,6 +260,10 @@ impl KernelCause {
                 out.push(b'p');
                 period.encode(out);
             }
+            Self::GiveUp { arming } => {
+                out.push(b'g');
+                arming.encode(out);
+            }
         }
     }
 
@@ -264,6 +274,9 @@ impl KernelCause {
             }),
             b'p' => Ok(Self::Period {
                 period: reader.number()?,
+            }),
+            b'g' => Ok(Self::GiveUp {
+                arming: reader.number()?,
             }),
             _ => Err(InputError::Malformed {
                 reading: "why the kernel made a commit",
@@ -929,6 +942,8 @@ struct LogSoFar {
     last_time: Option<Time>,
     /// The timers its commits left armed.
     timers: BTreeMap<Name, ArmedTimer>,
+    /// Every timer any of its commits has armed, live or not.
+    ever_armed: BTreeSet<Name>,
     /// The dedup index: each key's last commit (S-COMMIT-03).
     seen: BTreeMap<CommitKey, DedupEntry>,
     /// The position of the last commit that wrote each record, which an If-Match reads (S-READ-03).
@@ -1028,6 +1043,7 @@ impl LogSoFar {
                     };
                     let due = (*due).clone();
                     self.timers.insert((*timer).clone(), ArmedTimer { due, armed_at, key });
+                    self.ever_armed.insert((*timer).clone());
                 }
                 TimerChange::Cancel { timer } => {
                     self.timers.remove(*timer);
@@ -1049,6 +1065,13 @@ impl LogSoFar {
     /// seam's `now` can go back across a takeover or a clock step.
     fn commit_time(&self, clock_ms: u64) -> Time {
         commit_time_after(self.last_time.as_ref(), clock_ms)
+    }
+
+    /// G-LIVE: this timer's arming, if the log holds this very arming live. Not one it has fired, cancelled or
+    /// replaced since, which a late delivery still names.
+    fn live_arming(&self, timer: &Name, delivered: &MoveRequest) -> Option<&ArmedTimer> {
+        let armed = self.timers.get(timer)?;
+        (delivered.key == fire_key(armed.armed_at, timer)).then_some(armed)
     }
 
     /// When the actor's soonest timer is due.
@@ -1201,6 +1224,17 @@ impl CommitRecord {
 
 /*@ } @*/
 
+/// How many times the host tries a fire again before it gives up on it, as the seam counts them.
+fn fire_retries() -> u32 {
+    u32::try_from(TIMER_DELIVERY_RETRIES.value().0).unwrap_or(u32::MAX)
+}
+
+/// The key of the fire of this timer armed at this position: one position of this log and one timer, so no two
+/// armings share it and no retry works it out again.
+fn fire_key(armed_at: u64, timer: &Name) -> String {
+    format!("fire/{armed_at}/{}", timer.as_str())
+}
+
 /// What a machine runs its moves under: the bundle the app's pointer names, and the position of the
 /// app's control actor's log that named it (S-VERIFY-02).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1282,12 +1316,13 @@ impl MoveMachine {
     }
 
     /// The move a timer fires, which is its payload: the timer's declared action on the record that armed it,
-    /// as the identity stored when it was armed. Its key is the one its arming stored, read there.
+    /// as the identity stored when it was armed. What it carries says which arming it is (`fire_key`), and its
+    /// commit keeps the key that arming stored, read there.
     fn fire_of(
         &self,
         timer: &Name,
         input: &BTreeMap<Name, Value>,
-        armed_by: &MoveRequest,
+        (armed_at, armed_by): (u64, &MoveRequest),
     ) -> Result<MoveRequest, MachineError> {
         let Some(declared) = self.table.app().timer(timer) else {
             return Err(MachineError(format!("{} is not a declared timer", timer.as_str())));
@@ -1300,7 +1335,7 @@ impl MoveMachine {
                 .map(|(key, value)| (String::from(key.as_str()), value.clone()))
                 .collect(),
             principal: armed_by.principal.clone(),
-            key: String::new(),
+            key: fire_key(armed_at, timer),
             trace_context: armed_by.trace_context.clone(),
             platform_positions: Vec::new(),
         })
@@ -1389,15 +1424,14 @@ impl MoveMachine {
                 log.follow_timers(&changes, moved.follow_ons(), log.next_position, &keys)?;
                 for change in &changes {
                     match change {
-                        // A fire's retries are the fire's own unit's to set (S-WORK-02).
                         TimerChange::Set {
                             timer,
                             deadline_ms,
                             input,
                             ..
                         } => {
-                            let fires = self.fire_of(timer, input, request)?.to_bytes()?;
-                            txn.set_timer(timer.as_str(), *deadline_ms, &fires, 0)?;
+                            let fires = self.fire_of(timer, input, (log.next_position, request))?.to_bytes()?;
+                            txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
                         }
                         TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
                     }
@@ -1471,15 +1505,7 @@ impl MoveMachine {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let commit_time = log.commit_time(txn.now());
         let cause = CommitCause::Kernel(asked.cause);
-        let request = MoveRequest {
-            action: Name::parse(KERNEL_COMMIT_ACTION)?,
-            record: OpaqueId::new(String::new()),
-            input: Vec::new(),
-            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
-            key: String::new(),
-            trace_context: Vec::new(),
-            platform_positions: Vec::new(),
-        };
+        let request = kernel_request(Vec::new())?;
         let key = request.commit_key(cause);
         if let Some(entry) = log.answering(&key, &commit_time)? {
             return Ok(entry.receipt(Mark::Replayed));
@@ -1539,6 +1565,20 @@ pub(crate) fn append_platform_move(
 /// The id of the platform principal a kernel commit acts as.
 const PLATFORM: &str = "platform";
 
+/// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
+/// key is a digest of its cause, which the machine stores.
+fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
+    Ok(MoveRequest {
+        action: Name::parse(KERNEL_COMMIT_ACTION)?,
+        record: OpaqueId::new(String::new()),
+        input: Vec::new(),
+        principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+        key: String::new(),
+        trace_context,
+        platform_positions: Vec::new(),
+    })
+}
+
 impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
@@ -1562,12 +1602,47 @@ impl ActorMachine for MoveMachine {
         }
     }
 
-    /// A timer's payload is the move it fires, and the row that move commits spends the timer's arming.
+    /// A timer's payload is the move it fires, and the row that move commits spends the timer's arming. It
+    /// fires only under G-LIVE and G-DUE, read here in the transaction of its own commit, so it may come any
+    /// number of times and each arming fires once (S-WORK-02). A timer the log never armed has no arming to
+    /// check, which no commit can leave set: only a fixture that hands a move through the seam does that.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         let request = MoveRequest::from_bytes(&timer.payload)?;
         let fired = Name::parse(&timer.name)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
+        if log.ever_armed.contains(&fired) {
+            let Some(armed) = log.live_arming(&fired, &request) else {
+                return Ok(());
+            };
+            // Commit time is what the due check reads, and this clock may have stepped back since the host
+            // read it, so the row goes back to its due time and nothing fires yet.
+            if log.commit_time(txn.now()) < armed.due {
+                let deadline_ms = seam_ms(&armed.due)
+                    .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
+                return txn.set_timer(&timer.name, deadline_ms, &timer.payload, fire_retries());
+            }
+        }
         self.commit_move(log, &request, Cause::TimerFire, Some(&fired), txn)?;
         Ok(())
+    }
+
+    /// The host has spent this timer's retries (S-WORK-03): one `GiveUp` commit, with its own key, valid like a
+    /// fire, that consumes the arming and moves the actor's next due time. A repeat finds the arming gone.
+    fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
+        let delivered = MoveRequest::from_bytes(&timer.payload)?;
+        let given_up = Name::parse(&timer.name)?;
+        let mut log = LogSoFar::read(self.table.app(), txn)?;
+        let Some(arming) = log.live_arming(&given_up, &delivered).map(|armed| armed.armed_at) else {
+            return Ok(true);
+        };
+        log.spend_arming(Some(&given_up));
+        let key = give_up_key(arming, &given_up);
+        let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
+        stored.fired = Some(given_up);
+        stored.caused_by = Some(arming);
+        let request = kernel_request(delivered.trace_context)?;
+        let cause = CommitCause::Kernel(KernelCause::GiveUp { arming });
+        Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
+        Ok(true)
     }
 }

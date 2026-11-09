@@ -5,4 +5,8 @@
 # covers = ["C-17"]
 # route = "structure"
 set -euo pipefail
+# At opt-level 3, in a build directory of its own: a seed costs an eighth less, and the workspace's build stays
+# at opt-level 1, since every plant rebuilds it. Debug assertions and overflow checks stay on, and a seed's
+# trace is the same at either.
+export CARGO_PROFILE_DEV_OPT_LEVEL=3 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/dst"
 cargo run -q --locked -p temper-v2 -- dst all --seeds "$(cat checks/dst-seeds)" --twice

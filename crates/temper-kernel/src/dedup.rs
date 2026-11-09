@@ -17,7 +17,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::integers::add;
 
 use crate::MachineError;
-use crate::commit::{CommitKey, CommitRecord, KernelMove, MoveReply, RefusedFor};
+use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, RefusedFor};
 use crate::log::{LOG_PREFIX, put_bytes, put_count, put_text, write_value};
 
 /// Every row of the dedup index starts with this: its rows are the log's, each holding its commit's entry.
@@ -128,4 +128,12 @@ pub fn follow_on_key(sender: &str, parent: &CommitKey, position: u64, step: u64)
 /// The key of a move the kernel makes on its own: a fixed-size digest of its cause.
 pub(crate) fn kernel_move_key(asked: &KernelMove) -> CommitKey {
     CommitKey::Kernel(sha256(&asked.to_bytes()).0.to_vec())
+}
+
+/// The key of a give-up: a fixed-size digest of its cause and its timer, since one commit may arm several.
+pub(crate) fn give_up_key(arming: u64, timer: &Name) -> CommitKey {
+    let cause = KernelCause::GiveUp { arming };
+    let mut fed = KernelMove { cause }.to_bytes();
+    put_text(timer.as_str(), &mut fed);
+    CommitKey::Kernel(sha256(&fed).0.to_vec())
 }

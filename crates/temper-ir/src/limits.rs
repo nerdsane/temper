@@ -458,3 +458,11 @@ pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
     Milliseconds(2_592_000_000),
     Reason::Spec("S-LOG-10: the one 30-day history window, which dedup shares"),
 );
+
+/// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's
+/// backoff, 2 s doubling to 2 minutes, that is about six minutes of failing.
+pub const TIMER_DELIVERY_RETRIES: Limit<Count> = Limit::new(
+    "retries of a timer's delivery",
+    Count(8),
+    Reason::Spec("S-WORK-03: a passing fault ends in a later fire, and only an actor that can't run gives up"),
+);
