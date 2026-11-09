@@ -31,3 +31,17 @@ Each is the shortest run, one thread, at the size named. The README says what ea
 | `preview` | `a_preview_commits_nothing` | 2 | 14 |
 
 12 rules taken out, 0 not as required.
+
+## Walked against the code
+
+`models/stream-tie` walked this model's history steps against the real record actor, control actor and node's grants, built from commit `28f1cb083` (main at `8128f4457` merged in) on `workspace-temper-v2-4`, 9 November 2026. `stream-tie walk a_page_stops_at_its_decision each_page_is_decided_again` printed:
+
+```
+stream-tie: 300 walks at each of 3 sizes, 36000 steps, 3000 moves written and 3000 landed, 1482 pages that held a move (991 after a cursor), 2727 pages refused (681 with a cursor, 2682 after the answer), 2736 empty pages, 192 of a record not there, 647 read with a write on its way, 600 grants taken and 3167 takes refused, the model and the machine at one on each
+stream-tie: without a_page_stops_at_its_decision: pages seed 4: the model's page holds the move at Some((0, 0)), and the machine said Absent { .. }
+stream-tie: without each_page_is_decided_again: pages seed 2: the model's page holds the move at Some((0, 2)), and the machine said Refused { .. }
+```
+
+So the model and the code agreed on every step walked, and nothing here is a fault of either. Taken out of the model, `an_item_is_decided_at_delivery` parts the walks too, since a page goes through the same door (`pages seed 2: the model's page holds the move at Some((0, 2)), and the machine said Refused`), and `a_change_waits_for_what_delivers` doesn't (`the walks found the model and the machine at one`), since the barrier that answers a change isn't on `main`. Neither is named in `walks.txt`: the first stands for a stream's delivery and the second for the barrier, and neither is on `main`.
+
+One thing the walk found of the code, which is no fault: `AuthorizedRead::as_left_by`'s cut at the decision's position is never what stops a page. A page and its decision are read from one transaction, so no commit it lists is past where its decision was made, and with that cut taken out the walks still agree. `models/stream-tie/README.md` has that try and the others.

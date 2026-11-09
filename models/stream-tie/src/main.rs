@@ -30,9 +30,9 @@ use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::history::{HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::CallEnded;
-use temper_kernel::scope::mint_running;
-use temper_kernel::served::{HeldBundle, ServedMachine};
-use temper_kernel::{ActorMachine, MachineError, Row, Txn};
+use temper_kernel::scope::{RunningScope, mint_running};
+use temper_kernel::served::{HeldBundle, NodeBundles, ServedMachine};
+use temper_kernel::{ActorMachine, MachineError, NodeRow, OnNode, Row, Txn};
 use temper_policy::CedarDoors;
 
 const WALKS: u64 = 300;
@@ -57,11 +57,24 @@ const READER: &str = "reader";
 /// The app's owner, who gives and takes the grant.
 const OWNER: &str = "owner";
 
-/// The transaction, at the seam: the rows a holder has, at the epoch it holds. It's what the runtime gives a handler, in memory.
-#[derive(Clone, Default, PartialEq)]
+/// The transaction, at the seam: the rows a holder has, at the epoch it holds, and the scope its name mints. It's what the
+/// runtime gives a handler, in memory.
+#[derive(Clone)]
 struct Rows {
     rows: BTreeMap<Vec<u8>, Vec<u8>>,
     epoch: u64,
+    running: Option<RunningScope>,
+}
+
+/// One bundle for good, so no actor here follows a pointer, and the node's rows hold nothing this walks.
+impl OnNode for Rows {
+    fn running(&self) -> Option<&RunningScope> {
+        self.running.as_ref()
+    }
+    fn on_node(&self, _row: NodeRow) -> Option<Vec<u8>> {
+        None
+    }
+    fn tell_node(&mut self, _row: NodeRow, _value: &[u8]) {}
 }
 
 impl Txn for Rows {
@@ -96,6 +109,14 @@ impl Txn for Rows {
 }
 
 impl Rows {
+    fn of(actor: &str) -> Self {
+        Self { rows: BTreeMap::new(), epoch: 1, running: mint_running(&runtime_name(actor)).ok() }
+    }
+
+    fn same_rows(&self, other: &Self) -> bool {
+        self.rows == other.rows
+    }
+
     fn commits(&self) -> usize {
         self.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()
     }
@@ -231,20 +252,35 @@ fn holds_the_grant(gives: &Grantable, holder: &OpaqueId) -> bool {
 }
 
 /// A machine as a host makes one and starts it (`temper_host`'s `activate`): in the scope its name mints, told what its node holds
-/// of its app, handed the node's doors, and started on what its restore holds.
-fn started(actor: &str, held: &HeldBundle, rows: &Rows) -> Result<ServedMachine, MachineError> {
-    let named = runtime_name(actor);
+/// of its app, handed the node's doors, and started on what its restore holds. One bundle for good has no pointer to follow.
+fn started(given: &NodeBundles, rows: &Rows) -> Result<ServedMachine, MachineError> {
+    let Some(RunningScope::Actor(actor)) = &rows.running else {
+        return Err(MachineError("an actor's name is no actor's".into()));
+    };
+    let running = RunningScope::Actor(actor.clone());
     let mut machine = ServedMachine::default();
-    machine.runs_in(mint_running(&named))?;
-    machine.serves(Some(held));
-    let running = mint_running(&named).map_err(|why| MachineError(format!("{why:?}")))?;
+    machine.runs_in(Ok(running.clone()))?;
+    machine.serves(given, actor);
+    if !machine.can_serve(&mut rows.clone()) {
+        return Err(MachineError("the machine waits for a pointer, and no node row holds one".into()));
+    }
     machine.answers_through(&CedarDoors, &running);
     machine.recovered(Some(&running), &mut rows.clone()).map_err(|why| MachineError(format!("{why:?}")))?;
     Ok(machine)
 }
 
+/// What a handler of this machine answers, as a host asks it: what it answers from its node as well as its log first.
+fn answer(machine: &mut ServedMachine, given: &NodeBundles, request: &[u8], txn: &mut Rows) -> Result<Vec<u8>, MachineError> {
+    match machine.handle_on_node(request, given, txn) {
+        Some(replied) => replied,
+        None => machine.handle(request, txn),
+    }
+}
+
 /// The real record actor and control actor on one node, and the node's following of the app's grants.
 struct Real {
+    /// What the node was started with: the app's one bundle, deciding under the grants it follows.
+    given: NodeBundles,
     order: ServedMachine,
     /// What has landed of the order's actor, durable: what a page that leaves now was read from.
     landed: Rows,
@@ -267,12 +303,18 @@ impl Real {
         let held = GrantsHere::default();
         let serving = Serving { bundle: format!("{:064x}", 1), control_position: 0 };
         let bundle = HeldBundle::of(app(), serving).deciding_under(Box::new(held.clone()));
-        let control_rows = Rows { rows: BTreeMap::new(), epoch: 1 };
-        let control = started(CONTROL_ACTOR, &bundle, &control_rows).map_err(failed)?;
-        let rows = Rows { rows: BTreeMap::new(), epoch: 1 };
-        let order = started(THE_ORDER, &bundle, &rows).map_err(failed)?;
+        let control_rows = Rows::of(CONTROL_ACTOR);
+        let Some(RunningScope::Actor(actor)) = &control_rows.running else {
+            return Err("the control actor's name is no actor's".into());
+        };
+        let mut given = NodeBundles::default();
+        given.hold(&actor.app(), bundle);
+        let control = started(&given, &control_rows).map_err(failed)?;
+        let rows = Rows::of(THE_ORDER);
+        let order = started(&given, &rows).map_err(failed)?;
         let followed = FollowedGrants::of(runtime_name(CONTROL_ACTOR), held.again());
         let mut real = Self {
+            given,
             order,
             landed: rows.clone(),
             holder: rows,
@@ -305,8 +347,8 @@ impl Real {
     /// Asks the control actor as a handler would, and lands what it wrote: the model's control steps are each one commit.
     fn ask_control(&mut self, request: &ControlRequest) -> Result<(ControlReply, bool), MachineError> {
         let mut after = self.control_rows.clone();
-        let reply = ControlReply::from_bytes(&self.control.handle(&request.to_bytes()?, &mut after)?)?;
-        let wrote = after != self.control_rows;
+        let reply = ControlReply::from_bytes(&answer(&mut self.control, &self.given, &request.to_bytes()?, &mut after)?)?;
+        let wrote = !after.same_rows(&self.control_rows);
         self.control_rows = after;
         Ok((reply, wrote))
     }
@@ -315,7 +357,7 @@ impl Real {
     fn adopt(&mut self) -> Result<(), MachineError> {
         let asked = self.followed.ask().ok_or_else(|| MachineError("no ask of the grants".into()))?;
         let mut seen = self.control_rows.clone();
-        let reply = self.control.handle(&asked, &mut seen)?;
+        let reply = answer(&mut self.control, &self.given, &asked, &mut seen)?;
         self.followed.heard(Some(&reply));
         Ok(())
     }
@@ -332,7 +374,7 @@ impl Real {
             platform_positions: vec![],
         };
         let mut after = self.holder.clone();
-        let reply = MoveReply::from_bytes(&self.order.handle(&request.to_bytes()?, &mut after)?)?;
+        let reply = MoveReply::from_bytes(&answer(&mut self.order, &self.given, &request.to_bytes()?, &mut after)?)?;
         let changed = after.rows.iter().filter(|(key, value)| self.holder.rows.get(*key) != Some(*value));
         let set: Vec<(Vec<u8>, Vec<u8>)> = changed.map(|(key, value)| (key.clone(), value.clone())).collect();
         if !set.is_empty() {
@@ -361,8 +403,8 @@ impl Real {
             most: 1,
         };
         let mut seen = self.landed.clone();
-        let reply = self.order.handle(&request.to_bytes()?, &mut seen)?;
-        if seen != self.landed {
+        let reply = answer(&mut self.order, &self.given, &request.to_bytes()?, &mut seen)?;
+        if !seen.same_rows(&self.landed) {
             return Err(MachineError("a page wrote a row".into()));
         }
         Ok(history_outcome(&runtime_name(THE_ORDER), CallEnded::Replied(&reply)))
