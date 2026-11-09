@@ -3,7 +3,6 @@
 #![forbid(unsafe_code)]
 
 pub mod node;
-pub mod node_task;
 pub mod scope;
 
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
@@ -13,6 +12,8 @@ use temperd_ownership::Now;
 use temper_kernel::scope::{InputError, RunningScope};
 
 use crate::scope::{name_under, running_scope};
+
+pub mod node_task;
 
 /// A machine as the runtime sees it, made by what `M` says.
 pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);
