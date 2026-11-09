@@ -47,9 +47,11 @@ const TOOLCHAIN_CRATES: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test
 /// closed, and one closes only at Sesh's word. A close adds that crate's row here, and a plant
 /// against it. A row only tightens, and raising one needs Sesh's approval, as for B-09's above.
 const LINE_BUDGETS: [(&str, u64); 0] = [];
-/// B-13's first number for the lines of the kernel crates and the pinned runtime together: they stay
-/// below v1's non-test lines.
-const TOTAL_LINES_BELOW: u64 = 185_617;
+/// B-13's number for the lines of the kernel crates and the pinned runtime together. It began as v1's non-test lines,
+/// 185,617. Every newline counts, and that holds about 42,000 lines of Verus proof in comments, which v1 had no form of.
+/// Sesh raised it (decision 101: "yes (recommneded) to all decisions") to what main and `temper-serve` needed on
+/// 9 November, 188,397, and about 5% over. The whole of temperd's latest gets its own raise.
+const TOTAL_LINES_BELOW: u64 = 197_800;
 /// B-13's first number for the outside packages: they stay below upstream's.
 const OUTSIDE_PACKAGES_BELOW: usize = 664;
 /// B-13's list of the outside packages, one `name version source` a line, with no source for one from
