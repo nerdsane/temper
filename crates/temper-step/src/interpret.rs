@@ -1137,6 +1137,7 @@ pub fn evaluate<S: ValueSide>(
                 made.insert(entry.0.clone(), meant);
                 /*@ proof { assert(fields@[it.index@ as int] == *entry); } @*/
             }
+            /*@ proof { assert(fields_mean::<S>(answers, fields@, *frame, below.levels()) == Some(made@)); } @*/
             side.make_record(made)
         }
         Expr::With { of, field, value } => {
@@ -1370,6 +1371,7 @@ pub(crate) fn fields_of<S: ValueSide>(
         made.insert(entry.0.clone(), meant);
         /*@ proof { assert(fields@[it.index@ as int] == *entry); } @*/
     }
+    /*@ proof { assert(fields_mean::<S>(answers, fields@, *frame, below.levels()) == Some(made@)); } @*/
     Ok(made)
 }
 
