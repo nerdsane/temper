@@ -105,8 +105,11 @@ pub fn log_of(
     held_log(sim, run, seed, &actor(record, id), &wake(record, id))
 }
 
-/// What one commit is, for a failure to say.
-pub fn shown(log: &[CommitRecord]) -> Vec<(u64, String, Vec<(String, String)>, Option<RefusedFor>)> {
+/// What one commit is, for a failure to say: its position, its action, what it wrote and why it was refused.
+pub type Shown = (u64, String, Vec<(String, String)>, Option<RefusedFor>);
+
+/// What each commit of a log is, for a failure to say.
+pub fn shown(log: &[CommitRecord]) -> Vec<Shown> {
     log.iter()
         .map(|commit| {
             let wrote = commit
