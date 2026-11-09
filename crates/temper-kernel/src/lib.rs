@@ -103,7 +103,8 @@ pub trait ActorMachine {
     /// The rest of this holder's start path, once its first snapshot is stored and its ownership rechecked
     /// (S-CLUSTER-03): it loads what the actor serves under and reads through the read door callers use, and keeps
     /// what that read came to for [`Self::read_at_start`]. `Err` means there is nothing to serve with, and that
-    /// stays in this actor, typed (S-TENANT-05).
+    /// stays in this actor, typed (S-TENANT-05). A machine that wraps another hands this, [`Self::read_at_start`] and
+    /// [`Self::told_on_nothing`] on to it, or its actors never load a bundle and every door claims.
     fn recovered(&mut self, _running: Option<&RunningScope>, _txn: &mut impl Txn) -> Result<(), StartFailure> {
         Ok(())
     }
