@@ -38,6 +38,14 @@ RESERVED = {"true", "false", "forall", "exists", "var", "is", "purify", "witness
             "!", "as", "let", "match", "par", "lambda", "BINARY", "DECIMAL", "HEXADECIMAL", "NUMERAL", "STRING"}
 BUILTIN_SORTS = {"Bool", "Int", "Array", "Real", "String", "RegLan", "BitVec", "FloatingPoint", "Float16",
                  "Float32", "Float64", "Float128", "RoundingMode", "Seq", "Set", "UnitTuple", "Relation", "Table"}
+SOLVERS_FAMILIES = ("is-", "bv", "bag.", "ff.", "fp.", "int.", "nullable.", "re.", "real.", "rel.", "sep.", "seq.",
+                    "set.", "str.", "table.", "tuple.")
+SOLVERS_FUNCTIONS = {"/", "/_total", "^", "abs", "arccos", "arccot", "arccsc", "arcsec", "arcsin", "arctan", "bag",
+                     "concat", "cos", "cot", "csc", "div", "div_total", "eqrange", "exp", "fp", "is_int", "mod",
+                     "mod_total", "piand", "pto", "root-obj", "sec", "sep", "sin", "sqrt", "tan", "to_int", "to_real",
+                     "tuple", "sbv_to_int", "ubv_to_int", "wand", "RNA", "RNE", "RTN", "RTP", "RTZ",
+                     "roundNearestTiesToAway", "roundNearestTiesToEven", "roundTowardNegative",
+                     "roundTowardPositive", "roundTowardZero"}
 PLAIN_TEXT = re.compile(r"[ -~\n\t]*\Z")
 PLAIN_WORD = re.compile(r"(-?(0|[1-9][0-9]*)|(?!-?[0-9])[A-Za-z0-9~!@$%^&*_\-+=<>.?/]+)\Z")
 RULE_WORD = re.compile(r"[-_]")
@@ -117,6 +125,11 @@ def is_reserved(word):
     # `+5` is a number to the Rust's `parse`, and so is reserved there, though no term reads it as one.
     return (word.startswith(("@", ".")) or word in RESERVED or word in OPS or is_number(word)
             or (word.startswith("+") and is_number(word[1:])))
+
+
+def is_solvers_function(word):
+    """What `is_solvers_function` in `text.rs` says: what no constructor or selector can be named."""
+    return word.startswith(SOLVERS_FAMILIES) or word in SOLVERS_FUNCTIONS
 
 
 def refuse_words_a_solver_reads_otherwise(commands):
@@ -217,6 +230,11 @@ class Reader:
             raise Refuse("ReservedName")
         self.refuse_reserved(name)
 
+    def refuse_datatype_name(self, name):
+        if is_solvers_function(name):
+            raise Refuse("ReservedName")
+        self.refuse_reserved(name)
+
     def function(self, name, params, result):
         self.refuse_reserved(name)
         entry = (name, [self.sort(p) for p in params], self.sort(result))
@@ -240,12 +258,12 @@ class Reader:
         for ctor in ctors:
             if not (isinstance(ctor, list) and ctor and isinstance(ctor[0], str)):
                 raise Refuse("Malformed")
-            self.refuse_reserved(ctor[0])
+            self.refuse_datatype_name(ctor[0])
             fields = []
             for i, field in enumerate(ctor[1:]):
                 if not (isinstance(field, list) and len(field) == 2 and isinstance(field[0], str)):
                     raise Refuse("Malformed")
-                self.refuse_reserved(field[0])
+                self.refuse_datatype_name(field[0])
                 self.declare(field[0], ("selector", name, ctor[0], i))
                 fields.append(self.sort(field[1]))
             self.declare(ctor[0], ("constructor", name, ctor[0]))

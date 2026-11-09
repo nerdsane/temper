@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # All state the kernel keeps for a tenant or an app is keyed by a scope type and reached through a handle
 # only the kernel mints: a kernel crate keeps no static or shared value keyed by less than its full scope,
-# the scope types carry what they must, and nothing but the one door makes a handle, from the name the
-# runtime holds the actor under. It reads every kernel crate's source, and compiles and runs small programs
-# against the real temper-kernel.
+# the scope types carry what they must, nothing but the one door makes a handle, from the name the runtime
+# holds the actor under, and the host mints one for each move, with every read and write through it. It reads
+# every kernel crate's source, and compiles and runs small programs against the real temper-kernel.
 # covers = ["S-TENANT-01"]
 # route = "structure"
 set -euo pipefail
@@ -43,10 +43,23 @@ exit 0
 //! and nothing else reads its entries, and key text keeps its one form and comes only from a handle. The
 //! door is named only by its import and its one call, which is the whole of the host's `running_scope`, on
 //! the runtime's `Ctx`, that file is one the compiler reads, and only the host's two bucket prefixes hand the
-//! runtime's path builders a name, each from a handle. In a crate that holds the runtime, no literal, string
-//! or char, holds a `/`, which is how a path is spelled. Outside the kernel's scope file, no literal in a
-//! kernel crate writes an id as a key does, with `:032x}`, since the door would mint whatever scope that text
-//! named, and nothing calls `.bits()`, which is how a key would drop part of its scope.
+//! runtime's path builders a name, each from a handle. In a crate that holds the runtime or touches files, no
+//! literal, string or char, holds a `/`, which is how a path is spelled. Outside the kernel's scope file, no
+//! literal in a kernel crate writes an id as a key does, with `:032x}`, since the door would mint whatever scope
+//! that text named, and nothing calls `.bits()`, which is how a key would drop part of its scope.
+//!
+//! The door is on the real path (SPEC, and the model's `mint_scope_handle`). The host's transaction is made
+//! only with the handle minted for its move, from the name the runtime holds the actor under, and a machine
+//! reaches state only through `Txn`. Every state op starts at the handle and a send's bare name stays under it.
+//! A handler's `ctx` goes nowhere else, nothing else in a kernel crate names `Ctx` or is an `Actor`, and an
+//! activation stops at a name the door refused, so such an actor serves nothing. The cluster's own log is the one
+//! exception: it holds no tenant's or app's state (S-LOG-11), and its name is one the door refuses. No kernel code
+//! outside the two scope files builds a scope from values, which is the Rust form of the model's
+//! `scope_handle_from_the_request`.
+//!
+//! A key's id comes from a handle too. It holds its scope's prefix privately, every way of making one but the
+//! read-back takes a handle and writes the prefix from it, and the read-back is `pub(crate)`, named only by the
+//! destroyed-key list and a commit's record, each of which the kernel wrote. No trait makes one from a value.
 //!
 //! By compiling against the real crate: a value can't become a handle, a handle can't be re-pointed and
 //! reaches no sibling or narrower scope, and a `ScopedMap` can't be walked or reached with anything but its
@@ -59,17 +72,18 @@ exit 0
 //! What this can't see, which S-TENANT-07's run with two tenants has to catch:
 //! - A map or a struct holding one that a long-lived task owns outright, in a local variable and behind no
 //!   holder, and so reaches over a channel.
-//! - A map that reaches a holder by more than one `let` or through a parameter, or sits behind a trait
-//!   object or a generic parameter. A channel's end is the same: `let (tx, rx) = mpsc::channel();` writes no
-//!   type, so `Arc::new(tx)` is not seen, and `Arc<mpsc::Sender<String>>` is.
+//! - A map that reaches a holder by more than one `let` or through a parameter, or sits behind a generic
+//!   parameter. A trait object behind a holder is refused, since nothing can read what it holds. A channel's
+//!   end is the same: `let (tx, rx) = mpsc::channel();` writes no type, so `Arc::new(tx)` is not seen, and
+//!   `Arc<mpsc::Sender<String>>` is.
 //! - A map that reaches a holder through a method's return, a fn outside the kernel's crates, or a fn under
 //!   a `use .. as ..`: `Arc::new(load_catalog())` is seen, and `Arc::new(store.load_catalog())` and
 //!   `Arc::new(Store::load_catalog())` are not, since a method's name says nothing without its receiver's type.
-//! - Whether a type's `impl Scoped` names the right scope.
-//! - A bare name given to `Txn::send`.
-//! - Key text written from a bare name with no path in a literal, or in a crate that hands it to the host:
-//!   `format!("apps/{app_name}/blobs/{blob}")` in the host is seen, and the same `format!` in another crate,
-//!   with its result passed down, is not. Nor is an id written at key width some other way, as `:0>32x}`, or
+//! - Whether a type's `impl Scoped` names the right scope. A value under a scope that holds a map keyed by
+//!   bare text is seen, and one keyed by a `Name` is not, since a vault's handle is one too.
+//! - Key text written from a bare name with no path in a literal, or in a crate that hands it to the host or
+//!   `temper-io`: `format!("apps/{app_name}/blobs/{blob}")` in either is seen, and the same `format!` in another
+//!   crate, with its result passed down, is not. Nor is an id written at key width some other way, as `:0>32x}`, or
 //!   through its `Debug`, as `format!("bundle-{:?}-{name}", scope.app())`, or a `/` that comes from a number,
 //!   as `char::from(47)`.
 //! - A fixed key with no `/` in it: `pub const CATALOG_KEY: &str = "catalog.json";` is one bucket object for
@@ -82,12 +96,10 @@ exit 0
 //!   own counters are legitimate, and the type can't say which one it is. S-TENANT-07's run has to show no
 //!   count of one tenant's reaches another.
 //!
-//! What this doesn't hold yet, so `promises/held.txt` keeps the row from counting: that the door is on a real
-//! path. `running_scope` has no caller, `Hosted` and `HandlerTxn` reach all state through `ctx` and never mint
-//! a handle, an actor named outside the minted form is served, and a machine built on `Txn` never needs a
-//! handle. This check requires only that the door's call exists. SPEC and the model's `mint_scope_handle` have
-//! the host mint one for each move, with every read and write through it, and the simulator's scenarios run
-//! `Hosted` on bare names, so this waits for the machine, and then this check must require that call.
+//! - A key's id named by a commit record built by hand. `CommitRecord` is plain data read from rows, so one built
+//!   in code can name any id, and a `Journaled` made from it can reach `KeyTable`. It is the same for any record
+//!   a commit holds: what is in an actor's log is held by S-LOG-04 and S-COMMIT-01.
+//! - That the simulator's one app is a run's only one. Two tenants in one run is S-TENANT-07's to bring.
 
 #[allow(dead_code)]
 #[path = "ROOT/tools/temper-v2/src/structure/reading.rs"]
@@ -107,11 +119,13 @@ const IR_FILE: &str = "crates/temper-ir/src/scope.rs";
 const KERNEL_FILE: &str = "crates/temper-kernel/src/scope.rs";
 const HOST_FILE: &str = "crates/temper-host/src/scope.rs";
 const HOST_LIB: &str = "crates/temper-host/src/lib.rs";
+const KEYS_FILE: &str = "crates/temper-kernel/src/keys.rs";
 
 const HANDLE: &str = "ScopeHandle";
 const RUNNING: &str = "RunningScope";
 const MAP: &str = "ScopedMap";
 const DOOR: &str = "mint_running";
+const RUNNING_CALL: &str = "running_scope";
 const RUNTIME_HOLDER: &str = "Activation";
 const SCOPES: [&str; 3] = ["TenantScope", "AppScope", "ActorScope"];
 
@@ -146,6 +160,8 @@ const PLAIN: [&str; 4] = ["Duration", "Option", "PhantomData", "Result"];
 const KEYED_KINDS: [&str; 10] = ["Cache", "Deque", "Heap", "Lru", "Map", "Queue", "Receiver", "Sender", "Set", "Slab"];
 /// How the name of a list ends. A list behind a holder is a queue by another name.
 const LIST_KINDS: [&str; 2] = ["List", "Vec"];
+/// How the name of a collection ends when what it is keyed by can be a bare name.
+const LOOKUP_KINDS: [&str; 4] = ["Cache", "Lru", "Map", "Set"];
 
 /// Which fields keep which scope.
 const SCOPE_FIELDS: [(&str, &str); 3] = [
@@ -245,8 +261,61 @@ const HOST_CTX_TYPE: &str = "Ctx";
 const HOST_RUNNING: &str =
     "pub fn running_scope ( ctx : & Ctx ) - > Result < RunningScope , InputError > { mint_running ( ctx . actor ( ) ) }";
 const HOST_CTX: &str = "use temperd_execution :: actor :: Ctx ;";
-/// What makes the compiler read the host's scope file. Nothing calls `running_scope` yet, so nothing else would.
+/// What makes the compiler read the host's scope file.
 const HOST_MOD: &str = "pub mod scope ;";
+/// What a bare name a machine writes is sent under: its own app, or for a platform log its own tenant.
+const HOST_NAME_UNDER: &str = concat!(
+    r#"pub ( crate ) fn name_under ( scope : & RunningScope , to : & str ) - > String { match scope { "#,
+    r#"RunningScope :: Actor ( actor ) = > format ! ( "{}{to}" , actor . app ( ) . app_key_prefix ( ) ) , "#,
+    r#"RunningScope :: PlatformLog ( tenant ) = > format ! ( "{}{to}" , tenant . tenant_key_prefix ( ) ) , } }"#,
+);
+/// The host's own uses of `Ctx`, from here on: its import, and `running_scope`'s parameter.
+const HOST_FILE_CTX_NAMED: usize = 2;
+/// The one move's transaction: what it holds, where it is made, and what stands before the actor's state.
+const TXN: &str = "HandlerTxn";
+const TXN_FIELDS: &str = "< > { ctx : & mut Ctx , scope : Result < RunningScope , InputError > , now_ms : u64 , }";
+const TXN_HEADER: &str = "< > HandlerTxn < >";
+const TXN_FNS: [(&str, &str); 2] = [
+    (
+        "new",
+        "let now_ms = Now :: sample ( ) . wall_ms ; let scope = running_scope ( ctx ) ; Self { ctx , scope , now_ms }",
+    ),
+    (
+        "handle",
+        "match & self . scope { Err ( why ) if self . ctx . actor ( ) ! = CLUSTER_LOG = > Err ( MachineError :: from ( * why ) ) , _ = > Ok ( ( ) ) , }",
+    ),
+];
+const SEAM_HEADER: &str = "Txn for HandlerTxn < >";
+/// What in the seam is no read or write of the actor's state, and the send, which goes through the handle by name.
+const SEAM_APART: [(&str, &str); 3] = [
+    ("now", "self . now_ms"),
+    ("epoch", "self . ctx . epoch ( )"),
+    (
+        "send",
+        "if let Ok ( scope ) = & self . scope { self . ctx . send ( name_under ( scope , to ) , id , body ) ; }",
+    ),
+];
+/// How every other op of the seam starts.
+const THROUGH_THE_HANDLE: &str = "self . handle ( ) ? ;";
+/// An activation tells its machine the handle of its transaction, and goes no further on a name the door
+/// refused, whatever its machine does with `start`.
+const ACTIVATE_STARTS: &str = "let mut machine = M :: machine ( ) ; let mut txn = HandlerTxn :: new ( ctx ) ; \
+     machine . runs_in ( txn . scope . clone ( ) ) ; txn . handle ( ) . map_err ( | e | e . 0 ) ? ;";
+const HOST_ACTOR: &str = "< M : temper_kernel :: MakesMachine > Actor for Hosted < M >";
+const HOST_RUNTIME_IMPORT: &str = "use temperd_execution :: actor :: { Actor , Ctx , Timer } ;";
+const CTX_PARAMETER: [&str; 5] = ["ctx", ":", "&", "mut", "Ctx"];
+const CTX_TO_TXN: [&str; 6] = [TXN, "::", "new", "(", "ctx", ")"];
+/// A key's id: what it holds, what it derives, and its one read-back from text.
+const KEY_TYPE: &str = "KeyId";
+const KEY_FIELDS: &str = "{ scope : String , kind : KeyKind , }";
+const KEY_DERIVES: &str = "derive ( Clone , Debug , PartialEq , Eq )";
+const KEY_READ_BACK: &str = "parse";
+const KEY_READ_BACK_HEAD: &str = "pub ( crate ) fn parse ( text : & str ) - > Result < Self , InputError > {";
+/// Who reads an id back, each from what the kernel wrote: the destroyed-key list, and a commit's record.
+const KEY_READ_BACK_BY: [(&str, &str); 2] = [
+    (KEYS_FILE, "destroy_listed"),
+    ("crates/temper-kernel/src/outside.rs", "from_written"),
+];
 /// What the runtime builds or reads a path in the bucket with. Only the host's two prefixes below may call one.
 const RUNTIME_PATHS: [&str; 6] = ["actor_prefix", "actor_segment", "list_prefix", "object_key", "owner_key", "parse_key"];
 const HOST_PATH: &str = "actor_prefix";
@@ -278,6 +347,9 @@ fn check(built: &Path) -> Result<Vec<String>> {
         found.extend(door_uses(source));
         found.extend(hand_written_paths(source));
         found.extend(other_names(source));
+        found.extend(off_the_real_path(source));
+        found.extend(key_id_uses(source));
+        found.extend(scoped_values(source, &types));
         broken.extend(found.into_iter().map(|line| format!("{}: {line}", source.file)));
     }
     broken.extend(definitions_in_place(&sources));
@@ -286,6 +358,8 @@ fn check(built: &Path) -> Result<Vec<String>> {
         (KERNEL_FILE, handle_rules),
         (HOST_FILE, host_rules),
         (HOST_LIB, host_module),
+        (HOST_LIB, real_path),
+        (KEYS_FILE, key_id_rules),
     ] {
         match sources.iter().find(|source| source.file == file) {
             Some(source) => broken.extend(rules(source).into_iter().map(|line| format!("{file}: {line}"))),
@@ -309,8 +383,8 @@ struct Source {
     file: String,
     /// The crate it belongs to.
     krate: String,
-    /// That crate holds the pinned runtime.
-    runtime: bool,
+    /// That crate holds the pinned runtime or touches files, so a `/` in a literal reads as a path.
+    spells_no_path: bool,
     text: String,
     tokens: Vec<String>,
 }
@@ -325,7 +399,7 @@ fn read_sources(workspace: &reading::Workspace) -> Result<Vec<Source>> {
             sources.push(Source {
                 file: path.strip_prefix(root).unwrap_or(&path).display().to_string(),
                 krate: member.name.clone(),
-                runtime: member.may("runtime"),
+                spells_no_path: member.may("runtime") || member.may("os"),
                 tokens: scan(&text).tokens,
                 text,
             });
@@ -631,6 +705,9 @@ impl Types {
                 at = past_generics(tokens, at + 1);
                 continue;
             }
+            if name == "dyn" {
+                return Some("a trait object, and nothing can read what one holds".to_string());
+            }
             if is_collection(name) {
                 let holds_bytes =
                     word(tokens, at + 1) == "<" && word(tokens, at + 2) == "u8" && word(tokens, at + 3) == ">";
@@ -657,6 +734,27 @@ impl Types {
                 }
             }
             at += 1;
+        }
+        None
+    }
+
+    /// A map or a set in these tokens keyed by bare text, through the kernel's own types.
+    fn keyed_by_text(&self, krate: &str, tokens: &[String], seen: &mut BTreeSet<(String, String)>) -> Option<String> {
+        for (at, token) in tokens.iter().enumerate() {
+            let by_text = match (word(tokens, at + 1), word(tokens, at + 2), word(tokens, at + 3)) {
+                ("<", "String" | "str", _) | ("<", "&", "str") => true,
+                _ => false,
+            };
+            if is_type_name(token) && by_text && LOOKUP_KINDS.iter().any(|kind| token.ends_with(kind)) {
+                return Some(token.clone());
+            }
+            for (owner, body) in self.find(krate, token) {
+                if seen.insert((owner.to_string(), token.clone())) {
+                    if let Some(found) = self.keyed_by_text(owner, body, seen) {
+                        return Some(found);
+                    }
+                }
+            }
         }
         None
     }
@@ -865,13 +963,13 @@ fn hand_written_paths(source: &Source) -> Vec<String> {
             ));
         }
     }
-    if source.runtime {
+    if source.spells_no_path {
         let literals = string_literals(&source.text).into_iter().map(|literal| literal.text);
         let chars = reading::source::scan(&source.text).tokens.into_iter().filter(|token| is_char_literal(token));
         for text in literals.chain(chars).filter(|text| holds_slash(text)) {
             found.push(format!(
                 "{text:?} writes key text by hand: a key comes from a handle, so that it carries the whole scope, and \
-                 in a crate that holds the runtime a `/` in a literal reads as a path"
+                 in a crate that holds the runtime or touches files a `/` in a literal reads as a path"
             ));
         }
     }
@@ -888,6 +986,233 @@ fn other_names(source: &Source) -> Vec<String> {
         if stands_for.iter().any(|token| token == HANDLE) {
             found.push(format!("{name} is another name for {HANDLE}, which this check can't follow"));
         }
+        // `type Scope = ..` in an `impl Scoped` says which scope keeps a value.
+        if name != "Scope" && stands_for.iter().any(|token| SCOPES.contains(&token.as_str())) {
+            found.push(format!("{name} is another name for a scope, which this check can't follow"));
+        }
+    }
+    found
+}
+
+/// A value's `impl Scoped` keeps it under one scope, so it holds no map of its own keyed by bare text, which
+/// is how a tenant's value could keep its apps by name.
+fn scoped_values(source: &Source, types: &Types) -> Vec<String> {
+    let tokens = &source.tokens;
+    let mut found = Vec::new();
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == "Scoped" && word(tokens, at + 1) == "for") {
+        let value = [word(tokens, at + 2).to_string()];
+        if let Some(what) = types.keyed_by_text(&source.krate, &value, &mut BTreeSet::new()) {
+            found.push(format!(
+                "{} is kept under a scope and holds a {what} keyed by bare text: key it by an id, or keep each one \
+                 in a ScopedMap under its own scope",
+                value[0]
+            ));
+        }
+    }
+    found
+}
+
+/// What a kernel crate can't do at all, wherever it is: reach the runtime's handler context away from the host's
+/// transaction, be another actor of the runtime, or build a scope from values.
+fn off_the_real_path(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let file = source.file.as_str();
+    let mut found = Vec::new();
+    if file != HOST_LIB && file != HOST_FILE {
+        for name in [HOST_CTX_TYPE, RUNNING_CALL] {
+            if tokens.iter().any(|token| token == name) {
+                found.push(format!(
+                    "{name} here: a handler's context goes only to the host's transaction, in {HOST_LIB}, which \
+                     mints this move's handle with it"
+                ));
+            }
+        }
+    }
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == "Actor" && word(tokens, at + 1) == "for") {
+        if file != HOST_LIB || !spaced(&tokens[..at]).ends_with("< M : temper_kernel :: MakesMachine >") {
+            found.push(format!(
+                "another actor of the runtime, for {}: `{HOST_ACTOR}` in {HOST_LIB} is the one, and it mints a handle \
+                 for each move",
+                word(tokens, at + 2)
+            ));
+        }
+    }
+    if file != IR_FILE && file != KERNEL_FILE {
+        for at in (0..tokens.len()).filter(|&at| SCOPES.contains(&tokens[at].as_str())) {
+            let after = if word(tokens, at + 1) == ">" { at + 2 } else { at + 1 };
+            if word(tokens, after) == "::" && word(tokens, after + 1) == "new" {
+                found.push(format!(
+                    "{}::new here: a scope comes from a handle, and one built from a request's or a record's values \
+                     chooses what a move reads and writes",
+                    tokens[at]
+                ));
+            }
+        }
+    }
+    found
+}
+
+/// The host's transaction is the only way to the actor's state, made only with the handle of its move.
+fn real_path(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let mut broken = Vec::new();
+    let txn = type_definitions(tokens).into_iter().find(|definition| definition.name == TXN);
+    let fields = txn.as_ref().map(|definition| spaced(&tokens[definition.body.clone()]));
+    if fields.as_deref() != Some(TXN_FIELDS) {
+        broken.push(format!("{TXN} must hold exactly `{TXN_FIELDS}`, and holds {fields:?}"));
+    }
+    let functions = functions(tokens);
+    let of_txn = || functions.iter().filter(|function| function.header == TXN_HEADER);
+    for (name, body) in TXN_FNS {
+        if !of_txn().any(|function| function.name == name && function.body == body) {
+            broken.push(format!(
+                "{TXN}::{name} must be `{body}`, so that each move has its own handle and a refused name reaches nothing"
+            ));
+        }
+    }
+    if of_txn().count() != TXN_FNS.len() {
+        broken.push(format!("{TXN} has {} fns of its own, and {TXN_FNS:?} are the only ones", of_txn().count()));
+    }
+    let of_seam: Vec<&Function> = functions.iter().filter(|function| function.header == SEAM_HEADER).collect();
+    if of_seam.is_empty() {
+        broken.push(format!("`impl {SEAM_HEADER}` is not here, so the seam can't be read"));
+    }
+    for function in of_seam {
+        match SEAM_APART.iter().find(|(name, _)| *name == function.name) {
+            Some((_, body)) if function.body == *body => {}
+            Some((name, body)) => broken.push(format!("the seam's {name} must be `{body}`, and is `{}`", function.body)),
+            None if function.body.starts_with(THROUGH_THE_HANDLE) => {}
+            None => broken.push(format!(
+                "the seam's {} must start `{THROUGH_THE_HANDLE}`, so that no read or write goes round this move's handle, \
+                 and is `{}`",
+                function.name, function.body
+            )),
+        }
+    }
+    // A move's transaction is the only thing a handler's `ctx` makes.
+    let blocks = impl_blocks(tokens);
+    let of_the_transaction = |at: usize| {
+        let in_impl = blocks.iter().any(|(header, block)| (header == TXN_HEADER || header == SEAM_HEADER) && block.contains(&at));
+        in_impl || txn.as_ref().is_some_and(|definition| definition.body.contains(&at))
+    };
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == "ctx") {
+        let is = |form: &[&str], from: usize| {
+            at >= from && tokens.len() >= at - from + form.len() && form.iter().zip(&tokens[at - from..]).all(|(a, b)| a == b)
+        };
+        if !of_the_transaction(at) && !is(&CTX_PARAMETER, 0) && !is(&CTX_TO_TXN, 4) {
+            broken.push(format!(
+                "`ctx` at `{}` : a handler's context makes this move's {TXN} and does nothing else",
+                spaced(&tokens[at.saturating_sub(3)..(at + 4).min(tokens.len())])
+            ));
+        }
+    }
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == HOST_CTX_TYPE) {
+        let is_parameter = at >= 4 && CTX_PARAMETER.iter().zip(&tokens[at - 4..]).all(|(a, b)| a == b);
+        let in_import = at_top_level(&spaced(tokens), HOST_RUNTIME_IMPORT)
+            && spaced(&tokens[..=at]).ends_with("use temperd_execution :: actor :: { Actor , Ctx");
+        if !is_parameter && !in_import && !of_the_transaction(at) {
+            broken.push(format!(
+                "{HOST_CTX_TYPE} at `{}`: only a parameter named `ctx` holds one, so the rules above can follow it",
+                spaced(&tokens[at.saturating_sub(4)..(at + 2).min(tokens.len())])
+            ));
+        }
+    }
+    let named = tokens.iter().filter(|token| *token == RUNNING_CALL).count();
+    if named != 2 {
+        broken.push(format!("{RUNNING_CALL} is named {named} times here: its import, and its one call in {TXN}::new"));
+    }
+    let activate = functions.iter().find(|function| function.header == HOST_ACTOR && function.name == "activate");
+    if !activate.is_some_and(|function| function.body.starts_with(ACTIVATE_STARTS)) {
+        broken.push(format!("activate must start `{ACTIVATE_STARTS}`, or an actor the door refused is served"));
+    }
+    broken
+}
+
+/// A key's id comes from a handle, or back from what the kernel wrote.
+fn key_id_rules(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let mut broken = Vec::new();
+    let definitions = type_definitions(tokens);
+    match definitions.iter().find(|definition| definition.name == KEY_TYPE) {
+        Some(definition) => {
+            let body = spaced(&tokens[definition.body.clone()]);
+            if body != KEY_FIELDS {
+                broken.push(format!("{KEY_TYPE} must hold `{KEY_FIELDS}` privately, and is `{body}`"));
+            }
+            let attributes = attributes_above(tokens, definition.keyword);
+            if attributes != [KEY_DERIVES] {
+                broken.push(format!(
+                    "{KEY_TYPE} carries {attributes:?}: only `{KEY_DERIVES}` makes no id from a value"
+                ));
+            }
+        }
+        None => broken.push(format!("{KEY_TYPE} is not defined here")),
+    }
+    for function in functions(tokens).iter().filter(|function| function.header == KEY_TYPE) {
+        let makes_one = function.returns.split(' ').any(|token| token == "Self" || token == KEY_TYPE);
+        if !makes_one {
+            continue;
+        }
+        if function.name == KEY_READ_BACK {
+            if !function.whole.starts_with(KEY_READ_BACK_HEAD) {
+                broken.push(format!(
+                    "{KEY_TYPE}::{KEY_READ_BACK} must stay `{KEY_READ_BACK_HEAD}`: from outside the crate it would make \
+                     any scope's id from text"
+                ));
+            }
+            continue;
+        }
+        let parameter = function.whole.split_once(&format!("fn {} ( ", function.name));
+        let handle = parameter.and_then(|(_, after)| after.split_once(" : & ScopeHandle < "));
+        let from_it = handle.is_some_and(|(name, _)| {
+            ["tenant_key_prefix", "app_key_prefix"]
+                .iter()
+                .any(|prefix| function.body.contains(&format!("scope : {name} . {prefix} ( ) ,")))
+        });
+        if !from_it {
+            broken.push(format!(
+                "{KEY_TYPE}::{} must take a handle first and write the id's scope from that handle's prefix, and is `{}`",
+                function.name, function.whole
+            ));
+        }
+    }
+    broken
+}
+
+/// Nothing but [`key_id_rules`]' ways makes a key's id, in the kernel crate that has it or above.
+fn key_id_uses(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let mut found = Vec::new();
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == KEY_TYPE) {
+        if after_for(tokens, at) {
+            found.push(format!("a trait impl for {KEY_TYPE}: what it makes one from would name any scope's key"));
+        }
+        if word(tokens, at + 1) == "{" && !matches!(word(tokens, at.wrapping_sub(1)), "struct" | "impl") {
+            found.push(format!("{KEY_TYPE} built by hand: an id's scope comes from a handle"));
+        }
+    }
+    let functions = functions(tokens);
+    for function in &functions {
+        let by_value = function.returns.split(' ').any(|token| token == KEY_TYPE) && !function.returns.contains('&');
+        if by_value && function.header != KEY_TYPE {
+            found.push(format!(
+                "fn {} gives a {KEY_TYPE} and is not one of its own fns: another way to one would be a way past the handle",
+                function.name
+            ));
+        }
+    }
+    // Its read-back, by name, in a fn or outside one.
+    let as_called = format!("{KEY_TYPE} :: {KEY_READ_BACK}");
+    let calls = |text: &str| text.matches(&as_called).count();
+    let listed = KEY_READ_BACK_BY.iter().filter(|(file, _)| *file == source.file);
+    let in_listed: usize = listed
+        .flat_map(|(_, name)| functions.iter().filter(move |function| function.name == *name))
+        .map(|function| calls(&function.body))
+        .sum();
+    if calls(&spaced(tokens)) != in_listed {
+        found.push(format!(
+            "{as_called} here: only {KEY_READ_BACK_BY:?} read an id back from text, each from what the kernel wrote"
+        ));
     }
     found
 }
@@ -1246,6 +1571,20 @@ fn host_rules(source: &Source) -> Vec<String> {
     if !at_top_level(&text, HOST_CTX) {
         broken.push(format!("`ctx` must be the runtime's, at the top of the file: `{HOST_CTX}`"));
     }
+    let with_literals = reading::source::scan(&source.text).tokens;
+    if !at_top_level(&spaced(&with_literals), HOST_NAME_UNDER) {
+        broken.push(format!("a bare name is sent under its own scope, by this whole fn at the top of the file: `{HOST_NAME_UNDER}`"));
+    }
+    let ctx_named = tokens.iter().filter(|token| *token == HOST_CTX_TYPE).count();
+    if ctx_named != HOST_FILE_CTX_NAMED {
+        broken.push(format!(
+            "{HOST_CTX_TYPE} is named {ctx_named} times: only its import and {RUNNING_CALL}'s parameter may name it"
+        ));
+    }
+    let called = tokens.iter().filter(|token| *token == RUNNING_CALL).count();
+    if called != 1 {
+        broken.push(format!("{RUNNING_CALL} is named {called} times: it is defined here, and called only in {HOST_LIB}"));
+    }
     // Its import, and its one call in the fn above.
     let named: Vec<usize> = (0..tokens.len()).filter(|&at| tokens[at] == DOOR).collect();
     if named.len() != 2 || named.iter().filter(|&&at| is_private_import(tokens, at)).count() != 1 {
@@ -1288,7 +1627,7 @@ fn host_module(source: &Source) -> Vec<String> {
 
 /// What must not compile, with the error that says why. Each body runs in a function that has
 /// `tenant`, `app` and `actor` handles, an app's `scope` and a `map` of app state in hand.
-const MUST_NOT_COMPILE: [(&str, &str, &str); 16] = [
+const MUST_NOT_COMPILE: [(&str, &str, &str); 19] = [
     ("a handle is built from a scope", "let _ = ScopeHandle { scope };", "E0451"),
     ("a scope becomes a handle by Into", "let _: ScopeHandle<AppScope> = scope.into();", "E0277"),
     ("a handle comes from Default", "let _: ScopeHandle<AppScope> = Default::default();", "E0277"),
@@ -1305,6 +1644,9 @@ const MUST_NOT_COMPILE: [(&str, &str, &str); 16] = [
     ("a map is read with a bare scope", "let _ = map.get(&scope);", "E0308"),
     ("a map of app state is read with a tenant's handle", "let _ = map.get(&tenant);", "E0308"),
     ("a map of app state is read with an actor's handle", "let _ = map.get(&actor);", "E0308"),
+    ("a key's id is read from text", r#"let _ = temper_kernel::keys::KeyId::parse("");"#, "E0624"),
+    ("a key's id is built by hand", "let _ = temper_kernel::keys::KeyId { scope: String::new(), kind: todo!() };", "E0451"),
+    ("a key's id comes from text by a method", r#"let _ = temper_kernel::keys::KeyId::of_text("");"#, "E0599"),
 ];
 const PROBE_HEAD: &str = "#![allow(unused)]\nuse temper_kernel::scope::*;\n\
     struct Kept;\nimpl Scoped for Kept { type Scope = AppScope; }\n\
@@ -1312,11 +1654,13 @@ const PROBE_HEAD: &str = "#![allow(unused)]\nuse temper_kernel::scope::*;\n\
     scope: AppScope, map: ScopedMap<Kept>) {\n";
 /// What must compile, so a refusal above is about the rule and not about a name that moved.
 const MUST_COMPILE: &str = "let _ = map.get(&app); let _ = actor.app(); let _ = app.tenant(); \
-    let _ = app.scope() == &scope; let _ = mint_running(\"\");";
+    let _ = app.scope() == &scope; let _ = mint_running(\"\"); let _ = temper_kernel::keys::KeyId::of_app(&app);";
 /// What must hold when it runs.
 const RUNS: &str = r#"
 use std::collections::BTreeSet;
 
+use temper_kernel::keys::{KeyId, TenantKey};
+use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{
     ActorId, ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap, TenantScope, mint_running,
 };
@@ -1448,8 +1792,11 @@ fn prefixes_keep_apart(say: &mut dyn FnMut(String)) {
     }
 }
 
-/// What the kernel did not write is no name.
+/// What the kernel did not write is no name, the cluster's log included, which is in no scope.
 fn bad_names_refused(say: &mut dyn FnMut(String)) {
+    if mint_running(CLUSTER_LOG).is_ok() {
+        say(format!("the door takes {CLUSTER_LOG:?}, the one log in no scope, so what the host lets past it is a scope's"));
+    }
     let zero = "0".repeat(32);
     let hex = format!("{:032x}", 0xabc_def_u128);
     let upper = hex.to_uppercase();
@@ -1506,6 +1853,27 @@ fn actor_ids_stay_one_segment(say: &mut dyn FnMut(String)) {
     }
 }
 
+/// A key's id sits under the prefix of the handle it came from, and under no other scope's.
+fn key_ids_sit_under_their_scope(say: &mut dyn FnMut(String)) {
+    let (Some(first), Some(sibling), Some(stranger)) = (app_handle(1, 1), app_handle(1, 2), app_handle(2, 1)) else {
+        say("the door gives no app to try a key's id with".to_string());
+        return;
+    };
+    let own = |text: String, prefix: String, strangers: &[String], say: &mut dyn FnMut(String)| {
+        if !text.starts_with(&prefix) || strangers.iter().any(|other| text.starts_with(other)) {
+            say(format!("a key's id {text} is not under its own scope {prefix} alone"));
+        }
+    };
+    let apps = [sibling.app_key_prefix(), stranger.app_key_prefix()];
+    own(KeyId::of_app(&first).text(), first.app_key_prefix(), &apps, say);
+    let tenants = [stranger.tenant().tenant_key_prefix()];
+    let tenant = first.tenant();
+    own(KeyId::of_tenant(&tenant, TenantKey::Data).text(), tenant.tenant_key_prefix(), &tenants, say);
+    if KeyId::of_app(&first) == KeyId::of_app(&sibling) {
+        say("two apps' keys have one id".to_string());
+    }
+}
+
 /// Each scope sees its own entry and no other, through every method.
 fn the_map_keeps_scopes_apart(say: &mut dyn FnMut(String)) {
     let (Some(first), Some(sibling), Some(stranger)) = (app_handle(1, 1), app_handle(1, 2), app_handle(2, 1)) else {
@@ -1552,6 +1920,7 @@ fn main() {
     prefixes_keep_apart(&mut say);
     bad_names_refused(&mut say);
     actor_ids_stay_one_segment(&mut say);
+    key_ids_sit_under_their_scope(&mut say);
     the_map_keeps_scopes_apart(&mut say);
     std::process::exit(i32::from(failed));
 }
@@ -1568,28 +1937,21 @@ fn rustc(root: &Path, args: &[&str]) -> Result<std::process::Output> {
 }
 
 fn against_the_real_crate(root: &Path, built: &Path) -> Result<Vec<String>> {
-    let dependency = format!("dependency={}", built.display());
-    let ir = built.join("libtemper_ir.rlib").display().to_string();
-    let step = built.join("libtemper_step.rlib").display().to_string();
-    let kernel = built.join("libtemper_kernel.rlib").display().to_string();
-    let extern_ir = format!("temper_ir={ir}");
-    let extern_step = format!("temper_step={step}");
-    let extern_kernel = format!("temper_kernel={kernel}");
-    let kernel_links = [extern_ir.as_str(), extern_step.as_str()];
-    for (name, output, source, with) in [
-        ("temper_ir", &ir, "crates/temper-ir/src/lib.rs", &kernel_links[..0]),
-        ("temper_step", &step, "crates/temper-step/src/lib.rs", &kernel_links[..1]),
-        ("temper_kernel", &kernel, "crates/temper-kernel/src/lib.rs", &kernel_links[..]),
-    ] {
-        let mut args = vec!["--crate-type", "rlib", "--crate-name", name, "-o", output, source];
-        for with in with {
-            args.extend(["--extern", *with]);
-        }
-        let compiled = rustc(root, &args)?;
-        if !compiled.status.success() {
-            return Err(format!("{name} does not build: {}", String::from_utf8_lossy(&compiled.stderr)));
-        }
+    // Cargo builds it, with whatever outside crates it names, as each other check that links the kernel does.
+    let target = built.join("target");
+    let cargo_build = Command::new("cargo")
+        .args(["build", "-q", "--locked", "-p", "temper-kernel"])
+        .env("CARGO_TARGET_DIR", &target)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cargo build: {e}"))?;
+    if !cargo_build.status.success() {
+        return Err(format!("temper-kernel does not build: {}", String::from_utf8_lossy(&cargo_build.stderr)));
     }
+    let debug = target.join("debug");
+    let dependency = format!("dependency={}", debug.join("deps").display());
+    let extern_kernel = format!("temper_kernel={}", debug.join("libtemper_kernel.rlib").display());
     let compile = |body: &str, emit: &str, output: &Path| -> Result<std::process::Output> {
         let file = output.with_extension("rs");
         fs::write(&file, body).map_err(|e| e.to_string())?;

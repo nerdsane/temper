@@ -134,13 +134,6 @@ pub struct Instance<V> {
 /*@ } @*/
 
 impl<V> Instance<V> {
-    /// How many record slots there are, of every type.
-    pub fn slot_count(&self) -> usize {
-        self.records
-            .iter()
-            .fold(0, |total, records| total.saturating_add(records.count))
-    }
-
     /// The slots of one type, none if this instance has no record of it.
     pub fn slots_of(&self, record_type: usize) -> core::ops::Range<usize> {
         let found = self.records.iter().find(|records| records.record_type == record_type);
@@ -153,6 +146,15 @@ impl<V> Instance<V> {
 /*@ verus! { @*/
 
 impl<V> Instance<V> {
+    /// How many record slots there are, of every type.
+    pub fn slot_count(&self) -> usize {
+        let mut total = 0_usize;
+        for records in self.records.iter() {
+            total = total.saturating_add(records.count);
+        }
+        total
+    }
+
     /// How many values to try for one input, none if this instance has none.
     pub fn how_many_values_of(&self, input: usize) -> usize {
         let mut found = None;
@@ -188,16 +190,24 @@ pub struct Renaming {
 
 /*@ } @*/
 
+/*@ verus! { @*/
+
 impl Renaming {
     /// Leaves every slot where it is.
     pub fn identity(slots: usize) -> Self {
-        let forward: Vec<usize> = (0..slots).collect();
-        Self {
-            back: forward.clone(),
-            forward,
+        let mut forward = Vec::new();
+        let mut back = Vec::new();
+        for slot in 0..slots {
+            forward.push(slot);
+            back.push(slot);
         }
+        Self { forward, back }
     }
+}
 
+/*@ } @*/
+
+impl Renaming {
     /// The renaming that sends each slot `i` to `forward[i]`, if that is one.
     pub fn sending(forward: Vec<usize>) -> Option<Self> {
         let mut back: Vec<Option<usize>> = forward.iter().map(|_| None).collect();

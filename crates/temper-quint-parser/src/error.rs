@@ -7,16 +7,12 @@ use temper_ir::errors::LimitReached;
 use crate::lexer::TokenKind;
 use crate::syntax::Location;
 
-/*@ verus! { @*/
-
 /// A refusal at its first error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParseError {
     pub location: Location,
     pub kind: ParseErrorKind,
 }
-
-/*@ } @*/
 
 impl ParseError {
     /// A refusal at this byte of the file.
@@ -27,8 +23,6 @@ impl ParseError {
         }
     }
 }
-
-/*@ verus! { @*/
 
 /// What the parser wanted where it stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,8 +43,8 @@ pub enum Wanted {
     Expression,
     /// A type.
     Type,
-    /// `{` or `(` after `and` or `or`, or `(` after `iff`, `implies` or `leadsTo`.
-    OperatorForm,
+    /// What ends the expression before it, as the place it stands in has it.
+    EndOfExpression,
     /// A definition's kind: `val`, `def` and the rest.
     Qualifier,
 }
@@ -83,9 +77,9 @@ pub enum ParseErrorKind {
     RepeatedField,
     /// Nesting past its limit (C-04).
     TooDeep(LimitReached),
+    /// A file with so many readings to try, each ending late, that trying them passed their limit (C-04).
+    TooMuchReadingAgain(LimitReached),
 }
-
-/*@ } @*/
 
 impl fmt::Display for Wanted {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -98,7 +92,7 @@ impl fmt::Display for Wanted {
             Self::NameOrStar => "a name or a star",
             Self::Expression => "an expression",
             Self::Type => "a type",
-            Self::OperatorForm => "a brace or a parenthesis",
+            Self::EndOfExpression => "the end of the expression",
             Self::Qualifier => "a definition's kind",
         };
         formatter.write_str(wanted)
@@ -123,6 +117,11 @@ impl fmt::Display for ParseErrorKind {
             Self::TooDeep(reached) => write!(
                 formatter,
                 "nesting past the limit on {}: {} levels",
+                reached.resource, reached.limit
+            ),
+            Self::TooMuchReadingAgain(reached) => write!(
+                formatter,
+                "too many ways to read this file: past the limit on {}: {}",
                 reached.resource, reached.limit
             ),
         }

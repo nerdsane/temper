@@ -148,8 +148,8 @@ pub(super) struct Walk<'a, S: ExploreStep> {
     /// over, after the last read of the budget, so they count from when they are kept. The one run an ending
     /// holds doesn't: it is one run, whatever else the search did.
     pub(super) refused_bytes: u64,
-    /// The bytes of the largest start state, as each of those runs holds a start state.
-    pub(super) largest_start: usize,
+    /// What each start state takes in a run, by which start state it is, as each of those runs holds its own.
+    pub(super) start_bytes: Vec<usize>,
     /// The actions whose claim has a refused run already.
     pub(super) claim_refused: Vec<bool>,
     /// The range of the last level it finished.
@@ -196,7 +196,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             reads_claims,
             refused_sends: Vec::new(),
             refused_bytes: 0,
-            largest_start: 0,
+            start_bytes: Vec::new(),
             level_start: 0,
             level_end: 0,
             depth: 0,
@@ -365,14 +365,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             }
         }
         Err(Defect::NoRenamingFits)
-    }
-
-    /// The state's bytes, with nothing renamed.
-    pub(super) fn plain_bytes(&self, state: &S::State) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        self.step
-            .encode(state, &Renaming::identity(self.instance.slot_count()), &mut bytes);
-        bytes
     }
 
     /// The real run to a state that breaks the rule, once it has replayed and shown that.
@@ -1066,12 +1058,13 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             let mut best = Vec::new();
             core::mem::swap(&mut best, &mut self.best);
             let inserted = self.store.insert(best.as_slice(), None, ordinal_of(ordinal));
-            self.largest_start = self.largest_start.max(best.len());
             /*@ let ghost held = best@; @*/
             self.best = best;
             if matches!(inserted, Inserted::Full) {
                 return LevelsEnd::Defect(Defect::StoreFull);
             }
+            let held_in_a_run = self.plain_bytes(state).len();
+            self.start_bytes.push(held_in_a_run);
             /*@
             proof {
                 self.store.index_names_each();
@@ -1255,8 +1248,34 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         true
     }
 
+    /// What a run to this stored state holds of its start state, as `refused_run` will build it. A state that
+    /// isn't stored has no run, and `refused_run` makes that a defect. A run back to its start is no longer than
+    /// what is stored.
+    fn start_bytes_of(&self, index: u32) -> usize {
+        let mut at = index;
+        for _ in 0..self.store.len() {
+            let Some((parent, ordinal)) = self.store.came_from(at) else {
+                return 0;
+            };
+            if parent == at {
+                return self.start_bytes.get(place_of(ordinal)).copied().unwrap_or(0);
+            }
+            at = parent;
+        }
+        0
+    }
+
+    /// The bytes of a state as it stands, with no renaming.
+    pub(super) fn plain_bytes(&self, state: &S::State) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let identity = Renaming::identity(self.instance.slot_count());
+        self.step.encode(state, &identity, &mut bytes);
+        bytes
+    }
+
     /// Adds a refused send to the list, and to what the budget counts: the list's entry, the report's, a copy
-    /// of the sentence in each, a start state, and a move for each level down to here and one more.
+    /// of the sentence in each, the start state its run holds, and a move for each level down to here and one
+    /// more.
     fn keep_refused_send(&mut self, index: u32, ordinal: u32, sentence: Option<String>)
     /*@ ensures Self::stores_the_same(*old(self), *final(self)), @*/
     {
@@ -1271,7 +1290,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             .refused_bytes
             .saturating_add(count_of(entries))
             .saturating_add(count_of(sentence_bytes.saturating_mul(2)))
-            .saturating_add(count_of(self.largest_start))
+            .saturating_add(count_of(self.start_bytes_of(index)))
             .saturating_add(moves);
         self.refused_sends.push((index, ordinal, sentence));
     }

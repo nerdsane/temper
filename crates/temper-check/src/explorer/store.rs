@@ -184,6 +184,13 @@ impl StateStore {
         self.bytes.as_slice().get(start..end)
     }
 
+    /// The state this one was first found from, and which offered move led here. A start state names
+    /// itself, with which start state it is.
+    pub fn came_from(&self, index: u32) -> Option<(u32, u32)> {
+        let entry = self.entries.get(place_of(index))?;
+        Some((entry.parent, entry.ordinal))
+    }
+
     /// The state with these exact bytes, if it is here. A table of 1 or 2 slots can be full, with no empty
     /// slot to end on, so this reads each slot once at most.
     fn find(&self, tag: u32, bytes: &[u8]) -> Option<u32> /*@ named found @*/
@@ -388,15 +395,6 @@ fn same_bytes(one: &[u8], other: &[u8]) -> bool /*@ named same @*/
 struct ByHash;
 
 /*@ } @*/
-
-impl StateStore {
-    /// The state this one was first found from, and which offered move led here. A start state names
-    /// itself, with which start state it is.
-    pub fn came_from(&self, index: u32) -> Option<(u32, u32)> {
-        let entry = self.entries.get(place_of(index))?;
-        Some((entry.parent, entry.ordinal))
-    }
-}
 
 impl Tags for ByHash {
     fn tag_of(&self, bytes: &[u8]) -> u32 {
