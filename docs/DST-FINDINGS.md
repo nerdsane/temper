@@ -501,6 +501,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, or how a log's commits are read across commits: not looked into further. Whether a development build owes a bucket an earlier one wrote is for the lead; a node that loops on a log it can't read, with no exit, is wrong either way.
 - **Fixed:** open.
 
+## 85. Two nodes could seal under one key with the same nonce
+
+- **Scenario:** none yet. Found by reading, in the DST audit of 9 November, because `temper-serve`'s shell runs in no scenario (that audit's finding 1). A scenario is owed with the shell library: two nodes that boot in the same simulated millisecond, red on the old derivation.
+- **Found at:** reading main 7bd8c3ea, `Shell::nonce` in `crates/temper-serve/src/main.rs`.
+- **Wrong:** a request's nonce was a digest of the root key's file, the boot's clock and a count, and left out which node made it. Every node of a cluster seals under the same root key, so two nodes that booted in the same millisecond drew the same nonces in the same order, and the same caller's sealed subject (`identity_ask`) sealed on each could use one nonce twice under one key, which `temper_kernel::seal` says gives both values away.
+- **Where:** our code, `crates/temper-serve/src/main.rs`.
+- **Fixed:** in the push that adds this line. The nonce is a digest of `nonce`, the root key's file, the node's number, the boot's clock and a count, so it is also never the vault's draw from the same inputs. One node's clock set back to the same millisecond can still repeat one, as `docs/NOT-WIRED.md` says.
+
 # Part 2: bugs in the DST harness itself
 
 ## 73. The simulator's node asks its grants again only on a clock, where a real node asks on each control commit
@@ -691,6 +699,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `Sim::call` read `stored_keys` with no step, and failed only on a script's `fail_listings`, so a partition or a lost reply never touched a listing. A node cut off from the bucket told a read of an actor with no files it was absent, which a real listing could not have said. So the door's "never absent" had been checked only when a script asked.
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
 - **Fixed:** this push. A listing behind a cut sits where it is, as any request of the bucket does, and the seed's schedule goes on until it can end. On a node that dies with one out, it asks again when the node is back.
+
+## 86. A door's listing in the simulator was code no node ran
+
+- **Scenario:** `a_drawn_fault_reaches_a_doors_listing` seeds 0 to 3 at 4299ad59, and the DST review's R-7.
+- **Found at:** ddf7b982, 3663cb3e and 1ee9bdc6, by the DST review reading `Sim::call`.
+- **Wrong:** after finding 53 `Sim::call` still took `has_files` from `stored_keys`, and rules of its own said what a listing did behind a cut and when its node died, and that a node holding an actor needs no listing. No request reached the simulated bucket, so no fault drawn could reach a listing but a cut, and `listings_fail` was a flag read in the same place.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
+- **Fixed:** this push. A real node has asked through its door since 30bd3500. Both now go through `temperd_storage::names::Listing` and `temper_host::door::at_the_door`, and each page is a request of the bucket: `Node::has_files` on a real node, `Step::ListFiles` in the simulator, where the seed carries, loses or drops it. `listings_fail` now drops that request. What a caller does when a door has failed is the caller's own, in `Run::through_the_door`.
 
 ## 50. The simulated bucket serves about 30 requests a simulated second, however many wait
 
