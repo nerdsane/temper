@@ -2,8 +2,8 @@
 //!
 //! An action name enters v2 once, through `ActionName::parse` or the decoder, which share one rule, and
 //! leaves only through its own encoder or its `Display`. It holds no `.`, `:` or `/` to split on, it
-//! gives out no text to split, and nothing folds or trims it, so one action has one spelling. Every kind
-//! that names an action holds this type. `checks/48-typed-ids` holds kernel code to this.
+//! gives out no text to split, and nothing folds or trims it, so one action has one spelling. A kind names an
+//! action by a `Name`, which holds the same bytes by the same rule. `checks/48-typed-ids` holds kernel code to this.
 //!
 //! Each `//@` line is proved over this very file, as in `encoding.rs`.
 

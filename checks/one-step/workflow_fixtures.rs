@@ -11,7 +11,7 @@
 //!
 //! The script builds this file against the real crates and runs it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::process::ExitCode;
 
 use temper_check::loader_checks::{Ceilings, check_app};
