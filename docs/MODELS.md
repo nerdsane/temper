@@ -29,6 +29,7 @@ Each new model has a `README.md` saying what it leaves out and how the code is t
 | **Grants** (new) | `grants` | Who may change the owners and give the role, what an approval is bound to, what a node may decide under | `79` | 19 rules out |
 | **Module run** (new) | `module-run` | A run's journal past what `calls` holds: a request that differs, most calls, a claim per call, cancel, erasure, a removed destination, a late outcome | `79` | 12 rules out |
 | **Pending work** (new) | `pending-work` | S-WORK-17's retry, cancel and fail, racing what they name | `79` | 9 rules out |
+| **Node core** (new) | `node-core` | The runtime's own stepping of one actor on two nodes (decision 125): one live run on a node, a run from its node's database, Ok only once durable, no durable commit written over, one node serving, a message's effect and an arming's at most once, never early, every send answered | `79` | 12 rules out |
 | **Effect slots** (new) | `effect-slots` | One in flight per record, each record's in log order, a child's own slot. One finding | `79` | 4 rules out |
 | **Other apps** (new) | `other-apps` | S-WORK-06's two ends with faults: the sender's refusal, the receiver's schema and door, a deleted sender | `79` | 8 rules out |
 | **Chain bound** (new) | `chain-bound` | S-WORK-16's count, walked back from causes | `79` | 7 rules out |
@@ -67,7 +68,7 @@ Every row with route `proven` is here, and every row whose promise is about orde
 | S-LOG-01 | proven | `log`, `claims` S-1a, `calls` S-1a, proof `valid_at` | Each append checked against the state at its position | `checks/49-log-checked-at-its-position` holds the code |
 | S-LOG-02 | dst | `log` SC-5r, proof | Confirmed survives any one node's loss, and a later owner's snapshot can confirm | None the model can reach |
 | S-LOG-03 | dst | `index-chain` R-1 to R-3 | A row is its log at its position, positions forward, a minimum position honoured | Snapshots and caches other than the index |
-| S-LOG-06 | dst | Each of the above assumes its facts | | Its kit tests the runtime: models take the facts as given, which is why no model can catch a runtime that breaks one |
+| S-LOG-06 | dst | Each of the above assumes its facts; `node-core` models the runtime's own stepping of them | `node-core`: one handler at a time per actor on a node, leases and takeover, a fence, a check at the bucket, a timer's arming, under crashes and failed runs | Its kit tests the runtime. `node-core` is tied to no code until the runtime's one core exists (decision 125), so until then no model can catch a runtime that breaks a fact; one actor, no skew |
 | S-LOG-07 | qa | `index-chain` T-0 to T-3 | A tamper shows against a kept head, anchors name every actor | QA reads it live |
 | S-LOG-08 | dst | `erasure`, `restore-cut` | No reply holds the value after the answer, the key's object gone first, a read on its way holding up the drop, a restore destroying each listed key | What's sealed under it, the 90 days, index tokens |
 | S-LOG-10 | proven | Proof, by `checks/77-proof-on-host-keeps-compaction`; race models under `log`; `compaction` | The rule for any size, and to a size the columnar copy's order, the window and the wake-up | **No check names S-LOG-10**, so its row isn't counted. **A reading for Sesh** in `compaction`'s README: an entry stays in the log for its whole window |
