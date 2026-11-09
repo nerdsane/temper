@@ -98,7 +98,7 @@ fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>) -> LastStep {
             ..LastStep::not_run()
         };
     };
-    match seeds_of(bundle, seeds) {
+    match seeds_of(app, bundle, seeds) {
         Ok(lines) => {
             bounds.extend(lines);
             LastStep {

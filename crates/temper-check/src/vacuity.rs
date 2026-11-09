@@ -333,19 +333,20 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
 /// The fixed seeds every bundle runs on, each on the kernel's own simulator with its faults on.
 pub const SEED_SET: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 
-/// The faults the seed set must reach, each a set of the simulator's kinds one of which must land: an actor's log holder
-/// crashing, however it goes down, and another node taking over, and messages between nodes arriving late, twice and out
-/// of order. A seed set that reached none of a set is one run with that fault off, and says nothing of it.
-pub const FAULTS_TO_REACH: [(&str, &[&str]); 5] = [
-    (
-        "a log holder crashing",
-        &["CrashRestart", "CrashInCommit", "CrashBetweenWrites", "NodeLost"],
-    ),
-    ("another node taking over", &["Takeover"]),
-    ("a message arriving late", &["MessageDelayed"]),
-    ("a message arriving twice", &["MessageDuplicated"]),
-    ("messages arriving out of order", &["MessageReordered"]),
+/// The faults the seed set must reach, as SPEC lists them, each by the simulator's kind: an actor's log holder crashing,
+/// another node taking over, and messages between actors arriving late and twice. A seed set that reached none of one is
+/// a run with that fault off, and says nothing of it, so the step fails.
+pub const FAULTS_TO_REACH: [(&str, &str); 4] = [
+    ("a log holder crashing", "CrashRestart"),
+    ("another node taking over", "Takeover"),
+    ("a message arriving late", "MessageDelayed"),
+    ("a message arriving twice", "MessageDuplicated"),
 ];
+
+/// The faults SPEC lists that no seed's run draws yet, which every verdict's basis names as not run, so it claims no
+/// more than the seeds checked.
+pub const FAULTS_NOT_RUN: [&str; 1] =
+    ["nodes adopting a deploy at different moments: no seed's workload deploys a second version yet"];
 
 /// How one seed ran.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -455,12 +456,11 @@ impl SeedAnswer {
                 run.seed, run.trace, run.seed
             ));
         }
-        for (fault, kinds) in FAULTS_TO_REACH {
-            let reached = |kind: &&str| self.landed.iter().any(|(name, times)| name.as_str() == *kind && *times > 0);
-            if !kinds.iter().any(reached) {
+        for (fault, kind) in FAULTS_TO_REACH {
+            let reached = self.landed.iter().any(|(name, times)| name.as_str() == kind && *times > 0);
+            if !reached {
                 return Some(format!(
-                    "the seed set's runs reached no fault of {fault}, {}, so it says nothing of that fault",
-                    kinds.join(" or ")
+                    "the seed set's runs reached no {kind}, {fault}, so they say nothing of that fault"
                 ));
             }
         }

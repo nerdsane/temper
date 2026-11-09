@@ -14,7 +14,7 @@
 //! budget's and the library's, and a checker whose code moved with its table unchanged is not seen either: a
 //! change to any of these with no new version leaves old verdicts counting as this version's.
 //! And today admission gives a bundle the loader takes a verdict for each rule, runs the evolution check for a first
-//! version and admits it with the vacuity and seed checks named as not run (decision 115), so its runs here compare that
+//! version and admits it past the vacuity and seed checks, the seed program on its search path, so its runs here compare that
 //! record, of `app.qnt`, and hold that it came past the first step. And the
 //! serving binary has no crate yet, so what
 //! binds it here binds the crates it will be built from, and binds it the moment it joins the workspace; then
@@ -1063,13 +1063,13 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
         broken.push("another bundle's bytes did not give another key".to_string());
     }
 
-    // A step that can't run counts as failed, so a run that admits a bundle has run every step but the vacuity and seed
-    // checks, and its record names that step as not run. Sesh, decision 115: "the questions one, two, four, yes", 2
-    // being to admit a first version with rules and no modules while the vacuity and seed checks haven't landed, its
-    // verdict naming that step as not run. This holds itself to both halves first, on two records that must fail it.
+    // A step that can't run counts as failed, so a run that admits a bundle has run every step, the vacuity and seed
+    // checks too, and its record names none as not run. Decision 115 let a first version with rules be admitted with
+    // those checks named as not run while they had not landed; they have (S-VERIFY-10), so that allowance is gone. This
+    // holds itself to that first, on two records that must fail it.
     for (wrong, why) in [
+        (VACUITY_NOT_RUN, "a record naming the vacuity and seed checks as not run"),
         (STEP_NOT_RUN_BUT_VACUITY, "a record naming another step as not run"),
-        (NO_STEP_NAMED_NOT_RUN, "a record naming no step as not run"),
     ] {
         if admitting_record_is_right(wrong).is_none() {
             return Err(format!("this check passes {why}, so it reads nothing"));
@@ -1093,21 +1093,15 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     Ok(broken)
 }
 
-/// The one step a run may admit a bundle without, while it has not landed (decision 115).
-const VACUITY_NOT_RUN: &str = "step-not-run the vacuity and seed checks";
 /// Two records an admitting run must not write, for this check to try itself on.
-const STEP_NOT_RUN_BUT_VACUITY: &str = "step-not-run the evolution check against stored records\nstep-not-run the vacuity and seed checks\n";
-const NO_STEP_NAMED_NOT_RUN: &str = "tool cvc5 1.3.1 0000\n";
+const VACUITY_NOT_RUN: &str = "step-not-run the vacuity and seed checks\n";
+const STEP_NOT_RUN_BUT_VACUITY: &str = "step-not-run the evolution check against stored records\n";
 
-/// What is wrong with the record of a run that admitted a bundle, if anything: it names a step not run other than the
-/// vacuity and seed checks, or it does not name that one, which has not landed.
+/// What is wrong with the record of a run that admitted a bundle, if anything: it names a step not run.
 fn admitting_record_is_right(record: &str) -> Option<String> {
     let not_run: Vec<&str> = record.lines().filter(|line| line.starts_with("step-not-run ")).collect();
-    if let Some(other) = not_run.iter().find(|line| **line != VACUITY_NOT_RUN) {
-        return Some(format!("names a step not run that is not the vacuity and seed checks ({other})"));
-    }
-    if not_run.is_empty() {
-        return Some("does not name the vacuity and seed checks as not run, and they have not landed".to_string());
+    if !not_run.is_empty() {
+        return Some(format!("names a step not run ({})", not_run.join("; ")));
     }
     None
 }

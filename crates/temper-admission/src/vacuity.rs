@@ -12,9 +12,10 @@
 
 use temper_check::explorer::Budget;
 use temper_check::gate::bundle_hash;
-use temper_check::vacuity::{SeedAnswer, actions_never_enabled, rules_nothing_affects};
+use temper_check::vacuity::{FAULTS_NOT_RUN, SeedAnswer, actions_never_enabled, rules_nothing_affects};
 use temper_io::run_with_input;
 use temper_ir::kinds::App;
+use temper_ir::kinds::action::FollowOn;
 
 use crate::explore_app::AppOnTheStep;
 
@@ -62,7 +63,15 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, String> {
 
 /// What the seed program said of this bundle: the lines the verdict's basis gets, or why the bundle is refused. It is
 /// told nothing but the bundle, and a run that ends any way but passing or failing a seed is one that could not run.
-pub fn seeds_of(bundle: &[u8], tools: &SeedTools) -> Result<Vec<String>, String> {
+pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<String>, String> {
+    let calls_out = |follow_on: &FollowOn| matches!(follow_on, FollowOn::OutsideCall { .. });
+    if let Some(action) = app.actions.iter().find(|action| action.follow_ons.iter().any(calls_out)) {
+        return Err(format!(
+            "the seed checks can't run it: action {} makes an outside call, and the seed set does not yet give its runs an \
+             outside world, so no seed could show that call failing, timing out or coming back unknown",
+            action.name.as_str()
+        ));
+    }
     let Ok(text) = core::str::from_utf8(bundle) else {
         return Err("the bundle is not text, so no seed could run it".to_string());
     };
@@ -83,5 +92,7 @@ pub fn seeds_of(bundle: &[u8], tools: &SeedTools) -> Result<Vec<String>, String>
     if finished.code != Some(0) {
         return Err("the seed program said a seed failed, and its answer names none".to_string());
     }
-    Ok(answer.lines().into_iter().map(|line| format!("seeds: {line}")).collect())
+    let mut lines: Vec<String> = answer.lines().into_iter().map(|line| format!("seeds: {line}")).collect();
+    lines.extend(FAULTS_NOT_RUN.iter().map(|fault| format!("seeds: a fault not run: {fault}")));
+    Ok(lines)
 }
