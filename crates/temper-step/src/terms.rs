@@ -4199,7 +4199,7 @@ impl Terms {
         else {
             return Err(TermError::BadBinder);
         };
-        let Some(var) = vars.get(index) else {
+        if index >= vars.len() {
             return Err(TermError::BadBinder);
         }
         let sort = self.sort_of(id_at(vars, index))?;
