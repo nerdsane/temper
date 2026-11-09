@@ -501,7 +501,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, or how a log's commits are read across commits: not looked into further. Whether a development build owes a bucket an earlier one wrote is for the lead; a node that loops on a log it can't read, with no exit, is wrong either way.
 - **Fixed:** open.
 
-## 86. A move with input its action doesn't take, at another actor's record, was refused as no record there
+## 85. Two nodes could seal under one key with the same nonce
+
+- **Scenario:** none yet. Found by reading, in the DST audit of 9 November, because `temper-serve`'s shell runs in no scenario (that audit's finding 1). A scenario is owed with the shell library: two nodes that boot in the same simulated millisecond, red on the old derivation.
+- **Found at:** reading main 7bd8c3ea, `Shell::nonce` in `crates/temper-serve/src/main.rs`.
+- **Wrong:** a request's nonce was a digest of the root key's file, the boot's clock and a count, and left out which node made it. Every node of a cluster seals under the same root key, so two nodes that booted in the same millisecond drew the same nonces in the same order, and the same caller's sealed subject (`identity_ask`) sealed on each could use one nonce twice under one key, which `temper_kernel::seal` says gives both values away.
+- **Where:** our code, `crates/temper-serve/src/main.rs`.
+- **Fixed:** in the push that adds this line. The nonce is a digest of `nonce`, the root key's file, the node's number, the boot's clock and a count, so it is also never the vault's draw from the same inputs. One node's clock set back to the same millisecond can still repeat one, as `docs/NOT-WIRED.md` says.
+
+## 87. A move with input its action doesn't take, at another actor's record, was refused as no record there
 
 - **Scenario:** at a24e6008, six quint-app scenarios on 65 seeds, each "`<actor>`: scan was refused for NoSuchRecord on the log at ..., and the step says otherwise", or repoint for the registry. They are `a_quint_move_is_what_the_step_says` seeds 22, 40, 47, 51, 63, 85, 98, 104, 113, 146, 150, 177 and 185, and `a_quint_apps_answers_survive_recovery` seeds 10, 22, 29, 40, 43, 44, 47, 51, 63, 85, 98, 100, 104, 106, 113, 146, 149, 150, 168, 177 and 185. They are also `a_quint_apps_rules_hold_on_every_commit` seeds 3, 5, 11, 16, 40, 47, 66, 80, 84, 101, 113, 129, 179 and 184, `a_quint_repeat_gets_its_first_receipt` seeds 16, 56, 72, 84, 113, 129, 139, 175, 184 and 197, `a_quint_timer_fires_on_its_own` seeds 18, 40, 56, 137, 138 and 182, and `a_quint_registry_runs_under_faults` seed 143.
 - **Found at:** the gate's `60-dst` at a24e6008, 200 seeds, which keeps no reasons. Every seed replayed at a24e6008 with the line above, and the 16 sampled at 309354f8 did the same. A bisect over main's tips from 9cb95458, where all passed, put the first failing tip at e1d1f34c, at 15:59. The tip before it, 644680db, passes on the same seeds.
@@ -511,7 +519,7 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
-## 85. The chain's floor met a seed that drew no fault that brings a holder back
+## 86. The chain's floor met a seed that drew no fault that brings a holder back
 
 - **Scenario:** `the_chain_stays_whole_across_restarts` seed 36: "no holder came up on a log a caller had a head of: Reached { receipts: 145, repeats: 40, reads: 34, ranges: 34, walks: 298, restores_with_a_head: 0, tails_replaced: 0 }".
 - **Found at:** the gate's `60-dst` at a24e6008, 1 seed of 200. Replayed at a24e6008, 309354f8, 57f27606 and f69445b1, the same each time. The scenario came to main at a524e9bb, so no commit before it can say.
