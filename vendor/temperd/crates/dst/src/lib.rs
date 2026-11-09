@@ -1632,13 +1632,13 @@ impl<A: Actor> Cluster<A> {
             self.harmed(node, Harm::ReadFailed);
         }
     }
-    /// How many writes this node's disk has refused for lack of room since the last time this asked.
-    #[must_use]
     /// How many timer entries have heard S3's 409 from a [`Step::ContendEntries`].
     #[must_use]
     pub const fn entries_contended(&self) -> u64 {
         self.entries_contended
     }
+    /// How many writes this node's disk has refused for lack of room since the last time this asked.
+    #[must_use]
     pub fn take_disk_refusals(&mut self, node: u64) -> u64 {
         self.refused.remove(&node).unwrap_or(0)
     }
