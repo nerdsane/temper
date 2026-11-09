@@ -26,6 +26,8 @@ mod kernel_confirmed_outcomes;
 mod kernel_deploy_one_node;
 #[path = "../../../scenarios/kernel/idempotent-retries/mod.rs"]
 mod kernel_idempotent_retries;
+#[path = "../../../scenarios/kernel/messages-between-actors/mod.rs"]
+mod kernel_messages_between_actors;
 #[path = "../../../scenarios/kernel/outside-effects/mod.rs"]
 mod kernel_outside_effects;
 #[path = "../../../scenarios/kernel/quint-apps/mod.rs"]
@@ -38,6 +40,8 @@ mod kernel_timers;
 mod policy_policy_engine;
 #[path = "../../../scenarios/read/first-path/mod.rs"]
 mod read_first_path;
+#[path = "../../../scenarios/read/history-reads/mod.rs"]
+mod read_history_reads;
 #[path = "../../../scenarios/read/read-door/mod.rs"]
 mod read_read_door;
 mod sample;
@@ -85,6 +89,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(door_declared_destinations::SCENARIOS)
         .chain(policy_policy_engine::SCENARIOS)
         .chain(read_read_door::SCENARIOS)
+        .chain(read_history_reads::SCENARIOS)
         .chain(kernel_app_input::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
         .chain(verify_one_meaning::SCENARIOS)
@@ -94,6 +99,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_idempotent_retries::SCENARIOS)
         .chain(kernel_outside_effects::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
+        .chain(kernel_messages_between_actors::SCENARIOS)
         .chain(read_first_path::SCENARIOS)
         .chain(kernel_start_path::SCENARIOS)
         .chain(auth_agent_kind::SCENARIOS)

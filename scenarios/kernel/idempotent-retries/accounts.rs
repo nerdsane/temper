@@ -2,8 +2,9 @@
 //! through the simulator, and each node's view of each actor's log and dedup index.
 //!
 //! An account is an actor of its own. Depositing shows in its balance, so a write that ran twice shows twice.
-//! Its timers run, with short waits, and its messages and intents wait in their commit, since nothing carries
-//! them out yet (S-WORK-05).
+//! Its timers run, with short waits, and its messages and intents are carried out from their commit (S-WORK-05),
+//! so a message's outcome takes a position of its sender's log when it comes back, and what a later move fills
+//! depends on when that was.
 //!
 //! The pointer that names an app's bundle, and its barrier, are not built, so a deploy here is what a node can see
 //! of one: [`Script::deploy`] changes the table and bundle [`Accounts`] gives, and every node starts again, so each

@@ -14,12 +14,18 @@ use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::HISTORY_WINDOW;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_step::integers::add;
+use temper_step::integers::{add, subtract};
 
 use crate::MachineError;
 use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, RefusedFor};
 pub use crate::log::DEDUP_PREFIX;
 use crate::log::{feed, put_bytes, put_count, put_text, write};
+
+/// The first time inside the one window dedup and history reads share (S-LOG-10), as of this time.
+pub(crate) fn window_opens(now: &Time) -> Result<Time, MachineError> {
+    let window = Int::from_i128(i128::from(HISTORY_WINDOW.value().0));
+    Ok(Time(add(&subtract(&now.0, &window)?, &Int::from_i128(1))?))
+}
 
 /// What a record settled, which an entry keeps so a holder whose view starts past the record can answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,8 +75,7 @@ impl DedupEntry {
     /// Whether a move at this time is inside the entry's window. Stored times decide it, and no clock does: past
     /// the window (S-LOG-10) a repeat is treated as new, and may apply again.
     pub(crate) fn answers_at(&self, now: &Time) -> Result<bool, MachineError> {
-        let window = Int::from_i128(i128::from(HISTORY_WINDOW.value().0));
-        Ok(Time(add(&self.time.0, &window)?) > *now)
+        Ok(self.time >= window_opens(now)?)
     }
 
     /// The one answer a commit's key ever gets: the first answer and every repeat are this, a mark aside.
@@ -129,6 +134,14 @@ pub fn follow_on_key(sender: &str, parent: &CommitKey, position: u64, step: u64)
     }
     write_u64(position, &mut fed);
     write_u64(step, &mut fed);
+    CommitKey::Kernel(sha256(&fed).0.to_vec())
+}
+
+/// The key of the commit that journals how the message under this key ended: a fixed-size digest of that key, so one
+/// message has one outcome however many answers come back.
+pub(crate) fn outcome_key(message: &CommitKey) -> CommitKey {
+    let mut fed = alloc::vec![b'o'];
+    message.put(&mut fed);
     CommitKey::Kernel(sha256(&fed).0.to_vec())
 }
 

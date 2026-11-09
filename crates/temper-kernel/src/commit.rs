@@ -29,14 +29,18 @@
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
-//! An outside effect (S-WORK-07) is stored in the commit that asks it, with its key and its label, and the actor's
-//! one wake-up behind pending work is set in that same transaction (S-WORK-01). What happens to it after that is what
-//! a node-local task asks of this machine, in [`EffectAsk`](crate::effects::EffectAsk), and each step of it is a commit
-//! here, the outcome's being the declared move it feeds, so a replay folds them and never performs the call again.
+//! A commit that leaves an intent or a message also sets the actor's one wake-up behind pending work in its transaction,
+//! and whatever holds the actor then carries that work out from the log and from nothing else ([`delivery`]).
 //!
-//! What other units build on this: a commit holds no claim yet (S-COMMIT-04), nothing delivers an intent or a
-//! message yet (S-WORK-05), and a refused kernel move takes no declared path, is charged no budget and keeps no count
-//! (S-WORK-09).
+//! An outside effect (S-WORK-07) is stored in the commit that asks it, with its key and its label, and that same
+//! wake-up is set in that same transaction (S-WORK-01). What happens to it after that is what a node-local task asks
+//! of this machine, in [`EffectAsk`](crate::effects::EffectAsk), and each step of it is a commit here, the outcome's
+//! being the declared move it feeds, so a replay folds them and never performs the call again.
+//!
+//! What other units build on this: a commit holds no claim yet (S-COMMIT-04), and a refused kernel move takes no
+//! declared path of its own, is charged no budget and keeps no count (S-WORK-09).
+
+mod delivery;
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -63,6 +67,7 @@ use crate::effects::{
     WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text, effect_step_key,
     put_effects, read_effects,
 };
+use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
     Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
     read_optional, read_position, read_value, write, write_follow_on, write_optional, write_value,
@@ -71,12 +76,13 @@ use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::platform::PlatformMachine;
 use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
-use crate::read::{AuthorizedRead, GuardRead, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
+use crate::read::{AuthorizedRead, GuardRead, Minted, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
 use crate::read_models::store_rows_of;
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
 use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
+use delivery::Pending;
 
 /*@ data { @*/
 
@@ -649,6 +655,64 @@ impl CommitCause {
 
 /*@ data { @*/
 
+/// How a message ended, as its sender's log journals it (S-WORK-05, S-WORK-09).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MessageEnded {
+    /// Its receiver applied it.
+    Applied,
+    /// Its receiver refused it, for the reason the receiver's commit holds.
+    Refused { reason: RefusedFor },
+    /// Its resend bound passed with no answer, so it may or may not have been decided.
+    Unknown,
+}
+
+/// One message's typed outcome, journaled in its sender's log with its cause (S-WORK-09).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageOutcome {
+    /// The position in this log of the commit that holds the message, which is its cause.
+    pub sent_at: u64,
+    /// The message's place among that commit's follow-ons.
+    pub step: u64,
+    pub ended: MessageEnded,
+}
+
+/*@ } @*/
+
+impl MessageOutcome {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.sent_at.encode(out);
+        self.step.encode(out);
+        match &self.ended {
+            MessageEnded::Applied => out.push(b'a'),
+            MessageEnded::Refused { reason } => {
+                out.push(b'r');
+                reason.write(out);
+            }
+            MessageEnded::Unknown => out.push(b'u'),
+        }
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        let sent_at = reader.number()?;
+        let step = reader.number()?;
+        let ended = match reader.byte()? {
+            b'a' => MessageEnded::Applied,
+            b'r' => MessageEnded::Refused {
+                reason: RefusedFor::read(reader)?,
+            },
+            b'u' => MessageEnded::Unknown,
+            _ => {
+                return Err(InputError::Malformed {
+                    reading: "how a message ended",
+                });
+            }
+        };
+        Ok(Self { sent_at, step, ended })
+    }
+}
+
+/*@ data { @*/
+
 /// The whole of one move, as one row of its actor's log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitRecord {
@@ -687,6 +751,8 @@ pub struct CommitRecord {
     pub fired: Option<Name>,
     /// The position in this log of the commit that armed this move, for work a commit armed (S-COMMIT-05).
     pub caused_by: Option<u64>,
+    /// How one message this actor sent ended, if this commit journals that.
+    pub message_outcome: Option<MessageOutcome>,
     /// The outside effects its follow-ons ask for, each with its stored key and label (S-WORK-07).
     pub asked_effects: Vec<AskedEffect>,
     /// What it journals of outside effects asked before it or by it (S-WORK-07).
@@ -796,6 +862,13 @@ impl CommitRecord {
         }
         put_position(self.caused_by, &mut out);
         put_effects(&self.asked_effects, &self.effect_journal, &mut out)?;
+        match &self.message_outcome {
+            Some(outcome) => {
+                out.push(1);
+                outcome.put(&mut out);
+            }
+            None => out.push(0),
+        }
         Ok(out)
     }
 
@@ -849,6 +922,11 @@ impl CommitRecord {
         let fired = if reader.present()? { Some(reader.name()?) } else { None };
         let caused_by = read_position(&mut reader)?;
         let (asked_effects, effect_journal) = read_effects(&mut reader)?;
+        let message_outcome = if reader.present()? {
+            Some(MessageOutcome::read(&mut reader)?)
+        } else {
+            None
+        };
         reader.finished()?;
         Ok(Self {
             position,
@@ -869,6 +947,7 @@ impl CommitRecord {
             refused,
             fired,
             caused_by,
+            message_outcome,
             asked_effects,
             effect_journal,
         })
@@ -989,6 +1068,10 @@ struct LogSoFar {
     seen: BTreeMap<CommitKey, DedupEntry>,
     /// The position of the last commit that wrote each record, which an If-Match reads (S-READ-03).
     wrote: BTreeMap<(Name, OpaqueId), u64>,
+    /// Its intents and messages that have not ended, by their commit's position and their step, so in log order.
+    pending: BTreeMap<(u64, u64), Pending>,
+    /// The first record it wrote, whose id names this actor (section 0): a group's parent comes before its children.
+    own_name: Option<OpaqueId>,
     /// The effects its commits asked that have no outcome yet (S-WORK-07).
     effects: EffectsSoFar,
     /// When the actor wakes behind those, if any waits.
@@ -1044,6 +1127,7 @@ impl LogSoFar {
                 .position
                 .checked_add(1)
                 .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
+            log.follow_work(&commit)?;
             let changes = timer_changes(&commit.follow_ons)
                 .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
             log.spend_arming(commit.fired.as_ref());
@@ -1199,6 +1283,7 @@ struct Stored {
     refused: Option<RefusedFor>,
     fired: Option<Name>,
     caused_by: Option<u64>,
+    message_outcome: Option<MessageOutcome>,
     next_due: Option<Time>,
     asked_effects: Vec<AskedEffect>,
     effect_journal: Vec<EffectEntry>,
@@ -1232,6 +1317,7 @@ impl Stored {
             refused: None,
             fired: None,
             caused_by: None,
+            message_outcome: None,
             next_due,
             asked_effects: Vec::new(),
             effect_journal: Vec::new(),
@@ -1250,6 +1336,7 @@ impl Stored {
             final(self).refused == old(self).refused,
             final(self).fired == old(self).fired,
             final(self).caused_by == old(self).caused_by,
+            final(self).message_outcome == old(self).message_outcome,
     @*/
     {
         self.follow_ons = moved.into_follow_ons();
@@ -1273,6 +1360,7 @@ impl CommitRecord {
             commit.refused == stored.refused,
             commit.fired == stored.fired,
             commit.caused_by == stored.caused_by,
+            commit.message_outcome == stored.message_outcome,
             commit.action == asked.action,
             commit.principal == asked.principal,
             commit.key == asked.key,
@@ -1301,6 +1389,7 @@ impl CommitRecord {
             refused: stored.refused,
             fired: stored.fired,
             caused_by: stored.caused_by,
+            message_outcome: stored.message_outcome,
             asked_effects: stored.asked_effects,
             effect_journal: stored.effect_journal,
         }
@@ -1403,6 +1492,13 @@ impl MoveMachine {
             PolicyAnswer::EngineError { why } => Err(RefusedFor::EngineError { why }),
         }
     }
+}
+
+/// What a commit carries from the one that left its work: the key that commit stored for it (S-COMMIT-03), and how the
+/// message it journals ended, if it journals that.
+struct Carried {
+    key: CommitKey,
+    message_outcome: Option<MessageOutcome>,
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
@@ -1594,7 +1690,7 @@ impl MoveMachine {
         fired: Option<&Name>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
-        self.commit_journaling(position, log, (request, cause, None), fired, Vec::new(), txn)
+        self.commit_journaling(position, log, (request, cause, None, None), fired, Vec::new(), txn)
     }
 
     /// The same, and this commit also journals these of outside effects, whatever becomes of its move. Whatever
@@ -1604,7 +1700,7 @@ impl MoveMachine {
         &mut self,
         position: u64,
         mut log: LogSoFar,
-        (request, cause, answers): (&MoveRequest, Cause, Option<u64>),
+        (request, cause, answers, carried): (&MoveRequest, Cause, Option<u64>, Option<Carried>),
         fired: Option<&Name>,
         journal: Vec<EffectEntry>,
         txn: &mut impl Txn,
@@ -1619,6 +1715,11 @@ impl MoveMachine {
         log.wake_due = log.effects.wake_at(self.table.app());
         let mut stored = Stored::at(key, commit_time, log.next_due());
         let touches_effects = !journal.is_empty();
+        let mut leaves_work = false;
+        if let Some(carried) = carried {
+            stored.key = carried.key;
+            stored.message_outcome = carried.message_outcome;
+        }
         stored.effect_journal = journal;
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
@@ -1650,6 +1751,7 @@ impl MoveMachine {
                         TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
                     }
                 }
+                leaves_work = delivery::leaves_work(moved.follow_ons());
                 let asked = self.effects_of(request, moved.follow_ons(), &keys);
                 let asker = (&request.principal, request.trace_context.as_slice());
                 log.effects
@@ -1663,8 +1765,8 @@ impl MoveMachine {
         }
         let touches_effects = touches_effects || !stored.asked_effects.is_empty();
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
-        if touches_effects {
-            set_wake(log.wake_due, txn)?;
+        if touches_effects || leaves_work {
+            set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
         }
         Ok((reply, decided_on))
     }
@@ -1932,7 +2034,8 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
         let commit_time = log.commit_time(txn.now());
-        log.effects.journal(&journal, seam_ms(&commit_time).unwrap_or(0));
+        let time_ms = seam_ms(&commit_time).unwrap_or(0);
+        log.effects.journal(&journal, time_ms);
         log.wake_due = log.effects.wake_at(self.table.app());
         let key = CommitKey::Kernel(effect_step_key(&effect.asked.key, step, attempt)?);
         let mut stored = Stored::at(key, commit_time, log.next_due());
@@ -1943,7 +2046,7 @@ impl MoveMachine {
         });
         let request = kernel_request(effect.trace_context.clone())?;
         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
-        set_wake(log.wake_due, txn)
+        set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
     /// The effect's final outcome, journaled with the declared move it feeds, as whoever the asking commit stored
@@ -1984,7 +2087,7 @@ impl MoveMachine {
         self.commit_journaling(
             position,
             log,
-            (&request, Cause::EffectAnswer, asked_by),
+            (&request, Cause::EffectAnswer, asked_by, None),
             None,
             journal,
             txn,
@@ -1992,11 +2095,15 @@ impl MoveMachine {
         Ok(())
     }
 
-    /// The actor's wake-up came due. It says nothing itself: its transaction is what a node hears of, and that node's
-    /// outside work asks what comes next. While an effect waits, it wakes again, so a holder that stops still
-    /// leaves something for a takeover to see (S-WORK-01).
-    fn on_wake(&self, txn: &mut impl Txn) -> Result<(), MachineError> {
+    /// The actor's wake-up came due. Intents and messages pending go first, from the log ([`delivery`]). Past those it
+    /// says nothing itself: its transaction is what a node hears of, and that node's outside work asks what comes next.
+    /// While an effect waits, it wakes again, so a holder that stops still leaves something for a takeover to see
+    /// (S-WORK-01).
+    fn on_wake(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
+        if log.has_work_pending() {
+            return self.run_work(log, txn);
+        }
         if log.effects.first().is_none() {
             return Ok(());
         }
@@ -2020,6 +2127,31 @@ impl MoveMachine {
                 ReadReply::of(AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref()))
             }
             None => ReadReply::Absent {
+                position: log.last_position(),
+            },
+        };
+        reply.to_bytes()
+    }
+
+    /// One page of a record's history (S-READ-05), of the log as this transaction sees it, which it leaves as it found
+    /// it. Each page gets its own one decision at the door, for this caller on the record at the log's last position,
+    /// whatever cursor it comes with, so one who lost access is refused, and one who may read now reads every move.
+    fn run_history(&self, asked: &HistoryRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        let now = log.commit_time(txn.now());
+        let reply = match log.stored(&asked.record, &asked.id) {
+            Some(stored) => {
+                let at = ReadAt {
+                    cause: Cause::Request,
+                    now: &now,
+                };
+                match AuthorizedRead::mint(stored, &asked.principal, at, self.door.as_ref()) {
+                    Minted::Read(read) => history_page(asked, &read, &now, txn)?,
+                    Minted::Refused => HistoryReply::Refused,
+                    Minted::Undecided { .. } => HistoryReply::Undecided,
+                }
+            }
+            None => HistoryReply::Absent {
                 position: log.last_position(),
             },
         };
@@ -2209,6 +2341,8 @@ fn names_an_invalid_id(request: &[u8]) -> bool {
 }
 
 impl ActorMachine for MoveMachine {
+    const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
+
     /// Loads the app's bundle, and reads this actor's own record through the read door, as the platform.
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
         self.load_bundle(running)?;
@@ -2266,6 +2400,9 @@ impl ActorMachine for MoveMachine {
             // An id no record can have is no outage: nothing holds it, and no store is asked (S-IR-05).
             Some(b'r') if names_an_invalid_id(request) => ReadReply::Absent { position: None }.to_bytes(),
             Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
+            Some(b'd') => self.receive(request, txn),
+            Some(b'o') => self.hear(request, txn),
+            Some(b'h') => self.run_history(&HistoryRequest::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 reply.to_bytes(None)
@@ -2320,7 +2457,7 @@ impl ActorMachine for MoveMachine {
     /// fire, that consumes the arming and moves the actor's next due time. A repeat finds the arming gone.
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
         if timer.name == WAKE_TIMER {
-            self.on_wake(txn)?;
+            self.wake_gave_up(txn)?;
             return Ok(true);
         }
         let delivered = MoveRequest::from_bytes(&timer.payload)?;

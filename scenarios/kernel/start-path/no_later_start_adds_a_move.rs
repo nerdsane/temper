@@ -7,17 +7,20 @@
 //!
 //! Here a tenant's issuer is bound and rotated, and then the logs go through a restart, a failover, a wake and a
 //! roll, the operator's configuration still naming what it named. After each one the rotated key is what reads, and
-//! every row of every log is what it was: a start stores a first snapshot, and that holds no new fact.
+//! every row of every log is what it was: a start stores a first snapshot, and that holds no new fact. The seed's
+//! faults then run through more of all four, and the same holds. Each start reads what its log holds through the read
+//! door: the cluster's log finds its issuer, and a tenant's log refuses, since it holds no such thing.
 use std::collections::BTreeMap;
 
 use super::starting::{
-    Heard, IDLE_MS, NODES, PAST_ANY_LEASE_MS, Platform, keys, name, naming, position_value, scripted,
+    Heard, IDLE_MS, NODES, PAST_ANY_LEASE_MS, Platform, keys, name, naming, on_the_seam, position_value, scripted,
 };
 use crate::Ending;
 use temper_kernel::Row;
 use temper_kernel::platform::{
     CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, Value, field, tenant_in, tenant_value,
 };
+use temper_kernel::start::ReadAnswer;
 use temper_sim::{Failure, Options, Step};
 
 const ISSUER: &str = "https://operator.example/issuer";
@@ -132,7 +135,6 @@ fn a_roll(run: &mut Platform) -> Result<(), Failure> {
         if run.up().contains(&node) {
             run.sim.apply(Step::Crash(node), &mut run.heard)?;
         }
-        run.sim.apply(Step::Boot(node), &mut run.heard)?;
         run.pass(PAST_ANY_LEASE_MS)?;
     }
     Ok(())
@@ -149,7 +151,16 @@ fn script(run: &mut Platform) -> Result<(), Failure> {
 
     let restores = run.heard.restores;
     run.every_node_restarts()?;
+    run.heard.reads_as(CLUSTER_LOG, ReadAnswer::Found);
+    run.heard.reads_as(&log, ReadAnswer::Refused);
     nothing_moved(run, "restart", &logs, &before, restores)?;
+    if !run.is_ready_on(CLUSTER_LOG, ReadAnswer::Found) || !run.is_ready_on(&log, ReadAnswer::Refused) {
+        return run.fail(format!(
+            "after a restart no node reports what a start read: the cluster's log {:?}, the tenant's {:?}",
+            run.statuses(CLUSTER_LOG),
+            run.statuses(&log)
+        ));
+    }
 
     let restores = run.heard.restores;
     let Some(holder) = the_holder_of(run, &log) else {
@@ -158,7 +169,6 @@ fn script(run: &mut Platform) -> Result<(), Failure> {
     run.sim.apply(Step::Crash(holder), &mut run.heard)?;
     run.pass(PAST_ANY_LEASE_MS)?;
     nothing_moved(run, "failover", &logs, &before, restores)?;
-    run.sim.apply(Step::Boot(holder), &mut run.heard)?;
     run.pass(PAST_ANY_LEASE_MS)?;
 
     let restores = run.heard.restores;
@@ -170,15 +180,18 @@ fn script(run: &mut Platform) -> Result<(), Failure> {
 
     let restores = run.heard.restores;
     a_roll(run)?;
-    nothing_moved(run, "roll", &logs, &before, restores)
+    nothing_moved(run, "roll", &logs, &before, restores)?;
+
+    let restores = run.heard.restores;
+    run.under_the_seeds_faults()?;
+    nothing_moved(run, "run of faults", &logs, &before, restores)
 }
 
 pub fn run(seed: u64) -> Ending {
     let options = Options {
-        faults: vec![],
         idle_ms: IDLE_MS,
         operator: naming(ISSUER, keys(1)),
-        ..Options::default()
+        ..on_the_seam()
     };
-    scripted::<PlatformMachine>(seed, options, Heard::default(), script)
+    scripted::<PlatformMachine>(seed, options, Heard::holding_ready_to_its_word(), script)
 }

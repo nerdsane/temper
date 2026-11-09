@@ -281,6 +281,7 @@ fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Resul
         refused: None,
         fired: None,
         caused_by: None,
+        message_outcome: None,
         asked_effects: Vec::new(),
         effect_journal: Vec::new(),
     };
