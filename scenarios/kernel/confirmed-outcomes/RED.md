@@ -133,3 +133,11 @@ scenario=failures_hold_a_code_and_a_fixed_sentence seed=2 commit=330587d7a531f5a
 `armed_work_takes_what_its_commit_stored` passed seeds 0 to 3 at d7b834e5, before its red at 561663c8 was taken, and passed seeds 0 to 2 again at da48d463 with the line back, with the same traces. The ledger takes a scenario's green from its oldest pass with its file as it stands, so if the pass at d7b834e5 reaches it, that is the green and no red before it holds. The red at 561663c8 counts only for a green at da48d463 or later.
 
 The other eleven passed seeds 0 to 3 at d7b834e5, and the seeds their lines above name. None of their reds above holds once the merge is between it and a green: the code those reds took away was in `commit.rs` and `outcome.rs`, which main has since rewritten, so none of those changes applies again as it was. All of these ran on a build workspace, through `ws-run`.
+
+## The full disk left to the faults phase
+
+`failures_hold_a_code_and_a_fixed_sentence` freed node 1's full disk 0 ms after filling it, and the simulator's watch fails any full disk freed before its seed-picked end, so at 39ec3149, with the code built, every seed failed on that watch. The line that freed it is gone, and the faults phase frees the disk when its time comes. Its file changed, so the lines above no longer count for it. These ran on a branch from 81b596ef, the commit before 7f281cfe built what it asks for, so a request no machine can read is still told `Store` here, and the branch is merged back after them. Through `ws-run`.
+
+scenario=failures_hold_a_code_and_a_fixed_sentence seed=0 commit=4bb852d02e2d6c76965708689c5e975d441d0eee assertion=transition 93: a request no machine can read is a failure of Runtime, and its caller was told Store: the store could not answer
+scenario=failures_hold_a_code_and_a_fixed_sentence seed=1 commit=4bb852d02e2d6c76965708689c5e975d441d0eee assertion=transition 93: a request no machine can read is a failure of Runtime, and its caller was told Store: the store could not answer
+scenario=failures_hold_a_code_and_a_fixed_sentence seed=2 commit=4bb852d02e2d6c76965708689c5e975d441d0eee assertion=transition 95: a request no machine can read is a failure of Runtime, and its caller was told Store: the store could not answer

@@ -6,7 +6,8 @@
 //! the runtime's message limit, which never runs, and is the runtime's; a request no machine can read, whose handler
 //! fails naming what it could not read, and is no failure of the store, which did nothing wrong; and a commit on a
 //! full disk, in SQLite's words, which is the store's. Each is failed with that code, nothing of it commits, and what
-//! the caller hears holds none of the words. The run then goes on on that record under the seed's faults.
+//! the caller hears holds none of the words. The run then goes on on that record under the seed's faults, which
+//! free the full disk when its time comes.
 use super::truth::{Run, Truth, note, script_then_faults, write};
 use crate::Ending;
 use temper_kernel::outcome::{FailureCode, WriteOutcome};
@@ -66,7 +67,6 @@ fn script(run: &mut Run<Truth>) -> Result<(), Failure> {
     let full = note(ORDER, 3, &"x".repeat(LARGE_BYTES));
     let heard = run.ask(1, ORDER, &full)?;
     failed_in_fixed_words(run, "a commit on a full disk", FailureCode::Store, &heard)?;
-    run.sim.apply(Step::FillDisk(1, None), &mut run.checks)?;
 
     let log = run.log_on(1, ORDER)?;
     if log.len() != 1 {
