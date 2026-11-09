@@ -139,6 +139,7 @@ impl ServedMachine {
         Self {
             moves: None,
             holds: None,
+            unreadable: None,
             control_read: None,
         }
     }
