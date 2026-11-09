@@ -1182,37 +1182,6 @@ example : firstRefused signature [] facts {} commands = some 0 := by
 
 end AnAndNormalisedToWhatItDoesNotHold
 
-namespace AbsorbOfWhatHoldsNoFalse
-
-def signature : Signature where
-  sorts := []
-  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
-  datatypes := []
-
-def unreadable : Term := .app .list []
-
-def t0 : Term := (.app (.symbol "p") [])
-def t1 : Term := (.app (.symbol "q") [])
-def t2 : Term := (.app .or [t0, t1])
-def t3 : Term := (.app .and [.true_])
-def t4 : Term := (.app .eq [t3, .false_])
-def facts : List Term := [t2]
-def commands : List Command := [
-  .step .absorb [] [t4] none,
-  .step .evaluate [] [t3] none,
-  .step .symm [1] [] none,
-  .step .trans [2, 0] [] none,
-  .step .distinctValues [] [.true_, .false_] none,
-  .step .contra [3, 4] [] (some .false_)]
-
-/-- Rust: refused at command 1, SideConditionFails. -/
-example : accepts signature [] facts commands = false := by decide +kernel
-
-example : firstRefused signature [] facts {} commands = some 0 := by
-  decide +kernel
-
-end AbsorbOfWhatHoldsNoFalse
-
 namespace DistinctWithAnotherMeaning
 
 def signature : Signature where

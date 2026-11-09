@@ -303,20 +303,21 @@ def Term.isApp (h : Head) : Term → Bool
   | .app g _ => g == h
   | _ => false
 
-/-- Whether flattening the `and`s, if either side is one, or the `or`s, if either side is one, gives the same
-members. Order, nesting and repeats don't matter. -/
+/-- Whether flattening the `and`s, if either side is one, or else the `or`s, if either side is one,
+gives the same members. Order, nesting and repeats don't matter. -/
 def sameUnderAci (a b : Term) : Bool :=
-  ((a.isApp .and || b.isApp .and) && sameMembers (flattenAnd a) (flattenAnd b)) ||
-    ((a.isApp .or || b.isApp .or) && sameMembers (flattenOr a) (flattenOr b))
+  if a.isApp .and || b.isApp .and then sameMembers (flattenAnd a) (flattenAnd b)
+  else (a.isApp .or || b.isApp .or) && sameMembers (flattenOr a) (flattenOr b)
 
 theorem holds_of_sameUnderAci {sig : Signature} {m : Model sig} {env : Env m} {a b : Term}
     (h : sameUnderAci a b = true) : Holds m env a ↔ Holds m env b := by
-  simp only [sameUnderAci, Bool.or_eq_true, Bool.and_eq_true] at h
-  rcases h with ⟨_, h⟩ | ⟨_, h⟩
+  unfold sameUnderAci at h
+  split at h
   · obtain ⟨hab, hba⟩ := sameMembers_spec h
     rw [holds_flattenAnd a, holds_flattenAnd b]
     exact ⟨fun h l hl => h l (hba l hl), fun h l hl => h l (hab l hl)⟩
-  · obtain ⟨hab, hba⟩ := sameMembers_spec h
+  · simp only [Bool.and_eq_true] at h
+    obtain ⟨hab, hba⟩ := sameMembers_spec h.2
     rw [holds_flattenOr a, holds_flattenOr b]
     exact ⟨fun ⟨l, hl, ht⟩ => ⟨l, hab l hl, ht⟩, fun ⟨l, hl, ht⟩ => ⟨l, hba l hl, ht⟩⟩
 
@@ -337,51 +338,5 @@ theorem aciNorm_is_sound : Sound aciNorm := by
     simp only [holds_eq]
     exact value_eq_of_holds_iff m hEnv hsort h2 (holds_of_sameUnderAci hsame)
   · simp at h
-
-/-- This is cvc5's `absorb` on Booleans: what holds an operator's zero is that zero, an `and` holding `false`
-and an `or` holding `true`, however they nest. -/
-def absorb : RuleFn
-  | sig, _, [.eq a (.bool false)] =>
-      if sortOf sig a = some .bool ∧ (flattenAnd a).contains (.bool false) = true then
-        some (.eq a (.bool false))
-      else none
-  | sig, _, [.eq a (.bool true)] =>
-      if sortOf sig a = some .bool ∧ (flattenOr a).contains (.bool true) = true then
-        some (.eq a (.bool true))
-      else none
-  | _, _, _ => none
-
-theorem absorb_is_sound : Sound absorb := by
-  open_rule absorb
-  · split at h
-    · simp only [Option.some.injEq] at h; subst h
-      rename_i a hcond
-      obtain ⟨hsort, hzero⟩ := hcond
-      obtain ⟨t, h1, h2⟩ := sortOf_eq_inv hc
-      rw [hsort] at h1; simp only [Option.some.injEq] at h1; subst h1
-      simp only [holds_eq]
-      refine value_eq_of_holds_iff m hEnv hsort h2 ?_
-      have hmem : Term.bool false ∈ flattenAnd a := by simpa using hzero
-      constructor
-      · intro hold
-        exact (holds_flattenAnd a).1 hold _ hmem
-      · intro hold
-        simp at hold
-    · simp at h
-  · split at h
-    · simp only [Option.some.injEq] at h; subst h
-      rename_i a hcond
-      obtain ⟨hsort, hzero⟩ := hcond
-      obtain ⟨t, h1, h2⟩ := sortOf_eq_inv hc
-      rw [hsort] at h1; simp only [Option.some.injEq] at h1; subst h1
-      simp only [holds_eq]
-      refine value_eq_of_holds_iff m hEnv hsort h2 ?_
-      have hmem : Term.bool true ∈ flattenOr a := by simpa using hzero
-      constructor
-      · intro _
-        simp
-      · intro _
-        exact (holds_flattenOr a).2 ⟨_, hmem, by simp⟩
-    · simp at h
 
 end Checker

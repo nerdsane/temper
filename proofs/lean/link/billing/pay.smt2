@@ -6,4 +6,4 @@
 (declare-const moved.status.status Status)
 (declare-const status.Open Status)
 (declare-const input.int.amount Int)
-(assert (not (=> (and (and (not (< moved.int.paid 0)) (< 0 moved.int.amount)) (and (or (= moved.status.status status.Open) false) (and (= input.int.amount moved.int.amount) (not (or (or (or false false) (or false (or false false))) false))))) (and (not (< moved.int.amount 0)) (< 0 moved.int.amount)))))
+(assert (not (=> (and (and (not (< moved.int.paid 0)) (< 0 moved.int.amount)) (and (or (= moved.status.status status.Open) false) (= input.int.amount moved.int.amount))) (and (not (< moved.int.amount 0)) (< 0 moved.int.amount)))))

@@ -33,4 +33,4 @@ three standard axioms and no more.
 - The questions are quantifier-free, as the translation's are. A cross-record rule's "any other record" is a
   free variable.
 - No Rust builds these questions: `temper-check` has no obligation builder. That is Verus's part of decision
-  51, and C-12's row stays not met until it lands. `checks/49-lean-link` runs this on the gate.
+  51. The gate doesn't run this, and C-12's row stays not met.

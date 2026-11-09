@@ -1,8 +1,0 @@
-; `absorb`: what it is said to absorb must hold the operator's zero.
-(proves @this)
-(step @e absorb () ((= (and true) false)))
-(step @t evaluate () ((and true)))
-(step @s symm (@t) ())
-(step @c trans (@s @e) ())
-(step @n distinct_values () (true false))
-(step @done contra (@c @n) () false)

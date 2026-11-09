@@ -49,7 +49,6 @@ pub fn apply_computed(
         Computed::DistinctElim => distinct_elim(terms, args),
         Computed::DistinctValues => distinct_values(terms, args),
         Computed::AciNorm => aci_norm(terms, args),
-        Computed::Absorb => absorb(terms, args),
         Computed::Evaluate => arith::evaluate(terms, args),
         Computed::ArithSumUb => arith::arith_sum_ub(terms, premises),
         Computed::ArithMultPos => arith::arith_multiply(terms, args, true),
@@ -489,42 +488,18 @@ fn aci_norm(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> {
         return Err(Why::ArgumentsDoNotFit);
     };
     let (left, right) = terms.eq_sides(*equality)?.ok_or(Why::ArgumentsDoNotFit)?;
-    let mut read_as_a_list = false;
     for (op, identity) in [(Op::And, TRUE), (Op::Or, FALSE)] {
         if terms.op_args(left, op)?.is_some() || terms.op_args(right, op)?.is_some() {
-            read_as_a_list = true;
             let same = flattened(terms, left, op, identity, DepthLeft::of(RECURSION))?
                 == flattened(terms, right, op, identity, DepthLeft::of(RECURSION))?;
-            if same {
-                return Ok(*equality);
-            }
+            return if same {
+                Ok(*equality)
+            } else {
+                Err(Why::SideConditionFails)
+            };
         }
     }
-    Err(if read_as_a_list {
-        Why::SideConditionFails
-    } else {
-        Why::ArgumentsDoNotFit
-    })
-}
-
-/// What holds an operator's zero is that zero: an `and` holding `false`, an `or` holding `true`.
-fn absorb(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> {
-    let [Arg::Term(equality)] = args else {
-        return Err(Why::ArgumentsDoNotFit);
-    };
-    let (left, zero) = terms.eq_sides(*equality)?.ok_or(Why::ArgumentsDoNotFit)?;
-    let (op, identity) = if zero == FALSE {
-        (Op::And, TRUE)
-    } else if zero == TRUE {
-        (Op::Or, FALSE)
-    } else {
-        return Err(Why::ArgumentsDoNotFit);
-    };
-    if flattened(terms, left, op, identity, DepthLeft::of(RECURSION))?.contains(&zero) {
-        Ok(*equality)
-    } else {
-        Err(Why::SideConditionFails)
-    }
+    Err(Why::ArgumentsDoNotFit)
 }
 
 // ---- quantifiers ----

@@ -150,7 +150,6 @@ inductive Rule where
   | distinctElim
   | distinctValues
   | aciNorm
-  | absorb
   | evaluate
   | arithSumUb
   | arithMultPos
@@ -307,7 +306,6 @@ def conclude : Rule → RuleFn
   | .distinctElim => Checker.distinctElim
   | .distinctValues => Checker.distinctValues
   | .aciNorm => Checker.aciNorm
-  | .absorb => Checker.absorb
   | .evaluate => Checker.evaluate
   | .arithSumUb => Checker.arithSumUb
   | .arithMultPos => Checker.arithMultPos
@@ -461,7 +459,6 @@ def name : Rule → String
   | .distinctElim => "distinct-elim"
   | .distinctValues => "distinct_values"
   | .aciNorm => "aci_norm"
-  | .absorb => "absorb"
   | .evaluate => "evaluate"
   | .arithSumUb => "arith_sum_ub"
   | .arithMultPos => "arith_mult_pos"
@@ -617,7 +614,6 @@ theorem every_rule_is_sound : ∀ r : Rule, Sound r.conclude
   | .distinctElim => distinctElim_is_sound
   | .distinctValues => distinctValues_is_sound
   | .aciNorm => aciNorm_is_sound
-  | .absorb => absorb_is_sound
   | .evaluate => evaluate_is_sound
   | .arithSumUb => arithSumUb_is_sound
   | .arithMultPos => arithMultPos_is_sound
