@@ -241,6 +241,8 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-host", HOST),
     ("temper-api", KERNEL),
     ("temper-wasm", MODULE_HOST),
+    // Carved out of temper-wasm, with the same reach: what both engines share and what a module may import.
+    ("temper-module-engine", MODULE_HOST),
     ("temper-module-load", MODULE_LOAD),
     ("temper-policy", POLICY),
     ("temper-serve", SERVE),

@@ -15,15 +15,14 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::{env, fs};
 
-use temper_ir::kinds::module::ModuleForm;
-use temper_ir::values::Name;
-use temper_wasm::imports::allowed;
+use sha2::{Digest, Sha256};
+use temper_module_engine::{Form, allowed, engine_settings};
 use wasmtime::Engine;
 use wasmtime::component::Component;
 
 /// The engine a module compiles under: what it shares with the engine that runs it, and what only a compiler reads.
 fn engine() -> Result<Engine, String> {
-    let mut settings = temper_wasm::engine_settings().map_err(|refused| format!("{refused:?}"))?;
+    let mut settings = engine_settings()?;
     settings.cranelift_nan_canonicalization(true);
     Engine::new(&settings).map_err(|error| error.to_string())
 }
@@ -49,14 +48,14 @@ fn compiled(module: &Path) -> Result<Vec<u8>, String> {
 fn compile(module: &str, artefact: &str) -> Result<(), String> {
     let bytes = compiled(Path::new(module))?;
     fs::write(artefact, &bytes).map_err(|error| format!("{artefact}: {error}"))?;
-    println!("{}", hex_of(&temper_ir::hash::sha256(&bytes).0));
+    println!("{}", hex_of(&Sha256::digest(&bytes)));
     Ok(())
 }
 
 /// What a node reads of a module: what it compiles to, as hex text, in a file named by its hash, since a node reads text.
 fn artefact(module: &str, directory: &str) -> Result<(), String> {
     let bytes = compiled(Path::new(module))?;
-    let hash = hex_of(&temper_ir::hash::sha256(&bytes).0);
+    let hash = hex_of(&Sha256::digest(&bytes));
     let file = format!("{directory}/{hash}.artefact");
     fs::write(&file, hex_of(&bytes)).map_err(|error| format!("{file}: {error}"))?;
     println!("{hash}");
@@ -74,13 +73,17 @@ fn read(form: &str, module: &str) -> Result<(), String> {
     let bytes = fs::read(module).map_err(|error| format!("{module}: {error}"))?;
     let engine = engine()?;
     let component = Component::new(&engine, &bytes).map_err(|error| format!("not-a-component {error:?}"))?;
-    allowed(&engine, &form, &component).map_err(|refused| format!("import {}", refused.import))
+    allowed(&engine, form, &component).map_err(|refused| format!("import {}", refused.import))
 }
 
 /// A Rust constant's name for a fixture's file.
 fn constant_of(stem: &str) -> Result<String, String> {
     let name = stem.replace('-', "_");
-    Name::parse(&name).map_err(|_| format!("{stem} makes no name"))?;
+    let is_a_name = name.starts_with(|letter: char| letter.is_ascii_lowercase())
+        && name.chars().all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '_');
+    if !is_a_name {
+        return Err(format!("{stem} makes no name"));
+    }
     Ok(name.to_uppercase())
 }
 

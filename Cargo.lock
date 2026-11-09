@@ -3229,6 +3229,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "temper-module-engine"
+version = "0.1.0"
+dependencies = [
+ "wasmtime",
+]
+
+[[package]]
 name = "temper-module-load"
 version = "0.1.0"
 dependencies = [
@@ -3331,6 +3338,7 @@ version = "0.1.0"
 dependencies = [
  "temper-ir",
  "temper-kernel",
+ "temper-module-engine",
  "temper-module-load",
  "wasmtime",
 ]
