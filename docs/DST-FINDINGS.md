@@ -437,7 +437,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/served.rs`, since fb8c055f.
 - **Fixed:** in the push that adds this line. The door decides under the grants the node has adopted, and until it has adopted any it starts following them and sends the request to the actor, which says it hasn't heard them yet.
 
-## 73. A program's id that is no text made a person
+## 74. A program's id that is no text made a person
 
 - **Scenario:** `a_program_id_that_is_no_text_is_no_person` seed 0, in `scenarios/read/real-app-inputs/RED.md`. Used as a user, `docs/used-as-a-user/user-team.md`.
 - **Found at:** 63b8ed80, as a user, and again at a2a55cb3 (main's 60f66b38), where the scenario went red.
@@ -445,7 +445,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** in the push that adds this line: a `client_id` that is there and is no text makes no presentation, so the caller hears `401 malformed`.
 
-## 74. A pending decision was taken for what the app doesn't declare
+## 75. A pending decision was taken for what the app doesn't declare
 
 - **Scenario:** none. Used as a user, `docs/used-as-a-user/user-team.md`.
 - **Found at:** 63b8ed80, and again at a2a55cb3.
