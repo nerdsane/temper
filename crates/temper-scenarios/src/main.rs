@@ -11,6 +11,7 @@ mod auth_agent_kind;
 mod auth_caller_identity;
 #[path = "../../../scenarios/door/declared-destinations/mod.rs"]
 mod door_declared_destinations;
+mod grants;
 mod heavy;
 #[path = "../../../scenarios/host/conformance/mod.rs"]
 mod host_conformance;
