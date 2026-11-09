@@ -456,8 +456,8 @@ impl SeedAnswer {
             ));
         }
         for (fault, kinds) in FAULTS_TO_REACH {
-            let landed = |kind: &&str| self.landed.iter().any(|(landed, times)| landed == kind && *times > 0);
-            if !kinds.iter().any(landed) {
+            let reached = |kind: &&str| self.landed.iter().any(|(name, times)| name.as_str() == *kind && *times > 0);
+            if !kinds.iter().any(reached) {
                 return Some(format!(
                     "the seed set's runs reached no fault of {fault}, {}, so it says nothing of that fault",
                     kinds.join(" or ")
