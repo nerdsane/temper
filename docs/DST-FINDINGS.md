@@ -493,6 +493,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `key_of` and its caller in `crates/temper-api/src/lib.rs`.
 - **Fixed:** open.
 
+## 84. A node of newer main can't read a bucket an older main wrote, and one life of it neither listens nor stops
+
+- **Scenario:** none: the simulator runs one commit's code over its own bucket, and never starts a newer program over what an older one wrote. Used as a user, `docs/used-as-a-user/user-breaker.md`.
+- **Found at:** f417f8ad, over a SeaweedFS bucket that `temper-serve` at 8fafb5b8 had written: a cluster, two tenants, two apps, their bundles and a few hundred moves.
+- **Wrong:** started again with the newer program on the same bucket and disk, the node said `node: a handler of cluster-platform failed: Malformed { reading: "a byte" }` and stopped, twice; its third life wrote that line 614 times in under a minute and neither listened nor stopped, so a supervisor waiting on its exit waits for good. Admission at f417f8ad admitted both apps again under the new key `1-1-6-0-4`, so the bundles were not what failed: the cluster's platform log was. The same program on a new bucket came up first time and served. Which commit between 8fafb5b8 and f417f8ad changed what that log's commits are read as was not bisected; `crates/temper-kernel/src/platform.rs` and the IR's readers moved in that range.
+- **Where:** our code, or how a log's commits are read across commits: not looked into further. Whether a development build owes a bucket an earlier one wrote is for the lead; a node that loops on a log it can't read, with no exit, is wrong either way.
+- **Fixed:** open.
+
+## 85. Two nodes could seal under one key with the same nonce
+
+- **Scenario:** none yet. Found by reading, in the DST audit of 9 November, because `temper-serve`'s shell runs in no scenario (that audit's finding 1). A scenario is owed with the shell library: two nodes that boot in the same simulated millisecond, red on the old derivation.
+- **Found at:** reading main 7bd8c3ea, `Shell::nonce` in `crates/temper-serve/src/main.rs`.
+- **Wrong:** a request's nonce was a digest of the root key's file, the boot's clock and a count, and left out which node made it. Every node of a cluster seals under the same root key, so two nodes that booted in the same millisecond drew the same nonces in the same order, and the same caller's sealed subject (`identity_ask`) sealed on each could use one nonce twice under one key, which `temper_kernel::seal` says gives both values away.
+- **Where:** our code, `crates/temper-serve/src/main.rs`.
+- **Fixed:** in the push that adds this line. The nonce is a digest of `nonce`, the root key's file, the node's number, the boot's clock and a count, so it is also never the vault's draw from the same inputs. One node's clock set back to the same millisecond can still repeat one, as `docs/NOT-WIRED.md` says.
+
 # Part 2: bugs in the DST harness itself
 
 ## 73. The simulator's node asks its grants again only on a clock, where a real node asks on each control commit
