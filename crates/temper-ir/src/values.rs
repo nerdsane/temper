@@ -939,7 +939,7 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
             Type::Principal => value is Principal,
             Type::Record(fields) => value matches Value::Record(values) && {
                 &&& values@.len() == fields@.len()
-                &&& forall|at: int| 0 <= at < fields@.len() ==> #[trigger] field_is_held(values@, fields@[at], below)
+                &&& forall|at: int| 0 <= at < fields@.len() ==> field_is_held(values@, #[trigger] fields@[at], below)
             },
             Type::List(item) => value matches Value::List(values) && forall|at: int|
                 0 <= at < values@.len() ==> has_type(#[trigger] values@[at], *item, below),
@@ -1045,7 +1045,7 @@ impl Value {
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
                         entries@ == fields@,
-                        forall|at: int| 0 <= at < it.index@ ==> #[trigger] field_is_held(values@, fields@[at], below.levels()),
+                        forall|at: int| 0 <= at < it.index@ ==> field_is_held(values@, #[trigger] fields@[at], below.levels()),
                 ~*/
                 {
                     /*~ proof { assert(fields@[it.index@ as int] == *entry); } ~*/
@@ -1071,7 +1071,7 @@ impl Value {
                 proof {
                     assert(below.levels() == (levels - 1) as nat);
                     assert(values@.len() == fields@.len());
-                    assert forall|at: int| 0 <= at < fields@.len() implies #[trigger] field_is_held(values@, fields@[at], (levels - 1) as nat) by {
+                    assert forall|at: int| 0 <= at < fields@.len() implies field_is_held(values@, #[trigger] fields@[at], (levels - 1) as nat) by {
                         assert(field_is_held(values@, fields@[at], below.levels()));
                     }
                     assert(has_type(*self, *expected, levels));
