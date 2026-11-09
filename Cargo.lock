@@ -1367,6 +1367,7 @@ name = "temper-host"
 version = "0.1.0"
 dependencies = [
  "temper-kernel",
+ "temper-policy",
  "temperd-execution",
  "temperd-ownership",
 ]
