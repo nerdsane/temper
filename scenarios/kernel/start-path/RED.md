@@ -11,6 +11,13 @@ It is out of `mod.rs` and its file is out of the tree again. Its file stands at 
 
 With the final ask made as `run.ask`, and with the last check holding the app ready when a file older than the failed start's epoch landed after the rot, main's code passed all of seeds 0 to 198. So the fixed scenario fails nothing on main's code, and it needs a red of its own.
 
+## `a_read_of_no_control_actor_claims_nothing`'s red on the tree main brought
+
+Main brought a change to `crates/temper-scenarios/src/heavy.rs`, a Rust file of the scenarios crate, so its reds below from before that merge no longer count. It ran again at the commit below, which is that merge, with `a_failed_control_actor_fails_its_app` taken out, and with the control actor's door taken out the same way: it sends everything to the actor. The commit after these lines puts it back byte for byte. It failed on an assertion on seeds 0 to 3, all it ran.
+
+scenario=a_read_of_no_control_actor_claims_nothing seed=0 commit=af371904a4596b373ca8c0f826079a7284d75f8e assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_read_of_no_control_actor_claims_nothing seed=1 commit=af371904a4596b373ca8c0f826079a7284d75f8e assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
 ## The two that stayed out, back in
 
 `a_failed_control_actor_fails_its_app` and `a_read_of_no_control_actor_claims_nothing` are back in `mod.rs`, each changed for the reason that kept it out.
