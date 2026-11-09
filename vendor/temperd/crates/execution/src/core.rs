@@ -484,7 +484,8 @@ impl Execution {
 pub struct Execution {
     config: Config,
     admitting: bool,
-    /// With the seam on, a node that has not had its lease yet holds what comes in until it has.
+    /// With the seam on, or a node's own configuration, a node that has not had its lease yet holds what comes in until
+    /// it has.
     booting: bool,
     shutting_down: bool,
     actors: BTreeMap<String, Slot>,
@@ -508,7 +509,7 @@ impl Execution {
         Self {
             config,
             admitting: false,
-            booting: config.seam,
+            booting: config.seam || config.waits_for_its_lease,
             shutting_down: false,
             actors: BTreeMap::new(),
             queue: VecDeque::new(),
