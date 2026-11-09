@@ -1593,11 +1593,6 @@ impl ActorMachine for PlatformMachine {
     /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
-        if let Some(running) = self.running.clone()
-            && let Some(app) = self.of_an_app()
-        {
-            app.runs_in(Ok(running))?;
-        }
         Ok(())
     }
 
@@ -1641,9 +1636,14 @@ impl ActorMachine for PlatformMachine {
 
     /// An app's actor is its app's to say. A platform log answers for itself, the one way it decides anything, on no
     /// rows: what leaves nothing is its answer, and what tried to leave something goes to the log, which claims as ever.
-    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+    fn told_on_nothing(
+        &mut self,
+        running: Option<&RunningScope>,
+        request: &[u8],
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, MachineError> {
         if let Some(app) = self.of_an_app() {
-            return app.told_on_nothing(request, now_ms);
+            return app.told_on_nothing(running, request, now_ms);
         }
         let mut nothing = NothingStored { now_ms, wrote: false };
         let reply = self.handle(request, &mut nothing)?;

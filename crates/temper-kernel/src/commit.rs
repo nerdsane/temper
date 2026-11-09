@@ -3246,7 +3246,12 @@ impl ActorMachine for MoveMachine {
     /// that isn't a first move, or a first move the step refuses, gets that refusal. What tried to leave something goes
     /// to the actor, which claims as ever. So does what the step lets through to the policy door when no host has
     /// handed this machine one, as a node's door has not: only the actor can ask it.
-    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+    fn told_on_nothing(
+        &mut self,
+        _running: Option<&RunningScope>,
+        request: &[u8],
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, MachineError> {
         let mut nothing = NothingStored { now_ms, wrote: false };
         let reply = self.handle(request, &mut nothing)?;
         let policy_decides = self.door.is_none()

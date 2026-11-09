@@ -26,7 +26,7 @@ use temper_step::TransitionTable;
 use crate::commit::{MoveMachine, Serving};
 use crate::control::{NodeHolds, is_control_actor, read_of_its_log, run_control};
 use crate::policy::MakesDoors;
-use crate::scope::{AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap};
+use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
@@ -132,8 +132,6 @@ pub struct ServedMachine {
     unreadable: Option<BundleUnreadable>,
     /// What this actor's start read of its log came to, if it is its app's control actor.
     control_read: Option<Result<ReadAnswer, StartFailure>>,
-    /// The name it runs under is its app's control actor's.
-    is_control: bool,
 }
 
 impl ServedMachine {
@@ -144,7 +142,6 @@ impl ServedMachine {
             holds: None,
             unreadable: None,
             control_read: None,
-            is_control: false,
         }
     }
 
@@ -161,7 +158,6 @@ impl ServedMachine {
             holds: Some(holds),
             unreadable: None,
             control_read: None,
-            is_control: false,
         }
     }
 
@@ -178,11 +174,6 @@ impl ServedMachine {
 
 impl ActorMachine for ServedMachine {
     const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
-
-    fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
-        self.is_control = is_control_actor(Some(&running?));
-        Ok(())
-    }
 
     /// What its node was started with for this actor's app, over anything it was made knowing.
     fn serves(&mut self, bundle: Option<&HeldBundle>) {
@@ -232,14 +223,19 @@ impl ActorMachine for ServedMachine {
     /// to the actor, which claims as ever. Any other actor is the moves', and what its moves can't read is no reason to
     /// claim it. Neither is anything asked of an app with no bundle here, but for its control actor, which is how a
     /// bundle gets deployed.
-    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
-        if self.is_control {
+    fn told_on_nothing(
+        &mut self,
+        running: Option<&RunningScope>,
+        request: &[u8],
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, MachineError> {
+        if is_control_actor(running) {
             let nothing = NodeHolds::nothing();
             let mut stored = NothingStored { now_ms, wrote: false };
             let reply = run_control(self.holds.as_ref().unwrap_or(&nothing), request, &mut stored)?;
             return Ok((!stored.wrote).then_some(reply));
         }
-        self.moves()?.told_on_nothing(request, now_ms)
+        self.moves()?.told_on_nothing(running, request, now_ms)
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {

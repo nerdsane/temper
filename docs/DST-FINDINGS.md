@@ -306,7 +306,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** cd57ccf9, by an audit's probe, on every seed it ran. On record at fad711fa.
 - **Wrong:** `ServedMachine::told_on_nothing` sent anything that read as a `ControlRequest` to the actor, so a read of the pointer through the door left owner epoch 1 and a first snapshot, against S-CLUSTER-02's default. It went by the bytes alone, so the same bytes claimed an ordinary actor with no files too.
 - **Where:** our code, `crates/temper-kernel/src/served.rs`.
-- **Fixed:** this push. A machine is told the scope it runs in before a door asks it, as `runs_in` always was, so its app's control actor answers on no rows what leaves nothing, and those bytes are nothing to any other actor.
+- **Fixed:** this push. A door hands a machine the scope it minted, as a start hands `recovered` its own, so an app's control actor answers on no rows what leaves nothing, and those bytes are nothing to any other actor.
 
 ## 52. A real node's configuration refused requests as it came back
 

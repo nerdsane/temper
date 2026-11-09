@@ -276,7 +276,7 @@ fn main() -> ExitCode {
     );
 
     // What a machine does on an actor with no files: most say nothing, and it holds no row and takes none.
-    let told = SaysNothing.told_on_nothing(b"anything", 1);
+    let told = SaysNothing.told_on_nothing(None, b"anything", 1);
     expect("a machine with nothing to say", matches!(told, Ok(None)), format!("{told:?}"));
     let mut nothing = NothingStored { now_ms: 1, wrote: false };
     let read = nothing.get(b"any key");
