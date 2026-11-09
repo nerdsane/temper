@@ -60,7 +60,7 @@ Under `afc1f0d7` the same requests gave the same shapes, other heads, since a co
 ## What this did not show
 
 - **That a head holds against the log.** An owner can keep these heads, but no route gives an owner a range of a log to walk them against: `CommitRange` and `chain::verify` have no route yet (the routes-and-webhooks row in `docs/NOT-WIRED.md`). Only the simulator walked them here: `each_log_names_its_head_on_a_receipt` holds every head anyone heard against each node's copy of the log, under the seed's faults.
-- **A move's head on a real node.** The first write of a note answered `200 {"actor":"...-Note-first","position":0,"chain_head":"","bundle":"a377468a...","mark":"recorded"}`, an empty head, at both commits. `docs/used-as-a-user/user-big-app/runs/` shows the same on other records. Not looked into: `docs/DST-FINDINGS.md`, finding 73.
+- **A move's head on a real node.** The first write of a note answered `200 {"actor":"...-Note-first","position":0,"chain_head":"","bundle":"a377468a...","mark":"recorded"}`, an empty head, at both commits. `docs/used-as-a-user/user-big-app/runs/` shows the same on other records. Not looked into: `docs/DST-FINDINGS.md`, finding 74.
 - Nothing here ran under a fault, and it is one node. `checks/44-serve-runs`, `checks/82-proof-budget`, which holds the rejected rule's fix in `checks/explorer/src/gate_checks.rs`, and the whole gate were not run.
 
 ## In the simulator, at `bc358546`

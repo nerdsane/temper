@@ -359,11 +359,11 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 58. An empty record id read as an outage
 
-- **Scenario:** none on main. Used as a user, `docs/used-as-a-user/user-first-time.md`: `POST /apps/<id>/tdata/Loan('')/App.lend` and `GET /apps/<id>/tdata/Loan('')` on a real `temper-serve`, 503 each. `an_id_is_held_at_its_route`, on the local branch `work/uft-red` (d52597c8), asks the same through the production API, and its red is not taken yet.
+- **Scenario:** `what_is_no_id_is_no_outage` seed 0, through the production API. Used as a user first, `docs/used-as-a-user/user-first-time.md`: `POST /apps/<id>/tdata/Loan('')/App.lend` and `GET /apps/<id>/tdata/Loan('')` on a real `temper-serve`, 503 each, at d638a821 and again at 18c715b1.
 - **Found at:** d638a821.
-- **Wrong:** S-IR-05's default says a read on an invalid id is absent with its code before any store is asked, so it never reads as an outage, and a first move naming one is refused with a typed reason. An empty id was told to come back later. The route keeps a record's id as text (`record_of` in `crates/temper-api/src/route.rs`) and names an actor by it, and the kernel's `names_an_invalid_id` answers only a read that reaches a machine. Where the 503 came from was not looked into.
+- **Wrong:** S-IR-05's default says a read on an invalid id is absent with its code before any store is asked, so it never reads as an outage, and a first move naming one is refused with a typed reason. An empty id was told to come back later. The route kept a record's id as text (`record_of` in `crates/temper-api/src/route.rs`), and the API made it an `OpaqueId` by `new`, which gives an invalid one no bytes, so the request the kernel got did not read.
 - **Where:** our code.
-- **Fixed:** open.
+- **Fixed:** this push: the route parses the id with `OpaqueId::parse`, so what is no id is an undeclared route, and no store is asked. `an_id_is_held_at_its_route`, on the local branch `work/uft-red`, also asks that a read of an id at `RECORD_ID`'s limit answers `no_such_record`, and it answers 503 in the simulator too, red at 1406620b: that waits on finding 59.
 
 ## 59. A record id within its limit can't be stored on a real disk, and the store retries it without end
 
@@ -437,12 +437,35 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/served.rs`, since fb8c055f.
 - **Fixed:** in the push that adds this line. The door decides under the grants the node has adopted, and until it has adopted any it starts following them and sends the request to the actor, which says it hasn't heard them yet.
 
-## 73. A move's receipt on a real node named an empty chain head
+## 74. A move's answer names no chain head
 
-- **Scenario:** none: this is a real node, which the simulator's S-LOG-07 scenarios don't reach this way, since `scenarios/kernel/log-chain` asks a machine of its own (`Items`) and not an app's move through `temper-api`. Used as a user, `docs/used-as-a-user/wire-door.md`.
-- **Found at:** afc1f0d7, and again at bc358546. `docs/used-as-a-user/user-big-app/runs/` shows the same on main, unremarked.
-- **Wrong:** the first write of a note answered `200 {"actor":"...-Note-first","position":0,"chain_head":"","bundle":"...","mark":"recorded"}`, so an owner keeps no head of that commit. S-LOG-07 has the action route name the head at the position it reflects. A read of a record names one, and so did each platform log's and control actor's receipt in the same run. In `user-big-app`'s runs, answers at positions 0 and 1 of other records name none too.
-- **Where:** not settled: our code's move path on a real node (`naming_its_head` in `crates/temper-kernel/src/commit.rs` puts an empty head where `head_at` finds no row at the position) or how the runtime's transaction reads a row its handler wrote. Not looked into.
+- **Scenario:** `a_receipt_names_its_head` seed 0, red at 1406620b, on the local branch `work/uft-red`: `a move's answer names no chain head: {"actor":"...-Note-n1","position":0,"chain_head":"", ...}`. Used as a user on a real `temper-serve` at 18c715b1: every `"mark":"recorded"` and `"mark":"replayed"` answer said `"chain_head":""`, while each read named a head.
+- **Found at:** 1406620b. Seen as a user too, on a real `temper-serve` at afc1f0d7 and bc358546 (`docs/used-as-a-user/wire-door.md`), and in `docs/used-as-a-user/user-big-app/runs/`.
+- **Wrong:** S-LOG-07 says every receipt names the chain head at the position it reflects, so an owner's tool has something to keep. A move's answer goes out through `naming_its_head` (`crates/temper-kernel/src/commit.rs`), which asks `head_at` for the commit's row, and the API's `head_text` reads none. Where the head is lost was not found.
+- **Where:** our code.
+- **Fixed:** open.
+
+## 75. A node served a version its app's owner was refused, and named the old one
+
+- **Scenario:** none. Used as a user on a real `temper-serve` at 18c715b1.
+- **Found at:** 18c715b1.
+- **Wrong:** `POST /apps/<id>/bundles` with a second admitted version of an app with records answered 422 `new_version_not_checked_yet`. A node then started with `--app <prefix> <that hash> <its verdicts>` served it: a `renew` the first version's guard refuses went through at position 3, and the next was refused with the second version's sentence. Each answer said `"bundle":"445b391d..."`, the first version's hash. So what a node runs is what its command line names, whatever the app's log says was deployed, and a receipt names a bundle that didn't decide it.
+- **Where:** our code: `temper-serve`'s `--app`, and what a node loads beside the app's pointer.
+
+## 76. A program's id that is no text made a person
+
+- **Scenario:** `a_program_id_that_is_no_text_is_no_person` seed 0, in `scenarios/read/real-app-inputs/RED.md`. Used as a user, `docs/used-as-a-user/user-team.md`.
+- **Found at:** 63b8ed80, as a user, and again at a2a55cb3 (main's 60f66b38), where the scenario went red.
+- **Wrong:** under a binding that signs people in, a credential its issuer signed whose `client_id` was `7`, `null`, a list or an object was read as the person its subject names, where S-AUTH-02 says no person is the default. On a real node it read every field of a loan only people read, and made `take_out`, which only the borrower in person may make. `text_in` in `crates/temper-kernel/src/presentation.rs` reads a claim that is no text as no claim, so `CallerDoor::found` saw no client id. Left as it was: an `agent_kind` that is no text is no kind, which `a_kind_comes_from_its_credential_alone` holds, so a forbid on that kind doesn't reach such a program, though no permit of the kind does either.
+- **Where:** our code.
+- **Fixed:** in the push that adds this line: a `client_id` that is there and is no text makes no presentation, so the caller hears `401 malformed`.
+
+## 77. A pending decision was taken for what the app doesn't declare
+
+- **Scenario:** none. Used as a user, `docs/used-as-a-user/user-team.md`.
+- **Found at:** 63b8ed80, and again at a2a55cb3.
+- **Wrong:** `POST /apps/<id>/decisions` took `{"action":"nonesuch","record":"there"}`, `{"read":"Nonesuch","record":"x"}` and `{"action":"ask","record":"not-there"}`, a move its caller may already make, each `200 {"decision":<n>}`. The move route says of the same `nonesuch` "Refused by the app, which declares no nonesuch; nothing in this version would pass. No decision would change this.", so one route files what the other says no decision changes. Nothing answers a decision yet (`docs/NOT-WIRED.md`), so none of these allowed anything.
+- **Where:** our code, the decisions route in `crates/temper-api`. Not looked into further.
 - **Fixed:** open.
 
 # Part 2: bugs in the DST harness itself

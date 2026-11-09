@@ -56,7 +56,11 @@ impl LoadRefusal {
         match self {
             Self::Spec(refusal) => refusal.reason.instead(),
             Self::Checks(refused) => refused.problem.suggestion(),
-            _ => None,
+            Self::NoSpec
+            | Self::SecondSpec { .. }
+            | Self::NotOfABundle { .. }
+            | Self::ModuleNotNamed { .. }
+            | Self::ModuleMissing { .. } => None,
         }
     }
 }
