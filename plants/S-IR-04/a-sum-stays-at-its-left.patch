@@ -1,0 +1,17 @@
+check: 49-quint-walks-the-step
+why: S-IR-04: the step's meaning of a sum differs from Quint's, so a move's next record is not what Quint's simulator holds.
+
+diff --git a/crates/temper-step/src/on_values.rs b/crates/temper-step/src/on_values.rs
+index b12b83bf..a4b0cb31 100644
+--- a/crates/temper-step/src/on_values.rs
++++ b/crates/temper-step/src/on_values.rs
+@@ -361,7 +361,8 @@ impl ValueSide for OnValues<'_> {
+     fn add(&mut self, one: &Value, two: &Value) -> Step<Value> {
+         let (first, second, kind) = same_number_kind(one, two, "add")?;
+         self.charge(first.magnitude().len().saturating_add(second.magnitude().len()))?;
+-        number_of_kind(integers::add(first, second).map_err(from_input_error)?, kind)
++        let _ = integers::add(first, second).map_err(from_input_error)?;
++        number_of_kind(first.clone(), kind)
+     }
+ 
+     fn subtract(&mut self, one: &Value, two: &Value) -> Step<Value> {
