@@ -6,8 +6,8 @@
 //! actor the host makes a [`ServedMachine`] and tells it what the node holds of that actor's app, by the handle it minted
 //! from the name the runtime holds the actor under (S-TENANT-01), so no request picks what serves it. A node that holds
 //! no bundle for an app serves that app's actors nothing, but for its control actor, which is how a bundle gets deployed
-//! ([`control`](crate::control)) and holds no record of the app's. A name in no app is a platform log's, and goes to
-//! [`PlatformMachine`], so one machine serves all a node holds.
+//! ([`control`](crate::control)) and holds no record of the app's. A node hosts a [`NodeMachine`], which is that beside
+//! its platform logs.
 //!
 //! This is thin, and `docs/NOT-WIRED.md` says how: a node serves what it was started with, one bundle per app, with no
 //! swap, and takes up no move of its app's pointer (S-VERIFY-02), `HeldBundle::of` takes the `App` itself until the bytes admission stores can be read
@@ -24,10 +24,10 @@ use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving};
 use crate::control::{ControlRequest, NodeHolds, is_control_actor, read_of_its_log, run_control};
-use crate::platform::{PlatformMachine, PlatformRequest};
-use crate::scope::{AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap};
+use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
+use crate::platform::PlatformMachine;
 use crate::start::{ReadAnswer, StartFailure};
-use crate::{ActorMachine, DueTimer, MachineError, Txn};
+use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
 /// One app's bundle as a node holds it: its table, and what its moves run under.
 #[derive(Clone, Debug)]
@@ -98,22 +98,32 @@ impl NodeBundles {
     }
 }
 
-/// The one real machine for every actor a node holds, serving what its node was started with for the app an actor's
-/// name is in. It decides nothing itself: a request of its app's control actor goes to [`control`](crate::control), a
-/// platform log's to [`PlatformMachine`], and every other request to a [`MoveMachine`].
+/// What a node's program hosts: one machine for every actor it holds, a platform log's or an app's, the actors of an app
+/// served by what the node was started with for that app.
+#[derive(Debug)]
+pub struct NodeMachine;
+
+impl MakesMachine for NodeMachine {
+    type Machine = PlatformMachine;
+    fn machine() -> PlatformMachine {
+        PlatformMachine::beside(ServedMachine::default())
+    }
+}
+
+/// The one real machine for an actor of whichever app its name is in, serving what its node was started with for that
+/// app. It decides nothing itself: a request of its app's control actor goes to [`control`](crate::control), and every
+/// other request to a [`MoveMachine`].
 #[derive(Debug, Default)]
 pub struct ServedMachine {
     moves: Option<MoveMachine>,
     holds: Option<NodeHolds>,
     /// What this actor's start read of its log came to, if it is its app's control actor.
     control_read: Option<Result<ReadAnswer, StartFailure>>,
-    /// This actor is a platform log, whose name is in no app.
-    platform: Option<PlatformMachine>,
 }
 
 impl ServedMachine {
-    /// A machine made knowing what it serves, as a node started with one table does: every app it meets is served by
-    /// these moves, and that table's bundle is the one bundle compiled on it.
+    /// A machine made knowing what it serves, as a node started with one table is: every app it meets is served by these
+    /// moves, and that table's bundle is the one bundle compiled on it.
     pub(crate) fn serving_only(moves: MoveMachine) -> Self {
         let first = moves.serving().clone();
         let holds = NodeHolds {
@@ -123,7 +133,7 @@ impl ServedMachine {
         Self {
             moves: Some(moves),
             holds: Some(holds),
-            ..Self::default()
+            control_read: None,
         }
     }
 
@@ -135,17 +145,6 @@ impl ServedMachine {
 }
 
 impl ActorMachine for ServedMachine {
-    /// A name in an app is an actor of that app. Any other is a platform log's, and only that says what it is.
-    fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
-        if matches!(running, Ok(RunningScope::Actor(_))) {
-            return Ok(());
-        }
-        let mut log = PlatformMachine::default();
-        log.runs_in(running)?;
-        self.platform = Some(log);
-        Ok(())
-    }
-
     /// What its node was started with for this actor's app, over anything it was made knowing.
     fn serves(&mut self, bundle: Option<&HeldBundle>) {
         if let Some(bundle) = bundle {
@@ -155,9 +154,6 @@ impl ActorMachine for ServedMachine {
     }
 
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
-        if let Some(log) = &mut self.platform {
-            return log.recovered(running, txn);
-        }
         if is_control_actor(running) {
             // What an app stands as is what its control actor's start came to, so a bundle that can't be loaded shows.
             if let Some(moves) = &mut self.moves {
@@ -173,28 +169,23 @@ impl ActorMachine for ServedMachine {
     }
 
     fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
-        match (&self.platform, self.control_read, &self.moves) {
-            (Some(log), ..) => log.read_at_start(),
-            (None, Some(read), _) => read,
-            (None, None, Some(moves)) => moves.read_at_start(),
-            (None, None, None) => Err(StartFailure::RecoveryFailed),
+        match (self.control_read, &self.moves) {
+            (Some(read), _) => read,
+            (None, Some(moves)) => moves.read_at_start(),
+            (None, None) => Err(StartFailure::RecoveryFailed),
         }
     }
 
-    /// What a door says on an actor with no files is the moves' to say. It has no name to go by, so a platform log's
-    /// request and a control actor's, which only their logs can answer, go to the actor.
+    /// What a door says on an actor with no files is the moves' to say. It has no name to go by, so a control actor's
+    /// request, which only its log can answer, goes to the actor.
     fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
-        let for_a_log = PlatformRequest::from_bytes(request).is_ok() || ControlRequest::from_bytes(request).is_ok();
         match &mut self.moves {
-            Some(moves) if !for_a_log => moves.told_on_nothing(request, now_ms),
+            Some(moves) if ControlRequest::from_bytes(request).is_err() => moves.told_on_nothing(request, now_ms),
             Some(_) | None => Ok(None),
         }
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if let Some(log) = &mut self.platform {
-            return log.handle(request, txn);
-        }
         if self.control_read.is_some() {
             let nothing = NodeHolds::nothing();
             return run_control(self.holds.as_ref().unwrap_or(&nothing), request, txn);
@@ -203,16 +194,10 @@ impl ActorMachine for ServedMachine {
     }
 
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        if let Some(log) = &mut self.platform {
-            return log.on_timer(timer, txn);
-        }
         self.moves()?.on_timer(timer, txn)
     }
 
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
-        if let Some(log) = &mut self.platform {
-            return log.on_give_up(timer, txn);
-        }
         self.moves()?.on_give_up(timer, txn)
     }
 }

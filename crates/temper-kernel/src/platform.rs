@@ -48,6 +48,7 @@ use crate::log::{Reader, commit_rows, put_count, put_text, read_value, write_val
 use crate::outside::OutsideChange;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
+use crate::served::{HeldBundle, ServedMachine};
 use crate::start::{ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
@@ -1400,11 +1401,16 @@ fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
 
 /// Decide and fold for a platform log. It keeps only which log it runs, which the host told it, and that costs
 /// nothing to lose: another instance is told the same.
+///
+/// A node runs one machine for every actor it holds, and this is that machine, since only this says what a name in no
+/// scope is. Given a [`ServedMachine`] with [`Self::beside`], it hands that every actor of an app and holds on to the
+/// platform logs. Given none, an app's actor is no log of its.
 #[derive(Debug)]
 pub struct PlatformMachine {
     running: Option<RunningScope>,
     /// What this holder's start read through its door came to.
     read_at_start: Result<ReadAnswer, StartFailure>,
+    apps: Option<ServedMachine>,
 }
 
 impl Default for PlatformMachine {
@@ -1412,11 +1418,28 @@ impl Default for PlatformMachine {
         Self {
             running: None,
             read_at_start: Ok(ReadAnswer::Absent),
+            apps: None,
         }
     }
 }
 
 impl PlatformMachine {
+    /// The machine of a node that also holds apps' actors.
+    pub(crate) fn beside(apps: ServedMachine) -> Self {
+        Self {
+            apps: Some(apps),
+            ..Self::default()
+        }
+    }
+
+    /// The machine this actor is an app's actor of, if it is one.
+    fn of_an_app(&mut self) -> Option<&mut ServedMachine> {
+        match self.running {
+            Some(RunningScope::Actor(_)) => self.apps.as_mut(),
+            Some(RunningScope::PlatformLog(_)) | None => None,
+        }
+    }
+
     /// Which log this is. A name in no scope is the cluster's, the one log that belongs to no tenant.
     fn log(&self) -> Result<Log<'_>, MachineError> {
         match &self.running {
@@ -1446,7 +1469,10 @@ impl ActorMachine for PlatformMachine {
 
     /// Reads what this log says of the platform issuer, as the platform. A tenant's log refuses, which shows the
     /// read path works as well as any answer (S-CLUSTER-03).
-    fn recovered(&mut self, _running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        if let Some(app) = self.of_an_app() {
+            return app.recovered(running, txn);
+        }
         let read = PlatformRequest {
             key: key_named(START_READ),
             action: PlatformAction::ReadPlatformIssuer,
@@ -1471,12 +1497,33 @@ impl ActorMachine for PlatformMachine {
     }
 
     fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
-        self.read_at_start
+        match (&self.running, &self.apps) {
+            (Some(RunningScope::Actor(_)), Some(app)) => app.read_at_start(),
+            (_, _) => self.read_at_start,
+        }
+    }
+
+    /// A platform log's request goes to its log, which is the one place that can say. What the door knows here is the
+    /// request alone, and a platform log's reads no other actor.
+    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+        match &mut self.apps {
+            Some(app) if PlatformRequest::from_bytes(request).is_err() => app.told_on_nothing(request, now_ms),
+            Some(_) | None => Ok(None),
+        }
+    }
+
+    fn serves(&mut self, bundle: Option<&HeldBundle>) {
+        if let Some(app) = self.of_an_app() {
+            app.serves(bundle);
+        }
     }
 
     /// One delivery of a request: what its first delivery committed, if one did, or else one decision, on this
     /// log as this transaction sees it, that commits one row or writes nothing.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        if let Some(app) = self.of_an_app() {
+            return app.handle(request, txn);
+        }
         let request = PlatformRequest::from_bytes(request)?;
         let log = self.log()?;
         let key = format!("{}", request.key);
@@ -1532,7 +1579,17 @@ impl ActorMachine for PlatformMachine {
     }
 
     /// A platform log arms no timer.
-    fn on_timer(&mut self, _timer: &DueTimer, _txn: &mut impl Txn) -> Result<(), MachineError> {
-        Ok(())
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.on_timer(timer, txn),
+            None => Ok(()),
+        }
+    }
+
+    fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.on_give_up(timer, txn),
+            None => Ok(false),
+        }
     }
 }

@@ -846,7 +846,9 @@ impl Api {
     /// so `Waiting` is what a moved pointer says, and the caller hears that no node has confirmed it (`docs/NOT-WIRED.md`).
     fn heard_deploy_answer(reply: Option<ControlReply>, proposing: &Proposing) -> Turn {
         match reply {
-            Some(ControlReply::Answered { position, bundle }) => done(Self::bundle_answer(&bundle, position, CONFIRMED)),
+            Some(ControlReply::Answered { position, bundle }) => {
+                done(Self::bundle_answer(&bundle, position, CONFIRMED))
+            }
             Some(ControlReply::Waiting { position }) => {
                 done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED))
             }

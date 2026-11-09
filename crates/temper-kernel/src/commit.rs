@@ -69,6 +69,7 @@ use crate::log::{
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
+use crate::platform::PlatformMachine;
 use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
 use crate::read::{AuthorizedRead, GuardRead, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
 use crate::read_models::store_rows_of;
@@ -1422,21 +1423,22 @@ pub trait MoveTable: Send + 'static {
 }
 
 /// What a host makes the one real machine from, for the app `T` names. It is no machine itself: what it makes is a
-/// [`ServedMachine`] over a [`MoveMachine`], so there is no second implementation of [`ActorMachine`] to differ from
-/// what a node runs, and a run of `T` holds its control actors and platform logs as a node does.
+/// [`PlatformMachine`] beside a [`ServedMachine`] over a [`MoveMachine`], which is what a node runs for every actor it
+/// holds, so there is no second implementation of [`ActorMachine`] to differ from them.
 #[derive(Debug)]
 pub struct MachineFrom<T>(PhantomData<T>);
 
 impl<T: MoveTable> MakesMachine for MachineFrom<T> {
-    type Machine = ServedMachine;
-    fn machine() -> ServedMachine {
+    type Machine = PlatformMachine;
+    fn machine() -> PlatformMachine {
         let mut moves = MoveMachine::new(T::table(), T::serving());
         moves.watch = T::watch();
         moves.bundle_of = Some(BundleOf(T::bundle_of));
-        ServedMachine::serving_only(match T::policy() {
+        let moves = match T::policy() {
             Some((door, authority)) => moves.under_policy(door, authority),
             None => moves,
-        })
+        };
+        PlatformMachine::beside(ServedMachine::serving_only(moves))
     }
 }
 
