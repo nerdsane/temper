@@ -169,3 +169,14 @@ scenario=a_refused_page_says_why seed=1 commit=42c60fffc8b254d2b075a36c9f80c0512
 
 scenario=a_read_gives_what_a_move_takes seed=0 commit=599358fd78b3bc5454868e7c0c124500d73768ac assertion=a read of it: total reads as Some(Number(Int { negative: false, magnitude: [1, 142, 233, 15, 246, 195, 115, 224, 238, 78, 63, 10, 210] })), and should read as "123456789012345678901234567890"
 scenario=a_read_gives_what_a_move_takes seed=1 commit=599358fd78b3bc5454868e7c0c124500d73768ac assertion=a read of it: total reads as Some(Number(Int { negative: false, magnitude: [1, 142, 233, 15, 246, 195, 115, 224, 238, 78, 63, 10, 210] })), and should read as "123456789012345678901234567890"
+
+## Red again, for all three, once main's `world.rs` moved under them
+
+Main's `world.rs`, which these three share, changed with a real deploy (R-2), so the reds above no longer stand. These are at a commit holding the route, the kernel and the API as main has them, with none of these three's code: no move route without an id, no reason on a refused page, and no read of a kept field as text. A read's form of a kept field is read-door's code, so `a_read_gives_what_a_move_takes` goes green on theirs.
+
+scenario=a_read_gives_what_a_move_takes seed=0 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a read of it: total reads as Some(Number(Int { negative: false, magnitude: [1, 142, 233, 15, 246, 195, 115, 224, 238, 78, 63, 10, 210] })), and should read as "123456789012345678901234567890"
+scenario=a_read_gives_what_a_move_takes seed=1 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a read of it: total reads as Some(Number(Int { negative: false, magnitude: [1, 142, 233, 15, 246, 195, 115, 224, 238, 78, 63, 10, 210] })), and should read as "123456789012345678901234567890"
+scenario=a_create_with_no_id_gets_one_by_its_key seed=0 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a first move that names no id should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note/App.write"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=1 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a first move that names no id should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Note/App.write"}
+scenario=a_refused_page_says_why seed=0 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
+scenario=a_refused_page_says_why seed=1 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
