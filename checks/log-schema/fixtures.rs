@@ -20,6 +20,10 @@
 //!
 //! The script builds this file against the real crates and runs it. Exit 1 is a broken rule.
 
+#[path = "../one-door/under_the_door.rs"]
+mod under_the_door;
+
+use under_the_door::under_the_door;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -354,7 +358,7 @@ fn moves_leave_only_the_log(broken: &mut Vec<String>) -> Result<Rows, MachineErr
     if let Err(why) = check_app(&app, &CEILINGS) {
         broken.push(format!("the loader refused the fixture app: {why:?}"));
     }
-    let mut machine = MoveMachine::new(TransitionTable::new(app), serving());
+    let mut machine = under_the_door(TransitionTable::new(app), serving());
     let mut rows = Rows::default();
     let wanted = |position| MoveReply::Applied { position };
     for (one, reply) in [
@@ -747,7 +751,7 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
     }
 
     // A later move decides as it would have, and lands after them.
-    let mut machine = MoveMachine::new(TransitionTable::new(orders()), serving());
+    let mut machine = under_the_door(TransitionTable::new(orders()), serving());
     let next = u64::try_from(commit_rows(&rows)).unwrap_or(u64::MAX);
     let said = asked(&mut machine, &request("Open", "third"), &mut rows)?;
     if said != (MoveReply::Applied { position: next }) {

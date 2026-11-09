@@ -47,6 +47,7 @@ use crate::commit::{
 use crate::keys::{KeyId, TenantKey, VaultKey};
 use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
+use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
 use crate::served::{HeldBundle, ServedMachine};
@@ -1625,6 +1626,12 @@ impl ActorMachine for PlatformMachine {
     fn serves(&mut self, bundle: Option<&HeldBundle>) {
         if let Some(app) = self.of_an_app() {
             app.serves(bundle);
+        }
+    }
+
+    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+        if let Some(app) = self.of_an_app() {
+            app.answers_through(doors, running);
         }
     }
 

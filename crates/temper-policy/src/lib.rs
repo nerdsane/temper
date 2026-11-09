@@ -22,10 +22,12 @@ use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_V
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::commit::{MoveMachine, Serving};
 use temper_kernel::policy::{
-    ActingFor, Authority, DecidedBy, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
-    RequestPrincipal, RequestResource,
+    ActingFor, Authority, DecidedBy, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer,
+    ReadRequest, RequestPrincipal, RequestResource,
 };
+use temper_kernel::scope::{AppScope, ScopeHandle};
 use temper_step::TransitionTable;
+use temper_step::authorized::{Authorized, NotAuthorized, WriteRecord};
 use temper_step::interpret::cedar_form::{ACTING_FOR, CAUSE, INPUT, NOW, PERSON, RESOURCE};
 
 use statements::{Types, Weight, attributes, policy_of, record_of, statement_name, value_of};
@@ -85,7 +87,8 @@ struct Compiled {
 
 impl Compiled {
     /// Each statement of the bundle under the name what it says gives it in this scope, so two that say the same
-    /// thing are one (S-POLICY-01).
+    /// thing are one to Cedar (S-POLICY-01). Each still weighs what it would, so a bundle's repeats spend its budget
+    /// and can't carry a request past the ceiling.
     fn of(app: &App, serving_in: &str) -> Result<Self, Undecided> {
         let types = Types::new().ok_or(Undecided::TypesUnread)?;
         let mut set = cedar::PolicySet::new();
@@ -94,14 +97,13 @@ impl Compiled {
         let mut on_condition = BTreeSet::new();
         for statement in &app.policy.statements {
             let name = statement_name(serving_in, statement);
-            if !named.insert(name.clone()) {
-                continue;
-            }
             let unbuilt = |_| Undecided::StatementUnbuilt { name: name.clone() };
             let (policy, weight) = policy_of(&types, app, &name, statement).map_err(unbuilt)?;
-            set.add_static(policy)
-                .map_err(|_| Undecided::StatementUnbuilt { name: name.clone() })?;
             weights.push(weight);
+            if named.insert(name.clone()) {
+                set.add_static(policy)
+                    .map_err(|_| Undecided::StatementUnbuilt { name: name.clone() })?;
+            }
             if statement.condition.is_some() {
                 on_condition.insert(name);
             }
@@ -269,6 +271,14 @@ impl CedarDoor {
         }
     }
 
+    /// The door of an app a host serves: its statements are named as this tenant's and this app's.
+    pub fn serving(app: &App, budget: Count, serving_in: &ScopeHandle<AppScope>) -> Self {
+        Self {
+            compiled: Compiled::of(app, &serving_in.app_key_prefix()),
+            budget,
+        }
+    }
+
     /// Would this much work stay inside the app's budget, and under the ceiling?
     fn afford(&self, work: u64) -> Result<(), Undecided> {
         POLICY_WORK.within(Count(work))?;
@@ -431,6 +441,19 @@ impl PolicyDoor for CedarDoor {
         }
     }
 
+    /// The one place an [`Authorized`] value is made: when Cedar has permitted the write it names.
+    fn authorize(&self, request: &PolicyRequest, position: u64) -> Result<Authorized<WriteRecord>, NotAuthorized> {
+        match self.decide_move(request) {
+            Ok(true) => Ok(Authorized::mint(
+                request.resource.record.clone(),
+                request.resource.id.clone(),
+                position,
+            )),
+            Ok(false) => Err(NotAuthorized::Refused),
+            Err(undecided) => Err(NotAuthorized::Undecided { why: undecided.why() }),
+        }
+    }
+
     fn decided_by(&self, request: &PolicyRequest) -> DecidedBy {
         let (Ok(compiled), Ok(reached)) = (&self.compiled, self.reach_move(request)) else {
             return DecidedBy::Undecided;
@@ -455,6 +478,18 @@ impl PolicyDoor for CedarDoor {
             Ok(false) => PolicyAnswer::Refuse,
             Err(undecided) => PolicyAnswer::EngineError { why: undecided.why() },
         }
+    }
+}
+
+/// What a host hands every machine it starts: Cedar, over the policy of the bundle that machine serves, and at most
+/// the ceiling of work an evaluation may spend until an app has a budget of its own.
+#[derive(Debug, Default)]
+pub struct CedarDoors;
+
+impl MakesDoors for CedarDoors {
+    type Door = CedarDoor;
+    fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> CedarDoor {
+        CedarDoor::serving(app, POLICY_WORK.value(), serving_in)
     }
 }
 

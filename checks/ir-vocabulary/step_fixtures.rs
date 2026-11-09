@@ -13,6 +13,10 @@
 //! The rows behind the machine's transaction are the one thing this program stands in for. The script builds it
 //! against the real crates and runs it.
 
+#[path = "../one-door/under_the_door.rs"]
+mod under_the_door;
+
+use under_the_door::under_the_door;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -1086,7 +1090,7 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
         bundle: "the note app".to_string(),
         control_position: 0,
     };
-    let mut machine = MoveMachine::new(TransitionTable::new(machine_app()), serving);
+    let mut machine = under_the_door(TransitionTable::new(machine_app()), serving);
     let mut rows = Rows::default();
     match handled(&mut machine, &mut rows, &request("Write", &note_keys(1)))? {
         MoveReply::Applied { position: 0 } => {}
@@ -1367,7 +1371,7 @@ fn integers_past_128_bits(broken: &mut Vec<String>) -> Result<(), String> {
         bundle: "the number app".to_string(),
         control_position: 0,
     };
-    let mut machine = MoveMachine::new(TransitionTable::new(big_app()), serving);
+    let mut machine = under_the_door(TransitionTable::new(big_app()), serving);
     let mut rows = Rows::default();
     let steps = [("Start", BIG, BIG), ("Add", BIG, TWICE_BIG), ("Add", BIG, THRICE_BIG)];
     for (position, (action_name, by, wanted)) in (0_u64..).zip(steps) {
