@@ -1,0 +1,428 @@
+//! The words of the one start path (S-CLUSTER-02, S-CLUSTER-03, S-TENANT-05): how an actor's start stands on a
+//! node, why one failed, what the operator's configuration names and what a start reports of it. A start adds no
+//! move to any log but the cluster's very first, so all of this is what a node says and nothing an actor stores.
+
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::limits::{BOOT_ASK_AGAIN, BOOT_ASK_LASTS};
+use temper_ir::values::{Name, OpaqueId, Value};
+
+use crate::platform::{PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, field, key_named};
+use crate::{MachineError, Row, Txn};
+
+/// What a cluster's first start's asks are told from any caller's by, which every node's shares, so that one move
+/// delivered by two nodes or twice is one move.
+const FIRST_START: &str = "a cluster's first start";
+/// The id of the platform principal a node asks as.
+const PLATFORM: &str = "platform";
+
+/// What the read an actor's start path put through the read door answered. Any of these shows the door works,
+/// so the read needs no permit, and no other ending marks the actor ready (S-CLUSTER-03).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadAnswer {
+    Found,
+    Absent,
+    Refused,
+}
+
+impl ReadAnswer {
+    /// How an instance says this, to whoever runs its node.
+    pub const fn said(self) -> u8 {
+        match self {
+            Self::Found => b'f',
+            Self::Absent => b'a',
+            Self::Refused => b'r',
+        }
+    }
+
+    /// What an instance said, if it is one of these.
+    pub const fn of_said(said: &[u8]) -> Option<Self> {
+        match said {
+            [b'f'] => Some(Self::Found),
+            [b'a'] => Some(Self::Absent),
+            [b'r'] => Some(Self::Refused),
+            _ => None,
+        }
+    }
+}
+
+/// Why a start failed (S-TENANT-05). It fails only the actor it names, or the app if that actor is its control actor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartFailure {
+    /// A row of its log does not read.
+    CorruptRecord,
+    /// What is stored under the hash its app's pointer names does not read as a bundle.
+    MalformedBundle,
+    /// Its store refuses what its start has to write.
+    StoreCannotWrite,
+    /// Its start panicked.
+    Panicked,
+    /// Its recovery failed some other way.
+    RecoveryFailed,
+}
+
+impl StartFailure {
+    /// How a hook says this as its error, which is the one thing the runtime carries of one.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::CorruptRecord => "corrupt-record",
+            Self::MalformedBundle => "malformed-bundle",
+            Self::StoreCannotWrite => "store-cannot-write",
+            Self::Panicked => "panicked",
+            Self::RecoveryFailed => "recovery-failed",
+        }
+    }
+
+    /// Why a start whose store said these failed, none of which is a word a start's status can hold. A disk that has
+    /// no room says so.
+    pub(crate) fn of_store(said: &[&MachineError]) -> Self {
+        if said.iter().any(|why| store_is_out_of_room(&why.0)) {
+            Self::StoreCannotWrite
+        } else {
+            Self::RecoveryFailed
+        }
+    }
+
+    /// Why a hook that ended with this error failed. Any error but these words is a panic's own message, since all
+    /// a hook's other endings say one of them.
+    pub fn of_hook(error: &str) -> Self {
+        let every = [
+            Self::CorruptRecord,
+            Self::MalformedBundle,
+            Self::StoreCannotWrite,
+            Self::RecoveryFailed,
+        ];
+        let said = every.into_iter().find(|why| why.word() == error);
+        said.unwrap_or(Self::Panicked)
+    }
+}
+
+/// How an actor's start stands on a node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartStatus {
+    /// This node has no finished start of it: it holds no such actor, or its start path is still going.
+    Starting,
+    /// Recovered, so it admits outside requests (S-CLUSTER-03).
+    Ready {
+        read: ReadAnswer,
+    },
+    Failed {
+        why: StartFailure,
+    },
+}
+
+/// How an app stands: as its control actor does (S-CLUSTER-03, S-TENANT-05).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppStatus {
+    Starting,
+    Ready,
+    Failed { why: StartFailure },
+}
+
+/// The platform issuer an operator names: its name, and its key set in the form a platform log takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfiguredIssuer {
+    pub issuer: String,
+    pub keys: Value,
+}
+
+/// What the operator's configuration names, as a node reads it when it boots.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OperatorConfig {
+    pub platform_issuer: Option<ConfiguredIssuer>,
+}
+
+/// What a start says of a configured value it did not apply (S-CLUSTER-02).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartReport {
+    PlatformIssuerDiffers {
+        stored: ConfiguredIssuer,
+        configured: ConfiguredIssuer,
+    },
+}
+
+/// How an actor's latest start on a node ended, as that node keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartEnded {
+    Ready { epoch: u64, read: ReadAnswer },
+    Failed { why: StartFailure },
+}
+
+/// How a node holds an actor right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holding {
+    /// It has no place for it.
+    NotHeld,
+    /// Its hook has finished, and this activation serves.
+    Serving { epoch: u64 },
+    /// Its hook is running.
+    InItsHook,
+    /// It is on its way in or out.
+    OnItsWay,
+}
+
+/// How an actor's start stands on a node: how the latest one ended, read against how the node holds it now. A start
+/// that has finished stands while nothing has taken its place, so an idle actor that unloaded is still ready. A later
+/// start stands as starting until it ends, so no holder reads as ready on an earlier one's word.
+pub const fn status_of(ended: Option<StartEnded>, holding: Holding) -> StartStatus {
+    match (ended, holding) {
+        (Some(StartEnded::Ready { read, .. }), Holding::NotHeld) => StartStatus::Ready { read },
+        (Some(StartEnded::Ready { epoch, read }), Holding::Serving { epoch: serves }) if epoch == serves => {
+            StartStatus::Ready { read }
+        }
+        (Some(StartEnded::Failed { why }), Holding::NotHeld | Holding::OnItsWay | Holding::Serving { .. }) => {
+            StartStatus::Failed { why }
+        }
+        _ => StartStatus::Starting,
+    }
+}
+
+/// How an app stands, given how its control actor stands on each node: ready if any node has it ready, or else
+/// failed if any node's start of it failed (S-CLUSTER-03, S-TENANT-05).
+pub fn app_status_of(control_on_each_node: impl IntoIterator<Item = StartStatus>) -> AppStatus {
+    let mut stands = AppStatus::Starting;
+    for status in control_on_each_node {
+        match status {
+            StartStatus::Ready { .. } => return AppStatus::Ready,
+            StartStatus::Failed { why } => stands = AppStatus::Failed { why },
+            StartStatus::Starting => {}
+        }
+    }
+    stands
+}
+
+/// What one life of a node keeps of its starts and says of its configuration. It dies with the process, so none of
+/// it is a fact of any log (S-CLUSTER-02).
+#[derive(Clone, Debug)]
+pub struct NodeStarts {
+    ended: BTreeMap<String, StartEnded>,
+    reports: Vec<StartReport>,
+    first_start: FirstStart,
+}
+
+impl NodeStarts {
+    /// A life of a node that booted on this configuration.
+    pub fn booted_on(config: &OperatorConfig) -> Self {
+        Self {
+            ended: BTreeMap::new(),
+            reports: Vec::new(),
+            first_start: FirstStart::new(config),
+        }
+    }
+
+    /// This actor's hook ended, with this said by its instance.
+    pub fn hook_said(&mut self, actor: &str, epoch: u64, said: &[u8]) {
+        let ended = match ReadAnswer::of_said(said) {
+            Some(read) => StartEnded::Ready { epoch, read },
+            None => StartEnded::Failed {
+                why: StartFailure::of_hook(core::str::from_utf8(said).unwrap_or_default()),
+            },
+        };
+        self.ended.insert(String::from(actor), ended);
+    }
+
+    /// This actor's hook ended with this error, and there is no instance.
+    pub fn hook_failed(&mut self, actor: &str, error: &str) {
+        let why = StartFailure::of_hook(error);
+        self.ended.insert(String::from(actor), StartEnded::Failed { why });
+    }
+
+    /// This actor's store gave up on it here, for this reason as the runtime words it.
+    pub fn store_failed(&mut self, actor: &str, reason: &str) {
+        let why = if store_is_out_of_room(reason) {
+            StartFailure::StoreCannotWrite
+        } else {
+            StartFailure::CorruptRecord
+        };
+        self.ended.insert(String::from(actor), StartEnded::Failed { why });
+    }
+
+    /// How this actor's start stands, given how this node holds it now.
+    pub fn status(&self, actor: &str, holding: Holding) -> StartStatus {
+        status_of(self.ended.get(actor).copied(), holding)
+    }
+
+    /// What this life's starts have said of its configuration.
+    pub fn reports(&self) -> Vec<StartReport> {
+        self.reports.clone()
+    }
+
+    /// What this life has to ask of the cluster's log now, if anything.
+    pub fn next_ask(&mut self, now_ms: u64) -> Option<Vec<u8>> {
+        self.first_start.next_ask(now_ms)
+    }
+
+    /// What came of an ask of the cluster's log, `None` when no reply came.
+    pub fn heard(&mut self, reply: Option<&[u8]>, now_ms: u64) {
+        if let Some(report) = self.first_start.heard(reply, now_ms) {
+            self.reports.push(report);
+        }
+    }
+}
+
+/// Whether what a store said means it has no room, in the words a file system and SQLite use for that. A failure of
+/// any other kind is taken for what a restore can't read.
+fn store_is_out_of_room(reason: &str) -> bool {
+    let reason = reason.to_ascii_lowercase();
+    ["no space", "disk is full", "disk i/o", "full"]
+        .iter()
+        .any(|word| reason.contains(word))
+}
+
+/// What a node asks the cluster's log when it boots (S-CLUSTER-02). It reads what the log holds of the platform
+/// issuer. If the log holds none, this is the cluster's very first start, so it records what the operator named, as
+/// one journaled move under one key however many nodes ask, and reads again. What it then reads is what stands: if
+/// the configuration differs it says so, and it applies nothing. A node whose configuration names no issuer asks
+/// nothing.
+#[derive(Clone, Debug)]
+struct FirstStart {
+    configured: Option<ConfiguredIssuer>,
+    /// It has seen that the log holds no issuer, so its next ask records one.
+    to_record: bool,
+    /// When its last ask went, while no reply has come to it.
+    out_since_ms: Option<u64>,
+    /// No ask goes before this.
+    ask_after_ms: u64,
+}
+
+impl FirstStart {
+    fn new(config: &OperatorConfig) -> Self {
+        Self {
+            configured: config.platform_issuer.clone(),
+            to_record: false,
+            out_since_ms: None,
+            ask_after_ms: 0,
+        }
+    }
+
+    fn next_ask(&mut self, now_ms: u64) -> Option<Vec<u8>> {
+        let configured = self.configured.as_ref()?;
+        let out = self
+            .out_since_ms
+            .is_some_and(|since| now_ms < since.saturating_add(BOOT_ASK_LASTS.value().0));
+        if out || now_ms < self.ask_after_ms {
+            return None;
+        }
+        let (action, input) = if self.to_record {
+            let input = vec![
+                (String::from(field::ISSUER), Value::Text(configured.issuer.clone())),
+                (String::from(field::KEYS), configured.keys.clone()),
+            ];
+            (PlatformAction::RecordPlatformIssuer, input)
+        } else {
+            (PlatformAction::ReadPlatformIssuer, Vec::new())
+        };
+        let ask = PlatformRequest {
+            key: key_named(FIRST_START),
+            action,
+            input,
+            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+            verified_under: None,
+        };
+        let body = ask.to_bytes().ok()?;
+        self.out_since_ms = Some(now_ms);
+        Some(body)
+    }
+
+    /// What came of an ask. A reply says for itself which ask it answers, so a late one still counts. A log that holds
+    /// an issuer ends this, and that is when anything is said.
+    fn heard(&mut self, reply: Option<&[u8]>, now_ms: u64) -> Option<StartReport> {
+        self.out_since_ms = None;
+        let told = reply.and_then(|reply| PlatformReply::from_bytes(reply).ok());
+        match (told, self.configured.clone()) {
+            (Some(PlatformReply::Found { fact, .. }), Some(configured)) => {
+                self.configured = None;
+                let stored = stored_issuer(&fact)?;
+                (stored != configured).then_some(StartReport::PlatformIssuerDiffers { stored, configured })
+            }
+            (
+                Some(PlatformReply::Refused {
+                    reason: PlatformRefusal::NoSuch,
+                    ..
+                }),
+                _,
+            ) => {
+                self.to_record = true;
+                None
+            }
+            (
+                Some(
+                    PlatformReply::Applied { .. }
+                    | PlatformReply::Refused {
+                        reason: PlatformRefusal::AlreadyRecorded,
+                        ..
+                    },
+                ),
+                _,
+            ) => {
+                self.to_record = false;
+                None
+            }
+            _ => {
+                self.ask_after_ms = now_ms.saturating_add(BOOT_ASK_AGAIN.value().0);
+                None
+            }
+        }
+    }
+}
+
+/// The issuer a platform log's fact holds.
+fn stored_issuer(fact: &BTreeMap<Name, Value>) -> Option<ConfiguredIssuer> {
+    let field_of = |called: &str| fact.get(&Name::parse(called).ok()?).cloned();
+    match (field_of(field::ISSUER)?, field_of(field::KEYS)?) {
+        (Value::Text(issuer), keys) => Some(ConfiguredIssuer { issuer, keys }),
+        _ => None,
+    }
+}
+
+/// A transaction on an actor with no files, for what a door asks a machine before anything claims it. It holds no row
+/// and takes none, and says whether the machine tried to leave one, which only a real holder can.
+#[derive(Debug)]
+pub(crate) struct NothingStored {
+    pub(crate) now_ms: u64,
+    pub(crate) wrote: bool,
+}
+
+impl Txn for NothingStored {
+    fn now(&self) -> u64 {
+        self.now_ms
+    }
+    fn epoch(&self) -> u64 {
+        0
+    }
+    fn get(&mut self, _key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        Ok(None)
+    }
+    fn put(&mut self, _key: &[u8], _value: &[u8]) -> Result<(), MachineError> {
+        self.wrote = true;
+        Ok(())
+    }
+    fn delete(&mut self, _key: &[u8]) -> Result<(), MachineError> {
+        self.wrote = true;
+        Ok(())
+    }
+    fn list(&mut self, _prefix: &[u8], _start: &[u8], _most: usize) -> Result<Vec<Row>, MachineError> {
+        Ok(Vec::new())
+    }
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {
+        self.wrote = true;
+    }
+    fn set_timer(&mut self, _name: &str, _deadline: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
+        self.wrote = true;
+        Ok(())
+    }
+    fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
+        self.wrote = true;
+        Ok(())
+    }
+}
+
+/// Why what a host holds of a bundle can't be loaded (S-TENANT-05).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BundleUnreadable {
+    Malformed,
+}

@@ -10,12 +10,13 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
-| `temper_host::Hosted` | Runs a machine on the runtime. Only the simulator hosts one, since `crates/temper-serve` does not exist, so all that follows has no process to run in | a node's `main` | start-path | yes |
+| `temper_host::Hosted` | Runs a machine on the runtime. Only the simulator hosts one, since `crates/temper-serve` does not exist, so all that follows has no process to run in. A serving binary can't be written within the rows as they stand: the linter's `temper-serve` row and `HOST` row reach neither `temper_io` nor `temperd_runtime`, `checks/crates.txt` gives it neither `runtime` nor `entry`, and `SERVE_MAY_NAME` in `checks/admission-binary/structure.rs` has nothing that takes a connection. Widening them needs Sesh's words | a node's `main` | start-path | yes |
 
 ## On a node
 
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
+| `temper_kernel::start::NodeStarts`, `status_of`, `app_status_of`, `temper_host::door::at_the_door`, `temperd_runtime::Event::StartEnded`, `Event::StoreFailed` | One start path (S-CLUSTER-02, S-CLUSTER-03): how each start on a node ended, what the node asks the cluster's log when it boots, and what its door answers with no claim. The simulator drives them as a node's shell would, and its listing reads the bucket with no step of its own and fails only when a scenario says so. A store's failure is told apart by the words the file system and SQLite use, a node loads an app's bundle once per actor's start, where B-06 asks for once per app, and a run with `Options::seam` on keeps the seam's hook, which goes before its first snapshot lands, so a node with both on has no scenario yet. A machine that wraps another, such as `AppMachine` or a `PlatformMachine` beside one, hands on `recovered`, `read_at_start` and `told_on_nothing` | `temper-serve`: its event loop, its status route and its door, listing through the bucket | start-path | yes |
 | `TransitionTable::new`, `generate_checks`, `GeneratedCheck`, `MoveMachine::new`, `MachineFrom`, `MoveTable` | A machine from an app's table. Only scenarios make one | what serves an admitted bundle on a node | deploy-one-node | yes |
 | `ControlRequest`, `ControlReply`, `pointer_moves`, `AppMachine`, `MoveTable::table_of` | An app's control actor: a proposal, its admission's end, a deploy, a conflict and the pointer. Only scenarios ask it | `temper-api`'s bundle route | first-path | yes |
 | `PlatformMachine`, `PlatformRequest::to_bytes`, `PlatformReply::from_bytes` | The platform logs, and how a caller speaks to them | `temper-host/src/platform.rs`, `temper-serve/src/tenants.rs`, neither of which exists until `crates/temper-serve` does | start-path, which makes that crate; platform-logs-and-apps has built the machine and waits on it | yes |

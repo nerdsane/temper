@@ -26,10 +26,11 @@ use temper_step::TransitionTable;
 use crate::admitted::{Load, decide_load};
 use crate::commit::{
     CommitKey, CommitRecord, MoveMachine, MoveRequest, Serving, WrittenRecord, append_control_move, commit_time_after,
-    every_commit, kernel_request,
+    every_commit, kernel_request, read_that_did_not_answer,
 };
 use crate::log::{Reader, put_text, read_value, write_value};
 use crate::scope::RunningScope;
+use crate::start::{NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, OnNode, Txn};
 
 /// What an app's control actor is called, under the app's prefix.
@@ -686,6 +687,8 @@ pub struct AppMachine {
     table_of: fn(&str) -> Option<TransitionTable>,
     /// This host holds the app's first bundle by its hash, so the app's pointer can move.
     has_a_pointer: bool,
+    /// What a control actor's start read of its log came to. Any other actor's is its move machine's.
+    control_read: Option<Result<ReadAnswer, StartFailure>>,
 }
 
 impl AppMachine {
@@ -695,11 +698,12 @@ impl AppMachine {
             moves,
             table_of,
             has_a_pointer,
+            control_read: None,
         }
     }
 
-    fn is_control_actor(&self, txn: &impl OnNode) -> bool {
-        let Some(RunningScope::Actor(actor)) = txn.running().filter(|_| self.has_a_pointer) else {
+    fn is_control_actor(&self, running: Option<&RunningScope>) -> bool {
+        let Some(RunningScope::Actor(actor)) = running.filter(|_| self.has_a_pointer) else {
             return false;
         };
         actor.scope().actor().as_str() == CONTROL_ACTOR
@@ -720,6 +724,35 @@ impl AppMachine {
 }
 
 impl ActorMachine for AppMachine {
+    /// A control actor's log holds no record of the app's, so its start reads that log. Any other actor's start loads
+    /// its bundle and reads through the read door.
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        if !self.is_control_actor(running) {
+            return self.moves.recovered(running, txn);
+        }
+        self.control_read = Some(match ControlLog::read(txn) {
+            Ok(log) if log.commits.is_empty() => Ok(ReadAnswer::Absent),
+            Ok(_) => Ok(ReadAnswer::Found),
+            Err(why) => read_that_did_not_answer(&why, txn)?,
+        });
+        Ok(())
+    }
+
+    fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
+        self.control_read.unwrap_or_else(|| self.moves.read_at_start())
+    }
+
+    /// The door names no actor here, and a control request reads as no other. On no rows it is decided as any request
+    /// is: what leaves nothing is its answer, and what tried to leave something goes to the actor.
+    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+        if !self.has_a_pointer || ControlRequest::from_bytes(request).is_err() {
+            return self.moves.told_on_nothing(request, now_ms);
+        }
+        let mut nothing = NothingStored { now_ms, wrote: false };
+        let reply = self.run_control(request, &mut nothing)?;
+        Ok((!nothing.wrote).then_some(reply))
+    }
+
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         self.moves.handle(request, txn)
     }
@@ -733,7 +766,7 @@ impl ActorMachine for AppMachine {
     }
 
     fn handle_on_node(&mut self, request: &[u8], txn: &mut impl OnNode) -> Result<Vec<u8>, MachineError> {
-        if self.is_control_actor(txn) {
+        if self.is_control_actor(txn.running()) {
             return self.run_control(request, txn);
         }
         self.handle(request, txn)

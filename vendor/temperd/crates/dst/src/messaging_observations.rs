@@ -1183,6 +1183,7 @@ impl Tour {
             scanner: false,
             wake_limit: None,
             seam: false,
+            start_after_snapshot: false,
         }))?;
         c.step(Step::UseRouter(Some(MessagingTuning {
             refusal_limit: 3,
