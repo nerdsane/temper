@@ -14,6 +14,7 @@ mod a_repeat_is_read_as_it_was_sent;
 mod a_value_is_claimed_through_the_route;
 mod a_wrong_value_moves_nothing;
 mod an_input_option_takes_what_it_holds;
+mod any_valid_id_reaches_its_record;
 mod world;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -56,5 +57,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_program_id_that_is_no_text_is_no_person",
         run: a_program_id_that_is_no_text_is_no_person::run,
+    },
+    Entry {
+        name: "any_valid_id_reaches_its_record",
+        run: any_valid_id_reaches_its_record::run,
     },
 ];
