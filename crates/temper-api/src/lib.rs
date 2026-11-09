@@ -107,6 +107,8 @@ pub struct Admitting {
     pub bundle: Vec<u8>,
     /// Where the gate's store for this app is: what every name of the app starts with, since a bundle names no app.
     pub store: String,
+    /// How long its caller will wait for the gate, if it said.
+    pub wait_ms: Option<u64>,
     proposal: Box<Proposing>,
 }
 
@@ -483,6 +485,14 @@ impl Api {
         Self {
             door: CallerDoor::new(root_key),
         }
+    }
+
+    /// This program serves this bundle's admitted IR. Nothing reads it yet.
+    pub fn hold(&mut self, _bundle: &str, _app: temper_ir::kinds::App, _verdict: Option<VerdictRecord>) {}
+
+    /// What a caller hears past the wait it asked for. Nothing keeps to one yet.
+    pub fn waited_out(&self, _asked: &Admitting) -> ApiAnswer {
+        unavailable()
     }
 
     /// A request arrives, at this time, with a nonce for anything it may seal.
@@ -936,6 +946,7 @@ impl Api {
                 Turn::Admit(Admitting {
                     bundle: proposing.bundle.clone(),
                     store,
+                    wait_ms: None,
                     proposal: proposing,
                 })
             }
