@@ -14,7 +14,8 @@
 //! says of them.
 //!
 //! `checks/49-core-proofs` proves this file with Verus, as it stands: the reader ends, stays in its bounds and
-//! can't panic, and what it takes is the grammar the marks below state. Those are claims about this code and that
+//! can't panic, what it takes is the grammar the marks below state, and each term it makes and each thing it declares
+//! is what that text says, as Lean's `Term` and `Signature` have it. Those are claims about this code and that
 //! grammar. No proof can say that cvc5 and Z3 read the grammar's language as this reader does, since neither is
 //! modelled. That stays differential testing, over a language kept small enough to test.
 

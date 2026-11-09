@@ -121,12 +121,13 @@ Proved too: what declares, `name`, `known_name`, `sort`, `named_sort`, `declare_
 each promise below holds of it.
 
 **The reader, `text.rs`.** Every function under `read_question` and `read_sexps` ends, stays in its bounds and can't
-panic, on any text. What it takes is stated, in three layers, and `read_question_by` promises each of a text it takes:
+panic, on any text. What it takes is stated, layer by layer, and `read_question_by` promises each of a text it takes:
 
 - *The S-expressions.* `read_sexps_by` takes exactly what the spec function `all_at` takes and reads what it reads, byte
   for byte. That it reads only that needs nothing past the proof: the reader holds each word it cuts to the bytes it
   asked for, since Verus has no statement of `str::get`. Only that it takes all the grammar does leans on `str::get`
-  doing as it says (`cuts_right`). `whitespace_width` is the table of Unicode's `White_Space` in UTF-8.
+  doing as it says (`cuts_right`). `whitespace_width` is Unicode's `White_Space` in UTF-8, as a reader can check against
+  Unicode's table: Verus has no statement of `char::is_whitespace`. A question holds only a space, a tab and a line's end.
 - *The words and commands* (`is_a_question`). The text is `plain_text`, every word `plain_word`, and each command one of
   the five `reads_as_command` says, whose sorts and terms are what `reads_as_sort` and `reads_as_term` say. A sort's name
   is no `refused_sort_name`, a function's no `reserved_word`, and a constructor's or selector's no
@@ -154,7 +155,7 @@ panic, on any text. What it takes is stated, in three layers, and `read_question
 
 Those are claims about this code and that grammar. No proof can say that cvc5 and Z3 read the grammar's language as this
 reader does, since neither is modelled. That stays differential testing, over a language kept small enough to test: it
-is what "The Rust reader reads a question as cvc5 and Z3 do" above rests on.
+is what "The Rust reader reads a question as cvc5 and Z3 do" below rests on.
 
 **A run, `Judge` in `mod.rs`.** Each of these does what `checkCommand` does in that case, on Lean's state, which a
 ghost field holds beside the run's (`Judge::mirrors`), each step's name standing for its number:
