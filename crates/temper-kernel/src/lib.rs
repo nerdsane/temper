@@ -25,6 +25,7 @@ pub mod outside;
 pub mod platform;
 pub mod policy;
 mod presented;
+pub mod read;
 pub mod read_models;
 pub mod scope;
 pub mod seal;
