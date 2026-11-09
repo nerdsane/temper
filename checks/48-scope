@@ -57,9 +57,9 @@ exit 0
 //! the one send there is, so a bare name stays under the handle and no move names an actor by its runtime name: a
 //! send to another app has to be added here openly. A handler's `ctx` makes its move's transaction, which does
 //! with it only what is listed here, and goes nowhere else, in that file or another of the host's, and nothing
-//! else in a kernel crate names `Ctx` or
-//! is an `Actor`. An activation stops at a name the door refused unless its machine says it runs in no scope,
-//! which only the platform machine does, for the cluster's own log: that log holds no tenant's or app's state
+//! else in a kernel crate names `Ctx` or is an `Actor`. An activation stops at a name the door refused unless its
+//! machine says it runs in no scope, which only the platform machine does, for the cluster's own log: that log
+//! holds no tenant's or app's state
 //! (S-LOG-11), and its name is one the door refuses. No kernel code outside the two scope files builds a scope
 //! from values, which is the Rust form of the model's `scope_handle_from_the_request`.
 //!
