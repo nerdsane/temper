@@ -242,8 +242,8 @@ impl NodeStarts {
     }
 
     /// How this actor's start stands, given how this node holds it now.
-    pub fn status(&self, _actor: &str, _holding: Holding) -> StartStatus {
-        StartStatus::Starting
+    pub fn status(&self, actor: &str, holding: Holding) -> StartStatus {
+        status_of(self.ended.get(actor).copied(), holding)
     }
 
     /// What this life's starts have said of its configuration.
@@ -252,8 +252,8 @@ impl NodeStarts {
     }
 
     /// What this life has to ask of the cluster's log now, if anything.
-    pub fn next_ask(&mut self, _now_ms: u64) -> Option<Vec<u8>> {
-        None
+    pub fn next_ask(&mut self, now_ms: u64) -> Option<Vec<u8>> {
+        self.first_start.next_ask(now_ms)
     }
 
     /// What came of an ask of the cluster's log, `None` when no reply came.
