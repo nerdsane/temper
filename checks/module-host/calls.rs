@@ -29,8 +29,9 @@ mod world;
 
 use world::{A_NOTE, A_RECORD, NOTE, THE_MODULE, World, app, contract, id, name, the_platform};
 
-/// How long the deadline's own case may take before this check calls it stuck, past the deadline itself.
-const STUCK_AFTER: Duration = Duration::from_secs(120);
+/// How long this whole check may take before it says that something ran past every limit, which is how a limit that went
+/// missing shows: this takes seconds with them all in place.
+const STUCK_AFTER: Duration = Duration::from_secs(300);
 /// How many calls `the_deadline_stops_a_call` makes before it says the deadline did not stop one.
 const DEADLINE_TRIES: u32 = 5;
 /// What a sound module's call runs, which every limit below leaves room for.
@@ -440,9 +441,12 @@ fn failures_are_contained(host: &ModuleHost, broken: &mut Vec<String>) -> Result
     Ok(())
 }
 
-/// A clock that ticks until told to stop, every `tick` or as fast as it can, and a watch on the whole: if nothing stops
-/// a call, this whole check stops, and says so.
-fn while_time_passes(host: &ModuleHost, tick: Option<Duration>, call: impl FnOnce() -> Result<CallReport, MachineError>) -> Result<CallReport, MachineError> {
+/// A clock that ticks until told to stop, every `tick` or as fast as it can.
+fn while_time_passes(
+    host: &ModuleHost,
+    tick: Option<Duration>,
+    call: impl FnOnce() -> Result<CallReport, MachineError>,
+) -> Result<CallReport, MachineError> {
     let done = Arc::new(AtomicBool::new(false));
     let clock = host.deadline_clock();
     let ticking = done.clone();
@@ -453,14 +457,6 @@ fn while_time_passes(host: &ModuleHost, tick: Option<Duration>, call: impl FnOnc
                 None => thread::yield_now(),
             }
             clock.tick();
-        }
-    });
-    let watching = done.clone();
-    thread::spawn(move || {
-        thread::sleep(STUCK_AFTER);
-        if !watching.load(Ordering::Relaxed) {
-            eprintln!("49-module-host: nothing stopped a call that runs for ever");
-            exit(1);
         }
     });
     let report = call();
@@ -659,6 +655,11 @@ fn main() -> ExitCode {
         eprintln!("49-module-host: usage: calls <target> <built>");
         return ExitCode::from(2);
     };
+    thread::spawn(|| {
+        thread::sleep(STUCK_AFTER);
+        eprintln!("49-module-host: a call ran past every limit it has");
+        exit(1);
+    });
     let mut broken = Vec::new();
     if let Err(stopped) = run(target, built, &mut broken) {
         eprintln!("49-module-host: this fixture could not run: {stopped:?}");
