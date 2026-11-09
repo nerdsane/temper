@@ -30,6 +30,8 @@ const NEVER_FALLS: &str = "count_never_falls";
 const EDGE: i128 = 64;
 /// Past the bell's wait, which is 40 seconds.
 const PAST_THE_BELL_MS: u64 = 45_000;
+/// How many moves at the edge go out under faults, one for each client of a run.
+const CLIENTS_AT_THE_EDGE: usize = 16;
 /// Past a follow-on's delivery.
 const PAST_A_DELIVERY_MS: u64 = 5_000;
 
@@ -294,8 +296,18 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     every_way_is_refused(sim, run, seed, &mut keys)?;
     no_commit_broke_a_rule(sim, seed)?;
 
+    // Half way through the faults, as many clients as there are carry a move at the edge, each through whatever the seed
+    // does to it, so that what stops one is the rule under those faults and not a seed's luck in picking this record.
     let by_script = run.checks.seen.refusals_by_rules;
-    sim.run(run)?;
+    sim.run_for(STEPS / 2, run)?;
+    let at_the_edge: Vec<_> = (0..CLIENTS_AT_THE_EDGE)
+        .map(|at| {
+            let action = if at % 2 == 0 { "add" } else { "take_back" };
+            scripted(TALLY, action, vec![], &keys.next())
+        })
+        .collect();
+    run.ask_again(at_the_edge);
+    sim.run_for(STEPS / 2, run)?;
     no_commit_broke_a_rule(sim, seed)?;
     if run.checks.seen.refusals_by_rules <= by_script {
         return Err(stopped(
