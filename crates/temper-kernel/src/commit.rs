@@ -894,9 +894,7 @@ impl LogSoFar {
                 .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
             log.spend_arming(commit.fired.as_ref());
             log.follow_timers(&changes, commit.position);
-            // Taken out on purpose, to see a scenario fail: what a fire wrote stays out of the fold.
-            let folded = if commit.fired.is_none() { commit.written.as_slice() } else { &[] };
-            for written in folded {
+            for written in &commit.written {
                 log.records = log
                     .records
                     .with_stored(&written.record, &written.id, under_this_bundle(app, written));
