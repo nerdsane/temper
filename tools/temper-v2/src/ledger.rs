@@ -7,6 +7,7 @@
 //! seen failing at, whose seed does not pass at the tip, or whose scenario changed or whose code did
 //! not between red and green.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::fs;
@@ -460,116 +461,232 @@ pub fn check_cmd() -> Result<bool> {
 
 // ---- the rules of red, on a history of their own ----
 
-const OWN_FILE: &str = "scenarios/unit/it.rs";
-const OWN_RED: &str = "scenarios/unit/RED.md";
-const OWN_LIST: &str = "scenarios/unit/mod.rs";
-const SHARED: &str = "scenarios/unit/shared.rs";
+const OWN_FILE: &str = "scenarios/area/unit/it.rs";
+const OWN_RED: &str = "scenarios/area/unit/RED.md";
+const OWN_LIST: &str = "scenarios/area/unit/mod.rs";
+const OWN_README: &str = "scenarios/area/unit/README.md";
+const OWN_MANIFEST: &str = "scenarios/area/unit/Cargo.toml";
+const OWN_NEIGHBOUR: &str = "scenarios/area/unit/neighbour.rs";
+const SHARED: &str = "scenarios/area/unit/shared.rs";
+/// Its name ends the way the scenarios binary's `main.rs` does, and it is not that file.
+const NAMED_LIKE_MAIN: &str = "scenarios/area/unit/domain.rs";
 const CRATE_MANIFEST: &str = "crates/temper-scenarios/Cargo.toml";
 const CRATE_HELPER: &str = "crates/temper-scenarios/src/helper.rs";
-const OTHER_README: &str = "scenarios/other/README.md";
-const OTHER_MANIFEST: &str = "scenarios/other/Cargo.toml";
-const OTHER_SCENARIO: &str = "scenarios/other/another.rs";
-/// Its name ends the way the scenarios binary's `main.rs` does, and it is not that file.
-const NAMED_LIKE_MAIN: &str = "scenarios/other/domain.rs";
+const OTHER_README: &str = "scenarios/area/other/README.md";
+const OTHER_LIST: &str = "scenarios/area/other/mod.rs";
+const OTHER_MANIFEST: &str = "scenarios/area/other/Cargo.toml";
+const OTHER_SCENARIO: &str = "scenarios/area/other/another.rs";
+const OTHER_RUST: &str = "scenarios/area/other/helper.rs";
+const USED_RUST: &str = "scenarios/area/used/helper.rs";
+const DEEPER_RUST: &str = "scenarios/area/deeper/helper.rs";
 const CODE_FILE: &str = "crates/code/src/lib.rs";
 const EDITED: &str = "fn scenario() { edited(); }\n";
 const EDITED_AGAIN: &str = "fn scenario() { edited(); again(); }\n";
+const RUST: &str = "fn one() {}\nfn two() {}\n";
+const WORDS: &str = "some words\nmore words\n";
+const DECLARES: &str = "// covers = [\"S-X-01\"]\n// route = \"dst\"\n\nfn one() {}\nfn two() {}\n";
+const MAIN: &str = "#[path = \"../../../scenarios/area/unit/mod.rs\"]
+mod area_unit;
+#[path = \"../../../scenarios/area/other/mod.rs\"]
+mod area_other;
+#[path = \"../../../scenarios/area/used/mod.rs\"]
+mod area_used;
+#[path = \"../../../scenarios/area/deeper/mod.rs\"]
+mod area_deeper;
+fn every_scenario() { area_unit::SCENARIOS; area_other::SCENARIOS; area_used::SCENARIOS; area_deeper::SCENARIOS; }
+fn main() {}
+";
 
 /// The tree each case starts from.
-const FIRST_TREE: [(&str, &str); 11] = [
+const FIRST_TREE: [(&str, &str); 18] = [
     (OWN_FILE, "fn scenario() {}\n"),
-    (OWN_LIST, "mod it;\nmod shared;\n"),
-    (SHARED, "fn shared() {}\nfn also() {}\n"),
-    (SCENARIO_MAIN, "mod one;\nmod two;\n"),
-    (CRATE_MANIFEST, "[package]\nname = \"s\"\n"),
-    (CRATE_HELPER, "fn helper() {}\nfn also() {}\n"),
-    (OTHER_README, "some words\n"),
-    (OTHER_MANIFEST, "[package]\nname = \"o\"\n"),
-    (
-        OTHER_SCENARIO,
-        "// covers = [\"S-OTHER-01\"]\n// route = \"dst\"\nfn scenario() {}\n",
-    ),
-    (NAMED_LIKE_MAIN, "fn domain() {}\n"),
+    (OWN_LIST, RUST),
+    (OWN_README, WORDS),
+    (OWN_MANIFEST, WORDS),
+    (OWN_NEIGHBOUR, DECLARES),
+    (SHARED, RUST),
+    (NAMED_LIKE_MAIN, RUST),
+    (SCENARIO_MAIN, MAIN),
+    (CRATE_MANIFEST, WORDS),
+    (CRATE_HELPER, RUST),
+    (OTHER_README, WORDS),
+    (OTHER_LIST, RUST),
+    (OTHER_MANIFEST, WORDS),
+    (OTHER_SCENARIO, DECLARES),
+    (OTHER_RUST, RUST),
+    (USED_RUST, RUST),
+    (DEEPER_RUST, RUST),
     (CODE_FILE, "pub fn code() {}\n"),
 ];
 
-/// One file changed between red and green, and whether the red must still count.
-const BETWEEN_RED_AND_GREEN: [(&str, &str, &str, bool); 16] = [
+/// What happens to the last line of a file.
+#[derive(Clone, Copy)]
+enum Edit {
+    Gains,
+    Loses,
+    Changes,
+}
+
+impl Edit {
+    fn on(self, text: &str) -> String {
+        let kept = text.trim_end().rsplit_once('\n').map_or("", |(kept, _)| kept);
+        match self {
+            Edit::Gains => format!("{text}fn gained() {{}}\n"),
+            Edit::Loses => format!("{kept}\n"),
+            Edit::Changes => format!("{kept}\nfn changed() {{}}\n"),
+        }
+    }
+
+    fn says(self) -> &'static str {
+        match self {
+            Edit::Gains => "gains a line",
+            Edit::Loses => "loses a line",
+            Edit::Changes => "changes a line",
+        }
+    }
+}
+
+/// One file edited between red and green, and whether the red must still count.
+const BETWEEN_RED_AND_GREEN: [(&str, &str, Edit, bool); 24] = [
+    ("main.rs", SCENARIO_MAIN, Edit::Gains, true),
+    ("main.rs", SCENARIO_MAIN, Edit::Loses, false),
+    ("main.rs", SCENARIO_MAIN, Edit::Changes, false),
+    ("the crate's Cargo.toml", CRATE_MANIFEST, Edit::Gains, true),
+    ("the crate's Cargo.toml", CRATE_MANIFEST, Edit::Loses, false),
+    ("the crate's Cargo.toml", CRATE_MANIFEST, Edit::Changes, false),
+    ("a Cargo.toml in its own folder", OWN_MANIFEST, Edit::Gains, true),
+    ("a Cargo.toml in its own folder", OWN_MANIFEST, Edit::Changes, false),
+    ("a mod.rs in its own folder", OWN_LIST, Edit::Gains, true),
+    ("a mod.rs in its own folder", OWN_LIST, Edit::Loses, false),
+    ("a README in its own folder", OWN_README, Edit::Changes, true),
     (
-        "main.rs gains a line",
-        SCENARIO_MAIN,
-        "mod one;\nmod two;\nmod more;\n",
+        "another scenario's file in its own folder",
+        OWN_NEIGHBOUR,
+        Edit::Changes,
         true,
     ),
-    ("main.rs loses a line", SCENARIO_MAIN, "mod one;\n", false),
-    ("main.rs changes a line", SCENARIO_MAIN, "mod one;\nmod more;\n", false),
+    ("a Rust file in its own folder", SHARED, Edit::Gains, false),
+    ("a Rust file in its own folder", SHARED, Edit::Changes, false),
+    ("a Rust file of the crate", CRATE_HELPER, Edit::Gains, false),
+    ("a Rust file of the crate", CRATE_HELPER, Edit::Changes, false),
     (
-        "Cargo.toml gains a line",
-        CRATE_MANIFEST,
-        "[package]\nname = \"s\"\nmore = 1\n",
-        true,
-    ),
-    ("Cargo.toml loses a line", CRATE_MANIFEST, "[package]\n", false),
-    (
-        "Cargo.toml changes a line",
-        CRATE_MANIFEST,
-        "[package]\nname = \"t\"\n",
-        false,
-    ),
-    (
-        "a Cargo.toml elsewhere changes a line",
-        OTHER_MANIFEST,
-        "[package]\nname = \"t\"\n",
-        false,
-    ),
-    (
-        "a README in another unit's folder changes",
-        OTHER_README,
-        "other words\n",
-        true,
-    ),
-    (
-        "a mod.rs gains a line",
-        OWN_LIST,
-        "mod it;\nmod shared;\nmod more;\n",
-        true,
-    ),
-    ("a mod.rs loses a line", OWN_LIST, "mod it;\n", false),
-    (
-        "another scenario's file changes",
-        OTHER_SCENARIO,
-        "// covers = [\"S-OTHER-01\"]\n// route = \"dst\"\nfn more() {}\n",
-        true,
-    ),
-    (
-        "a shared Rust file gains a line",
-        SHARED,
-        "fn shared() {}\nfn also() {}\nfn more() {}\n",
-        false,
-    ),
-    (
-        "a shared Rust file changes a line",
-        SHARED,
-        "fn shared() { more(); }\nfn also() {}\n",
-        false,
-    ),
-    (
-        "a Rust file of the crate gains a line",
-        CRATE_HELPER,
-        "fn helper() {}\nfn also() {}\nfn more() {}\n",
-        false,
-    ),
-    (
-        "a Rust file only named like main.rs gains a line",
+        "a Rust file only named like main.rs",
         NAMED_LIKE_MAIN,
-        "fn domain() {}\nfn more() {}\n",
+        Edit::Gains,
+        false,
+    ),
+    ("the scenario's own file", OWN_FILE, Edit::Gains, false),
+    ("a README in another unit's folder", OTHER_README, Edit::Changes, true),
+    ("a Rust file in another unit's folder", OTHER_RUST, Edit::Changes, true),
+    ("a mod.rs in another unit's folder", OTHER_LIST, Edit::Loses, true),
+    (
+        "a Cargo.toml in another unit's folder",
+        OTHER_MANIFEST,
+        Edit::Changes,
+        true,
+    ),
+    (
+        "a scenario's file in another unit's folder",
+        OTHER_SCENARIO,
+        Edit::Changes,
+        true,
+    ),
+    ("a Rust file in a unit it doesn't use", USED_RUST, Edit::Changes, true),
+];
+
+/// With these files as they stand at red, a line of another unit's Rust changes before green. Does the red
+/// still count? Only if what the files say doesn't reach it.
+const ACROSS_FOLDERS: [(&str, &str, &str, &str, bool); 13] = [
+    (
+        "a use of its module names it",
+        SHARED,
+        "use crate::area_used::helper::thing;\n",
+        USED_RUST,
         false,
     ),
     (
-        "the scenario's own file gains a line",
-        OWN_FILE,
-        "fn scenario() {}\nfn more() {}\n",
+        "a use of one module leaves another unit free",
+        SHARED,
+        "use crate::area_used::helper::thing;\n",
+        OTHER_RUST,
+        true,
+    ),
+    (
+        "a use by a braced path names it",
+        SHARED,
+        "use crate::{area_used::helper};\n",
+        USED_RUST,
         false,
+    ),
+    (
+        "a use from the root by super names it",
+        OWN_LIST,
+        "use super::area_used::helper;\n",
+        USED_RUST,
+        false,
+    ),
+    (
+        "a use of a scenario's file names it",
+        SHARED,
+        "use crate::area_other::another::helper;\n",
+        OTHER_SCENARIO,
+        false,
+    ),
+    (
+        "a #[path] that climbs out may name it",
+        SHARED,
+        "#[path = \"../used/helper.rs\"]\nmod helper;\n",
+        USED_RUST,
+        false,
+    ),
+    (
+        "an include! that climbs out may name it",
+        SHARED,
+        "include!(\"../used/helper.rs\");\n",
+        USED_RUST,
+        false,
+    ),
+    (
+        "an include! that isn't plainly written may name it",
+        SHARED,
+        "include!(concat!(\"../used\", \"/helper.rs\"));\n",
+        USED_RUST,
+        false,
+    ),
+    (
+        "a macro that crosses needs no name",
+        OTHER_RUST,
+        "#[macro_export]\nmacro_rules! helper { () => {} }\n",
+        OTHER_SCENARIO,
+        false,
+    ),
+    (
+        "the crate's code uses it for everyone",
+        CRATE_HELPER,
+        "pub use crate::area_used::helper;\n",
+        USED_RUST,
+        false,
+    ),
+    (
+        "a #[path] that stays in its folder reaches nothing else",
+        SHARED,
+        "#[path = \"more.rs\"]\nmod helper;\n",
+        USED_RUST,
+        true,
+    ),
+    (
+        "a comment names it and uses nothing",
+        SHARED,
+        "// crate::area_used::helper\nfn one() {}\n",
+        USED_RUST,
+        true,
+    ),
+    (
+        "a string names it and uses nothing",
+        SHARED,
+        "const NOTE: &str = \"area_used\";\n",
+        USED_RUST,
+        true,
     ),
 ];
 
@@ -625,6 +742,11 @@ impl RedCases {
         let args = [&who[..], &how[..], &["--no-verify", "--no-gpg-sign", "-m", &message]].concat();
         git(root, &args)?;
         git(root, &["rev-parse", "HEAD"])
+    }
+
+    fn edits(&mut self, path: &str, edit: Edit) -> Result<String> {
+        let text = fs::read_to_string(self.history.root.join(path)).map_err(|e| e.to_string())?;
+        self.commit(&[(path, &edit.on(&text))])
     }
 
     fn back_to(&self, commit: &str) -> Result<()> {
@@ -712,12 +834,55 @@ fn red_cases() -> Result<RedCases> {
     let said_red = git(&cases.history.root, &["rev-parse", "HEAD"])?;
     cases.builds()?;
     cases.expect("nothing changes between red and green", true)?;
-    for (what, file, text, counts) in BETWEEN_RED_AND_GREEN {
+    for (file, path, edit, counts) in BETWEEN_RED_AND_GREEN {
         cases.back_to(&said_red)?;
-        cases.commit(&[(file, text)])?;
+        cases.edits(path, edit)?;
         cases.builds()?;
-        cases.expect(what, counts)?;
+        cases.expect(&format!("{file} {}", edit.says()), counts)?;
     }
+
+    for (what, file, text, changed, counts) in ACROSS_FOLDERS {
+        cases.back_to(&said_red)?;
+        cases.red(&[(file, text)])?;
+        cases.edits(changed, Edit::Changes)?;
+        cases.builds()?;
+        cases.expect(&format!("across folders, {what}"), counts)?;
+    }
+
+    // The chain is followed: this unit uses one that uses another.
+    cases.back_to(&said_red)?;
+    let first = "use crate::area_used::helper::thing;\n";
+    let second = "use crate::area_deeper::helper::thing;\n";
+    cases.red(&[(SHARED, first), (USED_RUST, second)])?;
+    cases.edits(DEEPER_RUST, Edit::Changes)?;
+    cases.builds()?;
+    cases.expect(
+        "what it uses across folders uses a third unit's Rust, which changes",
+        false,
+    )?;
+
+    // `main.rs` may gain a line, and a line that shares a unit reaches it from every scenario.
+    cases.back_to(&said_red)?;
+    cases.red(&[(SCENARIO_MAIN, &format!("{MAIN}pub use area_used::helper;\n"))])?;
+    cases.edits(USED_RUST, Edit::Changes)?;
+    cases.builds()?;
+    cases.expect("main.rs shares a unit whose Rust changes", false)?;
+
+    // Only the later end uses it: a new file, which may arrive, names it.
+    cases.back_to(&said_red)?;
+    cases.commit(&[("scenarios/area/unit/new.rs", first)])?;
+    cases.edits(USED_RUST, Edit::Changes)?;
+    cases.builds()?;
+    cases.expect("a new file starts to use Rust across folders, which changes", false)?;
+
+    // The compiler reads through a link, and git sees no change in it.
+    cases.back_to(&said_red)?;
+    let link = cases.history.root.join("scenarios/area/unit/linked.rs");
+    std::os::unix::fs::symlink("../used/helper.rs", link).map_err(|e| e.to_string())?;
+    cases.red(&[])?;
+    cases.edits(USED_RUST, Edit::Changes)?;
+    cases.builds()?;
+    cases.expect("a symlink in its own folder points at Rust that changes", false)?;
 
     // Edited to pass: the only red is of the file before the edit.
     cases.back_to(&said_red)?;
@@ -885,6 +1050,65 @@ fn read_lines<T>(path: &Path, parse: impl Fn(&str) -> Option<T>) -> Vec<T> {
     text.lines().filter_map(parse).collect()
 }
 
+/// `scenarios/<area>/<unit>`, for a file in that folder. A file nearer the top stands for the folder it
+/// is in, so a scenario there shares all that lies under it.
+fn unit_folder(path: &str) -> String {
+    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    dir.split('/').take(3).collect::<Vec<_>>().join("/")
+}
+
+fn in_folder(path: &str, folder: &str) -> bool {
+    path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// What `main.rs` calls each unit, and the unit's folder: `#[path = ".../scenarios/<area>/<unit>/mod.rs"]`
+/// over `mod <name>;`.
+fn units_in(tokens: &[String]) -> Vec<(String, String)> {
+    let mut units = Vec::new();
+    for (i, words) in tokens.windows(3).enumerate() {
+        if let ["path", "=", written] = [words[0].as_str(), words[1].as_str(), words[2].as_str()]
+            && let Some((_, under)) = written.split_once("/scenarios/")
+        {
+            let name = tokens[i..].iter().skip_while(|t| *t != "mod").nth(1);
+            units.extend(name.map(|name| (name.clone(), unit_folder(&format!("scenarios/{under}")))));
+        }
+    }
+    units
+}
+
+/// `main.rs` names every unit to declare it and to list its scenarios. A unit it names any other way, all
+/// of the crate can reach through it.
+fn main_shares(tokens: &[String], unit: &str) -> bool {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    (0..tokens.len()).any(|i| {
+        let declares = i.checked_sub(1).is_some_and(|before| word(before) == "mod");
+        let lists =
+            word(i.saturating_add(1)) == "::" && matches!(word(i.saturating_add(2)), "SCENARIOS" | "KNOWN_FAILING");
+        word(i) == unit && !declares && !lists
+    })
+}
+
+/// Does this literal stay in the folder of the file that wrote it? One that isn't plainly written can't
+/// be said to.
+fn climbs(written: Option<&String>) -> bool {
+    written.is_none_or(|text| {
+        let path = text.trim_start_matches(['r', '#', '"']);
+        !text.contains('"') || text.contains("..") || path.starts_with('/')
+    })
+}
+
+fn include_climbs(tokens: &[String]) -> bool {
+    let includes = |t: &String| matches!(t.as_str(), "include" | "include_str" | "include_bytes");
+    let bang = |i: usize| tokens.get(i.saturating_add(1)).is_some_and(|t| t == "!");
+    let written = |i: usize| tokens.get(i.saturating_add(3));
+    (0..tokens.len()).any(|i| includes(&tokens[i]) && bang(i) && climbs(written(i)))
+}
+
+fn path_climbs(tokens: &[String]) -> bool {
+    let climbing = |words: &[String]| words[0] == "path" && words[1] == "=" && climbs(words.get(2));
+    attributes(tokens).iter().any(|attr| attr.windows(3).any(climbing))
+}
+
 impl History {
     fn at(root: &Path, state: &Path, main: &str) -> Result<History> {
         let at_main = Tree::At(main.to_string());
@@ -1006,10 +1230,11 @@ impl History {
     }
 
     /// Is this the scenario that ran at `from`? Its own file must not have changed, and neither may
-    /// any Rust file it shares: the scenarios crate and the files beside it. New files may arrive, and
-    /// another scenario's file may change. A `mod.rs`, the crate's `main.rs` and a `Cargo.toml` may gain
-    /// lines to list something new, and may not lose or change one. Any other file that isn't Rust may
-    /// change: a `RED.md` grows, and a README is not the scenario.
+    /// the Rust it shares: the scenarios crate, its own folder, and any folder its code reaches. Rust in
+    /// another unit's folder that it doesn't reach says nothing about it. New files may arrive, and
+    /// another scenario's file beside it may change. A `mod.rs`, the crate's `main.rs` and a `Cargo.toml`
+    /// may gain lines to list something new, and may not lose or change one. Any other file that isn't
+    /// Rust may change: a `RED.md` grows, and a README is not the scenario.
     fn same_scenario(&self, name: &str, file: &str, from: &str, to: &str) -> bool {
         if !self.same_file(file, from, to) {
             return false;
@@ -1019,15 +1244,72 @@ impl History {
         let Ok(changed) = git_paths(&self.root, &args) else {
             return false;
         };
+        let own = unit_folder(file);
+        // Asked only if something elsewhere changed, and then once. It reads every file it reaches.
+        let reached = OnceCell::new();
+        let reaches = |path: &str| {
+            let folders = reached.get_or_init(|| self.reached_from(&own, from).zip(self.reached_from(&own, to)));
+            let reached_by = |(at_from, at_to): &(BTreeSet<String>, BTreeSet<String>)| {
+                at_from.iter().chain(at_to).any(|folder| in_folder(path, folder))
+            };
+            folders.as_ref().is_none_or(reached_by)
+        };
         changed.chunks(2).all(|change| {
             let [status, path] = change else { return false };
             let manifest = path.ends_with("/Cargo.toml");
             let may_gain_lines = manifest || path == SCENARIO_MAIN || path.ends_with("mod.rs");
+            let elsewhere = !in_folder(path, &own) && !path.starts_with(SCENARIO_CRATE);
             status == "A"
                 || (!manifest && !path.ends_with(".rs"))
-                || self.speaks_for_another(name, path, from)
+                || (elsewhere && !reaches(path))
+                || (!elsewhere && self.speaks_for_another(name, path, from))
                 || (may_gain_lines && only_adds_lines(&self.root, path, from, to))
         })
+    }
+
+    /// The folders of `scenarios/` that code in `own` can use at `commit`, following what compiles and
+    /// not where it sits. Every unit builds into one binary, so one uses another by the name `main.rs`
+    /// gives its module, however the path to it is spelled, and so does the crate's shared code. What
+    /// can't be followed from the source answers `None`, which reaches everything: a macro that crosses
+    /// needs no module's name, a `#[path]` or an `include!` that climbs out may name any file, and the
+    /// compiler reads through a symlink.
+    fn reached_from(&self, own: &str, commit: &str) -> Option<BTreeSet<String>> {
+        let tree = Tree::At(commit.to_string());
+        let crossing_macro = tree.grep(&self.root, "macro_export|macro_use", &["scenarios", SCENARIO_CRATE]);
+        if !crossing_macro.is_empty() {
+            return None;
+        }
+        let main = scan(&tree.read(&self.root, SCENARIO_MAIN)?);
+        if main.unterminated || include_climbs(&main.tokens) {
+            return None;
+        }
+        let units = units_in(&main.tokens);
+        let shared = units.iter().filter(|(name, _)| main_shares(&main.tokens, name));
+        let mut reached: BTreeSet<String> = shared.map(|(_, folder)| folder.clone()).collect();
+        reached.insert(own.to_string());
+        let mut to_read: Vec<String> = reached.iter().cloned().collect();
+        to_read.push(SCENARIO_CRATE.to_string());
+        while let Some(folder) = to_read.pop() {
+            for entry in git_paths(&self.root, &["ls-tree", "-r", commit, "--", &folder]).ok()? {
+                let (kind, path) = entry.split_once('\t')?;
+                if kind.starts_with("120000") {
+                    return None;
+                }
+                if path == SCENARIO_MAIN || !path.ends_with(".rs") {
+                    continue;
+                }
+                let source = scan(&tree.read(&self.root, path)?);
+                if source.unterminated || include_climbs(&source.tokens) || path_climbs(&source.tokens) {
+                    return None;
+                }
+                for (name, unit) in &units {
+                    if source.tokens.contains(name) && reached.insert(unit.clone()) {
+                        to_read.push(unit.clone());
+                    }
+                }
+            }
+        }
+        Some(reached)
     }
 
     fn same_file(&self, file: &str, from: &str, to: &str) -> bool {
