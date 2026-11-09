@@ -29,6 +29,22 @@ caught  a-repeated-variable-need-not-match: breaks matchShape_spec
 caught  a-literal-in-a-shape-need-not-match: breaks matchShape_spec
 caught  reordering-may-drop-a-literal: breaks reordering_is_sound
 caught  aci-norm-one-way-only: breaks sameMembers_spec
+caught  absorb-any-and-to-false: breaks absorb_is_sound
+caught  absorb-any-or-to-true: breaks absorb_is_sound
+caught  chain-takes-out-its-own-other-side: breaks holds_chainBack
+caught  chain-forgets-what-is-left: breaks holds_chainBack
+caught  chain-forgets-a-pivot-it-took: breaks holds_chainBack
+caught  chain-unit-on-the-wrong-side: breaks holds_chainBack
+caught  chain-first-clause-gone: breaks chainResolution_is_sound
+caught  chain-first-clause-taken-for-its-pivot: breaks chainResolution_is_sound
+caught  list-diff-drops-what-it-should-keep: breaks mem_listDiff
+caught  or-taut-with-no-negation: breaks boolOrTaut_is_sound
+caught  or-taut2-with-no-negation: breaks boolOrTaut2_is_sound
+caught  trichotomy-of-another-pair: breaks arithTrichotomy_is_sound
+caught  trichotomy-gives-what-was-denied: breaks arithTrichotomy_is_sound
+caught  trichotomy-with-one-relation-denied-twice: breaks arithTrichotomy_is_sound
+caught  at-least-denies-more: breaks not_holds_of_relationDenied
+caught  more-than-denies-at-most: breaks not_holds_of_relationDenied
 caught  relation-kept-whatever-the-signs: breaks arithPolyNormRel_is_sound
 caught  relation-kept-by-a-zero: breaks arithPolyNormRel_is_sound
 caught  distinct-values-any-two-constructors: breaks values_differ
@@ -74,10 +90,17 @@ caught  a-fact-may-have-free-variables: breaks accepted_proof_refutes_the_facts
 caught  a-proof-cut-short-is-accepted: breaks accepted_proof_refutes_the_facts
 caught  and-elim-reads-a-negative-index: disagrees with the Rust checker in Replay.Steps
 caught  aci-norm-with-neither-and-nor-or: disagrees with the Rust checker in Replay.Steps
+caught  trichotomy-takes-either-order: disagrees with the Rust checker in Replay.Steps
+caught  chain-reads-a-literal-as-a-list: breaks holds_of_clauseList
+caught  chain-takes-out-every-repeat: breaks mem_listDiff
+caught  taut-takes-a-literal-for-a-list: disagrees with the Rust checker in Replay.Steps
+caught  aci-norm-tries-only-the-and: disagrees with the Rust checker in Replay.Steps
+caught  absorb-of-what-is-no-list: breaks absorb_is_sound
+caught  trichotomy-knows-less-of-at-most: breaks not_holds_of_relationDenied
 caught  evaluate-knows-less-of-xor: disagrees with the Rust checker in Replay.Steps
 caught  scaled-difference-knows-less-of-a-last-factor: disagrees with the Rust checker in Replay.Steps
 caught  resolution-on-a-pivot-that-is-no-formula: disagrees with the Rust checker in Replay.Steps
 caught  a-reading-of-a-witness-of-an-open-formula: disagrees with the Rust checker in Replay.Steps
 caught  a-binder-may-repeat-a-variable: disagrees with the Rust checker in Replay.Steps
 caught  cong-on-a-purified-term: disagrees with the Rust checker in Replay.Steps
-82 of 82 plants caught
+105 of 105 plants caught
