@@ -1230,8 +1230,6 @@ pub struct Sim<M: MakesMachine> {
     news: Vec<Event>,
     /// What every node was started with, which its door reads too.
     bundles: Arc<NodeBundles>,
-    /// What each node runs of each app's modules, as a verdict named them.
-    modules: Arc<node_work::HeldModules>,
     /// What every node serves, each by the name of an actor of its app, for each life that follows some of their grants.
     /// The one app a run may host has no tenant's log to have made it and so no owner, and nothing to follow.
     served: Vec<(String, HeldBundle)>,
@@ -1359,7 +1357,6 @@ impl<M: MakesMachine> Sim<M> {
             confirmed_heard: vec![],
             taking_outside_turns: false,
             bundles: Arc::new(NodeBundles::default()),
-            modules: Arc::default(),
             served: vec![],
             followed: BTreeMap::new(),
             grant_calls: BTreeMap::new(),
@@ -1390,29 +1387,6 @@ impl<M: MakesMachine> Sim<M> {
                 holds_any = true;
             }
         }
-        // What each node finds of an app's modules is what its verdict named, or that app is one no node can serve (C-15).
-        let mut modules = ScopedMap::new();
-        if !sim.options.modules.is_empty() {
-            let host = ModuleHost::new().map_err(|refused| sim.failure(format!("no module engine: {refused:?}")))?;
-            for of_app in sim.options.modules.clone() {
-                if let Ok(RunningScope::Actor(actor)) = mint_running(&of_app.of) {
-                    match AppModules::load(&host, &of_app.app, &of_app.artefacts) {
-                        Ok(loaded) => {
-                            modules.insert(&actor.app(), loaded);
-                        }
-                        Err(_) => {
-                            let serving = Serving {
-                                bundle: String::new(),
-                                control_position: 0,
-                            };
-                            held.hold(&actor.app(), HeldBundle::modules_refused(serving));
-                            holds_any = true;
-                        }
-                    }
-                }
-            }
-        }
-        sim.modules = Arc::new(node_work::HeldModules(modules));
         for (named, stated) in sim.options.overdue_fires.clone() {
             if let Ok(RunningScope::Actor(actor)) = mint_running(&runtime_name(&named)) {
                 held.state_overdue(&actor.app(), stated);
