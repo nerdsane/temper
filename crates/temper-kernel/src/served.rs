@@ -309,10 +309,7 @@ impl ActorMachine for ServedMachine {
         now_ms: u64,
     ) -> Result<Option<Vec<u8>>, MachineError> {
         if is_control_actor(running) {
-            let nothing = NodeHolds::nothing();
-            let mut stored = NothingStored { now_ms, wrote: false };
-            let reply = run_control(self.holds.as_ref().unwrap_or(&nothing), request, &mut stored)?;
-            return Ok((!stored.wrote).then_some(reply));
+            return Ok(None);
         }
         self.moves()?.told_on_nothing(running, request, now_ms)
     }
