@@ -1,0 +1,37 @@
+//! The API and the install gate (S-READ-03, S-VERIFY-01), on real nodes through the production API.
+use crate::Entry;
+
+mod a_proposal_may_only_check;
+mod a_read_takes_what_the_subset_lets_it;
+mod a_request_says_what_it_was_built_for;
+mod an_app_is_described_from_what_it_serves;
+mod authorize_answers_each_move_and_writes_nothing;
+mod what_is_outside_the_subset_is_refused_by_name;
+mod world;
+
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "what_is_outside_the_subset_is_refused_by_name",
+        run: what_is_outside_the_subset_is_refused_by_name::run,
+    },
+    Entry {
+        name: "an_app_is_described_from_what_it_serves",
+        run: an_app_is_described_from_what_it_serves::run,
+    },
+    Entry {
+        name: "a_request_says_what_it_was_built_for",
+        run: a_request_says_what_it_was_built_for::run,
+    },
+    Entry {
+        name: "a_proposal_may_only_check",
+        run: a_proposal_may_only_check::run,
+    },
+    Entry {
+        name: "a_read_takes_what_the_subset_lets_it",
+        run: a_read_takes_what_the_subset_lets_it::run,
+    },
+    Entry {
+        name: "authorize_answers_each_move_and_writes_nothing",
+        run: authorize_answers_each_move_and_writes_nothing::run,
+    },
+];
