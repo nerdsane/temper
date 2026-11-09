@@ -1,22 +1,27 @@
-//! `checks/49-quint-forms` (S-IR-02): what `forms/forms.qnt` writes, through the real loader and the real step,
-//! and what a spec past a limit comes to. The script builds this against the real crates.
+//! `checks/49-quint-forms` (S-IR-02): what `forms/forms.qnt` writes and what `forms/operators.qnt` works out, through
+//! the real loader and the real step, and what a spec past a limit comes to. The script builds this against the real
+//! crates.
 //!
-//! Each move's result is worked out by hand here. A spec nested past a limit, in its types, its expressions or
+//! Each move's result is worked out by hand here, and every closed operator has an answer here: a skin that lowers one
+//! to another's meaning gives another answer, and an operator with no answer fails this. A spec nested past a limit, in its types, its expressions or
 //! the helpers a value inlines, is refused for that limit at a place in the file, however deep it goes. Nothing
 //! it holds can overflow the stack, since each level spends the typed depth.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
 use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
+use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::kinds::rule::RuleForm;
 use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_quint::Reason;
+use temper_quint::closed::{FORMS, OPERATORS};
 use temper_quint::types::{Nominal, Ty, show};
 use temper_quint_parser::ParseErrorKind;
 use temper_step::{ActorRecords, Move, Refusal, StepOutcome, TransitionTable, step};
@@ -24,6 +29,12 @@ use temper_step::{ActorRecords, Move, Refusal, StepOutcome, TransitionTable, ste
 const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
+/// SHA-256 of "abc", FIPS 180's own example.
+const DIGEST_OF_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+/// What `checks/quint-skin/through_the_step.rs` holds to known dates, on the whole-form fixture: Quint only stands in
+/// for these, and its stand-in is a number, so the one file Quint's simulator reads here can't hold them.
+const ANSWERED_ON_THE_WHOLE_FORM: [&str; 7] =
+    ["utc_year", "utc_month", "utc_day", "utc_hour", "utc_minute", "utc_second", "utc_weekday"];
 
 fn name(text: &str) -> Name {
     Name::parse(text).expect("a fixture's name is a name")
@@ -129,6 +140,292 @@ fn the_forms(table: &TransitionTable, broken: &mut Vec<String>) -> Option<()> {
         }
     }
     Some(())
+}
+
+fn truths(values: &[bool]) -> Value {
+    Value::List(values.iter().map(|value| Value::Bool(*value)).collect())
+}
+
+fn numbers(values: &[i128]) -> Value {
+    Value::List(values.iter().map(|value| number(*value)).collect())
+}
+
+fn set_of(values: &[i128]) -> Value {
+    Value::Set(values.iter().map(|value| number(*value)).collect())
+}
+
+fn sums_id(id: &str) -> Value {
+    Value::Id { record: name("Sums"), id: OpaqueId::new(id.to_string()) }
+}
+
+fn sums_move(table: &TransitionTable, action: &str, keys: &[(&str, Value)], now: i128, principal: &Principal, cause: Cause) -> Move {
+    let action = table.app().action(&name(action)).expect("a fixture's action is declared");
+    let request: Vec<(String, Value)> = keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect();
+    let now = Time(Int::from_i128(now));
+    let server = ServerValues {
+        principal: principal.clone(),
+        commit_time: now.clone(),
+        stored_bytes: None,
+    };
+    Move {
+        action: action.name.clone(),
+        record: OpaqueId::new("r".to_string()),
+        input: action.input.check_request(&request, &server).expect("a fixture's request fits"),
+        now,
+        principal: principal.clone(),
+        cause,
+    }
+}
+
+fn sums_field(actor: &ActorRecords, called: &str) -> Option<Value> {
+    actor.record(&name("Sums"), &OpaqueId::new("r".to_string()))?.get(&name(called)).cloned()
+}
+
+/// Each closed operator through the real step, against what it comes to by hand. Returns the operators answered.
+fn the_operators(table: &TransitionTable, broken: &mut Vec<String>) -> BTreeSet<&'static str> {
+    let mut answered: BTreeSet<&'static str> = ANSWERED_ON_THE_WHOLE_FORM.into_iter().collect();
+    let person = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
+    let opened = sums_move(table, "work_out", &[("whom", sums_id("w"))], 1000, &person, Cause::Request);
+    let worked = match moved(table, &ActorRecords::new(), &opened) {
+        Ok(worked) => worked,
+        Err(refusal) => {
+            broken.push(format!("work_out is refused: {refusal:?}"));
+            return answered;
+        }
+    };
+    let (t, f) = (true, false);
+    let map = |pairs: &[(&str, i128)]| tally_of(pairs);
+    let answers: Vec<(&[&'static str], &str, Value)> = vec![
+        (&["and"], "and_call", truths(&[t, f, f, f])),
+        (&["and"], "and_sign", truths(&[t, f, f, f])),
+        (&["and"], "and_block", truths(&[t, f])),
+        (&["or"], "or_call", truths(&[t, t, t, f])),
+        (&["or"], "or_sign", truths(&[t, t, t, f])),
+        (&["or"], "or_block", truths(&[t, f])),
+        (&["not"], "not_is", truths(&[f, t])),
+        (&["implies"], "implies_call", truths(&[t, f, t, t])),
+        (&["implies"], "implies_sign", truths(&[t, f, t, t])),
+        (&["iff"], "iff_call", truths(&[t, f, f, t])),
+        (&["iff"], "iff_sign", truths(&[t, f, f, t])),
+        (&["eq"], "eq_call", truths(&[t, f])),
+        (&["eq"], "eq_sign", truths(&[t, f])),
+        (&["neq"], "neq_call", truths(&[f, t])),
+        (&["neq"], "neq_sign", truths(&[f, t])),
+        (&["if"], "if_is", numbers(&[1, 2])),
+        (&["match"], "match_is", numbers(&[1, 5])),
+        (&["iadd"], "iadd_call", number(9)),
+        (&["iadd"], "iadd_sign", number(9)),
+        (&["isub"], "isub_call", number(5)),
+        (&["isub"], "isub_sign", number(5)),
+        (&["imul"], "imul_call", number(14)),
+        (&["imul"], "imul_sign", number(14)),
+        (&["idiv"], "idiv_call", number(3)),
+        (&["idiv"], "idiv_sign", number(3)),
+        (&["imod"], "imod_call", number(1)),
+        (&["imod"], "imod_sign", number(1)),
+        (&["iuminus"], "iuminus_call", number(-7)),
+        (&["iuminus"], "iuminus_sign", number(-7)),
+        (&["ilt"], "ilt_call", truths(&[t, f, f])),
+        (&["ilt"], "ilt_sign", truths(&[t, f, f])),
+        (&["ilte"], "ilte_call", truths(&[t, t, f])),
+        (&["ilte"], "ilte_sign", truths(&[t, t, f])),
+        (&["igt"], "igt_call", truths(&[f, f, t])),
+        (&["igt"], "igt_sign", truths(&[f, f, t])),
+        (&["igte"], "igte_call", truths(&[f, t, t])),
+        (&["igte"], "igte_sign", truths(&[f, t, t])),
+        (&["Set"], "make_set", set_of(&[1, 2])),
+        (&["contains"], "contains_is", truths(&[t, f])),
+        (&["in"], "in_is", truths(&[t, f])),
+        (&["union"], "union_is", set_of(&[1, 2, 3, 4])),
+        (&["intersect"], "intersect_is", set_of(&[2, 3])),
+        (&["exclude"], "exclude_is", set_of(&[1])),
+        (&["subseteq"], "subseteq_is", truths(&[t, f])),
+        (&["size"], "size_is", number(3)),
+        (&["filter"], "filter_is", set_of(&[2, 3])),
+        (&["map"], "map_is", set_of(&[10, 20, 30])),
+        (&["forall"], "forall_is", truths(&[t, f])),
+        (&["exists"], "exists_is", truths(&[t, f])),
+        (&["fold"], "fold_is", number(6)),
+        (&["List"], "make_list", numbers(&[5, 6])),
+        (&["nth"], "nth_is", number(6)),
+        (&["nth"], "index_is", number(6)),
+        (&["append"], "append_is", numbers(&[5, 6, 7])),
+        (&["concat"], "concat_is", numbers(&[5, 6, 7])),
+        (&["head"], "head_is", number(5)),
+        (&["tail"], "tail_is", numbers(&[6, 7])),
+        (&["length"], "length_is", number(3)),
+        (&["select"], "select_is", numbers(&[6, 7])),
+        (&["foldl"], "foldl_is", number(567)),
+        (&["Map"], "make_map", map(&[("a", 1)])),
+        (&["keys"], "keys_is", Value::Set(["a", "b"].into_iter().map(text).collect())),
+        (&["get"], "get_is", number(2)),
+        (&["put"], "put_is", map(&[("a", 1), ("b", 2), ("c", 3)])),
+        (&["set"], "set_is", map(&[("a", 9), ("b", 2)])),
+        (&["setBy"], "set_by_is", map(&[("a", 11), ("b", 2)])),
+        (&["mapBy"], "map_by_is", Value::Map([(number(1), number(2)), (number(2), number(4))].into_iter().collect())),
+        (&["after"], "after_is", Value::Time(Time(Int::from_i128(3000)))),
+        (&["between"], "between_is", Value::Milliseconds(Int::from_i128(60_000))),
+        (&["milliseconds"], "milliseconds_is", Value::Milliseconds(Int::from_i128(5))),
+        (&["seconds"], "seconds_is", Value::Milliseconds(Int::from_i128(2000))),
+        (&["minutes"], "minutes_is", Value::Milliseconds(Int::from_i128(120_000))),
+        (&["hours"], "hours_is", Value::Milliseconds(Int::from_i128(7_200_000))),
+        (&["whole_days"], "whole_days_is", Value::Milliseconds(Int::from_i128(172_800_000))),
+        (&["person_of"], "owner", Value::User(OpaqueId::new("someone".to_string()))),
+        (&["acting_for"], "acting", Value::User(OpaqueId::new("someone".to_string()))),
+    ];
+    for (operators, called, wanted) in &answers {
+        if sums_field(&worked, called).as_ref() == Some(wanted) {
+            answered.extend(operators.iter().copied());
+        } else {
+            broken.push(format!("{}: {called} is {:?}, and by hand it is {wanted:?}", operators.join(", "), sums_field(&worked, called)));
+        }
+    }
+
+    // Whose person it is, when the caller is an agent, and that one with no person stops at the guard `require` makes.
+    let agent = Principal::verified_agent(OpaqueId::new("a".to_string()), OpaqueId::new("p".to_string()), Some(name("helper")));
+    let by_agent = sums_move(table, "work_out", &[("whom", sums_id("w"))], 1000, &agent, Cause::Request);
+    match moved(table, &ActorRecords::new(), &by_agent) {
+        Ok(next) => {
+            let wanted = Some(Value::User(OpaqueId::new("p".to_string())));
+            if sums_field(&next, "owner") != wanted || sums_field(&next, "acting") != wanted {
+                broken.push(format!("an agent's person is {:?} and {:?}", sums_field(&next, "owner"), sums_field(&next, "acting")));
+            }
+        }
+        Err(refusal) => broken.push(format!("work_out by an agent is refused: {refusal:?}")),
+    }
+    let an_app = Principal::verified(CallerKind::App, OpaqueId::new("x".to_string()), None);
+    let by_app = sums_move(table, "work_out", &[("whom", sums_id("w"))], 1000, &an_app, Cause::Request);
+    match moved(table, &ActorRecords::new(), &by_app) {
+        Err(Refusal::Guard { sentence }) if sentence.as_str() == "A person or an agent works it out." => {
+            answered.insert("require");
+        }
+        other => broken.push(format!("require, on a caller it stops: {:?}", other.map(|_| "a move"))),
+    }
+
+    the_callers_and_causes(table, &worked, &mut answered, broken);
+    what_quint_stands_in_for(table, &worked, &mut answered, broken);
+    answered
+}
+
+/// `is_person` and its like, each true of its own kind alone, `by_request` of its own cause, and an agent's kind.
+fn the_callers_and_causes(table: &TransitionTable, worked: &ActorRecords, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
+    let id = |text: &str| OpaqueId::new(text.to_string());
+    let callers: [(&'static str, Principal); 5] = [
+        ("is_person", Principal::verified(CallerKind::Person, id("someone"), None)),
+        ("is_agent", Principal::verified_agent(id("a"), id("p"), None)),
+        ("is_app", Principal::verified(CallerKind::App, id("x"), None)),
+        ("is_platform", Principal::verified(CallerKind::Platform, id("the_platform"), None)),
+        ("is_anonymous", Principal::verified(CallerKind::Anonymous, id("nobody"), None)),
+    ];
+    for (at, (operator, principal)) in callers.iter().enumerate() {
+        let asked = moved(table, worked, &sums_move(table, "ask", &[], 2000, principal, Cause::Request));
+        let held = asked.as_ref().ok().and_then(|next| sums_field(next, "callers"));
+        let wanted: Vec<bool> = (0..callers.len()).map(|one| one == at).collect();
+        if held == Some(truths(&wanted)) {
+            answered.insert(operator);
+        } else {
+            broken.push(format!("{operator}: of its own kind alone it should be true, and the five read {held:?}"));
+        }
+    }
+    let causes: [(&'static str, Cause); 6] = [
+        ("by_request", Cause::Request),
+        ("by_timer", Cause::TimerFire),
+        ("by_intent", Cause::IntentDelivery),
+        ("by_message", Cause::Message),
+        ("by_module_answer", Cause::ModuleAnswer),
+        ("by_effect_answer", Cause::EffectAnswer),
+    ];
+    let person = Principal::verified(CallerKind::Person, id("someone"), None);
+    for (at, (operator, cause)) in causes.iter().enumerate() {
+        let asked = moved(table, worked, &sums_move(table, "ask", &[], 2000, &person, *cause));
+        let held = asked.as_ref().ok().and_then(|next| sums_field(next, "causes"));
+        let wanted: Vec<bool> = (0..causes.len()).map(|one| one == at).collect();
+        if held == Some(truths(&wanted)) {
+            answered.insert(operator);
+        } else {
+            broken.push(format!("{operator}: of its own cause alone it should be true, and the six read {held:?}"));
+        }
+    }
+    let of_a_kind = |kind: Option<&str>| {
+        let agent = Principal::verified_agent(id("a"), id("p"), kind.map(name));
+        let asked = moved(table, worked, &sums_move(table, "ask", &[], 2000, &agent, Cause::Request));
+        asked.ok().and_then(|next| sums_field(&next, "kind_is"))
+    };
+    let kinds = [of_a_kind(Some("helper")), of_a_kind(Some("service")), of_a_kind(None)];
+    if kinds == [Some(Value::Bool(true)), Some(Value::Bool(false)), Some(Value::Bool(false))] {
+        answered.insert("agent_kind_is");
+    } else {
+        broken.push(format!("agent_kind_is of helper, of another kind and of no known kind reads {kinds:?}"));
+    }
+}
+
+/// What the kernel computes and Quint only stands in for, a record's own times, and a record's fields by name.
+fn what_quint_stands_in_for(table: &TransitionTable, worked: &ActorRecords, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
+    let person = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
+    let stamp = sums_move(table, "stamp", &[("whom", sums_id("r"))], 5000, &person, Cause::Request);
+    let stamped = match moved(table, worked, &stamp) {
+        Ok(stamped) => stamped,
+        Err(refusal) => {
+            broken.push(format!("stamp is refused: {refusal:?}"));
+            return;
+        }
+    };
+    let time = |at: i128| Value::Time(Time(Int::from_i128(at)));
+    let answers: [(&[&'static str], &str, Value); 8] = [
+        (&["format", "as_text"], "said", text("9 and b")),
+        (&["digest"], "mark", text(DIGEST_OF_ABC)),
+        // The next midnight in UTC after a second past the first one.
+        (&["cron_next"], "due", time(86_400_000)),
+        (&["created_at"], "born", time(1000)),
+        (&["updated_at"], "moved", time(1000)),
+        // The parent's id with its length before it, and the part, as a child's opaque id is written.
+        (&["child_id"], "kid", sums_id("1:rx")),
+        (&["field"], "field_is", number(10)),
+        (&["with"], "with_is", number(3)),
+    ];
+    for (operators, called, wanted) in &answers {
+        if sums_field(&stamped, called).as_ref() == Some(wanted) {
+            answered.extend(operators.iter().copied());
+        } else {
+            broken.push(format!("{}: {called} is {:?}, and by hand it is {wanted:?}", operators.join(", "), sums_field(&stamped, called)));
+        }
+    }
+    // A second stamp, so `updated_at` reads the first stamp's time and `created_at` still the first move's.
+    let again = sums_move(table, "stamp", &[("whom", sums_id("r"))], 9000, &person, Cause::Request);
+    match moved(table, &stamped, &again) {
+        Ok(next) if (sums_field(&next, "born"), sums_field(&next, "moved")) == (Some(time(1000)), Some(time(5000))) => {}
+        Ok(next) => broken.push(format!(
+            "after a second stamp, created_at reads {:?} and updated_at {:?}",
+            sums_field(&next, "born"),
+            sums_field(&next, "moved")
+        )),
+        Err(refusal) => broken.push(format!("a second stamp is refused: {refusal:?}")),
+    }
+}
+
+/// Each form of a rule comes to the rule it says, by the name it was declared under.
+fn the_rules(app: &App, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
+    let mut one = |operator: &'static str, called: &str, is_it: &dyn Fn(&temper_ir::kinds::rule::Rule) -> bool| {
+        match app.rules.iter().find(|rule| rule.name.as_str() == called) {
+            Some(rule) if is_it(rule) => {
+                answered.insert(operator);
+            }
+            Some(rule) => broken.push(format!("{operator}: {called} came to {:?}", rule.form)),
+            None => broken.push(format!("{operator}: {called} is not among the app's rules")),
+        }
+    };
+    one("rule", "sums_are_not_below_zero", &|rule| {
+        matches!(&rule.form, RuleForm::SingleRecord { record, .. } if record.as_str() == "Sums") && rule.proof_steps.is_empty()
+    });
+    one("rule_proved", "sums_by_a_fact", &|rule| {
+        matches!(rule.form, RuleForm::SingleRecord { .. } | RuleForm::CrossRecord { .. })
+            && !rule.proof_steps.is_empty()
+            && !rule.helper_facts.is_empty()
+    });
+    one("step_rule", "sums_stay", &|rule| matches!(&rule.form, RuleForm::Step { record, .. } if record.as_str() == "Sums"));
+    one("leads_to", "worked_stays", &|rule| matches!(rule.form, RuleForm::Liveness { .. }) && rule.leads_to_outline.is_empty());
+    one("leads_to_by", "worked_stays_by", &|rule| matches!(rule.form, RuleForm::Liveness { .. }) && !rule.leads_to_outline.is_empty());
+    one("policy_rule", "nobody_unknown_works", &|rule| matches!(rule.form, RuleForm::Policy { .. }));
 }
 
 /// What the spec comes to, with the marked part as the generator writes it, as far as a limit goes.
@@ -270,9 +567,13 @@ fn main() -> ExitCode {
     };
     let dir = Path::new(fixtures);
     let read = |path: &str| fs::read_to_string(dir.join(path));
-    let (Ok(spec), Ok(shop), Ok(score), Ok(charge)) =
-        (read("forms/forms.qnt"), read("shop/shop.qnt"), read("shop/score.rs"), read("shop/charge.rs"))
-    else {
+    let (Ok(spec), Ok(operators), Ok(shop), Ok(score), Ok(charge)) = (
+        read("forms/forms.qnt"),
+        read("forms/operators.qnt"),
+        read("shop/shop.qnt"),
+        read("shop/score.rs"),
+        read("shop/charge.rs"),
+    ) else {
         eprintln!("quint-forms: the fixtures are not there");
         return ExitCode::from(2);
     };
@@ -285,6 +586,16 @@ fn main() -> ExitCode {
     };
     let mut broken = Vec::new();
     the_forms(&table, &mut broken);
+    match load(&[file("operators.qnt", &operators)], &CEILINGS) {
+        Ok(admitted) => {
+            let mut answered = the_operators(&TransitionTable::new(admitted.ir.clone()), &mut broken);
+            the_rules(&admitted.ir, &mut answered, &mut broken);
+            for operator in OPERATORS.iter().chain(FORMS.iter()).filter(|operator| !answered.contains(*operator)) {
+                broken.push(format!("the closed operator {operator} has no answer worked out by hand that holds"));
+            }
+        }
+        Err(refusal) => broken.push(format!("the operators' fixture is refused: {refusal:?}")),
+    }
     past_the_limits(&spec, &mut broken);
     types_with_no_plain_form(&mut broken);
 

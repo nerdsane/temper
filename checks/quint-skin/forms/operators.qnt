@@ -241,6 +241,56 @@ module sums_record {
 
   val sums_are_not_below_zero: bool = rule(every(sums_record_rows, s => s.iadd_call >= 0), "A sum is never below zero.")
   pure def sums_stay(before: Row, after_move: Row): bool = step_rule(after_move.iadd_call == before.iadd_call, "A sum stays what it was.")
+  // temper:generated begin
+  type Do =
+    | DoWork_out(WorkIn)
+    | DoAsk(NoInput)
+    | DoStamp(WorkIn)
+  var sums_record_rows: SumsId -> Row
+  var sums_record_out: List[Follow[Do, Msg, Ask]]
+  action sums_record_init: bool = all {
+    sums_record_rows' = Map(),
+    sums_record_out' = [],
+  }
+  action sums_record_keep: bool = all {
+    sums_record_rows' = sums_record_rows,
+    sums_record_out' = [],
+  }
+  action do_work_out(id: SumsId, i: WorkIn, c: Ctx): bool = {
+    all {
+      not(sums_record_rows.keys().contains(id)),
+      work_out_guard(i, c),
+      sums_record_rows' = sums_record_rows.put(id, work_out_apply(i, c).next),
+      sums_record_out' = work_out_apply(i, c).follow,
+    }
+  }
+  action do_ask(id: SumsId, i: NoInput, c: Ctx): bool = {
+    all {
+      sums_record_rows.keys().contains(id),
+      Set(Worked).contains(sums_record_rows.get(id).status),
+      ask_guard(sums_record_rows.get(id), i, c),
+      sums_record_rows' = sums_record_rows.put(id, ask_apply(sums_record_rows.get(id), i, c).next),
+      sums_record_out' = ask_apply(sums_record_rows.get(id), i, c).follow,
+    }
+  }
+  action do_stamp(id: SumsId, i: WorkIn, c: Ctx): bool = {
+    all {
+      sums_record_rows.keys().contains(id),
+      Set(Worked).contains(sums_record_rows.get(id).status),
+      stamp_guard(sums_record_rows.get(id), i, c),
+      sums_record_rows' = sums_record_rows.put(id, stamp_apply(sums_record_rows.get(id), i, c).next),
+      sums_record_out' = stamp_apply(sums_record_rows.get(id), i, c).follow,
+    }
+  }
+  action sums_record_step(c: Ctx): bool = {
+    nondet id = oneOf(wrapper_ids)
+    any {
+      { nondet k_whom = oneOf(wrapper_ids) do_work_out(id, { whom: k_whom, }, c) },
+      { do_ask(id, Nothing, c) },
+      { nondet k_whom = oneOf(wrapper_ids) do_stamp(id, { whom: k_whom, }, c) },
+    }
+  }
+  // temper:generated end
 }
 
 module operators {
@@ -269,4 +319,23 @@ module operators {
     "A worked sum stays worked, through its own sums.",
   )
   val nobody_unknown_works: bool = policy_rule(CallerAnonymous, MovesOf({ record: "Sums", moves: ["work_out"] }), Forbid, "Nobody unknown works a sum out.")
+  // temper:generated begin
+  var now: Time
+  action init: bool = all {
+    now' = wrapper_start,
+    sums_record::sums_record_init,
+  }
+  action step: bool = {
+    nondet principal = oneOf(wrapper_people_of(Set("helper")))
+    val c: Ctx = { now: now, principal: principal, cause: ByRequest }
+    all {
+      now' = after(now, seconds(1)),
+      any {
+        all {
+          sums_record::sums_record_step(c),
+        },
+      },
+    }
+  }
+  // temper:generated end
 }
