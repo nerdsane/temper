@@ -909,6 +909,8 @@ pub struct Sim<M: MakesMachine> {
     outside_work: node_work::NodesWork,
     /// Whose commits each node has heard are durable and has yet to tell its work.
     durable_heard: Vec<(u64, String, u64)>,
+    /// The nodes that have said they stopped since they last booted.
+    said_stopped: BTreeSet<u64>,
     taking_outside_turns: bool,
 }
 
@@ -997,6 +999,7 @@ impl<M: MakesMachine> Sim<M> {
             log: vec![],
             outside_work: node_work::NodesWork::default(),
             durable_heard: vec![],
+            said_stopped: BTreeSet::new(),
             taking_outside_turns: false,
         };
         sim.cluster.record_outputs();
@@ -1989,11 +1992,17 @@ impl<M: MakesMachine> Sim<M> {
                 for step in self.roll_ends() {
                     self.take_alone(step, scenario)?;
                 }
-                for node in self.options.nodes.clone() {
-                    if self.cluster.booted(node) && !self.cluster.paused(node) && self.cluster.stopped(node) {
-                        self.take_alone(Step::Crash(node), scenario)?;
-                        self.take_alone(Step::Boot(node), scenario)?;
+                // A node that said it stopped, and not one still waiting to take its lease.
+                for node in std::mem::take(&mut self.said_stopped) {
+                    if !self.cluster.booted(node) {
+                        continue;
                     }
+                    if self.cluster.paused(node) || !self.cluster.stopped(node) {
+                        self.said_stopped.insert(node);
+                        continue;
+                    }
+                    self.take_alone(Step::Crash(node), scenario)?;
+                    self.take_alone(Step::Boot(node), scenario)?;
                 }
             }
             for node in self.options.nodes.clone() {
@@ -2057,9 +2066,15 @@ impl<M: MakesMachine> Sim<M> {
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
             self.trace.absorb(output);
-            if let (node, Output::Engine(EngineOutput::Notice(Notice::Durable { activation, .. }))) = output {
-                self.durable_heard
-                    .push((*node, scenario_name(&activation.actor), activation.epoch));
+            match output {
+                (node, Output::Engine(EngineOutput::Notice(Notice::Durable { activation, .. }))) => {
+                    self.durable_heard
+                        .push((*node, scenario_name(&activation.actor), activation.epoch));
+                }
+                (node, Output::Engine(EngineOutput::Owner(Effect::Stopped(_)))) => {
+                    self.said_stopped.insert(*node);
+                }
+                _ => {}
             }
         }
         self.runs.after_step(&outputs, &self.cluster);
