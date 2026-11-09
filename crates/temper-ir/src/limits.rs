@@ -510,14 +510,6 @@ pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-LOG-10: the one 30-day history window, which dedup shares"),
 );
 
-/// How many attempts one outside effect makes, its first among them. With its backoff they all fit inside
-/// [`EFFECT_RETRY_SPAN`], so a log holds a bounded number of them, as the kernel's model counts them (`CALL_TRIES`).
-pub const EFFECT_ATTEMPTS: Limit<Count> = Limit::new(
-    "attempts of one outside effect",
-    Count(24),
-    Reason::Spec("S-WORK-07: a retried effect stops at a stated bound, and then ends unknown"),
-);
-
 /// How long the kernel waits before its first resend of an effect. Each next wait is twice the last.
 pub const EFFECT_FIRST_RESEND_WAIT: Limit<Milliseconds> = Limit::new(
     "the wait before an effect's first resend",
@@ -532,11 +524,12 @@ pub const EFFECT_LONGEST_WAIT: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-WORK-07: an effect is resent at a stated backoff, so a long outage costs few attempts"),
 );
 
-/// How long after its commit an effect may begin an attempt, 29 days, so no attempt outlives v2's record of its key.
+/// How long after its commit an effect may begin an attempt, three days, well inside the dedup window, so no attempt
+/// outlives v2's record of its key, and with its waits that is some 25 attempts.
 pub const EFFECT_RETRY_SPAN: Limit<Milliseconds> = Limit::new(
     "how long after its commit an effect's attempts may begin",
-    Milliseconds(2_505_600_000),
-    Reason::Spec("S-WORK-07: retries end inside the dedup window"),
+    Milliseconds(259_200_000),
+    Reason::Spec("S-WORK-07: retries stop at a stated bound inside the dedup window, and then the effect ends unknown"),
 );
 
 const _: [(); 1] = [(); if EFFECT_RETRY_SPAN.value().0 < HISTORY_WINDOW.value().0 {

@@ -18,8 +18,8 @@ use temper_ir::kinds::action::{Action, OutcomePaths};
 use temper_ir::kinds::door::{Destination, Door};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
-    Count, DESTINATION_DEADLINE_CEILING, DepthLeft, EFFECT_ATTEMPTS, EFFECT_FIRST_RESEND_WAIT, EFFECT_LONGEST_WAIT,
-    EFFECT_RETRY_SPAN, EFFECT_WAKE_AFTER, Milliseconds, RECURSION,
+    DESTINATION_DEADLINE_CEILING, DepthLeft, EFFECT_FIRST_RESEND_WAIT, EFFECT_LONGEST_WAIT, EFFECT_RETRY_SPAN,
+    EFFECT_WAKE_AFTER, Milliseconds, RECURSION,
 };
 use temper_ir::schema::InputSource;
 use temper_ir::values::{Name, OpaqueId, Value};
@@ -703,13 +703,9 @@ fn backoff_after(attempt: u32, jitter: u64) -> u64 {
 }
 
 impl WaitingEffect {
-    /// When the attempt after the last one may begin, if one may: inside the bound on attempts, the span attempts
-    /// have, and what the destination keeps keys for.
+    /// When the attempt after the last one may begin, if one may: inside the span attempts have, and what the
+    /// destination keeps keys for.
     pub(crate) fn retry_time(&self, now: u64, destination: Option<&Destination>, jitter: u64) -> Option<u64> {
-        let next = u64::from(self.started);
-        if EFFECT_ATTEMPTS.within(Count(next.saturating_add(1))).is_err() {
-            return None;
-        }
         let at = now.saturating_add(backoff_after(self.started, jitter));
         self.may_begin_at(at, destination).then_some(at)
     }
