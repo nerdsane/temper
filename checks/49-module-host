@@ -5,7 +5,8 @@
 # the record it reads through the real read door holds 4 MiB more, a contract's several inputs each reach their own
 # place, and what no gathering looked at can't reach a call: that does not compile. S-MODULE-09: a bundle's limits as written stop at the ceilings, and a module that allocates
 # without end, one that only the instruction limit can stop, initial memory over its limit, several small memories that
-# add up, tables, a trap, an answer that does not decode and a loop of memory.fill all end as failed calls whose answer
+# add up, tables, a trap, an answer that does not decode, one that holds too much to cross into the host and a loop of
+# memory.fill all end as failed calls whose answer
 # is never used, each followed by a sound call, and the real-time deadline stops a call its instructions have not. Debug
 # messages stop at their caps, counted,
 # and the call goes on. The same call runs the same instructions twice. The fixtures are written in WebAssembly's text
