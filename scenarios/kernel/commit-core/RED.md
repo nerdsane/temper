@@ -48,3 +48,7 @@ scenario=a_fire_commits_its_writes_and_follow_ons seed=1 commit=0b2262653c382af2
 What a fire wrote stays out of the fold:
 
 scenario=a_fire_commits_its_writes_and_follow_ons seed=1 commit=ecaf2a14000593e07fbcbd32fc24c17d6830d2e6 assertion=transition 138: Release on fired should find what the last commit left and refuse: it answered Ok(Applied { position: 3 })
+
+A kernel commit keeps its holder's clock alone:
+
+scenario=a_kernel_commit_holds_its_time_due_and_bundle seed=1 commit=f89bb92c6350a8f6fcafa30bf24745f210efdf4e assertion=transition 117: ledgered on node 1, kernel_commit at position 2: its commit time 3000 is before the actor's last, 5000
