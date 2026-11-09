@@ -1386,7 +1386,7 @@ impl Index {
             final(self).slots@.len() == old(self).slots@.len(),
     @*/
     {
-        /*@ let ghost len = self.slots@.len(); @*/
+        let len = self.slots.len();
         let print = match self.prints.get(at) {
             Some(print) => *print,
             None => 0,
@@ -1395,7 +1395,7 @@ impl Index {
         let mut i = self.start(print);
         let mut k: usize = 0;
         /*@ proof { lemma_probed_is_mod(start, 0, len as int); } @*/
-        while self.slot(i) != 0
+        while k < len && self.slot(i) != 0
         /*@
             invariant
                 self.placed(at as int),
