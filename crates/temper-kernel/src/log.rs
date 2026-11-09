@@ -41,6 +41,11 @@ pub(crate) fn commit_rows(txn: &mut impl Txn) -> Result<Vec<Row>, MachineError> 
     txn.list(LOG_PREFIX, b"", usize::MAX)
 }
 
+/// The commit rows of this actor's log from this position to its end, in position order.
+pub(crate) fn commit_rows_from(position: u64, txn: &mut impl Txn) -> Result<Vec<Row>, MachineError> {
+    txn.list(LOG_PREFIX, &log_key(position), usize::MAX)
+}
+
 impl From<InputError> for MachineError {
     fn from(why: InputError) -> Self {
         Self(format!("{why:?}"))

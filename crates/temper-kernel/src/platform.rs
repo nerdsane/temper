@@ -39,6 +39,7 @@ use temper_ir::values::Time;
 pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 pub use crate::commit::PlatformPosition as LogPosition;
+use crate::control::read_of_its_log;
 use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after,
     read_that_did_not_answer,
@@ -55,7 +56,6 @@ use crate::{ActorMachine, DueTimer, MachineError, Txn};
 /// The actor the cluster's platform log is the log of.
 pub const CLUSTER_LOG: &str = "cluster-platform";
 /// What the read a log's start makes through its own door is told from any caller's by. It commits nothing.
-const START_READ: &str = "a log's start";
 
 /// The names a request's input and a reply's facts use.
 pub mod field {
@@ -1472,26 +1472,7 @@ impl ActorMachine for PlatformMachine {
         if let Some(app) = self.of_an_app() {
             return app.recovered(running, txn);
         }
-        let read = PlatformRequest {
-            key: key_named(START_READ),
-            action: PlatformAction::ReadPlatformIssuer,
-            input: Vec::new(),
-            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from("platform")), None),
-            verified_under: None,
-        };
-        let body = read.to_bytes().map_err(|_| StartFailure::RecoveryFailed)?;
-        self.read_at_start = match self.handle(&body, txn) {
-            Err(why) => read_that_did_not_answer(&why, txn)?,
-            Ok(reply) => match PlatformReply::from_bytes(&reply) {
-                Ok(PlatformReply::Found { .. }) => Ok(ReadAnswer::Found),
-                Ok(PlatformReply::Refused {
-                    reason: PlatformRefusal::NoSuch,
-                    ..
-                }) => Ok(ReadAnswer::Absent),
-                Ok(PlatformReply::Refused { .. }) => Ok(ReadAnswer::Refused),
-                Ok(PlatformReply::Applied { .. }) | Err(_) => return Err(StartFailure::RecoveryFailed),
-            },
-        };
+        self.read_at_start = read_of_its_log(txn)?;
         Ok(())
     }
 

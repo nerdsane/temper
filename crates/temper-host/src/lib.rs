@@ -12,13 +12,18 @@ use temperd_ownership::Now;
 
 use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::served::NodeBundles;
+use temper_kernel::start::{StartRead, said_at_start};
 
 use crate::scope::{name_under, running_scope};
 
 pub mod node_task;
 
 /// A machine as the runtime sees it, made by what `M` says.
-pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);
+pub struct Hosted<M: temper_kernel::MakesMachine> {
+    machine: M::Machine,
+    /// What its start read through its transaction, which its node reports (S-CLUSTER-06).
+    start_read: StartRead,
+}
 
 /// One handler's transaction, for one move. It holds the scope handle minted for that move, from the name
 /// the runtime holds the actor under and from nothing the move carries (S-TENANT-01, the model's
@@ -29,13 +34,20 @@ struct HandlerTxn<'a> {
     ctx: &'a mut Ctx,
     scope: Result<RunningScope, InputError>,
     now_ms: u64,
+    /// What this transaction has read.
+    read: StartRead,
 }
 
 impl<'a> HandlerTxn<'a> {
     fn new(ctx: &'a mut Ctx) -> Self {
         let now_ms = Now::sample().wall_ms;
         let scope = running_scope(ctx);
-        Self { ctx, scope, now_ms }
+        Self {
+            ctx,
+            scope,
+            now_ms,
+            read: StartRead::default(),
+        }
     }
 }
 
@@ -47,7 +59,9 @@ impl Txn for HandlerTxn<'_> {
         self.ctx.epoch()
     }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
-        self.ctx.get(key).map_err(MachineError)
+        let row = self.ctx.get(key).map_err(MachineError)?;
+        self.read.read_row(row.as_ref().map_or(0, Vec::len));
+        Ok(row)
     }
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
         self.ctx.put(key, value).map_err(MachineError)
@@ -56,10 +70,15 @@ impl Txn for HandlerTxn<'_> {
         self.ctx.delete(key).map_err(MachineError)
     }
     fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
-        self.ctx
+        let rows = self
+            .ctx
             .list_page(prefix, start, most)
             .map(|page| page.rows)
-            .map_err(MachineError)
+            .map_err(MachineError)?;
+        for (key, value) in &rows {
+            self.read.read_row(key.len().saturating_add(value.len()));
+        }
+        Ok(rows)
     }
     /// A name a machine writes is bare, and the handle says what it sits under.
     fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
@@ -93,17 +112,18 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         machine
             .recovered(running.as_ref(), &mut txn)
             .map_err(|why| why.word().to_owned())?;
-        Ok(Self(machine))
+        let start_read = txn.read;
+        Ok(Self { machine, start_read })
     }
     /// What this start's read through the read door came to, which is what its node reports it by.
     fn said_at_start(&self) -> Vec<u8> {
-        match self.0.read_at_start() {
-            Ok(read) => vec![read.said()],
+        match self.machine.read_at_start() {
+            Ok(read) => said_at_start(read, self.start_read),
             Err(why) => why.word().as_bytes().to_vec(),
         }
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
-        self.0.handle(&message, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
+        self.machine.handle(&message, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
     }
     async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
@@ -112,7 +132,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             attempt: timer.attempt,
             payload: timer.payload,
         };
-        self.0.on_timer(&timer, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
+        self.machine.on_timer(&timer, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
     }
     async fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
@@ -122,7 +142,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             payload: timer.payload,
         };
         let mut txn = HandlerTxn::new(ctx);
-        let journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
+        let journaled = self.machine.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
         if journaled {
             txn.ctx.forget_give_up(&timer.name)?;
         }
