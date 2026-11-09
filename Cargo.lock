@@ -957,7 +957,6 @@ version = "0.1.0"
 dependencies = [
  "temper-kernel",
  "temperd-execution",
- "temperd-messaging",
  "temperd-ownership",
 ]
 
@@ -1001,6 +1000,7 @@ name = "temper-scenarios"
 version = "0.1.0"
 dependencies = [
  "temper-check",
+ "temper-egress",
  "temper-ir",
  "temper-kernel",
  "temper-sim",
@@ -1016,7 +1016,10 @@ name = "temper-sim"
 version = "0.1.0"
 dependencies = [
  "temper-host",
+ "temper-io",
+ "temper-ir",
  "temper-kernel",
+ "temper-step",
  "temperd-dst",
  "temperd-execution",
  "temperd-messaging",

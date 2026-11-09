@@ -42,8 +42,7 @@ def showPaths (paths : OutcomePaths) : String :=
   "/".intercalate [showName paths.applied, showName paths.failed, showName paths.unknown,
     showName paths.refused]
 
-/-- A call's armed input is not shown: its request is an expression of its own in `temper-ir`, which this
-model does not read. -/
+/-- A call shows the request its commit fixed, and no input: its move gets the answer. -/
 def showQueued (inputs : List Field) (queued : Queued) : String :=
   let sender := s!"sender={queued.sender}"
   match queued.kind with
@@ -51,7 +50,8 @@ def showQueued (inputs : List Field) (queued : Queued) : String :=
   | .intent action => s!"intent action={action} {sender} {showRow inputs queued.input}"
   | .message action to paths =>
     s!"message action={action} to={to} paths={showPaths paths} {sender} {showRow inputs queued.input}"
-  | .call paths => s!"call paths={showPaths paths} {sender}"
+  | .call request paths =>
+    s!"call request={showValue request.1 request.2} paths={showPaths paths} {sender}"
 
 /-- What a step did: its move applied, its move refused, or no move. -/
 def showResult (app : App) (world : World) (next : Step) : String :=

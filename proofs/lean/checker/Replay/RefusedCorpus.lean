@@ -2348,6 +2348,10 @@ end AFactThatIsNoFormulaAnyway
 
 -- a_sort_a_solver_holds_for_itself_anyway: the question itself is refused (ReservedName), by the reader here.
 
+-- a_constructor_named_as_a_solvers_function_anyway: the question itself is refused (ReservedName), by the reader here.
+
+-- a_selector_named_as_a_solvers_tester_anyway: the question itself is refused (ReservedName), by the reader here.
+
 namespace ASumPastWhatANumberHolds
 
 def signature : Signature where
@@ -2700,6 +2704,33 @@ example : firstRefused signature [] facts {} commands = some 9 := by
   decide +kernel
 
 end ARuleProvenThroughThatHelper
+
+namespace ARuleProvenThroughASolversFunction
+
+def signature : Signature where
+  sorts := []
+  symbols := [("balance", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "balance") [])
+def t1 : Term := (.app .eq [t0, (.int (5))])
+def t2 : Term := (.app .lt [t0, (.int (0))])
+def t3 : Term := (.app .not [t2])
+def facts : List Term := [t1, t3]
+def commands : List Command := [
+  .assume t1,
+  .lemma [] 1000000000 none,
+  .step .contra [0, 1] [] none]
+
+/-- Rust: refused at command 2, LemmaNotHeld. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 1 := by
+  decide +kernel
+
+end ARuleProvenThroughASolversFunction
 
 namespace ARuleProvenThroughAQuotedBinder
 

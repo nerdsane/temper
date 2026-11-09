@@ -136,13 +136,6 @@ pub(crate) fn mint_drawn_app(tenant: &ScopeHandle<TenantScope>, app: AppId) -> S
     }
 }
 
-// Named here and never called, since neither create move has landed and kernel code may hold no lint
-// suppression. It goes with the first create move that calls them.
-const _: () = {
-    let _ = mint_drawn_tenant;
-    let _ = mint_drawn_app;
-};
-
 /// An id's bits, only from the one text that writes them, so one scope has one name.
 pub(crate) fn id_bits(text: &str) -> Option<u128> {
     let bits = u128::from_str_radix(text, 16).ok()?;

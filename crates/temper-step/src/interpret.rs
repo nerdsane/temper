@@ -46,8 +46,49 @@ pub struct Frame<'a, T> {
 }
 
 impl<'a, T> Frame<'a, T> {
+    /*@
+    /// The app this frame's expressions are of.
+    pub closed spec fn reads_app(&self) -> App {
+        *self.app
+    }
+
+    /// The records `Expr::Table` reads.
+    pub closed spec fn reads_tables(&self) -> Tables<T> {
+        *self.tables
+    }
+
+    /// The records `Expr::NextTable` reads, if it can.
+    pub closed spec fn reads_next(&self) -> Option<Tables<T>> {
+        match self.next_tables {
+            Some(tables) => Some(*tables),
+            None => None,
+        }
+    }
+
+    /// The record `Expr::This` reads and its id, if it can.
+    pub closed spec fn reads_own(&self) -> Option<(T, T)> {
+        match (self.this, self.this_id) {
+            (Some(this), Some(id)) => Some((*this, *id)),
+            _ => None,
+        }
+    }
+
+    /// No binder holds anything yet.
+    pub closed spec fn binds_nothing(&self) -> bool {
+        self.bound is None
+    }
+    @*/
+
     /// `Expr::Table` reads `tables`, and nothing else can be read until a method below adds it.
-    pub fn over(app: &'a App, tables: &'a Tables<T>) -> Self {
+    pub fn over(app: &'a App, tables: &'a Tables<T>) -> Self /*@ named fresh @*/
+    /*@
+        ensures
+            fresh.reads_app() == *app,
+            fresh.reads_tables() == *tables,
+            fresh.reads_next() is None,
+            fresh.reads_own() is None,
+            fresh.binds_nothing(),
+    @*/ {
         Self {
             app,
             tables,
@@ -59,7 +100,15 @@ impl<'a, T> Frame<'a, T> {
     }
 
     /// `Expr::This` reads this record, and a child's id is made from this id.
-    pub fn reading_this(self, this: &'a T, id: &'a T) -> Self {
+    pub fn reading_this(self, this: &'a T, id: &'a T) -> Self /*@ named it_reads @*/
+    /*@
+        ensures
+            it_reads.reads_app() == self.reads_app(),
+            it_reads.reads_tables() == self.reads_tables(),
+            it_reads.reads_next() == self.reads_next(),
+            it_reads.reads_own() == Some((*this, *id)),
+            it_reads.binds_nothing() == self.binds_nothing(),
+    @*/ {
         Self {
             this: Some(this),
             this_id: Some(id),
@@ -68,7 +117,15 @@ impl<'a, T> Frame<'a, T> {
     }
 
     /// `Expr::NextTable` reads these tables: a step rule's records after the move.
-    pub fn reading_next(self, next_tables: &'a Tables<T>) -> Self {
+    pub fn reading_next(self, next_tables: &'a Tables<T>) -> Self /*@ named it_reads @*/
+    /*@
+        ensures
+            it_reads.reads_app() == self.reads_app(),
+            it_reads.reads_tables() == self.reads_tables(),
+            it_reads.reads_next() == Some(*next_tables),
+            it_reads.reads_own() == self.reads_own(),
+            it_reads.binds_nothing() == self.binds_nothing(),
+    @*/ {
         Self {
             next_tables: Some(next_tables),
             ..self
@@ -89,6 +146,13 @@ impl<S: ValueSide> Evaluates for S {
     }
 }
 
+/// The value of one expression.
+pub fn evaluate<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>) -> Step<S::Term> {
+    eval(side, expr, frame, DepthLeft::of(RECURSION))
+}
+
+/*@ verus! { @*/
+
 impl<'a, T> Frame<'a, T> {
     fn holding<'b>(&'b self, binding: &'b Binding<'b, T>) -> Frame<'b, T>
     where
@@ -105,23 +169,38 @@ impl<'a, T> Frame<'a, T> {
     }
 }
 
-/// The value of one expression.
-pub fn evaluate<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>) -> Step<S::Term> {
-    eval(side, expr, frame, DepthLeft::of(RECURSION))
-}
-
-fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, depth: DepthLeft) -> Step<S::Term> {
-    let below = depth.deeper().map_err(StepError::Limit)?;
+fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, depth: DepthLeft) -> Step<S::Term>
+/*@
+    requires
+        names_are_ordered(),
+    decreases
+        depth.levels(),
+@*/
+{
+    /*@ let ghost levels = depth.levels(); @*/
+    let below = match depth.deeper() {
+        Ok(below) => below,
+        Err(reached) => return Err(StepError::Limit(reached)),
+    };
     match expr {
         Expr::Literal(value) => side.literal(value),
         Expr::Bound(name) => bound_value(frame, name),
-        Expr::This => frame.this.cloned().ok_or(StepError::NoRecordHere),
-        Expr::Table(record) => table_of(frame.tables, record).cloned(),
+        Expr::This => match frame.this {
+            Some(this) => Ok(this.clone()),
+            None => Err(StepError::NoRecordHere),
+        },
+        Expr::Table(record) => match table_of(frame.tables, record) {
+            Ok(table) => Ok(table.clone()),
+            Err(why) => Err(why),
+        },
         Expr::NextTable(record) => {
-            let tables = frame
-                .next_tables
-                .ok_or_else(|| StepError::NoSuchTable(record.clone()))?;
-            table_of(tables, record).cloned()
+            let Some(tables) = frame.next_tables else {
+                return Err(StepError::NoSuchTable(record.clone()));
+            };
+            match table_of(tables, record) {
+                Ok(table) => Ok(table.clone()),
+                Err(why) => Err(why),
+            }
         }
         Expr::Input(key) => side.input(key),
         Expr::Context(Context::Now) => side.now(),
@@ -143,8 +222,11 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
         }
         Expr::Binary(op, one, two) => {
             // A child's parent, said as the move's own record, is that record's id.
-            let first = if matches!(op, BinaryOp::ChildId) && matches!(one.as_ref(), Expr::This) {
-                frame.this_id.cloned().ok_or(StepError::NoRecordHere)?
+            let first = if matches!(op, BinaryOp::ChildId) && matches!(**one, Expr::This) {
+                match frame.this_id {
+                    Some(id) => id.clone(),
+                    None => return Err(StepError::NoRecordHere),
+                }
             } else {
                 eval(side, one, frame, below.child())?
             };
@@ -152,8 +234,8 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             let second = if matches!(op, BinaryOp::Implies) {
                 side.choose(
                     &first,
-                    |side| eval(side, two, frame, below.child()),
-                    |side| side.literal(&Value::Bool(true)),
+                    |side: &mut S| eval(side, two, frame, below.child()),
+                    |side: &mut S| side.literal(&Value::Bool(true)),
                 )?
             } else {
                 eval(side, two, frame, below.child())?
@@ -164,29 +246,35 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
         // run does not run for a value an earlier one ruled out.
         Expr::Many(ManyOp::And, items) => {
             let mut all = side.literal(&Value::Bool(true))?;
-            for item in items {
+            for item in items.iter()
+            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
                 all = side.choose(
                     &all,
-                    |side| eval(side, item, frame, below.child()),
-                    |side| side.literal(&Value::Bool(false)),
+                    |side: &mut S| eval(side, item, frame, below.child()),
+                    |side: &mut S| side.literal(&Value::Bool(false)),
                 )?;
             }
             Ok(all)
         }
         Expr::Many(ManyOp::Or, items) => {
             let mut any = side.literal(&Value::Bool(false))?;
-            for item in items {
+            for item in items.iter()
+            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
                 any = side.choose(
                     &any,
-                    |side| side.literal(&Value::Bool(true)),
-                    |side| eval(side, item, frame, below.child()),
+                    |side: &mut S| side.literal(&Value::Bool(true)),
+                    |side: &mut S| eval(side, item, frame, below.child()),
                 )?;
             }
             Ok(any)
         }
         Expr::Many(op @ (ManyOp::MakeSet | ManyOp::MakeList), items) => {
             let mut made = Vec::new();
-            for item in items {
+            for item in items.iter()
+            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
                 made.push(eval(side, item, frame, below.child())?);
             }
             if matches!(op, ManyOp::MakeSet) {
@@ -203,13 +291,15 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             let condition = eval(side, condition, frame, below.child())?;
             side.choose(
                 &condition,
-                |side| eval(side, then, frame, below.child()),
-                |side| eval(side, otherwise, frame, below.child()),
+                |side: &mut S| eval(side, then, frame, below.child()),
+                |side: &mut S| eval(side, otherwise, frame, below.child()),
             )
         }
         Expr::MakeRecord(fields) => {
             let mut made = BTreeMap::new();
-            for (name, value) in fields {
+            for (name, value) in fields.iter()
+            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
                 made.insert(name.clone(), eval(side, value, frame, below.child())?);
             }
             side.make_record(made)
@@ -221,9 +311,11 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
         }
         Expr::MakeMap(entries) => {
             let mut made = Vec::new();
-            for (key, value) in entries {
-                let key = eval(side, key, frame, below.child())?;
-                made.push((key, eval(side, value, frame, below.child())?));
+            for entry in entries.iter()
+            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
+                let key = eval(side, &entry.0, frame, below.child())?;
+                made.push((key, eval(side, &entry.1, frame, below.child())?));
             }
             side.make_map(made)
         }
@@ -245,11 +337,13 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             // From the last arm back: an arm's own variant runs its body, and any other leaves what the
             // arms after it gave. So only the arm a value takes runs over values.
             let mut later: Step<S::Term> = side.no_matching_arm();
-            for arm in arms.iter().rev() {
+            for arm in arms.iter().rev()
+            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
                 let takes_it = side.is_variant(&on, &arm.variant)?;
                 later = side.choose(
                     &takes_it,
-                    |side| match &arm.bound {
+                    |side: &mut S| match &arm.bound {
                         Some(name) => {
                             let binding = Binding {
                                 name,
@@ -260,7 +354,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
                         }
                         None => eval(side, &arm.body, frame, below.child()),
                     },
-                    |_| later,
+                    |_side: &mut S| later,
                 );
             }
             later
@@ -291,7 +385,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
         } => {
             let over = eval(side, over, frame, below.child())?;
             let start = eval(side, start, frame, below.child())?;
-            side.fold(&over, start, |side, so_far, item| {
+            side.fold(&over, start, |side: &mut S, so_far: &S::Term, item: &S::Term| {
                 let holding_total = Binding {
                     name: total,
                     value: so_far.clone(),
@@ -307,15 +401,18 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
         }
         Expr::Format { template, values } => {
             let mut made = Vec::new();
-            for value in values {
+            for value in values.iter()
+            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
                 made.push(eval(side, value, frame, below.child())?);
             }
             side.format(template, made)
         }
         Expr::CronNext { timer, after } => {
             let after = eval(side, after, frame, below.child())?;
-            let declared = frame.app.timer(timer);
-            let declared = declared.ok_or_else(|| StepError::NotDeclared(timer.clone()))?;
+            let Some(declared) = frame.app.timer(timer) else {
+                return Err(StepError::NotDeclared(timer.clone()));
+            };
             cron_next(side, declared, &after)
         }
         Expr::Digest(text) => {
@@ -331,8 +428,10 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
 
 fn bound_value<T: Clone>(frame: &Frame<'_, T>, name: &Name) -> Step<T> {
     let mut current = frame.bound;
-    while let Some(binding) = current {
-        if binding.name == name {
+    while let Some(binding) = current
+    /*@ decreases current, @*/
+    {
+        if binding.name.same(name) {
             return Ok(binding.value.clone());
         }
         current = binding.outer;
@@ -340,16 +439,12 @@ fn bound_value<T: Clone>(frame: &Frame<'_, T>, name: &Name) -> Step<T> {
     Err(StepError::Unbound(name.clone()))
 }
 
-/*@ verus! { @*/
-
-fn table_of<'t, T>(tables: &'t Tables<T>, record: &Name) -> Step<&'t T> {
+pub(crate) fn table_of<'t, T>(tables: &'t Tables<T>, record: &Name) -> Step<&'t T> {
     match tables.get(record) {
         Some(table) => Ok(table),
         None => Err(StepError::NoSuchTable(record.clone())),
     }
 }
-
-/*@ } @*/
 
 fn unary<S: ValueSide>(side: &mut S, op: UnaryOp, one: &S::Term) -> Step<S::Term> {
     match op {
@@ -399,10 +494,12 @@ fn binary<S: ValueSide>(side: &mut S, op: BinaryOp, first: &S::Term, second: &S:
 
 fn cron_next<S: ValueSide>(side: &mut S, timer: &Timer, after: &S::Term) -> Step<S::Term> {
     match &timer.when {
-        TimerWhen::Cron { schedule, zone } => side.cron_next(schedule, zone, after),
+        TimerWhen::Cron { schedule, zone } => side.cron_next(schedule.as_str(), zone.as_str(), after),
         TimerWhen::Wait { .. } => Err(StepError::NotDeclared(timer.name.clone())),
     }
 }
+
+/*@ } @*/
 
 // ---- one action ----
 

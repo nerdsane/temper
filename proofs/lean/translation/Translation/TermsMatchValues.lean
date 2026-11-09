@@ -126,7 +126,8 @@ theorem follow_on_stops_term_means_it_stops (followOn : FollowOn) (record after 
   | intent action => rfl
   | message action to paths =>
     simp only [stops_term_means_it_stops, move_reads_mean_the_move_view]
-  | call paths => rfl
+  | call request paths =>
+    simp only [stops_term_means_it_stops, move_reads_mean_the_move_view]
 
 /-- Whether a move stops, over terms, is whether it stops on the values its question stands for. -/
 theorem move_stops_means_it_stops (action : Action) (values : Assignment) :

@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+use alloc::format;
 use alloc::string::String;
 use core::fmt::Debug;
 
@@ -26,6 +27,11 @@ impl TenantId {
     pub const fn bits(self) -> u128 {
         self.0
     }
+
+    /// This id as a request, a reply or a record holds it, which is a value and no key's text.
+    pub fn as_value_text(self) -> String {
+        format!("{:x}", self.0)
+    }
 }
 
 /// An app's id. It is opaque, so nothing reads a meaning out of it.
@@ -39,6 +45,11 @@ impl AppId {
 
     pub const fn bits(self) -> u128 {
         self.0
+    }
+
+    /// This id as a request, a reply or a record holds it, which is a value and no key's text.
+    pub fn as_value_text(self) -> String {
+        format!("{:x}", self.0)
     }
 }
 

@@ -1,11 +1,11 @@
 --- a/Translation/Meaning.lean
 +++ b/Translation/Meaning.lean
-@@ -148,7 +148,7 @@
-     | .message action to paths => .message action (to.eval view) paths
-     | .call paths => .call paths
+@@ -197,7 +197,7 @@
+     | .call request paths => .call ⟨request.1, request.2.eval view⟩ paths
+   senderType := ownType
    sender := ownId
 -  input := applyEffects followOn.input view blankRow
 +  input := blankRow
  
- /-- One table with one row replaced. -/
- def putRow (records : String → Nat → Option Row) (recordType : String) (id : Nat) (row : Row) :
+ /-- The rows a move's commit arms, in the order its action declares them. -/
+ def armedBy (move : Attempt) (view : MoveSlot → Row) : List Queued :=
