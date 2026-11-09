@@ -634,6 +634,13 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool) -> Result
     let mut shown = format!("{} ({secs:.1}s)", if ok { "ok" } else { "FAIL" });
     if !ok {
         shown = format!("{shown}\n{tail}");
+        if let Some(file) = keep_whole_output(tree, &name, &text) {
+            shown = format!(
+                "{shown}\n  (its whole output, {} lines: {})",
+                lines.len(),
+                file.display()
+            );
+        }
     } else {
         // A check that passes says nothing here, but for what it left another machine to judge.
         for line in lines.iter().filter(|line| line.starts_with("judged elsewhere: ")) {
@@ -651,6 +658,36 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool) -> Result
         secs,
         said: text,
     })
+}
+
+/// A failing check's whole output, in a file of its own: the log keeps its last 40 lines, and a count read from those is
+/// wrong. In `TEMPER_V2_OUTPUTS` if that names a directory, which the gate's loops set beside each run's log, and else
+/// under `outputs/<commit>` in the state directory, where only the newest 30 commits' stay.
+fn keep_whole_output(tree: &Path, name: &str, text: &str) -> Option<PathBuf> {
+    let dir = match env::var_os("TEMPER_V2_OUTPUTS") {
+        Some(dir) => PathBuf::from(dir),
+        None => {
+            let outputs = state_dir(tree).ok()?.join("outputs");
+            let commit = git(tree, &["rev-parse", "--short=12", "HEAD"]).ok()?;
+            let mut kept: Vec<(SystemTime, PathBuf)> = fs::read_dir(&outputs)
+                .map(|dir| {
+                    dir.filter_map(|entry| entry.ok())
+                        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            kept.sort();
+            let old = kept.len().saturating_sub(30);
+            for (_, path) in kept.into_iter().take(old) {
+                fs::remove_dir_all(path).ok();
+            }
+            outputs.join(commit)
+        }
+    };
+    fs::create_dir_all(&dir).ok()?;
+    let file = dir.join(format!("{name}.out"));
+    fs::write(&file, text).ok()?;
+    Some(file)
 }
 
 // ---- results ----
