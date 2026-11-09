@@ -2,7 +2,7 @@
 //! (S-READ-03). No text from a path goes further than the checks here let it: an app's id is read as one, and a
 //! record's id stays one segment of an actor's name, so a slash or a dot segment reaches no other scope.
 
-use temper_ir::limits::HISTORY_PAGE_MOVES;
+use temper_ir::limits::HISTORY_PAGE;
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Name, Value};
 use temper_kernel::platform::{app_in, tenant_in};
@@ -15,6 +15,7 @@ const ISSUERS: &str = "issuers";
 const APPS: &str = "apps";
 const BUNDLES: &str = "bundles";
 const RECORDS: &str = "tdata";
+const DECISIONS: &str = "decisions";
 /// What follows a record's segment on its history's route, and what its query may say.
 const HISTORY: &str = "history";
 const AFTER: &str = "after";
@@ -31,6 +32,10 @@ pub enum Route {
     },
     MakeApp,
     ProposeBundle {
+        app: AppId,
+    },
+    /// A caller's own ask for a pending decision (S-POLICY-06).
+    AskDecision {
         app: AppId,
     },
     Move {
@@ -65,7 +70,10 @@ impl Route {
     /// The app this route names, if it names one.
     pub const fn app(&self) -> Option<AppId> {
         match self {
-            Self::ProposeBundle { app } | Self::Move { app, .. } | Self::Read { app, .. } => Some(*app),
+            Self::ProposeBundle { app }
+            | Self::AskDecision { app }
+            | Self::Move { app, .. }
+            | Self::Read { app, .. } => Some(*app),
             Self::MakeTenant | Self::BindIssuer { .. } | Self::MakeApp => None,
         }
     }
@@ -152,7 +160,7 @@ fn history_route(id_of_app: &str, record_segment: &str, last_segment: &str) -> O
             _ => return None,
         }
     }
-    let most = most.unwrap_or(HISTORY_PAGE_MOVES.value().0);
+    let most = most.unwrap_or(HISTORY_PAGE.value().0);
     read_route(id_of_app, record_segment, Some(PageAsked { after, most }))
 }
 
@@ -176,6 +184,7 @@ pub fn route_of(method: &str, path: &str) -> Option<Route> {
         }),
         [APPS] => Some(Route::MakeApp),
         [APPS, id, BUNDLES] => Some(Route::ProposeBundle { app: app_named(id)? }),
+        [APPS, id, DECISIONS] => Some(Route::AskDecision { app: app_named(id)? }),
         [APPS, id, RECORDS, record_segment, action_segment] => move_route(id, record_segment, action_segment),
         _ => None,
     }
