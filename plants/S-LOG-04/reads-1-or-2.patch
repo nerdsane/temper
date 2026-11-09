@@ -1,0 +1,18 @@
+check: 49-one-log-schema
+why: S-LOG-04: a reader that also takes the next version, so a second format can arrive beside the one schema with no bump anyone has to make.
+
+diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs
+index c833aefa..247563c4 100644
+--- a/crates/temper-kernel/src/log.rs
++++ b/crates/temper-kernel/src/log.rs
+@@ -230,7 +230,9 @@ impl<'a> Reader<'a> {
+     pub(crate) fn schema_version(&mut self) -> Result<(), InputError> {
+         let mut ours = Vec::new();
+         put_schema_version(&mut ours);
+-        if self.bytes.get(self.at..).is_some_and(|rest| rest.starts_with(&ours)) {
++        let mut next = Vec::new();
++        put_bytes(b"2", &mut next);
++        if self.bytes.get(self.at..).is_some_and(|rest| rest.starts_with(&ours) || rest.starts_with(&next)) {
+             self.at = self.at.saturating_add(ours.len());
+             Ok(())
+         } else {
