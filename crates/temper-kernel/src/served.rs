@@ -96,6 +96,12 @@ pub struct NodeBundles {
     held: ScopedMap<HeldBundle>,
 }
 
+impl core::fmt::Debug for NodeBundles {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("NodeBundles").finish_non_exhaustive()
+    }
+}
+
 impl NodeBundles {
     /// From here on this node serves this app under this bundle.
     pub fn hold(&mut self, app: &ScopeHandle<AppScope>, bundle: HeldBundle) {
