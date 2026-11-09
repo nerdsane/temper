@@ -67,5 +67,5 @@ Sessions' transcripts stay on the laptop, under `~/.cache/temper-authoring-pilot
 - `plants/B-15`: an agent who did not write the check writes it, so the check has not been seen to catch a parser change. It holds three bundles that the parser and loader take now.
 - Admission's later steps: a bundle's basis still names the evolution check and the vacuity and seed checks as not run.
 - Sessions on any other model, on modules, or on a real corpus app.
-- Anything that runs these sessions again: `docs/NOT-WIRED.md` says so. A rise can only be seen by a run of `sessions.py`, which costs about $25 a set.
+- Anything that runs these sessions again: `docs/NOT-WIRED.md` says so. A rise can only be seen by a run of `sessions.py`, which cost $24 and $35 for the two sets here.
 - The whole gate: only `checks/83-authoring-pilot` and `checks/50-ledger` ran. The first passed on the merged tree, and it exited 1 when one bundle was changed by hand on a workspace to hold a construct the skin refuses. That shows it can fail, and is no plant.

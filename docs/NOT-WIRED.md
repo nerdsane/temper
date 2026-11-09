@@ -105,7 +105,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | `table::computed`, `rewrite`, `from_premise` | The small checker's rule table's forms. Only checks read them | the same | first-path, small-checker | yes |
 | `generate_marked_part`, `write_generated`, `with_generated_parts`, `types::show`, `Typed::shown` | A spec's generated part (S-IR-01). Only checks run it | `temper-bundle`, on branch `work/bundle-tool` | quint-skin | yes |
 | `from_ir_bytes` | The IR's one decoder (S-EVOLVE-08, held) | what serves reading stored IR | ir-encoding | no |
-| `checks/authoring-pilot/sessions.py` | B-15's scripted fresh-agent sessions, which only ever ran by hand. A rise goes to Sesh only if something runs them again, and each set costs about $25, with `claude` on the laptop and the pinned tools on a workspace. `fill.rs` beside it does what `temper-bundle` will, and an author's refusals are Rust's debug form of the typed reason | the build's own schedule, when the skin, the library or a refusal's words change; `temper-bundle` | none names the schedule; bundle-tool | no |
+| `checks/authoring-pilot/sessions.py` | B-15's scripted fresh-agent sessions, which only ever ran by hand. A rise goes to Sesh only if something runs them again, and the two sets cost $24 and $35, with `claude` on the laptop and the pinned tools on a workspace. `fill.rs` beside it does what `temper-bundle` will, and an author's refusals are Rust's debug form of the typed reason | the build's own schedule, when the skin, the library or a refusal's words change; `temper-bundle` | none names the schedule; bundle-tool | no |
 
 ## Read only by checks, and nothing on a path needs them
 
