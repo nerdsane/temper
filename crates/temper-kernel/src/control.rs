@@ -171,6 +171,8 @@ pub enum ControlRefusal {
     NotAdmitted,
     /// That bundle's modules are not compiled on this host.
     NotCompiled,
+    /// That key already names another move on this actor: of another kind, by another caller or of something else.
+    KeyConflict,
     /// The machine could not do this.
     CouldNotRun { why: String },
 }
@@ -204,6 +206,7 @@ impl ControlRefusal {
             Self::NoSuchProposal => out.push(b'n'),
             Self::NotAdmitted => out.push(b'a'),
             Self::NotCompiled => out.push(b'm'),
+            Self::KeyConflict => out.push(b'k'),
             Self::CouldNotRun { why } => {
                 out.push(b'x');
                 put_text(why, out);
@@ -217,6 +220,7 @@ impl ControlRefusal {
             b'n' => Self::NoSuchProposal,
             b'a' => Self::NotAdmitted,
             b'm' => Self::NotCompiled,
+            b'k' => Self::KeyConflict,
             b'x' => Self::CouldNotRun { why: reader.text()? },
             _ => {
                 return Err(InputError::Malformed {
