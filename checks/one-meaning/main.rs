@@ -39,7 +39,7 @@ use temper_step::explore::{ExploreStep, InputValues, Instance, RecordSlots};
 use temper_step::interpret::{Decided, Refusal};
 use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
 
-use app::{CHILD, RECORD, STORED_ID, a_move, expected, name, records_before, someone, the_app};
+use app::{CHILD, RECORD, STORED_ID, TOO_BIG, a_move, expected, name, records_before, someone, the_app};
 
 fn plain_person() -> Principal {
     Principal::verified(CallerKind::Person, OpaqueId::new("a-person".to_owned()), None)
@@ -70,6 +70,16 @@ fn every_operation_agrees(table: &TransitionTable, broken: &mut Vec<String>) {
     let before = records_before();
     for one in every_move(table) {
         let outcome = step(table, &before, &one);
+        // Past what a term can hold there is no second reading, and that must never pass for one that agreed.
+        if one.action.as_str() == TOO_BIG {
+            if one.record.as_str() == STORED_ID
+                && one.cause == Cause::Request
+                && compare_move(table, &before, &one, &outcome) != Err(Disagreement::NoAnswer)
+            {
+                broken.push("a term too big to be one must come to no answer".to_owned());
+            }
+            continue;
+        }
         if let Err(parted) = compare_move(table, &before, &one, &outcome) {
             broken.push(format!(
                 "{} on {} as {:?}, {:?}: the two readings parted: {parted:?}, over values {}",
@@ -194,6 +204,9 @@ fn evaluator_against_a_solver(
     let mut questions = Vec::new();
     let mut left_out = 0_u64;
     for action in &table.app().actions {
+        if action.name.as_str() == TOO_BIG {
+            continue;
+        }
         let one = a_move(
             action.name.as_str(),
             STORED_ID,
