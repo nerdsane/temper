@@ -4,20 +4,19 @@ A copy of temperd, private until the swap. How it ships in the public repo is se
 
 ## What it is
 
-One merge, with three parents, of these commits of `upstream/temperd`:
+A 3-way merge of `upstream/temperd`'s main, into this tree, on 9 November:
 
-| Branch | Commit |
+| Side | What |
 | --- | --- |
-| main | 52b9a62391ead0b9a7161d7f831f99234731ccb5 |
-| durable-timers | 641b9410a6ba9d8daa8326a06b801840d9f1dd4e |
-| messaging | 25eb7c8b16119c37ae6e90500c51ba2bd01fe91b |
+| Theirs | main at c4340b500d0a80de96cf7c9f1a6c314a3fe456cf, which holds messaging at 48c1b1a3b6 and durable-timers at 641b9410a6 |
+| Base | this tree at its first commit, `ba20753f`: one merge of main 52b9a62391, durable-timers 641b9410a6 and messaging 25eb7c8b16, commit bd9a7342ca81452986ed57b739b7a28f0fef4402 of a scratch clone, never pushed |
+| Ours | this tree, with every patch below |
 
-The merge is commit bd9a7342ca81452986ed57b739b7a28f0fef4402 of a scratch clone, never pushed. This
-tree starts as that merge's tree, with no `.git`.
+So upstream's main is now the only pin. The merge's commit here is "Vendored runtime: upstream's main at c4340b500d".
 
-## What the merge had to settle
+## What the first merge had to settle
 
-Every line below is in the merge itself, so a patch list starts clean.
+These lines are in the base, so they hold for reading the older rows below. Upstream's main settled each again in its own way, and where the two differ upstream's stands, but for what "Upstream's main, what was kept" below says.
 
 - Where both branches added to one list, both stay: the workspace members and `scripts/check.sh`,
   `IoId`, `Step`, the harness's journals, the soak commands, the swarm's kinds, the docs' tables.
@@ -25,12 +24,40 @@ Every line below is in the merge itself, so a patch list starts clean.
 - `Output::Held` carries an optional message and the entries it retires, so Messaging's harness and
   journal read it that way. Their tuning and bucket reads take the new fields and `Delete`.
 - The harness's mailbox check, new with timers, reads through a router's names for messages.
-- A wake loops back to its own node on a node with Messaging too, as the timers branch left it.
 - `NEVER_TAKEN` is an exact list. The timer storm's gains the seven give-up probes, since only
   Messaging gives up a record. The messaging storm's loses "give-up asked of a node not live", which
   it now takes.
 
-Its quick tests pass on the merge: `scripts/run_tests.py --lane free`, 479 tests, 0 failed, 1 ignored.
+## Upstream's main: what was dropped, what was kept, what is new
+
+The 3-way had 28 files of conflicts and `VENDORED.md`, about 3,240 lines between the markers.
+
+### Dropped, because upstream has the same fix
+
+Where both fixed the same thing, upstream's design stands, unless it loses something a scenario holds. Each row here stays under "Patches" for the record, and no longer describes this tree.
+
+| Our row | Upstream's | What differs |
+| --- | --- | --- |
+| "a wake for an actor another node owns reaches that node", "a timer's wake goes to the node that owns its actor", "a node that admits nothing refuses a wake", "Merge of the two wake patches" | 0a12561183 and what followed it to main: a wake takes the send loop as a send with `wake: true`, `Event::WakeTaken`, `WakeRefused` and `WakeMoved` answer every wake for an actor, `Effect::WakeEnded` says how one ended, and a node with no lease drops one with `Effect::WakeDropped` | Ours carried a wake in `Payload`, answered it as soon as Execution had it, and sent a moved wake on one way. Upstream's sender hears how each ended and follows a moved answer itself, which is the better design. `Todo::TakeWake`, `Event::WakeMoved { entry }`, `transmit_wake`, `Timers::waiting_wakes` and `Execution::refusal` being asked by the router all go |
+| "Cluster runs any Actor", "the audit treats any other actor as opaque", as far as the bound on the harness | db2452b04f and ccc768c73e: `SimActor`, with `WRITES_PROGRAMS` | The bound is upstream's, and see `Opaque` below for what it could not hold |
+| "a step can carry another actor's message body" | `Op::Raw` | One name, the upstream's. `Op::Body` goes |
+
+### Kept, because upstream's would lose something a scenario holds
+
+- **`Opaque` beside `SimActor`.** `crates/dst/src/exec.rs`: `Opaque<A>` makes any actor a `SimActor`, and `SimActor::OPAQUE` turns on the audit our rows describe. Upstream's `SimActor` needs an `impl` beside the type, and `temper-host` links no harness, by C-02's lints, so v2's actor can't have one. `temper-sim` runs `Cluster<Opaque<Hosted<M>>>`. Upstream's `sent_by` takes the type's word for who sent what. Ours, `delivered_opaque`, counts each run of each message, which is what finding 20's and 32's scenarios rest on. Upstream's types go on taking upstream's path.
+- **`Actor::Given` beside upstream's `Shared`.** Both give an actor's code what its node's program holds. `Ctx::shared` reaches it from every handler, and `activate(given, ctx)` only at activation, which is what S-IR-01's rule that no handler reaches node state asks. `Options::shared` and `Ctx::shared` are here for upstream's crates. A node of ours gives `()`, and the linter's rows don't name `Ctx::shared` for `temper-host`.
+- **Wakes stop at half of a peer's limit, and a wake that never left owes no backoff.** Upstream's `docs/timers.md` names the failure these two fix, soak seed 4693, and keeps it as a limit. Both now sit on upstream's send path: `go` in `crates/messaging/src/core.rs`, `Effect::WakeNotSent`.
+- **A wake's entry must name its actor.** Upstream checks only that an entry is UTF-8. A wake's cleanup deletes any key it names but the actor's current, so ours stays, in `arrived`.
+- **What v2's simulator reads:** `Messaging::wakes_out`, now over a send's `wake` and `body`; `Counts::wakes_delivered` and `wakes_ended`, beside upstream's `WakeCounts`; `Frame::wake_entry`, `wake_sent`, `next_stream_id`.
+- **Everything else below**, which upstream has no version of: a frame runs once, the give-up record, the seam, `Given`, the linter's rows, the simulated disk's faults, and the harness's reads. Upstream changed nothing under `determinism/`.
+
+### New from upstream, and not yet used here
+
+`crates/temperd` (the typed `#[actor]` API, `Dispatch`, `Requests`, `System`), `crates/macros`, `crates/testing`, `apps/bank`, `apps/bank-actor`, `crates/ownership/src/boot.rs` (a node's starts counted in the bucket), `Release` with `WrongRelease` and `CannotRun` (rolling deploys), `Lease::actor_types`, `Ctx::now_ms`, and the models and scripts behind them. `crates/temperd`, `crates/testing` and `crates/runtime`'s new tests take a `Given` of `()` and an epoch where upstream's take neither, and those edits are in the merge's commit.
+
+Bugs fixed that this tree lacked: S3's 409 and a due timer starved by a queue that keeps emptying, which each have a row below; `Ctx::send` refused on a hook's read-only context, so `Ctx::send` returns a `Result`, and `Ctx::send_outgoing` carries `limit_ms` and `kept`; `Txn::sql` binds values.
+
+`temper-host` calls `Ctx::send` with `.ok()`. A machine's `Txn::send` can't fail, and `StartTxn::send` keeps a start from ever coming there, so nothing is lost by it, and carrying the `Result` up would change the kernel's seam for a failure that can't happen.
 
 ## Patches
 

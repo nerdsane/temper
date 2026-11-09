@@ -447,7 +447,6 @@ impl<A: SimActor> Cluster<A> {
         }
         let actor = activation.actor.clone();
         let payload: Option<TimerPayload> = serde_json::from_slice(&row.payload).ok();
-        let opaque = self.audit.opaque;
         let t = &mut self.audit.timers;
         if row.deadline_ms > now_ms {
             t.reject(format!(
@@ -482,7 +481,7 @@ impl<A: SimActor> Cluster<A> {
                 row.name
             ));
         }
-        let Some(payload) = payload else {
+        let Some(payload) = payload.filter(|_| A::WRITES_PROGRAMS) else {
             if A::WRITES_PROGRAMS {
                 t.reject(format!(
                     "{} has a payload the test actor did not write",
