@@ -2198,34 +2198,34 @@ impl MoveMachine {
     /// any type if it has no action. A registry's log is the kernel's, and says nothing to anyone. The rest are the
     /// reply's to say, [`RefusedFor::says_how_far_its_log_is`] of what a caller hears.
     fn may_hear_how_far(&self, reason: &RefusedFor, request: &MoveRequest, now: &Time, log: &LogSoFar) -> bool {
-        match reason {
-            RefusedFor::NoSuchRecord => !names_a_registry(self.table.app(), &request.record),
-            RefusedFor::UndeclaredAction | RefusedFor::BadInput { .. } => {
-                let at = ReadAt {
-                    cause: Cause::Request,
-                    now,
-                };
-                let of_its_action = self
-                    .table
-                    .app()
-                    .action(&request.action)
-                    .map(|declared| &declared.record);
-                let may_read = |record: &Name| match log.stored(record, &request.record) {
-                    Some(stored) => matches!(
-                        AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref()),
-                        Minted::Read(_)
-                    ),
-                    None => {
-                        let named = (record, &request.record);
-                        read_of_nothing(named, &request.principal, at, self.door.as_ref()) == ReadOfNothing::MayHear
-                    }
-                };
-                let types = self.table.app().records.iter().map(|record| &record.name);
-                let asked_of = |record: &&Name| of_its_action.is_none_or(|named| named == *record);
-                types.filter(asked_of).any(may_read)
-            }
-            _ => true,
+        if matches!(reason, RefusedFor::NoSuchRecord) {
+            return !names_a_registry(self.table.app(), &request.record);
         }
+        if !matches!(reason, RefusedFor::UndeclaredAction | RefusedFor::BadInput { .. }) {
+            return true;
+        }
+        let at = ReadAt {
+            cause: Cause::Request,
+            now,
+        };
+        let of_its_action = self
+            .table
+            .app()
+            .action(&request.action)
+            .map(|declared| &declared.record);
+        let may_read = |record: &Name| match log.stored(record, &request.record) {
+            Some(stored) => matches!(
+                AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref()),
+                Minted::Read(_)
+            ),
+            None => {
+                let named = (record, &request.record);
+                read_of_nothing(named, &request.principal, at, self.door.as_ref()) == ReadOfNothing::MayHear
+            }
+        };
+        let types = self.table.app().records.iter().map(|record| &record.name);
+        let asked_of = |record: &&Name| of_its_action.is_none_or(|named| named == *record);
+        types.filter(asked_of).any(may_read)
     }
 
     /// What a caller asked about a move, of the log as this transaction sees it, which it leaves as it found it. A move
