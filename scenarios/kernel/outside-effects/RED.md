@@ -45,3 +45,7 @@ What the scenarios pin for whoever builds this, since none of them can change be
 - Every attempt and every query carries the stored key in `temper_egress::effects::KEY_HEADER`, whether or not the destination honours keys.
 - Any 2xx from a query says done. An `applied` path's move takes the keys of its input schema, decoded from the answer's JSON object, a query's done answer included. A `refused` path's move takes what `Refused::next_move` gives. A `failed` or an `unknown` path's move takes no input.
 - `CommitRecord::effects_asked` and `CommitRecord::effect_entries` are the only way any scenario reads an effect, and an outcome's entry sits in the commit of the move it feeds, with the cause `Cause::EffectAnswer`.
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=each_answer_takes_its_own_path seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=case_toomany on toomany answered Ok(Refused { reason: NoKey })

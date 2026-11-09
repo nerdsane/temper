@@ -75,7 +75,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | `HistoryRequest::to_bytes`, `history_outcome`, `HISTORY_PAGE_MOVES` | Asks an actor for a page of a record's history, which `MoveMachine::handle` serves through the read door (S-READ-05), and what its caller hears. Only scenarios ask | a history route in `temper-api`, once first-path lands that crate | first-path, then history-reads | no |
 | `offered_moves` | Which moves a record offers | the list and read answers | lists-and-offered-moves | no |
 | `Limit::resource`, `Limit::reason` | A limit's own words. Only checks read them | a typed refusal that names its limit | typed-refusals | no |
-| A policy refusal over HTTP | `temper_api`'s `of_move` writes who would pass, a forbid's name and a decision's body, and answers `not_allowed` to a caller the policy stops. A node's machine has no policy door yet, so no route says any of those, and only the machine's own scenarios read them, and `of_read` has no scenario of its route | a door on what a node serves | authorized-door | yes |
+| A policy refusal over HTTP | `temper_api`'s `of_move` writes who would pass, a forbid's name and a decision's body, and answers `not_allowed` to a caller the policy stops. A node's machine has no policy door yet, so no route says any of those, and only the machine's own scenarios read them | a door on what a node serves | authorized-door | yes |
 | What a refusal says beyond a move and a read | A refused page of history, and a refusal by `ControlRefusal`, `PlatformRefusal` or `CallerRefusal`, has a typed code and none of these fields | those replies | none names it | no |
 | The approval that names a pending decision by its id | No move answers one, so every decision filed waits for good, and an ask only ever finds it. S-POLICY-05 says who may answer, and it reads owner grants the control actor's log doesn't hold yet | the approval move | approvals | no |
 | A statement's scope in its name | `CedarDoor::new` names a statement from what it says, in no scope, so the same words in two apps have one name until a door is made for the app serving it (S-POLICY-01). `CedarDoor::serving`, on `work/authorized-door`, is that door | what hands a machine its door | authorized-door | yes |
@@ -108,6 +108,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | `table::computed`, `rewrite`, `from_premise` | The small checker's rule table's forms. Only checks read them | the same | first-path, small-checker | yes |
 | `generate_marked_part`, `write_generated`, `with_generated_parts`, `types::show`, `Typed::shown` | A spec's generated part (S-IR-01). Only checks run it | `temper-bundle`, on branch `work/bundle-tool` | quint-skin | yes |
 | `from_ir_bytes` | The IR's one decoder (S-EVOLVE-08, held) | what serves reading stored IR | ir-encoding | no |
+| `checks/authoring-pilot/sessions.py` | B-15's scripted fresh-agent sessions, which only ever ran by hand. A rise goes to Sesh only if something runs them again, and the two sets cost $24 and $35, with `claude` on the laptop and the pinned tools on a workspace. `fill.rs` beside it does what `temper-bundle` will, and an author's refusals are Rust's debug form of the typed reason | the build's own schedule, when the skin, the library or a refusal's words change; `temper-bundle` | none names the schedule; bundle-tool | no |
 
 ## Read only by checks, and nothing on a path needs them
 
@@ -166,6 +167,7 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | S-LOG-06 | its plants, and a send to another app's actor, which the seam can't write yet, with `kit_send_to_another_apps_actor` back with a new red | host-conformance-kit, messages-between-apps | no |
 | S-CLUSTER-06, B-06, B-07, `checks/83-start-read-idle` | what that check prints as not yet, and their plants | B-10's unit, deploy-one-node, read-model-index (S-READ-04), module-host, a real run on the bucket, the serving binary | yes; no |
 | S-WORK-03 | its plants, and scenarios for Quarantine's exception, for firing through a deploy and for firing through compaction, not wiring | timers, evolution-check, deploy-one-node, compaction | yes |
+| B-15, `checks/83-authoring-pilot` | its plant, and sessions whose rules can pass: `docs/AUTHORING-PILOT.md` says two apps of three stop at B-04's budget, and every bundle with a rule at the evolution check | plant-keeper; Sesh's reading of B-04, then evolution-check | no |
 
 ## Thin on the way to a message
 

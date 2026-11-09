@@ -83,7 +83,7 @@ impl Cause {
 /// The move a refusal goes on to says what `Refused::next_move` promises, on whichever path is declared.
 fn says_its_cause(refused: &Refused) -> Going<()> {
     let wanted_input = vec![
-        ("cause".to_owned(), Value::Text(refused.cause.word().to_owned())),
+        ("cause".to_owned(), Value::Text(refused.cause.word().into())),
         ("hop".to_owned(), Value::Int(Int::from_i128(i128::from(refused.hop)))),
     ];
     let Some(next) = refused.next_move(&paths()) else {

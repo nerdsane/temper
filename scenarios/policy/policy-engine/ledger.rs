@@ -76,7 +76,7 @@ fn nested_type(levels: u64) -> Type {
 }
 
 fn nested_value(levels: u64) -> Value {
-    (1..levels).fold(Value::Text("deep".to_owned()), |inner, _| Value::List(vec![inner]))
+    (1..levels).fold(Value::Text("deep".into()), |inner, _| Value::List(vec![inner]))
 }
 
 fn number(value: i128) -> Value {
@@ -239,7 +239,7 @@ pub fn with_number(action: &str, account: &str, value: i128, ends: Ends) -> Aske
 
 /// A move of an account that brings a list of this many items.
 pub fn with_items(action: &str, account: &str, items: usize, ends: Ends) -> Asked {
-    let list = (0..items).map(|_| Value::Text("item".to_owned())).collect();
+    let list = (0..items).map(|_| Value::Text("item".into())).collect();
     Asked {
         actor: account.to_owned(),
         request: request(action, account, vec![(INPUT.to_owned(), Value::List(list))]),

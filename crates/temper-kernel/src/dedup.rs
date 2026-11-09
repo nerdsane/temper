@@ -8,8 +8,10 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
+use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::HISTORY_WINDOW;
@@ -19,12 +21,11 @@ use temper_step::integers::{add, subtract};
 use crate::MachineError;
 use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, RefusedFor};
 pub use crate::log::DEDUP_PREFIX;
-use crate::log::{put_bytes, put_count, put_text, write_value};
+use crate::log::{feed, put_bytes, put_count, put_text, write};
 
 /// The first time inside the one window dedup and history reads share (S-LOG-10), as of this time.
 pub(crate) fn window_opens(now: &Time) -> Result<Time, MachineError> {
-    let window = Int::from_i128(i128::from(HISTORY_WINDOW.value().0));
-    Ok(Time(add(&subtract(&now.0, &window)?, &Int::from_i128(1))?))
+    Ok(first_inside(now, HISTORY_WINDOW.value().0)?)
 }
 
 /// What a record settled, which an entry keeps so a holder whose view starts past the record can answer.
@@ -47,6 +48,38 @@ pub struct DedupEntry {
     pub time: Time,
     pub settled: Settled,
 }
+
+/*@ verus! { @*/
+
+/// The first time inside a window this long, as of this time.
+fn first_inside(now: &Time, window: u64) -> Result<Time, InputError> /*@ named opens @*/
+/*@
+    requires
+        now.0.is_well(),
+    ensures
+        opens matches Ok(opens) ==> opens.0.is_well() && opens.0.number() == now.0.number() - window as int + 1,
+@*/
+{
+    let back = subtract(&now.0, &Int::of_count(window))?;
+    Ok(Time(add(&back, &Int::of_count(1))?))
+}
+
+/// Whether a move at this time is before this long past a stored time: the commit's own time decides it, and no
+/// clock does.
+fn inside_the_window(stored: &Time, window: u64, now: &Time) -> Result<bool, InputError> /*@ named inside @*/
+/*@
+    requires
+        stored.0.is_well(),
+        now.0.is_well(),
+    ensures
+        inside matches Ok(inside) ==> inside == (stored.0.number() + window as int > now.0.number()),
+@*/
+{
+    let opens = first_inside(now, window)?;
+    Ok(!matches!(stored.0.compared(&opens.0), Ordering::Less))
+}
+
+/*@ } @*/
 
 /// Which answer a receipt is: all the first answer and a repeat differ by.
 #[derive(Clone, Copy)]
@@ -75,7 +108,7 @@ impl DedupEntry {
     /// Whether a move at this time is inside the entry's window. Stored times decide it, and no clock does: past
     /// the window (S-LOG-10) a repeat is treated as new, and may apply again.
     pub(crate) fn answers_at(&self, now: &Time) -> Result<bool, MachineError> {
-        Ok(self.time >= window_opens(now)?)
+        Ok(inside_the_window(&self.time, HISTORY_WINDOW.value().0, now)?)
     }
 
     /// The one answer a commit's key ever gets: the first answer and every repeat are this, a mark aside.
@@ -98,11 +131,11 @@ pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Res
     let mut ordered: Vec<_> = input.iter().collect();
     ordered.sort_by(|one, two| one.0.cmp(&two.0));
     let mut fed = Vec::new();
-    put_text(record.as_str(), &mut fed);
+    write(record, &mut fed)?;
     put_count(ordered.len(), &mut fed);
     for (key, value) in ordered {
-        put_text(key, &mut fed);
-        write_value(value, &mut fed)?;
+        put_text(key, &mut fed)?;
+        write(value, &mut fed)?;
     }
     Ok(sha256(&fed).0.to_vec())
 }
@@ -110,9 +143,9 @@ pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Res
 /// What a repeat is compared by: the action, the digest of the params and the principal.
 pub(crate) fn fingerprint(action: &Name, params: &[u8], principal: &Principal) -> Result<Vec<u8>, MachineError> {
     let mut fed = Vec::new();
-    put_text(action.as_str(), &mut fed);
-    put_bytes(params, &mut fed);
-    write_value(&Value::Principal(principal.clone()), &mut fed)?;
+    write(action, &mut fed)?;
+    put_bytes(params, &mut fed)?;
+    write(principal, &mut fed)?;
     Ok(sha256(&fed).0.to_vec())
 }
 
@@ -121,19 +154,28 @@ pub(crate) fn fingerprint(action: &Name, params: &[u8], principal: &Principal) -
 pub fn follow_on_key(sender: &str, parent: &CommitKey, position: u64, step: u64) -> CommitKey {
     // A kernel move's digest starts with its own form's kind, and this kind is not it, so the two never meet.
     let mut fed = alloc::vec![b'f'];
-    put_text(sender, &mut fed);
-    parent.put(&mut fed);
-    position.encode(&mut fed);
-    step.encode(&mut fed);
+    feed(sender.as_bytes(), &mut fed);
+    match parent {
+        CommitKey::Caller(key) => {
+            fed.push(b'c');
+            feed(key.as_bytes(), &mut fed);
+        }
+        CommitKey::Kernel(key) => {
+            fed.push(b'k');
+            feed(key, &mut fed);
+        }
+    }
+    write_u64(position, &mut fed);
+    write_u64(step, &mut fed);
     CommitKey::Kernel(sha256(&fed).0.to_vec())
 }
 
 /// The key of the commit that journals how the message under this key ended: a fixed-size digest of that key, so one
 /// message has one outcome however many answers come back.
-pub(crate) fn outcome_key(message: &CommitKey) -> CommitKey {
+pub(crate) fn outcome_key(message: &CommitKey) -> Result<CommitKey, InputError> {
     let mut fed = alloc::vec![b'o'];
-    message.put(&mut fed);
-    CommitKey::Kernel(sha256(&fed).0.to_vec())
+    message.put(&mut fed)?;
+    Ok(CommitKey::Kernel(sha256(&fed).0.to_vec()))
 }
 
 /// The key of a move the kernel makes on its own: a fixed-size digest of its cause.
@@ -145,6 +187,6 @@ pub(crate) fn kernel_move_key(asked: &KernelMove) -> CommitKey {
 pub(crate) fn give_up_key(arming: u64, timer: &Name) -> CommitKey {
     let cause = KernelCause::GiveUp { arming };
     let mut fed = KernelMove { cause }.to_bytes();
-    put_text(timer.as_str(), &mut fed);
+    feed(timer.as_str().as_bytes(), &mut fed);
     CommitKey::Kernel(sha256(&fed).0.to_vec())
 }

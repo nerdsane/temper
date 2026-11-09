@@ -13,6 +13,9 @@
 //! the build and reaches no panic.
 
 use crate::errors::LimitReached;
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /*~ verus! { ~*/
 
@@ -27,11 +30,15 @@ pub enum Unit {
 
 /*~ verus! { ~*/
 
+//@ } // verus!
+
 /// An amount in one unit, which only a limit in that unit can be asked about.
 pub trait Amount: Copy + PartialOrd {
     fn unit() -> Unit;
     fn get(self) -> u64;
 }
+
+//@ verus! {
 
 /// A number of bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -51,6 +58,8 @@ pub struct Levels(pub u64);
 
 /*~ } ~*/
 
+//@ } // verus!
+
 macro_rules! amount {
     ($name:ident) => {
         impl Amount for $name {
@@ -68,6 +77,8 @@ amount!(Bytes);
 amount!(Milliseconds);
 amount!(Count);
 amount!(Levels);
+
+//@ verus! {
 
 /// Why a limit is what it is. A number with none of these reasons is an invented limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +98,8 @@ pub struct Limit<A> {
     value: A,
     reason: Reason,
 }
+
+//@ } // verus!
 
 impl<A: Amount> Limit<A> {
     /// The amount, if this limit allows it, or else the typed refusal to show.
@@ -129,6 +142,32 @@ impl<A: Amount> Limit<A> {
     }
 }
 
+/// How long a record id may be (S-IR-05). A role record's id may be a subject, which OpenID Connect holds to 255 bytes,
+/// and a child's id is its parent's and a part, so a subject has room for a chain of parts under it.
+pub const RECORD_ID: Limit<Bytes> = Limit::new(
+    "a record id's length",
+    Bytes(1024),
+    Reason::Spec("S-IR-05: a record id fits the longest subject a role id may equal, and its children's parts"),
+);
+
+//@ verus! {
+
+//@ /// `RECORD_ID`, where a proof can read it.
+//@ pub open spec fn record_id_most() -> nat { 1024 }
+
+/// Does this many bytes fit `RECORD_ID`? A proof can't read a `Limit`'s value, so this says it in a form a
+/// proof can read, and `checks/48-typed-ids` holds the two to one number.
+pub const fn fits_a_record_id(length: usize) -> Option<usize>
+//@ ensures result is Some == (length <= record_id_most()),
+{
+    match length {
+        0x0..=0x400 => Some(length),
+        _ => None,
+    }
+}
+
+//@ } // verus!
+
 /// How deep kernel code may recurse on what an app gave it. A deep input once overflowed the stack and
 /// took every tenant on the node with it (L2-180).
 pub const RECURSION: Limit<Levels> = Limit::new(
@@ -136,6 +175,20 @@ pub const RECURSION: Limit<Levels> = Limit::new(
     Levels(128),
     Reason::Resource("a thread's default 2 MiB stack, at up to 16 KiB a level"),
 );
+
+/// How deep a value's one form may go as it is written or read. A list and each value in it spend a level each, so
+/// what `RECURSION` lets a value nest takes twice its levels here, and a value the step can read has a form.
+pub const FORM_DEPTH: Limit<Levels> = Limit::new(
+    "recursion on a value's one form",
+    Levels(256),
+    Reason::Spec("S-IR-03: a value the step can read has its one form, at two levels to each level it nests"),
+);
+
+const _: [(); 1] = [(); if FORM_DEPTH.value().0 == RECURSION.value().0.saturating_mul(2) {
+    1
+} else {
+    0
+}];
 
 /// How many characters a number written as text may have. Reading one costs the square of its length.
 pub const DECIMAL_DIGITS: Limit<Count> = Limit::new(
@@ -318,6 +371,8 @@ pub const MODULE_DEADLINE_TICK: Limit<Milliseconds> = Limit::new(
     Reason::Resource("a node's clock woken a hundred times a second, which costs nothing beside a module's own work"),
 );
 
+//@ verus! {
+
 /*~ verus! { ~*/
 
 /// How many more levels a recursive function may go. Every recursive function in kernel code takes one
@@ -330,6 +385,9 @@ pub struct DepthLeft {
 }
 
 impl DepthLeft {
+    //@ /// How many levels are left.
+    //@ pub closed spec fn left(&self) -> nat { self.left as nat }
+
     /*~
     /// How many levels are left, which is what a recursive function's proof of termination decreases.
     pub closed spec fn levels(&self) -> nat {
@@ -339,6 +397,9 @@ impl DepthLeft {
 
     /// Spends one level, and gives what is below it, or the typed refusal once no level is left.
     pub fn deeper(self) -> Result<Below, LimitReached> /*~ named spent ~*/
+    //@ ensures
+    //@     result matches Ok(below) ==> self.left() > 0 && below.left() == self.left() - 1,
+    //@     self.left() > 0 ==> result is Ok,
     /*~
         ensures
             match spent {
@@ -347,7 +408,10 @@ impl DepthLeft {
             },
     ~*/ {
         match self.left.checked_sub(1) {
-            Some(left) => Ok(Below(Self { left, ..self })),
+            Some(left) => Ok(Below(Self {
+                limit: self.limit,
+                left,
+            })),
             None => Err(LimitReached {
                 resource: self.limit.resource,
                 unit: Unit::Levels,
@@ -364,6 +428,9 @@ impl DepthLeft {
 pub struct Below(DepthLeft);
 
 impl Below {
+    //@ /// How many levels each child gets.
+    //@ pub closed spec fn left(&self) -> nat { self.0.left() }
+
     /*~
     /// How many levels each of its children has.
     pub closed spec fn levels(&self) -> nat {
@@ -373,6 +440,7 @@ impl Below {
 
     /// One child's levels.
     pub const fn child(&self) -> DepthLeft /*~ named one ~*/
+    //@ ensures result.left() == self.left(),
     /*~
         ensures
             one.levels() == self.levels(),
@@ -383,6 +451,8 @@ impl Below {
         }
     }
 }
+
+//@ } // verus!
 
 impl DepthLeft {
     /// All of a limit's levels, for the outermost call.
@@ -470,6 +540,14 @@ pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
     "bytes per explored state",
     Bytes(12_700),
     Reason::Spec("B-04: bytes per explored state below v1's 12.7 KB"),
+);
+
+/// How many decimal digits a position of a log is written in, in its row's key: as many as a `u64` can have, so that
+/// every key has one length and a store lists them in the order of their positions.
+pub const POSITION_DIGITS: Limit<Count> = Limit::new(
+    "decimal digits of a log's position in its row's key",
+    Count(20),
+    Reason::Resource("the decimal digits of the largest position a u64 holds"),
 );
 
 /// How many renamings of a state the search tries to find its one canonical form. It takes as many as

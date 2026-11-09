@@ -111,6 +111,7 @@ pub fn of_platform(reason: &PlatformRefusal) -> ApiAnswer {
 fn code_of_move(reason: &RefusedFor) -> (Status, &'static str, Option<&str>) {
     match reason {
         RefusedFor::UndeclaredAction => (Status::NotFound, "undeclared_action", None),
+        RefusedFor::InvalidId => (Status::Malformed, "invalid_id", None),
         RefusedFor::BadInput { why } => (Status::Malformed, "bad_input", Some(why)),
         RefusedFor::RecordExists => (Status::Conflict, "record_exists", None),
         RefusedFor::NoSuchRecord => (Status::NotFound, "no_such_record", None),
@@ -160,13 +161,8 @@ pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
     telling(status, fields, told.or(held.as_ref()))
 }
 
-/// What a caller hears of a read the door refused it: that it may not, and what the machine says it may read of that.
-pub fn of_read(told: Option<&TypedRefusal>) -> ApiAnswer {
-    telling(Status::NotAllowed, vec![("code", quoted(NOT_ALLOWED))], told)
-}
-
-/// An answer with these fields and a refused caller's own.
-fn telling(status: Status, mut fields: Vec<(&str, String)>, told: Option<&TypedRefusal>) -> ApiAnswer {
+/// An answer with these fields and what the machine says a refused caller may read.
+pub fn telling(status: Status, mut fields: Vec<(&str, String)>, told: Option<&TypedRefusal>) -> ApiAnswer {
     if let Some(told) = told {
         fields.push(("refused_by", refused_by(&told.refused_by)));
         fields.push(("would_pass", would_pass(&told.would_pass)));

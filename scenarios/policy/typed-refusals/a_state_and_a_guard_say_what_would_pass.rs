@@ -37,7 +37,7 @@ fn the_guard_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Failu
             "a guard refused this, and its refusal does not name it: {told:?}"
         ));
     };
-    if action != &name("Close") || sentence.0 != GUARD_SENTENCE {
+    if action != &name("Close") || sentence.0 != GUARD_SENTENCE.into() {
         return run.fail(format!("a refusal names the wrong guard: {told:?}"));
     }
     if !printed.contains("amount") || printed.contains("sentence") {
@@ -72,7 +72,7 @@ fn the_state_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Failu
 
 fn the_record_says_so(run: &mut Script<Served>, ticket: &str, never: &str) -> Result<(), Failure> {
     let bob = person(BOB);
-    let again = vec![("note", Value::Text("again".to_owned())), ("amount", int(0))];
+    let again = vec![("note", Value::Text("again".into())), ("amount", int(0))];
     let told = run.refused(&bob, "Open", ticket, again)?;
     let wanted = refused(RefusedBy::Sources { action: name("Open") }, WouldPass::AnAbsentRecord);
     run.is(&told, &wanted)?;
@@ -87,7 +87,7 @@ fn the_rule_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Failur
     let wanted = refused(
         RefusedBy::Rule {
             rule: name(RULE),
-            sentence: Sentence(RULE_SENTENCE.to_owned()),
+            sentence: Sentence(RULE_SENTENCE.into()),
         },
         WouldPass::AnotherState,
     );
@@ -103,11 +103,7 @@ fn the_request_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Fai
     let wanted = refused(RefusedBy::Undeclared { action: name("Nope") }, WouldPass::Nothing);
     run.is(&told, &wanted)?;
 
-    let unknown = vec![
-        ("note", Value::Text("n".to_owned())),
-        ("amount", int(0)),
-        ("extra", int(1)),
-    ];
+    let unknown = vec![("note", Value::Text("n".into())), ("amount", int(0)), ("extra", int(1))];
     let told = run.refused(&bob, "Open", "fresh", unknown)?;
     let wanted = refused(
         RefusedBy::Input {
