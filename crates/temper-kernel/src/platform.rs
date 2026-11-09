@@ -39,8 +39,10 @@ use temper_ir::values::Time;
 pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 pub use crate::commit::PlatformPosition as LogPosition;
-use crate::commit::{CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after};
-use crate::control::read_of_its_log;
+use crate::commit::{
+    CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after,
+    read_that_did_not_answer,
+};
 use crate::keys::{KeyId, TenantKey, VaultKey};
 use crate::log::{Reader, commit_rows, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
@@ -53,6 +55,7 @@ use crate::{ActorMachine, DueTimer, MachineError, Txn};
 /// The actor the cluster's platform log is the log of.
 pub const CLUSTER_LOG: &str = "cluster-platform";
 /// What the read a log's start makes through its own door is told from any caller's by. It commits nothing.
+const START_READ: &str = "a log's start";
 
 /// The names a request's input and a reply's facts use.
 pub mod field {
@@ -1420,6 +1423,29 @@ impl Default for PlatformMachine {
 }
 
 impl PlatformMachine {
+    /// What this log says to a request that writes nothing, which a start asks with no bytes on the way. One that
+    /// would move says so as no read.
+    fn what_a_read_finds(
+        &self,
+        request: &PlatformRequest,
+        txn: &mut impl Txn,
+    ) -> Result<Result<Fields, PlatformRefusal>, MachineError> {
+        let log = self.log()?;
+        let facts = Facts::fold(txn)?;
+        let asked = Asked {
+            request,
+            log,
+            facts: &facts,
+            who: Standing::of(request, &facts),
+            epoch: txn.epoch(),
+        };
+        match asked.decide() {
+            Err(reason) => Ok(Err(reason)),
+            Ok(Decided::Found(fact)) => Ok(Ok(fact)),
+            Ok(Decided::Moved { .. }) => Err(MachineError(String::from("a read would move this log"))),
+        }
+    }
+
     /// A node's machine whose actors of apps are served by this, whatever its node was started with.
     pub(crate) fn beside(apps: ServedMachine) -> Self {
         Self {
@@ -1465,12 +1491,26 @@ impl ActorMachine for PlatformMachine {
         Ok(())
     }
 
-    /// Reads the end of this log and no more of it (S-CLUSTER-06).
+    /// Reads what this log says of the platform issuer, as the platform. A tenant's log refuses, which shows the
+    /// read path works as well as any answer (S-CLUSTER-03). It folds the whole log to say so, as every request of a
+    /// platform log does, so this start reads its history (`checks/83-start-read-idle` prints it as not yet).
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
         if let Some(app) = self.of_an_app() {
             return app.recovered(running, txn);
         }
-        self.read_at_start = read_of_its_log(txn)?;
+        let read = PlatformRequest {
+            key: key_named(START_READ),
+            action: PlatformAction::ReadPlatformIssuer,
+            input: Vec::new(),
+            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from("platform")), None),
+            verified_under: None,
+        };
+        self.read_at_start = match self.what_a_read_finds(&read, txn) {
+            Err(why) => read_that_did_not_answer(&why, txn)?,
+            Ok(Ok(_)) => Ok(ReadAnswer::Found),
+            Ok(Err(PlatformRefusal::NoSuch)) => Ok(ReadAnswer::Absent),
+            Ok(Err(_)) => Ok(ReadAnswer::Refused),
+        };
         Ok(())
     }
 
