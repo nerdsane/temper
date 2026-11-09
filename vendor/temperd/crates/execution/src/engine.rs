@@ -924,7 +924,7 @@ impl Engine {
     }
     /// The start hook has done what it can.
     fn hook_ran(&mut self, activation: Activation, still_owner: bool, pointer: Option<Vec<u8>>) {
-        let snapshot_stored = activation.epoch == 1 && self.node.status(&activation.actor).built_txid >= 1;
+        let snapshot_stored = self.node.status(&activation.actor).built_txid >= 1;
         self.out.push(Output::StartHook {
             activation: activation.clone(),
             snapshot_stored,
