@@ -126,7 +126,7 @@ const INHERITED: [&str; 27] = [
     "RUSTUP_HOME",
     "CARGO_BUILD_JOBS",
     "CARGO_TARGET_DIR",
-    // checks/60-dst builds its scenarios at another opt-level. No lint or assertion goes by this.
+    // checks/60-dst and the canaries build scenarios at another opt-level. No lint or assertion goes by this.
     "CARGO_PROFILE_DEV_OPT_LEVEL",
     "Z3_SYS_Z3_HEADER",
     "Z3_LIBRARY_PATH_OVERRIDE",

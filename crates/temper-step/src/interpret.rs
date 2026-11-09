@@ -208,6 +208,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
         Expr::Context(Context::ActingFor) => side.acting_for(),
         Expr::CausedBy(cause) => side.caused_by(*cause),
         Expr::CallerIs(kind) => side.caller_is(*kind),
+        Expr::AgentKindIs(kind) => side.agent_kind_is(kind),
         Expr::Field { of, record, field } => {
             let of = eval(side, of, frame, below.child())?;
             side.field(&of, record, field)
