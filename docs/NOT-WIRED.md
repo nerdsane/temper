@@ -55,9 +55,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | `DeclaredInputs`, `Given`, `InputRefused`, `CallLimits` | What a module call starts from and the limits it runs under (S-MODULE-04, S-MODULE-09). Only `checks/49-module-inputs` asks. No module runs on main: the engine, `temper-wasm` over wasmtime, waits on `checks/crates.txt`, B-13's package list and the linter's row, each of which needs Sesh's words, and on six plants of C-02 that make a crate of that name | what delivers `Planned::ModuleCall`, then a calling module's runner | module-host, then S-MODULE-06's and S-MODULE-11's units | no |
 | `DedupEntry::from_row` | A log row's dedup entry, as scenarios read it | the receipts' reader, which reads the fold today | none names it | no |
 | `ScopeHandle::runtime_name`, `actor_key_prefix`, `ActorScope::app_scope`, `actor`, `ActorId::as_str` | The name a door addresses an actor by | the action and read routes | first-path | yes |
-| `MoveMachine::run_move`, `may_go_next` | A follow-on's move, and which follow-on may go next. `checks/49-a-fire-applies-once` prints the first as not yet | what delivers follow-ons | messages-between-actors | yes |
 | `temperd_ownership::APP_MARK`, `control_of`, `READ_POINTER`, the router's `Todo::AskPointer` | A start hook's read of its app's pointer (S-LOG-06's kit holds it). It reads only for a name that holds the mark, and no name the kernel writes does, so only the kit's actors read a pointer | the start of an actor on a kernel-named app, once a node adopts what the pointer names | deploy-one-node | yes |
-| `HandlerTxn::send`, `name_under` | The seam's send. No machine sends | the outbox's delivery | messages-between-actors | yes |
 | `HandlerTxn::get`, `HandlerTxn::delete` | The seam's one-row read and delete. Machines fold by `list` and delete nothing | the first rows kept by key, then compaction's | none names `get`; compaction | no |
 | `MoveMachine::journal_outside`, `CommitRecord::outside_changes`, `Journaled` | A move that names a change to a store outside every actor (S-LOG-04, held) | what writes the key table, the vault and blob bytes | log-schema-and-key-table; vault, files | yes; no |
 | `KeyTable`, `RootKey`, `KeyId::per_record`, `short_lived`, `parse` | The key table's decisions, moving no byte (S-LOG-04, held) | the key store's shell, `temper-egress/src/key_store.rs`, `temper-io/src/key_store.rs` | log-schema-and-key-table | yes |
@@ -109,6 +107,7 @@ Each is named by a check, so it stays. A caller would add nothing.
 | `TransitionTable::checks`, `GeneratedCheck::rule`, `over`, `holds`, `reads`, `RefusedMove::is_kernel_move` (the machine asks `cause == Cause::Request` itself, which also covers a refusal the step never saw) | `checks/one-step` | one-step | yes |
 | `ActorRecords::new` | `checks/quint-skin` | quint-skin | yes |
 | `App::final_statuses`, `App::reply_short_lived`, `CheckedInput::keys` | `checks/ir-vocabulary` | ir-vocabulary | yes |
+| `MoveMachine::run_move` (a follow-on's move runs under the key its commit stored, which this has no way to take) | `checks/one-step`, `checks/kernel-generic` | one-step | yes |
 | `QualifiedName::parts` | `checks/quint-parser` | quint-parser | yes |
 
 ## What the read door doesn't reach yet (S-READ-01)
@@ -150,17 +149,34 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | S-EVOLVE-08, S-IR-01, `checks/49-bundle-hash`, `checks/49-one-loader` | the encoder and decoder of a whole app, and serve reading stored IR with that decoder | ir-encoding | no |
 | S-EVOLVE-08, `checks/49-bundle-hash` | an approval and a deploy naming the hash, since no such move exists yet | approvals, deploy-one-node | no |
 | S-IR-02, `checks/49-quint-forms` | `cron_next`'s answer through the step, which gives `NoCronFunction` until the cron function lands, so only its lowering is held | S-WORK-10's unit | no |
-| S-WORK-02, `checks/49-a-fire-applies-once` | follow-on delivery | messages-between-actors | yes |
-| S-WORK-01, `checks/49-one-timer-kind` | the machine's own wake-ups | timers, pending-work | yes; no |
+| S-WORK-01, `checks/49-one-timer-kind` | the machine's own wake-up in an actor's next due time, below | pending-work | no |
 | S-VERIFY-05, `checks/49-one-meaning` | what that check prints as waiting: the prover's encoding of policy, corpus apps and stored proofs | one-meaning-cross-checks | no |
 | C-06, C-07, C-11, C-12, C-17, `checks/49-core-proofs`, `checks/43-small-checker` | plants, proofs and coverage, not wiring | core-proofs, kernel-models-on-host | no |
 | S-LOG-06 | its plants, and a send to another app's actor, which the seam can't write yet, with `kit_send_to_another_apps_actor` back with a new red | host-conformance-kit, messages-between-apps | no |
 | S-WORK-03 | its plants, and scenarios for Quarantine's exception, for firing through a deploy and for firing through compaction, not wiring | timers, evolution-check, deploy-one-node, compaction | yes |
 
+## Thin on the way to a message
+
+Delivery is on the real path: a commit's intents and messages go from the log, through `MoveMachine` and `temper_host::Hosted`. What it does not do yet:
+
+| What is thin | What it waits for | Unit | Route |
+|---|---|---|---|
+| A follow-on is charged to no budget and kept in no count (S-WORK-09): each outcome names its cause in the log and that is all, since `BundleLimit` holds no budget of follow-ons | per-app budgets | budgets (S-TENANT-03), follow-on-chains (S-WORK-16) | no |
+| No bound on a chain or a fan-out of follow-ons (S-WORK-16), so nothing reaches or refuses at one | the chain's count from the logs | follow-on-chains | no |
+| The wake timer does not count in a commit's `next_due` (S-WORK-01): commit-core's and the timers' scenarios hold `next_due` to the soonest arming | those scenarios, then one line in `LogSoFar::next_due` | pending-work | no |
+| A message's receiver is the actor its id names, so a message reaches a child of another actor's group only when the child's id is its actor's name | entity groups' addressing | none names it; the nearest is read-door | no |
+| `G-CP` compares a copy with the control position the machine was built with, and drops what is ahead of it for the sender's next copy. Nothing takes up the later position | what serves an admitted bundle | deploy-one-node | yes |
+| `ToOtherApp`, `ModuleCall` and `Grant` follow-ons wait in their commit, delivered by nothing here. An `OutsideCall` goes by `effects`, on the same wake-up | S-WORK-06, S-MODULE-11, S-POLICY-03 | other-apps, modules, grants | yes; no; no |
+| An outcome's path takes no input, since `OutcomePaths` names only an action. Its values come to the record through a later read | a path's form with the message's result | none names it; the nearest is S-MODULE-06's handlers | no |
+| No row is ever held: a quarantined record's work goes like any other (S-EVOLVE-15) | quarantine | quarantine | no |
+
 ## Wired
 
 | Piece | Now called by | Held by |
 |---|---|---|
+| `HandlerTxn::send`, `name_under` | `MoveMachine`'s delivery, for a message and for its answer | `messages_land_in_their_senders_log_order`, `refusal_behind_a_success_is_journaled` |
+| `may_go_next` | `MoveMachine`'s delivery, which reads what goes next from it as the explorer does | `messages_land_in_their_senders_log_order`, `checks/49-messages-between-actors` |
+| `ActorScope::actor`, `ActorId::as_str` | `HandlerTxn::bare_name`, for the name a message's answer comes back to | `refusal_behind_a_success_is_journaled` |
 | `Span::location` | `temper_quint::refusal`, for every refusal's line and column | `checks/49-quint-skin`, which holds each refused file to the line it marks |
 | `read_models::rows_of`, by `store_rows_of` | `MoveMachine::append_commit`, for every commit, a platform log's too | `checks/49-one-log-schema`: its structure holds the call right after the commit line, and its fixture holds that a machine's store has what folding the log gives |
 
