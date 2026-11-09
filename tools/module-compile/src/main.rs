@@ -64,10 +64,8 @@ fn artefact(module: &str, directory: &str) -> Result<(), String> {
 
 fn read(form: &str, module: &str) -> Result<(), String> {
     let form = match form {
-        "pure" => ModuleForm::Pure,
-        "calling" => ModuleForm::Calling {
-            destinations: Vec::new(),
-        },
+        "pure" => Form::Pure,
+        "calling" => Form::Calling,
         other => return Err(format!("no form called {other}")),
     };
     let bytes = fs::read(module).map_err(|error| format!("{module}: {error}"))?;
