@@ -528,7 +528,7 @@ fn wake_up_behind_pending_work(broken: &mut Vec<String>) -> Result<(), MachineEr
     let later = FollowOn::Intent {
         action: name("Again"),
         on: Target::This,
-        input: BTreeMap::new(),
+        input: BTreeMap::new().into(),
     };
     app.actions.push(action("Promise", Sources::Absent, vec![to_status("Held")], vec![later]));
     let mut machine = machine_of(app);
