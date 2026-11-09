@@ -76,6 +76,8 @@ pub fn record_text(record: &VerdictRecord) -> Result<String, JournalFailure> {
         ("kernel-fact", &basis.kernel_facts),
         ("bound", &basis.bounds),
         ("step-not-run", &basis.steps_not_run),
+        ("sheet", &record.sheet),
+        ("published", &record.published),
     ];
     for (word, values) in lists {
         for value in values {

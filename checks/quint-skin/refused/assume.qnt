@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  assume mine = true // here
+  assume mine = true // here 3
 }
 
 module app {

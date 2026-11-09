@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  pure def never_read(x: int): int = x // here
+  pure def never_read(x: int): int = x // here 3 naming never_read
 }
 
 module app {

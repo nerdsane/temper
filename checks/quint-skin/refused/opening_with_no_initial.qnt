@@ -1,5 +1,5 @@
 // refused: MissingDeclaration
-module thing_record { // here
+module thing_record { // here 1 naming initial
   import temper.* from "./temper"
 
   type ThingId = Id

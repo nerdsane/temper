@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  action init: bool = true // here
+  action init: bool = true // here 3 naming init
 }
 
 module app {
