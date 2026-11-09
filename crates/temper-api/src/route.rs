@@ -1,0 +1,114 @@
+//! What a request's method and path ask for. Anything else is an undeclared route, which is a typed refusal
+//! (S-READ-03). No text from a path goes further than the checks here let it: an app's id is read as one, and a
+//! record's id stays one segment of an actor's name, so a slash or a dot segment reaches no other scope.
+
+use temper_ir::scope::{ActorId, AppId, TenantId};
+use temper_ir::values::{Name, Value};
+use temper_kernel::platform::{app_in, tenant_in};
+
+const POST: &str = "POST";
+/// What a tenant's route starts with, and what follows its id.
+const TENANTS: &str = "tenants";
+const ISSUERS: &str = "issuers";
+const APPS: &str = "apps";
+const BUNDLES: &str = "bundles";
+const RECORDS: &str = "tdata";
+/// What a bound action's name starts with, on a path whose namespace is the app's.
+const NAMESPACE: &str = "App.";
+
+/// One of the routes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route {
+    MakeTenant,
+    BindIssuer {
+        tenant: TenantId,
+    },
+    MakeApp,
+    ProposeBundle {
+        app: AppId,
+    },
+    Move {
+        app: AppId,
+        /// A record's id, as a move names it.
+        record: String,
+        /// What its actor is called under its app.
+        actor: ActorId,
+        action: Name,
+    },
+}
+
+impl Route {
+    /// The app this route names, if it names one.
+    pub const fn app(&self) -> Option<AppId> {
+        match self {
+            Self::ProposeBundle { app } | Self::Move { app, .. } => Some(*app),
+            Self::MakeTenant | Self::BindIssuer { .. } | Self::MakeApp => None,
+        }
+    }
+}
+
+/// What a path's segment says once its percent-encoding is read, if it reads as text.
+fn decoded(segment: &str) -> Option<String> {
+    let bytes = segment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0_usize;
+    while let Some(byte) = bytes.get(at) {
+        if *byte == b'%' {
+            let digits = bytes.get(at.saturating_add(1)..at.saturating_add(1 + size_of::<u16>()))?;
+            let digits = std::str::from_utf8(digits).ok()?;
+            out.push(u8::from_str_radix(digits, 16).ok()?);
+            at = at.saturating_add(1 + size_of::<u16>());
+        } else {
+            out.push(*byte);
+            at = at.saturating_add(1);
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn app_id(text: &str) -> Option<AppId> {
+    app_in(&Value::Text(text.to_owned()))
+}
+
+fn tenant_id(text: &str) -> Option<TenantId> {
+    tenant_in(&Value::Text(text.to_owned()))
+}
+
+/// `<Set>('<id>')`: the record's declared name and its id.
+fn record_of(segment: &str) -> Option<(Name, String)> {
+    let (set, rest) = segment.split_once('(')?;
+    let id = rest.strip_suffix(')')?.strip_prefix('\'')?.strip_suffix('\'')?;
+    Some((Name::parse(set).ok()?, id.to_owned()))
+}
+
+/// A move's route, whose record's actor is one segment under its app. Its name holds the set, which no id holds a
+/// name's place in, so no two records of different sets share an actor.
+fn move_route(app: &str, record: &str, action: &str) -> Option<Route> {
+    let (set, id) = record_of(&decoded(record)?)?;
+    let action = Name::parse(decoded(action)?.strip_prefix(NAMESPACE)?).ok()?;
+    let actor = ActorId::new(&format!("{}-{id}", set.as_str())).ok()?;
+    Some(Route::Move {
+        app: app_id(app)?,
+        record: id,
+        actor,
+        action,
+    })
+}
+
+/// The route of this method and path, if it is one.
+pub fn route_of(method: &str, path: &str) -> Option<Route> {
+    if method != POST {
+        return None;
+    }
+    let segments: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
+    match segments.as_slice() {
+        [TENANTS] => Some(Route::MakeTenant),
+        [TENANTS, tenant, ISSUERS] => Some(Route::BindIssuer {
+            tenant: tenant_id(tenant)?,
+        }),
+        [APPS] => Some(Route::MakeApp),
+        [APPS, app, BUNDLES] => Some(Route::ProposeBundle { app: app_id(app)? }),
+        [APPS, app, RECORDS, record, action] => move_route(app, record, action),
+        _ => None,
+    }
+}

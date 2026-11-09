@@ -1,0 +1,223 @@
+//! The JSON a request's body holds and an answer says, read and written here, since no outside crate may do it in a
+//! kernel crate. Reading is bounded and fails closed (S-TENANT-06): a key twice, a fraction, a `null` or a level past
+//! the limit is no JSON this reads, so no request means two things to two readers.
+
+use std::collections::BTreeMap;
+
+use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::values::{Int, Name, Value};
+
+/// One JSON value of the kinds a request can mean anything by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Json {
+    Bool(bool),
+    Number(Int),
+    Text(String),
+    List(Vec<Json>),
+    /// In the order it came, each key once.
+    Object(Vec<(String, Json)>),
+}
+
+impl Json {
+    /// This value as the kernel holds one. An object's keys are names, as a record's fields are.
+    pub fn into_value(self) -> Option<Value> {
+        Some(match self {
+            Self::Bool(value) => Value::Bool(value),
+            Self::Number(value) => Value::Int(value),
+            Self::Text(value) => Value::Text(value),
+            Self::List(values) => Value::List(values.into_iter().map(Self::into_value).collect::<Option<_>>()?),
+            Self::Object(fields) => {
+                let mut record = BTreeMap::new();
+                for (key, value) in fields {
+                    record.insert(Name::parse(&key).ok()?, value.into_value()?);
+                }
+                Value::Record(record)
+            }
+        })
+    }
+}
+
+/// The one JSON value these bytes are, if they are one.
+pub fn parse(bytes: &[u8]) -> Option<Json> {
+    let mut reader = Reader { bytes, at: 0 };
+    let value = reader.value(DepthLeft::of(RECURSION))?;
+    reader.skip_space();
+    reader.peek().is_none().then_some(value)
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.at).copied()
+    }
+
+    const fn advance(&mut self) {
+        self.at = self.at.saturating_add(1);
+    }
+
+    fn next_byte(&mut self) -> Option<u8> {
+        let byte = self.peek()?;
+        self.advance();
+        Some(byte)
+    }
+
+    fn skip_space(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.advance();
+        }
+    }
+
+    fn take(&mut self, wanted: u8) -> Option<()> {
+        (self.next_byte()? == wanted).then_some(())
+    }
+
+    fn word(&mut self, word: &[u8]) -> Option<()> {
+        let to = self.at.saturating_add(word.len());
+        (self.bytes.get(self.at..to)? == word).then(|| self.at = to)
+    }
+
+    fn value(&mut self, depth: DepthLeft) -> Option<Json> {
+        self.skip_space();
+        match self.peek()? {
+            b'{' => self.object(depth),
+            b'[' => self.list(depth),
+            b'"' => self.text().map(Json::Text),
+            b't' => self.word(b"true").map(|()| Json::Bool(true)),
+            b'f' => self.word(b"false").map(|()| Json::Bool(false)),
+            b'-' | b'0'..=b'9' => self.number(),
+            _ => None,
+        }
+    }
+
+    fn object(&mut self, depth: DepthLeft) -> Option<Json> {
+        let below = depth.deeper().ok()?;
+        self.take(b'{')?;
+        let mut fields: Vec<(String, Json)> = Vec::new();
+        self.skip_space();
+        if self.peek()? == b'}' {
+            self.advance();
+            return Some(Json::Object(fields));
+        }
+        loop {
+            self.skip_space();
+            let key = self.text()?;
+            self.skip_space();
+            self.take(b':')?;
+            let value = self.value(below.child())?;
+            if fields.iter().any(|(held, _)| *held == key) {
+                return None;
+            }
+            fields.push((key, value));
+            self.skip_space();
+            match self.next_byte()? {
+                b',' => {}
+                b'}' => return Some(Json::Object(fields)),
+                _ => return None,
+            }
+        }
+    }
+
+    fn list(&mut self, depth: DepthLeft) -> Option<Json> {
+        let below = depth.deeper().ok()?;
+        self.take(b'[')?;
+        let mut values = Vec::new();
+        self.skip_space();
+        if self.peek()? == b']' {
+            self.advance();
+            return Some(Json::List(values));
+        }
+        loop {
+            values.push(self.value(below.child())?);
+            self.skip_space();
+            match self.next_byte()? {
+                b',' => {}
+                b']' => return Some(Json::List(values)),
+                _ => return None,
+            }
+        }
+    }
+
+    /// A whole number, in the one form the kernel's own reader takes.
+    fn number(&mut self) -> Option<Json> {
+        let from = self.at;
+        if self.peek()? == b'-' {
+            self.advance();
+        }
+        while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
+            self.advance();
+        }
+        let text = std::str::from_utf8(self.bytes.get(from..self.at)?).ok()?;
+        Int::from_decimal(text).ok().map(Json::Number)
+    }
+
+    fn text(&mut self) -> Option<String> {
+        self.take(b'"')?;
+        let mut letters = Vec::new();
+        loop {
+            match self.next_byte()? {
+                b'"' => return String::from_utf8(letters).ok(),
+                b'\\' => {
+                    let escaped = self.next_byte()?;
+                    letters.push(match escaped {
+                        b'"' | b'\\' | b'/' => escaped,
+                        b'b' => b'\x08',
+                        b'f' => b'\x0c',
+                        b'n' => b'\n',
+                        b'r' => b'\r',
+                        b't' => b'\t',
+                        b'u' => {
+                            let letter = self.unicode_escape()?;
+                            letters.extend_from_slice(letter.encode_utf8(&mut [0; size_of::<u32>()]).as_bytes());
+                            continue;
+                        }
+                        _ => return None,
+                    });
+                }
+                byte if byte < b' ' => return None,
+                byte => letters.push(byte),
+            }
+        }
+    }
+
+    /// One `\u` escape, four hex digits, which a pair of surrogates is not: a request has no need of one.
+    fn unicode_escape(&mut self) -> Option<char> {
+        let to = self.at.saturating_add(size_of::<u32>());
+        let digits = std::str::from_utf8(self.bytes.get(self.at..to)?).ok()?;
+        self.at = to;
+        char::from_u32(u32::from(u16::from_str_radix(digits, 16).ok()?))
+    }
+}
+
+/// One text as JSON writes it.
+pub fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for letter in text.chars() {
+        match letter {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            control if control < ' ' => {
+                let code = u32::from(control);
+                out.push_str(&format!("\\u{code:04x}"));
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// One answer's fields as a JSON object, each value already written.
+pub fn object(fields: &[(&str, String)]) -> Vec<u8> {
+    let parts: Vec<String> = fields
+        .iter()
+        .map(|(key, value)| format!("{}:{value}", quoted(key)))
+        .collect();
+    format!("{{{}}}", parts.join(",")).into_bytes()
+}

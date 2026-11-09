@@ -32,6 +32,7 @@ use crate::commit::{
     every_commit, kernel_request,
 };
 use crate::log::{Reader, put_text, read_value, write_value};
+use crate::platform::PlatformMachine;
 use crate::scope::RunningScope;
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
@@ -525,6 +526,8 @@ struct Control<'a> {
     app: &'a str,
     log: ControlLog,
     head: Serving,
+    /// The bundle this host made its machines for, which it holds by having them.
+    held: &'a str,
     table_of: fn(&str) -> Option<TransitionTable>,
 }
 
@@ -645,7 +648,7 @@ impl Control<'_> {
         if asked.outcome != AdmissionOutcome::Admitted {
             return refused(ControlRefusal::NotAdmitted);
         }
-        if (self.table_of)(&asked.bundle).is_none() {
+        if asked.bundle != self.held && (self.table_of)(&asked.bundle).is_none() {
             return refused(ControlRefusal::NotCompiled);
         }
         if self.head.bundle != asked.parent {
@@ -729,19 +732,22 @@ impl Control<'_> {
     }
 }
 
-/// What an actor of an app is to the app's pointer.
+/// What an actor is to the app it serves, by the name the runtime holds it under.
 #[derive(Debug)]
 enum Serves {
-    /// One bundle for good: an app whose table holds no other, or what is no actor of an app.
+    /// One bundle for good: an app whose table holds no other.
     OneBundle,
     /// It is the app's control actor.
     Control { app: String },
     /// It runs under what its node has adopted of the pointer.
     ThePointer { app: String, actor: String },
+    /// It is the cluster's platform log or a tenant's, which runs no app (S-LOG-11).
+    PlatformLog(PlatformMachine),
 }
 
-/// The one machine of every actor of an app (S-VERIFY-02). It tells the app's control actor from the others by the
-/// name the runtime holds it under, and a [`MoveMachine`] decides every move.
+/// The one machine of every actor a node holds (S-VERIFY-02, S-LOG-11). It tells an app's control actor and a platform
+/// log from the others by the name the runtime holds it under, a [`MoveMachine`] decides every move and a
+/// [`PlatformMachine`] every platform log's.
 #[derive(Debug)]
 pub struct AppMachine {
     moves: MoveMachine,
@@ -762,11 +768,13 @@ impl AppMachine {
     fn run_control(&self, app: &str, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let asked = ControlRequest::from_bytes(request)?;
         let log = ControlLog::read(txn)?;
-        let head = log.head(self.moves.serving());
+        let held = self.moves.serving();
+        let head = log.head(held);
         let control = Control {
             app,
             log,
             head,
+            held: &held.bundle,
             table_of: self.table_of,
         };
         let reply = control.run(&asked, txn)?;
@@ -811,20 +819,26 @@ fn adopted_position(app: &str, txn: &impl Txn) -> Option<u64> {
 }
 
 impl ActorMachine for AppMachine {
+    /// A platform log is the one machine that says what a name in no scope is: the cluster's log.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
-        let running = running.map_err(MachineError::from)?;
+        let Ok(RunningScope::Actor(actor)) = running else {
+            let mut log = PlatformMachine::default();
+            log.runs_in(running)?;
+            self.serves = Serves::PlatformLog(log);
+            return Ok(());
+        };
+        let app = actor.app().app_key_prefix();
         let first = &self.moves.serving().bundle;
-        if let (RunningScope::Actor(actor), true) = (&running, (self.table_of)(first).is_some()) {
-            let app = actor.app().app_key_prefix();
-            self.serves = if actor.scope().actor().as_str() == CONTROL_ACTOR {
-                Serves::Control { app }
-            } else {
-                Serves::ThePointer {
-                    app,
-                    actor: actor.runtime_name(),
-                }
-            };
-        }
+        self.serves = if actor.scope().actor().as_str() == CONTROL_ACTOR {
+            Serves::Control { app }
+        } else if (self.table_of)(first).is_some() {
+            Serves::ThePointer {
+                app,
+                actor: actor.runtime_name(),
+            }
+        } else {
+            Serves::OneBundle
+        };
         Ok(())
     }
 
@@ -843,19 +857,27 @@ impl ActorMachine for AppMachine {
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if let Serves::Control { app } = &self.serves {
-            return self.run_control(app, request, txn);
+        match &mut self.serves {
+            Serves::Control { app } => return self.run_control(app, request, txn),
+            Serves::PlatformLog(log) => return log.handle(request, txn),
+            Serves::OneBundle | Serves::ThePointer { .. } => {}
         }
         self.follow_the_pointer(txn)?;
         self.moves.handle(request, txn)
     }
 
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        if let Serves::PlatformLog(log) = &mut self.serves {
+            return log.on_timer(timer, txn);
+        }
         self.follow_the_pointer(txn)?;
         self.moves.on_timer(timer, txn)
     }
 
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
+        if let Serves::PlatformLog(log) = &mut self.serves {
+            return log.on_give_up(timer, txn);
+        }
         self.follow_the_pointer(txn)?;
         self.moves.on_give_up(timer, txn)
     }

@@ -1,6 +1,6 @@
 //! What admission journals and a serving node reads (C-15). They are two programs built from this one crate,
-//! so across them "this bundle was admitted" is a record. This file reads one, and only `temper-admission`
-//! holds the code that writes one.
+//! so across them "this bundle was admitted" is a record. This file reads one and says one's text, and only
+//! `temper-admission` writes one to the store.
 //!
 //! A record is lines of text: one word and its value. Its last line says it is whole, and nothing in it
 //! depends on when or where it was made, so one set of inputs gives one set of bytes (S-VERIFY-07).
@@ -174,7 +174,78 @@ fn version_of(line: Option<&str>, word: &str) -> Option<u64> {
     value_of(line, word)?.parse().ok()
 }
 
+/// Why a record has no text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoText {
+    /// A value would break a record's one-line-per-value form.
+    NotOneLine { value: String },
+    /// An actor's name would break a log position's `<actor> <position>` form.
+    NotOneWord { value: String },
+}
+
+/// `<word> <value>` as one line of a record, which has no way to hold a newline.
+fn line(text: &mut String, word: &str, value: &str) -> Result<(), NoText> {
+    if value.contains('\n') {
+        return Err(NoText::NotOneLine {
+            value: value.to_string(),
+        });
+    }
+    text.push_str(word);
+    text.push(' ');
+    text.push_str(value);
+    text.push('\n');
+    Ok(())
+}
+
 impl VerdictRecord {
+    /// A record's text. Its fields' order is fixed, and it holds nothing but them, so one record has one text.
+    pub fn text(&self) -> Result<String, NoText> {
+        let mut text = String::from("temper-verdict\n");
+        let versions = &self.key.versions;
+        line(&mut text, "bundle", &self.key.bundle)?;
+        line(&mut text, "kernel", &versions.kernel.to_string())?;
+        line(&mut text, "verifier", &versions.verifier.to_string())?;
+        line(&mut text, "proof-checker", &versions.proof_checker.to_string())?;
+        line(&mut text, "reviewer", &versions.reviewer.to_string())?;
+        line(&mut text, "budget", &versions.calibration.to_string())?;
+        if let Some(step) = &self.refused_at {
+            line(&mut text, "refused-at", step)?;
+        }
+        for rule in &self.rules {
+            line(&mut text, "rule", &format!("{} {}", rule.rule, rule.outcome.word()))?;
+        }
+        for read in &self.log_positions {
+            if read.actor.contains(' ') {
+                return Err(NoText::NotOneWord {
+                    value: read.actor.clone(),
+                });
+            }
+            line(&mut text, "log-position", &format!("{} {}", read.actor, read.position))?;
+        }
+        let basis = &self.basis;
+        for tool in &basis.pinned_tools {
+            line(
+                &mut text,
+                "tool",
+                &format!("{} {} {}", tool.name, tool.version, tool.sha256),
+            )?;
+        }
+        let lists = [
+            ("trusted-base", &basis.trusted_base),
+            ("not-yet-proven", &basis.not_yet_proven),
+            ("kernel-fact", &basis.kernel_facts),
+            ("bound", &basis.bounds),
+            ("step-not-run", &basis.steps_not_run),
+        ];
+        for (word, values) in lists {
+            for value in values {
+                line(&mut text, word, value)?;
+            }
+        }
+        text.push_str("end\n");
+        Ok(text)
+    }
+
     /// Whether this verdict lets a bundle be served: no gate step refused it and no rule is rejected.
     pub fn is_admitting(&self) -> bool {
         self.refused_at.is_none() && !self.rules.iter().any(|rule| rule.outcome.is_rejected())
@@ -190,6 +261,7 @@ impl VerdictRecord {
     /// whole key, or one whose basis leaves out what each verdict carries (S-VERIFY-03): the solver set it rests
     /// on, what of C-12's trusted base it rests on and what C-12 has not yet proven. Serve links neither list, so
     /// it can only hold that each is there. While C-12 has anything left to prove, a record with none has lost it.
+    /// A verdict on no rule asked no solver, so it has no solver set to leave out.
     pub fn read(text: &str) -> Option<VerdictRecord> {
         let mut lines = text.lines();
         if lines.next()? != "temper-verdict" {
@@ -248,8 +320,8 @@ impl VerdictRecord {
             }
         }
         let basis = &record.basis;
-        let has_basis =
-            !basis.pinned_tools.is_empty() && !basis.trusted_base.is_empty() && !basis.not_yet_proven.is_empty();
+        let names_its_tools = !basis.pinned_tools.is_empty() || record.rules.is_empty();
+        let has_basis = names_its_tools && !basis.trusted_base.is_empty() && !basis.not_yet_proven.is_empty();
         (whole && has_basis).then_some(record)
     }
 }

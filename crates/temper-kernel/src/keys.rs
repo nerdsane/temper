@@ -110,6 +110,11 @@ impl KeyId {
         }
     }
 
+    /// What every name in this key's scope starts with, as the handle it was made from wrote it.
+    pub fn scope_prefix(&self) -> &str {
+        &self.scope
+    }
+
     /// An app's data key.
     pub fn of_app(app: &ScopeHandle<AppScope>) -> Self {
         Self {

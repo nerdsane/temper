@@ -107,6 +107,13 @@ struct PersonBehind {
     subject: Vec<u8>,
 }
 
+impl VerifiedCaller {
+    /// The platform log of the tenant this caller acts in. The platform's caller and an anonymous one have none.
+    pub fn tenant_log(&self) -> Option<&str> {
+        self.identity.as_ref().map(|person| person.log.as_str())
+    }
+}
+
 /// Why a request's caller is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CallerRefusal {
@@ -248,7 +255,8 @@ enum Stage {
     Standing { bound: Bound, generation: u64 },
 }
 
-fn platform_read(action: PlatformAction, input: Vec<(String, Value)>) -> Option<Vec<u8>> {
+/// What asks a platform log for what the door reads, as the platform, under no key since a read commits nothing.
+pub fn platform_read(action: PlatformAction, input: Vec<(String, Value)>) -> Option<Vec<u8>> {
     let asked = PlatformRequest {
         key: 0,
         action,

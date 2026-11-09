@@ -170,6 +170,14 @@ pub const PRESENTED_BYTES: Limit<Bytes> = Limit::new(
     Reason::Attack("a credential made long so that reading it costs more than refusing it should"),
 );
 
+/// How long a request's body may be. It is read whole before anything else it says counts, by a door that doesn't yet
+/// know who sent it (S-DOOR-06).
+pub const REQUEST_BODY: Limit<Bytes> = Limit::new(
+    "a request's body",
+    Bytes(4_194_304),
+    Reason::Attack("a body sent long so that reading it holds a node's memory"),
+);
+
 /// How many keys one issuer's set may hold: its current key and those on their way in or out (S-AUTH-02). Every
 /// verification looks in the set, and every fold of its log reads it.
 pub const ISSUER_KEYS: Limit<Count> = Limit::new(
