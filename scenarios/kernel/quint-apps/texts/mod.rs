@@ -10,6 +10,7 @@ mod shelves;
 mod shop;
 mod shop_charge;
 mod shop_score;
+mod tallies;
 
 /// A carrier's parcels: records, a child type, guards, a timer that arms itself again, intents, a rule on one record
 /// and a rule across moves.
@@ -63,5 +64,14 @@ pub const SHELVES: Sample = Sample {
     text: shelves::TEXT,
     modules: &[],
     leaves_its_marked_part: false,
+    permits_every_move: false,
+};
+
+/// A count whose rules no search inside its budget reaches the edge of and no proof can show, as each is false.
+pub const TALLIES: Sample = Sample {
+    path: "tallies.qnt",
+    text: tallies::TEXT,
+    modules: &[],
+    leaves_its_marked_part: true,
     permits_every_move: false,
 };

@@ -19,6 +19,7 @@ temper-kernel = { path = "../temper-kernel" }
 temper-policy = { path = "../temper-policy" }
 temper-host = { path = "../temper-host" }
 temper-step = { path = "../temper-step" }
+temper-wasm = { path = "../temper-wasm" }
 temperd-dst = { path = "../../vendor/temperd/crates/dst" }
 temperd-execution = { path = "../../vendor/temperd/crates/execution" }
 temperd-messaging = { path = "../../vendor/temperd/crates/messaging" }
