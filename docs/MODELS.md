@@ -105,7 +105,7 @@ Every row with route `proven` is here, and every row whose promise is about orde
 | S-READ-02 | dst | `index-chain` R-5 | A list holds what single reads return | Offered moves |
 | S-READ-03 | qa | `policy-first` | If-Match after a repeat | The rest is QA's |
 | S-READ-04 | budget | `index-chain` F-1, F-2, R-4 | Feeds only from changes and unknowns, at rest the index matches | The numbers are the budget's |
-| S-READ-05 | dst | `stream` | A page stops at its decision, each next one decided again | The window's edge |
+| S-READ-05 | dst | `stream` | A page stops at its decision, each next one decided again, both walked against the real pages by `stream-tie` | The window's edge |
 | S-READ-06 | dst | `stream` | No item after an answered revocation, log order per actor, a reconnect with no position told so | More than one client or delivering node |
 | S-READ-08 | dst | `upload` | Bytes count once a commit names them, swept only past the window, read before and after their move | **Finding F-1** in `upload`: a committed upload's bytes can be swept |
 | S-MODULE-06 | dst | `module-run`, `calls` D29-4 | The spec's table picks the move, a late outcome moves nothing unless a guard holds, and is journaled | One candidate here |

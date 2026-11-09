@@ -1,12 +1,12 @@
 # What ties the stream model to the real history pages
 
-`src/main.rs` compiles the stream model's own `model.rs` and `props.rs` with `temper-kernel` and `temper-policy`, takes seeded walks of the model's history steps at its `pages` size and a longer one (`COMMITS=4`, `PAGES=4`), and asks each step of the real code: a record's actor and its app's control actor, each on the one machine a host makes (`ServedMachine`, started as `temper_host` starts one and handed the real Cedar doors), over rows in memory at the seam (`Txn`), and the node's following of that app's grants (`FollowedGrants`, into a `HeldGrants` the walk keeps as `temper-serve` keeps its own). At each step the two must agree on how many moves were written and how many landed, whether the control actor's log still gives the reader its grant and whether the node still holds it, and on each page: refused or not, the position it reflects and the move it holds. So a change to the model's guards that the code doesn't make fails `checks/79-models-of-the-rest`, and so does a change to the code. If the model's types or the machine's change, it stops compiling, and that fails too.
+`src/main.rs` compiles the stream model's own `model.rs` and `props.rs` with `temper-kernel` and `temper-policy`, takes seeded walks of the model's history steps at three sizes (below), and asks each step of the real code: a record's actor and its app's control actor, each on the one machine a host makes (`ServedMachine`, started as `temper_host` starts one and handed the real Cedar doors), over rows in memory at the seam (`Txn`), and the node's following of that app's grants (`FollowedGrants`, into a `HeldGrants` the walk keeps as `temper-serve` keeps its own). At each step the two must agree on how many moves were written and how many landed, whether the control actor's log still gives the reader its grant and whether the node still holds it, and on each page: refused or not, the position it reflects and the move it holds. So a change to the model's guards that the code doesn't make fails `checks/79-models-of-the-rest`, and so does a change to the code. If the model's types or the machine's change, it stops compiling, and that fails too.
 
 The steps go to the code like this:
 
 | Model | Code |
 |---|---|
-| `Commit(0)` | A person's `Open`, then `Rename`, through `ServedMachine::handle` on what the actor's holder has, writes on their way included (section 0: a handler sees its holder's earlier writes before they are durable). Its write goes on its way |
+| `Commit(0)` | A person's `Open`, then `Rename`, asked of the record's machine as `temper_host` asks a handler (`handle_on_node`, then `handle`), on what the actor's holder has, writes on their way included (section 0: a handler sees its holder's earlier writes before they are durable). Its write goes on its way |
 | `Confirm(0)` | The oldest write on its way lands |
 | `TakeGrant` | The owner's `ControlRequest::Take` of the reader's grant, on the real control actor. A take of a grant already taken must be refused and write nothing |
 | `Adopt` | `FollowedGrants::ask` of the control actor, and `heard` of its answer, so the node's `HeldGrants` holds what the log says. The record's machine decides each handler under it (`ServedMachine::moves_under_the_grants`) |
@@ -33,7 +33,7 @@ The walks are the same on every run, so these numbers move only when the model o
 
 From the model, each rule `walks.txt` names, taken out, parts the walks: the two lines above. `an_item_is_decided_at_delivery` does too, through the page's door, and `a_change_waits_for_what_delivers` doesn't, which is why neither is named (below).
 
-From the code, on scratch commits off `28f1cb083`, never pushed, on `workspace-temper-v2-4`, 9 November 2026. Each guard was taken out alone, and the walk run with the two rules named:
+From the code, on scratch commits off `28f1cb083`, never pushed, on `workspace-temper-v2-4`, 9 November 2026. Main's later merge changed none of the functions below. Each was taken out alone, but for the third row, and the walk run with the two rules named:
 
 | Taken out | Where | What the walk printed | Exit |
 |---|---|---|---|
