@@ -920,6 +920,9 @@ impl Txn<'_> {
                 break;
             }
             page.rows.push((key, row.get(1).map_err(text)?));
+            if page.rows.len() == limit {
+                break;
+            }
         }
         Ok(page)
     }

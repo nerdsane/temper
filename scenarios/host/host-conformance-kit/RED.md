@@ -17,6 +17,16 @@ Each of these failed as written, and in the scenario, not the host, so none of t
 - `kit_membership_and_placement`: passes `RECORD_PASSED_MS` and not `LEASE_PASSED_MS`. A node that renews with its clock crept ahead has a record running 46666 ms under a 20000 ms lease (seed 974). The assertion stays as it was, and the creep stays on.
 - `kit_point_in_time_read_and_actor_from_image`: `ask_once` in `kit.rs` forgets a number's old answer where it forgets `ended`, so the load's `add 1` can't answer the scenario's (seed 818). This scenario's own file doesn't change, so its lines below stand and it needs no new red.
 
+## The fixed scenarios' first failures
+
+The first failure of each fixed scenario, on the kit as it now stands. The pinned copy and the host keep these facts, so each line is against a patch with its fact removed, which stands in for red and is also its plant. Each stand-in is one commit and the commit after it takes it back, so together they change nothing. The runs are `temper-v2 dst <name> --seeds 6` on a clean tree on a workspace.
+
+| Commit | Without |
+| --- | --- |
+| 824e576d | a page of a large prefix, in the pinned copy: a page is the whole prefix |
+
+scenario=kit_list_reads_one_page seed=1 commit=824e576d604725913fbb522df1ea9954fc04a7c3 assertion=under CrashesMidAppend: a page of at most 100 gave 5000 rows
+
 ## The kit as it stands
 
 These are the first failures of the kit as it stands at 6af748bd, the commit that moved its sample machines into the host's sample folder, `scenarios/host/conformance/`. The determinism lint refuses a machine that is not the real one anywhere else, and the entry's scenarios need a machine that asks the seam for one thing at a time, so they stay sample machines. That moved a file every kit scenario shares, and main was merged in just before it, so every line further down this file needed this new one.
