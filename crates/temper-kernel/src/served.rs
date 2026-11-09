@@ -299,9 +299,10 @@ impl ActorMachine for ServedMachine {
 
     /// What a door says on an actor with no files is its own to say, on no rows, as this actor's app's bundle has it. A
     /// control actor answers what leaves nothing, a read of its pointer among it, and what tried to leave something goes
-    /// to the actor, which claims as ever. Any other actor is the moves', and what its moves can't read is no reason to
-    /// claim it. Neither is anything asked of an app with no bundle here, but for its control actor, which is how a
-    /// bundle gets deployed.
+    /// to the actor, which claims as ever. Any other actor is the moves', under what its node has adopted of its app's
+    /// grants, as the actor's own would be, since the policy decides first (Sesh, decision 99). Until the node has adopted
+    /// any, it goes to the actor, which says so. What its moves can't read is no reason to claim it. Neither is anything
+    /// asked of an app with no bundle here, but for its control actor, which is how a bundle gets deployed.
     fn told_on_nothing(
         &mut self,
         running: Option<&RunningScope>,
@@ -314,7 +315,12 @@ impl ActorMachine for ServedMachine {
             let reply = run_control(self.holds.as_ref().unwrap_or(&nothing), request, &mut stored)?;
             return Ok((!stored.wrote).then_some(reply));
         }
-        self.moves()?.told_on_nothing(running, request, now_ms)
+        if let Some(grants) = self.grants.as_ref().filter(|grants| grants.adopted().is_none()) {
+            grants.need();
+            return Ok(None);
+        }
+        self.moves_under_the_grants(now_ms)?
+            .told_on_nothing(running, request, now_ms)
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
