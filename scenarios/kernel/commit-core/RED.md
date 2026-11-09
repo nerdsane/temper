@@ -163,3 +163,12 @@ scenario=a_fire_that_arms_itself_keeps_firing seed=0 commit=f31ef6bdf38cab301895
 `answers_hold_under_heavy_load` again at the commit below, once it also held each order's real log, read by a look that a check let go, and with the driver put back to unfinished as before. It failed on its floor. A later commit puts the driver back.
 
 scenario=answers_hold_under_heavy_load seed=0 commit=3dd5cb99e8857aec5f36995b6318911e8ee43b4f assertion=over 3 seeds under faults callers were answered 146 times over 3 runs, under its floor of 190 a run: Shown { runs: 3, answered: 146, answered_on_a_repeat: 0, attempts_lost: 4777, receipts: 148, repeats_replayed: 4, restores_checked: 196, killed_in_recovery: 302, harm: 3456, harm_in_recovery: 2759, fires: 0, give_ups: 0, ended_with_nothing_asking: 0, chosen_deliveries: 0, real_rows: 187, longest_real_log: 11, stops: 515, lease_ms: 40000, transitions: 77274, elapsed_ms: 7872010 }
+
+## Under the door, on this main
+
+Main's merge changed `crates/temper-scenarios/src/heavy.rs`, so the lines at `f31ef6bd` stop counting. These ran as they stand at the commit below, where no machine has a door and a machine with none moves nothing, on seed 1, through `ws-run`.
+
+scenario=a_fire_that_arms_itself_keeps_firing seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on keeps should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=a_row_reads_back_as_it_was_written seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on kinds should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=a_time_off_the_calendar_is_no_effects_fault seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on dated should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=an_action_takes_only_its_closed_input seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on signed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })

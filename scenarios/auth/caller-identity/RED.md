@@ -78,3 +78,9 @@ scenario=policy_sees_the_kind seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a
 scenario=the_door_holds_under_faults seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
 
 `CallerDoor::subject_in` is the one thing still to build: given a tenant, a person's id and the text of an identity record's `sealed_subject`, the subject it opens to under that person's key, and `None` under anyone else's. It is there unbuilt, answering `None`.
+
+## A verifier the kernel ships, on this main
+
+Main's merge changed `crates/temper-scenarios/src/heavy.rs`, so the line at `f31ef6bd` stops counting. This ran as it stands at the commit below, with `check_no_kernel_name` letting a bundle name the platform for that run, on seed 1, through `ws-run`.
+
+scenario=platform_names_stay_out_of_tenant_reach seed=1 commit=b6e2ab539b6111058739eb9789a33ecfa0caad13 assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())
