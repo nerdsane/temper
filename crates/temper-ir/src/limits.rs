@@ -180,9 +180,7 @@ pub const RECURSION: Limit<Levels> = Limit::new(
 pub const FORM_DEPTH: Limit<Levels> = Limit::new(
     "recursion on a value's one form",
     Levels(256),
-    Reason::Spec(
-        "S-IR-03: every value the step can read has its one form, at two levels for each level of its nesting",
-    ),
+    Reason::Spec("S-IR-03: a value the step can read has its one form, at two levels to each level it nests"),
 );
 
 const _: [(); 1] = [(); if FORM_DEPTH.value().0 == RECURSION.value().0.saturating_mul(2) {
