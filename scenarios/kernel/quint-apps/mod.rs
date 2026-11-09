@@ -11,6 +11,7 @@ mod table_workload;
 mod texts;
 mod watching;
 
+mod a_personal_value_leaves_only_by_a_declared_door;
 mod a_quint_apps_answers_survive_recovery;
 mod a_quint_apps_rules_hold_on_every_commit;
 mod a_quint_counter_runs_under_faults;
@@ -32,6 +33,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_stopped_rule_refuses_every_move",
         run: a_stopped_rule_refuses_every_move::run,
+    },
+    Entry {
+        name: "a_personal_value_leaves_only_by_a_declared_door",
+        run: a_personal_value_leaves_only_by_a_declared_door::run,
     },
     Entry {
         name: "a_quint_app_does_what_its_text_says",
