@@ -1629,12 +1629,9 @@ impl MoveMachine {
                     }
                 }
                 let written = written_records(&moved)?;
-                stored.follow_on_keys = keys;
+                // Taken out on purpose, to see a scenario fail: a commit keeps no keys for its follow-ons.
+                stored.follow_on_keys = Vec::new();
                 stored.holding_move(moved, written, log.next_due());
-                // Taken out on purpose, to see a scenario fail: a fire's follow-ons stay out of its row.
-                if fired.is_some() {
-                    stored.follow_ons = Vec::new();
-                }
             }
         }
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
