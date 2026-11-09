@@ -130,3 +130,7 @@ scenario=a_read_of_no_platform_log_claims_nothing seed=0 commit=401efc9e46664ede
 `StartFailure` read why a store failed from the words of the runtime's message, so a hook's error that held one of those words, a word its app chose among them, read as a store with no room. At the commit below the rotted record's start ends as it must, and a hook's error that says `fully_paid` stands as `StoreCannotWrite`. This ran on a build workspace, through `ws-run`.
 
 scenario=a_stored_file_that_does_not_read_ends_its_start seed=0 commit=67c3ff4ad5fb39de63b4cb15b0d62e1263b4893f assertion=transition 1801: a hook that ended with "fully_paid is due at a time no seam takes" stands as Failed { why: StoreCannotWrite }
+
+The scenario as it now stands holds the rotted record alone, by the simulator's own fault, and makes up no error of its own. So it took a new red: the commit below reads the runtime's type and took out the runtime's saying that a stored file does not read, so the rotted record's start comes to `RecoveryFailed`. The commit after this line puts that back byte for byte.
+
+scenario=a_stored_file_that_does_not_read_ends_its_start seed=0 commit=64cd194a90854ff6f8dfccc806d0496056bee96e assertion=transition 1801: rotted's stored files do not read, and the nodes say [(1, Starting), (3, Failed { why: RecoveryFailed })]
