@@ -75,8 +75,8 @@ fn script(run: &mut Run) -> Result<(), Failure> {
 
     // A day inside the window, all of it is still there, and no page is at any edge.
     time_jumps(run, HISTORY_WINDOW.value().0 - DAY_MS)?;
-    let log = run.log_of(THE_ORDER)?;
     let pages = run.walk(reading, 2)?;
+    let log = run.log_of(THE_ORDER)?;
     run.hold_the_log(reading, &pages, &log, 0)?;
     if let Some(page) = pages.iter().find(|page| page.end_of_window.is_some()) {
         return run.fail(format!("a day inside the window, a page has the edge's mark: {page:?}"));

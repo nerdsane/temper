@@ -8,7 +8,7 @@
 use super::orders_with_history::{ANN, PAST_ANY_LEASE_MS, Reading, Run, open, rename, scripted};
 use crate::Ending;
 use temper_kernel::history::HistoryMove;
-use temper_sim::{Failure, Step};
+use temper_sim::{Failure, NodeView, Step};
 
 const THE_ORDER: &str = "order-1";
 /// Past the 50 events v1 held.
@@ -46,8 +46,18 @@ fn script(run: &mut Run) -> Result<(), Failure> {
     }
 
     // Its holder goes, and the next holds nothing of it in memory.
-    run.sim.apply(Step::Crash(1), &mut run.eyes)?;
-    run.pass(PAST_ANY_LEASE_MS, &[2, 3])?;
+    let world = run.sim.world();
+    let holder = world
+        .nodes()
+        .iter()
+        .find(|node| node.ready(THE_ORDER))
+        .map(NodeView::id);
+    let Some(holder) = holder else {
+        return run.fail("no node holds an order that has just answered");
+    };
+    run.sim.apply(Step::Crash(holder), &mut run.eyes)?;
+    let others: Vec<u64> = run.up().into_iter().filter(|node| *node != holder).collect();
+    run.pass(PAST_ANY_LEASE_MS, &others)?;
     let after = every_move(run)?;
     if after != before {
         return run.fail(format!(
@@ -56,7 +66,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
             before.len()
         ));
     }
-    run.sim.apply(Step::Boot(1), &mut run.eyes)?;
+    run.sim.apply(Step::Boot(holder), &mut run.eyes)?;
     run.settle()?;
     run.moved(THE_ORDER, &rename(THE_ORDER, "after-it-all", "the last title"))?;
     let longer = every_move(run)?;
