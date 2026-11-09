@@ -2435,12 +2435,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             Some(kind) => Ok(kind),
             None => {
                 let said = self.literal_field(index, payload, "verifier")?;
-                if said.span.start == usize::MAX {
-                    return self
-                        .lowering
-                        .refuse_named(index, said.span, Reason::VerifierNotShipped, word);
-                }
-                Ok(VerifierKind::RequestSignature)
+                self.lowering
+                    .refuse_named(index, said.span, Reason::VerifierNotShipped, word)
             }
         }
     }
