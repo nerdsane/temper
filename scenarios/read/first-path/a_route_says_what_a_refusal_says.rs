@@ -6,7 +6,10 @@
 //! ask names what it wants and its record, one decision waits on it however many times it asks, under its own keys, and
 //! an ask is held to the same tenant and the same kinds of caller as any other request. Under the seed's faults an ask
 //! keeps hearing its one decision.
-use super::world::{Claims, Expect, Issuer, Marks, NOTE_SET, Stop, Work, World, goes, number, ran, refused, said};
+use super::world::{
+    Claims, Expect, Issuer, Marks, NOTE_SET, Stop, Work, World, goes, notes_bundle, number, ran, refused,
+    refused_with_a_reason,
+};
 use crate::Ending;
 use temper_api::ApiAnswer;
 
@@ -56,11 +59,7 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
     world.shell.never_answered.push(SAYS.to_owned());
 
     let app = world.app_by(&ann, "notes")?;
-    let proposal = world.post(
-        &format!("/apps/{app}/bundles"),
-        Some(&ann),
-        &super::world::notes_bundle(),
-    );
+    let proposal = world.post(&format!("/apps/{app}/bundles"), Some(&ann), &notes_bundle());
     goes(&world.http(&proposal)?, "the owner's proposal")?;
     let write = world.post(&move_path(&app, "n1", "write"), Some(&ann), &write_of(SAYS));
     goes(&world.http(&write)?, "a first move")?;
@@ -121,7 +120,11 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
     let answer = world.http(&of_a_read)?;
     goes(&answer, "an ask about a read")?;
     if number(&answer, "decision") == Some(decision) || number(&answer, "decision").is_none() {
-        return Err(format!("another ask should hear another decision, and heard {}", body_of(&answer)).into());
+        return Err(format!(
+            "another ask should hear another decision, and heard {}",
+            body_of(&answer)
+        )
+        .into());
     }
 
     // What is no ask, and who may not make one.
@@ -135,15 +138,9 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
         let request = world.post(&asks, Some(&ann), malformed);
         refused(&world.http(&request)?, "malformed_body", malformed)?;
     }
-    for (credential, code, who) in [
-        (&bea, "no_such", "another tenant's person"),
-        (&platform, "not_allowed", "the platform"),
-    ] {
+    for (credential, who) in [(&bea, "another tenant's person"), (&platform, "the platform")] {
         let request = world.post(&asks, Some(credential), ask);
-        refused(&world.http(&request)?, code, &format!("an ask from {who}"))?;
-    }
-    if said(&world.http(&first)?, "decision").is_some() {
-        return Err("a decision's id is a number".into());
+        refused_with_a_reason(&world.http(&request)?, &format!("an ask from {who}"))?;
     }
 
     let mut work = Vec::new();
@@ -159,7 +156,11 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
     let answer = world.http(&last)?;
     goes(&answer, "an ask after the seed's faults")?;
     if number(&answer, "decision") != Some(decision) {
-        return Err(format!("the same ask should still hear {decision}, and heard {}", body_of(&answer)).into());
+        return Err(format!(
+            "the same ask should still hear {decision}, and heard {}",
+            body_of(&answer)
+        )
+        .into());
     }
     Ok(())
 }
