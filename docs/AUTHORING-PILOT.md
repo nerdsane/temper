@@ -1,6 +1,6 @@
 # The authoring pilot (B-15)
 
-Can a fresh agent write a v2 app from a plain description? What follows is what ran, on what, and what did not. The numbers are in `checks/authoring-pilot/ratchet.txt`, and `checks/83-authoring-pilot` prints them beside the gate.
+Can a fresh agent write a v2 app from a plain description? What follows is what ran, on what, and what did not. The numbers are in `checks/authoring-pilot/ratchet.txt`, and `checks/83-authoring-pilot` prints them as `judged elsewhere: ` lines, the one kind of line `temper-v2` shows of a check that passes, so they are in the gate's output. They are in no gate's record, and `temper-v2 status` does not show them.
 
 ## What it found
 
@@ -12,7 +12,7 @@ Can a fresh agent write a v2 app from a plain description? What follows is what 
 | leave | 6, 3 of 3 | 6, 3 of 3 |
 | orders | 13, 1 of 3 (the one that passed took 8) | 2, 3 of 3 |
 
-**With what must always hold in the description, two apps of three did not pass in Quint, in any session, and all but one of those sessions was stopped by admission's budget and not by anything it could write.** The rules get real verdicts from the real explorer, solvers and checker here, and passing means every verdict admits the app and admission stops only at the evolution check, which has not landed.
+**With what must always hold in the description, two apps of three did not pass in Quint, in any of these sessions: five of the six ran out of admission's budget at the rules' step, and the sixth never reached it. Nothing here tested whether some bundle of those apps could pass.** The rules get real verdicts from the real explorer, solvers and checker here, and passing means every verdict admits the app and admission stops only at the evolution check, which has not landed.
 
 | App | Quint: median tries, sessions passed | v1 TOML: median tries, sessions passed |
 |---|---|---|
@@ -49,8 +49,9 @@ v1's sessions lost theirs to TOML its parser refused and, with several entities,
 | What a TOML session is told | v1's `skills/temper-developer/SKILL.md` and `docs/predicates.md`, the specs of its `weather-tracker` reference app, one Cedar policy, and the description |
 | Each try | Quint: the real generator (`checks/authoring-pilot/fill.rs`), then the real `target/debug/temper-admission` with its pinned tools, on a workspace, at `cdc3181c` for the first set and `db2395c9` for the second. TOML: v1's real `temper verify`, with what it said going back word for word |
 | v1 | arni-labs/temper at `79fae031`, its `temper-cli` built for release on the laptop: `ws-run` sends only v2's code to a workspace, so v1's binary runs here, against `~/.local/opt/z3-4.15.4.0` |
-| The apps | Three of my writing, `checks/authoring-pilot/apps/*/description.txt` and `must-hold.txt`, after v1's `oncall` and `ecommerce` reference apps, and a leave request with a message between two records. They are not UniKon's: that corpus is private and stays off the gate's machines, and this check and its plant run there, so SPEC's "three corpus apps" is read here as three in the corpus's shape |
+| The apps | Three of my writing, `checks/authoring-pilot/apps/*/description.txt` and `must-hold.txt`, after v1's `oncall` and `ecommerce` reference apps, and a leave request with a message between two records. They are not UniKon's: that corpus is private and stays off the gate's machines, and this check and its plant run there. SPEC says "three corpus apps", so no corpus app has been measured: that is Sesh's to rule on, and `promises/held.txt` holds the row until he has |
 | A try's count | One reply holding the app is one try. 12 tries, and a session that used them up counts as 13 |
+| What goes to Sesh | A rise of more than 2 tries in an app's Quint median, any fall in the sessions that passed, a rise of more than 2 refusal classes or any fall in the share with no module, each over a run of at least 3 sessions, as `checks/authoring-pilot/ratchet.txt` states. A row with no session passed at the cap, `orders+rules` and `leave+rules`, can't get worse in tries or sessions passed, so only its classes can show it |
 | A share with no module | Moves that call no module, of all moves in the passing bundle. It is 100% everywhere, and it can't yet be less: the gate refuses a bundle naming a module, and `temper verify` refuses a module with no compiled file, which a session with no tools can't make. So this says nothing yet |
 
 Sessions' transcripts stay on the laptop, under `~/.cache/temper-authoring-pilot/`, and are not in this repo.
