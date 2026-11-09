@@ -1431,15 +1431,20 @@ impl Asked<'_> {
         ]))
     }
 
-    fn decide(&self) -> Result<Decided, PlatformRefusal> {
-        let action = self.request.action;
+    /// May this ask at all? Every read and every move of this log passes here first.
+    fn may_go_on(&self) -> Result<(), PlatformRefusal> {
         if self.facts.gone {
             return Err(PlatformRefusal::Gone);
         }
-        if !self.log.takes(action) || !may_ask(action, self.who) {
+        if !self.log.takes(self.request.action) || !may_ask(self.request.action, self.who) {
             return Err(PlatformRefusal::NotAllowed);
         }
-        match action {
+        Ok(())
+    }
+
+    fn decide(&self) -> Result<Decided, PlatformRefusal> {
+        self.may_go_on()?;
+        match self.request.action {
             PlatformAction::RecordPlatformIssuer => self.record_platform_issuer(),
             PlatformAction::ReadPlatformIssuer => self.read_platform_issuer(),
             PlatformAction::JoinNode => self.join_node(),
@@ -1536,7 +1541,10 @@ impl PlatformMachine {
             who: Standing::of(request, &facts),
             epoch: txn.epoch(),
         };
-        match asked.decide() {
+        // Past `may_go_on`, this goes straight to the one read a start asks. `decide`'s match also holds every move, and
+        // a start must not even reach those (S-CLUSTER-02).
+        let found = asked.may_go_on().and_then(|()| asked.read_platform_issuer());
+        match found {
             Err(reason) => Ok(Err(reason)),
             Ok(Decided::Found(fact)) => Ok(Ok(fact)),
             Ok(Decided::Moved { .. }) => Err(MachineError(String::from("a read would move this log"))),
