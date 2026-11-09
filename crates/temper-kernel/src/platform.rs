@@ -40,6 +40,7 @@ use temper_ir::sorted::SortedMap;
 use temper_ir::values::Time;
 pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
+use crate::chain::{HeadNamed, head_named_after, naming_head_at};
 pub use crate::commit::PlatformPosition as LogPosition;
 use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after,
@@ -448,6 +449,15 @@ impl PlatformReply {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        Ok(Self::read_naming_its_head(bytes)?.0)
+    }
+
+    /// Where the log stands that this reply is a receipt of, if it says (S-LOG-07).
+    pub fn head_named(bytes: &[u8]) -> Result<Option<HeadNamed>, MachineError> {
+        Ok(Self::read_naming_its_head(bytes)?.1)
+    }
+
+    fn read_naming_its_head(bytes: &[u8]) -> Result<(Self, Option<HeadNamed>), MachineError> {
         let mut reader = Reader::over(bytes);
         let reply = match reader.byte()? {
             b'a' => Self::Applied {
@@ -470,8 +480,17 @@ impl PlatformReply {
                 .into());
             }
         };
-        reader.finished()?;
-        Ok(reply)
+        let head = head_named_after(&mut reader)?;
+        Ok((reply, head))
+    }
+
+    /// What its caller hears: this reply and, if it is the receipt of a commit, where this log stands there (S-LOG-07).
+    fn naming_its_head(&self, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let mut answer = self.to_bytes()?;
+        if let Self::Applied { position, .. } = self {
+            naming_head_at(*position, &mut answer, txn)?;
+        }
+        Ok(answer)
     }
 }
 
@@ -1801,7 +1820,7 @@ impl ActorMachine for PlatformMachine {
                 read: first.platform_positions.clone(),
                 made: made_by(request.action, first),
             }
-            .to_bytes();
+            .naming_its_head(txn);
         }
         let mut read = facts.read_by_a_decision(log);
         let asked = Asked {
@@ -1844,7 +1863,7 @@ impl ActorMachine for PlatformMachine {
                 }
             }
         };
-        reply.to_bytes()
+        reply.naming_its_head(txn)
     }
 
     /// A platform log arms no timer.

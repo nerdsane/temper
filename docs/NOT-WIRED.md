@@ -147,7 +147,6 @@ Every commit row holds its previous hash, and the action and read routes say the
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
 | `CommitRange`, `links_from_reply`, `chain::verify` | The owner-only read of a range of commits, and what an owner's tool does with it | one owner-only route in `temper-api`, and the tool QA uses | routes-and-webhooks | no |
-| A chain head in a platform log's or a control actor's reply | Their commits are chained as any actor's, and `PlatformReply` and `ControlReply` name no head | the platform and bundle routes | platform-logs-and-apps, deploy-one-node | yes |
 
 ## Read only by checks, and nothing on a path needs them
 
@@ -244,6 +243,7 @@ A registry actor holds each value, a move commits only while holding its claim, 
 | Piece | Now called by | Held by |
 |---|---|---|
 | `verdict_of`, `issue`, `Issued`, `Issued::suggested_fix`, `Basis::today`, `Acceptance`, `solver_input`, `ask_cvc5_counted`, `second_opinion_counted`, `translate`, `Op::word`, `Terms::name_text`, `Terms::depth`, `Terms::monomials`, `temper_io::run_with_input` | `temper-admission`'s `main`, by `verdict_with` and `judge_rules`, on every bundle with a rule. A rejected rule's fix is in the gate's refused line, which `docs/used-as-a-user/wire-door.md` read from the real program | `checks/82-proof-budget`, `checks/44-admission-no-modes` |
+| `HeadNamed`, `PlatformReply::head_named`, `ControlReply::head_named` (a platform log's and a control actor's chain head, S-LOG-07) | `PlatformMachine` and `run_control` say it after each receipt, and `temper-api` puts `chain_head` beside `position` in what a new tenant, a binding, a new app, a deploy, a read of a proposal and a grant answer, which `docs/used-as-a-user/wire-door.md` heard from the real program. A refusal names none | `each_log_names_its_head_on_a_receipt` |
 | `Problem::suggestion`, `LoadRefusal::suggestion` | `temper_check::gate::judge`, for what the first step says of a refused spec, which the program prints and a proposal's route answers | `a_refusal_says_what_to_do_instead` |
 | `table::computed`, `rewrite`, `from_premise` | `checker::table::RULES`, a `const`, which is why MIR shows no call; every run of the small checker reads it | `checks/43-small-checker` |
 | `HandlerTxn::send`, `name_under` | `MoveMachine`'s delivery, for a message and for its answer | `messages_land_in_their_senders_log_order`, `refusal_behind_a_success_is_journaled` |
