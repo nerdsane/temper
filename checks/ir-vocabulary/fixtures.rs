@@ -5499,10 +5499,16 @@ fn statements_as_written() -> Vec<Statement> {
     };
     let staff = || Who::Group(GroupRef(name("staff")));
     let manager = || Who::Role(RoleRef(name("manager")));
-    let owner_only = binary(
-        BinaryOp::Equal,
-        Expr::Unary(UnaryOp::PersonOf, Box::new(Expr::Context(Context::Principal))),
-        this_field("Order", "owner"),
+    let owner_only = || {
+        binary(
+            BinaryOp::Equal,
+            Expr::Unary(UnaryOp::PersonOf, Box::new(Expr::Context(Context::Principal))),
+            this_field("Order", "owner"),
+        )
+    };
+    let helper_of_the_owner = Expr::Many(
+        ManyOp::And,
+        vec![Expr::AgentKindIs(name("helper")), owner_only()],
     );
     vec![
         statement(Decision::Permit, Who::Caller(CallerKind::Person), moves("Order", &["OpenOrder"]), None),
@@ -5510,7 +5516,28 @@ fn statements_as_written() -> Vec<Statement> {
             Decision::Permit,
             Who::Caller(CallerKind::AgentForPerson),
             moves("Order", &["pay"]),
-            Some(owner_only),
+            Some(owner_only()),
+        ),
+        statement(
+            Decision::Permit,
+            Who::Caller(CallerKind::AgentForPerson),
+            moves("Order", &["close"]),
+            Some(helper_of_the_owner),
+        ),
+        statement(
+            Decision::Forbid,
+            Who::AgentOfKind(name("service")),
+            moves("Order", &["close"]),
+            None,
+        ),
+        statement(
+            Decision::Permit,
+            Who::AgentOfKind(name("helper")),
+            What::Reads {
+                record: RecordRef(name("Order")),
+                fields: ReadFields::Only(vec![name("total")]),
+            },
+            None,
         ),
         statement(
             Decision::Permit,
