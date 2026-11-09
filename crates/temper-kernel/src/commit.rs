@@ -86,6 +86,7 @@ use crate::effects::{
     WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text, effect_step_key,
     put_effects, read_effects,
 };
+use crate::facts::Fact;
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
     Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_position, put_schema_version, put_text,
@@ -93,7 +94,7 @@ use crate::log::{
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
-use crate::platform::PlatformMachine;
+use crate::platform::{PlatformMachine, written};
 use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyDoor, PolicyRequest};
 use crate::read::{AuthorizedRead, GuardRead, Minted, ReadAt, StoredRecord, UnderPolicy, decided_read, guard_may_read};
 use crate::read_models::{store_rows_of, tail_from};
@@ -3026,41 +3027,22 @@ pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, Mach
     rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
 }
 
-/// One move of an app's control actor, by the one line every commit is appended by. It writes nothing of the app's
-/// records, and runs under what the pointer named before it.
-pub(crate) fn append_control_move(
+/// One move of a log the kernel runs, by the one line every commit is appended by: a platform log's (S-LOG-11), which
+/// runs under no bundle and no control actor so its commits name neither, or a control actor's, under what its pointer
+/// names. All it holds is these facts, each of whose parts has been through its type (S-DOOR-09).
+pub(crate) fn append_fact_move(
     request: &MoveRequest,
     cause: Cause,
     serving: &Serving,
     position: u64,
     commit_time: Time,
-    written: Vec<WrittenRecord>,
+    facts: &[Fact],
     txn: &mut impl Txn,
 ) -> Result<(), MachineError> {
     let cause = CommitCause::Move(cause);
     let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
-    stored.written = written;
+    stored.written = facts.iter().map(written).collect::<Result<Vec<_>, InputError>>()?;
     MoveMachine::append_commit(serving, request, cause, position, stored, txn)?;
-    Ok(())
-}
-
-/// One move of a platform log (S-LOG-11), a caller's request, by the one line every commit is appended by. A
-/// platform log runs under no bundle and no control actor, so its commits name neither.
-pub(crate) fn append_platform_move(
-    request: &MoveRequest,
-    position: u64,
-    commit_time: Time,
-    written: Vec<WrittenRecord>,
-    txn: &mut impl Txn,
-) -> Result<(), MachineError> {
-    let serving = Serving {
-        bundle: String::new(),
-        control_position: 0,
-    };
-    let cause = CommitCause::Move(Cause::Request);
-    let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
-    stored.written = written;
-    MoveMachine::append_commit(&serving, request, cause, position, stored, txn)?;
     Ok(())
 }
 

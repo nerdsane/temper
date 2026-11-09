@@ -192,6 +192,7 @@ pub fn of_control(reason: &ControlRefusal) -> ApiAnswer {
         ControlRefusal::NotAdmitted => refused(Status::Refused, "not_admitted"),
         ControlRefusal::NotCompiled => refused(Status::Refused, "not_compiled"),
         ControlRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
+        ControlRefusal::NotABundle => refused(Status::Refused, "not_a_bundle"),
         ControlRefusal::CouldNotRun { .. } => unavailable(),
     }
 }
