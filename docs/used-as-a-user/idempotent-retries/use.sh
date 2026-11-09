@@ -350,7 +350,22 @@ KEY=k-put-1 ask put1-body-life2 ann POST "$(jar a)/App.put" '{"coins":6}'
 KEY=k-put-1 ask put1-person-life2 cara POST "$(jar a)/App.put" '{"coins":5}'
 KEY=k-race ask race-life2 ann POST "$(jar c)/App.put" '{"coins":1}'
 coins a 9b; coins b 9; coins c 9; coins d 9
+
+echo "==== 10. the platform's log again, each case alone: another body, then another person, under one key ===="
+KEY=k-z ask z1 ann POST /apps '{"readable_name":"z one"}'
+KEY=k-z ask z2 ann POST /apps '{"readable_name":"z two"}'
+KEY=k-z ask z1-again ann POST /apps '{"readable_name":"z one"}'
+KEY=k-w ask w1 ann POST /apps '{"readable_name":"w one"}'
+KEY=k-w ask w1-cara cara POST /apps '{"readable_name":"w one"}'
+KEY=k-w ask w1-again ann POST /apps '{"readable_name":"w one"}'
+KEY=k-w ask w1-cara-again cara POST /apps '{"readable_name":"w one"}'
 echo "\$ kill -9 $last_pid"; kill -9 "$last_pid"; wait "$last_pid" 2>/dev/null
+
+echo "==== 11. tools/first-run/run.sh itself, in a bucket of its own, for what its grants answer ===="
+s3 -X PUT "$endpoint/first-run" >/dev/null
+FIRST_RUN_PORT=$((port + 1)) PATH=$tools tools/first-run/run.sh "$base/first-run" "$endpoint" first-run "$base/secrets/keys" >"$base/out/first-run" 2>&1
+echo "run.sh exit $?"
+grep -A1 'grants\|App.close  # as cara\|fifth.*# as cara' "$base/out/first-run" | cut -c1-200
 
 echo "---- each life's log, counted"
 for f in "$base"/out/node-*.log; do echo "== ${f##*/}"; sed 's/t[0-9a-f]\{32\}-a[0-9a-f]\{32\}-/t…-a…-/g; s/[0-9a-f]\{64\}/<hash>/g' "$f" | sed 's/[0-9]\+/N/g' | sort | uniq -c | sort -rn | head -30; done
