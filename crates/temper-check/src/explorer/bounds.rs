@@ -13,7 +13,7 @@ use temper_step::explore::{
     AppFacts, InputKind, InputValue, InputValues, Instance, RecordSlots, Renaming, RuleFacts, RuleKind,
 };
 use temper_step::value_side::{are_equal, copy_of};
-/*@ use temper_step::explore::slots_are; @*/
+/*@ use temper_step::explore::{are_a_renaming, are_their_own, slots_are}; @*/
 /*@ use temper_step::value_side::{comparing_is_being_one, copies_are_the_term, terms_behave}; @*/
 /*@ use vstd::prelude::*; @*/
 
@@ -1237,54 +1237,311 @@ pub struct Renamings {
 
 /*@ } @*/
 
+/*@ verus! { @*/
+
+/*@
+/// These are orders of this many slots from this one on: each holds as many, and only those.
+pub open spec fn are_orders_of(orders: Seq<Vec<usize>>, first: int, count: int) -> bool {
+    forall|at: int| 0 <= at < orders.len() ==> {
+        &&& (#[trigger] orders[at])@.len() == count
+        &&& forall|place: int| 0 <= place < count ==> first <= #[trigger] orders[at]@[place] < first + count
+    }
+}
+@*/
+
 /// Every order of one type's slots, with their own order first.
-fn orders_of(records: &RecordSlots) -> Vec<Vec<usize>> {
-    let mut orders: Vec<Vec<usize>> = alloc::vec![Vec::new()];
-    for slot in records.first_slot..records.first_slot.saturating_add(records.count) {
-        let mut longer = Vec::new();
-        for order in &orders {
-            for place in (0..=order.len()).rev() {
-                let mut next = order.clone();
-                next.insert(place, slot);
+fn orders_of(records: &RecordSlots) -> Vec<Vec<usize>> /*@ named orders @*/
+/*@
+    ensures
+        records.first_slot + records.count <= usize::MAX ==> are_orders_of(orders@, records.first_slot as int, records.count as int),
+@*/
+{
+    let mut orders: Vec<Vec<usize>> = Vec::new();
+    orders.insert(0, Vec::new());
+    /*@ let ghost first = records.first_slot as int; @*/
+    let mut slot = records.first_slot;
+    let past = records.first_slot.saturating_add(records.count);
+    while slot < past
+    /*@
+        invariant
+            first <= slot,
+            first == records.first_slot,
+            past == if first + records.count > usize::MAX { usize::MAX as int } else { first + records.count },
+            slot == first || slot <= past,
+            are_orders_of(orders@, first, slot - first),
+        decreases past - slot,
+    @*/
+    {
+        let mut longer: Vec<Vec<usize>> = Vec::new();
+        for order in /*@ it: @*/ orders.iter()
+        /*@
+            invariant
+                first <= slot < past,
+                are_orders_of(longer@, first, slot + 1 - first),
+                are_orders_of(orders@, first, slot - first),
+        @*/
+        {
+            /*@ proof { assert(orders@[it.index@ as int] == *order); } @*/
+            let mut left = order.len();
+            let mut more = true;
+            while more
+            /*@
+                invariant
+                    left <= order@.len(),
+                    order@.len() == slot - first,
+                    forall|place: int| 0 <= place < slot - first ==> first <= #[trigger] order@[place] < first + (slot - first),
+                    first <= slot < past,
+                    are_orders_of(longer@, first, slot + 1 - first),
+                decreases left, if more { 1int } else { 0int },
+            @*/
+            {
+                /*@ let ghost held = longer@; @*/
+                let next = with_slot_at(order.as_slice(), left, slot);
+                /*@ let ghost made = next@; @*/
                 longer.push(next);
+                /*@
+                proof {
+                    assert forall|at: int| 0 <= at < longer@.len() implies {
+                        &&& (#[trigger] longer@[at])@.len() == slot + 1 - first
+                        &&& forall|place: int| 0 <= place < slot + 1 - first ==> first <= #[trigger] longer@[at]@[place] < first + (slot + 1 - first)
+                    } by {
+                        if at < held.len() {
+                            assert(longer@[at] == held[at]);
+                        } else {
+                            assert(longer@[at]@ == made);
+                            order@.insert_ensures(left as int, slot);
+                            assert forall|place: int| 0 <= place < slot + 1 - first implies first <= #[trigger] made[place] < first + (slot + 1 - first) by {
+                                if place > left {
+                                    assert(made[place] == order@[place - 1]);
+                                } else if place < left {
+                                    assert(made[place] == order@[place]);
+                                }
+                            }
+                        }
+                    }
+                }
+                @*/
+                if left == 0 {
+                    more = false;
+                } else {
+                    left = left.saturating_sub(1);
+                }
             }
         }
         orders = longer;
+        slot = slot.saturating_add(1);
     }
     orders
 }
 
-/// Every renaming of records within their types, as far as `RENAMINGS_PER_STATE` allows. Renaming fewer
-/// types is as sound as renaming them all and only costs states, so the types past it stay as they are.
-pub fn renamings<V>(instance: &Instance<V>) -> Renamings {
-    let most = usize::try_from(RENAMINGS_PER_STATE.value().0).unwrap_or(usize::MAX);
-    let mut forwards: Vec<Vec<usize>> = alloc::vec![(0..instance.slot_count()).collect()];
-    let mut not_renamed = Vec::new();
-    for records in &instance.records {
-        let orderings = (1..=records.count).try_fold(1_usize, |total, n| total.checked_mul(n));
-        let fits = orderings
-            .and_then(|orderings| orderings.checked_mul(forwards.len()))
-            .is_some_and(|product| product <= most);
-        if !fits {
-            not_renamed.push(records.record_type);
-            continue;
+/// This order with this slot put in at this place.
+fn with_slot_at(order: &[usize], at: usize, slot: usize) -> Vec<usize> /*@ named made @*/
+/*@
+    requires
+        at <= order@.len(),
+    ensures
+        made@ == order@.insert(at as int, slot),
+@*/
+{
+    let mut made: Vec<usize> = Vec::new();
+    let mut place: usize = 0;
+    while place < order.len()
+    /*@
+        invariant
+            place <= order@.len(),
+            at <= order@.len(),
+            made@ =~= order@.take(place as int),
+        decreases order@.len() - place,
+    @*/
+    {
+        if let Some(item) = order.get(place) {
+            made.push(*item);
+            /*@ proof { assert(order@.take(place + 1) =~= order@.take(place as int).push(*item)); assert(order@[place as int] == *item); } @*/
         }
-        let orders = orders_of(records);
-        let mut grown = Vec::new();
-        for forward in &forwards {
-            for order in &orders {
-                let mut next = forward.clone();
-                let places = next.iter_mut().skip(records.first_slot);
-                for (place, target) in places.zip(order) {
-                    *place = *target;
+        place = place.saturating_add(1);
+    }
+    /*@ proof { assert(order@.take(order@.len() as int) =~= order@); } @*/
+    made.insert(at, slot);
+    made
+}
+
+/// This goes as `forward` does, but for one type's slots, which go as `order` says.
+fn with_order(forward: &[usize], first: usize, order: &[usize]) -> Vec<usize> /*@ named made @*/
+/*@
+    requires
+        first + order@.len() <= forward@.len(),
+    ensures
+        made@.len() == forward@.len(),
+        forall|slot: int| 0 <= slot < forward@.len() ==> #[trigger] made@[slot] == if first <= slot < first + order@.len() { order@[slot - first] } else { forward@[slot] },
+@*/
+{
+    let mut made: Vec<usize> = Vec::new();
+    let mut slot: usize = 0;
+    let length = forward.len();
+    let past = first.saturating_add(order.len());
+    /*@ proof { assert(length as int == forward@.len()); assert(past == first + order@.len()); } @*/
+    while slot < length
+    /*@
+        invariant
+            slot <= forward@.len(),
+            first + order@.len() <= forward@.len(),
+            past == first + order@.len(),
+            length == forward@.len(),
+            made@.len() == slot,
+            forall|at: int| 0 <= at < slot ==> #[trigger] made@[at] == if first <= at < first + order@.len() { order@[at - first] } else { forward@[at] },
+        decreases forward@.len() - slot,
+    @*/
+    {
+        /*@ let ghost held = made@; @*/
+        let from_order = if first <= slot && slot < past {
+            order.get(slot.saturating_sub(first))
+        } else {
+            forward.get(slot)
+        };
+        made.push(match from_order {
+            Some(target) => *target,
+            None => slot,
+        });
+        /*@
+        proof {
+            assert forall|at: int| 0 <= at < slot + 1 implies #[trigger] made@[at] == if first <= at < first + order@.len() { order@[at - first] } else { forward@[at] } by {
+                if at < slot {
+                    assert(made@[at] == held[at]);
                 }
-                grown.push(next);
             }
         }
-        forwards = grown;
+        @*/
+        slot = slot.saturating_add(1);
     }
-    Renamings {
-        all: forwards.into_iter().filter_map(Renaming::sending).collect(),
-        not_renamed,
+    made
+}
+
+/// The slots of an instance, each where it is.
+fn own_slots(count: usize) -> Vec<usize> /*@ named slots @*/
+/*@
+    ensures
+        slots@.len() == count,
+        are_their_own(slots@),
+@*/
+{
+    let mut slots: Vec<usize> = Vec::new();
+    let mut slot: usize = 0;
+    while slot < count
+    /*@
+        invariant
+            slot <= count,
+            slots@.len() == slot,
+            are_their_own(slots@),
+        decreases count - slot,
+    @*/
+    {
+        /*@ let ghost held = slots@; @*/
+        slots.push(slot);
+        /*@
+        proof {
+            assert forall|at: int| 0 <= at < slot + 1 implies #[trigger] slots@[at] == at by {
+                if at < slot {
+                    assert(slots@[at] == held[at]);
+                }
+            }
+        }
+        @*/
+        slot = slot.saturating_add(1);
     }
+    slots
+}
+
+/// A copy of these numbers, which are their own copies.
+fn numbers_again(numbers: &[usize]) -> Vec<usize> /*@ named made @*/
+/*@ ensures made@ == numbers@, @*/
+{
+    let mut made: Vec<usize> = Vec::new();
+    for number in /*@ it: @*/ numbers.iter()
+    /*@ invariant made@ =~= numbers@.take(it.index@ as int), @*/
+    {
+        /*@ proof { assert(numbers@[it.index@ as int] == *number); assert(numbers@.take(it.index@ + 1) =~= numbers@.take(it.index@ as int).push(*number)); } @*/
+        made.push(*number);
+    }
+    /*@ proof { assert(numbers@.take(numbers@.len() as int) =~= numbers@); } @*/
+    made
+}
+
+/// How many orders this many records have, times how many renamings there are so far, if that fits under this most.
+fn fits_with(count: usize, so_far: usize, most: usize) -> bool {
+    let mut total = so_far;
+    let mut n: usize = 1;
+    while n <= count
+    /*@ decreases count - n, @*/
+    {
+        total = match total.checked_mul(n) {
+            Some(more) if more <= most => more,
+            _ => return false,
+        };
+        if n == count {
+            return true;
+        }
+        n = n.saturating_add(1);
+    }
+    total <= most
+}
+
+/// Every renaming of records within their types, as far as this most allows. Renaming fewer types is as sound as
+/// renaming them all and only costs states, so the types past it stay as they are.
+fn renamings_up_to<V>(instance: &Instance<V>, most: usize) -> Renamings /*@ named made @*/
+/*@
+    ensures
+        forall|at: int| 0 <= at < made.all@.len() ==> are_a_renaming(#[trigger] made.all@[at].sends()),
+@*/
+{
+    let mut forwards: Vec<Vec<usize>> = Vec::new();
+    forwards.insert(0, own_slots(instance.slot_count()));
+    let mut not_renamed: Vec<usize> = Vec::new();
+    for records in /*@ it: @*/ instance.records.iter() {
+        if !fits_with(records.count, forwards.len(), most)
+            || records.first_slot.saturating_add(records.count) > instance.slot_count()
+        {
+            not_renamed.push(records.record_type);
+        } else {
+            let orders = orders_of(records);
+            let mut grown: Vec<Vec<usize>> = Vec::new();
+            for forward in /*@ one: @*/ forwards.iter() {
+                for order in /*@ two: @*/ orders.iter() {
+                    let room = forward.len().saturating_sub(order.len());
+                    if records.first_slot <= room && order.len() <= forward.len() {
+                        grown.push(with_order(forward.as_slice(), records.first_slot, order.as_slice()));
+                    }
+                }
+            }
+            forwards = grown;
+        }
+    }
+    let mut all: Vec<Renaming> = Vec::new();
+    for forward in /*@ it: @*/ forwards.iter()
+    /*@ invariant forall|at: int| 0 <= at < all@.len() ==> are_a_renaming(#[trigger] all@[at].sends()), @*/
+    {
+        if let Some(renaming) = Renaming::sending(numbers_again(forward.as_slice())) {
+            /*@ let ghost held = all@; @*/
+            all.push(renaming);
+            /*@
+            proof {
+                assert forall|at: int| 0 <= at < all@.len() implies are_a_renaming(#[trigger] all@[at].sends()) by {
+                    if at < held.len() {
+                        assert(all@[at] == held[at]);
+                    }
+                }
+            }
+            @*/
+        }
+    }
+    Renamings { all, not_renamed }
+}
+
+/*@ } @*/
+
+/// Every renaming of records within their types, as far as `RENAMINGS_PER_STATE` allows.
+pub fn renamings<V>(instance: &Instance<V>) -> Renamings {
+    renamings_up_to(
+        instance,
+        usize::try_from(RENAMINGS_PER_STATE.value().0).unwrap_or(usize::MAX),
+    )
 }
