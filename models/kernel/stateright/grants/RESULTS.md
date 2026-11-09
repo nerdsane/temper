@@ -42,7 +42,7 @@ Each is the shortest run, one thread, at the size named. The README says what ea
 
 ## Walked against the code
 
-`models/grants-tie` walks this model's own source against the control actor and two nodes' `FollowedGrants` on `main`, in `checks/79-models-of-the-rest`. Run on a workspace at commit `baffc67c5`, 9 November 2026, in 46 s of wall clock on a shared machine:
+`models/grants-tie` walks this model's own source against the control actor and two nodes' `FollowedGrants` on `main`, in `checks/79-models-of-the-rest`. Run on a workspace at commit `baffc67c5`, 9 November 2026, in 46 s of wall clock on a shared machine, and again at `6a032f126`, once main's control actor answered on its node's rows, in 56 s, with the same line:
 
 ```
 grants-tie: walks at [("default", 3000), ("long", 3000), ("lost-tail", 400), ("adoption", 400)], 82627 steps, 22600 rows landed, 8858 refusals, 4673 changes of owners, 6484 roles given, 85 last owners kept, 192 platform records refused, 311 refusals of a role called owner, 304 tails lost, 269 older answers heard, 10992 answers decided under, the model and the machine at one on each, and with each of the 6 rules taken out of the model a walk finds the machine keeping it

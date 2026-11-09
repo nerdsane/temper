@@ -19,7 +19,7 @@ From the model: once its walks agree, it takes each rule its row in `walks.txt` 
 | `a_role_is_given_only_by_who_may_give_it` | `default` seed 1: the member gives the second person the role, `NotAnOwner` |
 | `a_node_keeps_the_newest_it_heard` | `lost-tail` seed 1: the node hears an older answer last, and is at 1 in the model and 2 on the machine |
 
-From the code: on scratch commits, never pushed, each guard taken out in turn of `control.rs` or `grants.rs` as they stand at `a7025d692`, and the walk run on a workspace. Each exited 1 with this line:
+From the code: on scratch commits, never pushed, each guard taken out in turn of `control.rs` or `grants.rs` as they stood at `a7025d692`, and the walk run on a workspace. Those guards are the same since, through the deploy board's merge. Each exited 1 with this line:
 
 | Guard taken out | What the walk printed |
 |---|---|
