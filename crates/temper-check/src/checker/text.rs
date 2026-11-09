@@ -407,6 +407,10 @@ fn past_whitespace(bytes: &[u8], at: usize) -> Option<usize> /*@ named past @*/
             None => whitespace_width(bytes@, at as int) == 0,
         },
 @*/ {
+    // Nearly every byte is ASCII and no space, and such a byte says all there is to say.
+    if matches!(bytes.get(at), Some(b'!'..=b'\x7F')) {
+        return None;
+    }
     let second = at.saturating_add(1);
     let third = second.saturating_add(1);
     match (bytes.get(at), bytes.get(second), bytes.get(third)) {
@@ -496,7 +500,10 @@ fn end_of_word(bytes: &[u8], from: usize) -> usize /*@ named end @*/
         decreases bytes@.len() - at,
     @*/
     {
-        if past_whitespace(bytes, at).is_some() || matches!(bytes.get(at), Some(b'(' | b')' | b';' | b'"')) {
+        // Nearly every byte of a word is ASCII that ends no word, and such a byte says all there is to say.
+        if !matches!(bytes.get(at), Some(b'!' | b'#'..=b'\'' | b'*'..=b':' | b'<'..=b'\x7F'))
+            && (past_whitespace(bytes, at).is_some() || matches!(bytes.get(at), Some(b'(' | b')' | b';' | b'"')))
+        {
             return at;
         }
         at = at.saturating_add(1);
@@ -4531,7 +4538,7 @@ impl Reading<'_> {
                             return Err(Why::Unsupported);
                         }
                         self.refuse_hidden_head(head, scope.as_slice())?;
-                        let mut args: Vec<TermId> = Vec::new();
+                        let mut args: Vec<TermId> = Vec::with_capacity(items.len());
                         let mut at: usize = 1;
                         while at < items.len()
                         /*@
