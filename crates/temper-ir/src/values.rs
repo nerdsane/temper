@@ -297,10 +297,8 @@ fn last_child_part(text: &[u8]) -> Option<usize> {
     //@ decreases at,
     {
         at = at.saturating_sub(1);
-        if let Some(byte) = text.get(at) {
-            if *byte == b'.' {
-                return Some(at);
-            }
+        if matches!(text.get(at), Some(b'.')) {
+            return Some(at);
         }
     }
     None
@@ -588,12 +586,15 @@ impl PartialEq<str> for Name {
     }
 }
 
+/// What stands between a parent's id and a child's own part.
+const CHILD_PART: char = '.';
+
 impl OpaqueId {
     /// A child's id: its parent's, then its own part, as a request names it (S-COMMIT-04). This and the next are the
     /// wire's one form of a child's id, and the only reading of an id.
     pub fn of_child(parent: &Self, own: &str) -> Self {
         let mut text = String::from(parent.0.as_str());
-        text.push('.');
+        text.push(CHILD_PART);
         text.push_str(own);
         Self::new(text)
     }
