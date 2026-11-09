@@ -309,6 +309,9 @@ pub struct ExecTuning {
     pub scanner: bool,
     #[serde(default)]
     pub wake_limit: Option<usize>,
+    /// What the actor machine's seam asks of a node is on.
+    #[serde(default)]
+    pub seam: bool,
 }
 impl Default for ExecTuning {
     fn default() -> Self {
@@ -325,6 +328,7 @@ impl Default for ExecTuning {
             log_limit_frames: c.log_limit_frames,
             scanner: false,
             wake_limit: None,
+            seam: false,
         }
     }
 }
@@ -349,6 +353,7 @@ impl ExecTuning {
                 entry_retry_ms: timing.retry_ms,
                 ..temperd_timers::Config::default()
             },
+            seam: self.seam,
             ..ExecConfig::default()
         }
     }
@@ -550,6 +555,10 @@ impl<A> Exec<A> {
             // A cancelled future on a blocked thread can only end when its thread returns.
             && !self.tasks.values().any(|t| t.actor == actor && !t.cancelled)
             && !self.parked.values().any(|(a, _)| a == actor)
+    }
+    /// The disk work not yet finished.
+    pub(super) fn job_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.jobs.keys().copied()
     }
     /// The message behind a ticket, or none for a run with no caller.
     /// Some run here has taken an entry and not committed.
@@ -1526,6 +1535,10 @@ impl<A: Actor> Cluster<A> {
                     let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
                     h.exec.taken.insert(work, key);
                 }
+                // Messaging carries this, and whoever watches a run reads the others.
+                Output::PointerWanted { .. }
+                | Output::StartHook { .. }
+                | Output::Confirmed { .. } => {}
             }
         }
         Ok(())

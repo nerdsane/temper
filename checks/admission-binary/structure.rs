@@ -613,14 +613,22 @@ fn linter_findings(root: &Path, built: &Path) -> Result<Vec<String>> {
     let entries = toml::entries(&settings).map_err(|e| format!("the linter's toolchain: {e}"))?;
     let channel = entries.into_iter().find(|(key, _)| key == "toolchain.channel");
     let (_, channel) = channel.ok_or("the linter's toolchain names no channel")?;
+    // The linter's own compiler by its path, whatever `rustc` and `RUSTC` name here: `checks/61-no-unrun-code` runs
+    // this with a compiler of its own in both, which has no compiler libraries for the linter to link.
+    let rustc = succeed(
+        Command::new("rustup").args(["which", "rustc"]).current_dir(&dir),
+        "the linter's toolchain",
+    )?;
+    let rustc = PathBuf::from(String::from_utf8_lossy(&rustc.stdout).trim());
     let sysroot = succeed(
-        Command::new("rustc").args(["--print", "sysroot"]).current_dir(&dir),
+        Command::new(&rustc).args(["--print", "sysroot"]).current_dir(&dir),
         "the linter's toolchain",
     )?;
     let sysroot = String::from_utf8_lossy(&sysroot.stdout).trim().to_string();
     succeed(
         Command::new("cargo")
             .args(["build", "-q", "--locked", "--bin", DRIVER])
+            .env("RUSTC", &rustc)
             .env("CARGO_TARGET_DIR", built.join("driver"))
             .current_dir(&dir),
         "the linter's build",
@@ -630,6 +638,7 @@ fn linter_findings(root: &Path, built: &Path) -> Result<Vec<String>> {
         .args(["check", "--quiet", "--locked", "--all-targets", "--all-features"])
         .args(["--message-format=json", "--config", FORCED, "-p", ADMISSION])
         .env("RUSTUP_TOOLCHAIN", &channel)
+        .env("RUSTC", &rustc)
         .env("RUSTC_WORKSPACE_WRAPPER", built.join("driver/debug").join(DRIVER))
         .env("LD_LIBRARY_PATH", library_path)
         .env("CARGO_TARGET_DIR", built.join("lint"))

@@ -416,6 +416,7 @@ fn principal_of(who: &Principal, groups: &[&str], roles: &[&str]) -> RequestPrin
     RequestPrincipal {
         kind: who.kind(),
         id: who.id().clone(),
+        agent_kind: who.agent_kind().cloned(),
         groups: groups.iter().map(|group| name(group)).collect(),
         roles: roles.iter().map(|role| name(role)).collect(),
         owner: false,
@@ -532,6 +533,42 @@ fn reads_decide(broken: &mut Vec<String>) {
     let tight = CedarDoor::new(&app(), Count(1));
     if !matches!(readable_by(&tight, &alice, &authority), ReadAnswer::EngineError { .. }) {
         broken.push("a read past its budget was decided".to_owned());
+    }
+}
+
+/// A read statement says what it says of a move by an agent's kind (S-AUTH-08): a permit naming a kind gives its fields
+/// to an agent of that kind and to no other, and a forbid naming one withholds them from that kind, from an agent of no
+/// known kind, which could be it, and from no one who is no agent.
+fn reads_by_an_agents_kind(broken: &mut Vec<String>) {
+    let mut by_kind = app();
+    by_kind.policy.statements = vec![
+        reads(Decision::Permit, Who::AgentOfKind(name("helper")), NOTE, only(&[TITLE]), None),
+        reads(Decision::Permit, Who::Caller(CallerKind::AgentForPerson), NOTE, only(&[SECRET]), None),
+        reads(Decision::Permit, person_kind(), NOTE, only(&[SECRET]), None),
+        reads(Decision::Forbid, Who::AgentOfKind(name("platform_token")), NOTE, only(&[SECRET]), None),
+    ];
+    let door = CedarDoor::new(&by_kind, POLICY_WORK.value());
+    let authority = Authority::default();
+    let agent = |kind: Option<&str>| Principal::verified_agent(id("an-agent"), id("alice"), kind.map(name));
+    let list: [(&str, Principal, &[&str]); 5] = [
+        ("the kind a permit names", agent(Some("helper")), &[TITLE, SECRET]),
+        ("another kind", agent(Some("reviewer")), &[SECRET]),
+        ("the kind a forbid names", agent(Some("platform_token")), &[]),
+        ("an agent of no known kind", agent(None), &[]),
+        ("a person", person("alice"), &[SECRET]),
+    ];
+    for (said, who, must) in list {
+        match readable_by(&door, &who, &authority) {
+            ReadAnswer::Fields(fields) => {
+                let fields: BTreeSet<Name> = fields.into_iter().collect();
+                if fields != field_set(must) {
+                    broken.push(format!("reading by an agent's kind, {said}: it gave {fields:?}"));
+                }
+            }
+            other @ ReadAnswer::EngineError { .. } => {
+                broken.push(format!("reading by an agent's kind, {said}: it answered {other:?}"));
+            }
+        }
     }
 }
 
@@ -772,6 +809,7 @@ fn main() -> ExitCode {
     the_library(&mut broken);
     moves_decide(&mut broken);
     reads_decide(&mut broken);
+    reads_by_an_agents_kind(&mut broken);
     parts_decide(&mut broken);
     conditions(&mut broken);
     if broken.is_empty() {

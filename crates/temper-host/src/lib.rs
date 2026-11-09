@@ -2,6 +2,7 @@
 //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
 #![forbid(unsafe_code)]
 
+pub mod node;
 pub mod pointers;
 pub mod scope;
 
@@ -55,7 +56,10 @@ impl Txn for HandlerTxn<'_> {
         self.ctx.delete(key).map_err(MachineError)
     }
     fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
-        self.ctx.list_page(prefix, start, most).map_err(MachineError)
+        self.ctx
+            .list_page(prefix, start, most)
+            .map(|page| page.rows)
+            .map_err(MachineError)
     }
     /// A name a machine writes is bare, and the handle says what it sits under.
     fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {

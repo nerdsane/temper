@@ -24,14 +24,33 @@ pub struct Context<'a> {
 
 /*@ } @*/
 
-/// The conclusion of a computed rule on these premises and arguments.
-pub fn apply_computed(
+/*@ verus! { @*/
+
+/// The conclusion of a computed rule whose proof stands, as Lean's `Rule.conclude` gives it.
+pub fn apply_proved(
     terms: &mut Terms,
     rule: Computed,
     premises: &[TermId],
     args: &[Arg],
     context: &Context<'_>,
-) -> Result<TermId, Why> {
+) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        may_run(*old(terms), premises@, args@),
+        old(terms).all_held(context.open_assumptions@),
+        vstd::std_specs::btree::key_obeys_cmp_spec::<alloc::string::String>(),
+        forall|hash: alloc::string::String| #[trigger] context.lemmas@.contains_key(hash) ==> old(terms).all_held(context.lemmas@[hash]@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::computed_conclude(
+            rule,
+            old(terms).sig(),
+            old(terms).tms(context.open_assumptions@),
+            context.lemmas@.map_values(|facts: Vec<TermId>| old(terms).tms(facts@)),
+            old(terms).tms(premises@),
+            args@,
+            arg_trees(*old(terms), args@),
+        )),
+@*/ {
     match rule {
         Computed::Resolution => resolution(terms, premises, args),
         Computed::ChainMResolution => chain_m_resolution(terms, premises, args),
@@ -78,6 +97,8 @@ pub fn apply_computed(
         Computed::Lemma => lemma(terms, args, context),
     }
 }
+
+/*@ } @*/
 
 // ---- clauses ----
 
@@ -1594,15 +1615,6 @@ proof fn lemma_pairs_from_empty(xs: Seq<Tm>)
     assert(xs.skip(0) =~= xs);
     assert(Seq::<Tm>::empty() + lean::differing_pairs(xs) =~= lean::differing_pairs(xs));
 }
-
-/// What a `cong` step promises: `congUnderQuantifier` if its term is a quantifier, and else what its row says.
-pub open spec fn lean_cong(opens: Seq<Tm>, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
-    if args.len() == 1 && args[0] is Quant {
-        lean::cong_under_quantifier(opens, args[0]->Quant_0, args[0]->Quant_1, *args[0]->Quant_2, ps)
-    } else {
-        lean::cong(ps, args)
-    }
-}
 @*/
 
 fn cong(terms: &mut Terms, premises: &[TermId], args: &[Arg], context: &Context<'_>) -> Result<TermId, Why> /*@ named made @*/
@@ -1611,7 +1623,7 @@ fn cong(terms: &mut Terms, premises: &[TermId], args: &[Arg], context: &Context<
         may_run(*old(terms), premises@, args@),
         old(terms).all_held(context.open_assumptions@),
     ensures
-        gives(*old(terms), *final(terms), made, lean_cong(
+        gives(*old(terms), *final(terms), made, lean::cong_step(
             old(terms).tms(context.open_assumptions@), old(terms).tms(premises@), arg_trees(*old(terms), args@))),
 @*/ {
     let [Arg::Term(term)] = args else {
@@ -4116,13 +4128,8 @@ fn lemma(terms: &mut Terms, args: &[Arg], context: &Context<'_>) -> Result<TermI
         vstd::std_specs::btree::key_obeys_cmp_spec::<alloc::string::String>(),
         forall|hash: alloc::string::String| #[trigger] context.lemmas@.contains_key(hash) ==> old(terms).all_held(context.lemmas@[hash]@),
     ensures
-        final(terms).well(),
-        old(terms).keeps(final(terms)),
-        made matches Ok(c) ==> final(terms).holds(c) && exists|hash: alloc::string::String| {
-            &&& #[trigger] context.lemmas@.contains_key(hash)
-            &&& args@[0] == Arg::Named(hash)
-            &&& final(terms).tm(c) == lean::lemma_conclusion(old(terms).tms(context.lemmas@[hash]@))
-        },
+        gives(*old(terms), *final(terms), made,
+            lean::lemma_step(context.lemmas@.map_values(|facts: Vec<TermId>| old(terms).tms(facts@)), args@)),
 @*/ {
     let [Arg::Named(hash)] = args else {
         return Err(Why::ArgumentsDoNotFit);
@@ -4130,7 +4137,13 @@ fn lemma(terms: &mut Terms, args: &[Arg], context: &Context<'_>) -> Result<TermI
     let Some(facts) = context.lemmas.get(hash) else {
         return Err(Why::LemmaNotHeld);
     };
-    /*@ proof { assert(args@[0] == Arg::Named(*hash)); assert(context.lemmas@.contains_key(*hash)); } @*/
+    /*@
+    let ghost before = *terms;
+    proof {
+        assert(args@[0] == Arg::Named(*hash));
+        assert(context.lemmas@.contains_key(*hash));
+    }
+    @*/
     let all = and_of(terms, Terms::list_of(facts.as_slice()))?;
     Ok(terms.not(all)?)
 }
