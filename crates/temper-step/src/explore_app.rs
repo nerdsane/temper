@@ -643,9 +643,7 @@ fn names_a_first_move(app: &App, action: &Action, key: &Name) -> bool {
         app.action(target)
             .is_some_and(|target| matches!(target.sources, Sources::Absent | Sources::Opening(_)))
     };
-    actions_it_sends_to_input(action, key)
-        .iter()
-        .any(|target| is_first_move(target))
+    actions_it_sends_to_input(action, key).iter().any(is_first_move)
 }
 
 /// What one input key of an action tries (S-VERIFY-04): a whole number or a count of milliseconds, the constants
