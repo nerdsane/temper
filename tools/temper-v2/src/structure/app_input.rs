@@ -204,8 +204,9 @@ const SQL_STATEMENTS: [&str; 11] = [
     "SELECT ", "INSERT ", "UPDATE ", "DELETE ", "REPLACE ", "CREATE ", "DROP ", "ALTER ", "PRAGMA ", "ATTACH ", "WITH ",
 ];
 const SQL_CLAUSES: [&str; 4] = [" FROM ", " WHERE ", " VALUES", " SET "];
-/// Text in the policy language or the OData query language.
-const POLICY_AND_ODATA_TEXT: [&str; 4] = ["principal ==", "resource ==", "action ==", "$filter"];
+/// Text in the policy language or the OData query language. A filter is `$filter=` and what follows: the option's name
+/// alone, as a caller's option is looked up by, is no query text (Sesh, decision 143, item 5).
+const POLICY_AND_ODATA_TEXT: [&str; 4] = ["principal ==", "resource ==", "action ==", "$filter="];
 /// What the compiler calls to hand a value to the format machinery, which then calls this trait's `fmt` on
 /// it, and the name in `to_string`'s stead.
 const FORMAT_ARGUMENTS: [(&str, &str); 9] = [

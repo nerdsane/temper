@@ -76,46 +76,30 @@ fn slot_of(id: &str) -> Option<usize> {
     id.strip_prefix('s')?.parse().ok()
 }
 
-/// A child's id is its parent's, with its length, and a part of its own (`child_id`). This is the parent's id and
-/// the part, if it is one.
-fn child_parts(id: &str) -> Option<(&str, &str)> {
-    let (length, rest) = id.split_once(':')?;
-    rest.split_at_checked(length.parse().ok()?)
-}
-
-/// The text of the id at the top of an entity group.
-fn top_id(id: &str) -> &str {
-    let mut top = id;
-    while let Some((parent, _)) = child_parts(top) {
+/// The id at the top of an entity group, which names its actor: a child's id says its parent's, read from the right.
+fn group_id(id: &OpaqueId) -> OpaqueId {
+    let mut top = id.clone();
+    while let Some(parent) = top.parent_of_child() {
         top = parent;
     }
     top
 }
 
-/// The id at the top of an entity group, which names its actor.
-fn group_id(id: &OpaqueId) -> OpaqueId {
-    let mut top = id.as_str();
-    while let Some((parent, _)) = child_parts(top) {
-        top = parent;
-    }
-    OpaqueId::new(top.to_string())
-}
-
 fn renamed_id(id: &OpaqueId, renaming: &Renaming) -> OpaqueId {
     let mut parts = Vec::new();
-    let mut top = id.as_str();
-    while let Some((parent, part)) = child_parts(top) {
+    let mut top = id.clone();
+    while let (Some(part), Some(parent)) = (top.own_part().map(str::to_string), top.parent_of_child()) {
         parts.push(part);
         top = parent;
     }
-    let mut renamed = match slot_of(top) {
-        Some(slot) => slot_id(renaming.to(slot)).as_str().to_string(),
-        None => top.to_string(),
+    let mut renamed = match slot_of(top.as_str()) {
+        Some(slot) => slot_id(renaming.to(slot)),
+        None => top,
     };
     for part in parts.iter().rev() {
-        renamed = format!("{}:{renamed}{part}", renamed.len());
+        renamed = OpaqueId::of_child(&renamed, part);
     }
-    OpaqueId::new(renamed)
+    renamed
 }
 
 fn renamed_value(value: &Value, renaming: &Renaming, depth: DepthLeft) -> Result<Value, LimitReached> {
@@ -1522,7 +1506,7 @@ impl AppOnTheStep {
         for (of_type, rows) in state.records.iter() {
             if self.app().same_group(of_type, &actor.record) {
                 put_name(of_type, &mut key);
-                let of_this_actor = || rows.iter().filter(|(id, _)| top_id(id.as_str()) == actor.id.as_str());
+                let of_this_actor = || rows.iter().filter(|(id, _)| group_id(id) == actor.id);
                 put_count(of_this_actor().count(), &mut key);
                 for (id, row) in of_this_actor() {
                     put_id(id, &mut key);
