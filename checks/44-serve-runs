@@ -65,9 +65,11 @@ said="$(sed -n 's/^\([0-9][0-9][0-9]\) .*/\1/p' "$work/printed" | tr '\n' ' ')"
 [ "$said" = "$want" ] || wrong "the answers came to $said, and should be $want"
 [ "$(grep -c '"says":"written over real http"' "$work/printed")" = 3 ] || wrong "a record did not read back, before and after kill -9"
 grep -q '"says":"amended by a later life"' "$work/printed" || wrong "a later life's move did not read back"
-# A caller with no permit hears one answer, whatever the record has come to (Sesh, decision 99): the same bytes but the id.
+# A caller with no permit hears one answer, whatever the record has come to (Sesh, decision 99): the same bytes but the
+# id it sent, which its refusal names back to it, in how to ask and in the words.
 answers_to() {
-    grep -A1 -F "$1" "$work/printed" | grep -E '^[0-9]{3} ' | sed -E 's/"record":"[^"]*"/"record":"R"/g' | sort -u
+    grep -A1 -F "$1" "$work/printed" | grep -E '^[0-9]{3} ' |
+        sed -E "s/\b(first|second|third|fourth|never-written)\b/ID/g" | sort -u
 }
 for of in "/App.write  # as agent" "/App.close  # as cara"; do
     [ "$(answers_to "$of" | grep -c '^403 ')" = 1 ] || wrong "with no permit, $of heard more than one refusal: $(answers_to "$of")"
