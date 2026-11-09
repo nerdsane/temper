@@ -11,6 +11,9 @@ use crate::kinds::expr::Expr;
 use crate::kinds::policy::{Decision, What, Who};
 use crate::kinds::{ProofMethod, Sentence};
 use crate::values::Name;
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /*~ data { ~*/
 
@@ -64,6 +67,8 @@ pub enum AggregateForm {
     SumOfField,
 }
 
+//@ } // verus!
+
 /// Every aggregate form.
 pub const AGGREGATE_FORMS: [AggregateForm; 3] = [
     AggregateForm::CountOfRecords,
@@ -82,6 +87,8 @@ impl AggregateForm {
     }
 }
 
+//@ verus! {
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HelperFact {
     pub name: Name,
@@ -97,3 +104,4 @@ pub struct ProofStep {
 }
 
 /*~ } ~*/
+//@ } // verus!

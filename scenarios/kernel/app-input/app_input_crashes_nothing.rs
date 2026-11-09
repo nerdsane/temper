@@ -141,9 +141,9 @@ fn spoilt(bytes: &[u8], rng: &mut Schedule) -> Vec<u8> {
 /// Each way a value nests, around this one.
 const NESTS: [fn(Value) -> Value; 5] = [
     |value| Value::List(vec![value]),
-    |value| Value::Set(BTreeSet::from([value])),
-    |value| Value::Map(BTreeMap::from([(Value::Bool(true), value)])),
-    |value| Value::Record(BTreeMap::from([(name("a"), value)])),
+    |value| Value::Set(BTreeSet::from([value]).into()),
+    |value| Value::Map(BTreeMap::from([(Value::Bool(true), value)]).into()),
+    |value| Value::Record(BTreeMap::from([(name("a"), value)]).into()),
     |value| Value::Sum {
         variant: name("A"),
         payload: Some(Box::new(value)),

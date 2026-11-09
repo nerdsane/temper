@@ -11,7 +11,7 @@
 //!
 //! The script builds this file against the real crates and runs it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::process::ExitCode;
 
 use temper_check::loader_checks::{Ceilings, check_app};
@@ -78,7 +78,7 @@ fn record(record: &str, parent: Option<&str>, statuses: &[&str], fields: Vec<Fie
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: parent.map(name),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
     }
 }
 
@@ -117,7 +117,7 @@ fn task_id() -> Expr {
     Expr::Binary(
         BinaryOp::ChildId,
         Box::new(Expr::This),
-        Box::new(Expr::Literal(Value::Text("charge".to_string()))),
+        Box::new(Expr::Literal(Value::Text("charge".to_string().into()))),
     )
 }
 
@@ -135,7 +135,7 @@ fn orders() -> App {
         vec![set("status", status("Requested")), set("amount", Expr::Input(name("amount")))],
         vec![FollowOn::ArmTimer {
             timer: name("expiry"),
-            input: BTreeMap::new(),
+            input: Default::default(),
         }],
     );
     request.sources = Sources::Absent;
@@ -163,13 +163,13 @@ fn orders() -> App {
             FollowOn::Intent {
                 action: name("Charge"),
                 on: Target::This,
-                input: BTreeMap::new(),
+                input: Default::default(),
             },
         ],
     );
     approve.guard = vec![Require {
         condition: Expr::CallerIs(CallerKind::Person),
-        sentence: Sentence("a person approves".to_string()),
+        sentence: Sentence("a person approves".to_string().into()),
     }];
     app_of(vec![
         request,
@@ -195,7 +195,7 @@ fn orders() -> App {
             ],
             vec![FollowOn::OutsideCall {
                 destination: name("payments"),
-                request: Expr::Literal(Value::Text("charge".to_string())),
+                request: Expr::Literal(Value::Text("charge".to_string().into())),
                 paths: paths("Charged", "Compensate"),
             }],
         ),
@@ -218,12 +218,12 @@ fn orders() -> App {
                 FollowOn::Message {
                     action: name("Ship"),
                     to: shipment_id,
-                    input: BTreeMap::new(),
+                    input: Default::default(),
                     paths: paths("ShipHeard", "ShipHeard"),
                 },
                 FollowOn::ModuleCall {
                     module: name("receipt"),
-                    input: Expr::Literal(Value::Text("charged".to_string())),
+                    input: Expr::Literal(Value::Text("charged".to_string().into())),
                     paths: paths("ReceiptKept", "ReceiptKept"),
                 },
             ],
@@ -269,9 +269,9 @@ fn app_of(actions: Vec<Action>) -> App {
             at_most_once: false,
             reach: Reach::Endpoint(Endpoint {
                 scheme: Scheme::Https,
-                host: "payments.example".to_string(),
+                host: "payments.example".to_string().into(),
                 port: 443,
-                path_prefix: "/".to_string(),
+                path_prefix: "/".to_string().into(),
                 streamed: None,
             }),
         })],

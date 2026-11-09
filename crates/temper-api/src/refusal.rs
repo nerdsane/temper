@@ -1,12 +1,17 @@
 //! What a caller hears when a request goes no further: a status and a typed code, and for a move's refusal what the
-//! kernel's typed outcome says of it. Nothing here comes from a backend's text (S-COMMIT-02).
+//! kernel's typed outcome says of it, as its fields (S-POLICY-06). Nothing here comes from a backend's text
+//! (S-COMMIT-02).
 
+use temper_ir::kinds::policy::Who;
+use temper_ir::kinds::principal::CallerKind;
+use temper_ir::values::Name;
 use temper_kernel::caller::CallerRefusal;
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::platform::PlatformRefusal;
+use temper_kernel::refusal::{Asked, HowToAsk, InputProblem, Passes, RefusedBy, TypedRefusal, WouldPass};
 
 use crate::ApiAnswer;
-use crate::json::{object, quoted};
+use crate::json::{object, quoted, written_list, written_object};
 
 /// HTTP's words for how an answer went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,36 +107,194 @@ pub fn of_platform(reason: &PlatformRefusal) -> ApiAnswer {
     }
 }
 
-/// What a caller hears of a move the kernel refused, whose fields here are the spec's words and no value.
-pub fn of_move(reason: &RefusedFor) -> ApiAnswer {
+/// A move's typed code, its status, and the spec's own words for it, if it has some. They hold no value.
+fn code_of_move(reason: &RefusedFor) -> (Status, &'static str, Option<&str>) {
     match reason {
-        RefusedFor::UndeclaredAction => refused(Status::NotFound, "undeclared_action"),
-        RefusedFor::BadInput { why } => refused_for(Status::Malformed, "bad_input", why),
-        RefusedFor::RecordExists => refused(Status::Conflict, "record_exists"),
-        RefusedFor::NoSuchRecord => refused(Status::NotFound, "no_such_record"),
-        RefusedFor::WrongStatus => refused(Status::Conflict, "wrong_status"),
-        RefusedFor::Guard { sentence } => refused_for(Status::Refused, "guard", &sentence.0),
-        RefusedFor::NoSuchChild { record } => refused_for(Status::NotFound, "no_such_child", record.as_str()),
-        RefusedFor::ChildExists { record } => refused_for(Status::Conflict, "child_exists", record.as_str()),
-        RefusedFor::RuleBroken { sentence, .. } => refused_for(Status::Refused, "rule_broken", &sentence.0),
-        RefusedFor::RuleUnreadable { rule, .. } => refused_for(Status::Refused, "rule_unreadable", rule.as_str()),
-        RefusedFor::EffectCannotApply { effect } => refused_for(Status::Refused, "effect", effect.as_str()),
-        RefusedFor::CouldNotRun { .. } => refused(Status::Refused, "could_not_run"),
-        RefusedFor::NoKey => refused(Status::Malformed, "no_idempotency_key"),
-        RefusedFor::KeyConflict => refused(Status::Conflict, "key_conflict"),
-        RefusedFor::RecordMoved => refused(Status::MovedPast, "record_moved"),
-        RefusedFor::PolicyRefused => refused(Status::NotAllowed, "not_allowed"),
-        RefusedFor::EngineError { .. } => refused(Status::Unavailable, "unavailable"),
+        RefusedFor::UndeclaredAction => (Status::NotFound, "undeclared_action", None),
+        RefusedFor::InvalidId => (Status::Malformed, "invalid_id", None),
+        RefusedFor::BadInput { why } => (Status::Malformed, "bad_input", Some(why)),
+        RefusedFor::RecordExists => (Status::Conflict, "record_exists", None),
+        RefusedFor::NoSuchRecord => (Status::NotFound, "no_such_record", None),
+        RefusedFor::WrongStatus => (Status::Conflict, "wrong_status", None),
+        RefusedFor::Guard { sentence } => (Status::Refused, "guard", Some(&sentence.0)),
+        RefusedFor::NoSuchChild { record } => (Status::NotFound, "no_such_child", Some(record.as_str())),
+        RefusedFor::ChildExists { record } => (Status::Conflict, "child_exists", Some(record.as_str())),
+        RefusedFor::RuleBroken { sentence, .. } => (Status::Refused, "rule_broken", Some(&sentence.0)),
+        RefusedFor::RuleUnreadable { rule, .. } => (Status::Refused, "rule_unreadable", Some(rule.as_str())),
+        RefusedFor::EffectCannotApply { effect } => (Status::Refused, "effect", Some(effect.as_str())),
+        RefusedFor::CouldNotRun { .. } => (Status::Refused, "could_not_run", None),
+        RefusedFor::NoKey => (Status::Malformed, "no_idempotency_key", None),
+        RefusedFor::KeyConflict => (Status::Conflict, "key_conflict", None),
+        RefusedFor::RecordMoved => (Status::MovedPast, "record_moved", None),
+        RefusedFor::PolicyRefused => (Status::NotAllowed, NOT_ALLOWED, None),
+        RefusedFor::EngineError { .. } => (Status::Unavailable, "unavailable", None),
         // A task hears this and goes on, so an answer that says it is a task that could not.
-        RefusedFor::NeedsClaims { .. } => refused(Status::Unavailable, "unavailable"),
-        RefusedFor::DispatchTransient => refused(Status::Unavailable, "DispatchTransient"),
-        // The task read the holder under the caller's own door, so it names one only if the caller may read it.
-        RefusedFor::KeyHeld { key, by } => {
-            let mut fields = vec![("code", quoted("key_held")), ("key", quoted(key.as_str()))];
-            if let Some(by) = by {
-                fields.push(("by", quoted(by.as_str())));
-            }
-            answer(Status::Conflict, &fields)
+        RefusedFor::NeedsClaims { .. } => (Status::Unavailable, "unavailable", None),
+        RefusedFor::DispatchTransient => (Status::Unavailable, "DispatchTransient", None),
+        RefusedFor::KeyHeld { .. } => (Status::Conflict, "key_held", None),
+    }
+}
+
+const NOT_ALLOWED: &str = "not_allowed";
+
+/// What a caller hears of a move the kernel refused: a typed code, and what the machine says this caller may read of
+/// it. A caller the policy would not let make the move hears that it may not, whatever else stopped the step, so its
+/// code says no more of a record than its fields do.
+pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
+    let by_policy =
+        told.is_some_and(|told| matches!(told.refused_by, RefusedBy::NoStatement | RefusedBy::Statement { .. }));
+    let (status, code, why) = if by_policy {
+        (Status::NotAllowed, NOT_ALLOWED, None)
+    } else {
+        code_of_move(reason)
+    };
+    let mut fields = vec![("code", quoted(code))];
+    fields.extend(why.map(|why| ("why", quoted(why))));
+    // The task read the holder under the caller's own door, so it names one only if the caller may read it.
+    let held = if let RefusedFor::KeyHeld { key, by } = reason {
+        fields.push(("key", quoted(key.as_str())));
+        fields.extend(by.as_ref().map(|by| ("by", quoted(by.as_str()))));
+        told.is_none().then(|| TypedRefusal::of_key_held(key, by.as_ref()))
+    } else {
+        None
+    };
+    telling(status, fields, told.or(held.as_ref()))
+}
+
+/// What a caller hears of a read the door refused it: that it may not, and what the machine says it may read of that.
+pub fn of_read(told: Option<&TypedRefusal>) -> ApiAnswer {
+    telling(Status::NotAllowed, vec![("code", quoted(NOT_ALLOWED))], told)
+}
+
+/// An answer with these fields and a refused caller's own.
+fn telling(status: Status, mut fields: Vec<(&str, String)>, told: Option<&TypedRefusal>) -> ApiAnswer {
+    if let Some(told) = told {
+        fields.push(("refused_by", refused_by(&told.refused_by)));
+        fields.push(("would_pass", would_pass(&told.would_pass)));
+        fields.push(("how_to_ask", how_to_ask(&told.how_to_ask)));
+        fields.push(("words", quoted(&told.words())));
+    }
+    answer(status, &fields)
+}
+
+const KIND: &str = "kind";
+
+fn of_kind(kind: &str, rest: &[(&str, String)]) -> String {
+    let mut fields = vec![(KIND, quoted(kind))];
+    fields.extend(rest.iter().cloned());
+    written_object(&fields)
+}
+
+fn named(name: &Name) -> String {
+    quoted(name.as_str())
+}
+
+const fn input_problem(problem: &InputProblem) -> &'static str {
+    match problem {
+        InputProblem::Undeclared => "undeclared",
+        InputProblem::ServerDerived => "server_derived",
+        InputProblem::WrongType => "wrong_type",
+        InputProblem::Missing => "missing",
+        InputProblem::Repeated => "repeated",
+        InputProblem::NoServerValue => "no_server_value",
+        InputProblem::PastALimit { .. } => "past_a_limit",
+    }
+}
+
+fn refused_by(by: &RefusedBy) -> String {
+    match by {
+        RefusedBy::Guard {
+            action,
+            sentence,
+            printed,
+        } => of_kind(
+            "guard",
+            &[
+                ("action", named(action)),
+                ("sentence", quoted(&sentence.0)),
+                ("printed", quoted(printed)),
+            ],
+        ),
+        RefusedBy::Statement { name } => of_kind("statement", &[("name", quoted(name))]),
+        RefusedBy::NoStatement => of_kind("no_statement", &[]),
+        RefusedBy::Rule { rule, sentence } => {
+            of_kind("rule", &[("rule", named(rule)), ("sentence", quoted(&sentence.0))])
         }
+        RefusedBy::Sources { action } => of_kind("sources", &[("action", named(action))]),
+        RefusedBy::Input { action, key, problem } => {
+            let mut fields = vec![
+                ("action", named(action)),
+                ("key", quoted(key)),
+                ("problem", quoted(input_problem(problem))),
+            ];
+            if let InputProblem::PastALimit { resource } = problem {
+                fields.push(("resource", quoted(resource)));
+            }
+            of_kind("input", &fields)
+        }
+        RefusedBy::Effect { action, effect } => {
+            of_kind("effect", &[("action", named(action)), ("effect", named(effect))])
+        }
+        RefusedBy::Undeclared { action } => of_kind("undeclared", &[("action", named(action))]),
+        RefusedBy::KeyHeld { key, by } => {
+            let mut fields = vec![("key", named(key))];
+            fields.extend(by.as_ref().map(|by| ("by", quoted(by.as_str()))));
+            of_kind("key_held", &fields)
+        }
+        RefusedBy::CouldNotRun { action } => of_kind("could_not_run", &[("action", named(action))]),
+        RefusedBy::Request => of_kind("request", &[]),
+    }
+}
+
+fn would_pass(pass: &WouldPass) -> String {
+    let passes = |one: &Passes| {
+        let (kind, name) = match &one.who {
+            Who::Caller(CallerKind::Person) => ("caller", quoted("person")),
+            Who::Caller(CallerKind::AgentForPerson) => ("caller", quoted("agent_for_person")),
+            Who::Caller(CallerKind::App) => ("caller", quoted("app")),
+            Who::Caller(CallerKind::Platform) => ("caller", quoted("platform")),
+            Who::Caller(CallerKind::Anonymous) => ("caller", quoted("anonymous")),
+            Who::AgentOfKind(kind) => ("agent_of_kind", named(kind)),
+            Who::Group(group) => ("group", named(&group.0)),
+            Who::Role(role) => ("role", named(&role.0)),
+            Who::ImportedApp(alias) => ("imported_app", named(alias)),
+            Who::Owners => ("owners", quoted("owners")),
+        };
+        of_kind(kind, &[("name", name), ("on_condition", one.on_condition.to_string())])
+    };
+    match pass {
+        WouldPass::Callers { who } => {
+            let each: Vec<String> = who.iter().map(passes).collect();
+            of_kind("callers", &[("who", written_list(&each))])
+        }
+        WouldPass::Statuses { statuses } => {
+            let each: Vec<String> = statuses.iter().map(named).collect();
+            of_kind("earlier_state", &[("statuses", written_list(&each))])
+        }
+        WouldPass::AnotherState => of_kind("another_state", &[]),
+        WouldPass::AnotherValueOfTheKey => of_kind("another_value_of_the_key", &[]),
+        WouldPass::ForbidNoLongerHolding => of_kind("forbid_no_longer_holding", &[]),
+        WouldPass::AnAbsentRecord => of_kind("an_absent_record", &[]),
+        WouldPass::ARecordThatExists => of_kind("a_record_that_exists", &[]),
+        WouldPass::InputItsSchemaTakes => of_kind("input_its_schema_takes", &[]),
+        WouldPass::AKey => of_kind("a_key", &[]),
+        WouldPass::AnotherKey => of_kind("another_key", &[]),
+        WouldPass::TheRecordAsItStands => of_kind("the_record_as_it_stands", &[]),
+        WouldPass::Nothing => of_kind("nothing", &[]),
+    }
+}
+
+/// How to ask: what to post to the app's `decisions` route, as its body.
+fn how_to_ask(how: &HowToAsk) -> String {
+    match how {
+        HowToAsk::FileDecision { asked, record } => {
+            let what = match asked {
+                Asked::Move { action } => ("action", named(action)),
+                Asked::Read { record } => ("read", named(record)),
+            };
+            let body = written_object(&[what, ("record", quoted(record.as_str()))]);
+            of_kind("file_decision", &[("post_to", quoted("decisions")), ("body", body)])
+        }
+        HowToAsk::NoDecisionHelps => of_kind("no_decision_helps", &[]),
     }
 }

@@ -39,7 +39,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
             return run.fail("a walk came back with no pages");
         };
         let title = titled(page, renamed);
-        if title != Some(&Value::Text(A_TITLE.to_owned())) {
+        if title != Some(&Value::Text(A_TITLE.into())) {
             return run.fail(format!(
                 "{}'s page says the rename left the title {title:?}: a move says what it left of its record",
                 reading.who

@@ -24,7 +24,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::limits::{EFFECT_WAKE_AFTER, MESSAGE_COPY_WAIT, MESSAGE_RESEND_BOUND, message_ends_unknown_after};
@@ -36,7 +36,7 @@ use super::{
     Carried, CommitCause, CommitKey, CommitRecord, KernelCause, LogSoFar, MessageEnded, MessageOutcome, MoveMachine,
     MoveReply, MoveRequest, Stored, kernel_request, seam_ms, set_wake,
 };
-use crate::claims::{ClaimFact, given_up};
+use crate::claims::{ClaimFact, given_up, name_to_send_to};
 use crate::dedup::{Settled, outcome_key};
 use crate::log::{Reader, put_bytes, put_text, read_value, write_value};
 use crate::{MachineError, Txn};
@@ -108,9 +108,19 @@ impl Pending {
         }
     }
 
-    /// A copy of this message as this actor sends it, unless it is past its bound or names no actor.
-    fn copy_from(&self, from: &str, now_ms: u64) -> Result<Option<(String, Vec<u8>)>, MachineError> {
-        let (Some(to), Planned::Message { action, input, .. }) = (self.receiver(), &self.follow_on) else {
+    /// A copy of this message as this actor sends it, and the record it goes to, unless it is past its bound or names no
+    /// actor.
+    fn copy_from(&self, from: &str, now_ms: u64) -> Result<Option<(&Value, Vec<u8>)>, MachineError> {
+        let (
+            Some(to),
+            Planned::Message {
+                action,
+                input,
+                to: record,
+                ..
+            },
+        ) = (self.receiver(), &self.follow_on)
+        else {
             return Ok(None);
         };
         if now_ms >= ms_of(&self.at)?.saturating_add(MESSAGE_RESEND_BOUND.value().0) {
@@ -125,7 +135,7 @@ impl Pending {
             control_position: self.control_position,
             request: self.move_of(action.clone(), OpaqueId::new(String::from(to)), input),
         };
-        Ok(Some((String::from(to), copy.to_bytes()?)))
+        Ok(Some((record, copy.to_bytes()?)))
     }
 }
 
@@ -147,13 +157,13 @@ struct Copy {
 impl Copy {
     fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'd'];
-        put_text(&self.from, &mut out);
-        self.sent_at.encode(&mut out);
-        self.step.encode(&mut out);
-        self.key.put(&mut out);
+        put_text(&self.from, &mut out)?;
+        write_u64(self.sent_at, &mut out);
+        write_u64(self.step, &mut out);
+        self.key.put(&mut out)?;
         write_value(&Value::Time(self.at.clone()), &mut out)?;
-        self.control_position.encode(&mut out);
-        put_bytes(&self.request.to_bytes()?, &mut out);
+        write_u64(self.control_position, &mut out);
+        put_bytes(&self.request.to_bytes()?, &mut out)?;
         Ok(out)
     }
 
@@ -197,11 +207,11 @@ struct Answer {
 }
 
 impl Answer {
-    fn to_bytes(&self) -> Vec<u8> {
+    fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
         let mut out = alloc::vec![b'o'];
-        self.key.put(&mut out);
-        self.outcome.put(&mut out);
-        out
+        self.key.put(&mut out)?;
+        self.outcome.put(&mut out)?;
+        Ok(out)
     }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
@@ -326,6 +336,19 @@ fn named(log: &LogSoFar) -> Result<String, MachineError> {
 }
 
 impl MoveMachine {
+    /// A copy of this message as this actor sends it, and the name a send reaches its receiver by. `me` is what its log's
+    /// first record is called, and its answer comes back to the name this actor's start was told, if it was.
+    fn copy_of(&self, message: &Pending, me: &str, now_ms: u64) -> Result<Option<(String, Vec<u8>)>, MachineError> {
+        let from = self.own_name.as_deref().unwrap_or(me);
+        let Some((to, body)) = message.copy_from(from, now_ms)? else {
+            return Ok(None);
+        };
+        let Value::Id { record, id } = to else {
+            return Ok(None);
+        };
+        Ok(Some((name_to_send_to(from, me, self.table.app(), record, id), body)))
+    }
+
     /// One run of the wake-up with work pending, as this file's head says. What comes back for what is left is one wake
     /// at this time, so a run ending one intent or message leaves an outside effect's own time to the next.
     pub(super) fn run_work(&mut self, log: LogSoFar, txn: &mut impl Txn) -> Result<(), MachineError> {
@@ -351,7 +374,7 @@ impl MoveMachine {
             let intent = intent.map(|row| row.delivers.clone());
             if intent.is_none() && !allowed.is_empty() {
                 for row in &allowed {
-                    if let Some((to, body)) = row.delivers.copy_from(&me, now_ms)? {
+                    if let Some((to, body)) = self.copy_of(row.delivers, &me, now_ms)? {
                         txn.send(&to, row.delivers.position, body);
                     }
                 }
@@ -419,7 +442,7 @@ impl MoveMachine {
             step: message.step,
             ended,
         };
-        let key = outcome_key(&message.key);
+        let key = outcome_key(&message.key)?;
         let position = log.next_position;
         if let Some(path) = path {
             let no_input = BTreeMap::new();
@@ -488,7 +511,7 @@ impl MoveMachine {
             ended,
         };
         let answer = Answer { key: copy.key, outcome };
-        txn.send(&copy.from, copy.sent_at, answer.to_bytes());
+        txn.send(&copy.from, copy.sent_at, answer.to_bytes()?);
         Ok(Vec::new())
     }
 
@@ -513,7 +536,7 @@ impl MoveMachine {
             let next = allowed
                 .iter()
                 .find(|row| row.delivers.is_message() && row.delivers.receiver() == message.receiver());
-            next.map(|row| row.delivers.copy_from(&me, now_ms))
+            next.map(|row| self.copy_of(row.delivers, &me, now_ms))
                 .transpose()?
                 .flatten()
         };

@@ -6,22 +6,94 @@
 //! already say a value can be: an id of a record (a reference), an alias-qualified foreign id (S-WORK-06)
 //! and a user, the field a personal field names as its owner; a fourth is the principal, which only the
 //! kernel builds.
+//!
+//! Text is held as its UTF-8 bytes, and maps and sets as sorted lists (`crate::sorted`), since the proof
+//! of the encoding (S-IR-03) can read those and can't build a `String`, or read a `BTreeMap` of values
+//! whose order it does not know.
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
+use core::fmt;
+use core::ops::Deref;
 
+//@ use crate::encoding::{counted, is_utf8};
+use crate::encoding::{Canonical, read_byte, read_bytes, utf8, write_bytes};
 use crate::errors::{InputError, LimitReached};
+use crate::ids::{id_text, name_text};
+//@ use crate::ids::{is_id_text, is_name_text, starts_a_name};
 use crate::kinds::principal::Principal;
 use crate::limits::{Bytes, Count, DECIMAL_DIGITS, DepthLeft};
+use crate::sorted::{SortedMap, SortedSet};
+//@ use vstd::prelude::*;
 /*~ use vstd::std_specs::iter::IteratorSpec; ~*/
 
 /// The library's erased value: what a personal field holds once its owner is erased (S-LOG-08). A
 /// personal field's type has this payload-free variant, and the loader refuses one that does not.
 pub const ERASED_VALUE: &str = "ErasedValue";
+
+//@ verus! {
+
+/*~ verus! { ~*/
+
+/// Text, as its UTF-8 bytes. `Text::new` takes it from a `&str`, and the decoder checks it.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub struct Text {
+    utf8: Vec<u8>,
+}
+
+impl Clone for Text {
+    fn clone(&self) -> Self /*~ named copy ~*/
+    /*~ ensures copy@ == self@, ~*/ {
+        let utf8 = self.utf8.clone();
+        /*~ proof { assert(utf8@ =~= self.utf8@); } ~*/
+        Self { utf8 }
+    }
+}
+
+/*~
+impl View for Text {
+    type V = Seq<u8>;
+
+    closed spec fn view(&self) -> Seq<u8> {
+        self.utf8@
+    }
+}
+~*/
+
+/*~ } ~*/
+
+impl Text {
+    //@ pub closed spec fn view(&self) -> Seq<u8> { self.utf8@ }
+}
+
+impl Canonical for Text {
+    //@ open spec fn encoded(&self) -> Seq<u8> { counted(self@) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { is_utf8(self@) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self@ == other@ }
+
+    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        let holds = utf8(self.utf8.as_slice());
+        //@ assert(self@ == self.utf8@);
+        //@ assert(holds == self.is_value(_depth.left()));
+        if !holds {
+            return Err(InputError::Malformed { reading: "text" });
+        }
+        write_bytes(self.utf8.as_slice(), out);
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let (bytes, next) = read_bytes(input, at)?;
+        if !utf8(bytes.as_slice()) {
+            return Err(InputError::Malformed { reading: "text" });
+        }
+        Ok((Self { utf8: bytes }, next))
+    }
+}
 
 /*~ verus! { ~*/
 
@@ -68,19 +140,418 @@ impl View for Name {
 
 /*~ } ~*/
 
+//@ /// A byte for each of these characters, which says all of them once they are ASCII.
+//@ pub open spec fn one_byte_each(text: Seq<char>) -> Seq<u8> {
+//@     Seq::new(text.len(), |i: int| text[i] as u8)
+//@ }
+
 impl Name {
-    /// A name is a letter or an underscore, then letters, digits and underscores. A skin's own form of
-    /// a qualified name is lowered to this before it reaches the IR.
-    pub fn parse(text: &str) -> Result<Self, InputError> {
-        let mut chars = text.chars();
-        let starts_well = chars
-            .next()
-            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_');
-        if !starts_well || !chars.all(|rest| rest.is_ascii_alphanumeric() || rest == '_') {
+    //@ pub closed spec fn view(&self) -> Seq<u8> { one_byte_each(self.0@) }
+    //@ pub closed spec fn is_ascii(&self) -> bool { self.0.is_ascii() }
+}
+
+impl Canonical for Name {
+    //@ open spec fn encoded(&self) -> Seq<u8> { counted(self@) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { self.is_ascii() && is_name_text(self@) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self@ == other@ }
+
+    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        let text = self.0.as_str();
+        if !text.is_ascii() {
             return Err(InputError::Malformed {
                 reading: "a declared name",
             });
         }
+        //@ assert(text@ == self.0@);
+        write_bytes(text.as_bytes(), out);
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let (bytes, next) = read_bytes(input, at)?;
+        let text = name_text(bytes.as_slice(), "a declared name")?;
+        let found = Self(name_string(text.as_slice()));
+        //@ assert(found@ == bytes@);
+        //@ assert(found.is_ascii());
+        Ok((found, next))
+    }
+}
+
+/// The character of a byte a name holds. A byte is one character there, and the proof reads no other way from
+/// a byte to a character that kernel code may write, so the list is written out.
+fn name_character(byte: u8) -> char
+//@ requires starts_a_name(byte) || (b'0' <= byte <= b'9'),
+//@ ensures result as u32 == byte as u32,
+{
+    match byte {
+        b'0' => '0',
+        b'1' => '1',
+        b'2' => '2',
+        b'3' => '3',
+        b'4' => '4',
+        b'5' => '5',
+        b'6' => '6',
+        b'7' => '7',
+        b'8' => '8',
+        b'9' => '9',
+        b'a' => 'a',
+        b'b' => 'b',
+        b'c' => 'c',
+        b'd' => 'd',
+        b'e' => 'e',
+        b'f' => 'f',
+        b'g' => 'g',
+        b'h' => 'h',
+        b'i' => 'i',
+        b'j' => 'j',
+        b'k' => 'k',
+        b'l' => 'l',
+        b'm' => 'm',
+        b'n' => 'n',
+        b'o' => 'o',
+        b'p' => 'p',
+        b'q' => 'q',
+        b'r' => 'r',
+        b's' => 's',
+        b't' => 't',
+        b'u' => 'u',
+        b'v' => 'v',
+        b'w' => 'w',
+        b'x' => 'x',
+        b'y' => 'y',
+        b'z' => 'z',
+        b'A' => 'A',
+        b'B' => 'B',
+        b'C' => 'C',
+        b'D' => 'D',
+        b'E' => 'E',
+        b'F' => 'F',
+        b'G' => 'G',
+        b'H' => 'H',
+        b'I' => 'I',
+        b'J' => 'J',
+        b'K' => 'K',
+        b'L' => 'L',
+        b'M' => 'M',
+        b'N' => 'N',
+        b'O' => 'O',
+        b'P' => 'P',
+        b'Q' => 'Q',
+        b'R' => 'R',
+        b'S' => 'S',
+        b'T' => 'T',
+        b'U' => 'U',
+        b'V' => 'V',
+        b'W' => 'W',
+        b'X' => 'X',
+        b'Y' => 'Y',
+        b'Z' => 'Z',
+        _ => '_',
+    }
+}
+
+/// The characters of a name's bytes.
+fn name_string(bytes: &[u8]) -> String
+//@ requires is_name_text(bytes@),
+//@ ensures one_byte_each(result@) == bytes@, result.is_ascii(),
+{
+    let mut text = String::new();
+    let mut done: usize = 0;
+    while done < bytes.len()
+    //@ invariant
+    //@     done <= bytes@.len(),
+    //@     is_name_text(bytes@),
+    //@     text@.len() == done,
+    //@     forall|i: int| #![trigger text@[i]] 0 <= i < done ==> text@[i] as u32 == bytes@[i] as u32,
+    //@     forall|i: int| #![trigger text@[i]] 0 <= i < done ==> (text@[i] as u32) < 128,
+    //@ decreases bytes@.len() - done,
+    {
+        if let Some(byte) = bytes.get(done) {
+            //@ assert(starts_a_name(bytes@[done as int]) || (b'0' <= bytes@[done as int] <= b'9'));
+            text.push(name_character(*byte));
+        }
+        done = done.saturating_add(1);
+    }
+    //@ assert(one_byte_each(text@) =~= bytes@);
+    text
+}
+
+/*~ data { ~*/
+
+/// An id no code reads into: it can be stored, compared for equality and sent, and nothing else. It is one
+/// typed value, parsed once where it enters v2 (S-IR-05): `OpaqueId::parse` and the decoder share one rule,
+/// `crate::ids::id_text`, and a child's id is built only by `OpaqueId::child`. It gives out no text but its
+/// `Display`, so no code can take one apart.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OpaqueId(Text);
+
+/*~ } ~*/
+
+impl OpaqueId {
+    //@ pub closed spec fn view(&self) -> Seq<u8> { self.0@ }
+
+    /// What `parse` reads, and the theorem says what it takes: exactly the text of an id, as it came.
+    pub fn parse_bytes(text: &[u8]) -> Result<Self, InputError>
+//@ ensures
+    //@     result is Ok <==> is_id_text(text@),
+    //@     result matches Ok(id) ==> id@ == text@,
+    {
+        if !id_text(text) {
+            return Err(InputError::Malformed { reading: "an id" });
+        }
+        let mut utf8 = Vec::new();
+        let mut done: usize = 0;
+        while done < text.len()
+        //@ invariant
+        //@     done <= text@.len(),
+        //@     utf8@ == text@.take(done as int),
+        //@ decreases text@.len() - done,
+        {
+            if let Some(byte) = text.get(done) {
+                utf8.push(*byte);
+            }
+            //@ assert(utf8@ =~= text@.take(done + 1));
+            done = done.saturating_add(1);
+        }
+        //@ assert(utf8@ =~= text@);
+        let found = Self(Text { utf8 });
+        //@ assert(found@ == text@);
+        Ok(found)
+    }
+}
+
+impl Canonical for OpaqueId {
+    //@ open spec fn encoded(&self) -> Seq<u8> { counted(self@) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { is_id_text(self@) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self@ == other@ }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        //@ assert(self@ == self.0@);
+        //@ assert(self.0@ == self.0.utf8@);
+        if !id_text(self.0.utf8.as_slice()) {
+            return Err(InputError::Malformed { reading: "an id" });
+        }
+        //@ proof { reveal(is_id_text); }
+        self.0.encode(out, depth)
+    }
+
+    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let (bytes, next) = read_bytes(input, at)?;
+        if !id_text(bytes.as_slice()) {
+            return Err(InputError::Malformed { reading: "an id" });
+        }
+        let found = Self(Text { utf8: bytes });
+        //@ assert(found@ == bytes@);
+        Ok((found, next))
+    }
+}
+
+/*~ data { ~*/
+
+/// An unbounded integer, as sign and magnitude. The magnitude's bytes run most significant first with
+/// no leading zero byte, and zero has no bytes and is not negative, so each number has one form.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Int {
+    negative: bool,
+    magnitude: Vec<u8>,
+}
+
+/*~ } ~*/
+
+impl Int {
+    //@ /// Is this below zero?
+    //@ pub closed spec fn is_below_zero(&self) -> bool { self.negative }
+    //@ /// The magnitude's bytes.
+    //@ pub closed spec fn magnitude_bytes(&self) -> Seq<u8> { self.magnitude@ }
+}
+
+impl Canonical for Int {
+    //@ open spec fn encoded(&self) -> Seq<u8> { self.is_below_zero().encoded() + counted(self.magnitude_bytes()) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool {
+    //@     (self.magnitude_bytes().len() == 0 ==> !self.is_below_zero())
+    //@         && (self.magnitude_bytes().len() > 0 ==> self.magnitude_bytes()[0] != 0)
+    //@ }
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
+    //@     self.is_below_zero() == other.is_below_zero() && self.magnitude_bytes() == other.magnitude_bytes()
+    //@ }
+
+    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        let refused = InputError::Malformed { reading: "an integer" };
+        match self.magnitude.as_slice().first() {
+            Some(first) => {
+                if *first == 0 {
+                    return Err(refused);
+                }
+            }
+            None => {
+                if self.negative {
+                    return Err(refused);
+                }
+            }
+        }
+        out.push(if self.negative { 1 } else { 0 });
+        write_bytes(self.magnitude.as_slice(), out);
+        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        //@ broadcast use crate::encoding::lemma_holds_at_both, crate::encoding::lemma_holds_at_tag;
+        let refused = InputError::Malformed { reading: "an integer" };
+        let (sign, n0) = read_byte(input, at)?;
+        //@ proof { crate::encoding::lemma_byte_form(input@, at as int); }
+        let negative = match sign {
+            0 => false,
+            1 => true,
+            _ => return Err(refused),
+        };
+        let (magnitude, n1) = read_bytes(input, n0)?;
+        match magnitude.as_slice().first() {
+            Some(first) => {
+                if *first == 0 {
+                    return Err(refused);
+                }
+            }
+            None => {
+                if negative {
+                    return Err(refused);
+                }
+            }
+        }
+        //@ proof { crate::encoding::lemma_subrange_join(input@, at as int, n0 as int, n1 as int); }
+        Ok((Self { negative, magnitude }, n1))
+    }
+}
+
+/*~ data { ~*/
+
+/// A moment, as milliseconds since the Unix epoch. The commit's time is "now" for guards and effects.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Time(pub Int);
+
+/// What a blob field holds, both computed by the kernel from the stored bytes (S-IR-06).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Blob {
+    pub hash: Vec<u8>,
+    pub size: Bytes,
+}
+
+/*~ } ~*/
+
+//@ #[verifier::external_type_specification]
+//@ pub struct ExType(Type);
+
+//@ #[verifier::external_type_specification]
+//@ pub struct ExValue(Value);
+
+//@ } // verus!
+
+/*~ data { ~*/
+
+/// The closed set of value types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Type {
+    Bool,
+    Int,
+    Text,
+    Time,
+    /// A count of milliseconds, never below zero.
+    Milliseconds,
+    Blob,
+    Record(SortedMap<Name, Type>),
+    List(Box<Type>),
+    Set(Box<Type>),
+    Map(Box<Type>, Box<Type>),
+    /// Each variant with its payload's type, or none for a payload-free one.
+    Sum(SortedMap<Name, Option<Type>>),
+    /// The id of a record of this declared type: a reference.
+    Id(Name),
+    /// An id in another app, qualified by the alias of its import (S-WORK-06).
+    ForeignId(Name),
+    /// A person, by an opaque id. It grants nothing by itself.
+    User,
+    /// Who a move runs as. Only the kernel builds one (`crate::kinds::principal`).
+    Principal,
+}
+
+/*~ } ~*/
+
+/*~ data { ~*/
+
+/// A value of one of the closed types.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Value {
+    Bool(bool),
+    Int(Int),
+    Text(Text),
+    Time(Time),
+    Milliseconds(Int),
+    Blob(Blob),
+    Record(SortedMap<Name, Value>),
+    List(Vec<Value>),
+    Set(SortedSet<Value>),
+    Map(SortedMap<Value, Value>),
+    Sum { variant: Name, payload: Option<Box<Value>> },
+    Id { record: Name, id: OpaqueId },
+    ForeignId { alias: Name, id: OpaqueId },
+    User(OpaqueId),
+    Principal(Principal),
+}
+
+/*~ } ~*/
+
+impl Text {
+    pub fn new(text: &str) -> Self {
+        Self {
+            utf8: text.as_bytes().to_vec(),
+        }
+    }
+
+    /// The text. Every `Text` is UTF-8, as it came from a `&str` or through the decoder's check.
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.utf8).unwrap_or_default()
+    }
+}
+
+impl Deref for Text {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl From<&str> for Text {
+    fn from(text: &str) -> Self {
+        Self::new(text)
+    }
+}
+
+impl From<String> for Text {
+    fn from(text: String) -> Self {
+        Self {
+            utf8: text.into_bytes(),
+        }
+    }
+}
+
+impl fmt::Display for Text {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.as_str())
+    }
+}
+
+impl fmt::Debug for Text {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.as_str())
+    }
+}
+
+impl Name {
+    /// A name is a letter or an underscore, then letters, digits and underscores. A skin's own form of
+    /// a qualified name is lowered to this before it reaches the IR.
+    pub fn parse(text: &str) -> Result<Self, InputError> {
+        name_text(text.as_bytes(), "a declared name")?;
         Ok(Self(String::from(text)))
     }
 
@@ -97,14 +568,6 @@ impl PartialEq<str> for Name {
     }
 }
 
-/*~ data { ~*/
-
-/// An id no code reads into: it can be stored, compared for equality and sent, and nothing else.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct OpaqueId(String);
-
-/*~ } ~*/
-
 /// What stands between a parent's id and a child's own part.
 const CHILD_PART: char = '.';
 
@@ -112,39 +575,62 @@ impl OpaqueId {
     /// A child's id: its parent's, then its own part, as a request names it (S-COMMIT-04). This and the next are the
     /// wire's one form of a child's id, and the only reading of an id.
     pub fn of_child(parent: &Self, own: &str) -> Self {
-        let mut text = parent.0.clone();
+        let mut text = String::from(parent.0.as_str());
         text.push(CHILD_PART);
         text.push_str(own);
-        Self(text)
+        Self(Text::from(text))
     }
 
     /// The id of the parent this child's id names, read from the right, so a root's id may hold what stands between
     /// the parts and an own part may not. An id with no parts names none.
     pub fn parent_of_child(&self) -> Option<Self> {
-        let at = self.0.rfind(CHILD_PART)?;
-        self.0.get(..at).map(|parent| Self(String::from(parent)))
+        let at = self.0.as_str().rfind(CHILD_PART)?;
+        self.0.as_str().get(..at).map(|parent| Self(Text::from(parent)))
     }
 
+    /// An id with no rule read, for a scenario's own fixed ids. `checks/48-typed-ids` refuses it in kernel code,
+    /// where an id comes through `parse` or the decoder, and an invalid one built here gets no bytes.
     pub fn new(id: String) -> Self {
-        Self(id)
+        Self(Text::from(id))
     }
 
+    /// Its text, for what a scenario says about it. `checks/48-typed-ids` refuses it in kernel code.
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
+    }
+
+    /// The one way in from text: not empty, within `crate::limits::RECORD_ID`, and with no control character.
+    /// Anything else is opaque and stays as it came, `café 日本語`, `customer:one/two` and `a'b` among it.
+    pub fn parse(text: &str) -> Result<Self, InputError> {
+        Self::parse_bytes(text.as_bytes())
+    }
+
+    /// A child's id (S-COMMIT-04): the parent's id with its length before it, and its own part, so that no two pairs
+    /// of a parent and a part give one id, and the whole is held to the one rule of an id.
+    pub fn child(&self, own: &str) -> Result<Self, InputError> {
+        let whole = format!("{}:{}{own}", self.0.utf8.len(), self.0.as_str());
+        if !id_text(whole.as_bytes()) {
+            return Err(InputError::Malformed {
+                reading: "a child's id",
+            });
+        }
+        Ok(Self(Text {
+            utf8: whole.into_bytes(),
+        }))
+    }
+
+    /// How many bytes it holds, which is what copying it costs.
+    pub fn byte_length(&self) -> usize {
+        self.0.utf8.len()
     }
 }
 
-/*~ data { ~*/
-
-/// An unbounded integer, as sign and magnitude. The magnitude's bytes run most significant first with
-/// no leading zero byte, and zero has no bytes and is not negative, so each number has one form.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Int {
-    negative: bool,
-    magnitude: Vec<u8>,
+/// The text of an id, its only way out as text.
+impl fmt::Display for OpaqueId {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.0.as_str())
+    }
 }
-
-/*~ } ~*/
 
 /*~ verus! { ~*/
 
@@ -698,47 +1184,6 @@ impl PartialOrd for Int {
     }
 }
 
-/*~ data { ~*/
-
-/// A moment, as milliseconds since the Unix epoch. The commit's time is "now" for guards and effects.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Time(pub Int);
-
-/// What a blob field holds, both computed by the kernel from the stored bytes (S-IR-06).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Blob {
-    pub hash: Vec<u8>,
-    pub size: Bytes,
-}
-
-/// The closed set of value types.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Type {
-    Bool,
-    Int,
-    Text,
-    Time,
-    /// A count of milliseconds, never below zero.
-    Milliseconds,
-    Blob,
-    Record(BTreeMap<Name, Type>),
-    List(Box<Type>),
-    Set(Box<Type>),
-    Map(Box<Type>, Box<Type>),
-    /// Each variant with its payload's type, or none for a payload-free one.
-    Sum(BTreeMap<Name, Option<Type>>),
-    /// The id of a record of this declared type: a reference.
-    Id(Name),
-    /// An id in another app, qualified by the alias of its import (S-WORK-06).
-    ForeignId(Name),
-    /// A person, by an opaque id. It grants nothing by itself.
-    User,
-    /// Who a move runs as. Only the kernel builds one (`crate::kinds::principal`).
-    Principal,
-}
-
-/*~ } ~*/
-
 impl Type {
     /// The types directly inside this one.
     pub fn parts(&self) -> Vec<&Type> {
@@ -824,30 +1269,6 @@ impl Type {
     }
 }
 
-/*~ data { ~*/
-
-/// A value of one of the closed types.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Value {
-    Bool(bool),
-    Int(Int),
-    Text(String),
-    Time(Time),
-    Milliseconds(Int),
-    Blob(Blob),
-    Record(BTreeMap<Name, Value>),
-    List(Vec<Value>),
-    Set(BTreeSet<Value>),
-    Map(BTreeMap<Value, Value>),
-    Sum { variant: Name, payload: Option<Box<Value>> },
-    Id { record: Name, id: OpaqueId },
-    ForeignId { alias: Name, id: OpaqueId },
-    User(OpaqueId),
-    Principal(Principal),
-}
-
-/*~ } ~*/
-
 impl Value {
     /// The values directly inside this one.
     pub fn parts(&self) -> Vec<&Value> {
@@ -898,9 +1319,20 @@ pub open spec fn values_are_ordered() -> bool {
     &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Value>()
 }
 
+/// These fields hold a value of this field's type under its name.
+pub open spec fn field_is_held(values: Seq<(Name, Value)>, field: (Name, Type), below: nat) -> bool
+    decreases below + 1, 0nat,
+{
+    exists|place: int| {
+        &&& 0 <= place < values.len()
+        &&& (#[trigger] values[place]).0@ == field.0@
+        &&& has_type(values[place].1, field.1, below)
+    }
+}
+
 /// This value is of this type, as `Value::conforms_to` reads it with this many levels.
 pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
-    decreases levels,
+    decreases levels, 1nat,
 {
     levels > 0 && {
         let below = (levels - 1) as nat;
@@ -917,11 +1349,9 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
             Type::Principal => value is Principal,
             Type::Record(fields) => value matches Value::Record(values) && {
                 &&& values@.len() == fields@.len()
-                &&& forall|name: Name| #[trigger] fields@.contains_key(name) ==> {
-                    &&& values@.contains_key(name)
-                    &&& has_type(values@[name], fields@[name], below)
-                }
+                &&& forall|at: int| 0 <= at < fields@.len() ==> field_is_held(values@, #[trigger] fields@[at], below)
             },
+<<<<<<< HEAD
             Type::List(item) => value matches Value::List(values) && {
                 forall|at: int| 0 <= at < values@.len() ==> has_type(#[trigger] values@[at], *item, below)
             },
@@ -937,6 +1367,21 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
             Type::Sum(variants) => value matches Value::Sum { variant, payload } && {
                 &&& variants@.contains_key(variant)
                 &&& match (variants@[variant], payload) {
+=======
+            Type::List(item) => value matches Value::List(values) && forall|at: int|
+                0 <= at < values@.len() ==> has_type(#[trigger] values@[at], *item, below),
+            Type::Set(item) => value matches Value::Set(values) && forall|at: int|
+                0 <= at < values@.len() ==> has_type(#[trigger] values@[at], *item, below),
+            Type::Map(key_type, value_type) => value matches Value::Map(entries) && forall|at: int|
+                0 <= at < entries@.len() ==> {
+                    &&& has_type((#[trigger] entries@[at]).0, *key_type, below)
+                    &&& has_type(entries@[at].1, *value_type, below)
+                },
+            Type::Sum(variants) => value matches Value::Sum { variant, payload } && exists|place: int| {
+                &&& 0 <= place < variants@.len()
+                &&& (#[trigger] variants@[place]).0@ == variant@
+                &&& match (variants@[place].1, payload) {
+>>>>>>> 9cb95458eee099197db9de1927b6092f340d8d11
                     (None, None) => true,
                     (Some(payload_type), Some(held)) => has_type(*held, payload_type, below),
                     _ => false,
@@ -947,6 +1392,7 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
 }
 ~*/
 
+<<<<<<< HEAD
 /*~
 proof fn lemma_a_list_holds_its_type(value: Value, expected: Type, levels: nat, at: int)
     requires
@@ -982,6 +1428,30 @@ proof fn lemma_a_map_holds_its_type(value: Value, expected: Type, levels: nat, k
 {
 }
 ~*/
+=======
+/// What this map holds at this name, if it holds anything there.
+fn named_in<'a, V>(map: &'a SortedMap<Name, V>, name: &Name) -> Option<&'a V> /*~ named found ~*/
+/*~
+    ensures
+        found matches Some(value) ==> exists|place: int| {
+            &&& 0 <= place < map@.len()
+            &&& (#[trigger] map@[place]).0@ == name@
+            &&& map@[place].1 == *value
+        },
+~*/
+{
+    let entries = map.entries();
+    for entry in /*~ it: ~*/ entries.iter()
+    /*~ invariant entries@ == map@, ~*/
+    {
+        /*~ proof { assert(map@[it.index@ as int] == *entry); } ~*/
+        if entry.0.same(name) {
+            return Some(&entry.1);
+        }
+    }
+    None
+}
+>>>>>>> 9cb95458eee099197db9de1927b6092f340d8d11
 
 impl Value {
     /// Is this a value of that type? Each value has one type, and a count of milliseconds below zero
@@ -1031,12 +1501,11 @@ impl Value {
                 let Value::Record(values) = self else {
                     return Ok(false);
                 };
-                if values.len() != fields.len() {
+                if values.entries().len() != fields.entries().len() {
                     return Ok(false);
                 }
-                let walk = fields.iter();
-                /*~ let ghost all = walk.remaining(); ~*/
-                for (name, field_type) in /*~ it: ~*/ walk
+                let entries = fields.entries();
+                for entry in /*~ it: ~*/ entries.iter()
                 /*~
                     invariant
                         *self == Value::Record(*values),
@@ -1045,16 +1514,11 @@ impl Value {
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
-                        it.seq() == all,
-                        forall|at: int| 0 <= at < all.len()
-                            ==> fields@.contains_key(*all[at].0) && fields@[*all[at].0] == *all[at].1,
-                        forall|name: Name| #[trigger] fields@.contains_key(name) ==> all.contains((&name, &fields@[name])),
-                        forall|at: int| 0 <= at < it.index@ ==> {
-                            &&& values@.contains_key(*all[at].0)
-                            &&& has_type(values@[*all[at].0], fields@[*all[at].0], below.levels())
-                        },
+                        entries@ == fields@,
+                        forall|at: int| 0 <= at < it.index@ ==> field_is_held(values@, #[trigger] fields@[at], below.levels()),
                 ~*/
                 {
+<<<<<<< HEAD
                     /*~ proof { assert(*all[it.index@ as int].0 == *name && *all[it.index@ as int].1 == *field_type); } ~*/
                     let Some(value) = values.get(name) else {
                         /*~
@@ -1072,18 +1536,35 @@ impl Value {
                             assert(!has_type(values@[*name], fields@[*name], (levels - 1) as nat));
                         }
                         ~*/
+=======
+                    /*~ proof { assert(fields@[it.index@ as int] == *entry); } ~*/
+                    let Some(value) = named_in(values, &entry.0) else {
+                        return Ok(false);
+                    };
+                    if !value.conforms_to(&entry.1, below.child())? {
+>>>>>>> 9cb95458eee099197db9de1927b6092f340d8d11
                         return Ok(false);
                     }
+                    /*~
+                    proof {
+                        let place = choose|place: int| {
+                            &&& 0 <= place < values@.len()
+                            &&& (#[trigger] values@[place]).0@ == entry.0@
+                            &&& values@[place].1 == *value
+                        };
+                        assert(values@[place].0@ == fields@[it.index@ as int].0@);
+                        assert(field_is_held(values@, fields@[it.index@ as int], below.levels()));
+                    }
+                    ~*/
                 }
                 /*~
                 proof {
-                    assert forall|name: Name| #[trigger] fields@.contains_key(name) implies {
-                        &&& values@.contains_key(name)
-                        &&& has_type(values@[name], fields@[name], below.levels())
-                    } by {
-                        let at = choose|at: int| 0 <= at < all.len() && all[at] == (&name, &fields@[name]);
-                        assert(*all[at].0 == name);
+                    assert(below.levels() == (levels - 1) as nat);
+                    assert(values@.len() == fields@.len());
+                    assert forall|at: int| 0 <= at < fields@.len() implies field_is_held(values@, #[trigger] fields@[at], (levels - 1) as nat) by {
+                        assert(field_is_held(values@, fields@[at], below.levels()));
                     }
+                    assert(has_type(*self, *expected, levels));
                 }
                 ~*/
                 Ok(true)
@@ -1120,15 +1601,15 @@ impl Value {
                         return Ok(false);
                     }
                 }
+                /*~ proof { assert(has_type(*self, *expected, levels)); } ~*/
                 Ok(true)
             }
             Type::Set(item) => {
                 let Value::Set(values) = self else {
                     return Ok(false);
                 };
-                let walk = values.iter();
-                /*~ let ghost all = walk.remaining(); ~*/
-                for value in /*~ it: ~*/ walk
+                let items = values.items();
+                for value in /*~ it: ~*/ items.iter()
                 /*~
                     invariant
                         *self is Set,
@@ -1138,13 +1619,13 @@ impl Value {
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
-                        it.seq() == all,
-                        all.unref().to_set() == values@,
-                        forall|at: int| 0 <= at < it.index@ ==> has_type(*all[at], **item, below.levels()),
+                        items@ == values@,
+                        forall|at: int| 0 <= at < it.index@ ==> has_type(#[trigger] values@[at], **item, below.levels()),
                 ~*/
                 {
-                    /*~ proof { assert(*all[it.index@ as int] == *value); } ~*/
+                    /*~ proof { assert(values@[it.index@ as int] == *value); } ~*/
                     if !value.conforms_to(item, below.child())? {
+<<<<<<< HEAD
                         /*~ proof { assert(all.unref()[it.index@ as int] == *value); assert(all.unref().contains(*value)); assert(all.unref().to_set().contains(*value)); } ~*/
                         /*~
                         proof {
@@ -1156,28 +1637,20 @@ impl Value {
                             }
                         }
                         ~*/
+=======
+>>>>>>> 9cb95458eee099197db9de1927b6092f340d8d11
                         return Ok(false);
                     }
                 }
-                /*~
-                proof {
-                    assert forall|one: Value| #[trigger] values@.contains(one) implies has_type(one, **item, below.levels()) by {
-                        assert(all.unref().to_set().contains(one));
-                        assert(all.unref().contains(one));
-                        let at = choose|at: int| 0 <= at < all.unref().len() && all.unref()[at] == one;
-                        assert(*all[at] == one);
-                    }
-                }
-                ~*/
+                /*~ proof { assert(has_type(*self, *expected, levels)); } ~*/
                 Ok(true)
             }
             Type::Map(key_type, value_type) => {
                 let Value::Map(entries) = self else {
                     return Ok(false);
                 };
-                let walk = entries.iter();
-                /*~ let ghost all = walk.remaining(); ~*/
-                for (key, value) in /*~ it: ~*/ walk
+                let held = entries.entries();
+                for entry in /*~ it: ~*/ held.iter()
                 /*~
                     invariant
                         *self is Map,
@@ -1188,16 +1661,14 @@ impl Value {
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
-                        it.seq() == all,
-                        forall|at: int| 0 <= at < all.len()
-                            ==> entries@.contains_key(*all[at].0) && entries@[*all[at].0] == *all[at].1,
-                        forall|key: Value| #[trigger] entries@.contains_key(key) ==> all.contains((&key, &entries@[key])),
+                        held@ == entries@,
                         forall|at: int| 0 <= at < it.index@ ==> {
-                            &&& has_type(*all[at].0, **key_type, below.levels())
-                            &&& has_type(*all[at].1, **value_type, below.levels())
+                            &&& has_type((#[trigger] entries@[at]).0, **key_type, below.levels())
+                            &&& has_type(entries@[at].1, **value_type, below.levels())
                         },
                 ~*/
                 {
+<<<<<<< HEAD
                     /*~ proof { assert(*all[it.index@ as int].0 == *key && *all[it.index@ as int].1 == *value); } ~*/
                     if !key.conforms_to(key_type, below.child())? || !value.conforms_to(value_type, below.child())? {
                         /*~
@@ -1210,29 +1681,43 @@ impl Value {
                             }
                         }
                         ~*/
+=======
+                    /*~ proof { assert(entries@[it.index@ as int] == *entry); } ~*/
+                    if !entry.0.conforms_to(key_type, below.child())?
+                        || !entry.1.conforms_to(value_type, below.child())?
+                    {
+>>>>>>> 9cb95458eee099197db9de1927b6092f340d8d11
                         return Ok(false);
                     }
                 }
-                /*~
-                proof {
-                    assert forall|key: Value| #[trigger] entries@.contains_key(key) implies {
-                        &&& has_type(key, **key_type, below.levels())
-                        &&& has_type(entries@[key], **value_type, below.levels())
-                    } by {
-                        let at = choose|at: int| 0 <= at < all.len() && all[at] == (&key, &entries@[key]);
-                        assert(*all[at].0 == key);
-                    }
-                }
-                ~*/
+                /*~ proof { assert(has_type(*self, *expected, levels)); } ~*/
                 Ok(true)
             }
             Type::Sum(variants) => {
                 let Value::Sum { variant, payload } = self else {
                     return Ok(false);
                 };
-                match (variants.get(variant), payload) {
-                    (Some(None), None) => Ok(true),
-                    (Some(Some(payload_type)), Some(value)) => value.conforms_to(payload_type, below.child()),
+                let found = named_in(variants, variant);
+                /*~
+                let ghost place = if let Some(held) = found {
+                    choose|place: int| {
+                        &&& 0 <= place < variants@.len()
+                        &&& (#[trigger] variants@[place]).0@ == variant@
+                        &&& variants@[place].1 == *held
+                    }
+                } else {
+                    0int
+                };
+                ~*/
+                match (found, payload) {
+                    (Some(None), None) => {
+                        /*~ proof { assert(variants@[place].0@ == variant@); assert(has_type(*self, *expected, levels)); } ~*/
+                        Ok(true)
+                    }
+                    (Some(Some(payload_type)), Some(value)) => {
+                        /*~ proof { assert(variants@[place].0@ == variant@); } ~*/
+                        value.conforms_to(payload_type, below.child())
+                    }
                     (None, _) | (Some(None), Some(_)) | (Some(Some(_)), None) => Ok(false),
                 }
             }

@@ -10,7 +10,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
+<<<<<<< HEAD
 use temper_ir::encoding::Canonical;
+=======
+use temper_ir::encoding::write_u64;
+>>>>>>> 9cb95458eee099197db9de1927b6092f340d8d11
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::Principal;
@@ -21,7 +25,7 @@ use temper_step::integers::{add, subtract};
 use crate::MachineError;
 use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, RefusedFor};
 pub use crate::log::DEDUP_PREFIX;
-use crate::log::{put_bytes, put_count, put_text, write_value};
+use crate::log::{feed, put_bytes, put_count, put_text, write};
 
 /// The first time inside the one window dedup and history reads share (S-LOG-10), as of this time.
 pub(crate) fn window_opens(now: &Time) -> Result<Time, MachineError> {
@@ -131,11 +135,11 @@ pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Res
     let mut ordered: Vec<_> = input.iter().collect();
     ordered.sort_by(|one, two| one.0.cmp(&two.0));
     let mut fed = Vec::new();
-    put_text(record.as_str(), &mut fed);
+    write(record, &mut fed)?;
     put_count(ordered.len(), &mut fed);
     for (key, value) in ordered {
-        put_text(key, &mut fed);
-        write_value(value, &mut fed)?;
+        put_text(key, &mut fed)?;
+        write(value, &mut fed)?;
     }
     Ok(sha256(&fed).0.to_vec())
 }
@@ -143,9 +147,9 @@ pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Res
 /// What a repeat is compared by: the action, the digest of the params and the principal.
 pub(crate) fn fingerprint(action: &Name, params: &[u8], principal: &Principal) -> Result<Vec<u8>, MachineError> {
     let mut fed = Vec::new();
-    put_text(action.as_str(), &mut fed);
-    put_bytes(params, &mut fed);
-    write_value(&Value::Principal(principal.clone()), &mut fed)?;
+    write(action, &mut fed)?;
+    put_bytes(params, &mut fed)?;
+    write(principal, &mut fed)?;
     Ok(sha256(&fed).0.to_vec())
 }
 
@@ -154,19 +158,28 @@ pub(crate) fn fingerprint(action: &Name, params: &[u8], principal: &Principal) -
 pub fn follow_on_key(sender: &str, parent: &CommitKey, position: u64, step: u64) -> CommitKey {
     // A kernel move's digest starts with its own form's kind, and this kind is not it, so the two never meet.
     let mut fed = alloc::vec![b'f'];
-    put_text(sender, &mut fed);
-    parent.put(&mut fed);
-    position.encode(&mut fed);
-    step.encode(&mut fed);
+    feed(sender.as_bytes(), &mut fed);
+    match parent {
+        CommitKey::Caller(key) => {
+            fed.push(b'c');
+            feed(key.as_bytes(), &mut fed);
+        }
+        CommitKey::Kernel(key) => {
+            fed.push(b'k');
+            feed(key, &mut fed);
+        }
+    }
+    write_u64(position, &mut fed);
+    write_u64(step, &mut fed);
     CommitKey::Kernel(sha256(&fed).0.to_vec())
 }
 
 /// The key of the commit that journals how the message under this key ended: a fixed-size digest of that key, so one
 /// message has one outcome however many answers come back.
-pub(crate) fn outcome_key(message: &CommitKey) -> CommitKey {
+pub(crate) fn outcome_key(message: &CommitKey) -> Result<CommitKey, InputError> {
     let mut fed = alloc::vec![b'o'];
-    message.put(&mut fed);
-    CommitKey::Kernel(sha256(&fed).0.to_vec())
+    message.put(&mut fed)?;
+    Ok(CommitKey::Kernel(sha256(&fed).0.to_vec()))
 }
 
 /// The key of a move the kernel makes on its own: a fixed-size digest of its cause.
@@ -178,6 +191,6 @@ pub(crate) fn kernel_move_key(asked: &KernelMove) -> CommitKey {
 pub(crate) fn give_up_key(arming: u64, timer: &Name) -> CommitKey {
     let cause = KernelCause::GiveUp { arming };
     let mut fed = KernelMove { cause }.to_bytes();
-    put_text(timer.as_str(), &mut fed);
+    feed(timer.as_str().as_bytes(), &mut fed);
     CommitKey::Kernel(sha256(&fed).0.to_vec())
 }

@@ -4,6 +4,7 @@
 
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Name, Value};
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::platform::{app_in, tenant_in};
 
 const POST: &str = "POST";
@@ -14,6 +15,7 @@ const ISSUERS: &str = "issuers";
 const APPS: &str = "apps";
 const BUNDLES: &str = "bundles";
 const RECORDS: &str = "tdata";
+const DECISIONS: &str = "decisions";
 /// What a bound action's name starts with, on a path whose namespace is the app's.
 const NAMESPACE: &str = "App.";
 
@@ -26,6 +28,10 @@ pub enum Route {
     },
     MakeApp,
     ProposeBundle {
+        app: AppId,
+    },
+    /// A caller's own ask for a pending decision (S-POLICY-06).
+    AskDecision {
         app: AppId,
     },
     Move {
@@ -51,7 +57,10 @@ impl Route {
     /// The app this route names, if it names one.
     pub const fn app(&self) -> Option<AppId> {
         match self {
-            Self::ProposeBundle { app } | Self::Move { app, .. } | Self::Read { app, .. } => Some(*app),
+            Self::ProposeBundle { app }
+            | Self::AskDecision { app }
+            | Self::Move { app, .. }
+            | Self::Read { app, .. } => Some(*app),
             Self::MakeTenant | Self::BindIssuer { .. } | Self::MakeApp => None,
         }
     }
@@ -80,11 +89,11 @@ fn decoded(segment: &str) -> Option<String> {
 }
 
 fn app_named(id: &str) -> Option<AppId> {
-    app_in(&Value::Text(id.to_owned()))
+    app_in(&Value::Text(id.into()))
 }
 
 fn tenant_named(id: &str) -> Option<TenantId> {
-    tenant_in(&Value::Text(id.to_owned()))
+    tenant_in(&Value::Text(id.into()))
 }
 
 /// `<Set>('<id>')`: the record's declared name and its id.
@@ -99,11 +108,10 @@ fn action_named(segment: &str) -> Option<Name> {
     Name::parse(decoded(segment)?.strip_prefix(NAMESPACE)?).ok()
 }
 
-/// A move's route, whose record's actor is one segment under its app. Its name holds the set, which no id holds a
-/// name's place in, so no two records of different sets share an actor.
+/// A move's route, whose record's actor is one segment under its app, by the name the kernel knows it by.
 fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Option<Route> {
     let (set, id) = record_of(&decoded(record_segment)?)?;
-    let actor = ActorId::new(&format!("{}-{id}", set.as_str())).ok()?;
+    let actor = ActorId::new(&name_at_the_door(&set, &id)).ok()?;
     Some(Route::Move {
         app: app_named(id_of_app)?,
         record: id,
@@ -115,7 +123,7 @@ fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Op
 /// A read's route, whose actor is named as a move's is.
 fn read_route(id_of_app: &str, record_segment: &str) -> Option<Route> {
     let (set, id) = record_of(&decoded(record_segment)?)?;
-    let actor = ActorId::new(&format!("{}-{id}", set.as_str())).ok()?;
+    let actor = ActorId::new(&name_at_the_door(&set, &id)).ok()?;
     Some(Route::Read {
         app: app_named(id_of_app)?,
         set,
@@ -143,6 +151,7 @@ pub fn route_of(method: &str, path: &str) -> Option<Route> {
         }),
         [APPS] => Some(Route::MakeApp),
         [APPS, id, BUNDLES] => Some(Route::ProposeBundle { app: app_named(id)? }),
+        [APPS, id, DECISIONS] => Some(Route::AskDecision { app: app_named(id)? }),
         [APPS, id, RECORDS, record_segment, action_segment] => move_route(id, record_segment, action_segment),
         _ => None,
     }

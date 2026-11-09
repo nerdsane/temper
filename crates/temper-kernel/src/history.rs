@@ -11,7 +11,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::HISTORY_PAGE_MOVES;
@@ -19,9 +19,7 @@ use temper_ir::values::{Name, OpaqueId, Time, Value};
 
 use crate::commit::CommitRecord;
 use crate::dedup::window_opens;
-use crate::log::{
-    LOG_PREFIX, Reader, log_key, put_count, put_position, put_text, read_position, read_value, write_value,
-};
+use crate::log::{Reader, commit_rows, put_count, put_position, put_text, read_position, read_value, write_value};
 use crate::outcome::{CallEnded, FailureCode, Reflects};
 use crate::read::AuthorizedRead;
 use crate::{MachineError, Txn};
@@ -49,11 +47,11 @@ pub struct HistoryRequest {
 impl HistoryRequest {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'h'];
-        put_text(self.record.as_str(), &mut out);
-        put_text(self.id.as_str(), &mut out);
+        put_text(self.record.as_str(), &mut out)?;
+        put_text(self.id.as_str(), &mut out)?;
         write_value(&Value::Principal(self.principal.clone()), &mut out)?;
         put_position(self.after.map(|cursor| cursor.after), &mut out);
-        self.most.encode(&mut out);
+        write_u64(self.most, &mut out);
         Ok(out)
     }
 
@@ -180,13 +178,13 @@ impl HistoryReply {
                 end_of_window,
             } => {
                 out.push(b'p');
-                decided.encode(&mut out);
+                write_u64(*decided, &mut out);
                 put_count(moves.len(), &mut out);
                 for one in moves {
-                    one.position.encode(&mut out);
-                    put_text(one.action.as_str(), &mut out);
+                    write_u64(one.position, &mut out);
+                    put_text(one.action.as_str(), &mut out)?;
                     write_value(&Value::Time(one.time.clone()), &mut out)?;
-                    write_value(&Value::Record(one.fields.clone()), &mut out)?;
+                    write_value(&Value::Record(one.fields.clone().into()), &mut out)?;
                 }
                 put_position(next.map(|cursor| cursor.after), &mut out);
                 match reach {
@@ -233,7 +231,7 @@ impl HistoryReply {
                         position,
                         action,
                         time: at,
-                        fields,
+                        fields: fields.into_entries().into_iter().collect(),
                     });
                 }
                 let next = read_position(&mut reader)?.map(|after| HistoryCursor { after });
@@ -278,15 +276,15 @@ pub(crate) fn history_page(
 ) -> Result<HistoryReply, MachineError> {
     let room = usize::try_from(asked.most.min(HISTORY_PAGE_MOVES.value().0)).unwrap_or(usize::MAX);
     let opens = window_opens(now)?;
-    let start = asked
-        .after
-        .map_or_else(Vec::new, |cursor| log_key(cursor.after.saturating_add(1)));
     let mut moves: Vec<HistoryMove> = Vec::new();
     let mut oldest = None;
     let mut past_the_edge = false;
     let mut next = None;
-    for (_, row) in txn.list(LOG_PREFIX, &start, usize::MAX)? {
+    for (_, row) in commit_rows(txn)? {
         let commit = CommitRecord::from_row(&row)?;
+        if asked.after.is_some_and(|cursor| commit.position <= cursor.after) {
+            continue;
+        }
         let Some(fields) = read.as_left_by(&commit) else {
             continue;
         };

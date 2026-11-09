@@ -126,7 +126,7 @@ impl DeclaredInputs {
                 for (input, expected) in fields {
                     values.insert(input.clone(), one(input, expected)?);
                 }
-                Value::Record(values)
+                Value::Record(values.into())
             }
             Type::Bool
             | Type::Int

@@ -3,6 +3,7 @@
 use crate::Entry;
 
 mod a_quint_app_answers_its_own_tenant;
+mod a_route_says_what_a_refusal_says;
 mod a_token_acts_in_its_issuers_tenant_alone;
 mod an_outage_is_no_verdict_on_a_credential;
 mod marks_say_who_makes_an_app;
@@ -34,5 +35,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_quint_app_answers_its_own_tenant",
         run: a_quint_app_answers_its_own_tenant::run,
+    },
+    Entry {
+        name: "a_route_says_what_a_refusal_says",
+        run: a_route_says_what_a_refusal_says::run,
     },
 ];
