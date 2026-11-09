@@ -458,6 +458,9 @@ enum At {
     ReadingHistory {
         actor: String,
         bundle: String,
+        /// What every actor of its app is called under.
+        actors: String,
+        /// The record type it reads.
         set: Name,
     },
     Status(StatusAt),
@@ -551,6 +554,9 @@ struct Reading {
 /// What a read's answer is held to once its actor has answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ReadAsked {
+    /// What every actor of its app is called under.
+    actors: String,
+    /// The record type it reads.
     set: Name,
     select: Vec<String>,
     least: Option<u64>,
@@ -1720,7 +1726,12 @@ impl Api {
                 self.heard_pointer_of_read(control_reply(reply), *reading, &actors)
             }
             At::Reading { actor, bundle, ask } => self.heard_read(reply, &actor, &bundle, &ask),
-            At::ReadingHistory { actor, bundle, set } => self.heard_history(reply, &actor, &bundle, &set),
+            At::ReadingHistory {
+                actor,
+                bundle,
+                actors,
+                set,
+            } => self.heard_history(reply, &actor, &bundle, &actors, &set),
             At::AppToServe { serving } => Self::heard_app_to_serve(platform_reply(reply), serving),
             At::PointerToServe { serving, actors } => {
                 self.heard_pointer_to_serve(control_reply(reply), &serving, &actors)
@@ -2392,7 +2403,16 @@ impl Api {
                 most,
             };
             return match asked.to_bytes() {
-                Ok(body) => asking(actor.clone(), body, At::ReadingHistory { actor, bundle, set }),
+                Ok(body) => asking(
+                    actor.clone(),
+                    body,
+                    At::ReadingHistory {
+                        actor,
+                        bundle,
+                        actors: actors.to_owned(),
+                        set,
+                    },
+                ),
                 Err(_) => done(unavailable()),
             };
         }
@@ -2402,6 +2422,7 @@ impl Api {
             principal,
         };
         let ask = ReadAsked {
+            actors: actors.to_owned(),
             set,
             select: ask.select().to_vec(),
             least,
@@ -2430,9 +2451,10 @@ impl Api {
 
     /// The page the door let this caller have, or the outcome that says why not. A page that can't be served is
     /// unavailable and may be asked again, and a page at the window's edge is a page, which says so.
-    fn heard_history(&self, reply: Option<&[u8]>, actor: &str, bundle: &str, set: &Name) -> Turn {
+    fn heard_history(&self, reply: Option<&[u8]>, actor: &str, bundle: &str, actors: &str, set: &Name) -> Turn {
         let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
-        let app = self.held.get(bundle).map(|held| &held.app);
+        let held = self.held_of(actors, bundle);
+        let app = held.as_ref().map(|held| &held.app);
         let answered = match history_outcome(actor, ended) {
             HistoryOutcome::Page(page) => page_answer(&page, bundle, app, set).unwrap_or_else(unavailable),
             HistoryOutcome::Absent { .. } => refused(Status::NotFound, "no_such_record"),
@@ -2458,7 +2480,8 @@ impl Api {
                 if !ask.select.is_empty() {
                     fields.retain(|name, _| ask.select.iter().any(|one| one == name.as_str()));
                 }
-                let form = fields_form(self.held.get(bundle).map(|held| &held.app), &ask.set, &fields);
+                let held = self.held_of(&ask.actors, bundle);
+                let form = fields_form(held.as_ref().map(|held| &held.app), &ask.set, &fields);
                 match (form, reflects.position) {
                     (Some(form), Some(position)) => answer(
                         Status::Done,
