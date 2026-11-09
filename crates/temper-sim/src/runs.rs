@@ -9,9 +9,9 @@ use crate::{Event, Plant, scenario_name};
 use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::Row;
 use temperd_dst::exec::Op;
+use temperd_dst::exec::SimActor;
 use temperd_dst::{Cluster, Step};
 use temperd_execution::Firing;
-use temperd_dst::exec::SimActor;
 use temperd_execution::engine::{Done, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
 
