@@ -564,6 +564,17 @@ pub const RECORDS_A_RULE_COMPARES: Limit<Count> = Limit::new(
     Reason::Spec("S-VERIFY-04: 3 when the rule compares records of one type"),
 );
 
+/// The most records of a type a number in a rule asks one search for. A rule that compares a count with a number takes
+/// one more record than that number to break, and past this no search could reach it inside a rule's budget, so the rule
+/// keeps the records it names and goes to its proof.
+pub const RECORDS_A_COUNT_TAKES: Limit<Count> = Limit::new(
+    "records of a type a number in a rule asks one search for",
+    Count(8),
+    Reason::Attack(
+        "a rule comparing a count with a number no search can reach, to make admission build that many records",
+    ),
+);
+
 /// How many records of a type one search holds, when only messages connect it to what the rule names.
 pub const RECORDS_MESSAGES_CONNECT: Limit<Count> = Limit::new(
     "records of a type connected by messages to what a rule names, in one search",

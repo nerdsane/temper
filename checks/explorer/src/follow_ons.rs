@@ -340,8 +340,9 @@ fn rule_on(record_type: usize, kind: RuleKind) -> RuleFacts {
         kind,
         mentions: vec![record_type],
         compares: vec![],
+        at_least: 0,
     }
-}
+    }
 
 /// A send's claim does not wait for a rule to name its types. An app whose rules speak only of a type no
 /// message reaches, or that has no rule at all, still gets the run where a receiver refuses its send.

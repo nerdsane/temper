@@ -6,6 +6,7 @@ mod a_condition_decides_what_it_says;
 mod a_condition_with_no_form_is_never_dropped;
 mod a_fire_is_decided_under_every_fault;
 mod a_grant_gives_only_what_it_names;
+mod a_permit_moves_only_a_record_of_its_actor;
 mod a_request_is_weighed_before_it_is_read;
 mod acting_for_is_the_person_behind_the_move;
 mod cause_is_in_every_request;
@@ -32,6 +33,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_request_is_weighed_before_it_is_read",
         run: a_request_is_weighed_before_it_is_read::run,
+    },
+    Entry {
+        name: "a_permit_moves_only_a_record_of_its_actor",
+        run: a_permit_moves_only_a_record_of_its_actor::run,
     },
     Entry {
         name: "a_grant_gives_only_what_it_names",
