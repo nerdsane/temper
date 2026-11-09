@@ -28,9 +28,10 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
 use crate::admitted::{Load, decide_load};
 use crate::commit::{
-    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_control_move, commit_time_after,
+    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after,
     commits_of_the_tail, every_commit, kernel_request, read_that_did_not_answer,
 };
+use crate::facts::{BundleHash, Fact, Parent, RefusedWhy};
 use crate::log::{Reader, put_text, read_value, write_value};
 use crate::refusal::{Asked, may_ask};
 use crate::scope::RunningScope;
@@ -198,6 +199,8 @@ pub enum ControlRefusal {
     NotCompiled,
     /// That key already names another move on this actor: of another kind, by another caller or of something else.
     KeyConflict,
+    /// What it names as a bundle or a parent is no bundle's hash.
+    NotABundle,
     /// The machine could not do this.
     CouldNotRun { why: String },
 }
@@ -234,6 +237,7 @@ impl ControlRefusal {
             Self::NotAdmitted => out.push(b'a'),
             Self::NotCompiled => out.push(b'm'),
             Self::KeyConflict => out.push(b'k'),
+            Self::NotABundle => out.push(b'h'),
             Self::CouldNotRun { why } => {
                 out.push(b'x');
                 put_text(why, out)?;
@@ -249,6 +253,7 @@ impl ControlRefusal {
             b'a' => Self::NotAdmitted,
             b'm' => Self::NotCompiled,
             b'k' => Self::KeyConflict,
+            b'h' => Self::NotABundle,
             b'x' => Self::CouldNotRun { why: reader.text()? },
             _ => {
                 return Err(InputError::Malformed {
@@ -391,23 +396,23 @@ pub struct PointerMove {
 }
 
 /// What holds a proposal in the log, one row for it and one for its end.
-const PROPOSAL: &str = "Proposal";
+pub(crate) const PROPOSAL: &str = "Proposal";
 /// What holds a move of the pointer in the log.
-const POINTER: &str = "Pointer";
+pub(crate) const POINTER: &str = "Pointer";
 const PROPOSE: &str = "Propose";
 const END_ADMISSION: &str = "EndAdmission";
 const DEPLOY: &str = "Deploy";
-const BUNDLE: &str = "bundle";
-const PARENT: &str = "parent";
-const HOLDER_EPOCH: &str = "holder_epoch";
-const REFUSED_WHY: &str = "refused_why";
-const ADMITTED: &str = "admitted";
+pub(crate) const BUNDLE: &str = "bundle";
+pub(crate) const PARENT: &str = "parent";
+pub(crate) const HOLDER_EPOCH: &str = "holder_epoch";
+pub(crate) const REFUSED_WHY: &str = "refused_why";
+pub(crate) const ADMITTED: &str = "admitted";
 /// What holds a pending decision in the log.
-const PENDING_DECISION: &str = "PendingDecision";
+pub(crate) const PENDING_DECISION: &str = "PendingDecision";
 const ASK_DECISION: &str = "AskDecision";
-const ASKED_MOVE: &str = "asked_move";
-const ASKED_READ: &str = "asked_read";
-const ASKED_OF: &str = "asked_of";
+pub(crate) const ASKED_MOVE: &str = "asked_move";
+pub(crate) const ASKED_READ: &str = "asked_read";
+pub(crate) const ASKED_OF: &str = "asked_of";
 
 fn name(text: &str) -> Result<Name, MachineError> {
     Ok(Name::parse(text)?)
@@ -472,8 +477,8 @@ pub fn pending_decisions(log: &[CommitRecord]) -> Vec<PendingDecision> {
 
 /// A proposal, as the log holds it.
 struct Proposal {
-    bundle: String,
-    parent: String,
+    bundle: BundleHash,
+    parent: Parent,
     outcome: AdmissionOutcome,
 }
 
@@ -518,8 +523,8 @@ impl ControlLog {
             None => AdmissionOutcome::Unknown,
         };
         Some(Proposal {
-            bundle: text_of(fields, BUNDLE)?,
-            parent: text_of(fields, PARENT)?,
+            bundle: BundleHash::parse(&text_of(fields, BUNDLE)?)?,
+            parent: Parent::parse(&text_of(fields, PARENT)?)?,
             outcome,
         })
     }
@@ -562,24 +567,19 @@ fn may_change_the_app(principal: &Principal) -> bool {
     matches!(principal.kind(), CallerKind::Person | CallerKind::AgentForPerson)
 }
 
-/// What a verdict record's text comes to for this bundle, by what a serving node does with a bundle (C-15).
-fn outcome_of_verdict(bundle: &str, text: &str) -> AdmissionOutcome {
+/// Why a verdict record's text does not admit this bundle, by what a serving node does with a bundle (C-15), or nothing
+/// if it admits it. The kernel says why in its own words, since a commit holds the answer and no verdict's text.
+fn refusal_of_verdict(bundle: BundleHash, text: &str) -> Option<RefusedWhy> {
     let Some(record) = VerdictRecord::read(text) else {
-        return AdmissionOutcome::Refused {
-            why: String::from("its text is no verdict record"),
-        };
+        return Some(RefusedWhy::NoVerdict);
     };
+    let bundle = bundle.hex();
     if record.key.bundle != bundle {
-        return AdmissionOutcome::Refused {
-            why: format!("its verdict is on {}", record.key.bundle),
-        };
+        return Some(RefusedWhy::OnAnotherBundle);
     }
-    let refused_at = record.refused_at.clone();
-    match decide_load(bundle, &THIS_RELEASE, &[record]) {
-        Load::Serve { .. } => AdmissionOutcome::Admitted,
-        Load::Refused => AdmissionOutcome::Refused {
-            why: refused_at.unwrap_or_else(|| String::from("its verdict does not admit it")),
-        },
+    match decide_load(&bundle, &THIS_RELEASE, &[record]) {
+        Load::Serve { .. } => None,
+        Load::Refused => Some(RefusedWhy::DoesNotAdmit),
     }
 }
 
@@ -597,20 +597,12 @@ impl Control<'_> {
         position: u64,
         request: &MoveRequest,
         cause: Cause,
-        written: WrittenRecord,
+        fact: Fact,
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
         let last_time = self.log.commits.last().map(|last| &last.commit_time);
         let commit_time = commit_time_after(last_time, txn.now());
-        append_control_move(
-            request,
-            cause,
-            &self.head,
-            position,
-            commit_time,
-            alloc::vec![written],
-            txn,
-        )
+        append_fact_move(request, cause, &self.head, position, commit_time, &[fact], txn)
     }
 
     fn caller_request(action: Name, principal: &Principal, key: &str) -> Result<MoveRequest, MachineError> {
@@ -639,6 +631,11 @@ impl Control<'_> {
                 reason: ControlRefusal::Caller,
             });
         }
+        let (Some(hash), Some(built_on)) = (BundleHash::parse(bundle), Parent::parse(parent)) else {
+            return Ok(ControlReply::Refused {
+                reason: ControlRefusal::NotABundle,
+            });
+        };
         let this_move = (PROPOSAL, [(BUNDLE, bundle), (PARENT, parent)]);
         match self
             .log
@@ -648,18 +645,14 @@ impl Control<'_> {
             Ok(None) => {}
             Err(reason) => return Ok(ControlReply::Refused { reason }),
         }
-        let fields = [
-            (name(BUNDLE)?, Value::Text(String::from(bundle).into())),
-            (name(PARENT)?, Value::Text(String::from(parent).into())),
-            (name(HOLDER_EPOCH)?, epoch_value(txn.epoch())),
-        ];
-        let written = WrittenRecord {
-            record: name(PROPOSAL)?,
-            id: OpaqueId::parse(&position.to_string())?,
-            fields: fields.into_iter().collect(),
+        let fact = Fact::Proposal {
+            at: position,
+            bundle: hash,
+            parent: built_on,
+            holder_epoch: txn.epoch(),
         };
         let request = Self::caller_request(name(PROPOSE)?, principal, key)?;
-        self.append(position, &request, Cause::Request, written, txn)?;
+        self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::Proposed { position })
     }
 
@@ -679,24 +672,17 @@ impl Control<'_> {
         if asked.outcome != AdmissionOutcome::Running {
             return Ok(ControlReply::Admission { outcome: asked.outcome });
         }
-        let outcome = outcome_of_verdict(&asked.bundle, verdict);
-        let mut fields = BTreeMap::new();
-        if let AdmissionOutcome::Refused { why } = &outcome {
-            fields.insert(name(REFUSED_WHY)?, Value::Text(why.clone().into()));
-        } else {
-            fields.insert(name(ADMITTED)?, Value::Bool(true));
-        }
-        let written = WrittenRecord {
-            record: name(PROPOSAL)?,
-            id: OpaqueId::parse(&proposal.to_string())?,
-            fields,
-        };
+        let refused = refusal_of_verdict(asked.bundle, verdict);
+        let outcome = refused.map_or(AdmissionOutcome::Admitted, |why| AdmissionOutcome::Refused {
+            why: why.text(),
+        });
+        let fact = Fact::AdmissionEnded { proposal, refused };
         let request = MoveRequest {
             action: name(END_ADMISSION)?,
             key: format!("admission/{proposal}"),
             ..kernel_request(Vec::new())?
         };
-        self.append(position, &request, Cause::EffectAnswer, written, txn)?;
+        self.append(position, &request, Cause::EffectAnswer, fact, txn)?;
         Ok(ControlReply::Admission { outcome })
     }
 
@@ -715,10 +701,10 @@ impl Control<'_> {
             return refused(ControlRefusal::Caller);
         }
         let asked = self.log.proposal(proposal, txn.epoch());
-        let bundle_asked = asked.as_ref().map_or("", |one| one.bundle.as_str());
+        let bundle_asked = asked.as_ref().map_or_else(String::new, |one| one.bundle.hex());
         match self
             .log
-            .repeat_of(key, (DEPLOY, principal), (POINTER, &[(BUNDLE, bundle_asked)]))
+            .repeat_of(key, (DEPLOY, principal), (POINTER, &[(BUNDLE, bundle_asked.as_str())]))
         {
             Ok(Some(position)) => return Ok(ControlReply::Committed { position }),
             Ok(None) => {}
@@ -730,26 +716,21 @@ impl Control<'_> {
         if asked.outcome != AdmissionOutcome::Admitted {
             return refused(ControlRefusal::NotAdmitted);
         }
-        if !self.holds.compiled.contains(&asked.bundle) {
+        if !self.holds.compiled.contains(&bundle_asked) {
             return refused(ControlRefusal::NotCompiled);
         }
-        if self.head.bundle != asked.parent {
+        if self.head.bundle != asked.parent.text() {
             return Ok(ControlReply::Conflict {
                 head: self.head.bundle.clone(),
-                parent: asked.parent,
+                parent: asked.parent.text(),
             });
         }
-        let fields = [
-            (name(BUNDLE)?, Value::Text(asked.bundle.into())),
-            (name(PARENT)?, Value::Text(asked.parent.into())),
-        ];
-        let written = WrittenRecord {
-            record: name(POINTER)?,
-            id: OpaqueId::parse(POINTER)?,
-            fields: fields.into_iter().collect(),
+        let fact = Fact::Pointer {
+            bundle: asked.bundle,
+            parent: asked.parent,
         };
         let request = Self::caller_request(name(DEPLOY)?, principal, key)?;
-        self.append(position, &request, Cause::Request, written, txn)?;
+        self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::Committed { position })
     }
 
@@ -776,18 +757,13 @@ impl Control<'_> {
         if let Some(waiting) = waiting {
             return Ok(ControlReply::DecisionWaits { decision: waiting.id });
         }
-        let what = match asked {
-            Asked::Move { action } => (name(ASKED_MOVE)?, Value::Text(action.as_str().into())),
-            Asked::Read { record } => (name(ASKED_READ)?, Value::Text(record.as_str().into())),
-        };
-        let fields = [what, (name(ASKED_OF)?, Value::Text(record.as_str().into()))];
-        let written = WrittenRecord {
-            record: name(PENDING_DECISION)?,
-            id: OpaqueId::new(position.to_string()),
-            fields: fields.into_iter().collect(),
+        let fact = Fact::PendingDecision {
+            at: position,
+            asked: asked.clone(),
+            record: record.clone(),
         };
         let request = Self::caller_request(name(ASK_DECISION)?, caller, &format!("decision/{position}"))?;
-        self.append(position, &request, Cause::Request, written, txn)?;
+        self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::DecisionWaits { decision: position })
     }
 

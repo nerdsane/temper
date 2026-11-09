@@ -47,7 +47,7 @@ const CALIBRATION: &str = "proofs/budget/calibration.txt";
 /// all is far past this.
 const SOLVER_OVERSHOOT: u64 = 1_000;
 
-fn tools_at(solvers: &str, scratch: &str) -> Result<Tools, String> {
+pub fn tools_at(solvers: &str, scratch: &str) -> Result<Tools, String> {
     let tools = Tools {
         cvc5: format!("{solvers}/cvc5"),
         z3: format!("{solvers}/z3"),

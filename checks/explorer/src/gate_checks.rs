@@ -395,18 +395,69 @@ fn the_gate_writes_each_verdict(tools: &Tools, log: &mut Log) -> Result<(), Stri
     Ok(())
 }
 
-/// A rule a real run shows false can't also have a proof the checker takes: that would be the two sides of the one
-/// step reading an app two ways. And every app a person wrote reads through the step over solver terms.
-fn the_sides_of_the_step_agree(tools: &Tools, log: &mut Log) -> Result<(), String> {
+/// Room for any proof, so that what stops one is its answer and not its budget.
+fn open_budget() -> ProofBudget {
     let wide = Count(4_000_000_000);
-    let open = ProofBudget {
+    ProofBudget {
         cvc5_per_rule: wide,
         cvc5_per_app: wide,
         z3_per_rule: wide,
         z3_per_app: wide,
         steps_per_rule: wide,
         steps_per_app: wide,
-    };
+    }
+}
+
+/// A rule that holds only when a follow-on lands first has no proof either side will take, and is rejected as false,
+/// with no solver asked (S-WORK-12). A send that names a path for its refusal claims nothing, so no refusal is held
+/// against it, and what proof its rule has stands.
+pub fn a_stale_follow_on_has_no_proof(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let door = crate::apps::door();
+    let judged = judge_rules(&door, tools, &mut ProofStore::default()).map_err(|failure| format!("{failure:?}"))?;
+    log.check(
+        outcome_of(&judged, "brought_only_while_open") == Some(RuleOutcome::RejectedFalse) && judged.asked == 0,
+        format!(
+            "the door: the stale bring's run rejects its rule as false, and no solver is asked: {:?}, asked {}",
+            outcome_of(&judged, "brought_only_while_open"),
+            judged.asked
+        ),
+    );
+    let proofs: Vec<RuleQuestions> = questions_of(&door, Asking::OnePerRule)
+        .into_iter()
+        .filter(|(_, why)| why.is_none())
+        .map(|(question, _)| question)
+        .collect();
+    log.check(
+        !proofs.is_empty(),
+        "the door: the obligation builder gives its rule a question",
+    );
+    let proved = prove_app(tools, &proofs, &open_budget(), &mut ProofStore::default())
+        .map_err(|failure| format!("{failure:?}"))?;
+    log.check(
+        !proved
+            .rules
+            .iter()
+            .any(|rule| matches!(rule.outcome, ProofOutcome::Accepted(_))),
+        "the door: and asked directly, no proof of it is accepted",
+    );
+
+    let noted = crate::apps::sends(true);
+    let judged = judge_rules(&noted, tools, &mut ProofStore::default()).map_err(|failure| format!("{failure:?}"))?;
+    log.check(
+        judged.defect.is_none() && outcome_of(&judged, "seats_are_seats").is_some_and(|outcome| !outcome.is_rejected()),
+        format!(
+            "sends that each name a path: no refusal is held against them, so their rule stands: {:?}, {:?}",
+            outcome_of(&judged, "seats_are_seats"),
+            judged.defect
+        ),
+    );
+    Ok(())
+}
+
+/// A rule a real run shows false can't also have a proof the checker takes: that would be the two sides of the one
+/// step reading an app two ways. And every app a person wrote reads through the step over solver terms.
+fn the_sides_of_the_step_agree(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let open = open_budget();
     for path in [LAMPS, ALL_PROVEN, EVERY_OPERATOR, COUNTER, REGISTRY, FORMS, SHOP] {
         let app = app_of(path)?;
         let step = AppOnTheStep::new(app.clone());
