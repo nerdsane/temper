@@ -604,7 +604,9 @@ impl<M: MakesMachine> Run<M> {
     /// Some node reports this actor ready, and its read through the read door answered this.
     pub fn is_ready_on(&self, actor: &str, read: ReadAnswer) -> bool {
         let statuses = self.statuses(actor);
-        statuses.iter().any(|(_, status)| *status == StartStatus::Ready { read })
+        statuses
+            .iter()
+            .any(|(_, status)| *status == StartStatus::Ready { read })
     }
 
     /// Every row of this actor, as the node with the longest copy of it has them.
@@ -754,7 +756,9 @@ impl Platform {
             return self.fail("the operator's configuration names a platform issuer, and the cluster's log holds none");
         };
         if Some(&stored) != named.platform_issuer.as_ref() {
-            return self.fail(format!("the cluster's log holds {stored:?}, and the operator named {named:?}"));
+            return self.fail(format!(
+                "the cluster's log holds {stored:?}, and the operator named {named:?}"
+            ));
         }
         let rows = self.rows_of(CLUSTER_LOG)?;
         let commits = commits_in(&rows).or_else(|why| self.fail(why))?;

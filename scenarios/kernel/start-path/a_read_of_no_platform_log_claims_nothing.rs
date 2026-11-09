@@ -35,7 +35,10 @@ fn door_says(
     let body = run.platform_ask(action, input)?;
     let ended = run.through_the_door(log, &body)?;
     let Event::Answered { reply, .. } = &ended else {
-        return run.fail(format!("{} on {log} through the door ended as {ended:?}", action.word()));
+        return run.fail(format!(
+            "{} on {log} through the door ended as {ended:?}",
+            action.word()
+        ));
     };
     match PlatformReply::from_bytes(reply) {
         Ok(reply) => Ok(reply),
@@ -54,7 +57,10 @@ fn says_none_and_leaves_no_trace(
     run.left_no_trace(log, action.word())?;
     let none = PlatformRefusal::NoSuch;
     if !matches!(&told, PlatformReply::Refused { reason, .. } if *reason == none) {
-        return run.fail(format!("{} on {log}, which has no files, was told {told:?}", action.word()));
+        return run.fail(format!(
+            "{} on {log}, which has no files, was told {told:?}",
+            action.word()
+        ));
     }
     Ok(())
 }
@@ -118,7 +124,9 @@ fn script(run: &mut Platform) -> Result<(), Failure> {
     }
     let found = door_says(run, &log, PlatformAction::ReadBinding, pair())?;
     if !matches!(found, PlatformReply::Found { .. }) {
-        return run.fail(format!("a read of {log} with files through the door was told {found:?}"));
+        return run.fail(format!(
+            "a read of {log} with files through the door was told {found:?}"
+        ));
     }
     Ok(())
 }

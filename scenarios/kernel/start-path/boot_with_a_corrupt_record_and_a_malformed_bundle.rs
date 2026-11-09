@@ -90,7 +90,10 @@ fn calls_fail(run: &mut Script, from: u64, actor: &str) -> Result<(), Failure> {
 /// Some node says exactly this of the actor's start. What else any node said of it, a fault made.
 fn is_failed(run: &Script, actor: &str, why: StartFailure) -> Result<(), Failure> {
     let statuses = run.statuses(actor);
-    if !statuses.iter().any(|(_, status)| *status == StartStatus::Failed { why }) {
+    if !statuses
+        .iter()
+        .any(|(_, status)| *status == StartStatus::Failed { why })
+    {
         return run.fail(format!(
             "{actor}'s start can't succeed for {why:?}, and the nodes say {statuses:?}"
         ));
@@ -223,11 +226,7 @@ pub fn run(seed: u64) -> Ending {
             (actor_of(TENANT, CORRUPT_APP, "any"), held()),
             (actor_of(OTHER_TENANT, HEALTHY_APP, "any"), held()),
         ],
-        stored_apps: vec![(
-            actor_of(TENANT, MALFORMED_APP, "any"),
-            NOT_A_BUNDLE.to_vec(),
-            serving(),
-        )],
+        stored_apps: vec![(actor_of(TENANT, MALFORMED_APP, "any"), NOT_A_BUNDLE.to_vec(), serving())],
         ..on_the_seam()
     };
     scripted::<ServedMachine>(seed, options, Heard::holding_ready_to_its_word(), script)

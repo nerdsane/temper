@@ -182,13 +182,18 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     let said = StartStatus::Failed {
         why: StartFailure::CorruptRecord,
     };
-    if !statuses.iter().any(|(node, status)| *node == BAD_DISK && *status == said) {
+    if !statuses
+        .iter()
+        .any(|(node, status)| *node == BAD_DISK && *status == said)
+    {
         return run.fail(format!(
             "{bad}'s row went bad before its start read it, and the nodes say {statuses:?}"
         ));
     }
 
-    let outcome = run.ask_once(BAD_DISK, &bad, &read_of(&bad))?.and_then(|ended| ended.read_outcome());
+    let outcome = run
+        .ask_once(BAD_DISK, &bad, &read_of(&bad))?
+        .and_then(|ended| ended.read_outcome());
     if !matches!(outcome, Some(ReadOutcome::Failed { .. })) {
         return run.fail(format!("a read of a log with a bad row was told {outcome:?}"));
     }
@@ -221,7 +226,8 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 
     let app = app_prefix(TENANT, APP);
     let on = run.a_node_up();
-    run.sim.apply(Step::Load(on, format!("{app}{CONTROL}")), &mut run.heard)?;
+    run.sim
+        .apply(Step::Load(on, format!("{app}{CONTROL}")), &mut run.heard)?;
     run.sim.drive(&mut run.heard, |_| true, |_| false)?;
     let stands = run.sim.world().app_status(&app);
     if stands != AppStatus::Ready {

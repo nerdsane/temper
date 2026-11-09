@@ -97,7 +97,9 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     serves(run, &elsewhere)?;
     let outcome = run.ask(NODES[0], &panicking, &read_of(&panicking))?.read_outcome();
     if !matches!(outcome, Some(ReadOutcome::Failed { .. })) {
-        return run.fail(format!("{panicking} can't start, and a read of it was told {outcome:?}"));
+        return run.fail(format!(
+            "{panicking} can't start, and a read of it was told {outcome:?}"
+        ));
     }
     let key = run.next_key();
     let moved = run.ask(NODES[0], &panicking, &move_of("Note", &panicking, &key))?;
