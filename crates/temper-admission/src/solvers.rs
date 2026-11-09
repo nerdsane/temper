@@ -583,9 +583,8 @@ impl<'a> Translation<'a> {
     }
 
     fn says_of_a_real_number(&self, parts: &StepParts<'_, 'a>) -> Result<bool, Why> {
-        let top = DepthLeft::of(RECURSION);
         for said in parts.conclusion.into_iter().chain(parts.args) {
-            if self.mentions_a_real_number(said, top)? {
+            if self.mentions_a_real_number(said, DepthLeft::of(RECURSION))? {
                 return Ok(true);
             }
         }
