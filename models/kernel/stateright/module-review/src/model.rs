@@ -209,9 +209,9 @@ pub const RULES: &[Rule] = &[
         entry: "S-VERIFY-08, S-EVOLVE-12",
         says: "a replay and a background re-admission take each module's answer from the verdict record, and ask nothing",
         breaks: &[
-            "replay_and_readmission_ask_the_reviewer_nothing",
             "a_replay_comes_to_the_verdict_first_reached",
             "a_readmission_refuses_only_for_the_new_verifier",
+            "replay_and_readmission_ask_the_reviewer_nothing",
         ],
         size: "default",
     },
@@ -220,9 +220,9 @@ pub const RULES: &[Rule] = &[
         entry: "S-VERIFY-08, S-EVOLVE-12",
         says: "a stored answer is read whichever reviewer version is configured now, so a new reviewer asks nothing again",
         breaks: &[
-            "replay_and_readmission_ask_the_reviewer_nothing",
             "a_replay_comes_to_the_verdict_first_reached",
             "a_readmission_refuses_only_for_the_new_verifier",
+            "replay_and_readmission_ask_the_reviewer_nothing",
         ],
         size: "default",
     },

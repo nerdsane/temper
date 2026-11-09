@@ -113,6 +113,15 @@ pub fn all() -> Vec<Property<ModuleReview>> {
                 s.proposals[at + 1..].iter().any(|one| matches!(&one.standing, Standing::Judged(r) if r.verdict == Verdict::Admitted))
             })
         }),
+        // SPEC makes a rejection final for its proposal, so a later proposal of the same bundle is asked afresh here. README.
+        Property::sometimes("a_bundle_rejected_once_is_admitted_unchanged_by_a_later_proposal", |_: &ModuleReview, s: &State| {
+            s.proposals.iter().enumerate().any(|(at, one)| {
+                one.rejection_heard
+                    && s.proposals[at + 1..].iter().any(|later| {
+                        later.bundle == one.bundle && matches!(&later.standing, Standing::Judged(r) if r.verdict == Verdict::Admitted)
+                    })
+            })
+        }),
         Property::sometimes("an_admission_hears_two_reviewer_versions", |_: &ModuleReview, s: &State| {
             records(s).any(|(_, record)| {
                 let versions = record.heard.map(|one| one.and_then(Heard::version));
