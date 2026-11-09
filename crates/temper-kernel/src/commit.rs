@@ -845,6 +845,8 @@ struct LogSoFar {
 
 /// A timer a commit left armed.
 struct ArmedTimer {
+    /// Its name as its commit armed it, which an early delivery arms it again under.
+    name: Name,
     due: Time,
     /// The position of that commit.
     armed_at: u64,
@@ -915,7 +917,8 @@ impl LogSoFar {
             match change {
                 TimerChange::Set { timer, due, .. } => {
                     let due = (*due).clone();
-                    self.timers.insert((*timer).clone(), ArmedTimer { due, armed_at });
+                    let name = (*timer).clone();
+                    self.timers.insert((*timer).clone(), ArmedTimer { name, due, armed_at });
                     self.ever_armed.insert((*timer).clone());
                 }
                 TimerChange::Cancel { timer } => {
@@ -1250,14 +1253,7 @@ impl MoveMachine {
                 stored.holding_move(moved, written, log.next_due());
             }
         }
-        let reply = Self::append_commit(
-            &self.serving,
-            request,
-            CommitCause::Move(cause),
-            position,
-            stored,
-            txn,
-        )?;
+        let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
         Ok((reply, decided_on))
     }
 
@@ -1397,7 +1393,8 @@ impl ActorMachine for MoveMachine {
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
-                let (reply, decided_on) = self.commit_move(log.next_position, log, &asked, Cause::Request, None, txn)?;
+                let (reply, decided_on) =
+                    self.commit_move(log.next_position, log, &asked, Cause::Request, None, txn)?;
                 Ok(reply.to_bytes(decided_on))
             }
         }
@@ -1420,7 +1417,7 @@ impl ActorMachine for MoveMachine {
             if log.commit_time(txn.now()) < armed.due {
                 let deadline_ms = seam_ms(&armed.due)
                     .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
-                return txn.set_timer(&timer.name, deadline_ms, &timer.payload, fire_retries());
+                return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
             }
         }
         self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
