@@ -218,9 +218,3 @@ scenario=a_bad_row_fails_its_own_start seed=0 commit=d12ffc164c6d475281dfc4dd76a
 Again beside main as it stood before this landed, since the Rust these scenarios share moved under the reds above: at a commit that takes the behaviour out. The commit after next puts it back.
 
 scenario=a_bad_row_fails_its_own_start seed=0 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]
-
-## Red of a first move the policy refuses
-
-A node's door made its machine with no policy door, so what the step let through went to the actor, which claimed, and only then asked the policy.
-
-scenario=a_first_move_the_policy_refuses_claims_nothing seed=0 commit=cfe28386685879c13b4596348f14c97b1f49e199 assertion=transition 76: a first move the policy refuses on t00000000000000000000000000000003-a00000000000000000000000000000017-refused, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
