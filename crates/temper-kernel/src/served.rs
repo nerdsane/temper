@@ -147,6 +147,11 @@ pub trait FindsTables {
     fn follows(&self, app: &ScopeHandle<AppScope>) -> bool;
     /// The table of this bundle of this app, if this node can find it, or why what it found is none.
     fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>>;
+    /// Where this life of the node keeps what it has adopted of this app's grants, for an app it found as it ran and was
+    /// not started with, if it follows them (S-POLICY-04). An app it was started with has its own, in what it holds.
+    fn grants_of(&self, _app: &ScopeHandle<AppScope>) -> Option<Box<dyn HeldGrants>> {
+        None
+    }
 }
 
 /// The table these bytes are, as a node's store holds a bundle, through the IR's one decoder (S-EVOLVE-08).
@@ -374,7 +379,15 @@ impl ActorMachine for ServedMachine {
             moves.serve_under(serving, None, (doors, running));
             return Ok(());
         }
-        match (given.table_of(&actor.app(), &serving.bundle), &mut self.moves) {
+        let found = given.table_of(&actor.app(), &serving.bundle);
+        // A bundle found as the node ran decides under the grants its node follows for it, as one it was started with does.
+        if let Some(Ok(table)) = &found
+            && self.grants.is_none()
+            && reads_grants(&table.app().policy)
+        {
+            self.grants = given.grants_of(&actor.app());
+        }
+        match (found, &mut self.moves) {
             (Some(Ok(table)), Some(moves)) => moves.serve_under(serving, Some(table), (doors, running)),
             (Some(Ok(table)), None) => {
                 self.unreadable = None;

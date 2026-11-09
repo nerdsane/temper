@@ -1,0 +1,14 @@
+# Larger sizes of the Quint models, read by `checks/85-quint-models-on-tlc --larger`: for the continuous loop or a run by hand,
+# not for every commit. The same columns as results.txt. Each takes minutes: models/kernel/quint/RESULTS.md and
+# models/kernel/COMPARISON.md give their times, and the ports' counts here are the Stateright models' at the size named.
+log | NODE_NAMES={"n1","n2","n3"} | nothing | 573031 states, depth 27
+log | STEALS=2 | nothing | 4089350 states, depth 33
+log | KEYS={"k1","k2","k3"} | nothing | 4270042 states, depth 30
+log | CRASHES=2 | nothing | 5545873 states, depth 34
+timers | NODE_NAMES={"n1","n2","n3"} | nothing | 361450 states, depth 35
+timers | CRASHES=2 | nothing | 2446584 states, depth 42
+timers | STEALS=2 | nothing | 1985135 states, depth 43
+log_port | - | nothing | 1864604 states
+log_port | NODES={0,1,2} | nothing | 10653431 states
+timers_port | WORKLOAD="two_arms" | nothing | 1595679 states
+timers_port | NODE_COUNT=3 LAST_NODE_RUNS_BEHIND=TRUE WORKLOAD="arm_replace_cancel" LAST_TIME=3 | nothing | 2899602 states
