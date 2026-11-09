@@ -1120,11 +1120,11 @@ impl LogSoFar {
                 .position
                 .checked_add(1)
                 .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
+            log.follow_work(&commit)?;
             let changes = timer_changes(&commit.follow_ons)
                 .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
             log.spend_arming(commit.fired.as_ref());
             log.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
-            log.follow_work(&commit)?;
             for written in &commit.written {
                 log.records = log
                     .records
@@ -1487,17 +1487,11 @@ impl MoveMachine {
     }
 }
 
-/// Where a commit's key and cause come from, when the move is not a caller's.
-struct Origin {
+/// What a commit carries from the one that left its work: the key that commit stored for it (S-COMMIT-03), and how the
+/// message it journals ended, if it journals that.
+struct Carried {
     key: CommitKey,
-    /// The position in this log of the commit that left this work.
-    caused_by: Option<u64>,
-    /// The timer whose arming this commit spends.
-    fired: Option<Name>,
-    /// How the message this commit journals ended.
     message_outcome: Option<MessageOutcome>,
-    /// What this commit journals of outside effects, whatever becomes of its move.
-    journal: Vec<EffectEntry>,
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
@@ -1672,7 +1666,7 @@ impl MoveMachine {
         fired: Option<&Name>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
-        self.commit_journaling(position, log, (request, cause, None), fired, Vec::new(), txn)
+        self.commit_journaling(position, log, (request, cause, None, None), fired, Vec::new(), txn)
     }
 
     /// The same, and this commit also journals these of outside effects, whatever becomes of its move. Whatever
@@ -1682,47 +1676,29 @@ impl MoveMachine {
         &mut self,
         position: u64,
         mut log: LogSoFar,
-        (request, cause, answers): (&MoveRequest, Cause, Option<u64>),
+        (request, cause, answers, carried): (&MoveRequest, Cause, Option<u64>, Option<Carried>),
         fired: Option<&Name>,
         journal: Vec<EffectEntry>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
+        let decided_on = log.last_position();
         let armed = log.spend_arming(fired);
         let caused_by = armed.as_ref().map(|armed| armed.armed_at).or(answers);
         let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| armed.key);
-        let origin = Origin {
-            key,
-            caused_by,
-            fired: fired.cloned(),
-            message_outcome: None,
-            journal,
-        };
-        self.commit_from(position, log, request, cause, origin, txn)
-    }
-
-    /// One move as one append on this log, at the position after it, under the key and cause its origin says, and
-    /// journaling what its origin says of outside effects, whatever becomes of its move.
-    fn commit_from(
-        &mut self,
-        position: u64,
-        mut log: LogSoFar,
-        request: &MoveRequest,
-        cause: Cause,
-        origin: Origin,
-        txn: &mut impl Txn,
-    ) -> Result<(MoveReply, Option<u64>), MachineError> {
-        let decided_on = log.last_position();
         let commit_time = log.commit_time(txn.now());
         let time_ms = seam_ms(&commit_time).unwrap_or(0);
-        log.effects.journal(&origin.journal, time_ms);
+        log.effects.journal(&journal, time_ms);
         log.wake_due = log.effects.wake_at(self.table.app());
-        let mut stored = Stored::at(origin.key, commit_time, log.next_due());
-        let touches_effects = !origin.journal.is_empty();
+        let mut stored = Stored::at(key, commit_time, log.next_due());
+        let touches_effects = !journal.is_empty();
         let mut leaves_work = false;
-        stored.effect_journal = origin.journal;
-        stored.fired = origin.fired;
-        stored.caused_by = origin.caused_by;
-        stored.message_outcome = origin.message_outcome;
+        if let Some(carried) = carried {
+            stored.key = carried.key;
+            stored.message_outcome = carried.message_outcome;
+        }
+        stored.effect_journal = journal;
+        stored.fired = fired.cloned();
+        stored.caused_by = caused_by;
         match self.decide(request, cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
@@ -2047,7 +2023,7 @@ impl MoveMachine {
         self.commit_journaling(
             position,
             log,
-            (&request, Cause::EffectAnswer, asked_by),
+            (&request, Cause::EffectAnswer, asked_by, None),
             None,
             journal,
             txn,
