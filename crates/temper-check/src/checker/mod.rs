@@ -1065,7 +1065,11 @@ impl<'t, 'l> Judge<'t, 'l> {
         @*/
         {
             /*@ let ghost was = concluded@; @*/
-            let one = self.premise(names[at])?;
+            let Some(held) = names.get(at) else {
+                return Err(Why::PremisesDoNotFit);
+            };
+            let name = *held;
+            let one = self.premise(name)?;
             concluded.push(one);
             at = at.saturating_add(1);
             /*@

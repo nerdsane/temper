@@ -111,7 +111,7 @@ pub(super) fn run_that_breaks_the_rule<S: ExploreStep>(
 
 /// The state after each move in order, or why the moves don't run. A move must be one the state offers,
 /// as well as one the step takes.
-fn replay_taking<S: ExploreStep>(
+pub(super) fn replay_taking<S: ExploreStep>(
     step: &S,
     instance: &Instance<S::Value>,
     start: &S::State,
