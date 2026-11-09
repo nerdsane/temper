@@ -188,12 +188,13 @@ A registry actor holds each value, a move commits only while holding its claim, 
 
 | What is thin | What it waits for | Unit | Route |
 |---|---|---|---|
-| A conflict names the holder's actor, under the caller's own read door, so a value a child of a group holds is named by no one, since its id is not its actor's | child ids at the door, with S-IR-02's form | first-path | yes |
+| A conflict names the holder by the id its actor's name holds, under the caller's own read door, so a value a child of a group holds is named by no one, since its id is not that one | child ids at the door, with S-IR-02's form | first-path | yes |
 | A slot is a plain digest of the value, not a keyed digest under the app's data key, so whoever reads a registry row can test a guess. A value sealed under an erased user's key still counts as held (S-LOG-08) | the app's data key reaching the machine, then erasure | log-schema-and-key-table, erasure | yes; no |
 | A move the kernel makes on its own that would give a value has no task to claim for it, so it commits its refusal, `NeedsClaims`. Nothing at admission refuses such an action | a rule at admission, or a task for kernel moves | none names it; the nearest is S-WORK-09's | no |
 | An If-Match or a pin is read at a write's first ask only, since `GrantedMove` holds a plain `MoveRequest` | conditional writes at the door | read-door | no |
 | `actor_of_record` reads the door's `<parent>.<own>`, and `BinaryOp::ChildId` still makes `<length>:<parent><part>`, so it does not read a spawned child's id. A root's id with a dot names no actor, since `ActorId::new` refuses a dot. A child of exactly one per parent has no mark in the IR, so it is read as any other | child ids at the door, with S-IR-02's form | first-path | yes |
 | A value given up stays held for good if its release message ends unknown unapplied, as SPEC says, and no scenario takes a message's whole bound to show it | a scenario over the bound | unique-key-claims | no |
+| A machine knows an actor by two names, its record's id and the door's `<Set>-<id>`, since the scenarios of the kernel name actors by id and the door by both. The door's is the one that runs. A move with neither name is held only as a granted move, so a bare `MoveRequest` naming another record commits there, which only something other than the door can send. A start's read of its own record asks by the actor's name, so behind the door it reads absent | one name for an actor, and the scenarios that name actors freely moved to it | unique-key-claims, with whoever writes those scenarios | no |
 
 ## Wired
 

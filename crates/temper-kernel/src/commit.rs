@@ -73,7 +73,7 @@ use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, Tran
 
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
-    GrantedMove, KeyChanges, actor_of_record, claim_commit_key, claim_id, give_up_message, key_changes,
+    GrantedMove, KeyChanges, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of, key_changes,
     names_a_registry,
 };
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
@@ -1898,15 +1898,28 @@ impl MoveMachine {
         }
     }
 
+    /// The same of a move, whose record's actor has its id's name or the one the door gives it.
+    fn move_is_for_me(&self, request: &MoveRequest, what: &str) -> Result<(), MachineError> {
+        let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.action)) else {
+            return Ok(());
+        };
+        if is_actor_of(me, self.table.app(), &declared.record, &request.record) {
+            return Ok(());
+        }
+        let named = request.record.as_str();
+        Err(MachineError(format!("{what} for {named} reached {me}")))
+    }
+
     /// The claims a move that gives these values needs at this epoch and position, each named by what its id is a
     /// digest of, so a task holding them can commit only as this very move at this very place (S-COMMIT-04).
     fn claims_needed(&self, request: &MoveRequest, keys: &KeyChanges, epoch: u64, position: u64) -> Vec<NeededClaim> {
-        let claiming = self.actor_of_move(request);
+        let named = self.actor_of_move(request);
+        let claiming = self.own_name.as_deref().unwrap_or_else(|| named.as_str());
         keys.gives
             .iter()
             .map(|given| NeededClaim {
                 claim: claim_id(ClaimParts {
-                    claiming: claiming.as_str(),
+                    claiming,
                     key: &request.key,
                     holder: &given.holder,
                     slot: &given.slot,
@@ -2845,7 +2858,7 @@ impl ActorMachine for MoveMachine {
             Some(b'u') => Ok(self.decide_claim(&ClaimRequest::from_bytes(request)?, txn)?.to_bytes()),
             Some(b'g') => {
                 let asked = GrantedMove::from_bytes(request)?;
-                self.is_for_me(self.actor_of_move(&asked.request).as_str(), "a granted move")?;
+                self.move_is_for_me(&asked.request, "a granted move")?;
                 let mut log = LogSoFar::read(self.table.app(), txn)?;
                 log.grants = asked.grants;
                 let (reply, decided_on) = self.run_write(log.next_position, log, &asked.request, None, txn)?;
