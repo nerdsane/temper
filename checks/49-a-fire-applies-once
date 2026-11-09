@@ -14,7 +14,8 @@
 # caught by a scenario naming this ID. a_delivery_fires_only_a_live_due_arming has the simulator's host deliver what
 # the seam lets it, and reads what survives in the log.
 #
-# Not yet: a fire's follow-on messages. Nothing delivers one yet (S-WORK-05), and a fire sends nothing itself.
+# A fire sends nothing itself: its follow-on messages go from the fold by S-WORK-05's rule, and
+# checks/49-messages-between-actors holds that.
 #
 # Exit 1 means the proof or a model failed or the scenario found a broken promise. Anything else that stops this is
 # no finding, and exits 2.
@@ -97,7 +98,6 @@ if [ "$code" -ne 0 ]; then
     exit 2
 fi
 echo "the program: $scenario on 16 seeds"
-echo "not yet: a fire's follow-on messages, which nothing delivers until S-WORK-05"
 exit 0
 
 # ---- what S-WORK-02 asks of the proof ----

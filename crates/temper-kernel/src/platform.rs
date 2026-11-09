@@ -1414,7 +1414,7 @@ impl Default for PlatformMachine {
         Self {
             running: None,
             read_at_start: Ok(ReadAnswer::Absent),
-            apps: ServedMachine::default(),
+            apps: ServedMachine::empty(),
         }
     }
 }
@@ -1463,8 +1463,7 @@ impl ActorMachine for PlatformMachine {
         Ok(())
     }
 
-    /// Reads what this log says of the platform issuer, as the platform. A tenant's log refuses, which shows the
-    /// read path works as well as any answer (S-CLUSTER-03).
+    /// Reads the end of this log and no more of it (S-CLUSTER-06).
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
         if let Some(app) = self.of_an_app() {
             return app.recovered(running, txn);
