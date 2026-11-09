@@ -2,9 +2,10 @@
 //! route = "dst"
 //!
 //! A caller's key and trace context go through their types before a commit holds them (S-DOOR-09, C-03). A key is one
-//! line within its bound, and past that it is refused like a missing one. A trace context is a W3C traceparent or
-//! nothing, and anything else is refused. Refused, each writes nothing, and under the seed's faults, among writes that
-//! do commit, no commit of a request ever holds either in any other form. What does commit reads back as it was sent.
+//! line within its bound, and past that it is refused like a missing one, and writes nothing. A trace context is a W3C
+//! traceparent, and anything else is ignored, as W3C says a receiver does, so its write commits and holds none of it.
+//! Under the seed's faults, no commit of a request ever holds either in any other form, and what does commit reads
+//! back as it was sent.
 use super::accounts::{LogView, Rule, Script, Writes, body_of, money, plain, request_of, script_then_faults};
 use crate::Ending;
 use temper_kernel::commit::{CommitKey, MoveReply, MoveRequest, RefusedFor};
@@ -77,13 +78,13 @@ impl Rule for Asks {
     }
 }
 
-/// This request is refused, for this reason if it names one, and leaves its log as it was.
+/// This request is refused for its key, and leaves its log as it was.
 fn stops(run: &mut Script<'_, Asks>, what: &str, request: &MoveRequest, rows: usize) -> Result<(), Failure> {
     let reply = run.ask(1, ACCOUNT, &body_of(request))?;
     let refused = matches!(
         reply,
         MoveReply::Refused {
-            reason: RefusedFor::NoKey | RefusedFor::BadInput { .. },
+            reason: RefusedFor::NoKey,
         }
     );
     run.require(refused, || format!("{what} answered {reply:?}"))?;
@@ -99,10 +100,20 @@ fn script(run: &mut Script<'_, Asks>) -> Result<(), Failure> {
     for key in NO_KEYS {
         stops(run, &format!("the key {key:?}"), &money("Deposit", ACCOUNT, key, 5), 1)?;
     }
-    for trace in NO_TRACES {
-        stops(run, &format!("the trace context {trace:?}"), &traced("run:7", trace), 1)?;
+    for (trace, position) in NO_TRACES.into_iter().zip(1..) {
+        let key = format!("untraced:{position}");
+        let applied = MoveReply::Applied { position };
+        run.expect(trace, (1, ACCOUNT), &body_of(&traced(&key, trace)), &applied)?;
+        let log = run.log(ACCOUNT)?;
+        let dropped = log
+            .commit_at(position)
+            .is_some_and(|commit| commit.trace_context.is_empty());
+        run.require(dropped, || {
+            format!("{trace:?} reads back as {:?}", log.commit_at(position))
+        })?;
     }
-    for (key, position) in KEYS.into_iter().zip(1..) {
+    let after = u64::try_from(NO_TRACES.len()).expect("a short list");
+    for (key, position) in KEYS.into_iter().zip(after + 1..) {
         let applied = MoveReply::Applied { position };
         run.expect(key, (1, ACCOUNT), &body_of(&traced(key, A_TRACE)), &applied)?;
         let log = run.log(ACCOUNT)?;

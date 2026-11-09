@@ -473,7 +473,7 @@ fn move_of(called: &str, record: &str, key: &str) -> MoveRequest {
         input: vec![],
         principal: the_agent(),
         key: key.to_owned(),
-        trace_context: trace_of(key),
+        trace_context: format!("trace of {key}").into_bytes(),
         platform_positions: vec![],
     }
 }
@@ -1244,10 +1244,4 @@ pub fn scripted(seed: u64, script: fn(&mut Run) -> Going<()>) -> Ending {
     };
     let went = script(&mut run);
     run.finish(went)
-}
-
-/// A W3C trace context for this key: a request's is one of these, or none.
-fn trace_of(key: &str) -> Vec<u8> {
-    let digest = temper_ir::hash::sha256(key.as_bytes()).hex();
-    format!("00-{}-{}-01", &digest[..32], &digest[32..48]).into_bytes()
 }

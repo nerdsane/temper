@@ -106,19 +106,15 @@ fn is_a_traceparent(text: &str) -> bool {
 pub(crate) struct TraceContext(OpaqueId);
 
 impl TraceContext {
-    /// A request's trace context, which it may have none of.
-    pub(crate) fn of(bytes: &[u8]) -> Result<Option<Self>, InputError> {
-        if bytes.is_empty() {
-            return Ok(None);
-        }
-        let refused = || InputError::Malformed {
-            reading: "a trace context",
-        };
-        let text = core::str::from_utf8(bytes).map_err(|_| refused())?;
+    /// A request's trace context, if it sent a traceparent. One that is not is ignored, as W3C's Trace Context says a
+    /// receiver does with a traceparent it can't parse, so the request starts a trace of its own and none of what came
+    /// goes in its commit.
+    pub(crate) fn of(bytes: &[u8]) -> Option<Self> {
+        let text = core::str::from_utf8(bytes).ok()?;
         if !is_a_traceparent(text) {
-            return Err(refused());
+            return None;
         }
-        OpaqueId::parse(text).map(|id| Some(Self(id)))
+        OpaqueId::parse(text).ok().map(Self)
     }
 
     /// What a commit holds of it, which is nothing if there is none.

@@ -2532,11 +2532,6 @@ impl MoveMachine {
             let reason = RefusedFor::NoKey;
             return Ok((MoveReply::Refused { reason }, told));
         }
-        if TraceContext::of(&request.trace_context).is_err() {
-            return refused_first(RefusedFor::BadInput {
-                why: String::from("a trace context is a W3C traceparent, or none"),
-            });
-        }
         if let Some(reply) = Self::repeat_of(&log, request, &now)? {
             if matches!(reply, MoveReply::Refused { .. })
                 && let Some(first) = self.refused_first(request, &now, &log)
@@ -3409,7 +3404,7 @@ impl MoveMachine {
             bundle: serving.bundle.clone(),
             control_position: serving.control_position,
             platform_positions: request.platform_positions.clone(),
-            trace_context: TraceContext::held(TraceContext::of(&request.trace_context)?),
+            trace_context: TraceContext::held(TraceContext::of(&request.trace_context)),
         };
         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
         commit.previous_hash = head_before(position, txn)?;
