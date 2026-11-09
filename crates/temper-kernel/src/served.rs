@@ -159,6 +159,10 @@ impl ActorMachine for ServedMachine {
             return log.recovered(running, txn);
         }
         if is_control_actor(running) {
+            // What an app stands as is what its control actor's start came to, so a bundle that can't be loaded shows.
+            if let Some(moves) = &mut self.moves {
+                moves.load_bundle(running)?;
+            }
             self.control_read = Some(read_of_its_log(txn)?);
             return Ok(());
         }

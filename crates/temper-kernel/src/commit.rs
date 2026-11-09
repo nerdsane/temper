@@ -1446,6 +1446,16 @@ impl MoveMachine {
         &self.serving
     }
 
+    /// Loads what this actor's app serves under, as this host holds it. An app whose bundle can't be loaded fails alone
+    /// (S-TENANT-05).
+    pub(crate) fn load_bundle(&mut self, running: Option<&RunningScope>) -> Result<(), StartFailure> {
+        if let (Some(bundle_of), Some(RunningScope::Actor(actor))) = (&self.bundle_of, running) {
+            let app = actor.scope().app_scope().app();
+            self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
+        }
+        Ok(())
+    }
+
     /// What the one step makes of this request on these records.
     fn decide(&mut self, request: &MoveRequest, cause: Cause, now: &Time, log: &LogSoFar) -> Result<Moved, RefusedFor> {
         let records = &log.records;
@@ -2140,14 +2150,11 @@ pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, Mach
 impl ActorMachine for MoveMachine {
     /// Loads the app's bundle, and reads this actor's own record through the read door, as the platform.
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        self.load_bundle(running)?;
         let actor = match running {
             Some(RunningScope::Actor(actor)) => Some(actor.scope()),
             Some(RunningScope::PlatformLog(_)) | None => None,
         };
-        if let (Some(bundle_of), Some(actor)) = (&self.bundle_of, actor) {
-            let app = actor.app_scope().app();
-            self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
-        }
         let Some(record) = self.table.app().records.first() else {
             return Ok(());
         };
