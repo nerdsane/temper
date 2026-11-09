@@ -87,10 +87,13 @@ impl NodeWork {
     pub fn turn(&mut self, cx: &mut Context<'_>) {
         let actors: Vec<String> = self.going.keys().cloned().collect();
         for actor in actors {
-            let heard = match self.going.get_mut(&actor) {
-                Some(going) if going.pass.as_mut().poll(cx).is_ready() => going.heard_since.take(),
-                Some(_) | None => continue,
+            let Some(going) = self.going.get_mut(&actor) else {
+                continue;
             };
+            if going.pass.as_mut().poll(cx).is_pending() {
+                continue;
+            }
+            let heard = going.heard_since.take();
             self.going.remove(&actor);
             if let Some(epoch) = heard {
                 self.heard(&actor, epoch);
