@@ -42,6 +42,10 @@ pub enum DoorMark {
 
 /*~ } ~*/
 
+/// The verifiers the kernel ships. A route that names any other would be declared and then run by nothing
+/// (S-IR-02).
+pub const SHIPPED_VERIFIERS: [&str; 1] = ["hmac"];
+
 impl Door {
     /// What a route, a key handle or a destination is called. A mark is none of them, and has no name.
     pub fn name(&self) -> Option<&Name> {
@@ -66,7 +70,7 @@ pub struct Route {
 }
 
 /// What checks a route's caller: a verifier the kernel ships, by name, and the key handle it checks
-/// with.
+/// with. The loader refuses any name [`SHIPPED_VERIFIERS`] does not list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verifier {
     pub name: Name,
