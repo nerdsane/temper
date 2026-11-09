@@ -46,6 +46,10 @@ const REPLACED_ONE_IN: usize = 8;
 const MOST_ASKS: usize = 16;
 /// How many different moves a seed's workload draws from.
 const WORK: u64 = 16;
+/// More keys than one script gives out.
+const KEYS_OF_A_SCRIPT: u64 = 1_000_000;
+/// One move in this many of a note's workload arms its timer.
+const REMIND_ONE_IN: usize = 4;
 /// How long a credential here stays good, in seconds.
 const GOOD_FOR_S: u64 = 3_600;
 /// How long after the move that arms it the notes' one timer comes due.
@@ -99,7 +103,7 @@ pub fn input<const N: usize>(fields: [(&str, Value); N]) -> Vec<(String, Value)>
 pub struct Checks {
     answers: BTreeMap<Vec<u8>, Vec<u8>>,
     unread: BTreeSet<(u64, String)>,
-    /// What no row of any log may ever hold: raw credentials and subjects.
+    /// What no row of any log may ever hold: raw credentials and subjects, as text or as the hex a row writes bytes in.
     pub secrets: Vec<String>,
     /// Who the door verified behind each key, which the commit holding that key must carry and no other.
     pub asked_as: BTreeMap<String, Principal>,
@@ -112,8 +116,9 @@ impl Checks {
     fn hold(&mut self, actor: &str, rows: &[(Vec<u8>, Vec<u8>)]) -> Result<(), String> {
         let mut commits = BTreeMap::new();
         for (key, row) in rows {
+            let holds = |what: &[u8]| row.windows(what.len()).any(|bytes| bytes == what);
             for secret in &self.secrets {
-                if row.windows(secret.len()).any(|bytes| bytes == secret.as_bytes()) {
+                if holds(secret.as_bytes()) || holds(hex(secret.as_bytes()).as_bytes()) {
                     return Err(format!(
                         "{actor}: the row under {} holds {secret}, in the clear",
                         String::from_utf8_lossy(key)
@@ -243,6 +248,11 @@ impl<M: MakesMachine> World<M> {
     pub fn key(&mut self) -> u64 {
         self.next_key += 1;
         self.next_key
+    }
+
+    /// Where a workload's own keys start, past every key this script has given out or will.
+    pub const fn next_key_from_here(&self) -> u64 {
+        self.next_key + KEYS_OF_A_SCRIPT
     }
 
     pub fn now_ms(&self) -> u64 {
@@ -379,6 +389,13 @@ impl<M: MakesMachine> World<M> {
         self.sim.run(&mut self.checks)?;
         Ok(())
     }
+
+    /// The faults end, every node is up, and leases left behind have run out.
+    pub fn faults_over(&mut self) -> Result<(), Stop> {
+        self.sim.quiet(&mut self.checks)?;
+        self.sim.drive(&mut self.checks, |_| true, |_| false)?;
+        Ok(())
+    }
 }
 
 /// What a run came to, as an ending.
@@ -450,7 +467,7 @@ fn base64url(bytes: &[u8]) -> String {
     out
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -504,7 +521,11 @@ impl Issuer {
     }
 
     pub fn signed_with_header(&self, header: &str, claims: &Claims) -> String {
-        let payload = claims.json(&self.name);
+        self.signed_as_given(header, &claims.json(&self.name))
+    }
+
+    /// Whatever these two say, as they are, under its own key.
+    pub fn signed_as_given(&self, header: &str, payload: &str) -> String {
         let signing_input = format!("{}.{}", base64url(header.as_bytes()), base64url(payload.as_bytes()));
         let signature: Signature = self.signing.sign(signing_input.as_bytes());
         format!("{signing_input}.{}", base64url(signature.to_bytes().as_slice()))
@@ -1082,7 +1103,8 @@ impl World<Notes> {
         self.commits(note, &note_touch(note))
     }
 
-    /// Queues more moves of these for the seed's faults, each under its own key, each through the door.
+    /// Queues more moves of these for the seed's faults, each under its own key, each through the door. Some arm
+    /// the notes' timer, so a follow-on commits under the faults too.
     pub fn queue_work(
         &mut self,
         door: &CallerDoor,
@@ -1092,12 +1114,12 @@ impl World<Notes> {
         for (at, (caller, arrival)) in callers.iter().cycle().take(32).enumerate() {
             let note = notes_to_touch[at % notes_to_touch.len()];
             let key = format!("work-{at}");
-            let asked = asked_move(
-                "Edit",
-                note,
-                &key,
-                input([("acting_for", text("no one")), ("note", text("worked"))]),
-            );
+            let asked = if at % REMIND_ONE_IN == 0 {
+                asked_move("Remind", note, &key, vec![])
+            } else {
+                let edited = input([("acting_for", text("no one")), ("note", text("worked"))]);
+                asked_move("Edit", note, &key, edited)
+            };
             let request = door.move_from(caller, arrival, asked, &notes().policy).map_err(|why| {
                 format!(
                     "{:?} should have got through the door, and got {why:?}",

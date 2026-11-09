@@ -4,7 +4,8 @@
 //! An erased person who signs in again gets a new id, so the old one stays erased: the digest covers how many
 //! times that issuer and subject have been erased, kept with the identity records and holding no subject. The
 //! new id holds none of the old one's records or key, replay still reads the old id as stored, and nobody else
-//! changes. No node gives out the old id once the erasure is answered, whichever holds the log.
+//! changes. No node gives out the old id once the erasure is answered, whichever holds the log, and that goes for an
+//! id erased before its first write, of which there is no record to hold a count: the door passes each one it finds.
 use super::world::{
     Claims, Issuer, Marks, Stop, World, door_of, ended, in_a_world, input, keys_of, opaque, presenting, user,
     user_key_tail, with_faults,
@@ -16,6 +17,7 @@ use temper_kernel::platform::{PlatformAction, PlatformMachine, PlatformReply, Pl
 
 const ANN: &str = "subject-ann-ee01";
 const BOB: &str = "subject-bob-ee02";
+const CAT: &str = "subject-cat-ee03";
 
 /// Erases this id, and gives the position its commit is at.
 fn erase(world: &mut World<PlatformMachine>, log: &str, id: &OpaqueId) -> Result<u64, Stop> {
@@ -35,7 +37,10 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     let tenant = world.tenant()?;
     let site = Issuer::drawn(seed, "https://acme.example/site", 1);
     world.bind(&tenant, &site, "records", Marks::PEOPLE)?;
-    world.checks.secrets.extend([ANN.to_owned(), BOB.to_owned()]);
+    world
+        .checks
+        .secrets
+        .extend([ANN.to_owned(), BOB.to_owned(), CAT.to_owned()]);
     let now = world.now_ms();
     let ann_token = site.signed(&Claims::of("records", ANN, now));
     let bob_token = site.signed(&Claims::of("records", BOB, now));
@@ -98,6 +103,29 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     let third = world.verified(door, &presenting(&ann_token), "ann, erased twice")?;
     if *third.principal.id() == first || *third.principal.id() == second {
         return Err(format!("ann was erased twice and has an old id, {:?}", third.principal.id()).into());
+    }
+
+    // Someone erased before her first write has no record for a count to be under, and still never comes back as who
+    // she was, on any holder, however many times.
+    let cat_token = site.signed(&Claims::of("records", CAT, now));
+    let cat = world
+        .verified(door, &presenting(&cat_token), "cat")?
+        .principal
+        .id()
+        .clone();
+    erase(world, &tenant.log, &cat)?;
+    world.holder_dies(&tenant.log)?;
+    let cat_back = world.verified(door, &presenting(&cat_token), "cat, signing in again")?;
+    let cat_second = cat_back.principal.id().clone();
+    if cat_second == cat {
+        return Err(format!("cat was erased before her first write and the door gave out {cat:?} again").into());
+    }
+    let cat_again = world.verified(door, &presenting(&cat_token), "cat, signing in once more")?;
+    same(&cat_again, &cat_second, "cat, signing in once more")?;
+    erase(world, &tenant.log, &cat_second)?;
+    let cat_third = world.verified(door, &presenting(&cat_token), "cat, erased twice with no write")?;
+    if *cat_third.principal.id() == cat || *cat_third.principal.id() == cat_second {
+        return Err(format!("cat was erased twice and has an old id, {:?}", cat_third.principal.id()).into());
     }
     world.under_faults_with(&tenant, &bob)?;
     Ok(())

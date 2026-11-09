@@ -2,13 +2,13 @@ check: 43-small-checker
 why: S-VERIFY-03: a constructor or selector may be named as a solver's own function again. To the reader abs and is-c are the question's own, injective or reading a field, where cvc5 reads abs as the theory's and Z3 reads is-c as its tester, so both checkers accept a proof of what each solver finds a model of, and a stored one turns SolverFoundAModel into Accepted.
 
 diff --git a/crates/temper-check/src/checker/text.rs b/crates/temper-check/src/checker/text.rs
-index 6a38f77b..c5715598 100644
+index 55a73e8a..96625d94 100644
 --- a/crates/temper-check/src/checker/text.rs
 +++ b/crates/temper-check/src/checker/text.rs
-@@ -398,9 +398,7 @@ fn refuse_reserved_sort(name: &str) -> Result<(), Why> {
- 
- /// What a constructor or a selector can't be named: what no name can be, and a solver's own function.
- fn refuse_datatype_name(name: &str) -> Result<(), Why> {
+@@ -1934,9 +1934,7 @@ fn refuse_datatype_name(name: &str) -> Result<(), Why> /*@ named refused @*/
+     ensures
+         refused is Err <==> refused_datatype_name(name@),
+ @*/ {
 -    if is_solvers_function(name) {
 -        return Err(Why::ReservedName);
 -    }

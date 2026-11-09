@@ -4,7 +4,9 @@
 //! A timer's fire is built from the commit that armed it: a new cause that says it is a fire and names that
 //! commit, and the identities that commit stored, whoever has moved the record since and whichever node holds
 //! it when it comes due (L2-045). A kernel commit acts as the platform, for no person. A later move changes
-//! nothing already stored, so a replay reads each as it was.
+//! nothing already stored, so a replay reads each as it was. All of that holds under the seed's faults too, where
+//! the workload arms the timer as well: every fire in the log runs as what armed it, and once the faults are over
+//! the last arming has fired, naming it.
 use super::world::{
     Claims, Issuer, LEASE_PASSED_MS, Marks, NUDGE_MS, Notes, Stop, World, asked_move, door_of, ended, in_a_world,
     input, presenting, text, with_faults,
@@ -101,6 +103,28 @@ fn act(
     let callers = [(ann.clone(), as_ann), (bob.clone(), as_bob)];
     world.queue_work(door, &callers, &[NOTE])?;
     world.under_faults()?;
+
+    // With the faults over and the last arming's time passed, it has fired, as whoever armed it.
+    world.faults_over()?;
+    let last_due = u64::try_from(NUDGE_MS).unwrap_or(0) + LEASE_PASSED_MS;
+    let up: Vec<u64> = world.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect();
+    world.sim.pass(last_due, &up, &mut world.checks)?;
+    let commits = world.note_log(NOTE)?;
+    if let Some(armed) = commits.iter().rfind(|commit| commit.action.as_str() == "Remind") {
+        let fired = commits.iter().find(|commit| {
+            commit.cause == CommitCause::Move(Cause::TimerFire) && commit.caused_by() == Some(armed.position)
+        });
+        match fired {
+            Some(fire) if fire.principal == armed.principal => {}
+            other => {
+                return Err(format!(
+                    "the last arming, at {} by {:?}, came to this fire after the faults: {other:?}",
+                    armed.position, armed.principal
+                )
+                .into());
+            }
+        }
+    }
     Ok(())
 }
 
