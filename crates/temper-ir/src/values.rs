@@ -615,14 +615,15 @@ impl OpaqueId {
         self.0.as_str().get(self.1.checked_add(1)?..)
     }
 
-    /// An id with no rule read, for a scenario's own fixed ids. `checks/48-typed-ids` refuses it in kernel code,
-    /// where an id comes through `parse` or the decoder, and an invalid one built here gets no bytes.
+    /// An id with no rule read, for a scenario's own fixed ids and for one the kernel makes from parts it holds. Text
+    /// from outside becomes an id through `parse` or a decoder, which `checks/48-typed-ids` runs, and an invalid one
+    /// built here gets no bytes.
     pub fn new(id: String) -> Self {
         let part = last_child_part(id.as_bytes());
         Self(Text::from(id), part)
     }
 
-    /// Its text, for what a scenario says about it. `checks/48-typed-ids` refuses it in kernel code.
+    /// Its text. `checks/48-typed-ids` refuses a string operation called on it in kernel code.
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }

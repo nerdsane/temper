@@ -9,6 +9,11 @@ These scenarios' own files changed for one reason: the IR's text and maps became
 scenario=a_read_is_decided_for_who_asks seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: BookOpen must apply, and it answered Ok(Refused { reason: NoKey })
 scenario=reads_and_guards_go_through_the_door seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 92: ann's read of a Order heard Absent { reflects: Reflects { actor: "order-1", position: None } }, and must hear Some({"created", "owner", "secret", "status", "title", "updated"})
 
+Their own files changed again, for one reason: their app is now served as a node that ships serves it, the machine every node runs over the app's IR as admission stores it, under the door its host makes, deciding under what the app's owner gave on its control actor's log, where before it was served by a table that named its own door and constant grants (DST audit, finding 3). So each ran again at the commit below, with what a node adopts of its app's grants taken out: `MoveMachine::decides_under` did nothing. The next commit puts it back.
+
+scenario=reads_and_guards_go_through_the_door seed=0 commit=67a8106652d74668a151e1c48763f36867c120c0 assertion=transition 307: clerk's read of a Order heard Failed { code: ReadRefused, reflects: Reflects { actor: "t00000000000000000000000000000007-a00000000000000000000000000000047-order-1", position: None } }, and must hear Some({"title"})
+scenario=a_read_is_decided_for_who_asks seed=0 commit=67a8106652d74668a151e1c48763f36867c120c0 assertion=transition 369: barb's read of the book heard Found { fields: {Name("barred"): Text(barred), Name("while_asked"): Text(while_asked), Name("while_now"): Text(while_now)}, reflects: Reflects { actor: "t00000000000000000000000000000006-a0000000000000000000000000000003d-book-1", position: Some(2) } }
+
 ## A child's id as the wire writes it
 
 Its entries' ids now say `<parent>.<own>`, SPEC's form, with the step still writing the old one.
