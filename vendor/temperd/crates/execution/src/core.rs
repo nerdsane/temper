@@ -220,7 +220,6 @@ pub enum Effect {
     WakeRefused(String),
     /// Ownership says this node owns the actor, so a wake belongs there.
     WakeMoved {
-        address: String,
         actor: String,
         node: u64,
     },
@@ -486,7 +485,8 @@ impl Execution {
 pub struct Execution {
     config: Config,
     admitting: bool,
-    /// With the seam on, a node that has not had its lease yet holds what comes in until it has.
+    /// With the seam on, or a node's own configuration, a node that has not had its lease yet holds what comes in until
+    /// it has.
     booting: bool,
     shutting_down: bool,
     actors: BTreeMap<String, Slot>,
@@ -510,7 +510,7 @@ impl Execution {
         Self {
             config,
             admitting: false,
-            booting: config.seam,
+            booting: config.seam || config.waits_for_its_lease,
             shutting_down: false,
             actors: BTreeMap::new(),
             queue: VecDeque::new(),
@@ -1073,7 +1073,6 @@ impl Execution {
                 self.out.push(Effect::WakeMoved {
                     actor: actor.to_owned(),
                     node,
-                    address: address.clone(),
                 });
             }
             self.refuse_mailbox(actor, &RefuseReason::Moved { node, address });

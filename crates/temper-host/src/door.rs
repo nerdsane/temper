@@ -4,7 +4,8 @@
 //! activation or snapshot. A listing that failed says nothing of what is there, so what a caller hears of it is a typed
 //! failure and never absent.
 
-use temper_kernel::scope::{InputError, RunningScope};
+use temper_kernel::control::CONTROL_ACTOR;
+use temper_kernel::scope::{ActorScope, InputError, RunningScope, ScopeHandle};
 use temper_kernel::served::FindsTables;
 use temper_kernel::{ActorMachine, MachineError, MakesMachine, NodeRow};
 
@@ -41,8 +42,9 @@ pub fn at_the_door<M: MakesMachine>(
         Some(false) => {
             let held = running.as_ref().ok();
             let pointer = held.and_then(|one| on_board(&board_key(one, NodeRow::Pointer)?));
-            let follows = matches!(held, Some(RunningScope::Actor(actor)) if given.follows(&actor.app()));
-            if follows && pointer.is_none() {
+            // A control actor says what its own log says, so it waits for no read of it.
+            let waits = |actor: &ScopeHandle<ActorScope>| actor.scope().actor().as_str() != CONTROL_ACTOR && given.follows(&actor.app());
+            if matches!(held, Some(RunningScope::Actor(actor)) if waits(actor)) && pointer.is_none() {
                 return AtTheDoor::ToTheActor;
             }
             let mut machine = M::machine();

@@ -693,7 +693,7 @@ pub fn negate(one: &Int) -> Result<Int, InputError> /*@ named made @*/
     requires
         one.is_well(),
     ensures
-        made matches Ok(made) ==> made.is_well() && made.number() == -one.number(),
+        made matches Ok(made) && made.is_well() && made.number() == -one.number(),
 @*/
 {
     /*@ proof { one.sign_and_magnitude_say_the_number(); } @*/
@@ -706,7 +706,7 @@ pub fn add(one: &Int, two: &Int) -> Result<Int, InputError> /*@ named made @*/
         one.is_well(),
         two.is_well(),
     ensures
-        made matches Ok(made) ==> made.is_well() && made.number() == one.number() + two.number(),
+        made matches Ok(made) && made.is_well() && made.number() == one.number() + two.number(),
 @*/
 {
     /*@ proof { one.sign_and_magnitude_say_the_number(); two.sign_and_magnitude_say_the_number(); } @*/
@@ -734,7 +734,7 @@ pub fn subtract(one: &Int, two: &Int) -> Result<Int, InputError> /*@ named made 
         one.is_well(),
         two.is_well(),
     ensures
-        made matches Ok(made) ==> made.is_well() && made.number() == one.number() - two.number(),
+        made matches Ok(made) && made.is_well() && made.number() == one.number() - two.number(),
 @*/
 {
     add(one, &negate(two)?)
@@ -746,7 +746,7 @@ pub fn multiply(one: &Int, two: &Int) -> Result<Int, InputError> /*@ named made 
         one.is_well(),
         two.is_well(),
     ensures
-        made matches Ok(made) ==> made.is_well() && made.number() == one.number() * two.number(),
+        made matches Ok(made) && made.is_well() && made.number() == one.number() * two.number(),
 @*/
 {
     /*@ proof { one.sign_and_magnitude_say_the_number(); two.sign_and_magnitude_say_the_number(); } @*/
@@ -769,8 +769,9 @@ pub fn divide(one: &Int, two: &Int) -> Result<Option<(Int, Int)>, InputError> /*
         one.is_well(),
         two.is_well(),
     ensures
-        made matches Ok(made) ==> match made {
+        made matches Ok(made) && match made {
             Some(pair) => {
+                &&& two.number() != 0
                 &&& pair.0.is_well()
                 &&& pair.1.is_well()
                 &&& truncates(one.number(), two.number(), pair.0.number(), pair.1.number())

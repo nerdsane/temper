@@ -197,6 +197,14 @@ const SERVICES: [&str; 43] = [
 const SERVICE_MODULES: [&str; 1] = ["executor"];
 /// How a host a string names ends.
 const TOP_LEVEL_DOMAINS: [&str; 9] = ["ai", "app", "cloud", "co", "com", "dev", "io", "net", "org"];
+/// The one file that writes OData's CSDL document, and the two names that document is written under. A reader compares
+/// them as text and no client dials them, so they are no endpoint (Sesh, decision 104). No other string, and no other
+/// file, may say that host.
+const ODATA_FILE: &str = "crates/temper-api/src/described.rs";
+const ODATA_NAMES: [&str; 2] = [
+    "xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\"",
+    "xmlns=\"http://docs.oasis-open.org/odata/ns/edm\"",
+];
 
 fn main() -> ExitCode {
     finish("one-way-out", check())
@@ -296,7 +304,7 @@ fn every_file_of(root: &Path, member: &Crate, clients: &[String]) -> Vec<String>
         let tokens = &scanned.tokens;
         let bytes = fs::read(root.join(&file)).unwrap_or_default();
         let source = String::from_utf8_lossy(&bytes);
-        let mut found = no_service(tokens, &source);
+        let mut found = no_service(tokens, &without_odata_names(&file, &source));
         found.extend(no_network_program(&source));
         found.extend(names_no_other_client(tokens, clients));
         found.extend(no_way_to_a_socket(&file, tokens));
@@ -627,6 +635,14 @@ fn says_a_service(name: &str) -> Option<String> {
     let pairs = words.windows(2).map(|pair| pair.concat());
     let mut said = words.iter().cloned().chain(pairs);
     said.find(|word| ADAPTERS.contains(&word.as_str()) || SERVICES.contains(&word.as_str()))
+}
+
+/// A file as the rule for services and hosts reads it.
+fn without_odata_names(file: &str, source: &str) -> String {
+    if file != ODATA_FILE {
+        return source.to_string();
+    }
+    ODATA_NAMES.iter().fold(source.to_string(), |text, name| text.replace(name, ""))
 }
 
 fn no_service(tokens: &[String], source: &str) -> Vec<String> {
