@@ -2,15 +2,16 @@ check: 43-small-checker
 why: S-VERIFY-03: the reader takes a bar for a letter again, so |true| is a name of its own, where SMT-LIB's |true| is true. A proof of what cvc5 and Z3 find a model of is accepted, and a stored one reaches it with no solver asked.
 
 diff --git a/crates/temper-check/src/checker/text.rs b/crates/temper-check/src/checker/text.rs
-index c1e1284..85fff54 100644
+index 55a73e8a..3c2abef5 100644
 --- a/crates/temper-check/src/checker/text.rs
 +++ b/crates/temper-check/src/checker/text.rs
-@@ -202,7 +202,7 @@ fn is_plain_word(word: &str) -> bool {
-         return unsigned.chars().all(|c| c.is_ascii_digit()) && (unsigned == "0" || !unsigned.starts_with('0'));
-     }
-     word.chars()
--        .all(|c| c.is_ascii_alphanumeric() || "~!@$%^&*_-+=<>.?/".contains(c))
-+        .all(|c| c.is_ascii_alphanumeric() || "~!@$%^&*_-+=<>.?/|".contains(c))
- }
- 
- /// Refuses a question with any word `is_plain_word` doesn't take, wherever it stands.
+@@ -1779,7 +1779,8 @@ fn only_symbol_bytes(bytes: &[u8]) -> bool /*@ named only @*/
+                 | b'>'
+                 | b'.'
+                 | b'?'
+-                | b'/',
++                | b'/'
++                | b'|',
+             )
+         );
+         if !is_symbol {

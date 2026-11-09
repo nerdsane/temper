@@ -292,7 +292,7 @@ impl Default for TearsACommit {
     }
 }
 impl ActorMachine for TearsACommit {
-    fn answers_through(&mut self, doors: &dyn MakesDoors, running: &RunningScope) {
+    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
         self.0.answers_through(doors, running);
     }
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
@@ -316,7 +316,7 @@ impl Default for ForgetsItsLog {
     }
 }
 impl ActorMachine for ForgetsItsLog {
-    fn answers_through(&mut self, doors: &dyn MakesDoors, running: &RunningScope) {
+    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
         self.0.answers_through(doors, running);
     }
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {

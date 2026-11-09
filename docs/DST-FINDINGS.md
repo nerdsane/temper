@@ -104,7 +104,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Shown:** the event trace of that seed: `Note/work-32` refused at transition 832 to 847, its duplicate committing `commit/...01` at 864, and `answered call32 Note/work-32 Ok(Refused { reason: NoSuchRecord })` at 880. The same trace has `Open/work-28` told `NeverRan(Refused(Fenced))` at 669, and the same body committing `commit/...00` at 850, with its send already ended, so that run can only be a copy's.
 - **Not shown:** whether a real network can deliver a frame twice to the machine. The simulator's `MessageDuplicated` fault does, as a proxy that retries would.
 - **Where:** the pinned runtime, `crates/messaging` under `vendor/temperd`. A frame that arrives twice ran its message twice, and the machine can't tell: both runs are one body, and it may keep nothing of a refusal.
-- **Fixed:** d58fcf1e. A frame is its sender's process, its sequence and its try, and a copy of one a process has read runs nothing and adds nothing to what its caller hears. A refusal still writes nothing and keeps no key, so a caller's own retry is still a new send, decided on the log it finds. With the fix, that seed passes at `dev/dst-strength-seed-131`, as does every seed from 0 to 199 of that scenario and of the eight beside it there.
+- **Fixed:** d58fcf1e. A frame is its sender's process, its sequence and its try, and a copy of one a process has read runs nothing and adds nothing to what its caller hears. A refusal still writes nothing and keeps no key, so a caller's own retry is still a new send, decided on the log it finds. With the fix, that seed passes at `dev/dst-strength-seed-131`, as does every seed from 0 to 199 of that scenario and of the eight beside it there. A copy past the boots it kept still ran: finding 32.
 
 ## 21. A caller's own attempts under one key can end refused and committed
 
@@ -130,13 +130,33 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, `Execution`'s commit failure and `Timers`' reconcile. A due timer's run whose commit fails with "database or disk is full" rolls back and runs again with no wait, and so does the library run that moves its wake entry, each with its own PUT and DELETE of that entry in the bucket. On a real node that is a loop of bucket writes until the disk has room, and in a run a drive with no time passing never ends ("a drive was still going after 20000 steps").
 - **Fixed:** open in the runtime. The simulator's tick now holds a bounded number of steps while a disk is full, so time does pass and the disk's term ends (finding 26).
 
-## 28. A node's door answered every first move with an engine error
+## 33. A node's door answered every first move with an engine error
 
 - **Scenario:** `a_read_of_nothing_claims_nothing` seed 1, seed 2.
 - **Found at:** 0c633f6c, on a checkout not on main, with the door on every machine.
 - **Wrong:** a machine with no door refuses every move, as it must, and `at_the_door` makes one to decide a request on an actor with no files. So a first move the step let through came back `PolicyEngine` from the door, and no first move through a node's door could make an actor.
 - **Where:** our code.
 - **Fixed:** b17fdc54, on this unit's checkout until it lands: what the step lets through goes to the actor, whose machine a host has handed its door.
+
+## 28. A real person read as no person in a policy statement
+
+- **Scenario:** `acting_for_is_the_person_behind_the_move` seeds 1, 2 and 3, each on its own assertion. An audit of the policy engine found the same bug by a scratch scenario.
+- **Found at:** 44f5abb5, in the second round of wrong changes in `docs/DST-STRENGTH.md`.
+- **Wrong:** `crates/temper-kernel/src/policy.rs` read the commit's stored `acting_for`, and the real door stores none for a person calling for themselves. So Cedar read a verified person as the typed value meaning no person, while a guard and the library's `acting_for` read them as themselves. A forbid naming that person stopped no one, which lets them past policy, and a permit naming a record's owner refused its owner.
+- **Shown:** on seed 1, `NotBanned by <the banned person's id> is in its log at 1, and nothing that policy lets through asked it`. On seed 3, `<the owner's id> moving Mine on c0 must end as Applied, and it answered Refused { reason: PolicyRefused }`.
+- **Not shown:** this reaches no node yet, since `ServedMachine` runs no policy door until `work/authorized-door` lands.
+- **Why nothing caught it:** `twins.rs`, `ledger.rs`, `orders_under_a_door.rs` and the fixtures of `checks/49-policy-typed` and `checks/49-read-door` build a person with themselves as `acting_for`, which the door never does.
+- **Where:** our code.
+- **Fixed:** in the commit that adds this entry. It reads `Principal::person()`, as the step does.
+
+## 32. A copy that outlasted the boots a node keeps ran as a frame never read
+
+- **Scenario:** `a_copy_outlasts_the_boots_a_node_remembers`, every seed tried, at 46c4f525.
+- **Found at:** 46c4f525, by an audit of d58fcf1e, which brought it in.
+- **Wrong:** d58fcf1e kept the frames of a sending node's four newest boots and dropped any older one whole, so a copy of a frame of a dropped boot found nothing and ran as a frame never read. A caller's move is refused, its node restarts four more times with a copy still on its way, the record is made, and the copy commits the move its caller was told was refused, which is finding 20 again. "Newest" went by a boot's number, and the runtime asks only that a boot's number be fresh. So a live boot with the lowest number lost what it had read on every frame: with a harness whose boots count down, the copy of a frame of the newest boot ran too, every seed tried.
+- **Not shown:** that a real network can do this. It takes a frame that outlives four restarts of its sender, on top of finding 20's question of whether a frame can arrive twice at all.
+- **Where:** the pinned runtime, `crates/messaging` under `vendor/temperd`.
+- **Fixed:** 67924c51. A boot pushed out keeps a line above all it ever sent, so nothing of it runs, and the boot that goes is the one first read longest ago.
 
 # Part 2: bugs in the DST harness itself
 
@@ -154,7 +174,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 801f9157, the first gate on main.
 - **Wrong:** a frame that arrives twice runs a relay twice, and each run sends its own copy. The audit kept only the last run to send each message, so it failed a released send because the second run's reply was still waiting. The runtime did nothing wrong.
 - **Where:** the simulator, in the harness's audit.
-- **Fixed:** a0cf4622.
+- **Fixed:** a0cf4622. Since d58fcf1e a frame no longer runs a relay twice, so nothing tried reaches this now: with the old audit put back, 100 seeds each of `rare_steps_are_judged`, `a_log_replays_as_the_run_did` and `answers_hold_under_heavy_load` all pass.
 
 ## 13. A script's lost node could be gone for good
 
@@ -217,7 +237,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Fixed:** open. `ended` and `let_go` still pool by request body at main's tip, so from reading the code, a request whose runs commit more than once can still be credited this way, such as a repeat that commits again after a restore has lost its first commit. That hasn't been run, and no scenario on main is known to reach it now.
 - **Reached again:** `a_commit_holds_each_follow_on_as_declared` seed 131, at f12e7d63 on branch `dev/dst-strength-seed-131`: `f1 restored at epoch 4 without write commit/00000000000000000001, answered in epoch 3`. The reply credited there said `Refused`, and the commit is the duplicate run's. So a first run that writes nothing reaches this too, with no restore involved in making it, as finding 20 shows. Scenarios that came of `docs/DST-STRENGTH.md` leave duplicated frames out until this is settled, unless they ask for one themselves. Since d58fcf1e a copy of a frame runs nothing, so a copy no longer reaches this and that seed passes.
 
-## 19. The assertion library credited a reply with a later run of its request
+## 29. The assertion library credited a reply with a later run of its request
 
 - **Scenario:** `answers_hold_under_heavy_load` seed 176 at 9ddc2246 on `scratch/heavy-try`, 1 of 200 seeds. No scenario on main could reach it before this one, since it takes one body running twice in one epoch.
 - **Found at:** 9ddc2246.
@@ -238,7 +258,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** `watch.rs`, `crosses_the_line`. Scans on two sides of a cut can each hold a wake of one entry, and the check read the first it found, not the delivering node's own, so a run that had done nothing wrong failed with "DeliverWake crossed a partition".
 - **Fixed:** the check now holds it to all of that entry's wakes, in the push that adds this line.
 
-## 20. A roll going when the faults ended left a node draining for good
+## 30. A roll going when the faults ended left a node draining for good
 
 - **Scenario:** `ready_means_recovered` seed 51.
 - **Found at:** on the way to S-CLUSTER-03's green, on a commit that did not reach main. The seed may have moved since.
@@ -246,7 +266,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator.
 - **Fixed:** in the push that holds this line: `quiet` takes a roll under way to its end, by the roll's own moves.
 
-## 21. A node that woke in quiet with its lease gone stayed stopped
+## 31. A node that woke in quiet with its lease gone stayed stopped
 
 - **Scenario:** `first_start_records_the_platform_issuer_once` seeds 6 and 8. Before that, `moves_run_under_the_hash_their_position_named` seeds 10, 31 and 32 of 40, at 6ea10c0b on the branch `unit/deploy-one-node`, fixed there at e20e62c6.
 - **Found at:** on the way to S-CLUSTER-02's green, on a commit that did not reach main. The seeds may have moved since.

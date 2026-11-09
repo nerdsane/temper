@@ -2159,7 +2159,7 @@ pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, Mach
 
 impl ActorMachine for MoveMachine {
     /// A machine made with its door keeps it.
-    fn answers_through(&mut self, doors: &dyn MakesDoors, running: &RunningScope) {
+    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
         if let (None, RunningScope::Actor(actor)) = (&self.door, running) {
             let door = doors.door_of(self.table.app(), &actor.app());
             self.door = Some(UnderPolicy {

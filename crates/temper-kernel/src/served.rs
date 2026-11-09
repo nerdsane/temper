@@ -121,7 +121,7 @@ impl ActorMachine for ServedMachine {
         self.moves = bundle.cloned().map(HeldBundle::machine);
     }
 
-    fn answers_through(&mut self, doors: &dyn MakesDoors, running: &RunningScope) {
+    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
         if let Some(moves) = &mut self.moves {
             moves.answers_through(doors, running);
         }

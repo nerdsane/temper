@@ -72,8 +72,10 @@ impl Authority {
     }
 }
 
+/// The person behind a move, as a guard and the library's `acting_for` read it: a person calling for themselves is who
+/// they act for, though the door stores no one for them to act for.
 fn acting_for(who: &Principal) -> ActingFor {
-    who.acting_for()
+    who.person()
         .map_or(ActingFor::NoPerson, |person| ActingFor::Person(person.clone()))
 }
 
