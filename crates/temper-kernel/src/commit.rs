@@ -3577,7 +3577,9 @@ impl ActorMachine for MoveMachine {
     /// The one way a request is decided, on no rows. What leaves nothing is its answer: a read is absent or refused, and
     /// a move that the policy refuses, a move that isn't a first move, or a first move the step refuses, gets that
     /// refusal. What tried to leave something goes to the actor, which claims as ever. So does what the step lets through
-    /// to the policy door when no host has handed this machine one: only the actor can ask it.
+    /// to the policy door when no host has handed this machine one: only the actor can ask it. A first move that names
+    /// the claims it needs tried to leave a record too, and stopped only to name them: their ids hold the epoch and the
+    /// position of the actor that will commit it, which no door has, so it goes to the actor as well.
     fn told_on_nothing(
         &mut self,
         _running: Option<&RunningScope>,
@@ -3586,14 +3588,13 @@ impl ActorMachine for MoveMachine {
     ) -> Result<Option<Vec<u8>>, MachineError> {
         let mut nothing = NothingStored { now_ms, wrote: false };
         let reply = self.handle(request, &mut nothing)?;
-        let policy_decides = self.door.is_none()
-            && matches!(
-                MoveReply::from_bytes(&reply),
-                Ok(MoveReply::Refused {
-                    reason: RefusedFor::EngineError { .. }
-                })
-            );
-        Ok((!nothing.wrote && !policy_decides).then_some(reply))
+        let refused_for = match MoveReply::from_bytes(&reply) {
+            Ok(MoveReply::Refused { reason }) => Some(reason),
+            _ => None,
+        };
+        let policy_decides = self.door.is_none() && matches!(refused_for, Some(RefusedFor::EngineError { .. }));
+        let names_claims = matches!(refused_for, Some(RefusedFor::NeedsClaims { .. }));
+        Ok((!nothing.wrote && !policy_decides && !names_claims).then_some(reply))
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {

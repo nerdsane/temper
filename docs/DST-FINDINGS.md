@@ -405,7 +405,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `crates/temper-check/src/checker/table.rs`, `PROOF_CHECKER_VERSION` in `crates/temper-ir/src/limits.rs` and `PROOF_CHECKER_TABLE` in `crates/temper-ir/src/verdict_record.rs`.
 - **Fixed:** this push: the key names `small-checker-6` and the table's new hash, and `CHECKER_RELEASES` has the row. What keeps it from coming back is `checks/44-admission-no-modes`, which holds the pair, if the gate runs it before a table change lands.
 
-## 65. A handler between a turn and its row was in no drain
+## 65. Every first move on a unique key on a real node answered 503 and left its value held
+
+- **Scenario:** `a_first_create_through_the_door_claims_its_value_once` seeds 0 and 1, red at b5f76e7c with `a create with nobody else asking abandoned claims of its own ... after 7 asks`. Used as a user first, `docs/used-as-a-user/user-big-app.md`.
+- **Found at:** 73ee1a47, on a real `temper-serve`. It reads as coming in with fb8c055f1.
+- **Wrong:** `POST .../Customer('asha')/App.sign_up` with a fresh email answered 503 `DispatchTransient`; the customer was not there, and a second sign-up of that email under another id answered 409 `key_held`. The same for a part's SKU: three first moves of three. On an actor with no files, the node's door asks the machine on no rows and answers what wrote nothing, and a first move on a unique key writes nothing only because it stops to name its claims. Their ids hold the epoch and position of the actor that will commit it, and the door's epoch is 0, the actor's first 1. So the task claimed the value under an id no commit could carry, the actor named another, and the registry said the value was taken by the first, until the task ran out of attempts. In the simulator, where 60 s pass for a claim to be asked about, the create committed only after abandoning its first claim.
+- **Where:** our code, `told_on_nothing` in `crates/temper-kernel/src/commit.rs`.
+- **Fixed:** c4647466: a reply that names claims goes to the actor, as any move that would write does.
+
+## 68. A handler between a turn and its row was in no drain
 
 - **Scenario:** `a_handler_between_a_turn_and_its_row_is_in_the_drain` seed 0. The board model's `open_work_is_read_after_the_row_moves` found it first, in 26 steps, as its F-1.
 - **Found at:** a4b10207.
@@ -413,7 +421,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-host/src/pointers.rs`.
 - **Fixed:** this push. The row moves on one turn, what is open is read on the next, and no answer passes before that.
 
-## 66. An actor that started after a deploy read moves by the bundle it was started with
+## 69. An actor that started after a deploy read moves by the bundle it was started with
 
 - **Scenario:** `a_repeat_is_read_as_it_was_sent`, seeds 0 to 3. The later version said `says` is a number, and a move of text was refused because `place` was missing, which only the earlier version asks for.
 - **Found at:** 911f78ce, once main's merge had a real deploy reach it. All three nodes had the later bundle's pointer row.
@@ -422,6 +430,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Fixed:** dd406550. A machine that has taken another table no longer loads at its start what its host was started with.
 
 # Part 2: bugs in the DST harness itself
+
+## 66. The scenarios of unique keys and of the route never went through a node's door
+
+- **Scenario:** every scenario in `scenarios/kernel/unique-key-claims` and `scenarios/read/real-app-inputs`.
+- **Found at:** 73ee1a47, by finding 65.
+- **Wrong:** `Run::call` in `accounts.rs` and the route's world in `real-app-inputs/world.rs` hand each ask to `Sim::send`, straight to the actor. A real node's route sends each through `at_the_door`, which the simulator has as `Sim::call`. So no scenario of a claim met the door, and finding 65 went through all of them.
+- **Where:** the scenarios.
+- **Fixed:** in part: `Run::through_the_door` and the scenario of finding 65. The others still send to the actor.
 
 ## 61. The simulated disk takes a file name of any length
 
@@ -433,7 +449,7 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 67. The simulator's driver ran no handler between a node's turn and its work
 
-- **Scenario:** `a_handler_between_a_turn_and_its_row_is_in_the_drain`, with finding 65.
+- **Scenario:** `a_handler_between_a_turn_and_its_row_is_in_the_drain`, with finding 68.
 - **Found at:** the board model's F-1, `models/kernel/stateright/board`, on `work/deploy-board` at 33a9ffb9. No scenario could.
 - **Wrong:** `node_turns_while_any_works` applied a turn's work at once, with no handler between. A real node's driver is a thread of its own (`temper-serve`'s `keep_running`), and its board a call away, so a handler can start there. So a rule that rests on a turn and its work being one step held only here. It also let two asks of a pointer be out at once, which `temper-serve` can't, and that is the model's F-2.
 - **Where:** the simulator.
