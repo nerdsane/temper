@@ -2,23 +2,23 @@ check: 44-admission-out-of-serve
 why: C-15: decision 99 let serve name the I/O crate's listen, and that is all it gained: the serving program writing its own store, which only admission may, must still fail. It can read the store and can't write it.
 
 diff --git a/crates/temper-serve/src/main.rs b/crates/temper-serve/src/main.rs
-index ae3db65a8..c99c8b58c 100644
+index aba94d034..2b274c9ef 100644
 --- a/crates/temper-serve/src/main.rs
 +++ b/crates/temper-serve/src/main.rs
-@@ -17,7 +17,7 @@ use temper_api::http::{Framing, frame, framed};
- use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, Turn};
+@@ -19,7 +19,7 @@ use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, Turn};
  use temper_host::Hosted;
+ use temper_host::door::{AtTheDoor, at_the_door};
  use temper_io::listen::{Reading, take_requests};
 -use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 +use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say, write_text};
+ use temper_ir::built_from;
  use temper_ir::encoding::from_ir_bytes;
  use temper_ir::hash::{bundle_hash, sha256};
- use temper_ir::limits::{BOOT_ASK_AGAIN, Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
-@@ -443,6 +443,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
+@@ -468,6 +468,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
  }
  
  fn main() -> ExitCode {
 +    let _ = write_text("verdicts/written-by-serve", "admitted");
-     let went = settings_of(&arguments()).and_then(run);
-     match went {
-         Ok(()) => ExitCode::SUCCESS,
+     let args = arguments();
+     if matches!(args.as_slice(), [only] if only == "--built-from") {
+         say(&format!("serve: {}", built_from::said()));
