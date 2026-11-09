@@ -3,7 +3,8 @@
 
 pub use temper_check::gate::STEPS;
 use temper_check::gate::{
-    Judged, ModuleSteps, ModuleTools, RULE_VERDICTS, STORED_RECORDS, judge, judge_with_modules, verdict_record_of,
+    Judged, LastStep, ModuleSteps, ModuleTools, RULE_VERDICTS, STORED_RECORDS, judge, judge_with_modules,
+    verdict_record_of,
 };
 use temper_ir::kinds::App;
 use temper_ir::verdict_record::{PinnedTool, RuleOutcome, RuleVerdict, VerdictRecord};
@@ -12,6 +13,7 @@ use crate::proof_budget::ProofStore;
 use crate::review::StandInReviewer;
 use crate::rules::{RuleJudgement, judge_rules};
 use crate::solvers::Tools;
+use crate::vacuity::{SeedTools, seeds_of, vacuity_of};
 
 /// A bundle's content hash, in hex.
 pub fn bundle_hash(bundle: &[u8]) -> String {
@@ -85,10 +87,80 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
     }
 }
 
-/// The verdict on a bundle, from nothing but its bytes and the pinned tools. Nothing here reads a clock,
-/// a variable or the machine, so anyone holding those gets this record, byte for byte (S-VERIFY-07).
+/// What the basis says of the seeds for a bundle with modules.
+const SEEDS_NOT_RUN_ON_MODULES: &str =
+    "seeds: not run, since a module's run on the simulator needs its answers and the seed set gives none yet";
+
+/// The last step: the vacuity checks, then the seeds if the seed program was named. A step that refuses stops there.
+fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>) -> LastStep {
+    let mut bounds = match vacuity_of(app) {
+        Ok(lines) => lines,
+        Err(why) => {
+            return LastStep {
+                refused: Some(why),
+                ..LastStep::not_run()
+            };
+        }
+    };
+    let Some(seeds) = seeds else {
+        return LastStep {
+            bounds,
+            ..LastStep::not_run()
+        };
+    };
+    // A module's run on the simulator needs its answers, which the seed set does not give yet, so a bundle with modules
+    // has its seeds named as not run, and its verdict says so.
+    if !app.module_contracts.is_empty() {
+        bounds.push(SEEDS_NOT_RUN_ON_MODULES.to_string());
+        return LastStep {
+            bounds,
+            ..LastStep::not_run()
+        };
+    }
+    match seeds_of(app, bundle, seeds) {
+        Ok(lines) => {
+            bounds.extend(lines);
+            LastStep {
+                refused: None,
+                bounds,
+                whole: true,
+            }
+        }
+        Err(why) => LastStep {
+            refused: Some(why),
+            bounds,
+            whole: false,
+        },
+    }
+}
+
+/// The verdict on a bundle, from nothing but its bytes and the pinned tools, with no seed program named, so its basis
+/// names the last step as not run. Nothing here reads a clock, a variable or the machine, so anyone holding those gets
+/// this record, byte for byte (S-VERIFY-07).
 pub fn verdict_with(bundle: &[u8], pinned_tools: Vec<PinnedTool>, tools: &Tools) -> VerdictRecord {
-    verdict_record_of(bundle, judge(bundle, |app| judge_every_rule(app, tools)), pinned_tools)
+    let judged = judge(
+        bundle,
+        |app| judge_every_rule(app, tools),
+        |app| last_step(app, bundle, None),
+    );
+    verdict_record_of(bundle, judged, pinned_tools)
+}
+
+/// The verdict as admission's program gives it: with the seed program, which the lock pinned by admission's own source
+/// tree, so every step runs. The seed program reads nothing but the bundle, so this too is the same record for anyone
+/// holding the same inputs.
+pub fn verdict_with_seeds(
+    bundle: &[u8],
+    pinned_tools: Vec<PinnedTool>,
+    tools: &Tools,
+    seeds: &SeedTools,
+) -> VerdictRecord {
+    let judged = judge(
+        bundle,
+        |app| judge_every_rule(app, tools),
+        |app| last_step(app, bundle, Some(seeds)),
+    );
+    verdict_record_of(bundle, judged, pinned_tools)
 }
 
 /// The verdict on a bundle with what proves and builds its modules, as the admission program runs it, under the stand-in
@@ -99,21 +171,27 @@ pub fn verdict_of_a_proposal(
     tools: &Tools,
     module_tools: &mut dyn ModuleTools,
 ) -> VerdictRecord {
-    verdict_under_the_stand_in(bundle, (pinned_tools, tools), module_tools, StandInReviewer::default())
+    let judges = (module_tools, StandInReviewer::default(), None);
+    verdict_under_the_stand_in(bundle, (pinned_tools, tools), judges)
 }
 
-/// The same, under a stand-in that may also pass the sources an operator listed (decision 143, item 10).
+/// The same, under a stand-in that may also pass the sources an operator listed (decision 143, item 10), and with the
+/// seed program if it was named.
 pub fn verdict_under_the_stand_in(
     bundle: &[u8],
     (pinned_tools, tools): (Vec<PinnedTool>, &Tools),
-    module_tools: &mut dyn ModuleTools,
-    mut reviewer: StandInReviewer,
+    (module_tools, mut reviewer, seeds): (&mut dyn ModuleTools, StandInReviewer, Option<&SeedTools>),
 ) -> VerdictRecord {
     let steps = ModuleSteps {
         tools: module_tools,
         reviewer: Some(&mut reviewer),
         stored: &[],
     };
-    let judged = judge_with_modules(bundle, |app| judge_every_rule(app, tools), steps);
+    let judged = judge_with_modules(
+        bundle,
+        |app| judge_every_rule(app, tools),
+        steps,
+        |app| last_step(app, bundle, seeds),
+    );
     verdict_record_of(bundle, judged, pinned_tools)
 }

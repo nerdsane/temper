@@ -13,3 +13,4 @@ pub mod rules;
 pub mod solvers;
 pub mod store;
 pub mod tool_lock;
+pub mod vacuity;

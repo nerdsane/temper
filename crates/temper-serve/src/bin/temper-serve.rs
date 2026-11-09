@@ -38,7 +38,7 @@ use temper_kernel::commit::{MoveReply, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::keys::{KeyTable, RootKey};
-use temper_kernel::outcome::ReadRequest;
+use temper_kernel::outcome::{CallEnded, ReadRequest};
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{
     CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, a_start_told_on_nothing,
@@ -476,7 +476,7 @@ fn app_of(actor: &str) -> Option<ScopeHandle<AppScope>> {
 
 /// Asks a control actor what its log holds of its app's grants, and adopts the answer.
 fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, one: &FollowedGrants, body: &[u8]) {
-    one.heard(reply_of(node.ask(one.control(), body)).as_deref());
+    one.heard(ended_of(&node.ask(one.control(), body)).reply());
 }
 
 /// A node decides under what each app's control actor's log holds (S-POLICY-03, S-POLICY-04), so it hears it before it
@@ -582,7 +582,7 @@ impl Shell {
         }
     }
 
-    fn ask(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+    fn ask(&self, actor: &str, body: &[u8]) -> Asked {
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
         let listed = self.node.has_files(actor);
         match at_the_door::<PlatformMachine>(
@@ -592,17 +592,17 @@ impl Shell {
             body,
             now_ms,
         ) {
-            AtTheDoor::ToTheActor => reply_of(self.node.ask(actor, body)),
-            AtTheDoor::Answered(reply) => Some(reply),
+            AtTheDoor::ToTheActor => self.node.ask(actor, body),
+            AtTheDoor::Answered(reply) => Asked::Replied(reply),
             AtTheDoor::ListingFailed => {
                 say(&format!("serve: a listing of {actor} failed"));
-                None
+                Asked::NeverRan
             }
             AtTheDoor::Unreadable(why) => {
                 say(&format!(
                     "serve: the door of {actor} could not read what it was asked: {why:?}"
                 ));
-                None
+                Asked::HandlerFailed
             }
         }
     }
@@ -629,17 +629,16 @@ impl Shell {
                     if asking.wait_ms > 0 {
                         Node::<Hosted<PlatformMachine>>::wait_ms(asking.wait_ms);
                     }
-                    let reply = self.ask(&asking.actor, &asking.body);
+                    let asked = self.ask(&asking.actor, &asking.body);
+                    let ended = ended_of(&asked);
                     if is_of_a_move(&asking.body) {
-                        tell_a_moves_end(&asking.actor, reply.as_deref());
+                        tell_a_moves_end(&asking.actor, ended);
                     }
-                    let carried = reply
-                        .as_deref()
+                    let carried = ended
+                        .reply()
                         .is_none_or(|reply| self.carried_out(&asking.actor, &asking.body, reply, &request.body));
-                    let reply = reply.filter(|_| carried);
-                    turn = self
-                        .api
-                        .heard(asking, reply.as_deref(), Node::<Hosted<PlatformMachine>>::now_ms());
+                    let ended = if carried { ended } else { CallEnded::MayHaveRun };
+                    turn = self.api.heard(asking, ended, Node::<Hosted<PlatformMachine>>::now_ms());
                 }
                 Turn::Admit(asked) => {
                     let verdict = self.verdict_for(&asked);
@@ -667,10 +666,7 @@ impl Shell {
         let Ok(ask) = commit_ask(position) else {
             return false;
         };
-        let Some(changes) = reply_of(self.node.ask(log, &ask))
-            .as_deref()
-            .and_then(changes_in_commit)
-        else {
+        let Some(changes) = ended_of(&self.node.ask(log, &ask)).reply().and_then(changes_in_commit) else {
             return false;
         };
         changes.into_iter().all(|change| {
@@ -753,17 +749,27 @@ fn is_of_a_move(body: &[u8]) -> bool {
 
 /// What a move came to, in the kernel's own terms, for whoever runs this node: only that, as its reply holds no
 /// record's data.
-fn tell_a_moves_end(actor: &str, reply: Option<&[u8]>) {
-    if let Some(Ok(ended)) = reply.map(MoveReply::from_bytes) {
-        say(&format!("serve: {actor} said {ended:?}"));
+fn tell_a_moves_end(actor: &str, ended: CallEnded<'_>) {
+    if let Some(Ok(said)) = ended.reply().map(MoveReply::from_bytes) {
+        say(&format!("serve: {actor} said {said:?}"));
     }
 }
 
-/// What an actor's answer gives the API, which reads no reply as nothing having come.
+/// What an actor's answer gives what reads no reply as nothing having come.
 fn reply_of(asked: Asked) -> Option<Vec<u8>> {
     match asked {
         Asked::Replied(reply) => Some(reply),
         Asked::HandlerFailed | Asked::NeverRan | Asked::MayHaveRun => None,
+    }
+}
+
+/// How an ask of an actor ended, in the terms the kernel reads, which is what its caller hears (S-COMMIT-02).
+const fn ended_of(asked: &Asked) -> CallEnded<'_> {
+    match asked {
+        Asked::Replied(reply) => CallEnded::Replied(reply.as_slice()),
+        Asked::HandlerFailed => CallEnded::HandlerFailed,
+        Asked::NeverRan => CallEnded::NeverRan,
+        Asked::MayHaveRun => CallEnded::MayHaveRun,
     }
 }
 

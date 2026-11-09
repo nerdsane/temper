@@ -257,7 +257,8 @@ fn through_the_gate(found: &Found, solvers: &str, broken: &mut Vec<String>) {
     let listed = format!("{}\n", temper_ir::hash::sha256(SCORES.as_bytes()).hex());
     match StandInReviewer::also_passing(&listed) {
         Ok(reviewer) => {
-            let passed = verdict_under_the_stand_in(&whole, (Vec::new(), &tools), &mut builder, reviewer);
+            let judges = (&mut builder as &mut dyn ModuleTools, reviewer, None);
+            let passed = verdict_under_the_stand_in(&whole, (Vec::new(), &tools), judges);
             let labelled = passed.review.answers.iter().all(|answer| answer.reviewer.starts_with(NOT_A_REVIEW));
             if !passed.is_admitting() || passed.review.answers.is_empty() || !labelled {
                 broken.push(format!(

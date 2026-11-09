@@ -34,7 +34,7 @@ pub const RULE_VERDICTS: &str = "a verdict for every rule";
 pub const STORED_RECORDS: &str = "the evolution check against stored records";
 pub const MODULES: &str = "the modules the spec names, each proved and built from its own source";
 pub const REVIEW: &str = "module review";
-const VACUITY: &str = "the vacuity and seed checks";
+pub const VACUITY: &str = "the vacuity and seed checks";
 
 /// Every step, as S-VERIFY-01 lists them.
 pub const STEPS: &[&str] = &[PARSE, RULE_VERDICTS, STORED_RECORDS, MODULES, REVIEW, VACUITY];
@@ -113,9 +113,14 @@ fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
     Some(files)
 }
 
-/// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate. The sources come
-/// back beside what it took, for the module steps to be given.
-fn load_bytes(bundle: &str) -> Result<(Admitted, Vec<BundleFile>), Result<LoadRefusal, &'static str>> {
+/// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate. The seed program
+/// reads a bundle through this too, so the app it runs is the one this judged.
+pub fn load_bytes(bundle: &str) -> Result<Admitted, Result<LoadRefusal, &'static str>> {
+    load_bundle(bundle).map(|(admitted, _)| admitted)
+}
+
+/// The same, with the sources back beside what it took, for the module steps to be given.
+fn load_bundle(bundle: &str) -> Result<(Admitted, Vec<BundleFile>), Result<LoadRefusal, &'static str>> {
     let files = files_of_bundle(bundle).ok_or(Err(NOT_A_BUNDLE))?;
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
@@ -188,13 +193,44 @@ impl Judged {
     }
 }
 
-/// What comes after the first step, with what gives a bundle's rules their verdicts and what judges its modules. A
-/// bundle its rules refused goes no further, so no module is built or sent to a reviewer for a bundle already refused.
+/// What the last step, the vacuity and seed checks (S-VERIFY-10), made of an app the steps before it passed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LastStep {
+    /// Why it refuses the bundle, if it does.
+    pub refused: Option<String>,
+    /// What it ran and found, for the verdict's basis, each a line with no line's end in it.
+    pub bounds: Vec<String>,
+    /// Every part of it ran, the seeds included. Until then the basis names the step as not run.
+    pub whole: bool,
+}
+
+impl LastStep {
+    /// Nothing of it ran, as when no tool it needs was named.
+    pub fn not_run() -> Self {
+        Self::default()
+    }
+}
+
+/// A bundle past every step before the last, with what the last made of it.
+fn after_the_last(mut judged: Judged, last: LastStep) -> Judged {
+    judged.bounds.extend(last.bounds);
+    if last.refused.is_some() || last.whole {
+        judged.steps_not_run.retain(|step| step != VACUITY);
+    }
+    if let Some(why) = last.refused {
+        judged.refused_at = Some(format!("{VACUITY}: {why}"));
+    }
+    judged
+}
+
+/// What comes after the first step, with what gives a bundle's rules their verdicts, what judges its modules and what
+/// runs the last step. A bundle a step refused goes no further, so no module is built or sent to a reviewer for a bundle
+/// its rules refused, and the last step sees only what passed every step before it.
 fn judge_loaded(
     app: &App,
     sources: &[BundleFile],
     rule_step: impl FnOnce(&App) -> Judged,
-    steps: ModuleSteps<'_>,
+    (steps, last_step): (ModuleSteps<'_>, impl FnOnce(&App) -> LastStep),
 ) -> Judged {
     if let Some(raises) = a_move_that_raises(app) {
         return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: the raising proof: {raises:?}"));
@@ -207,13 +243,21 @@ fn judge_loaded(
     if judged.refused_at.is_some() || app.module_contracts.is_empty() {
         return judged;
     }
-    let Judged { rules, bounds, .. } = judged;
-    let module_step = judge_modules(app, sources, steps);
-    Judged {
-        rules,
-        bounds,
-        ..module_step
+    let judged = if app.module_contracts.is_empty() {
+        judged
+    } else {
+        let Judged { rules, bounds, .. } = judged;
+        let module_step = judge_modules(app, sources, steps);
+        Judged {
+            rules,
+            bounds,
+            ..module_step
+        }
+    };
+    if judged.refused_at.is_some() {
+        return judged;
     }
+    after_the_last(judged, last_step(app))
 }
 
 /// The version a proposal replaces, as its deploy left it: its IR and its hash, which a converter names.
@@ -405,12 +449,17 @@ impl ModuleTools for NoModuleTools {
     }
 }
 
-/// What the gate makes of these bytes, given its rule step and what judges its modules.
-pub fn judge_with_modules(bundle: &[u8], rule_step: impl FnOnce(&App) -> Judged, steps: ModuleSteps<'_>) -> Judged {
+/// What the gate makes of these bytes, given its rule step, what judges its modules and its last step.
+pub fn judge_with_modules(
+    bundle: &[u8],
+    rule_step: impl FnOnce(&App) -> Judged,
+    steps: ModuleSteps<'_>,
+    last_step: impl FnOnce(&App) -> LastStep,
+) -> Judged {
     let Ok(text) = core::str::from_utf8(bundle) else {
         return Judged::stopped_at(PARSE, NOT_TEXT.to_string());
     };
-    match load_bytes(text) {
+    match load_bundle(text) {
         Err(Err(why)) => Judged::stopped_at(PARSE, why.to_string()),
         Err(Ok(refusal)) => {
             let instead = refusal
@@ -420,7 +469,7 @@ pub fn judge_with_modules(bundle: &[u8], rule_step: impl FnOnce(&App) -> Judged,
             Judged::stopped_at(PARSE, format!("{PARSE}: {refusal:?}{instead}"))
         }
         Ok((admitted, sources)) => {
-            let judged = judge_loaded(&admitted.ir, &sources, rule_step, steps);
+            let judged = judge_loaded(&admitted.ir, &sources, rule_step, (steps, last_step));
             Judged {
                 admitted: Some(admitted),
                 ..judged
@@ -429,20 +478,29 @@ pub fn judge_with_modules(bundle: &[u8], rule_step: impl FnOnce(&App) -> Judged,
     }
 }
 
-/// What the gate makes of these bytes, given its rule step, in a run that has nothing to judge a module with.
-pub fn judge(bundle: &[u8], rule_step: impl FnOnce(&App) -> Judged) -> Judged {
+/// What the gate makes of these bytes, given its rule step and its last step, in a run that has nothing to judge a module
+/// with.
+pub fn judge(
+    bundle: &[u8],
+    rule_step: impl FnOnce(&App) -> Judged,
+    last_step: impl FnOnce(&App) -> LastStep,
+) -> Judged {
     let steps = ModuleSteps {
         tools: &mut NoModuleTools,
         reviewer: None,
         stored: &[],
     };
-    judge_with_modules(bundle, rule_step, steps)
+    judge_with_modules(bundle, rule_step, steps, last_step)
 }
 
 /// The verdict on a bundle from nothing but its bytes, with no solver and no module tool named: past its first step a
 /// rule or a module stops this, a step that can't run counting as failed.
 pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
-    let judged = judge(bundle, |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()));
+    let judged = judge(
+        bundle,
+        |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
+        |_| LastStep::not_run(),
+    );
     verdict_record_of(bundle, judged, pinned_tools)
 }
 
@@ -540,6 +598,7 @@ pub fn verdict_with_modules(bundle: &[u8], pinned_tools: Vec<PinnedTool>, steps:
         bundle,
         |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
         steps,
+        |_| LastStep::not_run(),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }

@@ -17,7 +17,9 @@ use temper_admission::review::StandInReviewer;
 use temper_admission::solvers::Tools;
 use temper_admission::store::journal;
 use temper_admission::tool_lock::compare_with_path;
+use temper_admission::vacuity::SeedTools;
 use temper_check::checker::table::this_checker;
+use temper_check::gate::ModuleTools;
 use temper_io::{ExitCode, arguments, read_bytes, say};
 use temper_ir::built_from;
 use temper_ir::verdict_record::{PROOF_CHECKER_TABLE, THIS_RELEASE};
@@ -106,7 +108,11 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
         store: inputs.store.to_string(),
         artefacts: format!("{}/{}", inputs.store, bundle_hash(&bundle)),
     };
-    let record = verdict_under_the_stand_in(&bundle, (pinned, &solvers), &mut module_tools, reviewer);
+    let seeds = SeedTools {
+        seeds: path_of("seeds"),
+    };
+    let judges = (&mut module_tools as &mut dyn ModuleTools, reviewer, Some(&seeds));
+    let record = verdict_under_the_stand_in(&bundle, (pinned, &solvers), judges);
     let path = journal(inputs.store, &record).map_err(WillNotRun::Store)?;
     match &record.refused_at {
         Some(step) => say(&format!("admission: refused {}: {step}: {path}", record.key.bundle)),
