@@ -554,9 +554,7 @@ pub const EFFECT_WAKE_AFTER: Limit<Milliseconds> = Limit::new(
 pub const EFFECT_ASK_TRIES: Limit<Count> = Limit::new(
     "tries to journal an attempt's end",
     Count(3),
-    Reason::Resource(
-        "a node cut off from its actor's holder, whose attempt then ends unknown, so waiting longer buys little",
-    ),
+    Reason::Resource("what a node cut off from its actor's holder spends before that attempt ends unknown"),
 );
 
 /// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's
