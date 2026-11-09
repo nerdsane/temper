@@ -6,7 +6,7 @@
 //! ends the send with the unknown error.
 use crate::{
     Config, Local, NeverRan, SendError, WireId,
-    wire::{Answer, Envelope, Refusal, answer, envelope},
+    wire::{Answer, Copied, Envelope, Refusal, answer, envelope},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_execution::{Message, MessageId, Outcome, RefuseReason};
@@ -22,6 +22,8 @@ pub use probe::Probe;
 
 /// Where each lease lives. Listing this finds every node.
 const LEASE_PREFIX: &str = "nodes/";
+/// How many boots of one node the frames read are remembered for.
+const BOOTS_REMEMBERED: usize = 4;
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -269,6 +271,14 @@ struct Arrival {
     stage: ArrivalStage,
 }
 
+/// The frames this process has read from one sending process, each by its sequence and attempt.
+#[derive(Debug, Default)]
+struct FramesRead {
+    frames: BTreeSet<(u64, u32)>,
+    /// Frames at or below this are no longer remembered.
+    forgotten: Option<(u64, u32)>,
+}
+
 /// A lookup in progress. It serves everything here, and every message that joins it.
 #[derive(Debug, Default)]
 struct Lookup {
@@ -338,6 +348,7 @@ pub struct Messaging {
     lookups: BTreeMap<String, Lookup>,
     reads: BTreeMap<RequestId, (u64, Read)>,
     arrivals: BTreeMap<MessageId, Arrival>,
+    frames_read: BTreeMap<Process, FramesRead>,
     held: usize,
     /// Messages waiting for a fresh `Local`, with what the lookup said.
     asking: BTreeMap<String, Vec<(MessageId, Option<OwnRecord>)>>,
@@ -372,6 +383,7 @@ impl Messaging {
             lookups: BTreeMap::new(),
             reads: BTreeMap::new(),
             arrivals: BTreeMap::new(),
+            frames_read: BTreeMap::new(),
             held: 0,
             asking: BTreeMap::new(),
             giving: BTreeMap::new(),
@@ -694,6 +706,7 @@ impl Messaging {
             limit_ms: y.limit_ms,
             may_wait_for_room: y.may_wait,
             kind: Some(envelope::Kind::Body(y.body.clone())),
+            attempt: y.attempts,
         }
     }
     /// Only on a connection the core has seen open.
@@ -1004,6 +1017,7 @@ impl Messaging {
                 limit_ms: None,
                 may_wait_for_room: false,
                 kind: Some(envelope::Kind::Wake(entry.into_bytes())),
+                attempt: 0,
             },
         });
     }
@@ -1089,6 +1103,8 @@ impl Messaging {
             }
             Some(answer::Kind::Unknown(e)) => self.finish(sequence, Err(SendError::Unknown(e))),
             Some(answer::Kind::Refused(r)) => self.refused(now, sequence, &r),
+            // The frame it copies answers for itself, or its connection breaks.
+            Some(answer::Kind::Copy(_)) => {}
             // An answer that says nothing proves nothing.
             None => {
                 self.reached.hit(Probe::AnswerSaidNothing);
@@ -1374,6 +1390,10 @@ impl Messaging {
             }
             return;
         }
+        if let Some(answer) = self.answer_to_a_copy(&envelope) {
+            self.out.push(Effect::Respond { stream, answer });
+            return;
+        }
         // A frame with no body, or a kind this build does not run, ends at once at the sender.
         let Some(envelope::Kind::Body(body)) = envelope.kind else {
             self.reached.hit(Probe::ArrivalWithNoBody);
@@ -1408,6 +1428,43 @@ impl Messaging {
         } else {
             self.join_lookup(now, &actor, None, Some(id));
         }
+    }
+    /// A frame is one try at a send, so it runs once, or a caller told it was refused, or that it
+    /// never ran, could still have its message run. This notes a frame and comes back with nothing the
+    /// first time, or with what to say to one that must not run: a copy of one read before, whatever
+    /// became of it, or one too old to tell from a copy. A sender's new try is a new frame, and so is
+    /// a caller's own retry, which is a new send.
+    fn answer_to_a_copy(&mut self, envelope: &Envelope) -> Option<Answer> {
+        let (node, boot) = (envelope.sender_node, envelope.sender_boot);
+        let frame = (envelope.sequence, envelope.attempt);
+        let read = self.frames_read.entry(Process { node, boot }).or_default();
+        if read.forgotten.is_some_and(|line| frame <= line) {
+            let why = "this frame is too old to tell from a copy".to_owned();
+            return Some(Answer {
+                kind: Some(answer::Kind::Unknown(why)),
+            });
+        }
+        if !read.frames.insert(frame) {
+            return Some(Answer {
+                kind: Some(answer::Kind::Copy(Copied {})),
+            });
+        }
+        if read.frames.len() > self.config.frames_remembered {
+            read.forgotten = read.frames.pop_first();
+        }
+        // A node's oldest boots go first: they have stopped, and only a copy of theirs can still come.
+        let boots = Process { node, boot: 0 }..=Process {
+            node,
+            boot: u64::MAX,
+        };
+        let mut boots = self.frames_read.range(boots).map(|(process, _)| *process);
+        let oldest = boots.next();
+        if boots.count() >= BOOTS_REMEMBERED {
+            if let Some(oldest) = oldest {
+                self.frames_read.remove(&oldest);
+            }
+        }
+        None
     }
     /// The message waits until this node's write of the record has ended.
     fn hold_behind_write(&mut self, _now: Now, actor: &str, id: MessageId) {
