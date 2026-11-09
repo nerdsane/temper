@@ -39,6 +39,8 @@ use runs::Runs;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
+use temper_host::Given;
+use temper_host::pointers::{Asked, NodeFacts, NodeWork, OpenWork, Pointers, Standing, waiting_key};
 use temper_ir::limits::ACTOR_IDLE_PERIOD;
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::history::{HistoryOutcome, history_outcome};
@@ -1039,6 +1041,61 @@ pub const fn node_of(step: &Step) -> Option<u64> {
     }
 }
 
+/// What a node's turn at its apps' pointers reads of the simulated node and bucket, by the same reads as the checks
+/// here. A listing and an owner read therefore take no step of their own and can't fail here. They only say when an
+/// answer may come, and nothing in them can make one come too soon but a read that says what the bucket does not hold.
+struct OnThisNode<'a, A: Actor> {
+    cluster: &'a Cluster<A>,
+    node: u64,
+}
+
+impl<A: Actor> NodeFacts for OnThisNode<'_, A> {
+    fn now_ms(&self) -> u64 {
+        self.cluster.elapsed_ms()
+    }
+    fn open_work(&self, actor: &str) -> OpenWork {
+        let view = self.cluster.engine(self.node).and_then(|e| e.execution().view(actor));
+        view.map_or_else(OpenWork::default, |view| {
+            let held_with_a_caller = view.tickets.len();
+            let messages = view.running.into_iter().chain(view.tickets).collect();
+            OpenWork {
+                messages,
+                no_caller: view.running_timer || view.held > held_with_a_caller,
+            }
+        })
+    }
+    fn held_under(&self, prefix: &str) -> Vec<String> {
+        let Some(engine) = self.cluster.engine(self.node) else {
+            return vec![];
+        };
+        let actors = engine.execution().actors();
+        actors
+            .filter(|actor| actor.starts_with(prefix))
+            .map(str::to_owned)
+            .collect()
+    }
+    fn stored_under(&self, prefix: &str) -> Vec<String> {
+        self.cluster.actors_under(prefix)
+    }
+    fn standing(&self, actor: &str) -> Standing {
+        let Some(owner) = self.cluster.owner_of(actor).filter(|owner| owner.holder.is_some()) else {
+            return Standing::Clean;
+        };
+        let view = self.cluster.engine(self.node).and_then(|e| e.execution().view(actor));
+        let activation = view.and_then(|view| view.activation);
+        if !activation.is_some_and(|held| held.epoch == owner.epoch) {
+            return Standing::Older;
+        }
+        let keys = self.cluster.stored_keys(actor);
+        let mut files = keys.iter().filter_map(|key| parse_file_key(key));
+        if files.any(|file| file.epoch == owner.epoch && file.snapshot) {
+            Standing::Stored
+        } else {
+            Standing::Claimed
+        }
+    }
+}
+
 /// One run of one seed.
 #[derive(Debug)]
 pub struct Sim<M: MakesMachine> {
@@ -1126,7 +1183,15 @@ pub struct Sim<M: MakesMachine> {
     /// What scenarios hear at the end of this transition.
     news: Vec<Event>,
     /// What every node was started with, which its door reads too.
-    bundles: Arc<NodeBundles>,
+    bundles: Arc<Given>,
+    /// Each node's work for its apps' pointers, for the life of it that this boot count names.
+    pointers: BTreeMap<u64, (u64, Pointers)>,
+    /// What a node has asked by call, and on which node.
+    node_calls: BTreeMap<u64, (u64, Asked)>,
+    /// What came of those asks, for that node's next turn.
+    node_replies: Vec<(u64, Asked, Option<Vec<u8>>)>,
+    /// A node's turn is under way, and what it asks must not start another.
+    in_node_turn: bool,
     /// What each life of each node keeps of its starts. A boot starts its node's over.
     starts: BTreeMap<u64, NodeStarts>,
     /// The asks of the cluster's log out now, by call: the node, and its life, each was made on.
@@ -1242,7 +1307,11 @@ impl<M: MakesMachine> Sim<M> {
             outside_work: node_work::NodesWork::default(),
             confirmed_heard: vec![],
             taking_outside_turns: false,
-            bundles: Arc::new(NodeBundles::default()),
+            bundles: Arc::new(Given::default()),
+            pointers: BTreeMap::new(),
+            node_calls: BTreeMap::new(),
+            node_replies: vec![],
+            in_node_turn: false,
         };
         sim.cluster.record_outputs();
         // What every node is started with comes with no fault of its own: its program has it before it serves.
@@ -1266,7 +1335,7 @@ impl<M: MakesMachine> Sim<M> {
                 holds_any = true;
             }
         }
-        let held = Arc::new(held);
+        let held = Arc::new(Given::from(held));
         if holds_any {
             sim.cluster.start_nodes_with(Arc::clone(&held));
         }
@@ -1409,7 +1478,14 @@ impl<M: MakesMachine> Sim<M> {
         let keys = self.cluster.stored_keys(&name);
         let has_files = (!self.options.listings_fail).then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
         let now_ms = self.cluster.elapsed_ms();
-        let told = match at_the_door::<M>(&self.bundles, mint_running(&name), has_files, body, now_ms) {
+        let on_board = |key: &[u8]| self.cluster.board_get(from, key);
+        let told = match at_the_door::<M>(
+            self.bundles.bundles(),
+            mint_running(&name),
+            (has_files, on_board),
+            body,
+            now_ms,
+        ) {
             AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario),
             AtTheDoor::Answered(reply) => Ok(reply),
             AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
@@ -1912,11 +1988,7 @@ impl<M: MakesMachine> Sim<M> {
     }
     fn options_for(&mut self, chosen: Move, scenario: &mut impl Scenario) -> Vec<Step> {
         match chosen {
-            Move::Executor => self
-                .up()
-                .into_iter()
-                .flat_map(|n| self.cluster.executor_steps(n))
-                .collect(),
+            Move::Executor => self.up().into_iter().flat_map(|n| self.executor_steps(n)).collect(),
             Move::Store => {
                 let steps = self.store_steps();
                 self.hold_back(steps)
@@ -1973,10 +2045,23 @@ impl<M: MakesMachine> Sim<M> {
     fn work_steps(&self) -> Vec<Step> {
         let mut steps = self.cluster.io_steps();
         for node in self.up() {
-            steps.extend(self.cluster.executor_steps(node));
+            steps.extend(self.executor_steps(node));
         }
         steps.extend(self.cluster.net_steps());
         steps.retain(|step| !self.crosses(step));
+        steps
+    }
+    /// A node's executor steps. A start hook that waits for its app's pointer is not woken until its node has it, as a
+    /// real waker does not fire, so a wait does not read as work to do.
+    fn executor_steps(&self, node: u64) -> Vec<Step> {
+        let mut steps = self.cluster.executor_steps(node);
+        steps.retain(|step| match step {
+            Step::Wake(on, work) => {
+                let actor = self.cluster.task_actor(*on, *work).unwrap_or_default();
+                !self.cluster.board_has(*on, &waiting_key(&actor))
+            }
+            _ => true,
+        });
         steps
     }
     /// A node's timer when it is due. With nothing else to do, time jumps to the next one due.
@@ -2406,7 +2491,82 @@ impl<M: MakesMachine> Sim<M> {
     }
     fn take(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
         self.take_alone(step, scenario)?;
-        self.outside_turns(scenario)
+        self.outside_turns(scenario)?;
+        self.node_turns(scenario)
+    }
+    /// Each node's turn at its apps' pointers, as often as one leaves more to do. The node's own work goes through the
+    /// same steps as a caller's.
+    fn node_turns(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        if self.in_node_turn {
+            return Ok(());
+        }
+        self.in_node_turn = true;
+        let went = self.node_turns_while_any_works(scenario);
+        self.in_node_turn = false;
+        went
+    }
+    fn node_turns_while_any_works(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        loop {
+            let mut any = false;
+            for node in self.up() {
+                let work = self.node_turn(node)?;
+                any |= !work.is_empty();
+                for one in work {
+                    self.node_work(node, one, scenario)?;
+                }
+            }
+            if !any {
+                return Ok(());
+            }
+        }
+    }
+    /// One node's turn. A node that has never been told of an app has nothing on its board, and no turn.
+    fn node_turn(&mut self, node: u64) -> Result<Vec<NodeWork>, Failure> {
+        let board = self.cluster.board_rows(node);
+        let boots = self.cluster.boots(node);
+        let at = self.node_replies.iter();
+        let replies: Vec<(Asked, Option<Vec<u8>>)> = at
+            .filter(|(on, ..)| *on == node)
+            .map(|(_, asked, reply)| (asked.clone(), reply.clone()))
+            .collect();
+        self.node_replies.retain(|(on, ..)| *on != node);
+        if board.is_empty() && replies.is_empty() {
+            return Ok(vec![]);
+        }
+        let life = self.pointers.entry(node).or_default();
+        if life.0 != boots {
+            *life = (boots, Pointers::default());
+            self.node_calls.retain(|_, (on, _)| *on != node);
+        }
+        let facts = OnThisNode {
+            cluster: &self.cluster,
+            node,
+        };
+        let turn = life.1.turn(&board, replies, &facts);
+        turn.map_err(|why| self.failure(format!("a node's pointers: {why:?}")))
+    }
+    fn node_work(&mut self, node: u64, work: NodeWork, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        match work {
+            NodeWork::Put { key, value } => self.cluster.board_put(node, &key, &value),
+            NodeWork::Remove { key } => self.cluster.board_remove(node, &key),
+            NodeWork::Load { actor } => self.take(Step::Load(node, actor), scenario)?,
+            NodeWork::Ask { asked, actor, body } => {
+                self.next_call += 1;
+                self.node_calls.insert(self.next_call, (node, asked));
+                let step = Step::Send {
+                    node,
+                    actor,
+                    id: self.next_call,
+                    program: vec![Op::Body(body)],
+                    limit_ms: None,
+                    wait_ms: None,
+                    has_caller: true,
+                    retry_ms: None,
+                };
+                self.take(step, scenario)?;
+            }
+        }
+        Ok(())
     }
     /// Each node up and not stalled moves its outside work along, and what that asks are steps of their own, which
     /// themselves let it move again. A node that is down has none, and a node that boots starts with none.
@@ -2713,6 +2873,10 @@ impl<M: MakesMachine> Sim<M> {
         let wake = wake_sent(&output);
         match output {
             Output::Finish { call, result } => {
+                if let Some((on, asked)) = self.node_calls.remove(&call) {
+                    self.node_replies.push((on, asked, result.ok()));
+                    return None;
+                }
                 self.outside_work
                     .answered(call, result.as_deref().map_err(|_| node_task::AskFailed));
                 if let Some((on, life)) = self.start_calls.remove(&call) {

@@ -50,7 +50,7 @@ use crate::outside::OutsideChange;
 use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
-use crate::served::{HeldBundle, ServedMachine};
+use crate::served::{NodeBundles, ServedMachine};
 use crate::start::{NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
@@ -1626,9 +1626,39 @@ impl ActorMachine for PlatformMachine {
         Ok((!nothing.wrote).then_some(reply))
     }
 
-    fn serves(&mut self, bundle: Option<&HeldBundle>) {
-        if let Some(app) = self.of_an_app() {
-            app.serves(bundle);
+    fn serves(&mut self, given: &NodeBundles, app: &ScopeHandle<AppScope>) {
+        if let Some(machine) = self.of_an_app() {
+            machine.serves(given, app);
+        }
+    }
+
+    fn can_serve(&mut self, txn: &mut impl OnNode) -> bool {
+        self.of_an_app().is_none_or(|app| app.can_serve(txn))
+    }
+
+    fn follow_the_pointer(
+        &mut self,
+        row: Option<&[u8]>,
+        given: &NodeBundles,
+        doors: &impl MakesDoors,
+        running: Option<&RunningScope>,
+    ) -> Result<(), MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.follow_the_pointer(row, given, doors, running),
+            None => Ok(()),
+        }
+    }
+
+    /// A control actor's request reads and tells its node, and nothing else of an app's or a log's does.
+    fn handle_on_node(
+        &mut self,
+        request: &[u8],
+        given: &NodeBundles,
+        txn: &mut impl OnNode,
+    ) -> Result<Vec<u8>, MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.handle_on_node(request, given, txn),
+            None => self.handle(request, txn),
         }
     }
 

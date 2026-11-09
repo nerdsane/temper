@@ -6,8 +6,9 @@
 
 use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::served::NodeBundles;
-use temper_kernel::{ActorMachine, MachineError, MakesMachine};
+use temper_kernel::{ActorMachine, MachineError, MakesMachine, NodeRow};
 
+use crate::pointers::board_key;
 use crate::told_what_it_serves;
 
 /// What the door does with a request.
@@ -25,11 +26,12 @@ pub enum AtTheDoor {
 
 /// What the door makes of this request for an actor of this scope, given what a listing of its files said: whether it
 /// has any, or `None` if the listing failed. What it says of an actor with no files is that actor's own machine's to
-/// say, under the bundle this node holds of its app, on no rows.
+/// say, under the bundle this node has adopted of its app's pointer, on no rows. Before it has read that pointer it has
+/// nothing to say, so what is asked goes to the actor, whose start waits for the read.
 pub fn at_the_door<M: MakesMachine>(
     given: &NodeBundles,
     running: Result<RunningScope, InputError>,
-    has_files: Option<bool>,
+    (has_files, on_board): (Option<bool>, impl Fn(&[u8]) -> Option<Vec<u8>>),
     request: &[u8],
     now_ms: u64,
 ) -> AtTheDoor {
@@ -37,9 +39,16 @@ pub fn at_the_door<M: MakesMachine>(
         None => AtTheDoor::ListingFailed,
         Some(true) => AtTheDoor::ToTheActor,
         Some(false) => {
+            let held = running.as_ref().ok();
+            let pointer = held.and_then(|one| on_board(&board_key(one, NodeRow::Pointer)?));
+            let follows = matches!(held, Some(RunningScope::Actor(actor)) if given.follows(&actor.app()));
+            if follows && pointer.is_none() {
+                return AtTheDoor::ToTheActor;
+            }
             let mut machine = M::machine();
             let told = machine.runs_in(running.clone()).and_then(|()| {
                 told_what_it_serves(&mut machine, given, &running);
+                machine.follow_the_pointer(pointer.as_deref(), given, &temper_policy::CedarDoors, held)?;
                 machine.told_on_nothing(request, now_ms)
             });
             match told {

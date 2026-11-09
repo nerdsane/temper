@@ -43,7 +43,7 @@ pub mod status;
 use alloc::{string::String, vec::Vec};
 
 use crate::policy::MakesDoors;
-use crate::scope::{InputError, RunningScope};
+use crate::scope::{AppScope, InputError, RunningScope, ScopeHandle};
 use crate::start::{ReadAnswer, StartFailure};
 
 /// Why a machine or its transaction could not go on. The run's changes roll back.
@@ -72,6 +72,36 @@ pub trait Txn {
     /// `retries` times.
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError>;
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError>;
+}
+
+/// A row of what one life of a node keeps for an app, by its kind alone. It names no app: the host writes the key from
+/// the handle it minted for this very move (S-TENANT-01), so a machine has no way to say another app's row. Text would
+/// hold no such thing, since a key is no scope type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeRow {
+    /// What this node has adopted of the app's pointer, as the reply that named it.
+    Pointer,
+    /// The last deploy of the app the barrier has passed on this node, as eight bytes.
+    Barrier,
+    /// A position of the app's control log this node has to adopt, as eight bytes.
+    Wants,
+    /// Someone has asked for an answer the barrier has not given.
+    Counts,
+    /// The deploy of a bundle with converters, as eight bytes, which a background pass follows.
+    Pass,
+    /// This actor's start hook waits for its app's pointer.
+    Waiting,
+}
+
+/// A run as a host gives it: its transaction, and the node part of the seam beside it, which is outside that
+/// transaction, so it is not rolled back and does not last past the process.
+pub trait OnNode: Txn {
+    /// The scope the host minted for this run from the name the runtime holds this actor under, if that name has one.
+    fn running(&self) -> Option<&RunningScope>;
+    /// What this life of the node holds in this row of this run's own app.
+    fn on_node(&self, row: NodeRow) -> Option<Vec<u8>>;
+    /// Tells this life of the node something in this row of this run's own app.
+    fn tell_node(&mut self, row: NodeRow, value: &[u8]);
 }
 
 /// A timer that has come due. It may come again after a crash, so a run must cope with a repeat.
@@ -110,9 +140,26 @@ pub trait ActorMachine {
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         running.map(drop).map_err(MachineError::from)
     }
-    /// Told, before it starts, what its node was started with for this actor's app, if anything. Most machines were
-    /// made knowing what they serve, and have no use for it.
-    fn serves(&mut self, _bundle: Option<&served::HeldBundle>) {}
+    /// Told, before it starts, what its node holds of this actor's app. Most machines were made knowing what they serve,
+    /// and have no use for it.
+    fn serves(&mut self, _given: &served::NodeBundles, _app: &ScopeHandle<AppScope>) {}
+    /// Whether this holder knows what it serves under. Until it does its start hook waits, and it serves nothing. A
+    /// machine that says no has told its node what it waits for.
+    fn can_serve(&mut self, _txn: &mut impl OnNode) -> bool {
+        true
+    }
+    /// From here on this runs under what its node has adopted of its app's pointer, given as that row of the node's
+    /// board, before it decides anything. Most machines serve one bundle for good. One that wraps another hands this on
+    /// to it, or a deploy never reaches its moves.
+    fn follow_the_pointer(
+        &mut self,
+        _row: Option<&[u8]>,
+        _given: &served::NodeBundles,
+        _doors: &impl MakesDoors,
+        _running: Option<&RunningScope>,
+    ) -> Result<(), MachineError> {
+        Ok(())
+    }
     /// Told, before it starts, what makes the door its moves pass through (S-AUTH-04). A machine that runs no app's
     /// moves has no use for one, and one that wraps another hands this on to it, or none of its moves commit.
     fn answers_through(&mut self, _doors: &impl MakesDoors, _running: &RunningScope) {}
@@ -140,6 +187,15 @@ pub trait ActorMachine {
     }
     /// Run one request, and return the reply.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;
+    /// One request as a host runs it. A machine that needs nothing of its node just handles it.
+    fn handle_on_node(
+        &mut self,
+        request: &[u8],
+        _given: &served::NodeBundles,
+        txn: &mut impl OnNode,
+    ) -> Result<Vec<u8>, MachineError> {
+        self.handle(request, txn)
+    }
     /// Run one due timer.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError>;
     /// The host has given up on this timer, having spent its retries, and this is the machine reading its
