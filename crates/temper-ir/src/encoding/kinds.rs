@@ -524,15 +524,17 @@ impl Canonical for OutcomePaths {
 /// A boxed grant's form is the grant's. A follow-on holds one in a box so that the others stay small.
 impl Canonical for Box<GrantChange> {
     //@ open spec fn encoded(&self) -> Seq<u8> { (**self).encoded() }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { (**self).is_value(levels) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { levels > 0 && (**self).is_value((levels - 1) as nat) }
     //@ open spec fn same_as(&self, other: &Self) -> bool { (**self).same_as(&**other) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
-        (**self).encode(out, depth)
+        let below = spent(depth.deeper())?;
+        (**self).encode(out, below.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        let (grant, next) = GrantChange::decode(input, at, depth)?;
+        let below = spent(depth.deeper())?;
+        let (grant, next) = GrantChange::decode(input, at, below.child())?;
         Ok((Box::new(grant), next))
     }
 }
