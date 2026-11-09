@@ -1401,6 +1401,7 @@ impl ActorMachine for PlatformMachine {
         let facts = Facts::fold(txn)?;
         let word = Name::parse(request.action.word())?;
         if let Some(first) = facts.receipts.get(&CommitKey::Caller(key.clone()))
+            && first.action == word
             && first.principal == request.principal
         {
             return PlatformReply::Applied {
