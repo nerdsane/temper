@@ -886,7 +886,6 @@ fn run(found: &mut Findings) -> Result<(), String> {
     the_sheet_shows_each_real_verdict(found)?;
     the_printed_form_says_what_it_holds(found);
     owners_and_the_approver_read_it(found)
-
 }
 
 fn main() -> ExitCode {
