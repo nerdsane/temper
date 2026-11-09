@@ -139,8 +139,9 @@ panic, on any text. What it takes is stated, in three layers, and `read_question
   in their order, and each is the tree `says_term` says of its text, as Lean's `Term` has it: an operator's word is that
   operator, `(- 5)` is the number, a word is `true`, `false`, a number, then what the innermost binder of its name binds
   it to, then the constant of that name, and a sort is what `says_ty` says, as Lean's `Ty` has it. So no reading of
-  `(and a b)` as anything but `and` over what `a` and `b` say can pass. A proof's own forms and its `let` names are not
-  stated yet: the promise is of a question's terms.
+  `(and a b)` as anything but `and` over what `a` and `b` say can pass. `TermReader::read`, which reads a proof's terms,
+  promises the same `says_term` of each, with a proof's own forms (`var`, `purify`, `witness`, `is`) and what its `let`
+  commands named, for what calls it to hold to.
 - *What it means to Lean.* The arena it leaves is `ready`, each fact is a formula by Lean's `sortOf`
   (`is_a_formula`), and it `says_only_what_lean_can`: `Terms::signature` is what the arena declares as `Signature` says
   it, and it is `well_formed`, as Lean's checker asks of a signature with a model. `Signature` in `terms.rs` is

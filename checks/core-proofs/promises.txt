@@ -14,7 +14,7 @@ ded06c2ecc4f5d8f9ebaa635bfad79678b7f16a176edbb4ef98f9e2c7c7981c7  crates/temper-
 2a74340bd794c4a6bac5786d277b47c8e31ed8bbcf05e551b044ca613456824f  crates/temper-check/src/checker/mod.rs
 bfdaad67d10621c4c3d873a8fb5e6d3113b169052f8937e173d46fb4f47ddfaf  crates/temper-check/src/checker/schema.rs
 a8c4ea995f6fa1be9b5110228bddcdbe63fc9e1f331de8ef4920e6e618adb0c3  crates/temper-check/src/checker/steps.rs
-c74394e6296b152b79228a5e773b97ce64335832d614d7890e90abaaf49c044b  crates/temper-check/src/checker/text.rs
+67859f9bf72b05910202538ba875c5c10261f40d4fdef4c69dd302975e64e955  crates/temper-check/src/checker/text.rs
 3e5f41463e34319a9fb8b1e0b731310998dbb03ac84de74c2e1ffbdcfd9baa9a  crates/temper-check/src/checker/verdict.rs
 1f5d8e9b8783ef6c1fbbb7739baa44e89ccbe4b16911e29d0105a8ac89feb40f  crates/temper-check/src/explorer/coverage.rs
 43369fa491b492088e8f4bff3d2f89a28cf2c16cbab130ae27742bf90399f83c  crates/temper-check/src/explorer/replay.rs

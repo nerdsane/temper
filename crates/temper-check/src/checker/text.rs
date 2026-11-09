@@ -2222,8 +2222,43 @@ pub open spec fn bound_below(scope: Seq<(Seq<char>, Tm)>, word: Seq<char>, upto:
     }
 }
 
-/// What a word says: `true`, `false`, a number, then what a binder binds it to, then the constant it names.
-pub open spec fn word_says(word: Seq<u8>, scope: Seq<(Seq<char>, Tm)>, terms: &Terms, tree: Tm) -> bool {
+/// How a reading reads: whether it is a question's, which has none of a proof's forms, and what a proof's `let`
+/// commands named.
+pub ghost struct Reads {
+    pub in_question: bool,
+    pub lets: Map<String, Tm>,
+}
+
+/// How a question reads.
+pub open spec fn as_a_question() -> Reads {
+    Reads { in_question: true, lets: Map::empty() }
+}
+
+/// How a reading of these `let` names reads, over the terms of this arena.
+pub open spec fn reads_with(in_question: bool, lets: Map<String, TermId>, terms: &Terms) -> Reads {
+    Reads {
+        in_question,
+        lets: Map::new(lets.dom(), |key: String| terms.tm(lets[key])),
+    }
+}
+
+/// Every `let` name is of a term of this arena.
+pub open spec fn lets_are_held(lets: Map<String, TermId>, terms: &Terms) -> bool {
+    forall|key: String| #[trigger] lets.contains_key(key) ==> terms.holds(lets[key])
+}
+
+/// What a `let` named this word.
+pub open spec fn shared_as(lets: Map<String, Tm>, text: Seq<char>) -> Option<Tm> {
+    if exists|key: String| #[trigger] lets.contains_key(key) && key@ == text {
+        Some(lets[choose|key: String| #[trigger] lets.contains_key(key) && key@ == text])
+    } else {
+        None
+    }
+}
+
+/// What a word says: `true`, `false`, a number, then what a binder binds it to, then what a `let` named it, then the
+/// constant it names.
+pub open spec fn word_says(word: Seq<u8>, scope: Seq<(Seq<char>, Tm)>, reads: Reads, terms: &Terms, tree: Tm) -> bool {
     let text = decode_utf8(word);
     if text == "true"@ {
         tree == Tm::Bool(true)
@@ -2235,9 +2270,12 @@ pub open spec fn word_says(word: Seq<u8>, scope: Seq<(Seq<char>, Tm)>, terms: &T
     } else {
         match bound_below(scope, text, scope.len() as int) {
             Some(bound) => tree == bound,
-            None => {
-                &&& tree == Tm::App(Head::Symbol(tree->App_0->Symbol_0), Seq::empty())
-                &&& says_name(terms, tree->App_0->Symbol_0, text)
+            None => match shared_as(reads.lets, text) {
+                Some(shared) => tree == shared,
+                None => {
+                    &&& tree == Tm::App(Head::Symbol(tree->App_0->Symbol_0), Seq::empty())
+                    &&& says_name(terms, tree->App_0->Symbol_0, text)
+                },
             },
         }
     }
@@ -2307,26 +2345,67 @@ pub open spec fn bound_by(bindings: Seq<Read>, vars: Seq<V>) -> Seq<(Seq<char>, 
     Seq::new(bindings.len(), |at: int| (text_of_word(bindings[at]->List_0[0]), Tm::Var(vars[at])))
 }
 
-/// `tree` is what this term's text says, under these binders.
-pub open spec fn says_term(read: Read, scope: Seq<(Seq<char>, Tm)>, terms: &Terms, tree: Tm) -> bool
+/// A proof's `(var x s)`.
+pub open spec fn is_a_var_form(items: Seq<Read>, reads: Reads) -> bool {
+    !reads.in_question && items.len() == 3 && says(items[0], "var"@) && items[1] is Word
+}
+
+/// A proof's `(purify t)`.
+pub open spec fn is_a_purify_form(items: Seq<Read>, reads: Reads) -> bool {
+    !reads.in_question && items.len() == 2 && says(items[0], "purify"@)
+}
+
+/// A proof's `(witness t i)`.
+pub open spec fn is_a_witness_form(items: Seq<Read>, reads: Reads) -> bool {
+    !reads.in_question && items.len() == 3 && says(items[0], "witness"@) && items[2] is Word
+}
+
+/// A proof's `(is C t)`, which no solver reads.
+pub open spec fn is_a_proofs_tester(items: Seq<Read>, reads: Reads) -> bool {
+    !reads.in_question && items.len() == 3 && says(items[0], "is"@) && items[1] is Word
+}
+
+/// `tree` is what this term's text says, under these binders, as this reading reads.
+pub open spec fn says_term(read: Read, scope: Seq<(Seq<char>, Tm)>, reads: Reads, terms: &Terms, tree: Tm) -> bool
     decreases read, 0int,
 {
     match read {
-        Read::Word(word) => word_says(word, scope, terms, tree),
+        Read::Word(word) => word_says(word, scope, reads, terms, tree),
         Read::Quoted(_) => false,
         Read::List(items) => {
             if items.len() == 3 && (says(items[0], "forall"@) || says(items[0], "exists"@)) && items[1] is List {
                 &&& tree is Quant
                 &&& tree->Quant_0 == (if says(items[0], "forall"@) { Quantifier::Forall } else { Quantifier::Exists })
                 &&& binds_these(items[1]->List_0, tree->Quant_1, terms)
-                &&& says_term(items[2], scope + bound_by(items[1]->List_0, tree->Quant_1), terms, *tree->Quant_2)
+                &&& says_term(items[2], scope + bound_by(items[1]->List_0, tree->Quant_1), reads, terms, *tree->Quant_2)
+            } else if is_a_var_form(items, reads) {
+                &&& tree is Var
+                &&& says_name(terms, tree->Var_0.name, text_of_word(items[1]))
+                &&& terms.holds_sort(tree->Var_0.sort)
+                &&& says_ty(items[2], terms.ty_of(tree->Var_0.sort))
+            } else if is_a_purify_form(items, reads) {
+                &&& tree is App
+                &&& tree->App_0 is Purify
+                &&& tree->App_1.len() == 1
+                &&& says_term(items[1], scope, reads, terms, tree->App_1[0])
+            } else if is_a_witness_form(items, reads) {
+                &&& tree is Witness
+                &&& number_in_range(items[2]->Word_0, i128::MIN as int, i128::MAX as int) == Some(tree->Witness_1 as int)
+                &&& !number_is_negative(items[2]->Word_0)
+                &&& says_term(items[1], scope, reads, terms, *tree->Witness_0)
+            } else if is_a_proofs_tester(items, reads) {
+                &&& tree is App
+                &&& tree->App_0 is Is
+                &&& says_name(terms, tree->App_0->Is_0, text_of_word(items[1]))
+                &&& tree->App_1.len() == 1
+                &&& says_term(items[2], scope, reads, terms, tree->App_1[0])
             } else if items.len() == 2 && items[0] is List {
                 &&& is_a_tester(items[0]->List_0)
                 &&& tree is App
                 &&& tree->App_0 is Is
                 &&& says_name(terms, tree->App_0->Is_0, text_of_word(items[0]->List_0[2]))
                 &&& tree->App_1.len() == 1
-                &&& says_term(items[1], scope, terms, tree->App_1[0])
+                &&& says_term(items[1], scope, reads, terms, tree->App_1[0])
             } else {
                 &&& items.len() >= 1
                 &&& items[0] is Word
@@ -2335,7 +2414,7 @@ pub open spec fn says_term(read: Read, scope: Seq<(Seq<char>, Tm)>, terms: &Term
                     let trees = arguments_of(head, items.len() - 1, tree);
                     &&& trees.len() == items.len() - 1
                     &&& says_call(head, trees, terms, tree)
-                    &&& terms_say(items, 1, scope, terms, trees)
+                    &&& terms_say(items, 1, scope, reads, terms, trees)
                 }
             }
         },
@@ -2343,10 +2422,10 @@ pub open spec fn says_term(read: Read, scope: Seq<(Seq<char>, Tm)>, terms: &Term
 }
 
 /// These trees are what a call's arguments say, from this place on.
-pub open spec fn terms_say(items: Seq<Read>, from: int, scope: Seq<(Seq<char>, Tm)>, terms: &Terms, trees: Seq<Tm>) -> bool
+pub open spec fn terms_say(items: Seq<Read>, from: int, scope: Seq<(Seq<char>, Tm)>, reads: Reads, terms: &Terms, trees: Seq<Tm>) -> bool
     decreases items, items.len() - from,
 {
-    from < 0 || from >= items.len() || (says_term(items[from], scope, terms, trees[from - 1]) && terms_say(items, from + 1, scope, terms, trees))
+    from < 0 || from >= items.len() || (says_term(items[from], scope, reads, terms, trees[from - 1]) && terms_say(items, from + 1, scope, reads, terms, trees))
 }
 
 /// What a scope of binders binds each name to.
@@ -2434,7 +2513,7 @@ pub open spec fn holds_what_it_says(sig: Signature, read: Read) -> bool {
 pub open spec fn are_the_facts_of(facts: Seq<TermId>, reads: Seq<Read>, terms: &Terms) -> bool {
     let said = facts_said(reads, reads.len() as int);
     &&& facts.len() == said.len()
-    &&& forall|at: int| 0 <= at < facts.len() ==> terms.holds(#[trigger] facts[at]) && says_term(said[at], Seq::empty(), terms, terms.tm(facts[at]))
+    &&& forall|at: int| 0 <= at < facts.len() ==> terms.holds(#[trigger] facts[at]) && says_term(said[at], Seq::empty(), as_a_question(), terms, terms.tm(facts[at]))
 }
 @*/
 
@@ -2473,19 +2552,20 @@ proof fn binds_it_stays(read: Read, var: V, before: &Terms, after: &Terms)
 }
 
 /// What a term's text says stays what it said as an arena grows.
-proof fn says_term_stays(read: Read, scope: Seq<(Seq<char>, Tm)>, before: &Terms, after: &Terms, tree: Tm)
+proof fn says_term_stays(read: Read, scope: Seq<(Seq<char>, Tm)>, reads: Reads, before: &Terms, after: &Terms, tree: Tm)
     requires
-        says_term(read, scope, before, tree),
+        says_term(read, scope, reads, before, tree),
         after.extends(before),
         before.reads_well(),
     ensures
-        says_term(read, scope, after, tree),
+        says_term(read, scope, reads, after, tree),
     decreases read, 0int,
 {
     match read {
         Read::Word(word) => {
             let text = decode_utf8(word);
-            if text != "true"@ && text != "false"@ && !number_word(word) && bound_below(scope, text, scope.len() as int) is None {
+            if text != "true"@ && text != "false"@ && !number_word(word) && bound_below(scope, text, scope.len() as int) is None
+                && shared_as(reads.lets, text) is None {
                 after.name_stays(before, tree->App_0->Symbol_0);
             }
         },
@@ -2497,14 +2577,24 @@ proof fn says_term_stays(read: Read, scope: Seq<(Seq<char>, Tm)>, before: &Terms
                 assert forall|at: int| 0 <= at < bindings.len() implies binds_it(#[trigger] bindings[at], vars[at], after) by {
                     binds_it_stays(bindings[at], vars[at], before, after);
                 }
-                says_term_stays(items[2], scope + bound_by(bindings, vars), before, after, *tree->Quant_2);
+                says_term_stays(items[2], scope + bound_by(bindings, vars), reads, before, after, *tree->Quant_2);
+            } else if is_a_var_form(items, reads) {
+                after.name_stays(before, tree->Var_0.name);
+                after.ty_stays(before, tree->Var_0.sort);
+            } else if is_a_purify_form(items, reads) {
+                says_term_stays(items[1], scope, reads, before, after, tree->App_1[0]);
+            } else if is_a_witness_form(items, reads) {
+                says_term_stays(items[1], scope, reads, before, after, *tree->Witness_0);
+            } else if is_a_proofs_tester(items, reads) {
+                after.name_stays(before, tree->App_0->Is_0);
+                says_term_stays(items[2], scope, reads, before, after, tree->App_1[0]);
             } else if items.len() == 2 && items[0] is List {
                 after.name_stays(before, tree->App_0->Is_0);
-                says_term_stays(items[1], scope, before, after, tree->App_1[0]);
+                says_term_stays(items[1], scope, reads, before, after, tree->App_1[0]);
             } else {
                 let head = text_of_word(items[0]);
                 let trees = arguments_of(head, items.len() - 1, tree);
-                terms_say_stays(items, 1, scope, before, after, trees);
+                terms_say_stays(items, 1, scope, reads, before, after, trees);
                 if !(head == "-"@ && trees.len() == 1) && op_named(head) is None {
                     after.name_stays(before, tree->App_0->Symbol_0);
                 }
@@ -2513,19 +2603,85 @@ proof fn says_term_stays(read: Read, scope: Seq<(Seq<char>, Tm)>, before: &Terms
     }
 }
 
-proof fn terms_say_stays(items: Seq<Read>, from: int, scope: Seq<(Seq<char>, Tm)>, before: &Terms, after: &Terms, trees: Seq<Tm>)
+proof fn terms_say_stays(items: Seq<Read>, from: int, scope: Seq<(Seq<char>, Tm)>, reads: Reads, before: &Terms, after: &Terms, trees: Seq<Tm>)
     requires
-        terms_say(items, from, scope, before, trees),
+        terms_say(items, from, scope, reads, before, trees),
         after.extends(before),
         before.reads_well(),
     ensures
-        terms_say(items, from, scope, after, trees),
+        terms_say(items, from, scope, reads, after, trees),
     decreases items, items.len() - from,
 {
     if 0 <= from < items.len() {
-        says_term_stays(items[from], scope, before, after, trees[from - 1]);
-        terms_say_stays(items, from + 1, scope, before, after, trees);
+        says_term_stays(items[from], scope, reads, before, after, trees[from - 1]);
+        terms_say_stays(items, from + 1, scope, reads, before, after, trees);
     }
+}
+
+/// How a reading reads stays what it was as an arena keeps its terms.
+proof fn reads_stay(in_question: bool, lets: Map<String, TermId>, before: &Terms, after: &Terms)
+    requires
+        lets_are_held(lets, before),
+        after.keeps_terms_of(before),
+    ensures
+        lets_are_held(lets, after),
+        reads_with(in_question, lets, after) == reads_with(in_question, lets, before),
+{
+    assert forall|key: String| #[trigger] lets.contains_key(key) implies after.holds(lets[key]) by {
+        assert(before.holds(lets[key]));
+    }
+    let now = reads_with(in_question, lets, after).lets;
+    let then = reads_with(in_question, lets, before).lets;
+    assert forall|key: String| #[trigger] now.contains_key(key) implies now[key] == then[key] by {
+        assert(before.holds(lets[key]));
+    }
+    assert(now =~= then);
+}
+
+/// A question has no `let` names.
+proof fn a_question_reads_so(terms: &Terms)
+    ensures
+        reads_with(true, Map::<String, TermId>::empty(), terms) == as_a_question(),
+        lets_are_held(Map::<String, TermId>::empty(), terms),
+{
+    assert(reads_with(true, Map::<String, TermId>::empty(), terms).lets =~= Map::<String, Tm>::empty());
+}
+
+/// A `let` name is found by its text.
+proof fn shared_is_found(in_question: bool, lets: Map<String, TermId>, key: String, terms: &Terms)
+    requires
+        declarations_are_lawful(),
+    ensures
+        lets.contains_key(key) ==> shared_as(reads_with(in_question, lets, terms).lets, key@) == Some(terms.tm(lets[key])),
+        !lets.contains_key(key) ==> shared_as(reads_with(in_question, lets, terms).lets, key@) is None,
+{
+    let named = reads_with(in_question, lets, terms).lets;
+    if lets.contains_key(key) {
+        assert(named.contains_key(key) && key@ == key@);
+        let chosen = choose|other: String| #[trigger] named.contains_key(other) && other@ == key@;
+        assert(chosen == key);
+    } else {
+        if exists|other: String| #[trigger] named.contains_key(other) && other@ == key@ {
+            let chosen = choose|other: String| #[trigger] named.contains_key(other) && other@ == key@;
+            assert(chosen == key);
+        }
+    }
+}
+
+/// The words of a proof's forms are different words from a quantifier's and from each other.
+proof fn forms_are_different_words()
+    ensures
+        "witness"@ != "forall"@,
+        "witness"@ != "exists"@,
+        "witness"@ != "var"@,
+        "is"@ != "var"@,
+        "is"@ != "witness"@,
+{
+    reveal_strlit("witness");
+    reveal_strlit("forall");
+    reveal_strlit("exists");
+    reveal_strlit("var");
+    reveal_strlit("is");
 }
 
 /// A scope of binders stays what it was as an arena keeps its terms.
@@ -2573,42 +2729,42 @@ proof fn a_call_tells_its_arguments(head: Seq<char>, trees: Seq<Tm>, terms: &Ter
 }
 
 /// These arguments are what a call's items say, by what each one says.
-proof fn terms_say_each(items: Seq<Read>, from: int, scope: Seq<(Seq<char>, Tm)>, terms: &Terms, trees: Seq<Tm>)
+proof fn terms_say_each(items: Seq<Read>, from: int, scope: Seq<(Seq<char>, Tm)>, reads: Reads, terms: &Terms, trees: Seq<Tm>)
     requires
         1 <= from,
-        forall|at: int| from <= at < items.len() ==> says_term(#[trigger] items[at], scope, terms, trees[at - 1]),
+        forall|at: int| from <= at < items.len() ==> says_term(#[trigger] items[at], scope, reads, terms, trees[at - 1]),
     ensures
-        terms_say(items, from, scope, terms, trees),
+        terms_say(items, from, scope, reads, terms, trees),
     decreases items.len() - from,
 {
     if from < items.len() {
-        terms_say_each(items, from + 1, scope, terms, trees);
+        terms_say_each(items, from + 1, scope, reads, terms, trees);
     }
 }
 
 /// A call's parts say what it says.
-proof fn a_call_says<'t>(reads: Seq<Read>, scope: Seq<(Seq<char>, Tm)>, before: &Terms, after: &Terms, ids: Seq<TermId>, tree: Tm)
+proof fn a_call_says<'t>(reads: Seq<Read>, scope: Seq<(Seq<char>, Tm)>, how: Reads, before: &Terms, after: &Terms, ids: Seq<TermId>, tree: Tm)
     requires
         reads.len() >= 1,
         reads[0] is Word,
         ids.len() == reads.len() - 1,
-        forall|place: int| 0 <= place < ids.len() ==> #[trigger] says_term(reads[place + 1], scope, before, before.tm(ids[place])),
+        forall|place: int| 0 <= place < ids.len() ==> #[trigger] says_term(reads[place + 1], scope, how, before, before.tm(ids[place])),
         says_call(text_of_word(reads[0]), before.tms(ids), after, tree),
         after.extends(before),
         before.reads_well(),
     ensures
         arguments_of(text_of_word(reads[0]), reads.len() - 1, tree) == before.tms(ids),
-        terms_say(reads, 1, scope, after, before.tms(ids)),
+        terms_say(reads, 1, scope, how, after, before.tms(ids)),
 {
     a_call_tells_its_arguments(text_of_word(reads[0]), before.tms(ids), after, tree);
     let trees = before.tms(ids);
-    assert forall|at: int| 1 <= at < reads.len() implies says_term(#[trigger] reads[at], scope, after, trees[at - 1]) by {
+    assert forall|at: int| 1 <= at < reads.len() implies says_term(#[trigger] reads[at], scope, how, after, trees[at - 1]) by {
         let place = at - 1;
-        assert(says_term(reads[place + 1], scope, before, before.tm(ids[place])));
+        assert(says_term(reads[place + 1], scope, how, before, before.tm(ids[place])));
         assert(reads[place + 1] == reads[at]);
-        says_term_stays(reads[at], scope, before, after, before.tm(ids[place]));
+        says_term_stays(reads[at], scope, how, before, after, before.tm(ids[place]));
     }
-    terms_say_each(reads, 1, scope, after, trees);
+    terms_say_each(reads, 1, scope, how, after, trees);
 }
 
 /// A scope after its binders binds them to their variables.
@@ -2668,6 +2824,7 @@ proof fn holds_what_it_says_stays(read: Read, before: &Terms, after: &Terms)
 proof fn a_quantifier_says(
     reads: Seq<Read>,
     above: Seq<(Seq<char>, Tm)>,
+    how: Reads,
     ids: Seq<TermId>,
     bound: &Terms,
     read_it: &Terms,
@@ -2687,13 +2844,13 @@ proof fn a_quantifier_says(
         terms.extends(read_it),
         bound.reads_well(),
         read_it.reads_well(),
-        says_term(reads[2], above + bound_by(reads[1]->List_0, vars_of(bound.tms(ids))), read_it, read_it.tm(body)),
+        says_term(reads[2], above + bound_by(reads[1]->List_0, vars_of(bound.tms(ids))), how, read_it, read_it.tm(body)),
         tree is Quant,
         tree->Quant_0 == (if says(reads[0], "forall"@) { Quantifier::Forall } else { Quantifier::Exists }),
         tree->Quant_1 == vars_of(read_it.tms(ids)),
         *tree->Quant_2 == read_it.tm(body),
     ensures
-        says_term(Read::List(reads), above, terms, tree),
+        says_term(Read::List(reads), above, how, terms, tree),
 {
     let bindings = reads[1]->List_0;
     let vars = vars_of(bound.tms(ids));
@@ -2709,7 +2866,7 @@ proof fn a_quantifier_says(
         assert(binds_it(bindings[at], bound.tm(ids[at])->Var_0, bound));
         binds_it_stays(bindings[at], vars[at], bound, terms);
     }
-    says_term_stays(reads[2], above + bound_by(bindings, vars), read_it, terms, read_it.tm(body));
+    says_term_stays(reads[2], above + bound_by(bindings, vars), how, read_it, terms, read_it.tm(body));
 }
 
 /// `term*`, each one by one.
@@ -2955,7 +3112,7 @@ pub fn read_question_by<C: Cut>(
             reads.len() == commands@.len(),
             forall|at: int| 0 <= at < commands@.len() ==> #[trigger] reads[at] == shape(commands@[at]),
             facts@.len() == facts_said(reads, one.index@ as int).len(),
-            forall|at: int| 0 <= at < facts@.len() ==> terms.holds(#[trigger] facts@[at]) && says_term(facts_said(reads, one.index@ as int)[at], Seq::empty(), terms, terms.tm(facts@[at])),
+            forall|at: int| 0 <= at < facts@.len() ==> terms.holds(#[trigger] facts@[at]) && says_term(facts_said(reads, one.index@ as int)[at], Seq::empty(), as_a_question(), terms, terms.tm(facts@[at])),
             forall|at: int| 0 <= at < one.index@ ==> holds_what_it_says(terms.signature(), #[trigger] reads[at]),
     @*/
     {
@@ -3022,15 +3179,15 @@ pub fn read_question_by<C: Cut>(
                 }
                 assert(facts@.len() == said_now.len());
                 assert forall|place: int| 0 <= place < facts@.len()
-                    implies terms.holds(#[trigger] facts@[place]) && says_term(said_now[place], Seq::empty(), terms, terms.tm(facts@[place])) by {
+                    implies terms.holds(#[trigger] facts@[place]) && says_term(said_now[place], Seq::empty(), as_a_question(), terms, terms.tm(facts@[place])) by {
                     if place < facts_before.len() {
                         if fact_said_by(reads[at]) is Some {
                             assert(facts@.drop_last()[place] == facts@[place]);
                         }
                         assert(facts@[place] == facts_before[place]);
                         assert(before.holds(facts_before[place]));
-                        assert(says_term(said[place], Seq::empty(), &before, before.tm(facts_before[place])));
-                        says_term_stays(said[place], Seq::empty(), &before, terms, before.tm(facts_before[place]));
+                        assert(says_term(said[place], Seq::empty(), as_a_question(), &before, before.tm(facts_before[place])));
+                        says_term_stays(said[place], Seq::empty(), as_a_question(), &before, terms, before.tm(facts_before[place]));
                     } else {
                         assert(said_now == said.push(fact_said_by(reads[at])->0));
                         assert(place == facts@.len() - 1);
@@ -3088,7 +3245,7 @@ fn read_command<'t>(
                     &&& final(facts)@.len() == old(facts)@.len() + 1
                     &&& final(facts)@.drop_last() == old(facts)@
                     &&& final(terms).holds(final(facts)@.last())
-                    &&& says_term(fact, Seq::empty(), final(terms), final(terms).tm(final(facts)@.last()))
+                    &&& says_term(fact, Seq::empty(), as_a_question(), final(terms), final(terms).tm(final(facts)@.last()))
                 },
                 None => final(facts)@ == old(facts)@,
             }
@@ -3362,7 +3519,7 @@ fn read_command<'t>(
             in_question: true,
         };
         let mut scope: Vec<(&'t str, TermId)> = Vec::new();
-        /*@ proof { assert(scope_of(scope@, terms) =~= Seq::<(Seq<char>, Tm)>::empty()); } @*/
+        /*@ proof { assert(scope_of(scope@, terms) =~= Seq::<(Seq<char>, Tm)>::empty()); a_question_reads_so(terms); } @*/
         let read = reading.read(terms, fact, &mut scope, DepthLeft::of(top));
         /*@ proof { terms.a_read_extends(old(terms)); terms.ready_holds(); terms.formulas_stay(old(terms), facts@); } @*/
         let fact_read = read?;
@@ -3718,19 +3875,20 @@ impl Reading<'_> {
             old(terms).ready(),
             reading_is_ordered(),
             holds_scope(old(scope)@, old(terms)),
-            self.in_question ==> self.lets@ == Map::<String, TermId>::empty(),
+            lets_are_held(self.lets@, old(terms)),
         ensures
             final(terms).ready(),
             final(terms).read_more_of(old(terms)),
             read is Ok ==> final(scope)@ == old(scope)@,
             read is Ok && self.in_question ==> reads_as_term(shape(*sexp), names_in_scope(old(scope)@)),
-            self.in_question ==> (read matches Ok(id) ==> {
+            read matches Ok(id) ==> {
                 &&& final(terms).holds(id)
-                &&& says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), final(terms), final(terms).tm(id))
-            }),
+                &&& says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms), final(terms).tm(id))
+            },
         decreases depth.levels(),
     @*/ {
-        /*@ proof { old(terms).read_nothing_more(); old(terms).ready_holds(); } @*/
+        /*@ proof { old(terms).read_nothing_more(); old(terms).ready_holds(); forms_are_different_words(); } @*/
+        /*@ let ghost how = reads_with(self.in_question, self.lets@, old(terms)); @*/
         match sexp {
             Sexp::Word(word) => {
                 /*@ proof { assert(reads_as_term(shape(*sexp), names_in_scope(old(scope)@))); } @*/
@@ -3760,6 +3918,8 @@ impl Reading<'_> {
                                 forall|place: int| 0 <= place < one.index@ ==> binding_says(scope@[scope_before.len() + place], #[trigger] shape(binder@[place])),
                                 self.in_question ==> forall|place: int| 0 <= place < one.index@ ==> reads_as_binding(#[trigger] shape(binder@[place])),
                                 holds_scope(scope_before, old(terms)),
+                                lets_are_held(self.lets@, old(terms)),
+                                how == reads_with(self.in_question, self.lets@, old(terms)),
                                 holds_scope(scope@, terms),
                                 vars@.len() == one.index@,
                                 forall|place: int| 0 <= place < one.index@ ==> #[trigger] scope@[scope_before.len() + place].1 == vars@[place],
@@ -3840,6 +4000,7 @@ impl Reading<'_> {
                         proof {
                             terms.a_read_extends(old(terms));
                             scope_of_binders(scope@, scope_before, binder@, var_ids, terms, old(terms));
+                            reads_stay(self.in_question, self.lets@, old(terms), terms);
                         }
                         @*/
                         let body = self.read(terms, body, scope, below.child());
@@ -3873,7 +4034,7 @@ impl Reading<'_> {
                         /*@ proof { terms.kept_stays_ready(&before_quantifier); terms.read_more_on(&before_quantifier, old(terms)); } @*/
                         /*@
                         proof {
-                            if made is Ok && self.in_question {
+                            if made is Ok {
                                 terms.a_read_extends(&before_quantifier);
                                 before_quantifier.a_read_extends(&before_body);
                                 before_body.ready_holds();
@@ -3889,7 +4050,7 @@ impl Reading<'_> {
                                     implies #[trigger] binds_it(reads[1]->List_0[place], before_body.tm(var_ids[place])->Var_0, &before_body) by {
                                     assert(reads[1]->List_0[place] == shape(binder@[place]));
                                 }
-                                a_quantifier_says(reads, scope_of(scope_before, old(terms)), var_ids, &before_body, &before_quantifier, terms, body, terms.tm(made->Ok_0));
+                                a_quantifier_says(reads, scope_of(scope_before, old(terms)), how, var_ids, &before_body, &before_quantifier, terms, body, terms.tm(made->Ok_0));
                                 assert(shape(*sexp) == Read::List(reads));
                             }
                         }
@@ -3903,32 +4064,106 @@ impl Reading<'_> {
                         /*@ let ghost sorted = *terms; @*/
                         /*@ proof { terms.ready_holds(); terms.every_sort_is_declared(sort); } @*/
                         let made = terms.var(name, sort);
-                        /*@ proof { terms.ready_carries_on(&sorted); terms.read_more_on(&sorted, old(terms)); } @*/
+                        /*@
+                        proof {
+                            terms.ready_carries_on(&sorted);
+                            terms.read_more_on(&sorted, old(terms));
+                            terms.a_read_extends(&sorted);
+                            terms.ty_stays(&sorted, sort);
+                            a_list_reads_as_its_items(*sexp);
+                            a_word_reads_as_itself(*word);
+                            a_word_reads_as_itself(*name);
+                            let reads = shape(*sexp)->List_0;
+                            assert(reads[0] == shape(items@[0]));
+                            assert(reads[1] == shape(items@[1]));
+                            assert(reads[2] == shape(items@[2]));
+                            assert(is_a_var_form(reads, how));
+                        }
+                        @*/
                         Ok(made)
                     }
                     [Sexp::Word(word), of] if *word == "purify" && !self.in_question => {
+                        /*@ let ghost of_read = *of; @*/
                         let of = self.read(terms, of, scope, below.child())?;
                         /*@ let ghost read_it = *terms; @*/
                         /*@ proof { terms.ready_holds(); } @*/
                         let made = terms.purified(of);
-                        /*@ proof { terms.kept_stays_ready(&read_it); terms.read_more_on(&read_it, old(terms)); } @*/
+                        /*@
+                        proof {
+                            terms.kept_stays_ready(&read_it);
+                            terms.read_more_on(&read_it, old(terms));
+                            if made is Ok {
+                                terms.a_read_extends(&read_it);
+                                read_it.ready_holds();
+                                a_list_reads_as_its_items(*sexp);
+                                a_word_reads_as_itself(*word);
+                                let reads = shape(*sexp)->List_0;
+                                assert(reads[0] == shape(items@[0]));
+                                assert(reads[1] == shape(of_read));
+                                assert(is_a_purify_form(reads, how));
+                                says_term_stays(reads[1], scope_of(old(scope)@, old(terms)), how, &read_it, terms, read_it.tm(of));
+                                assert(terms.tm(made->Ok_0)->App_1[0] == read_it.tm(of));
+                                assert(says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), how, terms, terms.tm(made->Ok_0)));
+                            }
+                        }
+                        @*/
                         Ok(made?)
                     }
                     [Sexp::Word(word), of, Sexp::Word(index)] if *word == "witness" && !self.in_question => {
+                        /*@ let ghost of_read = *of; @*/
+                        /*@ let ghost index_said = *index; @*/
                         let of = self.read(terms, of, scope, below.child())?;
                         let index = index_of_this_word(index).ok_or(Why::Malformed)?;
                         /*@ let ghost read_it = *terms; @*/
                         /*@ proof { terms.ready_holds(); } @*/
                         let made = terms.witness(of, index);
-                        /*@ proof { terms.kept_stays_ready(&read_it); terms.read_more_on(&read_it, old(terms)); } @*/
+                        /*@
+                        proof {
+                            terms.kept_stays_ready(&read_it);
+                            terms.read_more_on(&read_it, old(terms));
+                            if made is Ok {
+                                terms.a_read_extends(&read_it);
+                                read_it.ready_holds();
+                                a_list_reads_as_its_items(*sexp);
+                                a_word_reads_as_itself(*word);
+                                let reads = shape(*sexp)->List_0;
+                                assert(reads[0] == shape(items@[0]));
+                                assert(reads[1] == shape(of_read));
+                                assert(reads[2] == shape(items@[2]));
+                                assert(is_a_witness_form(reads, how));
+                                says_term_stays(reads[1], scope_of(old(scope)@, old(terms)), how, &read_it, terms, read_it.tm(of));
+                                assert(says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), how, terms, terms.tm(made->Ok_0)));
+                            }
+                        }
+                        @*/
                         Ok(made?)
                     }
                     // No solver reads this way of writing a tester, so only a proof may use it.
                     [Sexp::Word(word), Sexp::Word(constructor), of] if *word == "is" && !self.in_question => {
+                        /*@ let ghost of_read = *of; @*/
                         let of = self.read(terms, of, scope, below.child())?;
                         /*@ let ghost read_it = *terms; @*/
                         let made = self.read_tester(terms, constructor, of);
-                        /*@ proof { terms.read_more_on(&read_it, old(terms)); } @*/
+                        /*@
+                        proof {
+                            terms.read_more_on(&read_it, old(terms));
+                            if made is Ok {
+                                terms.a_read_extends(&read_it);
+                                read_it.ready_holds();
+                                a_list_reads_as_its_items(*sexp);
+                                a_word_reads_as_itself(*word);
+                                a_word_reads_as_itself(*constructor);
+                                let reads = shape(*sexp)->List_0;
+                                assert(reads[0] == shape(items@[0]));
+                                assert(reads[1] == shape(items@[1]));
+                                assert(reads[2] == shape(of_read));
+                                assert(is_a_proofs_tester(reads, how));
+                                says_term_stays(reads[2], scope_of(old(scope)@, old(terms)), how, &read_it, terms, read_it.tm(of));
+                                assert(terms.tm(made->Ok_0)->App_1[0] == read_it.tm(of));
+                                assert(says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), how, terms, terms.tm(made->Ok_0)));
+                            }
+                        }
+                        @*/
                         made
                     }
                     [Sexp::List(head), of] => match head.as_slice() {
@@ -3948,7 +4183,7 @@ impl Reading<'_> {
                                 a_word_reads_as_itself(*under);
                                 a_word_reads_as_itself(*is);
                                 a_word_reads_as_itself(*constructor);
-                                if made is Ok && self.in_question {
+                                if made is Ok {
                                     let reads = shape(*sexp)->List_0;
                                     assert(reads[0] == shape(items@[0]));
                                     assert(reads[1] == shape(items@[1]));
@@ -3956,14 +4191,16 @@ impl Reading<'_> {
                                     assert(reads[0]->List_0[1] == shape(head@[1]));
                                     assert(reads[0]->List_0[2] == shape(head@[2]));
                                     assert(is_a_tester(reads[0]->List_0));
-                                    assert(!names_in_scope(old(scope)@).contains(text_of_word(reads[0]->List_0[2])));
-                                    assert(reads_as_term(reads[1], names_in_scope(old(scope)@)));
-                                    assert(reads_as_term(shape(*sexp), names_in_scope(old(scope)@)));
+                                    if self.in_question {
+                                        assert(!names_in_scope(old(scope)@).contains(text_of_word(reads[0]->List_0[2])));
+                                        assert(reads_as_term(reads[1], names_in_scope(old(scope)@)));
+                                        assert(reads_as_term(shape(*sexp), names_in_scope(old(scope)@)));
+                                    }
                                     terms.a_read_extends(&read_it);
                                     read_it.ready_holds();
-                                    says_term_stays(reads[1], scope_of(old(scope)@, old(terms)), &read_it, terms, read_it.tm(of));
+                                    says_term_stays(reads[1], scope_of(old(scope)@, old(terms)), how, &read_it, terms, read_it.tm(of));
                                     assert(terms.tm(made->Ok_0)->App_1[0] == read_it.tm(of));
-                                    assert(says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), terms, terms.tm(made->Ok_0)));
+                                    assert(says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), how, terms, terms.tm(made->Ok_0)));
                                 }
                             }
                             @*/
@@ -3996,39 +4233,38 @@ impl Reading<'_> {
                                 self.in_question ==> forall|place: int| 1 <= place < at && place < items@.len()
                                     ==> reads_as_term(#[trigger] shape(items@[place]), names_in_scope(old(scope)@)),
                                 holds_scope(old(scope)@, old(terms)),
-                                self.in_question ==> self.lets@ == Map::<String, TermId>::empty(),
+                                lets_are_held(self.lets@, old(terms)),
+                                how == reads_with(self.in_question, self.lets@, old(terms)),
                                 at <= items@.len(),
                                 args@.len() == at - 1,
-                                self.in_question ==> forall|place: int| 0 <= place < args@.len() ==> terms.holds(#[trigger] args@[place]),
-                                self.in_question ==> forall|place: int| 0 <= place < args@.len()
-                                    ==> #[trigger] says_term(shape(items@[place + 1]), scope_of(old(scope)@, old(terms)), terms, terms.tm(args@[place])),
+                                forall|place: int| 0 <= place < args@.len() ==> terms.holds(#[trigger] args@[place]),
+                                forall|place: int| 0 <= place < args@.len()
+                                    ==> #[trigger] says_term(shape(items@[place + 1]), scope_of(old(scope)@, old(terms)), how, terms, terms.tm(args@[place])),
                             decreases items@.len() - at,
                         @*/
                         {
                             if let Some(argument) = items.get(at) {
                                 /*@ let ghost before = *terms; @*/
                                 /*@ let ghost args_before = args@; @*/
-                                /*@ proof { terms.a_read_extends(old(terms)); scope_stays(old(scope)@, old(terms), terms); terms.ready_holds(); } @*/
+                                /*@ proof { terms.a_read_extends(old(terms)); scope_stays(old(scope)@, old(terms), terms); reads_stay(self.in_question, self.lets@, old(terms), terms); terms.ready_holds(); } @*/
                                 let one = self.read(terms, argument, scope, below.child());
                                 /*@ proof { terms.read_more_on(&before, old(terms)); terms.a_read_extends(&before); } @*/
                                 args.push(one?);
                                 /*@
                                 proof {
-                                    if self.in_question {
-                                        assert forall|place: int| 0 <= place < args@.len() implies terms.holds(#[trigger] args@[place]) by {
-                                            if place < args_before.len() {
-                                                assert(args@[place] == args_before[place]);
-                                                assert(before.holds(args_before[place]));
-                                            }
+                                    assert forall|place: int| 0 <= place < args@.len() implies terms.holds(#[trigger] args@[place]) by {
+                                        if place < args_before.len() {
+                                            assert(args@[place] == args_before[place]);
+                                            assert(before.holds(args_before[place]));
                                         }
-                                        assert forall|place: int| 0 <= place < args@.len()
-                                            implies #[trigger] says_term(shape(items@[place + 1]), scope_of(old(scope)@, old(terms)), terms, terms.tm(args@[place])) by {
-                                            if place < args_before.len() {
-                                                assert(args@[place] == args_before[place]);
-                                                assert(before.holds(args_before[place]));
-                                                assert(says_term(shape(items@[place + 1]), scope_of(old(scope)@, old(terms)), &before, before.tm(args_before[place])));
-                                                says_term_stays(shape(items@[place + 1]), scope_of(old(scope)@, old(terms)), &before, terms, before.tm(args_before[place]));
-                                            }
+                                    }
+                                    assert forall|place: int| 0 <= place < args@.len()
+                                        implies #[trigger] says_term(shape(items@[place + 1]), scope_of(old(scope)@, old(terms)), how, terms, terms.tm(args@[place])) by {
+                                        if place < args_before.len() {
+                                            assert(args@[place] == args_before[place]);
+                                            assert(before.holds(args_before[place]));
+                                            assert(says_term(shape(items@[place + 1]), scope_of(old(scope)@, old(terms)), how, &before, before.tm(args_before[place])));
+                                            says_term_stays(shape(items@[place + 1]), scope_of(old(scope)@, old(terms)), how, &before, terms, before.tm(args_before[place]));
                                         }
                                     }
                                 }
@@ -4054,14 +4290,18 @@ impl Reading<'_> {
                                 assert(reads[0] == shape(items@[0]));
                                 assert(!names_in_scope(old(scope)@).contains(text_of_word(reads[0])));
                                 assert(reads_as_term(shape(*sexp), names_in_scope(old(scope)@)));
+                            }
+                            if made is Ok {
+                                let reads = shape(*sexp)->List_0;
+                                assert(reads[0] == shape(items@[0]));
                                 terms.a_read_extends(&read_them);
                                 read_them.ready_holds();
                                 assert forall|place: int| 0 <= place < arg_ids.len()
-                                    implies #[trigger] says_term(reads[place + 1], scope_of(old(scope)@, old(terms)), &read_them, read_them.tm(arg_ids[place])) by {
+                                    implies #[trigger] says_term(reads[place + 1], scope_of(old(scope)@, old(terms)), how, &read_them, read_them.tm(arg_ids[place])) by {
                                     assert(reads[place + 1] == shape(items@[place + 1]));
                                 }
-                                a_call_says(reads, scope_of(old(scope)@, old(terms)), &read_them, terms, arg_ids, terms.tm(made->Ok_0));
-                                assert(says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), terms, terms.tm(made->Ok_0)));
+                                a_call_says(reads, scope_of(old(scope)@, old(terms)), how, &read_them, terms, arg_ids, terms.tm(made->Ok_0));
+                                assert(says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), how, terms, terms.tm(made->Ok_0)));
                             }
                         }
                         @*/
@@ -4110,14 +4350,14 @@ impl Reading<'_> {
             old(terms).ready(),
             reading_is_ordered(),
             holds_scope(scope@, old(terms)),
-            self.in_question ==> self.lets@ == Map::<String, TermId>::empty(),
+            lets_are_held(self.lets@, old(terms)),
         ensures
             final(terms).ready(),
             final(terms).read_more_of(old(terms)),
-            self.in_question ==> (read matches Ok(id) ==> {
+            read matches Ok(id) ==> {
                 &&& final(terms).holds(id)
-                &&& word_says(word.spec_bytes(), scope_of(scope@, old(terms)), final(terms), final(terms).tm(id))
-            }),
+                &&& word_says(word.spec_bytes(), scope_of(scope@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms), final(terms).tm(id))
+            },
     @*/ {
         /*@ proof { old(terms).read_nothing_more(); old(terms).ready_holds(); a_word_reads_as_itself(word); } @*/
         if word == "true" {
@@ -4166,7 +4406,9 @@ impl Reading<'_> {
             }
         }
         let key = word.to_string();
+        /*@ proof { shared_is_found(self.in_question, self.lets@, key, old(terms)); } @*/
         if let Some(shared) = self.lets.get(&key) {
+            /*@ proof { assert(old(terms).holds(self.lets@[key])); } @*/
             return Ok(*shared);
         }
         let name = terms.known_name(word).ok_or(Why::Unsupported)?;
@@ -4295,6 +4537,8 @@ pub fn read_question(terms: &mut Terms, text: &str) -> Result<Question, Why> {
     })
 }
 
+/*@ data { @*/
+
 /// Reads terms, for a question or for a proof.
 pub struct TermReader<'a> {
     pub terms: &'a mut Terms,
@@ -4304,6 +4548,10 @@ pub struct TermReader<'a> {
     pub in_question: bool,
 }
 
+/*@ } @*/
+
+/*@ verus! { @*/
+
 impl TermReader<'_> {
     /// Reads one term. `scope` holds the variables the quantifiers above it bind.
     pub fn read<'t>(
@@ -4311,7 +4559,24 @@ impl TermReader<'_> {
         sexp: &Sexp<'t>,
         scope: &mut Vec<(&'t str, TermId)>,
         depth: DepthLeft,
-    ) -> Result<TermId, Why> {
+    ) -> Result<TermId, Why> /*@ named read @*/
+    /*@
+        requires
+            old(self).terms.ready(),
+            reading_is_ordered(),
+            holds_scope(old(scope)@, old(self).terms),
+            lets_are_held(old(self).lets@, old(self).terms),
+        ensures
+            final(self).lets == old(self).lets,
+            final(self).in_question == old(self).in_question,
+            final(self).terms.ready(),
+            final(self).terms.read_more_of(old(self).terms),
+            read is Ok ==> final(scope)@ == old(scope)@,
+            read matches Ok(id) ==> {
+                &&& final(self).terms.holds(id)
+                &&& says_term(shape(*sexp), scope_of(old(scope)@, old(self).terms), reads_with(old(self).in_question, old(self).lets@, old(self).terms), final(self).terms, final(self).terms.tm(id))
+            },
+    @*/ {
         let reading = Reading {
             lets: self.lets,
             in_question: self.in_question,
@@ -4319,3 +4584,5 @@ impl TermReader<'_> {
         reading.read(self.terms, sexp, scope, depth)
     }
 }
+
+/*@ } @*/
