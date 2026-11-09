@@ -273,6 +273,8 @@ module m { val x = a' = b' = c }
 // ---- case
 module m { val x = a.b val y = a.b() val z = a.b(c) val w = a.b(c, d) val v = a._1 val u = a._99 val t = a._100 val s = a._0 val r = a._01 val q = a.b::c val p = a.b::c(d) val o = a._1() }
 // ---- case
+module m { val x = a._10 val y = a._19 val z = a._20 }
+// ---- case
 module m { val x = a.and(b) val y = a.or val z = a.iff(b) val w = a.implies(b) val v = a.leadsTo(b) }
 // ---- case
 module m { val u = a.match }
