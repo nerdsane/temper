@@ -5,7 +5,7 @@
 
 use temper_ir::limits::{Bytes, REQUEST_BODY, REQUEST_HEAD};
 
-use crate::refusal::{Status, refused};
+use crate::refusal::{Status, refused, refused_past};
 use crate::{ApiAnswer, ApiRequest};
 
 const VERSION: &str = "HTTP/1.1";
@@ -26,6 +26,11 @@ pub enum Framing {
 
 fn fits(limit: temper_ir::limits::Limit<Bytes>, length: usize) -> bool {
     limit.within(Bytes(u64::try_from(length).unwrap_or(u64::MAX))).is_ok()
+}
+
+/// What its sender hears of a request past this limit.
+fn past(status: Status, code: &str, limit: temper_ir::limits::Limit<Bytes>) -> Framing {
+    Framing::Refused(refused_past(status, code, None, limit))
 }
 
 fn bad_request() -> Framing {
@@ -76,16 +81,16 @@ pub fn frame(held: &[u8]) -> Framing {
         if fits(REQUEST_HEAD, held.len()) {
             return Framing::More;
         }
-        return Framing::Refused(refused(Status::HeadTooLong, "head_past_its_limit"));
+        return past(Status::HeadTooLong, "head_past_its_limit", REQUEST_HEAD);
     };
     if !fits(REQUEST_HEAD, body_at) {
-        return Framing::Refused(refused(Status::HeadTooLong, "head_past_its_limit"));
+        return past(Status::HeadTooLong, "head_past_its_limit", REQUEST_HEAD);
     }
     let Some(head) = held.get(..body_at).and_then(read_head) else {
         return bad_request();
     };
     if !fits(REQUEST_BODY, head.length) {
-        return Framing::Refused(refused(Status::BodyTooLong, "body_past_its_limit"));
+        return past(Status::BodyTooLong, "body_past_its_limit", REQUEST_BODY);
     }
     let Some(whole) = body_at.checked_add(head.length) else {
         return bad_request();
