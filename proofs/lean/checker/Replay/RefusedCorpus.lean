@@ -1279,6 +1279,68 @@ example : firstRefused signature [] facts {} commands = some 1 := by
 
 end AnOrNormalisedToAnAndItDoesNotHold
 
+namespace AThirdRelationOfOtherNumbers
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app (.symbol "a") [])
+def t4 : Term := (.app (.symbol "b") [])
+def t5 : Term := (.app .eq [t3, t4])
+def t6 : Term := (.app .not [t5])
+def t7 : Term := (.app .ge [t4, t3])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .suppose t6,
+  .suppose t7,
+  .step .arithTrichotomy [0, 1] [] none]
+
+/-- Rust: refused at command 3, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 2 := by
+  decide +kernel
+
+end AThirdRelationOfOtherNumbers
+
+namespace AThirdRelationFromOneDeniedTwice
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app (.symbol "a") [])
+def t4 : Term := (.app (.symbol "b") [])
+def t5 : Term := (.app .ge [t3, t4])
+def t6 : Term := (.app .lt [t3, t4])
+def t7 : Term := (.app .not [t6])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .suppose t5,
+  .suppose t7,
+  .step .arithTrichotomy [0, 1] [] none]
+
+/-- Rust: refused at command 3, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 2 := by
+  decide +kernel
+
+end AThirdRelationFromOneDeniedTwice
+
 namespace AnOrAbsorbedToFalse
 
 def signature : Signature where
@@ -1335,6 +1397,255 @@ example : firstRefused signature [] facts {} commands = some 1 := by
   decide +kernel
 
 end AnAndAbsorbedToWhatItHolds
+
+namespace AChainTakingFromALiteralThatIsNoList
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .not [t0])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .suppose t1,
+  .suppose t3,
+  .step .chainResolution [0, 1] [(.list [.true_]), (.list [t0])] none]
+
+/-- Rust: refused at command 3, PremisesDoNotFit. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 2 := by
+  decide +kernel
+
+end AChainTakingFromALiteralThatIsNoList
+
+namespace AChainOfNoPivots
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .suppose t2,
+  .step .chainResolution [0] [(.list []), (.list [])] none]
+
+/-- Rust: refused at command 2, ArgumentsDoNotFit. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 1 := by
+  decide +kernel
+
+end AChainOfNoPivots
+
+namespace AChainWithAPivotTooFew
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .not [t0])
+def t4 : Term := (.app .not [t1])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .suppose t2,
+  .suppose t3,
+  .suppose t4,
+  .step .chainResolution [0, 1, 2] [(.list [.true_]), (.list [t0])] none]
+
+/-- Rust: refused at command 4, ArgumentsDoNotFit. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 3 := by
+  decide +kernel
+
+end AChainWithAPivotTooFew
+
+namespace AChainReadWithTheOtherPolarity
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .not [t0])
+def t4 : Term := (.app (.symbol "a") [])
+def t5 : Term := (.app (.symbol "b") [])
+def t6 : Term := (.app .eq [t4, t5])
+def t7 : Term := (.app .or [t3, t6])
+def t8 : Term := (.app .or [t1, t6])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .suppose t2,
+  .suppose t7,
+  .step .chainResolution [0, 1] [(.list [.false_]), (.list [t0])] (some t8)]
+
+/-- Rust: refused at command 3, ConclusionDiffers. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 2 := by
+  decide +kernel
+
+end AChainReadWithTheOtherPolarity
+
+namespace AChainStatingLessThanItLeaves
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .not [t0])
+def t4 : Term := (.app (.symbol "a") [])
+def t5 : Term := (.app (.symbol "b") [])
+def t6 : Term := (.app .eq [t4, t5])
+def t7 : Term := (.app .or [t3, t6])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .suppose t2,
+  .suppose t7,
+  .step .chainResolution [0, 1] [(.list [.true_]), (.list [t0])] (some t1)]
+
+/-- Rust: refused at command 3, ConclusionDiffers. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 2 := by
+  decide +kernel
+
+end AChainStatingLessThanItLeaves
+
+namespace AnOrCalledTrueWithNoNegationInIt
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .or [t0, t0])
+def t4 : Term := (.app .eq [t3, .true_])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .boolOrTaut [] [.false_, t0, .false_, .false_] (some t4)]
+
+/-- Rust: refused at command 1, ConclusionDiffers. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end AnOrCalledTrueWithNoNegationInIt
+
+namespace AnOrCalledTrueOfWhatIsNoList
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .boolOrTaut [] [t1, t0, .false_, .false_] none]
+
+/-- Rust: refused at command 1, ArgumentsDoNotFit. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end AnOrCalledTrueOfWhatIsNoList
+
+namespace AnOrCalledTrueWithTheIdentityOfAnd
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .boolOrTaut [] [.true_, t0, .false_, .false_] none]
+
+/-- Rust: refused at command 1, ArgumentsDoNotFit. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end AnOrCalledTrueWithTheIdentityOfAnd
+
+namespace AThirdRelationWithTheTwoTheOtherWay
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app (.symbol "a") [])
+def t4 : Term := (.app (.symbol "b") [])
+def t5 : Term := (.app .ge [t3, t4])
+def t6 : Term := (.app .eq [t3, t4])
+def t7 : Term := (.app .not [t6])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .suppose t5,
+  .suppose t7,
+  .step .arithTrichotomy [0, 1] [] none]
+
+/-- Rust: refused at command 3, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 2 := by
+  decide +kernel
+
+end AThirdRelationWithTheTwoTheOtherWay
 
 namespace DistinctWithAnotherMeaning
 

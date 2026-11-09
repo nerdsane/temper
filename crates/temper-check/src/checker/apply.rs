@@ -54,6 +54,7 @@ pub fn apply_proved(
     match rule {
         Computed::Resolution => resolution(terms, premises, args),
         Computed::ChainMResolution => chain_m_resolution(terms, premises, args),
+        Computed::ChainResolution => chain_resolution(terms, premises, args),
         Computed::Factoring => factoring(terms, premises),
         Computed::Reordering => reordering(terms, premises, args),
         Computed::AndElim => and_elim(terms, premises, args),
@@ -79,6 +80,7 @@ pub fn apply_proved(
         Computed::ArithMultNeg => arith::arith_multiply(terms, args, false),
         Computed::ArithPolyNorm => arith::arith_poly_norm(terms, args),
         Computed::ArithPolyNormRel => arith::arith_poly_norm_rel(terms, premises, args),
+        Computed::ArithTrichotomy => arith::arith_trichotomy(terms, premises),
         Computed::IntTightUb => arith::int_tighten(terms, premises, true),
         Computed::IntTightLb => arith::int_tighten(terms, premises, false),
         Computed::Instantiate => instantiate(terms, premises, args),
@@ -952,6 +954,470 @@ fn chain_m_resolution(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> R
     }
     @*/
     Ok(*concluded)
+}
+
+/// A clause as `chain_resolution` reads it: an `or` holds its items, `false` none, and anything else is no list.
+fn clause_items(terms: &Terms, clause: TermId) -> Result<Vec<TermId>, Why> /*@ named read @*/
+/*@
+    requires
+        terms.well(),
+        terms.holds(clause),
+    ensures
+        read matches Ok(items) ==> terms.all_held(items@) && lean::clause_list(terms.tm(clause)) == Some(terms.tms(items@)),
+@*/ {
+    /*@ proof { terms.lemma_truths(); } @*/
+    if clause == FALSE {
+        return Ok(Vec::new());
+    }
+    /*@ proof { assert(terms.tm(clause) != Tm::Bool(false)); } @*/
+    match terms.op_args(clause, Op::Or)? {
+        Some(items) => Ok(Terms::list_of(items)),
+        None => Err(Why::PremisesDoNotFit),
+    }
+}
+
+/// Where this id first stands in a list.
+fn first_place(items: &[TermId], item: TermId) -> Option<usize> /*@ named found @*/
+/*@
+    ensures
+        found matches Some(at) ==> at < items@.len() && items@[at as int] == item
+            && forall|j: int| 0 <= j < at ==> #[trigger] items@[j] != item,
+        found is None ==> forall|j: int| 0 <= j < items@.len() ==> #[trigger] items@[j] != item,
+@*/ {
+    let mut at: usize = 0;
+    while at < items.len()
+    /*@
+        invariant
+            0 <= at <= items@.len(),
+            forall|j: int| 0 <= j < at ==> #[trigger] items@[j] != item,
+        decreases items@.len() - at,
+    @*/
+    {
+        if id_at(items, at) == item {
+            return Some(at);
+        }
+        at = at.saturating_add(1);
+    }
+    None
+}
+
+/// These items, where each of `takes` takes out one of them, the first it meets.
+fn list_diff(/*@ Ghost(terms): Ghost<Terms>, @*/ items: &[TermId], takes: &[TermId]) -> Vec<TermId> /*@ named left @*/
+/*@
+    requires
+        terms.well(),
+        terms.all_held(items@),
+        terms.all_held(takes@),
+    ensures
+        terms.all_held(left@),
+        terms.tms(left@) == lean::list_diff(terms.tms(items@), terms.tms(takes@)),
+@*/ {
+    let mut left: Vec<TermId> = Vec::new();
+    let mut taking = Terms::list_of(takes);
+    /*@
+    let ghost ts = terms.tms(items@);
+    let ghost whole = lean::list_diff(ts, terms.tms(takes@));
+    proof {
+        terms.lemma_trees_tell_ids();
+        assert(ts.skip(0) =~= ts);
+        assert(terms.tms(left@) =~= Seq::<Tm>::empty());
+        assert(Seq::<Tm>::empty() + whole =~= whole);
+    }
+    @*/
+    let mut at: usize = 0;
+    while at < items.len()
+    /*@
+        invariant
+            terms.well(),
+            forall|a: TermId, b: TermId| terms.holds(a) && terms.holds(b) && #[trigger] terms.tm(a) == #[trigger] terms.tm(b) ==> a == b,
+            terms.all_held(items@),
+            terms.all_held(taking@),
+            terms.all_held(left@),
+            ts == terms.tms(items@),
+            0 <= at <= items@.len(),
+            terms.tms(left@) + lean::list_diff(ts.skip(at as int), terms.tms(taking@)) == whole,
+        decreases items@.len() - at,
+    @*/
+    {
+        /*@
+        let ghost n = at as int;
+        let ghost here = ts.skip(n);
+        let ghost was_left = left@;
+        let ghost was_taking = taking@;
+        let ghost bs = terms.tms(taking@);
+        proof {
+            assert(terms.holds(items@[n]));
+            assert(ts[n] == terms.tm(items@[n]));
+            assert(here[0] == ts[n]);
+            assert(here.drop_first() =~= ts.skip(n + 1));
+        }
+        @*/
+        let item = id_at(items, at);
+        match first_place(taking.as_slice(), item) {
+            Some(place) => {
+                taking.remove(place);
+                /*@
+                proof {
+                    let p = place as int;
+                    assert(bs[p] == terms.tm(item));
+                    assert(bs.contains(terms.tm(item)));
+                    assert forall|j: int| 0 <= j < p implies #[trigger] bs[j] != terms.tm(item) by {
+                        assert(terms.holds(was_taking[j]));
+                        assert(bs[j] == terms.tm(was_taking[j]));
+                    }
+                    lemma_erase_at(bs, p, terms.tm(item));
+                    assert(terms.tms(taking@) =~= bs.remove(p));
+                    assert forall|i: int| 0 <= i < taking@.len() implies terms.holds(#[trigger] taking@[i]) by {
+                        if i < p {
+                            assert(taking@[i] == was_taking[i]);
+                        } else {
+                            assert(taking@[i] == was_taking[i + 1]);
+                        }
+                    }
+                }
+                @*/
+            }
+            None => {
+                left.push(item);
+                /*@
+                proof {
+                    assert forall|j: int| 0 <= j < bs.len() implies #[trigger] bs[j] != terms.tm(item) by {
+                        assert(terms.holds(was_taking[j]));
+                        assert(bs[j] == terms.tm(was_taking[j]));
+                    }
+                    assert(!bs.contains(terms.tm(item)));
+                    assert(terms.tms(left@) =~= terms.tms(was_left) + seq![terms.tm(item)]);
+                    assert forall|i: int| 0 <= i < left@.len() implies terms.holds(#[trigger] left@[i]) by {
+                        if i < was_left.len() {
+                            assert(left@[i] == was_left[i]);
+                        }
+                    }
+                    let rest = lean::list_diff(here.drop_first(), bs);
+                    assert(terms.tms(left@) + rest =~= terms.tms(was_left) + (seq![terms.tm(item)] + rest));
+                }
+                @*/
+            }
+        }
+        at = at.saturating_add(1);
+    }
+    /*@
+    proof {
+        assert(ts.skip(at as int) =~= Seq::<Tm>::empty());
+        assert(terms.tms(left@) + Seq::<Tm>::empty() =~= terms.tms(left@));
+    }
+    @*/
+    left
+}
+
+/// One literal, then these.
+fn one_then(first: TermId, rest: &[TermId]) -> Vec<TermId> /*@ named all @*/
+/*@
+    ensures
+        all@ == seq![first] + rest@,
+@*/ {
+    let mut all = Terms::list_of(&[first]);
+    let mut others = Terms::list_of(rest);
+    /*@ proof { assert(all@ =~= seq![first]); } @*/
+    all.append(&mut others);
+    /*@ proof { assert(all@ =~= seq![first] + rest@); } @*/
+    all
+}
+
+/// Each pivot's two sides, as its polarity has them.
+fn sides_of_pivots(terms: &mut Terms, polarities: &[TermId], pivots: &[TermId]) -> Result<Vec<(TermId, TermId)>, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        old(terms).all_held(polarities@),
+        old(terms).all_held(pivots@),
+        polarities@.len() == pivots@.len(),
+    ensures
+        final(terms).well(),
+        old(terms).keeps(final(terms)),
+        made matches Ok(sides) ==> {
+            &&& sides@.len() == polarities@.len()
+            &&& forall|k: int| 0 <= k < sides@.len() ==> {
+                &&& final(terms).holds(#[trigger] sides@[k].0)
+                &&& final(terms).holds(sides@[k].1)
+                &&& old(terms).tm(polarities@[k]) is Bool
+                &&& sort_of(old(terms).sig(), old(terms).tm(pivots@[k])) == Some(temper_step::terms::BOOL)
+                &&& lean::pivot_sides(old(terms).tm(polarities@[k])->Bool_0, old(terms).tm(pivots@[k]))
+                    == (final(terms).tm(sides@[k].0), final(terms).tm(sides@[k].1))
+            }
+        },
+@*/ {
+    let mut sides: Vec<(TermId, TermId)> = Vec::new();
+    let mut at: usize = 0;
+    /*@ let ghost before = *terms; @*/
+    while at < pivots.len()
+    /*@
+        invariant
+            terms.well(),
+            before == *old(terms),
+            before.keeps(&*terms),
+            before.well(),
+            before.all_held(polarities@),
+            before.all_held(pivots@),
+            polarities@.len() == pivots@.len(),
+            0 <= at <= pivots@.len(),
+            sides@.len() == at,
+            forall|k: int| 0 <= k < at ==> {
+                &&& terms.holds(#[trigger] sides@[k].0)
+                &&& terms.holds(sides@[k].1)
+                &&& before.tm(polarities@[k]) is Bool
+                &&& sort_of(before.sig(), before.tm(pivots@[k])) == Some(temper_step::terms::BOOL)
+                &&& lean::pivot_sides(before.tm(polarities@[k])->Bool_0, before.tm(pivots@[k]))
+                    == (terms.tm(sides@[k].0), terms.tm(sides@[k].1))
+            },
+        decreases pivots@.len() - at,
+    @*/
+    {
+        /*@
+        let ghost n = at as int;
+        let ghost now = *terms;
+        proof {
+            assert(before.holds(polarities@[n]));
+            assert(before.holds(pivots@[n]));
+            assert(now.tm(polarities@[n]) == before.tm(polarities@[n]));
+            assert(now.tm(pivots@[n]) == before.tm(pivots@[n]));
+            assert(now.sig() == before.sig());
+        }
+        @*/
+        let side = pivot_sides(terms, id_at(polarities, at), id_at(pivots, at))?;
+        sides.push(side);
+        at = at.saturating_add(1);
+        /*@
+        proof {
+            assert forall|k: int| 0 <= k < at implies {
+                &&& terms.holds(#[trigger] sides@[k].0)
+                &&& terms.holds(sides@[k].1)
+                &&& before.tm(polarities@[k]) is Bool
+                &&& sort_of(before.sig(), before.tm(pivots@[k])) == Some(temper_step::terms::BOOL)
+                &&& lean::pivot_sides(before.tm(polarities@[k])->Bool_0, before.tm(pivots@[k]))
+                    == (terms.tm(sides@[k].0), terms.tm(sides@[k].1))
+            } by {
+                if k < n {
+                    assert(now.holds(sides@[k].0));
+                    assert(now.holds(sides@[k].1));
+                }
+            }
+        }
+        @*/
+    }
+    Ok(sides)
+}
+
+/// `chain_resolution`: what cvc5's `$chain_m_resolve` computes, reading the clauses from the last back.
+fn chain_resolution(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        may_run(*old(terms), premises@, args@),
+    ensures
+        gives(*old(terms), *final(terms), made,
+            lean::chain_resolution(old(terms).sig(), old(terms).tms(premises@), arg_trees(*old(terms), args@))),
+@*/ {
+    let [Arg::List(polarities), Arg::List(pivots)] = args else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    if premises.is_empty() {
+        return Err(Why::PremisesDoNotFit);
+    }
+    let count = premises.len().saturating_sub(1);
+    if count == 0 || count != polarities.len() || count != pivots.len() {
+        return Err(Why::ArgumentsDoNotFit);
+    }
+    /*@
+    let ghost before = *terms;
+    let ghost sig = before.sig();
+    let ghost trees = arg_trees(before, args@);
+    let ghost pols = before.tms(polarities@);
+    let ghost ls = before.tms(pivots@);
+    let ghost cs = before.tms(premises@);
+    let ghost rest = cs.drop_first();
+    proof {
+        assert(args@[0] == Arg::List(*polarities));
+        assert(args@[1] == Arg::List(*pivots));
+        assert(trees[0] == tm_list(pols));
+        assert(trees[1] == tm_list(ls));
+        assert(before.all_held(polarities@));
+        assert(before.all_held(pivots@));
+    }
+    @*/
+    let sides = sides_of_pivots(terms, polarities.as_slice(), pivots.as_slice())?;
+    /*@
+    let ghost grown = *terms;
+    proof {
+        grown.lemma_trees_tell_ids();
+        assert forall|i: int| 0 <= i < premises@.len() implies grown.holds(#[trigger] premises@[i]) && grown.tm(premises@[i]) == cs[i] by {
+            assert(before.holds(premises@[i]));
+            assert(cs[i] == before.tm(premises@[i]));
+        }
+        assert forall|k: int| 0 <= k < count implies pols[k] == before.tm(polarities@[k]) && ls[k] == before.tm(pivots@[k]) by {
+        }
+        assert(rest.skip(count as int) =~= Seq::<Tm>::empty());
+        assert(pols.skip(count as int) =~= Seq::<Tm>::empty());
+        assert(ls.skip(count as int) =~= Seq::<Tm>::empty());
+        assert(grown.tms(Seq::<TermId>::empty()) =~= Seq::<Tm>::empty());
+    }
+    @*/
+    let mut left: Vec<TermId> = Vec::new();
+    let mut taken: Vec<TermId> = Vec::new();
+    /*@
+    proof {
+        assert(left@ =~= Seq::<TermId>::empty());
+        assert(taken@ =~= Seq::<TermId>::empty());
+        assert(grown.tms(left@) =~= Seq::<Tm>::empty());
+        assert(grown.tms(taken@) =~= Seq::<Tm>::empty());
+    }
+    @*/
+    let mut at: usize = count;
+    while at > 0
+    /*@
+        invariant
+            *terms == grown,
+            grown.well(),
+            before == *old(terms),
+            before.keeps(&grown),
+            sig == before.sig(),
+            sig == grown.sig(),
+            0 <= at <= count,
+            count > 0,
+            count == sides@.len(),
+            count + 1 == premises@.len(),
+            cs.len() == premises@.len(),
+            rest == cs.drop_first(),
+            rest.len() == count,
+            pols.len() == count,
+            ls.len() == count,
+            forall|a: TermId, b: TermId| grown.holds(a) && grown.holds(b) && #[trigger] grown.tm(a) == #[trigger] grown.tm(b) ==> a == b,
+            forall|k: int| 0 <= k < count ==> {
+                &&& grown.holds(#[trigger] sides@[k].0)
+                &&& grown.holds(sides@[k].1)
+                &&& pols[k] is Bool
+                &&& sort_of(sig, ls[k]) == Some(temper_step::terms::BOOL)
+                &&& lean::pivot_sides(pols[k]->Bool_0, ls[k]) == (grown.tm(sides@[k].0), grown.tm(sides@[k].1))
+            },
+            forall|i: int| 0 <= i < premises@.len() ==> grown.holds(#[trigger] premises@[i]) && grown.tm(premises@[i]) == cs[i],
+            grown.all_held(left@),
+            grown.all_held(taken@),
+            taken@.len() == count - at,
+            lean::chain_back(sig, rest.skip(at as int), pols.skip(at as int), ls.skip(at as int))
+                == Some((grown.tms(left@), grown.tms(taken@))),
+        decreases at,
+    @*/
+    {
+        let step = at.saturating_sub(1);
+        let (here, there) = side_at(sides.as_slice(), step);
+        let clause = id_at(premises, at);
+        /*@
+        let ghost n = step as int;
+        let ghost was_left = left@;
+        let ghost was_taken = taken@;
+        let ghost was_left_trees = grown.tms(left@);
+        let ghost was_taken_trees = grown.tms(taken@);
+        proof {
+            let c_rest = rest.skip(n);
+            let p_rest = pols.skip(n);
+            let l_rest = ls.skip(n);
+            assert(c_rest[0] == rest[n]);
+            assert(rest[n] == cs[n + 1]);
+            assert(cs[n + 1] == grown.tm(clause));
+            assert(p_rest[0] == pols[n]);
+            assert(l_rest[0] == ls[n]);
+            assert(c_rest.drop_first() =~= rest.skip(n + 1));
+            assert(p_rest.drop_first() =~= pols.skip(n + 1));
+            assert(l_rest.drop_first() =~= ls.skip(n + 1));
+            assert(c_rest.len() > 0 && p_rest.len() > 0 && l_rest.len() > 0);
+            assert(lean::pivot_sides(pols[n]->Bool_0, ls[n]) == (grown.tm(here), grown.tm(there)));
+        }
+        @*/
+        if clause != there {
+            let items = clause_items(terms, clause)?;
+            let takes = one_then(there, taken.as_slice());
+            /*@
+            proof {
+                assert(grown.tms(takes@) =~= seq![grown.tm(there)] + was_taken_trees);
+                assert forall|i: int| 0 <= i < takes@.len() implies grown.holds(#[trigger] takes@[i]) by {
+                    if i > 0 {
+                        assert(takes@[i] == was_taken[i - 1]);
+                    }
+                }
+            }
+            @*/
+            let mut kept = list_diff(/*@ Ghost(*terms), @*/ items.as_slice(), takes.as_slice());
+            /*@ let ghost diff = kept@; @*/
+            kept.append(&mut left);
+            /*@
+            proof {
+                assert(kept@ =~= diff + was_left);
+                assert(grown.tms(kept@) =~= grown.tms(diff) + was_left_trees);
+                assert forall|i: int| 0 <= i < kept@.len() implies grown.holds(#[trigger] kept@[i]) by {
+                    if i < diff.len() {
+                        assert(kept@[i] == diff[i]);
+                    } else {
+                        assert(kept@[i] == was_left[i - diff.len()]);
+                    }
+                }
+            }
+            @*/
+            left = kept;
+        }
+        let next = one_then(here, taken.as_slice());
+        /*@
+        proof {
+            assert(grown.tms(next@) =~= seq![grown.tm(here)] + was_taken_trees);
+            assert forall|i: int| 0 <= i < next@.len() implies grown.holds(#[trigger] next@[i]) by {
+                if i > 0 {
+                    assert(next@[i] == was_taken[i - 1]);
+                }
+            }
+        }
+        @*/
+        taken = next;
+        at = step;
+    }
+    /*@
+    proof {
+        assert(rest.skip(0) =~= rest);
+        assert(pols.skip(0) =~= pols);
+        assert(ls.skip(0) =~= ls);
+        assert(taken@.len() > 0);
+        assert(trees[0]->App_1 == pols);
+        assert(trees[1]->App_1 == ls);
+        assert(lean::is_list(trees[0]));
+        assert(lean::is_list(trees[1]));
+    }
+    @*/
+    let first = id_at(taken.as_slice(), 0);
+    let clause = id_at(premises, 0);
+    /*@
+    proof {
+        assert(grown.tms(taken@)[0] == grown.tm(first));
+        assert(grown.holds(taken@[0]));
+        assert(cs[0] == grown.tm(clause));
+    }
+    @*/
+    if clause == first {
+        return clause_of(terms, left);
+    }
+    let items = clause_items(terms, clause)?;
+    let mut kept = list_diff(/*@ Ghost(*terms), @*/ items.as_slice(), taken.as_slice());
+    /*@ let ghost diff = kept@; let ghost was_left = left@; @*/
+    kept.append(&mut left);
+    /*@
+    proof {
+        assert(kept@ =~= diff + was_left);
+        assert(grown.tms(kept@) =~= grown.tms(diff) + grown.tms(was_left));
+        assert forall|i: int| 0 <= i < kept@.len() implies grown.holds(#[trigger] kept@[i]) by {
+            if i < diff.len() {
+                assert(kept@[i] == diff[i]);
+            } else {
+                assert(kept@[i] == was_left[i - diff.len()]);
+            }
+        }
+    }
+    @*/
+    clause_of(terms, kept)
 }
 
 fn factoring(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Why> /*@ named made @*/

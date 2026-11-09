@@ -187,6 +187,158 @@ theorem chainMResolution_is_sound : Sound chainMResolution := by
     · simp at h
   · simp at h
 
+/-! ## A chain of resolutions, as cvc5 computes what it leaves -/
+
+/-- A clause as `eo::list_diff` and `eo::list_concat` read it: an `or` is its items, `false` holds none, and
+anything else is no list. -/
+def clauseList : Term → Option (List Term)
+  | .or ls => some ls
+  | .bool false => some []
+  | _ => none
+
+theorem holds_of_clauseList {sig : Signature} {m : Model sig} {env : Env m} {c : Term} {items : List Term}
+    (h : clauseList c = some items) (hc : Holds m env c) : ∃ k ∈ items, Holds m env k := by
+  unfold clauseList at h
+  split at h
+  · simp only [Option.some.injEq] at h; subst h; simpa using hc
+  · simp only [Option.some.injEq] at h; subst h; simp at hc
+  · simp at h
+
+/-- `eo::list_diff`: these items, where each of `bs` takes out one of them, the first it meets. -/
+def listDiff : List Term → List Term → List Term
+  | [], _ => []
+  | a :: as, bs => if bs.contains a then listDiff as (bs.erase a) else a :: listDiff as bs
+
+/-- An item none of `bs` is stays. -/
+theorem mem_listDiff {k : Term} : ∀ {as bs : List Term}, k ∈ as → k ∉ bs → k ∈ listDiff as bs
+  | a :: as, bs, hk, hb => by
+      simp only [listDiff]
+      split
+      · rename_i hin
+        have hne : k ≠ a := fun he => hb (he ▸ List.contains_iff_mem.1 hin)
+        have hk' : k ∈ as := by simpa [hne] using hk
+        exact mem_listDiff hk' fun he => hb (List.mem_of_mem_erase he)
+      · by_cases he : k = a
+        · simp [he]
+        · have hk' : k ∈ as := by simpa [he] using hk
+          exact List.mem_cons_of_mem _ (mem_listDiff hk' hb)
+
+/-- What the clauses after the first leave, read from the last back as cvc5's `$chain_m_resolve_rec` does, with
+the pivots each takes out of what comes before it. Each clause gives up its own side of its pivot and the other
+side of every pivot after it, once each. -/
+def chainBack (sig : Signature) : List Term → List Term → List Term → Option (List Term × List Term)
+  | [], [], [] => some ([], [])
+  | c :: cs, .bool pol :: pols, l :: ls =>
+      if sortOf sig l = some .bool then
+        match chainBack sig cs pols ls with
+        | some (left, pivots) =>
+            if c = (pivotSides pol l).2 then some (left, (pivotSides pol l).1 :: pivots)
+            else
+              match clauseList c with
+              | some items =>
+                  some (listDiff items ((pivotSides pol l).2 :: pivots) ++ left,
+                    (pivotSides pol l).1 :: pivots)
+              | none => none
+        | none => none
+      else none
+  | _, _, _ => none
+
+/-- Some literal left holds, or no pivot taken out of what comes before does. -/
+theorem holds_chainBack {sig : Signature} {m : Model sig} {env : Env m} :
+    ∀ {cs pols ls left pivots : List Term}, chainBack sig cs pols ls = some (left, pivots) →
+      (∀ c ∈ cs, Holds m env c) → (∃ k ∈ left, Holds m env k) ∨ ∀ p ∈ pivots, ¬ Holds m env p
+  | [], [], [], left, pivots, h, _ => by
+      simp only [chainBack, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      simp
+  | c :: cs, p :: pols, l :: ls, left, pivots, h, hcs => by
+      match p, h with
+      | .bool pol, h =>
+        simp only [chainBack] at h
+        by_cases hsort : sortOf sig l = some .bool
+        · simp only [hsort, ↓reduceIte] at h
+          cases hrec : chainBack sig cs pols ls with
+          | none => simp [hrec] at h
+          | some r =>
+            obtain ⟨left', pivots'⟩ := r
+            simp only [hrec] at h
+            simp only [List.mem_cons, forall_eq_or_imp] at hcs
+            have ih := holds_chainBack (m := m) (env := env) hrec hcs.2
+            have hopposite := pivotSides_opposite (m := m) (env := env) pol l
+            by_cases hc : c = (pivotSides pol l).2
+            · simp only [hc, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              rcases ih with ih | ih
+              · exact .inl ih
+              · refine .inr ?_
+                simp only [List.mem_cons, forall_eq_or_imp]
+                exact ⟨fun hfirst => hopposite.1 hfirst (hc ▸ hcs.1), ih⟩
+            · simp only [hc, ↓reduceIte] at h
+              cases hitems : clauseList c with
+              | none => simp [hitems] at h
+              | some items =>
+                simp only [hitems, Option.some.injEq, Prod.mk.injEq] at h
+                obtain ⟨rfl, rfl⟩ := h
+                rcases ih with ⟨k, hk, ht⟩ | ih
+                · exact .inl ⟨k, List.mem_append_right _ hk, ht⟩
+                · by_cases hfirst : Holds m env (pivotSides pol l).1
+                  · refine .inl ?_
+                    have hnot := hopposite.1 hfirst
+                    obtain ⟨k, hk, ht⟩ := holds_of_clauseList hitems hcs.1
+                    refine ⟨k, List.mem_append_left _ (mem_listDiff hk ?_), ht⟩
+                    simp only [List.mem_cons, not_or]
+                    exact ⟨fun he => hnot (he ▸ ht), fun he => ih k he ht⟩
+                  · refine .inr ?_
+                    simp only [List.mem_cons, forall_eq_or_imp]
+                    exact ⟨hfirst, ih⟩
+        · simp [hsort] at h
+      | .var _, h | .int _, h | .app _ _, h | .quant _ _ _, h | .witness _ _, h => simp [chainBack] at h
+  | [], _ :: _, _, _, _, h, _ | [], [], _ :: _, _, _, h, _ | _ :: _, [], _, _, _, h, _
+  | _ :: _, _ :: _, [], _, _, h, _ => by simp [chainBack] at h
+
+/-- This is cvc5's `chain_resolution`: the clause its `$chain_m_resolve` computes from clauses, polarities and
+pivots, in the order it computes it, so the steps after it read the same literals in the same places. -/
+def chainResolution : RuleFn
+  | sig, c :: cs, [.list pols, .list ls] =>
+      match chainBack sig cs pols ls with
+      | some (left, first :: pivots) =>
+          if c = first then some (clauseOf left)
+          else
+            match clauseList c with
+            | some items => some (clauseOf (listDiff items (first :: pivots) ++ left))
+            | none => none
+      | _ => none
+  | _, _, _ => none
+
+theorem chainResolution_is_sound : Sound chainResolution := by
+  intro sig premises args c' h hs hc' m env hEnv hp
+  unfold chainResolution at h
+  split at h
+  · rename_i c cs pols ls
+    simp only [List.mem_cons, forall_eq_or_imp] at hp
+    split at h
+    · rename_i left first pivots hback
+      have ih := holds_chainBack (m := m) (env := env) hback hp.2
+      split at h
+      · rename_i hfirst
+        simp only [Option.some.injEq] at h; subst h
+        rw [holds_clauseOf]
+        rcases ih with ih | ih
+        · exact ih
+        · simp only [List.mem_cons, forall_eq_or_imp] at ih
+          exact (ih.1 (hfirst ▸ hp.1)).elim
+      · split at h
+        · rename_i items hitems
+          simp only [Option.some.injEq] at h; subst h
+          rw [holds_clauseOf]
+          rcases ih with ⟨k, hk, ht⟩ | ih
+          · exact ⟨k, List.mem_append_right _ hk, ht⟩
+          · obtain ⟨k, hk, ht⟩ := holds_of_clauseList hitems hp.1
+            exact ⟨k, List.mem_append_left _ (mem_listDiff hk fun he => ih k he ht), ht⟩
+        · simp at h
+    · simp at h
+  · simp at h
+
 /-- A clause gives the same clause with each literal kept at its first place. -/
 def factoring : RuleFn
   | _, [c], _ => some (clauseOf (literalsOf c).eraseDups)
