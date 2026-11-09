@@ -10,6 +10,7 @@ use temper_check::explorer::{Budget, explore_app};
 use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, Count, Levels};
 use temper_step::explore::{ExploreStep, FollowOn, PendingRow, RuleFacts, RuleKind, Taken, may_go_next};
 
+use crate::b04::tools_at;
 use crate::compare::{Log, claimed_states, compare, no_limits, plain_bytes};
 use crate::fixtures::altered::Altered;
 use crate::fixtures::calls::{Calls, Move as CallMove, REFUSED};
@@ -18,10 +19,11 @@ use crate::fixtures::orders::{Move as OrderMove, Order, Orders, PAID};
 use crate::fixtures::pairs::{Move as PairMove, Pairs};
 use crate::fixtures::registry::Registry;
 use crate::fixtures::rounds::Rounds;
+use crate::gate_checks::a_stale_follow_on_has_no_proof;
 use crate::on_the_step::follow_ons_on_the_step;
 use crate::tlc::Tlc;
 
-pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
+pub fn run(tlc: &Tlc, solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     delivery_order(log);
     compare(Orders, tlc, log)?;
     compare(Doors, tlc, log)?;
@@ -36,6 +38,7 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     two_sets_of_senders(log);
     a_send_only_a_liveness_rule_reaches(log);
     a_false_send_under_a_limit(log);
+    a_stale_follow_on_has_no_proof(&tools_at(solvers, scratch)?, log)?;
     println!(
         "not yet, so S-WORK-12 is not met in full: small apps go through the one step here, and the corpus's do not \
          yet; the proofs over solver terms wait on the obligation builder; the control app's stale-Bring spec and a v1 \

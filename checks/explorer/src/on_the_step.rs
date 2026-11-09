@@ -575,6 +575,7 @@ pub fn follow_ons_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     a_rule_the_step_refuses(tlc, log)?;
     refused_sends(log);
     a_refused_intent_is_a_false_send(log);
+    admission_reads_a_false_send(log);
     a_lane_keeps_its_order(log);
     answers_come_as_moves_of_their_own(log);
     each_answer_runs_under_its_own_cause(log);
@@ -851,6 +852,75 @@ fn a_refused_intent_is_a_false_send(log: &mut Log) {
             report.rules.iter().map(|rule| rule.ending_line()).collect::<Vec<_>>()
         ),
     );
+}
+
+/// What admission itself makes of a false send, on the path it runs: a run settles a rule with no solver asked, so
+/// these judge with none. A rule that holds only when a follow-on lands first is rejected as false, a false send under
+/// a rule that holds is too, and a false send no rule's search holds refuses the bundle by the send it is.
+fn admission_reads_a_false_send(log: &mut Log) {
+    let no_solvers = Tools {
+        cvc5: "/no/cvc5".to_string(),
+        z3: "/no/z3".to_string(),
+        ethos: "/no/ethos".to_string(),
+        logos: "/no/logos".to_string(),
+        calculus: "/no/calculus".to_string(),
+        scratch: "/no/scratch".to_string(),
+    };
+    let judged_with_no_solver = |what: &str, app: &App, log: &mut Log| -> Option<RulesJudged> {
+        let judged: Result<RulesJudged, StepFailed> = judge_rules(app, &no_solvers, &mut ProofStore::default());
+        log.check(
+            judged.as_ref().is_ok_and(|judged| judged.asked == 0),
+            format!(
+                "{what}, at admission: a run settles it, so no solver is asked: {:?}",
+                judged.as_ref().err()
+            ),
+        );
+        judged.ok()
+    };
+    let rejected_as_false = |what: &str, app: App, rule: &str, log: &mut Log| {
+        let Some(judged) = judged_with_no_solver(what, &app, log) else {
+            return;
+        };
+        let found = judged.rules.iter().find(|one| one.verdict.rule == rule);
+        log.check(
+            found.is_some_and(|one| one.verdict.outcome == RuleOutcome::RejectedFalse),
+            format!(
+                "{what}, at admission: {rule} is rejected as false: {:?}",
+                found.map(|one| one.verdict.outcome.word())
+            ),
+        );
+        log.check(
+            judged.defect.is_none() && judged.sends.is_empty(),
+            format!(
+                "{what}, at admission: a rule's search holds what it sends, so nothing else refuses it: {:?}, {:?}",
+                judged.defect, judged.sends
+            ),
+        );
+    };
+    rejected_as_false("door", apps::door(), "brought_only_while_open", log);
+    rejected_as_false("sends", apps::sends(false), "seats_are_seats", log);
+    rejected_as_false("stale bring", apps::stale_bring(), "doors_are_doors", log);
+
+    let mut with_no_rule = apps::sends(false);
+    with_no_rule.rules.clear();
+    if let Some(judged) = judged_with_no_solver("sends with no rule", &with_no_rule, log) {
+        log.check(
+            judged.defect.as_deref().is_some_and(|defect| {
+                defect.starts_with("the sends of Caller, Seat: false") && defect.contains("refuses a send")
+            }),
+            format!(
+                "sends with no rule, at admission: a false send no rule's search holds refuses the bundle, by name: {:?}",
+                judged.defect
+            ),
+        );
+        log.check(
+            matches!(&judged.sends[..], [(sends, _)] if sends == "the sends of Caller, Seat"),
+            format!(
+                "sends with no rule, at admission: its search is reported: {:?}",
+                judged.sends
+            ),
+        );
+    }
 }
 
 /// Two rows on one lane go in the sender's log order, so the second never runs into a status only the first gives.
