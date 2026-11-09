@@ -367,12 +367,12 @@ impl<W: KeyWrapper> KeyTable<W> {
             return Err(KeyTableError::NotWhatWasJournaled);
         };
         Ok(vec![
+            ObjectStep::Delete {
+                object: self.object_of(key),
+            },
             ObjectStep::Write {
                 object: format!("{}{}", self.destroyed_prefix(), key.text()),
                 bytes: Vec::new(),
-            },
-            ObjectStep::Delete {
-                object: self.object_of(key),
             },
         ])
     }

@@ -92,10 +92,7 @@ mod target {
             };
             let end = rest.find(['/', '?']).unwrap_or(rest.len());
             let (authority, tail) = rest.split_at_checked(end).ok_or(ParseRefused::Host)?;
-            if authority.contains('@') {
-                return Err(ParseRefused::Credentials);
-            }
-            let (host, port) = split_authority(authority)?;
+                        let (host, port) = split_authority(authority)?;
             let host = checked_host(host)?;
             let port = port.map_or_else(|| scheme.default_port(), checked_port)?;
             let path_and_query = if tail.starts_with('/') {

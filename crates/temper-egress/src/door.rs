@@ -250,8 +250,7 @@ fn ended_by(hop: u32, error: ClientError) -> Outcome {
         ClientError::Header => refused(hop, RefusedFor::Header),
         ClientError::Connect(ConnectRefused::Private(address)) => refused(hop, RefusedFor::PrivateAddress(address)),
         ClientError::Connect(connect) => refused(hop, RefusedFor::Connect(connect)),
-        ClientError::NotConnected(_) => Outcome::Failed(error),
-        ClientError::Lost(_) | ClientError::Reply(_) => Outcome::Unknown(error),
+        ClientError::NotConnected(_) | ClientError::Lost(_) | ClientError::Reply(_) => Outcome::Failed(error),
     }
 }
 

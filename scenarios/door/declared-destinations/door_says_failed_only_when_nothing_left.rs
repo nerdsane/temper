@@ -12,8 +12,10 @@ use temper_egress::client::{ClientError, Method};
 use temper_egress::door::{EffectDescriptor, Outcome};
 use temper_sim::outside::Answer;
 
-/// Enough calls that a seed's faults, one step in ninety-six, end some in each way.
-const CALLS: usize = 1_500;
+/// How many of each ending a run goes on until it has seen.
+const OF_EACH: u64 = 2;
+/// A seed's faults, one step in ninety-six, end some in each way long before this many.
+const MOST_CALLS: usize = 1_500;
 
 fn script(run: &mut Run) -> Going<()> {
     run.outside
@@ -27,7 +29,10 @@ fn script(run: &mut Run) -> Going<()> {
         body: b"some bytes",
     };
     let (mut failed, mut unknown) = (0_u64, 0_u64);
-    for _ in 0..CALLS {
+    for _ in 0..MOST_CALLS {
+        if failed >= OF_EACH && unknown >= OF_EACH {
+            break;
+        }
         let heard_before = run.outside.heard().len();
         let task = run.door.call(&descriptor);
         let Some(outcome) = run.sim.run_task(task, &mut run.checks)? else {
@@ -51,8 +56,8 @@ fn script(run: &mut Run) -> Going<()> {
             Outcome::Answered(_) | Outcome::Refused(_) => {}
         }
     }
-    holds(failed > 0 && unknown > 0, || {
-        format!("over {CALLS} calls {failed} failed and {unknown} ended unknown: nothing tested")
+    holds(failed >= OF_EACH && unknown >= OF_EACH, || {
+        format!("over {MOST_CALLS} calls {failed} failed and {unknown} ended unknown: nothing tested")
     })?;
     // Every run must get a refusal into a log.
     let refused = run.get("nothing_declares_this", "x")?;

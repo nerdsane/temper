@@ -12,9 +12,14 @@ mod door_refusal_goes_to_the_next_move;
 mod door_refuses_every_address_a_name_gives;
 mod door_refuses_private_addresses_in_any_form;
 mod door_says_failed_only_when_nothing_left;
+mod door_says_why_the_one_parse_refused;
 mod world;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "door_says_why_the_one_parse_refused",
+        run: door_says_why_the_one_parse_refused::run,
+    },
     Entry {
         name: "door_refuses_every_address_a_name_gives",
         run: door_refuses_every_address_a_name_gives::run,
