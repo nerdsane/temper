@@ -187,12 +187,11 @@ echo "trusted base: every part C-12 names has its reason in $base"
 # What C-12 names that no Verus proof here holds yet. A line leaves when the proof that holds it lands, and
 # promises/held.txt holds the row until none is left.
 cat <<'NOT_YET'
-not yet: the step past its transition and its checks: what an expression means, and that generate_checks makes a check of every rule it should
+not yet: the step past its transition, its checks and its evaluator's depth: what an expression means, and that generate_checks makes a check of every rule it should
 not yet: the commit path past the step, the record and the seam's timers: commit_move around them, how a row spells a record, and the fold that reads the log back
 not yet: that the checker's Rust applies exactly the rule table: apply.rs, arith.rs, schema.rs and table.rs
-not yet: that the explorer's Rust does the search Lean proves, and that its coverage claim is exactly true
+not yet: of the explorer past its reported runs and its coverage: that each state it stores has a real run, that a report says what the levels hold, the never-enabled line, and the liveness search
 not yet: the translation from an app to its logic questions: no Rust builds them yet, and the Lean half is held by checks/49-lean-translation
-not yet: the worked rule from a solver's proofs to the rule holding, proofs/lean/link: its stored proofs are of the questions before the translation asked what stops a move, and cvc5's new ones use absorb, which no row of the checker's table has
 not yet: the skin's parser: its termination and depth bound, then its grammar
 not yet: the rest of the core crates: temper-ir's encoding and schema, temper-kernel, temper-quint
 NOT_YET

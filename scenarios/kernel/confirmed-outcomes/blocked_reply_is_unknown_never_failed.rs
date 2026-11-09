@@ -12,7 +12,7 @@
 //! In the first two the later owner's snapshot carries the move and its check passes, so the move is confirmed
 //! by that, from when it was written: a read finds it at the position it was written at, and the next commit
 //! comes after it. In the last the move never happened: a read finds what the new owner committed.
-use super::truth::{Caller, Run, each_path, note, number_of, read, write};
+use super::truth::{Caller, Run, Script, each_path, note, number_of, read, write};
 use crate::Ending;
 use temper_kernel::outcome::WriteOutcome;
 use temper_sim::{Failure, IoId, Options, Step, node_of};
@@ -145,7 +145,7 @@ pub fn run(seed: u64) -> Ending {
         faults: vec![],
         ..Options::default()
     };
-    let paths: [(&str, fn(&mut Run<Caller>) -> Result<(), Failure>); 3] = [
+    let paths: [(&str, Script<Caller>); 3] = [
         ("the next owner dies", the_next_owner_dies),
         ("the file lands before the listing", the_file_lands_before_the_listing),
         (
