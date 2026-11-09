@@ -1873,7 +1873,9 @@ fn names_in_type(ty: &Type) -> Vec<&Name> {
             Type::Record(fields) => names.extend(fields.keys()),
             Type::Sum(variants) if part.left_out_value().is_none() => {
                 let erased_is_the_librarys = is_personal(part);
-                let declared = variants.keys().filter(|name| !(erased_is_the_librarys && name.as_str() == ERASED_VALUE));
+                let declared = variants
+                    .keys()
+                    .filter(|name| !(erased_is_the_librarys && name.as_str() == ERASED_VALUE));
                 names.extend(declared);
             }
             Type::Sum(_)

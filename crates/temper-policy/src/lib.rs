@@ -425,8 +425,10 @@ fn reached(
             forbids: Vec::new(),
         },
         Some(Decision::Deny) | None => {
-            let by_name: BTreeSet<String> =
-                response.must_be_determining().map(|statement| statement.id().to_string()).collect();
+            let by_name: BTreeSet<String> = response
+                .must_be_determining()
+                .map(|statement| statement.id().to_string())
+                .collect();
             Reached {
                 allowed: false,
                 forbids: by_name.into_iter().collect(),
