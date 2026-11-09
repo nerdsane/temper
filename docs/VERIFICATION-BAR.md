@@ -265,8 +265,9 @@ what ran:
   What that rests on is in the trusted base.
 - **The translation.** `checks/49-lean-translation` proves valid questions mean the rule holds in Lean's model of the IR,
   `checks/49-lean-link` that an accepted proof makes a question valid, and `checks/49-core-proofs` which moves each question asks
-  about and what it asks. Left: that `sorted_terms.rs` writes each operation's meaning as its text, and that Lean's model is the
-  Rust step, which `checks/49-lean-meaning` only samples.
+  about and what it asks, and what `sorted_terms.rs` writes for a literal truth or a number an `i128` holds, arithmetic, a
+  comparison, a negation, a moment a wait later, two moments apart, a count left and a truth's `not`. Left: that it writes each other operation's meaning as its text, that each
+  method calls in its line what is proved, and that Lean's model is the Rust step, which `checks/49-lean-meaning` only samples.
 - **The step.** `checks/49-core-proofs` proves what one action decides and what each check reads, in terms of its operations, and
   `integers.rs`'s arithmetic. Left: what each other operation gives, in `on_values.rs`, `on_terms.rs` and `sorted_terms.rs`.
 - **The explorer's search.** `checks/49-lean-explorer` proves the search and its shortcuts for any step function, and
