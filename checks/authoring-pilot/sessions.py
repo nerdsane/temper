@@ -216,18 +216,18 @@ class Toml:
 
 
 def toml_classes(said):
-    classes = set(f"lint:{code}" for code in re.findall(r"\[lint:error\] [^:]+: (\S+)", said))
-    for level in re.findall(r"\[FAIL\] ([^:\n]+)", said):
-        classes.add("cascade:" + re.sub(r"\W+", "_", level.strip())[:40])
+    """A failure's classes: each lint code and cascade level it names, and what stopped it before those."""
+    classes = {f"lint:{code}" for code in re.findall(r"\[lint:error\] [^:]+: (\S+)", said)}
+    classes |= {f"cascade:{level}" for level in re.findall(r"\[FAIL\] (L\d)", said)}
     for words, name in [
+        ("TOML parse error", "parse_toml"),
         ("Failed to parse IOA", "parse_ioa"),
         ("Failed to parse CSDL", "parse_csdl"),
         ("CSDL model file not found", "no_csdl"),
         ("missing Cedar policy", "missing_policy"),
         ("invalid Cedar", "invalid_policy"),
         ("missing compiled WASM", "missing_module"),
-        ("Composite", "composite"),
-        ("composite", "composite"),
+        ("omposite", "composite"),
     ]:
         if words in said:
             classes.add(name)
@@ -345,9 +345,21 @@ def row_line(app, skin, numbers):
     return f"{app} {skin} " + " ".join(f"{key}={value}" for key, value in numbers.items())
 
 
+def classes_said(session, place):
+    """What each refused try was refused for, read again from what was said, so that a better reading needs no new session."""
+    read = quint_classes if session["skin"] == "quint" else toml_classes
+    tries = sorted(place.glob("try-*/said.txt"), key=lambda path: int(path.parent.name.split("-")[1]))
+    refused = tries[:-1] if session["passed"] else tries
+    return [name for path in refused for name in read(path.read_text())]
+
+
 def sum_up(options):
     print(f"# commit={options.commit} model={options.model} most_tries={MOST_TRIES}")
-    found = [json.loads(path.read_text()) for path in Path(options.out).glob("*/*/*/session.json")]
+    found = []
+    for path in Path(options.out).glob("*/*/*/session.json"):
+        session = json.loads(path.read_text())
+        session["classes"] = classes_said(session, path.parent)
+        found.append(session)
     print(f"# cost_usd={sum(s['cost'] for s in found):.2f} models={','.join(sorted({m for s in found for m in s['models']}))}")
     for app in APPS:
         for skin in SKINS:

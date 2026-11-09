@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Agents can write the artifact. Scripted fresh-agent sessions wrote three apps as Quint bundles from a plain description each,
+# and the same three as v1 TOML the same way: `checks/authoring-pilot/sessions.py`, which costs money and differs from run to
+# run, so it never runs here. Their numbers are in `checks/authoring-pilot/ratchet.txt`, and this prints them beside the gate:
+# for each app the tries to a passing admission, the refusal classes met on the way and the share of moves with no logic in
+# modules. A rise past the stated margin over the stated sessions is printed for Sesh, and it is never red (B-15's default).
+#
+# What can be red: the three bundles those sessions wrote must still pass, through the real generator and the real admission.
+# So a parser change that refuses a construct they use fails this. A bundle with a rule can't be admitted yet, since no run
+# admits one while its record names a step not run and the evolution check has not landed, and these three hold rules that
+# get real verdicts. So a bundle passes when admission admits it or stops it only at that step, in admission's own words. Once
+# the step lands those words stop being said, and each must be admitted. And a corpus that shrank is a promise kept by testing
+# less of it, so three apps and a row for each, in each skin, must be there. Exit 1 means a bundle is no longer taken or a row
+# is gone, and exit 2 means this could not run.
+# covers = ["B-15"]
+# route = "qa"
+set -uo pipefail
+not_landed="the evolution check against stored records: it has not landed, so this step can't run"
+status=0
+bundles=0
+for spec in checks/authoring-pilot/apps/*/spec.qnt; do
+    [ -f "$spec" ] || continue
+    bundles=$((bundles + 1))
+    app="$(basename "$(dirname "$spec")")"
+    said="$(checks/authoring-pilot/admit <"$spec")" || { echo "authoring-pilot: $app: admission could not run"; exit 2; }
+    first="${said%%$'\n'*}"
+    case "$first" in
+        "admission: admitted "*) echo "authoring-pilot: $app: admitted" ;;
+        "admission: will not run"*) echo "authoring-pilot: $first"; exit 2 ;;
+        "admission: refused "*"$not_landed"*) echo "authoring-pilot: $app: every rule's verdict admits it, and it stops at the step that has not landed" ;;
+        *) echo "authoring-pilot: $app is no longer taken: $first"; status=1 ;;
+    esac
+done
+if [ "$bundles" -ne 3 ]; then
+    echo "authoring-pilot: $bundles pilot bundles, and there are three"
+    status=1
+fi
+python3 -I checks/authoring-pilot/sessions.py report || status=1
+exit "$status"
