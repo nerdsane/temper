@@ -9,7 +9,7 @@
 //! ([`control`](crate::control)) and holds no record of the app's.
 //!
 //! This is thin, and `docs/NOT-WIRED.md` says how: a node serves what it was started with, one bundle per app, with no
-//! swap and no pointer (S-VERIFY-02), `HeldBundle::of` takes the `App` itself until the bytes admission stores can be read
+//! swap, and takes up no move of its app's pointer (S-VERIFY-02), `HeldBundle::of` takes the `App` itself until the bytes admission stores can be read
 //! through the IR's one decoder (S-EVOLVE-08), and a door has no bundle to answer from, so a request for an actor with no
 //! files goes to the actor, which claims it (S-CLUSTER-02).
 
