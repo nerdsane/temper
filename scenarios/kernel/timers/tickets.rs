@@ -25,7 +25,9 @@ use temper_kernel::commit::{
     CommitCause, CommitRecord, KernelCause, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving,
 };
 use temper_kernel::log::LOG_PREFIX;
-use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, WIDEST_SKEW_MS, World};
+use temper_sim::{
+    Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, WIDEST_SKEW_MS, World,
+};
 use temper_step::{Planned, TransitionTable};
 
 use crate::Ending;
