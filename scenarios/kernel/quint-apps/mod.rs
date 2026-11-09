@@ -5,6 +5,7 @@
 use crate::Entry;
 
 mod running;
+#[allow(clippy::type_complexity)]
 mod table_workload;
 mod texts;
 mod watching;
