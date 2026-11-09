@@ -24,7 +24,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::MakesMachine;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, RefusedFor, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
-use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::TransitionTable;
 
 use super::orders::{LogRule, LogView};
@@ -802,21 +802,13 @@ impl<M: MakesMachine, R: LogRule> Script<M, R> {
     }
 }
 
-/// How a run under a scenario's faults goes, after its script: the seed's faults but for a frame arriving twice.
-/// Here a request's first delivery may be refused and its second commit, and the simulator's audit then hears the
-/// second run's write as what the first run's reply answered, so it fails a run for losing what no caller was told
-/// (`docs/DST-FINDINGS.md`). Until that is settled, a duplicated frame is the scenario's own to ask for.
+/// How a run under a scenario's faults goes, after its script: every fault `Options::default` draws, a frame
+/// arriving twice among them. A copy of a frame its node has read runs nothing (DST findings 20 and 32), so a copy
+/// can no longer commit a move its caller was told was refused, and a reply is never credited with a copy's write.
 pub fn under_faults() -> Options {
-    let defaults = Options::default();
     Options {
         steps: STEPS_UNDER_FAULTS,
-        faults: defaults
-            .faults
-            .iter()
-            .copied()
-            .filter(|kind| *kind != FaultKind::MessageDuplicated)
-            .collect(),
-        ..defaults
+        ..Options::default()
     }
 }
 

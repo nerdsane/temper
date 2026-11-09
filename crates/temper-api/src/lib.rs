@@ -59,6 +59,7 @@ use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPositio
 use temper_kernel::control::{
     AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest, GrantAsked,
 };
+use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::history::{HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome};
 use temper_kernel::outcome::{
     CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, chain_head_named, heard_refusal, read_outcome,
@@ -68,7 +69,7 @@ use temper_kernel::platform::{
     CLUSTER_LOG, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, app_in, app_value, field,
     is_a_key_set, is_a_kind_list, tenant_value,
 };
-use temper_kernel::policy::{Authority, HeldGrant};
+use temper_kernel::policy::Authority;
 use temper_kernel::refusal::{Asked, TypedRefusal};
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::status::NodeReport;
@@ -473,6 +474,11 @@ enum At {
     AppToServe {
         serving: Box<Serving>,
     },
+    /// For the app's sheet, who holds what in its control actor's log comes before its pointer.
+    GrantsToServe {
+        serving: Box<Serving>,
+        actors: String,
+    },
     PointerToServe {
         serving: Box<Serving>,
         actors: String,
@@ -511,8 +517,8 @@ struct Serving {
     principal: Principal,
     app: AppId,
     asked: OfApp,
-    /// Who installed the app, as its log holds it, once that has been read.
-    owner: Option<Value>,
+    /// What the app's control actor's log gives its caller now, once that has been read for its sheet.
+    readers: Authority,
 }
 
 /// A request to authorize on its way through the actors it asks: what is left of it, and what it has heard.
@@ -1373,7 +1379,7 @@ impl Api {
                     principal: caller.principal.clone(),
                     app,
                     asked,
-                    owner: None,
+                    readers: Authority::default(),
                 };
                 let at = At::AppToServe {
                     serving: Box::new(serving),
@@ -1733,6 +1739,9 @@ impl Api {
                 set,
             } => self.heard_history(reply, &actor, &bundle, &actors, &set),
             At::AppToServe { serving } => Self::heard_app_to_serve(platform_reply(reply), serving),
+            At::GrantsToServe { serving, actors } => {
+                Self::heard_grants_to_serve(control_reply(reply), serving, actors, now_ms)
+            }
             At::PointerToServe { serving, actors } => {
                 self.heard_pointer_to_serve(control_reply(reply), &serving, &actors)
             }
@@ -2563,18 +2572,38 @@ impl Api {
         of_move(reason, told)
     }
 
-    /// The app is there, so what the pointer names goes next.
-    fn heard_app_to_serve(reply: Option<PlatformReply>, mut serving: Box<Serving>) -> Turn {
-        let (actors, fact) = match actors_named(reply) {
-            Ok(named) => named,
+    /// The app is there, so what the pointer names goes next, and for its sheet first what its control actor's log
+    /// gives the caller, since its owners and its approver read all of it (S-POLICY-08).
+    fn heard_app_to_serve(reply: Option<PlatformReply>, serving: Box<Serving>) -> Turn {
+        let actors = match actors_named(reply) {
+            Ok((actors, _)) => actors,
             Err(turn) => return turn,
         };
-        serving.owner = field_of(&fact, field::INSTALLING_OWNER).cloned();
-        let at = At::PointerToServe {
-            serving,
-            actors: actors.clone(),
+        let control = format!("{actors}{CONTROL_ACTOR}");
+        if matches!(serving.asked, OfApp::Described(Describing::Sheet)) {
+            let at = At::GrantsToServe { serving, actors };
+            return Self::ask_control(&control, &ControlRequest::Grants, at);
+        }
+        let at = At::PointerToServe { serving, actors };
+        Self::ask_control(&control, &ControlRequest::Pointer, at)
+    }
+
+    /// Who holds what now, by the grants the control actor's log holds that have not ended (S-POLICY-04), so an owner
+    /// or an approver given later reads the whole sheet and one taken away no longer does.
+    fn heard_grants_to_serve(
+        reply: Option<ControlReply>,
+        mut serving: Box<Serving>,
+        actors: String,
+        now_ms: u64,
+    ) -> Turn {
+        let Some(ControlReply::Grants { position, grants }) = reply else {
+            return done(unavailable());
         };
-        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ControlRequest::Pointer, at)
+        let now = Time(Int::from_i128(i128::from(now_ms)));
+        serving.readers = AdoptedGrants { position, grants }.authority_at(&now);
+        let control = format!("{actors}{CONTROL_ACTOR}");
+        let at = At::PointerToServe { serving, actors };
+        Self::ask_control(&control, &ControlRequest::Pointer, at)
     }
 
     /// What a route under an app's path answers from the IR of what the app serves.
@@ -2611,20 +2640,13 @@ impl Api {
         }
     }
 
-    /// What this caller may read of the app's policy sheet (S-POLICY-08): its owner, all of it, and anyone else what it
-    /// publishes. Its owner here is who its log says installed it, until the grants of its control actor are read.
+    /// What this caller may read of the app's policy sheet (S-POLICY-08): its owners and its approver, by its control
+    /// actor's log, all of it, and anyone else what it publishes.
     fn sheet_answer(held: &Held, serving: &Serving) -> ApiAnswer {
         let Some(verdict) = &held.verdict else {
             return refused(Status::Unavailable, "description_not_held");
         };
-        let grants = match &serving.owner {
-            Some(Value::User(owner)) => vec![HeldGrant {
-                holder: owner.clone(),
-                gives: Grantable::Ownership,
-            }],
-            _ => Vec::new(),
-        };
-        let lines = Authority::of(grants).sheet_for(&serving.principal, verdict);
+        let lines = serving.readers.sheet_for(&serving.principal, verdict);
         answer(
             Status::Done,
             &[("lines", json_array(lines.iter().map(|line| quoted(line))))],
@@ -2896,8 +2918,4 @@ fn deployed_pointer(reply: Option<ControlReply>) -> Result<(String, u64), Turn> 
         return Err(done(refused(Status::Refused, "no_bundle")));
     }
     Ok((bundle, position))
-}
-
-fn field_of<'a>(fact: &'a BTreeMap<Name, Value>, word: &str) -> Option<&'a Value> {
-    fact.get(&Name::parse(word).ok()?)
 }
